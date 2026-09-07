@@ -46,7 +46,7 @@ const NATIVE_SERIALIZED_MESSAGE_TYPES = new Set([
   'switchTab',
   'setNetworkPolicy',
 ]);
-let nativeMessageSerialTail = Promise.resolve();
+const nativeMessageSerialTails = new Map();
 let nativeMessageSerialQueueDepth = 0;
 
 function withTimeout(promise, timeoutMs, timeoutMessage) {
@@ -161,8 +161,15 @@ function shouldSerializeNativeMessage(message) {
 }
 
 async function runNativeMessage(message, handler) {
-  if (!shouldSerializeNativeMessage(message)) {
+  const deadlineAt = Date.now() + resolveNativeMessageTimeoutMs(message);
+  const runIfCurrent = () => {
+    if (Date.now() >= deadlineAt) {
+      throw new Error('Native message expired while waiting for its tab; no action was started.');
+    }
     return handler();
+  };
+  if (!shouldSerializeNativeMessage(message)) {
+    return runIfCurrent();
   }
 
   if (nativeMessageSerialQueueDepth >= NATIVE_SERIAL_QUEUE_MAX_DEPTH) {
@@ -170,13 +177,27 @@ async function runNativeMessage(message, handler) {
   }
 
   nativeMessageSerialQueueDepth += 1;
-  const run = nativeMessageSerialTail.catch(() => undefined).then(() => handler());
-  nativeMessageSerialTail = run.catch(() => undefined);
+  // Navigation and close affect only their explicit target. Opening a background
+  // tab has no existing target to serialize; focus and network policy remain global.
+  const key =
+    message.type === 'openTab' && message.active === false
+      ? Symbol('openTab')
+      : (message.type === 'navigateTab' || message.type === 'closeTab') &&
+          Number.isInteger(message.tabId)
+        ? `tab:${message.tabId}`
+        : 'browser';
+  const previous = nativeMessageSerialTails.get(key) || Promise.resolve();
+  const run = previous.catch(() => undefined).then(runIfCurrent);
+  const tail = run.catch(() => undefined);
+  nativeMessageSerialTails.set(key, tail);
 
   try {
     return await run;
   } finally {
     nativeMessageSerialQueueDepth = Math.max(0, nativeMessageSerialQueueDepth - 1);
+    if (nativeMessageSerialTails.get(key) === tail) {
+      nativeMessageSerialTails.delete(key);
+    }
   }
 }
 
@@ -2831,8 +2852,15 @@ async function dispatchMouseClick(tabId, params) {
   const y = Number.isFinite(params?.y) ? params.y : undefined;
   const button = params?.button || 'left';
   const clickCount = Number.isFinite(params?.clickCount) ? params.clickCount : 1;
+  const deadlineAt = Number.isFinite(params?.deadlineAt) ? params.deadlineAt : Date.now() + 12_000;
+  const remainingBudget = () => {
+    const remaining = deadlineAt - Date.now();
+    if (remaining <= 0) throw new Error('Click expired before native input dispatch');
+    return remaining;
+  };
 
   await withTabDebuggerActionLock(tabId, async () => {
+    remainingBudget();
     await withDebugger(tabId, async () => {
       const coords =
         x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
@@ -2841,19 +2869,19 @@ async function dispatchMouseClick(tabId, params) {
         button,
         clickCount,
         ...coords,
-      });
-      await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-        type: 'mousePressed',
-        button,
-        clickCount,
-        ...coords,
-      });
-      await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-        type: 'mouseReleased',
-        button,
-        clickCount,
-        ...coords,
-      });
+      }, remainingBudget());
+      const pressBudget = remainingBudget();
+      try {
+        await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
+          type: 'mousePressed', button, clickCount, ...coords,
+        }, pressBudget);
+      } finally {
+        // A timed-out press is ambiguous. Always release that same pointer;
+        // never begin a replacement click or leave a native button held down.
+        await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
+          type: 'mouseReleased', button, clickCount, ...coords,
+        }, 2000);
+      }
     });
   });
 }
@@ -4488,12 +4516,10 @@ function connectToNativeHostName(nativeHostName) {
       }
       try {
         const timeoutMs = resolveNativeMessageTimeoutMs(message);
-        const response = await runNativeMessage(message, () =>
-          withTimeout(
-            handleNativeMessage(message),
-            timeoutMs,
-            `Native message "${message?.type || 'unknown'}" timed out after ${timeoutMs}ms`
-          )
+        const response = await withTimeout(
+          runNativeMessage(message, () => handleNativeMessage(message)),
+          timeoutMs,
+          `Native message "${message?.type || 'unknown'}" timed out after ${timeoutMs}ms`
         );
         const responsePayload =
           response && typeof response === 'object'

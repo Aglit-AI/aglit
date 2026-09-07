@@ -46,6 +46,19 @@ describe('QueryDomTool', () => {
     };
   };
 
+  it('passes the explicit tab identity and stops before reading on target mismatch', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.ensureSessionForAgent.mockRejectedValue(new Error('target mismatch'));
+    await expect((tool as any).executeWithBrowser({
+      tabId: '1799', windowId: 'isolated-window', selector: 'body',
+      browserProfileId: 'isolated-profile',
+    }, { agentId: 'agent-1', sessionId: 'chat-session' })).rejects.toThrow('target mismatch');
+    expect(browserService.ensureSessionForAgent).toHaveBeenCalledWith(expect.objectContaining({
+      tabId: 1799, browserProfileId: 'isolated-profile',
+    }));
+    expect(browserService.executeJavaScript).not.toHaveBeenCalled();
+  });
+
   it('rejects unsupported attributes in validateArgs', () => {
     const { tool } = buildTool();
 

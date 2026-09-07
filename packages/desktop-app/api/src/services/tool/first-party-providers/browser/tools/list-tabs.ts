@@ -207,6 +207,37 @@ export class ListTabsTool extends BaseBrowserTool {
     let sessionId: string | undefined;
     try {
       const agentId = this.resolveAgentId(args, context);
+      // A profile is an explicit target, never a hint for the global Chrome list.
+      const profileId = typeof args.browserProfileId === 'string' ? args.browserProfileId.trim() : '';
+      const profileMode = profileId
+        ? await this.browserService.getBrowserProfileSessionMode(profileId)
+        : undefined;
+      if (profileId && !profileMode) {
+        throw new Error('Requested browser profile could not be resolved; refusing default-browser fallback.');
+      }
+      if (profileId && profileMode !== 'real') {
+        const targets = this.browserService
+          .getActiveWindowsForSecurityProfile(args.browserProfileId.trim())
+          .filter(target => target.agentId === agentId &&
+            (!args.windowId || target.windowId === String(args.windowId)));
+        if (targets.length !== 1) {
+          throw new Error('Requested browser profile has no unique matching window; use its exact profile session target.');
+        }
+        const target = targets[0];
+        const tabs = (await getAllPagesWithTimeout(target.sessionId)).map(tab => ({
+          ...tab, url: sanitizeListedTabUrl(tab.url),
+        }));
+        const payload = {
+          action: 'list_tabs', success: true, sessionId: target.sessionId,
+          windowId: target.windowId, browserProfileId: args.browserProfileId,
+          totalTabs: tabs.length, tabs,
+        };
+        return {
+          result: { content: [{ type: 'text', text: toJsonText(payload) }], _meta: payload },
+          sessionId: target.sessionId,
+          skipAutomaticCapture: true,
+        };
+      }
       const directExtensionTabs = await listExtensionTabsDirectly();
       if (directExtensionTabs.length > 0) {
         const filteredExtensionTabs =

@@ -33,6 +33,7 @@ beforeAll(() => {
 describe('ListTabsTool', () => {
   const buildTool = () => {
     const browserService = {
+      getBrowserProfileSessionMode: jest.fn().mockResolvedValue('ephemeral-sandbox'),
       getSessionForAgent: jest.fn().mockReturnValue(undefined),
       getSessionInfo: jest.fn().mockReturnValue(null),
       resolveSessionIdForAgent: jest.fn().mockReturnValue('browser-session-1'),
@@ -45,6 +46,43 @@ describe('ListTabsTool', () => {
       browserService,
     };
   };
+
+  it('does not enumerate global Chrome tabs for an unresolved explicit profile', async () => {
+    const { tool, browserService } = buildTool();
+    const listTabs = jest.fn().mockResolvedValue([{ id: 999, windowId: 7 }]);
+    Object.assign(browserService, {
+      chromeExtensionService: { listTabs },
+      getActiveWindowsForSecurityProfile: jest.fn().mockReturnValue([]),
+    });
+    const result = await (tool as any).executeWithBrowser({
+      browserProfileId: 'isolated-review', windowId: '1799',
+    }, { agentId: 'agent-1', sessionId: 'chat-session-1' });
+    expect(result.result.isError).toBe(true);
+    expect(listTabs).not.toHaveBeenCalled();
+    expect(browserService.getAllPages).not.toHaveBeenCalled();
+  });
+
+  it('lists only the exact owned profile session', async () => {
+    const { tool, browserService } = buildTool();
+    const listTabs = jest.fn();
+    Object.assign(browserService, {
+      chromeExtensionService: { listTabs },
+      getActiveWindowsForSecurityProfile: jest.fn().mockReturnValue([
+        { agentId: 'agent-1', sessionId: 'isolated-session', windowId: '1799' },
+        { agentId: 'other-agent', sessionId: 'other-session', windowId: '1799' },
+      ]),
+    });
+    browserService.getAllPages.mockResolvedValue([
+      { tabId: 12, windowId: 1799, url: 'https://example.com/', index: 0 },
+    ]);
+    const result = await (tool as any).executeWithBrowser({
+      browserProfileId: 'isolated-review', windowId: '1799',
+    }, { agentId: 'agent-1', sessionId: 'chat-session-1' });
+    expect(result.result.isError).not.toBe(true);
+    expect(result.sessionId).toBe('isolated-session');
+    expect(listTabs).not.toHaveBeenCalled();
+    expect(browserService.getAllPages).toHaveBeenCalledWith('isolated-session', expect.any(Object));
+  });
 
   it('does not pass a chat session id as requested browser session id', async () => {
     const { tool, browserService } = buildTool();
@@ -178,7 +216,7 @@ describe('ListTabsTool', () => {
     expect(parsed.tabs[0]).toMatchObject({
       tabId: 101,
       isActive: true,
-      url: 'https://example.com',
+      url: 'https://example.com/',
     });
   });
 

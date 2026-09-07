@@ -456,9 +456,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
               ? this.normalizeExtensionTargetId(requestedTargetId)
               : undefined
           );
-    const resolvedTab =
-      findTabById(requestedTabId) ??
-      findTabById(parsedTargetId) ??
+    const resolvedTab = typeof requestedTabId === 'number'
+      ? findTabById(requestedTabId)
+      : findTabById(parsedTargetId) ??
       pickTabInWindow(parsedTargetId) ??
       findTabById(extensionSession?.tabId) ??
       pickTabInWindow(extensionSession?.browserWindowId) ??
@@ -2017,7 +2017,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return true;
   }
 
-  private async getBrowserProfileSessionMode(
+  async getBrowserProfileSessionMode(
     browserProfileId?: string
   ): Promise<BrowserProfileSessionModeDefinition | undefined> {
     if (typeof browserProfileId !== 'string' || browserProfileId.trim().length === 0) {
@@ -2028,6 +2028,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     try {
       const profile = await this.browserProfileServiceRef.getProfile(normalizedBrowserProfileId);
       const mode = profile?.settings?.sessionOptions?.mode;
+      // Legacy profiles without a session mode use the existing authenticated browser.
+      if (profile && mode === undefined) return 'real';
       if (
         typeof mode === 'string' &&
         BROWSER_PROFILE_SESSION_MODE_SET.has(mode as BrowserProfileSessionModeDefinition)
@@ -2042,6 +2044,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     const managedMode = MANAGED_BROWSER_PROFILE_SESSION_MODES.get(normalizedBrowserProfileId);
+    if (managedMode === undefined && MANAGED_BROWSER_PROFILE_SESSION_MODES.has(normalizedBrowserProfileId)) {
+      return 'real';
+    }
     if (
       typeof managedMode === 'string' &&
       BROWSER_PROFILE_SESSION_MODE_SET.has(managedMode as BrowserProfileSessionModeDefinition)
@@ -3477,15 +3482,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           );
         }
 
-        console.warn(
-          `⚠️ [BrowserAutomationService] ensureSessionForAgent target mismatch for session ${sessionId}; keeping tracked windowId ${trackedWindowId} because requested target ${normalizedRequestedWindowId || requestedTabId || 'unknown'} could not be resolved${hasWindowTargetMismatch ? ' (window mismatch)' : ''}${hasTabTargetMismatch ? ' (tab mismatch)' : ''}`
+        throw new Error(
+          'Requested browser window does not match the tracked session; refusing fallback to another window.'
         );
-        return {
-          sessionId,
-          windowId: trackedWindowId,
-          ...(typeof trackedTabId === 'number' ? { tabId: trackedTabId } : {}),
-          ...(extensionRecord ? { runtime: 'extension' } : {}),
-        };
       }
 
       return {
@@ -4903,6 +4902,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             requestedTargetId: normalizedWindowId,
             allowActiveFallback: !normalizedWindowId && typeof extensionSessionTabId !== 'number',
           }).catch(() => requestedTabId ?? extensionSessionTabId);
+    if (extensionSession?.browserType !== 'safari' && extensionTabId === undefined) {
+      return;
+    }
     const resolvedWindowId = this.resolveExtensionStreamWindowId(
       sessionId,
       requestedTabId == null ? undefined : normalizedWindowId,
@@ -4979,6 +4981,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
               });
         if (
           extensionSession?.browserType !== 'safari' &&
+          requestedTabId === undefined &&
           !screenshot.success &&
           /No tab with id:/i.test(screenshot.error || '')
         ) {
@@ -5334,7 +5337,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         return {
           success: false,
           error:
-            'Extension screenshot requires a tracked tabId. Navigate first (or pass tabId explicitly).',
+            typeof options?.tabId === 'number'
+              ? `Requested browser tab ${options.tabId} is unavailable; refusing to capture another tab.`
+              : 'Extension screenshot requires a tracked tabId. Navigate first (or pass tabId explicitly).',
         };
       }
       const controllerMetadata =
@@ -5350,6 +5355,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             });
       if (
         extensionSession?.browserType !== 'safari' &&
+        typeof options?.tabId !== 'number' &&
         !result.success &&
         /No tab with id:/i.test(result.error || '')
       ) {

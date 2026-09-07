@@ -501,6 +501,7 @@ export class QueryDomTool extends BaseBrowserTool {
       agentId,
       windowId,
       browserProfileId: args?.browserProfileId,
+      tabId: this.getTabId(args, context),
       suppressControlIndicator:
         context?.suppressControlIndicator === true || context?.isRemoteSession === true,
     });

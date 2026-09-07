@@ -189,7 +189,11 @@ export const ensureManagedChromeExtensionArtifacts = async (options: {
     await fs.promises.readFile(sourceManifestPath, 'utf8')
   ) as Record<string, unknown>;
   const version = typeof sourceManifest.version === 'string' ? sourceManifest.version : '';
-  if (!/^\d+(?:\.\d+){0,3}$/.test(version)) {
+  if (
+    !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){0,3}$/.test(version) ||
+    version.split('.').some(part => Number(part) > 65535) ||
+    version.split('.').every(part => Number(part) === 0)
+  ) {
     throw new Error(
       `Managed Chrome extension has an invalid manifest version: ${version || '<missing>'}`
     );

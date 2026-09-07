@@ -57,6 +57,60 @@ describe('BrowserAutomationService live stream presentation', () => {
     jest.restoreAllMocks();
   });
 
+  it.each(['screenshot', 'live frame'])('refuses a missing explicit tab for %s even when its window has an active tab', async mode => {
+    const service = createService();
+    service.trackExtensionSession('session-1', 'agent-1', '17', 'chrome', undefined, 42, 17);
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([
+        { id: 99, windowId: 17, active: true, url: 'https://example.com/other' },
+      ]),
+      captureScreenshot: jest.fn(),
+    };
+
+    if (mode === 'screenshot') {
+      await expect(service.screenshot('session-1', '/unused-wrong-tab.png', { tabId: 42 }))
+        .resolves.toEqual({ success: false, error: expect.stringContaining('refusing to capture another tab') });
+    } else {
+      await service.captureExtensionLiveFrameNow('session-1', 'agent-1', '17', 'view', 42);
+    }
+
+    expect(service.chromeExtensionService.captureScreenshot).not.toHaveBeenCalled();
+    expect(service.extensionSessions.get('session-1').tabId).toBe(42);
+  });
+
+  it('does not capture another tab when an explicit screenshot target closes during capture', async () => {
+    const service = createService();
+    service.extensionSessions.set('session-1', {
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      windowId: '17',
+      browserType: 'chrome',
+      tabId: 42,
+      browserWindowId: 17,
+    });
+    service.buildExtensionControllerMetadataForSession = jest.fn().mockResolvedValue({});
+    service.resolveChromeExtensionTabId = jest.fn()
+      .mockResolvedValueOnce(42)
+      .mockResolvedValueOnce(99);
+    service.chromeExtensionService = {
+      captureScreenshot: jest.fn()
+        .mockResolvedValueOnce({ success: false, error: 'No tab with id: 42' })
+        .mockResolvedValueOnce({ success: true, dataUrl: 'data:image/png;base64,AA==' }),
+    };
+
+    const result = await service.screenshot('session-1', '/unused-wrong-tab.png', {
+      tabId: 42,
+      allowFocus: false,
+    });
+
+    expect(result).toEqual({ success: false, error: 'No tab with id: 42' });
+    expect(service.chromeExtensionService.captureScreenshot).toHaveBeenCalledTimes(1);
+    expect(service.chromeExtensionService.captureScreenshot).toHaveBeenCalledWith(
+      expect.objectContaining({ tabId: 42, allowFocus: false })
+    );
+    expect(service.resolveChromeExtensionTabId).toHaveBeenCalledTimes(1);
+  });
+
   it('publishes website identity for extension background captures instead of generic browser identity', async () => {
     const service = createService();
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-live-stream-ext-'));
@@ -303,7 +357,15 @@ describe('BrowserAutomationService browser profile session modes', () => {
     ).toBe('644948094');
   });
 
-  it('keeps tracked extension tab while preserving the real browser window id on mismatch', async () => {
+  it('resolves legacy real profiles without treating unknown profiles as real', async () => {
+    const service = createService();
+    service.browserProfileServiceRef.getProfile.mockResolvedValueOnce({ settings: {} });
+    expect(await service.getBrowserProfileSessionMode('legacy-real')).toBe('real');
+    service.browserProfileServiceRef.getProfile.mockResolvedValueOnce(null);
+    expect(await service.getBrowserProfileSessionMode('unknown-profile')).toBeUndefined();
+  });
+
+  it('rejects an unresolved window mismatch without switching to the tracked window', async () => {
     const service = createService();
     service.shouldUseExtensionAutomation = jest.fn().mockResolvedValue(true);
     service.chromeExtensionService = {
@@ -326,15 +388,13 @@ describe('BrowserAutomationService browser profile session modes', () => {
       windowId: '7',
     }));
 
-    const ensured = await service.ensureSessionForAgent({
+    await expect(service.ensureSessionForAgent({
       sessionId: 'session-1',
       agentId: 'agent-1',
       windowId: '202',
       browserType: 'chrome',
-    });
+    })).rejects.toThrow('refusing fallback to another window');
 
-    expect(ensured.runtime).toBe('extension');
-    expect(ensured.windowId).toBe('7');
     const tracked = service.extensionSessions.get('session-1');
     expect(tracked?.windowId).toBe('7');
     expect(tracked?.tabId).toBe(101);

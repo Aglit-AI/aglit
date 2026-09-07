@@ -3344,8 +3344,9 @@ export class ChromeExtensionService {
               y: options.y,
               button: options.button,
               clickCount: options.clickCount,
+              deadlineAt: Date.now() + 12_000,
             },
-            3000
+            15_000
           )
       );
 
