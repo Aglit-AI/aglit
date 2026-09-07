@@ -1854,6 +1854,8 @@ target = targets[0]
 remote_port = int(target.get('remotePort') or 49118)
 smoke_wait = int(os.environ.get('HOST_RUNTIME_SMOKE_WAIT_SECONDS') or '90')
 target_app = choose_target_app(requested_target_app)
+if not os.path.isfile(os.path.join(payload_app, 'Contents', 'MacOS', 'Aglit AI')):
+    raise RuntimeError('Host runtime requires a complete app bundle; retry with --managed-full-bundle before stopping the installed runtime.')
 label = 'ai.aglit.desktop.managed'
 stop_label(label)
 legacy_label = 'ai.aglit.desktop.prod'
@@ -2157,6 +2159,8 @@ target = targets[0]
 remote_port = int(target.get('remotePort') or 49118)
 smoke_wait = int(os.environ.get('HOST_RUNTIME_SMOKE_WAIT_SECONDS') or '90')
 target_app = choose_target_app(requested_target_app)
+if not os.path.isfile(os.path.join(payload_app, 'Contents', 'MacOS', 'Aglit AI')):
+    raise RuntimeError('Host runtime requires a complete app bundle; retry with --managed-full-bundle before stopping the installed runtime.')
 label = 'ai.aglit.desktop.managed'
 stop_label(label)
 legacy_label = 'ai.aglit.desktop.prod'

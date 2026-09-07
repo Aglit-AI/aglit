@@ -856,3 +856,10 @@ to exit before unrelated in-flight/queued hosts could finish. The deploy queue n
 per-target errors, continues all queues, waits for their completion, and reports aggregate failure.
 It never turns an individual failed install into success. A focused queue check confirmed that
 a failed first host still allows both remaining hosts to run before failure is reported.
+
+Full rollout also found that the legacy macOS host-runtime adapter accepted a runtime-only
+payload as a complete application and then failed to launch the missing executable. Host
+installation now rejects such a payload before stopping the installed runtime, with an explicit
+`--managed-full-bundle` recovery instruction. VM adapters continue to apply deltas to their
+canonical base app. Lucas requires the full-bundle recovery path; its alias was already 530
+before the fleet rollout.
