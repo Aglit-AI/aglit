@@ -31,18 +31,30 @@ if (typeof globalThis.TransformStream === 'undefined' && streamWeb.TransformStre
 import { resolveWorkspaceChatHistoryUserEmailFilter } from './chats-router';
 
 describe('resolveWorkspaceChatHistoryUserEmailFilter', () => {
-  it('shares chat history with every subscriber authorized for the workspace', () => {
-    expect(
-      resolveWorkspaceChatHistoryUserEmailFilter({
-        workspaceId: 'workspace-1',
-        remoteAuthUserEmail: 'creator@example.com',
-      })
-    ).toBeUndefined();
-  });
+  it.each(['creator@example.com', 'authorized-member@example.com'])(
+    'omits creator filtering for workspace history requested by %s',
+    remoteAuthUserEmail => {
+      expect(
+        resolveWorkspaceChatHistoryUserEmailFilter({
+          workspaceId: 'workspace-1',
+          remoteAuthUserEmail,
+        })
+      ).toBeUndefined();
+    }
+  );
 
   it('preserves creator isolation for unscoped chat history', () => {
     expect(
       resolveWorkspaceChatHistoryUserEmailFilter({
+        remoteAuthUserEmail: ' Creator@Example.com ',
+      })
+    ).toBe('creator@example.com');
+  });
+
+  it.each(['', '   '])('keeps creator filtering for an empty workspace %j', workspaceId => {
+    expect(
+      resolveWorkspaceChatHistoryUserEmailFilter({
+        workspaceId,
         remoteAuthUserEmail: ' Creator@Example.com ',
       })
     ).toBe('creator@example.com');

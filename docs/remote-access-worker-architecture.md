@@ -74,7 +74,8 @@ stateDiagram-v2
 
 ## Workspace chat visibility
 
-Authentication and workspace authorization happen before chat history reaches the desktop runtime.
+Required authorization contract: authentication and workspace authorization must happen before
+chat history reaches the desktop runtime.
 After that boundary succeeds, chats are shared workspace records: every authenticated subscriber
 authorized for the same workspace and agent can list and open them, regardless of which subscriber
 created the session. The desktop chat list therefore applies `workspaceId` filtering without an
@@ -83,6 +84,15 @@ additional creator-email filter. Unscoped history queries may retain creator-ema
 Notification recipients and chat participant labels are presentation and delivery metadata; they
 do not grant workspace access. Knowing a `workspaceId`, `sessionId`, or participant email never
 bypasses the consolidated remote-scope middleware.
+
+The creator-email filter helper is not an authorization check. Its unit tests cover only filter
+selection, including blank workspace IDs; they do not prove workspace membership, session scope,
+or access to another user's records. Validation must separately exercise newly created tasks and
+chats as an already-authorized non-owner, deny a notification-only user and a cross-scope request,
+and verify that creation does not automatically add subscribers to chat participants. The positive
+control must succeed: a missing record or unavailable tunnel is not evidence of access denial.
+Production account checks are supporting evidence only when the changed local runtime has not
+been exercised through the same product path.
 
 ## Realtime source authorization
 

@@ -38,15 +38,56 @@ jest.mock('../services/package/aglit-reference-api-key-service', () => ({
 }));
 jest.mock('../services/workspace/workspace-service', () => ({
   getManagedResourcesSnapshot: jest.fn(),
+  getManagedWorkspaceDeviceAssignments: jest.fn(),
   resolveManagedWorkspacePrimaryAgentId: jest.fn(),
 }));
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { __testOnly__ } = require('./remote-api-access-security-middleware');
+const { __testOnly__, registeredDeviceScopeMiddleware } = require('./remote-api-access-security-middleware');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { AgentManagementService } = require('../services/agent/agent-management-service');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { getManagedResourcesSnapshot } = require('../services/workspace/workspace-service');
+
+describe('registered device request scope', () => {
+  const run = async (query: Record<string, unknown>, body = {}) => {
+    const req: any = { query, body, headers: {}, params: {}, get: () => undefined };
+    const res: any = { status: jest.fn(function (this: any, code: number) { this.statusCode = code; return this; }), json: jest.fn() };
+    const next = jest.fn();
+    await registeredDeviceScopeMiddleware(req, res, next);
+    return { req, res, next };
+  };
+
+  it('rejects a selected device without explicit employee and workspace scope', async () => {
+    const { res, next } = await run({ registeredDeviceId: 'phone' });
+    expect(res.statusCode).toBe(400);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('rejects conflicting selected devices before assignment lookup', async () => {
+    const { res, next } = await run({ registeredDeviceId: 'phone', agentId: 'agle' }, { registeredDeviceId: 'other-phone' });
+    expect(res.statusCode).toBe(400);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('rejects conflicting employee scopes before assignment lookup', async () => {
+    const { res, next } = await run({ registeredDeviceId: 'phone', agentId: 'agle' }, { agentId: 'other-employee' });
+    expect(res.statusCode).toBe(400);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when code-owned assignments are unavailable', async () => {
+    const { getManagedWorkspaceDeviceAssignments } = require('../services/workspace/workspace-service');
+    const { FileStorageManager } = require('../services/core/file-storage-manager');
+    container.registerInstance(FileStorageManager, {});
+    getManagedWorkspaceDeviceAssignments.mockRejectedValueOnce(new Error('unavailable'));
+    const { res, next } = await run({
+      registeredDeviceId: 'phone', agentId: 'agle', workspaceId: 'workspace', deviceId: 'laptop',
+    });
+    expect(res.statusCode).toBe(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+});
 
 describe('remote-api-access-security-middleware workspace email session identity', () => {
   it('uses nested tool workspace scope and rejects conflicting explicit scopes', () => {

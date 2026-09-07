@@ -328,7 +328,7 @@ const coerceDevBundleVersion = (sourceVersion: string | null, signature: string 
   const patch = baseParts[2] ?? 0;
   const build =
     typeof signature === 'string' && signature.length >= 8
-      ? parseInt(signature.slice(0, 8), 16) % 100000
+      ? parseInt(signature.slice(0, 8), 16) % 65536
       : 0;
   return `${major}.${minor}.${patch}.${build}`;
 };
@@ -354,13 +354,17 @@ const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; pa
     const sourceVersion = readExtensionVersion(sourcePath);
     const targetVersion = readExtensionVersion(CHROME_EXTENSION_TARGET_PATH);
     const sourceSignature = computeExtensionBundleSignature(sourcePath);
+    const expectedVersion =
+      process.env.NODE_ENV !== 'production'
+        ? coerceDevBundleVersion(sourceVersion, sourceSignature)
+        : sourceVersion;
     const signaturePath = path.join(CHROME_EXTENSION_TARGET_PATH, '.bundle-signature');
     const targetSignature = fs.existsSync(signaturePath)
       ? fs.readFileSync(signaturePath, 'utf8').trim()
       : null;
     const shouldCopy =
       !fs.existsSync(CHROME_EXTENSION_TARGET_PATH) ||
-      sourceVersion !== targetVersion ||
+      expectedVersion !== targetVersion ||
       Boolean(sourceSignature && sourceSignature !== targetSignature);
 
     if (shouldCopy) {
@@ -368,8 +372,7 @@ const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; pa
       fs.mkdirSync(CHROME_EXTENSION_TARGET_PATH, { recursive: true });
       fs.cpSync(sourcePath, CHROME_EXTENSION_TARGET_PATH, { recursive: true });
       if (process.env.NODE_ENV !== 'production') {
-        const devVersion = coerceDevBundleVersion(sourceVersion, sourceSignature);
-        writeExtensionVersion(CHROME_EXTENSION_TARGET_PATH, devVersion);
+        writeExtensionVersion(CHROME_EXTENSION_TARGET_PATH, expectedVersion!);
       }
       if (sourceSignature) {
         fs.writeFileSync(signaturePath, sourceSignature, 'utf8');
@@ -4853,7 +4856,9 @@ export function createSystemRouter(
       extensionRecord?.path && typeof extensionRecord.path === 'string'
         ? readExtensionVersion(extensionRecord.path)
         : null;
-    const installedVersion = installedVersionFromPath ?? extensionStatus?.extensionVersion ?? null;
+    // The live native connection is authoritative; another profile or an unloaded
+    // on-disk update can have a different manifest version.
+    const installedVersion = extensionStatus?.extensionVersion ?? installedVersionFromPath ?? null;
     const normalizedUserDataPath = PathManager.getUserDataPath().replace(/\\/g, '/').toLowerCase();
     const preferredHostName = normalizedUserDataPath.includes('aglit ai (dev)')
       ? NATIVE_HOST_NAMES.dev

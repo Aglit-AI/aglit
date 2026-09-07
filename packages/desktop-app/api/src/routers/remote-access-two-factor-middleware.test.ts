@@ -107,6 +107,8 @@ const invoke = async (handler: RequestHandler, req: any) => {
 describe('requireTwoFactorSession (security)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    verifyRemoteWorkerIdentity.mockReturnValue({ ok: false });
+    verifyRemoteWorkerEmailIdentity.mockReturnValue({ ok: false });
     mockSystemSettingsService.isAnywhereAccessTwoFactorRequired.mockResolvedValue(true);
     mockRemoteSessionService.validateSessionToken.mockResolvedValue({
       session: { sessionId: 's1' },
@@ -276,6 +278,40 @@ describe('requireTwoFactorSession (security)', () => {
     expect(res.body).toBeUndefined();
     expect(mockRemoteSessionService.validateSessionToken).not.toHaveBeenCalled();
     expect(mockRemoteSessionService.findActiveSessionForDevice).not.toHaveBeenCalled();
+  });
+
+  it.each(['email', 'full'])('decrypts %s worker-signed viewer bodies before scope authorization', async signature => {
+    const verified = { ok: true, claims: { email: 'user@example.com', userId: null, authMode: 'email' } };
+    verifyRemoteWorkerEmailIdentity.mockReturnValue(verified);
+    if (signature === 'full') verifyRemoteWorkerIdentity.mockReturnValue(verified);
+    const encryptedBody = { _aglitEncrypted: true, ciphertext: 'encrypted-device-scope' };
+    const plaintext = { registeredDeviceId: 'assigned-phone', workspaceId: 'workspace-1' };
+    mockRemoteSessionService.isEncryptedEnvelope.mockImplementation(
+      ((payload: unknown) => payload === encryptedBody) as any
+    );
+    mockRemoteSessionService.decryptPayloadWithKey.mockReturnValue(plaintext);
+    const req: any = {
+      method: 'POST',
+      path: '/chats/remote-desktop/webrtc/connect',
+      originalUrl: '/chats/remote-desktop/webrtc/connect',
+      remoteUser: { email: 'user@example.com' },
+      body: encryptedBody,
+      get: (name: string) => name.toLowerCase() === 'x-aglit-remote-session' ? 'remote' : undefined,
+      query: {},
+      headers: {
+        'x-aglit-remote-session': 'remote',
+        'x-aglit-public-chat-session': 'scoped-session-1',
+      },
+      ip: '1.2.3.4',
+      socket: { remoteAddress: '1.2.3.4' },
+    };
+    const { res, next } = await invoke(requireTwoFactorSession, req);
+    expect(res.statusCode).toBe(200);
+    expect(mockRemoteSessionService.validateSessionToken).toHaveBeenCalled();
+    expect(mockRemoteSessionService.decryptPayloadWithKey).toHaveBeenCalledWith(Buffer.from('k'), encryptedBody);
+    expect(req.body).toEqual(plaintext);
+    expect(req.encryptionKey).toEqual(Buffer.from('k'));
+    expect(next).toHaveBeenCalledTimes(1);
   });
 
   it('bypasses viewer session binding for a fully signed internal control request', async () => {

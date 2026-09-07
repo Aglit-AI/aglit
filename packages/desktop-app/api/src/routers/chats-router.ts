@@ -1,3 +1,6 @@
+import managedDeviceRegistrations from '../../../../public-api/src/worker/registered-device-catalog.json';
+import { resolveEmployeeDeviceInventory } from '../services/devices/registered-device-service';
+import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import multer from 'multer';
@@ -2049,6 +2052,28 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
+  const listEmployeeStreamDevicesHandler = async (req: Request, res: Response) => {
+    const workspaceId = typeof req.query.workspaceId === 'string' ? req.query.workspaceId.trim() : '';
+    const agentId = typeof req.query.agentId === 'string' ? req.query.agentId.trim() : '';
+    const primaryLaptopDeviceId = typeof req.query.deviceId === 'string' ? req.query.deviceId.trim() : '';
+    if (!workspaceId || !agentId || !primaryLaptopDeviceId) {
+      return res.status(400).json({ error: 'Explicit workspaceId, agentId, and deviceId are required' });
+    }
+    let assignments;
+    try {
+      assignments = await getManagedWorkspaceDeviceAssignments(storageManager, workspaceId);
+    } catch {
+      return res.status(503).json({ error: 'Workspace device registration is unavailable' });
+    }
+    try {
+      return res.json(resolveEmployeeDeviceInventory(managedDeviceRegistrations, assignments, {
+        workspaceId, agentId, primaryLaptopDeviceId,
+      }));
+    } catch {
+      return res.status(403).json({ error: 'No registered device assignment matches this employee scope' });
+    }
+  };
+
   const startDesktopLiveStreamHandler = async (req: Request, res: Response) => {
     try {
       if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
@@ -2213,6 +2238,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/:sessionId/remote-camera/stop',
       method: 'POST',
       handler: stopRemoteCameraHandler,
+    },
+    {
+      path: '/:sessionId/live-streams/devices',
+      method: 'GET',
+      handler: listEmployeeStreamDevicesHandler,
     },
     {
       path: '/:sessionId/live-streams/desktop/start',

@@ -12,6 +12,9 @@ import {
   matchRoute,
 } from '@aglit-ai/types';
 import { container } from 'tsyringe';
+import registeredDeviceCatalogSource from '../../../../public-api/src/worker/registered-device-catalog.json';
+import { normalizeRegisteredDeviceCatalog } from '../../../../public-api/src/worker/registered-device-catalog';
+import { resolveAssignedDeviceConnection } from '../services/devices/registered-device-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -25,6 +28,7 @@ import { validateAgentOrAglitApiKey } from '../services/package/aglit-reference-
 import { resolveAglitReferenceAccessByApiKey } from '../services/package/aglit-reference-api-key-service';
 import {
   getManagedResourcesSnapshot,
+  getManagedWorkspaceDeviceAssignments,
   resolveManagedWorkspacePrimaryAgentId,
 } from '../services/workspace/workspace-service';
 import {
@@ -78,6 +82,13 @@ export type RemoteAccessSecurityMode = 'mcp' | 'remote';
  * Extended request with agent information
  */
 export interface RemoteAccessRequest extends SubdomainRequest {
+  /** Private native binding produced only after consolidated authorization. */
+  registeredDeviceTarget?: {
+    deviceId: string;
+    workspaceId: string;
+    primaryLaptopDeviceId: string;
+    connection: import('../../../../public-api/src/worker/registered-device-catalog').RegisteredDeviceConnection;
+  };
   agentId?: string;
   agent?: any;
   remoteUser?: {
@@ -1065,6 +1076,66 @@ export function clearAllAgentConfigCache(): void {
  * - Consistent implementation: same logic for MCP and Chat
  * - Audit logging: all security events logged
  */
+/** Assignment authorization shared by remote requests and the local publisher.
+ * Authentication and transport restrictions remain in the enclosing runtime boundary.
+ * This middleware must run after decryption and before any capture or input handler.
+ */
+export async function registeredDeviceScopeMiddleware(
+  req: RemoteAccessRequest, res: Response, next: NextFunction
+): Promise<void> {
+  if (req.body?.registeredDeviceId === undefined && req.query?.registeredDeviceId === undefined &&
+      req.body?.target?.registeredDeviceId === undefined) {
+    next();
+    return;
+  }
+  const requestedWorkspaceId = extractRequestedWorkspaceId(req);
+  const requestedDeviceId = extractRequestedDeviceId(req);
+  const agentIds = [req.agentId, req.body?.agentId, req.query?.agentId]
+    .filter(value => value !== undefined && value !== null);
+  if (agentIds.some(value => typeof value !== 'string' || !value.trim()) ||
+      new Set(agentIds).size > 1) {
+    res.status(400).json({ error: 'Conflicting or invalid employee agent scope' });
+    return;
+  }
+  const agentId = typeof agentIds[0] === 'string' ? agentIds[0] : null;
+  const selectedDeviceIds = [req.body?.registeredDeviceId, req.query?.registeredDeviceId,
+    req.body?.target?.registeredDeviceId].filter(value => value !== undefined);
+  if (selectedDeviceIds.some(value => typeof value !== 'string' || !value.trim()) ||
+      new Set(selectedDeviceIds).size > 1) {
+    res.status(400).json({ error: 'Conflicting or invalid registered device scope' });
+    return;
+  }
+  const selectedDeviceId = selectedDeviceIds[0];
+  if (selectedDeviceId !== undefined) {
+    if (typeof selectedDeviceId !== 'string' || !selectedDeviceId.trim() ||
+        !requestedDeviceId || !requestedWorkspaceId || !agentId) {
+      res.status(400).json({ error: 'Explicit registered device, workspace, laptop, and agent scope are required' });
+      return;
+    }
+    try {
+      const assignments = await getManagedWorkspaceDeviceAssignments(
+        container.resolve(FileStorageManager), requestedWorkspaceId
+      );
+      const connection = resolveAssignedDeviceConnection(
+        registeredDeviceCatalogSource, assignments,
+        { workspaceId: requestedWorkspaceId, agentId, primaryLaptopDeviceId: requestedDeviceId },
+        selectedDeviceId, 'screen_view', requestedDeviceId
+      );
+      req.agentId = agentId;
+      req.registeredDeviceTarget = {
+        deviceId: selectedDeviceId,
+        workspaceId: requestedWorkspaceId,
+        primaryLaptopDeviceId: requestedDeviceId,
+        connection,
+      };
+    } catch {
+      res.status(403).json({ error: 'Registered device access denied' });
+      return;
+    }
+  }
+  next();
+}
+
 export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityMode) {
   return async (req: RemoteAccessRequest, res: Response, next: NextFunction) => {
     const requestId = (req as any).requestId || Math.random().toString(36).substr(2, 9);
@@ -2091,12 +2162,52 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       //
       // There is now only one auth middleware the caller applies. The two-factor file
       // is an implementation detail under this consolidated entry point.
+      const nextWithRegisteredDeviceScope: NextFunction = async error => {
+        if (error) return next(error);
+        // Registered-device authorization must see the authenticated plaintext,
+        // before a handler can inspect or route its selected target.
+        const remoteSessions = container.resolve(RemoteSessionService);
+        if (remoteSessions.isEncryptedEnvelope(req.body)) {
+          if (!req.encryptionKey) {
+            res.status(400).json({ error: 'Encrypted request scope is unavailable' });
+            return;
+          }
+          try {
+            req.body = remoteSessions.decryptPayloadWithKey(req.encryptionKey, req.body);
+          } catch {
+            res.status(400).json({ error: 'Encrypted payload could not be decrypted' });
+            return;
+          }
+        }
+        if (hasConflictingToolWorkspace(req)) {
+          res.status(403).json({ error: 'Conflicting workspace scope.' });
+          return;
+        }
+        try {
+          const registeredDevice = normalizeRegisteredDeviceCatalog(registeredDeviceCatalogSource)
+            .devices.find(device => device.descriptor.deviceId === requestedDeviceId);
+          const workspaceAliases = getWorkspaceReferenceIdAliases(requestedWorkspaceId);
+          if (registeredDevice && workspaceAliases.size > 0 &&
+              !registeredDevice.workspaceIds.some(id => workspaceAliases.has(id))) {
+            res.status(403).json({
+              error: 'Forbidden',
+              code: 'REGISTERED_DEVICE_WORKSPACE_MISMATCH',
+              message: 'The registered device is outside the requested workspace.',
+            });
+            return;
+          }
+        } catch {
+          res.status(503).json({ error: 'Device registration is unavailable' });
+          return;
+        }
+        await registeredDeviceScopeMiddleware(req, res, next);
+      };
       if (mode === 'remote' && !isRemoteAccessAuthPath(req.path || req.originalUrl || '')) {
-        // requireTwoFactorSession will call next() or send 401 and not call next.
-        return requireTwoFactorSession(req, res, next);
+        // Validate the full session/signing/2FA boundary before checking registry routing.
+        return requireTwoFactorSession(req, res, nextWithRegisteredDeviceScope);
       }
 
-      next();
+      nextWithRegisteredDeviceScope();
     } catch (error) {
       console.error(`❌ [RemoteAccessSec] [${requestId}] Security middleware error:`, error);
       return res.status(500).json({

@@ -544,7 +544,11 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       userId: null,
       authMode: 'email',
     });
-    if (workerIdentityVerification.ok) {
+    const remoteSessionService = container.resolve(RemoteSessionService);
+    // Worker signatures authenticate transport, but an encrypted viewer body
+    // still requires its session key before downstream scope authorization.
+    const hasEncryptedBody = remoteSessionService.isEncryptedEnvelope(remoteReq.body);
+    if (workerIdentityVerification.ok && !hasEncryptedBody) {
       return next();
     }
 
@@ -557,12 +561,12 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       remoteReq.headers['x-aglit-public-chat-session'].trim().length > 0;
     if (
       workerEmailIdentityVerification.ok &&
+      !hasEncryptedBody &&
       (hasScopedPublicChatSession || isDeviceLatestFrameRequest(req))
     ) {
       return next();
     }
 
-    const remoteSessionService = container.resolve(RemoteSessionService);
     const { session, reason, token, source } = await validateSessionForRequest(
       remoteReq,
       remoteSessionService
