@@ -32,3 +32,26 @@ physical authenticated chat and stream-control validation remain open in AGLE-19
 The local-origin change passed nine focused resolver tests. It also requires fresh
 physical-device verification before deployment; a previous login screenshot does
 not validate the changed resolver.
+
+## Paired bridge runtime recovery
+
+The physical host had a current bridge script paired with an older
+`iphone-bridge-reliability.js`. Starting Metro forwarding failed with
+`trackConnections is not a function`; Metro itself remained healthy but its
+inspector listed no devices. Use the existing paired runtime installer rather
+than copying individual bridge files:
+
+```sh
+node packages/desktop-app/scripts/iphone/install-host-ios-device-bridge.js \
+  --target-host <physical-development-host> --update-runtime-only
+```
+
+This refreshes all required helper files and restarts the bridge while retaining
+its LaunchAgent settings. Verify bridge health, matching installed/source helper
+hashes, and the native app process afterward. Then restore forwarding through
+`p1_iphone` `start_metro_proxy` with the current target and tunnel addresses.
+
+During this recovery the app retained PID 52872, and both the physical iPhone and
+Pixel XL subsequently reappeared in the existing Metro inspector. The focused
+real-socket disconnect/shutdown test passed. This proves transport recovery only;
+it does not prove authenticated app behavior or the remaining control matrix.
