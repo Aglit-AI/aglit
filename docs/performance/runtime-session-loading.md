@@ -259,3 +259,43 @@ The same authenticated background page subsequently recovered: live 1440-pixel-w
 advanced to 241.033 seconds, with no recorded 5xx resource starts in its final 60-second window.
 The exact owned viewer was closed. No further restart was performed during that recovery.
 The original intermittent terminal delay and rollout readiness failure remain open issues.
+
+### Ten-tab reproduction — 2026-09-07 UTC
+
+User requested opening ten chats to reproduce the issue. Opened ten distinct existing chat
+sessions in dedicated background tabs of the authenticated Chrome profile, increasing from
+one to five to ten. No user-owned tabs were changed. All ten reported hidden documents,
+zero video elements, and no automation indicator. All ten owned tabs were closed afterward.
+
+This reproduced slow ordinary requests: chat hydration took 17–30 seconds, agent requests
+reached 23 seconds, and auth reached 11.8 seconds. Hidden tabs continued repeated chat,
+live-stream state, auth and tool requests. Browser timings showed both origin wait and queued
+duplicate reads: one agent request spent 20.1 seconds before `requestStart`, then 3.1 seconds
+waiting for headers. A chat response of approximately 28 KB compressed took 24.8 seconds,
+including 22.5 seconds waiting for headers. SSE lifetime measurements were excluded from
+ordinary-request latency conclusions.
+
+At the captured load, tunnel concurrency rose from roughly 16–20 to 32 across four healthy
+connections, below the configured supervisor pool limits. A two-second native sample captured
+230/315 main-thread samples in synchronous `uv_fs_read`/`pread` beneath a worker-message
+completion callback. This confirms remaining main-thread filesystem blocking under the
+multi-chat load; it does not establish which JavaScript reader accounts for every sample.
+A later filesystem trace showed session ownership/path resolution examining session-config
+paths under many agents, but did not overlap the same long read and cannot conclusively
+attribute that sample. Evidence: `/tmp/aglit-ten-chat-evidence.json`,
+`/tmp/aglit-ten-chat-sizes.json`, `/tmp/aglit-ten-tabs-runtime.sample.txt`, and
+`/tmp/aglit-ten-tabs-fs-usage.txt`.
+
+Encryption review: safe `/session-assets/` and `/session-live-streams/` reads explicitly bypass
+the response encryption wrapper after session validation. Signed-worker paths can also bypass
+that wrapper. Authentication and HTTPS remain applicable, but these assets are not protected
+by application-level end-to-end payload encryption. The terminal asset delay therefore cannot
+be attributed to encrypting that terminal payload. This audit is not a claim that all other
+payloads are encrypted.
+
+Normal desktop text uses native input dispatch with `forceHid`; clipboard updates are a
+separate message type. Browser paste handling includes an async Clipboard API fallback that
+can surface browser clipboard UI. The user's specific copy/paste indicator remains unidentified;
+its relationship to typing lag has not been established. Earlier supervisor logs measured a
+424 ms local input acceptance delay. Removing main-thread filesystem work and stopping redundant
+hidden-tab hydration are the next fixes to validate against this reproduction.
