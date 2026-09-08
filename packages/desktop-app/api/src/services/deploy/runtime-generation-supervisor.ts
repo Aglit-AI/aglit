@@ -9,6 +9,7 @@ import * as path from 'path';
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
 import { pipeline } from 'stream';
 
+import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
@@ -816,7 +817,8 @@ export const countLiveProviderSessionsOwnedByGeneration = (
   let ownedSessionCandidates = sessionIds;
   if (!ownedSessionCandidates) {
     try {
-      ownedSessionCandidates = fs.readdirSync(invocationDir)
+      ownedSessionCandidates = fs
+        .readdirSync(invocationDir)
         .filter(filename => filename.endsWith('.json'))
         .map(filename => filename.slice(0, -5));
     } catch (error) {
@@ -1840,8 +1842,8 @@ export class RuntimeGenerationSupervisor {
   private stateWriteTail: Promise<void> = Promise.resolve();
   private latestQueuedStateRevision = 0;
   private latestCommittedStateRevision = 0;
-  private readonly inFlightMoveInputKeys = new Set<string>();
-  private readonly latestQueuedMoveInputs = new Map<
+  private readonly inFlightVolatileInputKeys = new Set<string>();
+  private readonly latestQueuedVolatileInputs = new Map<
     string,
     {
       request: { agentId: string; sessionId: string };
@@ -1895,33 +1897,35 @@ export class RuntimeGenerationSupervisor {
     packet: Record<string, unknown>
   ): Promise<void> {
     const inputType = typeof packet.type === 'string' ? packet.type : 'unknown';
-    const moveInputKey =
-      inputType === 'move' ? `${request.agentId}\u001f${request.sessionId}` : null;
-    if (moveInputKey && this.inFlightMoveInputKeys.has(moveInputKey)) {
-      // Pointer moves are lossy and supersede one another. Keep only the newest position while
-      // the generation accepts the current move so a slow input route cannot accumulate hundreds
-      // of localhost requests ahead of clicks, keys, health probes, and deploy control traffic.
-      this.latestQueuedMoveInputs.set(moveInputKey, {
+    const volatileInputKey = publisherInputCoalesceKey(request, packet);
+    if (volatileInputKey && this.inFlightVolatileInputKeys.has(volatileInputKey)) {
+      // Bound pointer and scroll traffic until the generation accepts the current request.
+      // Keep the latest pointer position and accumulate queued scroll distance; otherwise
+      // scroll bursts flood localhost ahead of clicks, keys, and health probes.
+      this.latestQueuedVolatileInputs.set(volatileInputKey, {
         request: { ...request },
-        packet: { ...packet },
+        packet: coalescePublisherInput(
+          this.latestQueuedVolatileInputs.get(volatileInputKey)?.packet,
+          packet
+        ),
       });
       return;
     }
-    if (moveInputKey) {
-      this.inFlightMoveInputKeys.add(moveInputKey);
+    if (volatileInputKey) {
+      this.inFlightVolatileInputKeys.add(volatileInputKey);
     }
-    const releaseMoveInputSlot = (): void => {
-      if (!moveInputKey || !this.inFlightMoveInputKeys.delete(moveInputKey)) {
+    const releaseVolatileInputSlot = (): void => {
+      if (!volatileInputKey || !this.inFlightVolatileInputKeys.delete(volatileInputKey)) {
         return;
       }
-      const queued = this.latestQueuedMoveInputs.get(moveInputKey);
-      this.latestQueuedMoveInputs.delete(moveInputKey);
+      const queued = this.latestQueuedVolatileInputs.get(volatileInputKey);
+      this.latestQueuedVolatileInputs.delete(volatileInputKey);
       if (!queued) {
         return;
       }
       setImmediate(() => {
         void this.dispatchPersistentPublisherInput(queued.request, queued.packet).catch(error => {
-          console.warn('[DeploySupervisor] Coalesced desktop move dispatch failed:', error);
+          console.warn('[DeploySupervisor] Coalesced desktop input dispatch failed:', error);
         });
       });
     };
@@ -1933,7 +1937,7 @@ export class RuntimeGenerationSupervisor {
     const activeGeneration = this.getActiveGeneration();
     const generation = activeGeneration;
     if (!generation || generation.status === 'stopped' || generation.status === 'failed') {
-      releaseMoveInputSlot();
+      releaseVolatileInputSlot();
       throw new Error('No active runtime generation is available for desktop input');
     }
     const body = Buffer.from(JSON.stringify({ ...packet, agentId: request.agentId }), 'utf8');
@@ -1984,7 +1988,7 @@ export class RuntimeGenerationSupervisor {
           response.on('end', () => {
             const acceptMs = Date.now() - startedAt;
             const status = response.statusCode ?? 500;
-            releaseMoveInputSlot();
+            releaseVolatileInputSlot();
             if (status >= 200 && status < 300) {
               if (acceptMs >= PERSISTENT_PUBLISHER_SLOW_INPUT_MS) {
                 console.warn('[DeploySupervisor] Slow desktop input accept', {
@@ -2000,17 +2004,17 @@ export class RuntimeGenerationSupervisor {
               acceptMs,
             });
           });
-          response.on('error', releaseMoveInputSlot);
+          response.on('error', releaseVolatileInputSlot);
         }
       );
       upstream.setTimeout(timeoutMs, () => {
         if (settled) {
-          if (moveInputKey) {
+          if (volatileInputKey) {
             // Reliable click/key requests retain the old no-RST behavior. A superseded pointer
-            // move is safe to abandon after the volatile timeout, which bounds open sockets and
-            // immediately releases the newest coalesced cursor position.
+            // request can release its response socket after the volatile timeout, bounding sockets
+            // while releasing the next coalesced packet. Never replay the in-flight packet.
             upstream.destroy();
-            releaseMoveInputSlot();
+            releaseVolatileInputSlot();
           }
           // The localhost write already completed. Do not RST a generation that
           // is just slow to accept — that used to drop clicks and keystrokes.
@@ -2024,7 +2028,7 @@ export class RuntimeGenerationSupervisor {
         settle(error);
       });
       upstream.on('error', error => {
-        releaseMoveInputSlot();
+        releaseVolatileInputSlot();
         settle(error instanceof Error ? error : new Error(String(error)));
       });
       // Time-to-relay is the localhost write, not generation accept. Waiting for
@@ -2041,7 +2045,7 @@ export class RuntimeGenerationSupervisor {
         settle();
       });
     }).catch(error => {
-      releaseMoveInputSlot();
+      releaseVolatileInputSlot();
       throw error;
     });
   }
@@ -4508,7 +4512,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const tunnelProcess = provider.spawnTunnel({
         localPort: this.stableRemotePort,
         targetHost: `http://127.0.0.1:${this.stableRemotePort}`,
-        persistentLogPath: path.join(PathManager.getUserDataPath(), 'logs', 'cloudflare-connector.log'),
+        persistentLogPath: path.join(
+          PathManager.getUserDataPath(),
+          'logs',
+          'cloudflare-connector.log'
+        ),
         metadata: {
           purpose: 'user-remote-access',
           deviceId,
