@@ -1,3 +1,4 @@
+import { TaskAssignmentPreview } from './tools/response/system/TaskAssignmentPreview';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
@@ -246,7 +247,6 @@ import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
 import { ComputerMetricsResponse } from './tools/response/system/ComputerMetricsResponse';
 import { PauseUntilTaskPreview } from './tools/response/system/PauseUntilTaskPreview';
-import { EmployeeTaskHandoffPreview } from './tools/response/system/EmployeeTaskHandoffPreview';
 import {
   computeClickOverlay,
   resolveToolPreviewFrame,
@@ -2830,15 +2830,11 @@ function FormattedToolRequestAndResponseComponent({
     // System - Task (unified: create, update, delete, clone, list, get)
     case 'p1_task': {
       const taskAction = (args as { action?: string }).action;
-      if ((taskAction === 'create' || taskAction === 'run') && typeof (args as { employee_id?: unknown }).employee_id === 'string') {
-        return <EmployeeTaskHandoffPreview
-          args={args}
-          result={result}
-          isError={execution.isError}
-          _meta={componentPreviewMeta}
-          response={showResponse}
-        />;
+      if (taskAction === 'create' && typeof args.employee_id === 'string') {
+        return <TaskAssignmentPreview args={args} result={result} _meta={componentPreviewMeta}
+          isError={execution.isError} response={showResponse} />;
       }
+
       if (taskAction === 'pause_until') {
         return <PauseUntilTaskPreview
           args={args}

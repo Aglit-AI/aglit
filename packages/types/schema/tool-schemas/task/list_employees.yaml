@@ -23,6 +23,9 @@ $defs:
     properties:
       employee_id: { type: string }
       name: { type: string }
+      description:
+        type: string
+        description: Code-owned employee responsibilities and specialization; use alongside current capacity when allocating work.
       agent_id: { type: string }
       device_id:
         type: string

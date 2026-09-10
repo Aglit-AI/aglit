@@ -152,7 +152,8 @@ export async function listManagedEmployees(context?: ToolExecutionContext, works
   const describe = async (employee: typeof self) => {
     const profile = await getManagedWorkspaceAgent(storage, workspace.workspaceId!, employee.agentId);
     if (!profile?.name) throw new Error('The code-owned employee profile is unavailable');
-    return { employee_id: employee.employeeId, name: profile.name, agent_id: employee.agentId,
+    return { employee_id: employee.employeeId, name: profile.name,
+      description: profile.description ?? profile.shortDescription ?? '', agent_id: employee.agentId,
       device_id: employee.primaryLaptopDeviceId,
       ...(employee.managerEmployeeId ? { manager_employee_id: employee.managerEmployeeId } : {}) };
   };
@@ -286,6 +287,10 @@ export async function executeEmployeeTaskOperation(
         scope.workspaceId !== workspace.workspaceId || scope.agentId !== employee.agentId) {
       throw new Error('Employee task reference no longer matches the code-owned relationship');
     }
+  }
+  const managerProfile = await getManagedWorkspaceAgent(storage, workspace.workspaceId, manager.agentId);
+  if (reference.handoff && managerProfile?.name) {
+    reference.handoff = { ...reference.handoff, manager_name: managerProfile.name };
   }
   const taskService = container.resolve(TaskService);
   const canonicalTask = await ensureCanonicalManagerTask(taskService, reference, context.agentId, args);

@@ -1,3 +1,7 @@
+import { TaskAssignmentPreview } from '../tools/response/system/TaskAssignmentPreview';
+import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
+import { resolveToolPreviewMetadata } from '../utils/toolPreview';
+import { isLegacyEmployeeProjection } from './coordinationHistory';
 import {
   Fragment,
   memo,
@@ -30,7 +34,6 @@ import {
 } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
-import { getSharedChatSource, scopeSharedChatAssets, scopeSharedChatConversation, type SharedChatConversation } from '../dialog/sharedChatConversation';
 import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
@@ -72,7 +75,6 @@ import {
   stripAllTTSFormatting,
 } from '../utils/ttsTextUtils';
 import { MessageItem } from './TextMessageItem';
-import { EmployeeTaskReceiptCards, groupEmployeeReceiptsByTimelinePosition } from './PersistentEmployeeTaskCards';
 import { getChatCardKind, groupChatCards, isAgentOutputCard } from './chatCardModel';
 import {
   resolveCompletedTodoProofItem,
@@ -1691,7 +1693,7 @@ export function buildTimelineItems(
 }
 
 export interface TextChatTimelineItem {
-  type: 'message';
+  type: 'message' | 'task-assignment';
   timestamp: Date;
   data: any;
 }
@@ -1720,10 +1722,10 @@ interface TextChatTimelineProps {
 
   // Optional session override (for cases where session is managed by parent)
   sessionProp?: SessionConversation | null;
-  sharedConversations?: SharedChatConversation[];
 
   // Optional agent override (for remote chat where agent is not in store)
   agentOverride?: {
+    id?: string;
     name?: string;
     shortDescription?: string;
     examplePhrases?: Array<string | { phrase: string; tags?: string[] }>;
@@ -2519,45 +2521,6 @@ export function getMemoizedCollapsedTimelineFromSession(
 }
 
 /** Build each normal timeline before merging, so tools never attach to another speaker. */
-export function composeSharedChatTimeline(
-  managerItems: TextChatTimelineItem[], shared: SharedChatConversation[], options?: TimelineBuildOptions
-): TextChatTimelineItem[] {
-  if (!shared.length) return managerItems;
-  const employeeItems = shared.flatMap(entry => {
-    const conversation = scopeSharedChatConversation(entry);
-    return getMemoizedCollapsedTimelineFromSession(conversation, options).map(item => ({
-      ...item,
-      data: {
-        ...item.data,
-        metadata: {
-          ...item.data.metadata,
-          sharedChatSource: {
-            sessionId: entry.participant.sessionId, agentId: entry.participant.agentId,
-            deviceId: entry.participant.deviceId, workspaceId: entry.workspaceId,
-          },
-          ...(item.data.role === 'assistant' ? { author: {
-            kind: 'agent', id: entry.participant.agentId, displayName: entry.participant.displayName,
-          } } : {}),
-        },
-      },
-    }));
-  });
-  const nativeMessages = new Set(employeeItems.map(item => JSON.stringify([
-    item.data.metadata?.author?.id,
-    typeof item.data.content === 'string' ? item.data.content.replace(/\s+/g, ' ').trim() : item.data.content,
-  ])));
-  const visibleManagerItems = managerItems.filter(item =>
-    item.data.metadata?.source !== 'employee_task_report' || !nativeMessages.has(JSON.stringify([
-      item.data.metadata?.author?.id,
-      typeof item.data.content === 'string' ? item.data.content.replace(/\s+/g, ' ').trim() : item.data.content,
-    ]))
-  );
-  // Sequence numbers are local to each session. Only compare timestamps across sessions.
-  return [...visibleManagerItems, ...employeeItems].sort((a, b) =>
-    a.timestamp.getTime() - b.timestamp.getTime()
-  );
-}
-
 // Memoized carousel item to prevent re-renders during scroll
 
 export const TextChatTimeline = memo(function TextChatTimeline({
@@ -2566,7 +2529,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   agentId,
   todos,
   sessionProp,
-  sharedConversations,
   agentOverride = null,
   filteredExamplePhrases,
   formatTimestamp = (date: Date): string => defaultFormatTimestamp(date),
@@ -2954,17 +2916,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   } | null>(null);
   const displayItems = useMemo(() => {
     const collapsed = getMemoizedCollapsedTimelineItems(items, stableToolExecutions, session?.agentId);
-    const combined = composeSharedChatTimeline(collapsed, sharedConversations ?? [], {
-      includeHiddenMessages: effectiveShowHiddenMessages, hidePrewarmGreeting,
-    });
-    return conversationOnly && !effectiveShowHiddenMessages
+    const combined = effectiveShowHiddenMessages ? collapsed : collapsed.filter(item =>
+      !isLegacyEmployeeProjection(item.data)
+    );
+    const visible = conversationOnly && !effectiveShowHiddenMessages
       ? combined.filter(item => getChatCardKind(item.data) !== 'thought')
       : combined;
-  }, [items, stableToolExecutions, session?.agentId, sharedConversations, conversationOnly, effectiveShowHiddenMessages, hidePrewarmGreeting]);
-  const employeeReceiptsByPosition = useMemo(
-    () => groupEmployeeReceiptsByTimelinePosition(session.sessionContext?.employeeTaskCards, displayItems),
-    [session.sessionContext?.employeeTaskCards, displayItems]
-  );
+    return addTaskAssignmentEntries(visible, stableToolExecutions);
+  }, [items, stableToolExecutions, session?.agentId, conversationOnly, effectiveShowHiddenMessages, hidePrewarmGreeting]);
   const latestAssistantMessage = useMemo(() => {
     for (let i = displayItems.length - 1; i >= 0; i--) {
       const item = displayItems[i];
@@ -3622,17 +3581,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       };
 
       try {
-        const source = getSharedChatSource(tool);
-        if (source) {
-          const { getRuntimeAPI } = await import('../../../api/runtime-api');
-          const result = await getRuntimeAPI().getChat(source.sessionId, source.agentId, {
-            includeMessages: false, includeToolExecutions: true, includeFullToolData: true,
-          }, source.workspaceId, source.deviceId);
-          const hydrated = extractToolFromConversation((result.conversation ?? result.chat) as SessionConversation | undefined);
-          if (hydrated) setSelectedTool(previous => previous?.id === tool.id
-            ? { ...hydrated, result: scopeSharedChatAssets(hydrated.result, source), metadata: { ...hydrated.metadata, sharedChatSource: { ...source } } } : previous);
-          return;
-        }
         const offset = resolveToolExecutionOffset(tool);
         const targetAgentId = session.agentId || agentId;
         if (!targetAgentId) {
@@ -3907,12 +3855,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     item: TextChatTimelineItem,
     index: number
   ): React.JSX.Element | null => {
+    if (item.type === 'task-assignment') {
+      const tool = item.data as ToolExecutionRecord;
+      return <div className="px-1 sm:px-3" data-task-assignment-entry>
+        <TaskAssignmentPreview args={tool.arguments} result={tool.result} managerName={session.agentName}
+          _meta={resolveToolPreviewMetadata(tool)} isError={tool.isError} response={tool.result != null} />
+      </div>;
+    }
     const messageData = item.data as AssistantMessageWithChain;
-    const source = getSharedChatSource(messageData);
-    const sourceConversation = source ? sharedConversations?.find(entry =>
-      entry.participant.sessionId === source.sessionId && entry.participant.deviceId === source.deviceId
-    ) : undefined;
-    const presentationSession = sourceConversation ? scopeSharedChatConversation(sourceConversation) : session;
     const isAssistant = messageData?.role === 'assistant';
     const hasToolActivity = Array.isArray(messageData?.tools) && messageData.tools.length > 0;
     const isLatest = Boolean(
@@ -3933,11 +3883,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     return (
       <>
-      <EmployeeTaskReceiptCards cards={employeeReceiptsByPosition.get(index)} />
       <MessageItem
         item={item}
         index={index}
-        session={presentationSession}
+        session={session}
         latestAssistantMessage={latestAssistantCard}
         collapsedMessages={collapsedMessages}
         onToggleMessageCollapsed={onToggleMessageCollapsed}
@@ -3948,7 +3897,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         isSessionActive={isAssistantTurnActive}
         wasSessionManuallyStopped={wasSessionManuallyStopped}
         truncateToOneLine={shouldTruncate}
-        agentName={sourceConversation?.participant.displayName ?? agentName}
+        agentName={agentName}
         pendingToolApproval={pendingToolApproval}
         approvingToolId={approvingToolId}
         compactSpacing={compactSizing}
@@ -4584,7 +4533,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ) : (
             renderedItems
           )}
-          <EmployeeTaskReceiptCards cards={employeeReceiptsByPosition.get(displayItems.length)} />
           {streamingTextElement}
           {pendingApprovalBannerElement}
         </div>
@@ -4627,11 +4575,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           onClose={() => {
             setSelectedTool(null);
           }}
-          sessionId={getSharedChatSource(selectedTool)?.sessionId ?? session.id ?? sessionId}
-          resolveAssetUrl={path => {
-            const source = getSharedChatSource(selectedTool);
-            return source ? scopeSharedChatAssets(path, source) : path;
-          }}
+          sessionId={session.id ?? sessionId}
         />
       )}
     </Fragment>

@@ -67,8 +67,8 @@ async function main() {
     Boolean
   )) {
     assert.ok(
-      entry?.employee_id && entry.agent_id && entry.device_id && entry.name,
-      'Directory must expose explicit routing and employee metadata'
+      entry?.employee_id && entry.agent_id && entry.device_id && entry.name && entry.description?.trim(),
+      'Directory must expose explicit routing, employee names, and code-owned descriptions'
     );
   }
   if (directory?.manager)

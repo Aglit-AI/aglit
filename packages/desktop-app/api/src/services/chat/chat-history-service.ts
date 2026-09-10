@@ -2640,17 +2640,6 @@ export class ChatHistoryService {
     );
 
     if (conversation) {
-      // Project after grouped history is assembled so pagination and canonical/agent
-      // timeline slices cannot erase the originating manager's durable receipts.
-      const { loadEmployeeTaskCards } = await import('./employee-task-card-projection');
-      conversation.sessionContext = {
-        ...conversation.sessionContext,
-        employeeTaskCards: await loadEmployeeTaskCards(
-          this.storageManager.getFullFilePath(['agents', conversation.agentId, 'sessions', sessionId], { ensureParent: false }),
-          this.storageManager,
-          conversation.sessionContext?.workspaceId
-        ),
-      };
       if (!hydrationOptions.includeMessages && !hydrationOptions.includeToolExecutions) {
         if (this.conversationCache.size >= ChatHistoryService.CONVERSATION_CACHE_MAX_SIZE) {
           const firstKey = this.conversationCache.keys().next().value;
@@ -4679,8 +4668,6 @@ ${toolsList}
       `📊 [SessionHistoryService] Loaded ${executions.length} tool executions from session timeline`
     );
 
-    const { hydrateEmployeeTaskCards } = await import('./employee-task-card-history');
-    await hydrateEmployeeTaskCards(executions, sessionPath, this.storageManager);
     return executions;
   }
   private async loadLiveStreamSnapshots(

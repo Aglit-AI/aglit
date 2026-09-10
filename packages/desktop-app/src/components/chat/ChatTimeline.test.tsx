@@ -8,7 +8,6 @@ import { fireEvent } from '@testing-library/react';
 
 import { ChatTimeline } from './ChatTimeline';
 import {
-  composeSharedChatTimeline,
   TIMELINE_TOOL_CACHE_LIMIT,
   type TextChatTimelineItem,
   boundTimelineToolExecutions,
@@ -3025,47 +3024,5 @@ describe('timeline memo cache', () => {
       lastActivity: new Date('2026-09-03T12:00:10.000Z'),
     } as any);
     expect(second).toBe(first);
-  });
-});
-
-
-describe('shared participant normal timeline', () => {
-  it('retains native employee tools and authors while removing the matching report copy', () => {
-    const timestamp = new Date('2026-09-09T08:00:00Z');
-    const tool = {
-      id: 'employee-tool', toolName: 'p1_terminal', arguments: { action: 'type', text: 'git status' },
-      result: { output: 'clean' }, timestamp, isError: false,
-      metadata: { displayName: 'Terminal', toolReason: 'Check checkout' },
-    } as any;
-    const participant = { agentId: 'agle', deviceId: 'employee-device', sessionId: 'employee-session', displayName: 'Agle' } as any;
-    const shared = { participant, workspaceId: 'workspace', conversation: {
-      id: participant.sessionId, agentId: participant.agentId, agentName: 'Agle', startTime: timestamp,
-      messages: [
-        { role: 'user', content: 'Check checkout', timestamp: new Date(timestamp.getTime() - 1000) },
-        { role: 'assistant', content: 'The checkout is clean.', timestamp, messageType: 'message' },
-      ], toolExecutions: [tool],
-    } as any };
-    const report = { type: 'message', timestamp, data: {
-      role: 'user', content: 'The checkout is clean.', metadata: {
-        source: 'employee_task_report', author: { kind: 'agent', id: 'agle', displayName: 'Agle' },
-      },
-    } } as any;
-    const result = composeSharedChatTimeline([report], [shared]);
-    const answer = result.find(item => item.data.content === 'The checkout is clean.');
-    expect(result.filter(item => item.data.content === 'The checkout is clean.')).toHaveLength(1);
-    expect(answer?.data.metadata.author.id).toBe('agle');
-    const tools = result.flatMap(item => item.data.tools ?? []);
-    expect(tools.map(tool => tool.id)).toContain('employee-tool');
-    expect(tools.find(tool => tool.id === 'employee-tool').metadata.sharedChatSource).toEqual({
-      sessionId: 'employee-session', agentId: 'agle', deviceId: 'employee-device', workspaceId: 'workspace',
-    });
-    expect(tool.metadata.sharedChatSource).toBeUndefined();
-  });
-
-  it('keeps reports visible until employee history actually arrives', () => {
-    const report = { type: 'message', timestamp: new Date(), data: {
-      content: 'Still checking.', metadata: { source: 'employee_task_report' },
-    } } as any;
-    expect(composeSharedChatTimeline([report], [])).toEqual([report]);
   });
 });

@@ -294,13 +294,12 @@ export function useTerminalStream({
   hideUserActionsFromAgent = false,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
   const explicitScope = useMemo(() => {
-    const source = metadata?.sharedChatSource as Record<string, unknown> | undefined;
-    const candidate = source ?? metadata;
+    const candidate = metadata;
     return {
       deviceId: typeof candidate?.deviceId === 'string' ? candidate.deviceId : undefined,
       workspaceId: typeof candidate?.workspaceId === 'string' ? candidate.workspaceId : undefined,
     };
-  }, [metadata?.sharedChatSource, metadata?.deviceId, metadata?.workspaceId]);
+  }, [metadata?.deviceId, metadata?.workspaceId]);
   // Resolve terminal ID from various sources
   const metadataRecord = useMemo(() => {
     if (metadata && typeof metadata === 'object') {

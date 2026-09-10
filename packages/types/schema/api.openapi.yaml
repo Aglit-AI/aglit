@@ -3534,9 +3534,12 @@ components:
   schemas:
     EmployeeTaskHandoff:
       type: object
-      description: Backend-owned presentation receipt for a persistent employee task card in web and mobile chat. Admission is distinct from task lifecycle and tool success.
+      description: Backend-owned presentation metadata for an assignment tool preview in web and mobile chat. Admission is distinct from task lifecycle and tool success.
       required: [employee_id, employee_name, task_id, admission_status, estimated_duration_minutes, estimate_source]
       properties:
+        manager_name:
+          type: string
+          description: Assigning manager name from the code-owned workspace profile; presentation only.
         employee_id:
           type: string
         employee_name:
@@ -4765,22 +4768,6 @@ components:
         score:
           type: number
 
-    EmployeeTaskCard:
-      type: object
-      additionalProperties: false
-      required: [handoff, createdAt, updatedAt]
-      properties:
-        handoff:
-          $ref: '#/components/schemas/EmployeeTaskHandoff'
-        createdAt:
-          type: string
-          format: date-time
-          nullable: true
-          description: Persisted creation time; null for legacy receipts without creation evidence. Never inferred from receipt updates.
-        updatedAt:
-          type: string
-          format: date-time
-
     Conversation:
       type: object
       required: [id, agentId, messages]
@@ -4824,12 +4811,6 @@ components:
         sessionContext:
           type: object
           additionalProperties: true
-          properties:
-            employeeTaskCards:
-              type: array
-              description: Authorized local receipts for this originating manager session, independent of message and tool pagination.
-              items:
-                $ref: '#/components/schemas/EmployeeTaskCard'
         liveStreamSnapshots:
           type: object
         followUpSuggestions:

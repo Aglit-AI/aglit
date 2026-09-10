@@ -248,11 +248,8 @@ export interface SessionRecording {
 /**
  * Session-level context information
  */
-export type EmployeeTaskCard = import('./generated/desktop-api-types').components['schemas']['EmployeeTaskCard'];
 
 export interface SessionContext {
-  /** Local authorized manager receipts, independent of paginated timeline tools. */
-  employeeTaskCards?: EmployeeTaskCard[];
   /** Provenance for the displayed conversation title. Only `explicit` was persisted intentionally. */
   titleSource?: 'explicit' | 'first_message' | 'external_mcp' | 'tool' | 'session_id';
   workspaceId?: string; // Workspace reference this session was started under

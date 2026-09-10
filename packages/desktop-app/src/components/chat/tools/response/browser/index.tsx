@@ -588,116 +588,21 @@ BrowserSelectFileResponse.displayName = 'BrowserSelectFileResponse';
 export { BrowserNavigateResponse as BrowserOpenTabResponse } from './BrowserNavigateResponse';
 
 // p1_browser (action=close_tab)
-export const BrowserCloseTabResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+export const BrowserCloseTabResponse = memo(({ result, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
-  const result = extractTypedOutput<{
-    success?: boolean;
-    operation?: string;
-    result?: unknown;
-    consoleOutput?: string[];
-    error?: string;
-    tabs?: unknown[];
-    activeTabIndex?: number;
-    tabIndex?: number;
-    url?: string;
-    title?: string;
-    remainingTabs?: number;
-    logs?: unknown[];
-    totalCount?: number;
-    page?: number;
-    fileName?: string;
-    fileSize?: number;
-    fileType?: string;
-    streamId?: string;
-    filePath?: string;
-    status?: string;
-    progress?: number;
-  }>(_meta?.result, _meta);
-  const {
-    success,
-    operation,
-    actionResult,
-    consoleOutput,
-    error,
-    tabs,
-    activeTabIndex,
-    tabIndex: resultTabIndex,
-    url,
-    title,
-    remainingTabs,
-    logs,
-    totalCount,
-    page,
-    fileName,
-    fileSize,
-    fileType,
-    streamId,
-    filePath,
-    status,
-    progress,
-  } = {
-    success: result?.success,
-    operation: result?.operation,
-    actionResult: result?.result,
-    consoleOutput: result?.consoleOutput,
-    error: result?.error,
-    tabs: result?.tabs,
-    activeTabIndex: result?.activeTabIndex,
-    tabIndex: result?.tabIndex,
-    url: result?.url,
-    title: result?.title,
-    remainingTabs: result?.remainingTabs,
-    logs: result?.logs,
-    totalCount: result?.totalCount,
-    page: result?.page,
-    fileName: result?.fileName,
-    fileSize: result?.fileSize,
-    fileType: result?.fileType,
-    streamId: result?.streamId,
-    filePath: result?.filePath,
-    status: result?.status,
-    progress: result?.progress,
-  };
-  const tabIndex = args.tabIndex as number | undefined;
-  const appIcon =
-    typeof _meta?.appIcon === 'string' && _meta.appIcon.trim().length > 0
-      ? _meta.appIcon.trim()
-      : null;
+  const output = extractTypedOutput<{ success?: boolean; error?: string; title?: string; url?: string }>(result, _meta);
+  const failed = Boolean(isError || output?.success === false);
+  const appIcon = typeof _meta?.appIcon === 'string' ? _meta.appIcon : null;
   return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-1.5 text-neutral-950">
-        {isError ? <XCircle size={12} /> : <BrowserToolIcon appIcon={appIcon} />}
-        <span className="font-medium text-xs">
-          {tabIndex !== undefined
-            ? t('toolResponse.tabClosedNum', { num: tabIndex })
-            : t('toolResponse.tabClosed')}
+    <div className="space-y-1.5 text-neutral-950">
+      <div className="flex items-center gap-1.5">
+        {failed ? <XCircle size={12} /> : <BrowserToolIcon appIcon={appIcon} />}
+        <span className="text-xs font-medium">
+          {failed ? 'Could not close tab' : t('toolResponse.tabClosed')}
         </span>
       </div>
-      <KeyValueGrid
-        rows={[
-          { label: t('toolResponse.labels.success'), value: success },
-          { label: t('toolResponse.labels.operation'), value: operation },
-          { label: t('toolResponse.labels.result'), value: actionResult, mono: true },
-          { label: t('toolResponse.labels.console'), value: consoleOutput },
-          { label: t('toolResponse.labels.error'), value: error },
-          { label: t('toolResponse.labels.tabs'), value: tabs },
-          { label: t('toolResponse.labels.activeTab'), value: activeTabIndex },
-          { label: t('toolResponse.labels.tab'), value: resultTabIndex ?? tabIndex },
-          { label: t('toolResponse.labels.url'), value: url },
-          { label: t('toolResponse.labels.title'), value: title },
-          { label: t('toolResponse.labels.remaining'), value: remainingTabs },
-          { label: t('toolResponse.labels.logs'), value: logs },
-          { label: t('toolResponse.labels.total'), value: totalCount },
-          { label: t('toolResponse.labels.page'), value: page },
-          { label: t('toolResponse.labels.file'), value: fileName },
-          { label: t('toolResponse.labels.size'), value: fileSize },
-          { label: t('toolResponse.labels.type'), value: fileType },
-          { label: t('toolResponse.labels.stream'), value: streamId, mono: true },
-          { label: t('toolResponse.labels.path'), value: filePath, mono: true },
-          { label: t('toolResponse.labels.status'), value: status },
-          { label: t('toolResponse.labels.progress'), value: progress },
-        ]}
-      />
+      {failed && output?.error ? <p className="break-words text-xs">{output.error}</p> : null}
+      {!failed && output?.title ? <p className="break-words text-xs">{output.title}</p> : null}
     </div>
   );
 });

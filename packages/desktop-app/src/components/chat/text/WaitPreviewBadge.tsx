@@ -11,7 +11,7 @@ export const isWaitPreviewExecution = (tool: ToolExecutionRecord | null | undefi
     (tool.arguments as { action?: string } | undefined)?.action === 'wait'
   );
 
-export function WaitPreviewBadge({ execution }: { execution: ToolExecutionRecord }) {
+export function WaitPreviewBadge({ execution, overlay = true }: { execution: ToolExecutionRecord; overlay?: boolean }) {
   const [now, setNow] = useState(Date.now);
   const running = isToolExecutionPendingOrExecuting(execution);
   useEffect(() => {
@@ -34,7 +34,7 @@ export function WaitPreviewBadge({ execution }: { execution: ToolExecutionRecord
   return (
     <span
       data-wait-preview-badge
-      className="pointer-events-none absolute top-2 right-2 z-10 rounded-full border border-white/20 bg-black/75 px-2 py-1 text-[10px] font-medium tabular-nums text-white shadow-sm backdrop-blur-sm"
+      className={`pointer-events-none absolute top-0 right-2 z-10 rounded-full border border-white/20 bg-black/75 px-2 py-1 text-[10px] font-medium tabular-nums text-white shadow-sm backdrop-blur-sm ${overlay ? '-translate-y-1/2' : ''}`}
     >
       {execution.isError
         ? 'Wait interrupted'

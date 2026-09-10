@@ -1,3 +1,4 @@
+import { isTaskAssignment } from '../tools/response/system/TaskAssignmentPreview';
 /* eslint-disable max-lines */
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
@@ -55,7 +56,6 @@ import {
 } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import { TimelineToolPreviewProvider } from '../tool-previews/TimelineToolPreviewContext';
-import { PersistentEmployeeTaskCards, isEmployeeTaskExecution } from './PersistentEmployeeTaskCards';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { AGENT_INPUT_CARD_CLASS_NAME, ChatCard } from './ChatCard';
 import { WaitPreviewBadge, isWaitPreviewExecution } from './WaitPreviewBadge';
@@ -988,21 +988,6 @@ export const MessageItem = memo(function MessageItem({
     () => toolPillEntries.map(entry => entry.pillTool),
     [toolPillEntries]
   );
-  const latestFileEditPreviewTool = useMemo(() => {
-    if (!isAssistantMessage || truncateToOneLine) return null;
-    for (let index = toolPillDisplayTargets.length - 1; index >= 0; index -= 1) {
-      const tool = toolPillDisplayTargets[index];
-      const action = getRecord(tool.arguments)?.action;
-      if (
-        isPersistentFilePreviewExecution(tool) &&
-        (action === 'update' || action === 'patch' || action === 'revert') &&
-        hasMeaningfulInlineFormattedPreview(tool)
-      ) {
-        return tool;
-      }
-    }
-    return null;
-  }, [isAssistantMessage, toolPillDisplayTargets, truncateToOneLine]);
   const rawFormattedPreviewTool = useMemo(() => {
     if (!isAssistantMessage || truncateToOneLine) {
       return null;
@@ -1011,7 +996,7 @@ export const MessageItem = memo(function MessageItem({
       const candidate = toolPillDisplayTargets[index];
       if (
         candidate &&
-        !isEmployeeTaskExecution(candidate) &&
+        !isTaskAssignment(candidate) &&
         (!isFinalMessage || isPersistentFilePreviewExecution(candidate)) &&
         hasMeaningfulInlineFormattedPreview(candidate)
       ) {
@@ -1038,7 +1023,7 @@ export const MessageItem = memo(function MessageItem({
     );
     for (let previous = index - 1; previous >= 0; previous -= 1) {
       const tool = toolPillDisplayTargets[previous];
-      if (!isWaitPreviewExecution(tool) && hasMeaningfulInlineFormattedPreview(tool)) return tool;
+      if (!isTaskAssignment(tool) && !isWaitPreviewExecution(tool) && hasMeaningfulInlineFormattedPreview(tool)) return tool;
     }
     return null;
   }, [formattedPreviewTool, toolPillDisplayTargets]);
@@ -1390,10 +1375,9 @@ export const MessageItem = memo(function MessageItem({
 
           <AttachmentList session={session} attachments={visibleAttachments} />
 
-          {isAssistantMessage ? (
-            <PersistentEmployeeTaskCards tools={toolDisplayList} sessionTools={session.toolExecutions ?? tools}
-              projectedCards={session.sessionContext?.employeeTaskCards} />
-          ) : null}
+
+
+
 
           {(() => {
             if (isResponseOnlyCard && !formattedPreviewTool) {
@@ -1491,39 +1475,15 @@ export const MessageItem = memo(function MessageItem({
                     })}
                   </div>
                 ) : null}
-                {latestFileEditPreviewTool &&
-                (!formattedPreviewTool ||
-                  resolveToolExecutionKey(latestFileEditPreviewTool, 'formatted-preview') !==
-                    resolveToolExecutionKey(
-                      retainedWaitPreview ?? formattedPreviewTool,
-                      'formatted-preview'
-                    )) ? (
-                  <div
-                    data-prevent-assistant-dialog
-                    data-timeline-tool-preview-card
-                    data-retained-file-edit-preview
-                    className={`relative mt-3 w-full max-w-[56rem] overflow-hidden rounded-[14px] text-neutral-900 ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
-                  >
-                    <div className="h-full overflow-hidden">
-                      <TimelineToolPreviewProvider>
-                        <FormattedToolRequestAndResponse
-                          execution={latestFileEditPreviewTool}
-                          showRequest={true}
-                          showResponse={true}
-                          sessionId={session.id}
-                        />
-                      </TimelineToolPreviewProvider>
-                    </div>
-                  </div>
-                ) : null}
                 {formattedPreviewTool ? (
                   <div
                     data-prevent-assistant-dialog
                     data-timeline-tool-preview-card
                     data-wait-preview={isWaitPreviewExecution(formattedPreviewTool) || undefined}
-                    className={`relative mt-3 w-full overflow-hidden rounded-[14px] text-neutral-900 ${isWaitPreviewExecution(formattedPreviewTool) ? 'bg-neutral-50 ring-1 ring-inset ring-neutral-200' : 'max-w-[56rem]'} ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
+                    className={`relative mt-3 w-full max-w-[56rem] text-neutral-900 ${isWaitPreviewExecution(formattedPreviewTool) && !retainedWaitPreview ? 'min-h-6' : ''}`}
                   >
-                    <div className="h-full max-w-[56rem] overflow-hidden">
+                    {!isWaitPreviewExecution(formattedPreviewTool) || retainedWaitPreview ? (
+                    <div className={`overflow-hidden rounded-[14px] ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}>
                       <TimelineToolPreviewProvider>
                         <FormattedToolRequestAndResponse
                           execution={retainedWaitPreview ?? formattedPreviewTool}
@@ -1533,8 +1493,9 @@ export const MessageItem = memo(function MessageItem({
                         />
                       </TimelineToolPreviewProvider>
                     </div>
+                    ) : null}
                     {isWaitPreviewExecution(formattedPreviewTool) && (
-                      <WaitPreviewBadge execution={formattedPreviewTool} />
+                      <WaitPreviewBadge execution={formattedPreviewTool} overlay={Boolean(retainedWaitPreview)} />
                     )}
                   </div>
                 ) : null}
