@@ -1,3 +1,9 @@
+import * as publisherSupport from './cloudflareRealtimePublisherSupport';
+export {
+  waitForCloudflarePublisherMediaConnection,
+  type CloudflareRealtimePublisherOptions,
+} from './cloudflareRealtimePublisherSupport';
+
 import {
   establishCloudflareDataChannelTransport,
   renegotiateCloudflareDataChannelTransport,
@@ -8,10 +14,7 @@ import {
   CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
   CLOUDFLARE_REMOTE_DESKTOP_VIEWER_INPUT_CHANNEL,
   CLOUDFLARE_REMOTE_DESKTOP_VIDEO_TRACK,
-  type CloudflareRealtimeSessionApi,
   type CloudflareRealtimeSource,
-  type CloudflareRealtimeState,
-  type CloudflareRealtimeDisconnectDiagnostic,
   type RemoteDesktopInputPacket,
   type RemoteDesktopInputAck,
   type RemoteDesktopInputHeartbeat,
@@ -28,97 +31,14 @@ import {
   viewerHasRemoteDesktopControl,
   viewerReclaimsRemoteDesktopControlOnHello,
 } from './remoteDesktopInputControl';
-import {
-  collectCloudflareRealtimePeerStats,
-  createCloudflareRealtimeDisconnectDiagnostic,
-} from './cloudflareRealtimeDiagnostics';
+import { collectCloudflareRealtimePeerStats } from './cloudflareRealtimeDiagnostics';
 import {
   CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
-  getRemoteDesktopInputMaxAgeMs,
   shouldReconnectCloudflareRealtimeOnIceDisconnected,
 } from './cloudflareRealtimeReconnectPolicy';
 
-const RECONNECT_DELAY_MS = 1_500;
-// Keep inactive viewer leases long enough for a backgrounded browser tab to thaw and
-// reconnect without turning one authenticated account into a competing controller.
-const SHARED_INPUT_VIEWER_GRACE_MS = 10 * 60_000;
-
-type PendingVolatileInput = {
-  packet: RemoteDesktopInputPacket;
-  viewerSessionId: string;
-};
-
-const getPacketAgeMs = (packet: RemoteDesktopInputPacket, now = Date.now()): number | null => {
-  const sentAt =
-    typeof packet.clientSentAtEpochMs === 'number'
-      ? packet.clientSentAtEpochMs
-      : typeof packet.sentAt === 'number'
-        ? packet.sentAt
-        : null;
-  return sentAt === null || !Number.isFinite(sentAt) ? null : Math.max(0, now - sentAt);
-};
-
-const isVolatileRemoteDesktopInput = (type: unknown): boolean =>
-  type === 'move' || type === 'mouseDrag' || type === 'scroll';
-
-const getPacketMaxAgeMs = (packet: RemoteDesktopInputPacket): number =>
-  getRemoteDesktopInputMaxAgeMs(packet.type);
-
-const getVolatileInputCoalesceKey = (
-  viewerSessionId: string,
-  type: RemoteDesktopInputPacket['type']
-): string => `${viewerSessionId}\0${type}`;
-
-export type CloudflareRealtimePublisherOptions = {
-  api: CloudflareRealtimeSessionApi;
-  correlationId: string;
-  createPeer?: (configuration: RTCConfiguration) => RTCPeerConnection;
-  onInput: (packet: RemoteDesktopInputPacket, viewerSessionId: string) => Promise<void>;
-  onDisconnectDiagnostic?: (diagnostic: CloudflareRealtimeDisconnectDiagnostic) => void;
-  onPublished?: (source: CloudflareRealtimeSource) => Promise<void> | void;
-  onStateChange?: (state: CloudflareRealtimeState) => void;
-};
-
-const PUBLISHER_MEDIA_CONNECT_TIMEOUT_MS = 15_000;
-const PUBLISHER_LEASE_HEARTBEAT_INTERVAL_MS = 15_000;
-const PUBLISHER_LEASE_FAILURE_THRESHOLD = 2;
-
-export const waitForCloudflarePublisherMediaConnection = async (
-  peer: RTCPeerConnection,
-  timeoutMs = PUBLISHER_MEDIA_CONNECT_TIMEOUT_MS
-): Promise<void> => {
-  // Every browser RTCPeerConnection implements getStats. Lightweight unit fakes that only verify
-  // SDP construction do not; they cannot model asynchronous ICE connectivity and may skip this gate.
-  if (typeof peer.getStats !== 'function') return;
-  if (peer.connectionState === 'connected') return;
-  await new Promise<void>((resolve, reject) => {
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    const cleanup = () => {
-      if (timeoutId != null) globalThis.clearTimeout(timeoutId);
-      peer.removeEventListener?.('connectionstatechange', onConnectionStateChange);
-    };
-    const settle = (error?: Error) => {
-      cleanup();
-      error ? reject(error) : resolve();
-    };
-    const onConnectionStateChange = () => {
-      if (peer.connectionState === 'connected') {
-        settle();
-      } else if (peer.connectionState === 'failed' || peer.connectionState === 'closed') {
-        settle(new Error(`Cloudflare publisher media peer ${peer.connectionState} before ready`));
-      }
-    };
-    peer.addEventListener('connectionstatechange', onConnectionStateChange);
-    timeoutId = globalThis.setTimeout(
-      () => settle(new Error('Cloudflare publisher media peer did not connect before timeout')),
-      timeoutMs
-    );
-    onConnectionStateChange();
-  });
-};
-
 export class CloudflareRealtimePublisher {
-  private readonly options: CloudflareRealtimePublisherOptions;
+  private readonly options: publisherSupport.CloudflareRealtimePublisherOptions;
   private readonly createPeer: (configuration: RTCConfiguration) => RTCPeerConnection;
   private peer: RTCPeerConnection | null = null;
   private mediaStream: MediaStream | null = null;
@@ -132,7 +52,7 @@ export class CloudflareRealtimePublisher {
   private attachedViewers = new Set<string>();
   private viewerLastSeenAt = new Map<string, number>();
   private volatileInputInFlight = new Set<string>();
-  private volatileInputPending = new Map<string, PendingVolatileInput>();
+  private volatileInputPending = new Map<string, publisherSupport.PendingVolatileInput>();
   private viewerEmails = new Map<string, string>();
   private inputOwnerViewerSessionId: string | null = null;
   private inputOwnerEmail: string | null = null;
@@ -152,40 +72,12 @@ export class CloudflareRealtimePublisher {
     const stats = await collectCloudflareRealtimePeerStats(peer);
     // A reconnect may replace the peer while getStats is pending.
     if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return {};
-    const tracks = this.mediaStream?.getVideoTracks() ?? [];
-    const track = tracks[0];
-    const settings = track?.getSettings();
-    const videoSenders = peer?.getSenders().filter(sender => sender.track?.kind === 'video') ?? [];
-    const senderStats: Record<string, string | number | boolean | null> = {};
-    videoSenders.forEach((sender, senderIndex) => {
-      const parameters = sender.getParameters();
-      const prefix = `videoSender.${senderIndex}`;
-      senderStats[`${prefix}.encodingCount`] = parameters.encodings.length;
-      senderStats[`${prefix}.degradationPreference`] = parameters.degradationPreference ?? null;
-      parameters.encodings.forEach((encoding, encodingIndex) => {
-        const encodingPrefix = `${prefix}.encoding.${encodingIndex}`;
-        senderStats[`${encodingPrefix}.active`] = encoding.active ?? true;
-        senderStats[`${encodingPrefix}.rid`] = encoding.rid ?? null;
-        senderStats[`${encodingPrefix}.maxBitrate`] = encoding.maxBitrate ?? null;
-        senderStats[`${encodingPrefix}.maxFramerate`] = encoding.maxFramerate ?? null;
-        senderStats[`${encodingPrefix}.scaleResolutionDownBy`] =
-          encoding.scaleResolutionDownBy ?? null;
-      });
-    });
-    return {
-      ...stats,
-      ...senderStats,
-      publisherSessionId: sessionId,
-      publisherPeerCount: peer ? 1 : 0,
-      videoSenderCount: videoSenders.length,
-      captureVideoTrackCount: tracks.length,
-      captureWidth: settings?.width ?? null,
-      captureHeight: settings?.height ?? null,
-      captureFrameRate: settings?.frameRate ?? null,
-      captureReadyState: track?.readyState ?? null,
-      captureMuted: track?.muted ?? null,
-      captureContentHint: track?.contentHint ?? null,
-    };
+    return publisherSupport.formatCloudflarePublisherMediaStats(
+      peer,
+      sessionId,
+      this.mediaStream,
+      stats
+    );
   }
 
   private emitDisconnectDiagnostic(
@@ -193,33 +85,19 @@ export class CloudflareRealtimePublisher {
     options: { delayMs?: number; error?: unknown; peer?: RTCPeerConnection | null } = {}
   ): void {
     const peer = options.peer === undefined ? this.peer : options.peer;
-    const videoTrack = this.mediaStream?.getVideoTracks()[0] ?? null;
-    const diagnostic = createCloudflareRealtimeDisconnectDiagnostic({
-      component: 'publisher',
-      correlationId: this.options.correlationId,
-      reason,
-      sessionId: this.sessionId,
-      reconnectAttempt: this.reconnectAttempt,
-      reconnectDelayMs: options.delayMs,
+    publisherSupport.emitCloudflarePublisherDisconnectDiagnostic(
       peer,
-      mediaTrack: videoTrack,
-      error: options.error,
-    });
-    console.warn('[CloudflareRealtimePublisher] disconnect-diagnostic', diagnostic);
-    this.options.onDisconnectDiagnostic?.(diagnostic);
-    void collectCloudflareRealtimePeerStats(peer)
-      .then(stats => {
-        if (Object.keys(stats).length === 0) return;
-        const enriched = { ...diagnostic, reason: `${reason}:stats`, stats };
-        console.warn('[CloudflareRealtimePublisher] disconnect-diagnostic', enriched);
-        this.options.onDisconnectDiagnostic?.(enriched);
-      })
-      .catch(error =>
-        console.warn('[CloudflareRealtimePublisher] disconnect stats collection failed', error)
-      );
+      this.mediaStream,
+      this.options.correlationId,
+      this.sessionId,
+      this.reconnectAttempt,
+      reason,
+      options,
+      diagnostic => this.options.onDisconnectDiagnostic?.(diagnostic)
+    );
   }
 
-  constructor(options: CloudflareRealtimePublisherOptions) {
+  constructor(options: publisherSupport.CloudflareRealtimePublisherOptions) {
     this.options = options;
     this.createPeer = options.createPeer ?? (configuration => new RTCPeerConnection(configuration));
   }
@@ -310,7 +188,7 @@ export class CloudflareRealtimePublisher {
       throw new Error('Cloudflare Realtime did not answer the publisher offer');
     }
     await peer.setRemoteDescription(tracksResponse.sessionDescription);
-    await waitForCloudflarePublisherMediaConnection(peer);
+    await publisherSupport.waitForCloudflarePublisherMediaConnection(peer);
     await this.renewPublisherLease(peer, session.sessionId);
     const source = {
       publisherSessionId: session.sessionId,
@@ -355,7 +233,7 @@ export class CloudflareRealtimePublisher {
     this.publisherLeaseTimer = globalThis.setTimeout(() => {
       this.publisherLeaseTimer = null;
       this.queuePublisherLeaseRenewal(peer, sessionId);
-    }, PUBLISHER_LEASE_HEARTBEAT_INTERVAL_MS);
+    }, publisherSupport.PUBLISHER_LEASE_HEARTBEAT_INTERVAL_MS);
   }
 
   private handlePublisherLeaseFailure(
@@ -366,7 +244,7 @@ export class CloudflareRealtimePublisher {
     if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
     this.publisherLeaseFailures += 1;
     this.emitDisconnectDiagnostic('publisher-lease-renewal-failed', { error, peer });
-    if (this.publisherLeaseFailures >= PUBLISHER_LEASE_FAILURE_THRESHOLD) {
+    if (this.publisherLeaseFailures >= publisherSupport.PUBLISHER_LEASE_FAILURE_THRESHOLD) {
       this.scheduleReconnect(0, 'publisher-lease-failed');
       return;
     }
@@ -553,8 +431,8 @@ export class CloudflareRealtimePublisher {
           return;
         }
         const hostReceivedAt = Date.now();
-        const packetAgeMs = getPacketAgeMs(packet, hostReceivedAt);
-        if (packetAgeMs !== null && packetAgeMs > getPacketMaxAgeMs(packet)) {
+        const packetAgeMs = publisherSupport.getPacketAgeMs(packet, hostReceivedAt);
+        if (packetAgeMs !== null && packetAgeMs > publisherSupport.getPacketMaxAgeMs(packet)) {
           const ack: RemoteDesktopInputAck = {
             type: 'inputAck',
             status: 'dropped-stale',
@@ -587,8 +465,11 @@ export class CloudflareRealtimePublisher {
             return;
           }
         }
-        if (isVolatileRemoteDesktopInput(packet.type)) {
-          const coalesceKey = getVolatileInputCoalesceKey(viewerSessionId, packet.type);
+        if (publisherSupport.isVolatileRemoteDesktopInput(packet.type)) {
+          const coalesceKey = publisherSupport.getVolatileInputCoalesceKey(
+            viewerSessionId,
+            packet.type
+          );
           const previous = this.volatileInputPending.get(coalesceKey)?.packet;
           // Pointer positions replace older positions; wheel deltas are distances.
           // Preserve pending distance instead of dropping scroll events under load.
@@ -992,7 +873,7 @@ export class CloudflareRealtimePublisher {
     for (const viewerSessionId of [...this.attachedViewers]) {
       if (activeViewerSessionIds.has(viewerSessionId)) continue;
       const lastSeenAt = this.viewerLastSeenAt.get(viewerSessionId) ?? 0;
-      if (now - lastSeenAt < SHARED_INPUT_VIEWER_GRACE_MS) continue;
+      if (now - lastSeenAt < publisherSupport.SHARED_INPUT_VIEWER_GRACE_MS) continue;
       this.disposeViewerInput(viewerSessionId);
     }
   }
@@ -1072,10 +953,10 @@ export class CloudflareRealtimePublisher {
         console.warn('[CloudflareRealtimePublisher] Reconnect failed', error);
         this.reconnectAttempt += 1;
         this.emitDisconnectDiagnostic('reconnect-attempt-failed', {
-          delayMs: RECONNECT_DELAY_MS,
+          delayMs: publisherSupport.RECONNECT_DELAY_MS,
           error,
         });
-        this.scheduleReconnect(RECONNECT_DELAY_MS, 'reconnect-retry');
+        this.scheduleReconnect(publisherSupport.RECONNECT_DELAY_MS, 'reconnect-retry');
       });
     }, delayMs);
   }
