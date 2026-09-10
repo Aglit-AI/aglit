@@ -1,3 +1,4 @@
+import { withMessageSenderContext } from '../../../../chat/message-sender-context';
 import {
   getEmployeeReportAuthor,
   isEmployeeReportContext,
@@ -363,6 +364,21 @@ export class ChatTool extends ChatInvocationTool {
     return author ? { author: { kind: 'agent', id: author.id, displayName: author.name } } : {};
   }
 
+  private async prepareAttributedMessage(
+    message: string, agentId: string, sessionId: string, sessionPath: string | null,
+    context?: ToolExecutionContext
+  ): Promise<string> {
+    const metadata = await this.getMessageAuthorMetadata(agentId, context, sessionId);
+    const author = metadata.author as { displayName?: string; role?: string } | undefined;
+    // Only the current authenticated call can identify a human sender. The
+    // persisted task/session requester is an audience, not the sender of a turn.
+    const remoteAuth = context?.metadata?.remoteAuth as { userEmail?: string } | undefined;
+    const senderEmail = context?.metadata?.userInitiated === true &&
+      typeof remoteAuth?.userEmail === 'string' ? remoteAuth.userEmail : undefined;
+    return withMessageSenderContext(message, author,
+      sessionPath ? this.readSessionRequestedByEmail(sessionPath) : null, senderEmail);
+  }
+
   private isPassiveCoordinationMessage(
     agentId: string,
     sessionId: string,
@@ -522,10 +538,8 @@ export class ChatTool extends ChatInvocationTool {
     try {
       const pendingMessageService = container.resolve(PendingUserMessageService);
       const authorMetadata = await this.getMessageAuthorMetadata(agentId ?? '', context, sessionId);
-      const author = authorMetadata.author as { displayName?: string } | undefined;
-      const deliveryMessage = author?.displayName
-        ? `[AGENT FOLLOW-UP: ${author.displayName}]\n${message}`
-        : message;
+      const deliveryMessage = await this.prepareAttributedMessage(message, agentId ?? '', sessionId,
+        resolvedSession?.sessionPath ?? (agentId ? this.getSessionPath(agentId, sessionId) : null), context);
       // Persist the visible turn before waking a provider. Otherwise a fast reply can
       // precede its own input in the timeline. The mailbox owns delivery across restarts.
       const existingMessagePath =
@@ -1256,7 +1270,8 @@ export class ChatTool extends ChatInvocationTool {
       args.attachments as AttachmentArg[],
       sessionPath
     );
-    const prompt = this.buildCreatePrompt(message, attachments, normalizedSessionContext);
+    const attributedMessage = await this.prepareAttributedMessage(message, agentId, sessionId, sessionPath, context);
+    const prompt = this.buildCreatePrompt(attributedMessage, attachments, normalizedSessionContext);
     // Match follow-up delivery: an explicit image_attachment takes precedence over images
     // discovered in the general attachments list. Completion-proof verification creates a new
     // hidden session, so dropping this field here prevents the provider from seeing its proof.
@@ -1629,10 +1644,7 @@ export class ChatTool extends ChatInvocationTool {
     // missing provider-native session is an invocation error to diagnose, never a reason to inject
     // an internal history transcript into the user's conversation.
     const authorMetadata = await this.getMessageAuthorMetadata(agentId, context, sessionId);
-    const author = authorMetadata.author as { displayName?: string } | undefined;
-    const deliveryMessage = author?.displayName
-      ? `[AGENT FOLLOW-UP: ${author.displayName}]\n${message}`
-      : message;
+    const deliveryMessage = await this.prepareAttributedMessage(message, agentId, sessionId, sessionPath, context);
     const nativeMessage = this.buildNativeFollowUpPrompt(deliveryMessage, attachments);
     const useDurableMailbox =
       passiveCoordination || context?.metadata?.completionProofVerifier !== true;

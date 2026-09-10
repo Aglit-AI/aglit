@@ -1,6 +1,6 @@
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 
-export type TaskContinuationAuthor = { kind: 'agent'; id: string; displayName: string };
+export type TaskContinuationAuthor = { kind: 'agent'; id: string; displayName: string; role?: string };
 const TASK_CONTINUATION_AUTHOR = Symbol('authenticated-task-continuation-author');
 type AuthoredContext = ToolExecutionContext & { [TASK_CONTINUATION_AUTHOR]?: TaskContinuationAuthor };
 

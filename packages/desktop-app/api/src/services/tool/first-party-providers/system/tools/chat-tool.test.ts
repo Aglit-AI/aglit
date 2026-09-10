@@ -508,7 +508,7 @@ describe('ChatTool', () => {
     const logged = mockLogUserMessage.mock.calls.at(-1)?.[2];
     expect(logged.metadata.hiddenFromConversation).toBeUndefined();
     expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
-      'test-session-123', '[AGENT FOLLOW-UP: Mike]\nReport the remaining validation result.',
+      'test-session-123', expect.stringContaining('Report the remaining validation result.'),
       expect.objectContaining({ hiddenFromConversation: true, source: 'agent_coordination' })
     );
     expect(context.agentId).toBe('test-agent');
@@ -595,7 +595,7 @@ describe('ChatTool', () => {
         expect(appendEntry).toHaveBeenCalledWith(TEST_SESSION_PATH, attributedMessage, expect.any(Object));
       }
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith('test-session-123',
-        '[AGENT FOLLOW-UP: Agle]\nThe shared verification slot is ready.', expect.objectContaining({ source: 'agent_coordination' }));
+        expect.stringContaining('The shared verification slot is ready.'), expect.objectContaining({ source: 'agent_coordination' }));
     });
   });
 

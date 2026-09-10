@@ -27,5 +27,5 @@ export async function getDelegatedTaskAuthor(
   }
   const profile = await getManagedWorkspaceAgent(storage, scope.workspaceId, manager.agentId);
   if (!profile?.name?.trim()) throw new Error('Delegated chat manager profile is unavailable');
-  return { kind: 'agent', id: manager.agentId, displayName: profile.name };
+  return { kind: 'agent', id: manager.agentId, displayName: profile.name, role: 'manager' };
 }

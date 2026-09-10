@@ -1,4 +1,5 @@
-﻿import * as crypto from 'crypto';
+import { withMessageSenderContext } from '../chat/message-sender-context';
+import * as crypto from 'crypto';
 import type { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -2595,6 +2596,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         grokResumeSessionId,
         taskRunIdentity: requestBodyTaskRunIdentity,
       } = req.body ?? {};
+      const authenticatedSenderEmail = (req as any).remoteUser?.email ?? (req as any).userEmail;
+      const attributeHumanMessage = (message: string): string =>
+        !hidden && !suppressUserMessageLog && typeof authenticatedSenderEmail === 'string'
+          ? withMessageSenderContext(message, undefined, null, authenticatedSenderEmail)
+          : message;
       const normalizedCodexResumeSessionId =
         typeof codexResumeSessionId === 'string' && codexResumeSessionId.trim().length > 0
           ? codexResumeSessionId.trim()
@@ -2777,7 +2783,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
         const delivered = pendingUserMessageService.tryDeliverToWaiter(
           targetSessionId,
-          prefixedQuery,
+          attributeHumanMessage(prefixedQuery),
           { displayMessage: userQuery }
         );
         if (delivered) {
@@ -2795,7 +2801,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // If the prewarm invocation is still active but its receiver isn't registered yet,
         // queue the message for immediate delivery.
         if (awaitingOnDisk) {
-          pendingUserMessageService.queue(targetSessionId, prefixedQuery, {
+          pendingUserMessageService.queue(targetSessionId, attributeHumanMessage(prefixedQuery), {
             displayMessage: userQuery,
           });
           await updateSessionPrewarmState(sessionPath, {
@@ -2849,10 +2855,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         try {
           deliveredToWaiter = pendingUserMessageService.tryDeliverToWaiter(
             targetSessionId,
-            trimmedQuery
+            attributeHumanMessage(trimmedQuery), { displayMessage: trimmedQuery }
           );
           if (!deliveredToWaiter) {
-            pendingUserMessageService.queue(targetSessionId, trimmedQuery);
+            pendingUserMessageService.queue(targetSessionId, attributeHumanMessage(trimmedQuery), { displayMessage: trimmedQuery });
           }
         } catch (error) {
           console.warn(
@@ -3144,7 +3150,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 try {
                   const hasPendingMessage = pendingUserMessageService.hasPending(sessionId);
                   if (!hasPendingMessage) {
-                    pendingUserMessageService.queue(sessionId, trimmedQuery, {
+                    pendingUserMessageService.queue(sessionId, attributeHumanMessage(trimmedQuery), {
                       displayMessage: trimmedQuery,
                       source: 'tool_rejection_reason',
                     });
@@ -5496,9 +5502,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       // For voice mode, prefix with transcription notice to help with mishearing
-      const userQuery = voiceMode
+      const rawUserQuery = voiceMode
         ? `(This is a voice transcription and may be misheard. Please use common sense to assess what the actual phrase/spelling was, e.g., "Aglett" â†’ "Aglit".)\n\n${String(query)}`
         : String(query);
+      const userQuery = attributeHumanMessage(rawUserQuery);
       // Effective prompt: system prompt + conversation history + user query. Session context was
       // already appended to systemPromptForSession above and must not be emitted a second time.
       // Grok CLI wraps the entire `-p` payload in `<user_query>`, so that provider must lead with

@@ -35,7 +35,7 @@ beforeEach(() => {
 test('initial employee request carries the manager author without changing execution ownership', async () => {
   const author = await getDelegatedTaskAuthor(task(), storage);
   const context = { ...withTaskContinuationAuthor({ agentId: 'agle-agent', sessionId: 'employee-chat' }, author) };
-  expect(getTaskContinuationAuthor(context)).toEqual({ kind: 'agent', id: 'mike-agent', displayName: 'Mike' });
+  expect(getTaskContinuationAuthor(context)).toEqual({ kind: 'agent', id: 'mike-agent', displayName: 'Mike', role: 'manager' });
   expect(context.agentId).toBe('agle-agent');
   expect(context.sessionId).toBe('employee-chat');
 });
