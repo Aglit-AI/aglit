@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Forced SSH command for explicitly provisioned, read-only device recovery."""
+"""Forced SSH command for explicitly provisioned, device diagnostics and explicitly granted repair."""
 import datetime
 import json
 import os
+import signal
+import resource
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -41,15 +44,62 @@ def execute(action, runner=subprocess.run):
     return {"success": success, "diagnostics": results}, 0 if success else 1
 
 
+def repair_argv(action, grant):
+    if not grant.get("allowRepair") or grant.get("revoked") or not action.startswith("exec "):
+        raise ValueError("repair_not_authorized")
+    args = json.loads(action[5:])
+    if (not isinstance(args, list) or not 1 <= len(args) <= 64 or
+            not all(isinstance(arg, str) and len(arg) <= 8192 and "\0" not in arg for arg in args) or
+            not args[0].startswith("/")):
+        raise ValueError("invalid_repair_argv")
+    return args
+
+
+def repair(action, grant):
+    try:
+        argv = repair_argv(action, grant)
+    except (ValueError, TypeError):
+        return {"success": False, "error": "repair_action_denied"}, 126
+    # File-backed output prevents a noisy process from exhausting the SSH runtime.
+    # A separate process group lets timeout cleanup include spawned children.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                start_new_session=True, cwd=str(Path.home()),
+                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (1048576, 1048576)),
+                env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C", "HOME": str(Path.home())})
+            timed_out = False
+            try:
+                code = child.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                os.killpg(child.pid, signal.SIGKILL)
+                code = child.wait()
+            out.seek(0); err.seek(0)
+            return {"success": code == 0 and not timed_out, "exitCode": code,
+                    "timedOut": timed_out, "output": out.read(32768).decode(errors="replace"),
+                    "error": err.read(4096).decode(errors="replace")}, 0 if code == 0 and not timed_out else 1
+        except OSError:
+            return {"success": False, "error": "repair_execution_unavailable"}, 1
+
+
 def main():
     action = os.environ.get("SSH_ORIGINAL_COMMAND", "")
-    result, status = execute(action)
+    grant_path = Path(__file__).parent / "grant.json"
+    try:
+        grant = json.loads(grant_path.read_text())
+    except (OSError, ValueError):
+        grant = {}
+    if grant.get("revoked"):
+        result, status = {"success": False, "error": "grant_revoked"}, 126
+    else:
+        result, status = repair(action, grant) if action.startswith("exec ") else execute(action)
     audit = Path(__file__).parent / "audit.jsonl"
     # Bounded operational audit; rejected commands are never recorded verbatim.
     if audit.exists() and audit.stat().st_size > 262144:
         audit.replace(audit.with_suffix(".previous.jsonl"))
     record = {"timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-              "action": action if action in COMMANDS or action == "health" else "denied",
+              "action": "repair" if action.startswith("exec ") and grant.get("allowRepair") else action if action in COMMANDS or action == "health" else "denied",
               "success": result["success"]}
     with audit.open("a") as stream:
         os.chmod(audit, 0o600)

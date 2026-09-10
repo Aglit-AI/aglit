@@ -46,6 +46,24 @@ class RecoveryBoundaryTests(unittest.TestCase):
         self.assertTrue(lines[1].startswith("49 "))
         self.assertEqual(runner.call_args.args[0][-1], "pid,ppid,user,lstart,rss,pcpu,comm")
 
+    def test_repair_requires_explicit_grant_and_exact_argv(self):
+        for grant in [{}, {"allowRepair": False}, {"allowRepair": True, "revoked": True}]:
+            with self.assertRaises(ValueError):
+                recovery.repair_argv('exec ["/usr/bin/true"]', grant)
+        for action in ['exec "sh"', 'exec []', 'exec ["sh"]', 'exec [1]', 'exec {"argv":[]}']:
+            with self.assertRaises((ValueError, TypeError)):
+                recovery.repair_argv(action, {"allowRepair": True})
+        self.assertEqual(recovery.repair_argv('exec ["/bin/kill","-TERM","123"]', {"allowRepair": True}),
+                         ["/bin/kill", "-TERM", "123"])
+
+    def test_real_granted_command_runs_and_nonzero_is_failure(self):
+        result, code = recovery.repair('exec ["/usr/bin/true"]', {"allowRepair": True})
+        self.assertTrue(result["success"])
+        self.assertEqual(code, 0)
+        result, code = recovery.repair('exec ["/usr/bin/false"]', {"allowRepair": True})
+        self.assertFalse(result["success"])
+        self.assertNotEqual(code, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,6 +36,7 @@ def main():
     parser.add_argument("--manager-jump-host", required=True)
     parser.add_argument("--manager-host-key-alias", required=True)
     parser.add_argument("--port", required=True, type=int)
+    parser.add_argument("--allow-repair", action="store_true", help="Explicitly grant user-level bounded argv execution on this target guest")
     parser.add_argument("--revoke", action="store_true", help="Revoke this exact diagnostic grant and callback")
     args = parser.parse_args()
     if sys.platform != "darwin" or not 49152 <= args.port <= 65535:
@@ -104,7 +105,20 @@ r.rmdir()
         return
     # Never interrupt an existing grant as a side effect of repeating setup.
     if plist_path.exists():
-        raise ValueError("Recovery grant already exists; inspect/revoke it before reprovisioning")
+        existing = json.loads((grant_dir / "grant.json").read_text())
+        if (existing.get("targetDeviceId"), existing.get("managerDeviceId"), existing.get("port")) != (
+                args.target_device_id, args.manager_device_id, args.port) or existing.get("revoked"):
+            raise ValueError("Existing grant scope differs; refusing update")
+        if not args.allow_repair:
+            raise ValueError("Recovery grant already exists; inspect/revoke it before reprovisioning")
+        # Upgrade only this operator-selected grant, preserving keys and callback.
+        shutil.copyfile(Path(__file__).with_name("managed-recovery-ssh-command.py"), grant_dir / "command.py")
+        existing["allowRepair"] = True
+        existing["capabilities"] = ["identity", "health", "disk", "memory", "processes", "exec"]
+        (grant_dir / "grant.json").write_text(json.dumps(existing, indent=2))
+        print(json.dumps({"success": True, "updated": True, "targetDeviceId": args.target_device_id,
+                          "managerDeviceId": args.manager_device_id, "allowedActions": existing["capabilities"]}))
+        return
     if grant_dir.exists():
         old_grant = json.loads((grant_dir / "grant.json").read_text())
         if not old_grant.get("revoked"):
@@ -144,7 +158,8 @@ print((r/"identity.pub").read_text().strip())
     os.chmod(authorized_keys, 0o600)
     grant = {"targetDeviceId": args.target_device_id, "managerDeviceId": args.manager_device_id,
              "port": args.port, "alias": alias, "authorization": authorization,
-             "capabilities": ["identity", "health", "disk", "memory", "processes"],
+             "allowRepair": args.allow_repair,
+             "capabilities": ["identity", "health", "disk", "memory", "processes"] + (["exec"] if args.allow_repair else []),
              "authorizationSource": "explicit authenticated operator provisioning"}
     (grant_dir / "grant.json").write_text(json.dumps(grant, indent=2))
     argv = ssh + ["-N", "-T", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15",
