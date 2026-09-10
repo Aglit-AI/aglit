@@ -7,6 +7,7 @@ import * as path from 'node:path';
 
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { resolveAglitPublicModelProxyAccessToken } from './model-proxy-token';
+import { UserOAuthRouter } from '../../routers/user-oauth-router';
 
 jest.mock('../../routers/user-oauth-router', () => ({
   UserOAuthRouter: {
@@ -23,6 +24,42 @@ describe('resolveAglitPublicModelProxyAccessToken managed secret file', () => {
   afterEach(() => {
     process.env = { ...originalEnv };
     jest.clearAllMocks();
+    (UserOAuthRouter.getAccessTokenAndRefreshIfExpired as jest.Mock).mockResolvedValue(null);
+  });
+
+  it('uses refreshed desktop OAuth before a stale managed signing file on an automatic wake', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'device';
+    delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
+    delete process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY;
+    const storage = createStorageManager();
+    (UserOAuthRouter.getAccessTokenAndRefreshIfExpired as jest.Mock).mockResolvedValue(
+      'refreshed-oauth'
+    );
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-model-signer-'));
+    process.env.AGLIT_CODEX_SIGNED_PROXY_ENV_FILE = path.join(directory, 'secret.env');
+    fs.writeFileSync(
+      process.env.AGLIT_CODEX_SIGNED_PROXY_ENV_FILE,
+      `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY=${'stale'.repeat(16)}\n`,
+      { mode: 0o600 }
+    );
+    try {
+      const resolution = await resolveAglitPublicModelProxyAccessToken(storage);
+      expect(resolution).toMatchObject({ token: 'refreshed-oauth', source: 'desktop-oauth' });
+      expect(UserOAuthRouter.getAccessTokenAndRefreshIfExpired).toHaveBeenCalledWith(storage);
+      expect(resolution.diagnostics.managedDeviceSigningSecretSource).toBeNull();
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('never refreshes desktop credentials when request-scoped authorization forbids fallback', async () => {
+    const resolution = await resolveAglitPublicModelProxyAccessToken(createStorageManager(), null, {
+      allowDesktopTokenFallback: false,
+    });
+    expect(resolution.token).toBeNull();
+    expect(UserOAuthRouter.getAccessTokenAndRefreshIfExpired).not.toHaveBeenCalled();
   });
 
   it('loads a managed device signing secret from a secure managed env file', async () => {

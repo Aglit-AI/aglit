@@ -216,6 +216,22 @@ export const resolveAglitPublicModelProxyAccessToken = async (
   }
   diagnostics.unavailableReasons.push('missing_aglit_public_api_access_token_env');
 
+  // Automatic task/report wakes have no request token. Refresh the desktop's
+  // existing user credential before considering legacy local signing material,
+  // which may no longer match the worker after trust-key rotation.
+  try {
+    const { UserOAuthRouter } = await import('../../routers/user-oauth-router');
+    const desktopOAuthToken =
+      await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storageManager);
+    if (desktopOAuthToken) {
+      diagnostics.hasDesktopOAuthToken = true;
+      return { token: desktopOAuthToken, source: 'desktop-oauth', diagnostics };
+    }
+    diagnostics.unavailableReasons.push('missing_active_desktop_oauth_session');
+  } catch {
+    diagnostics.unavailableReasons.push('desktop_oauth_token_unavailable');
+  }
+
   const managedDeviceId = resolveManagedModelProxyDeviceId();
   diagnostics.managedDeviceId = managedDeviceId;
   const envManagedDeviceSigningSecret =
@@ -245,19 +261,6 @@ export const resolveAglitPublicModelProxyAccessToken = async (
     );
   } else {
     diagnostics.unavailableReasons.push('missing_managed_device_model_proxy_device_id');
-  }
-
-  try {
-    const { UserOAuthRouter } = await import('../../routers/user-oauth-router');
-    const desktopOAuthToken =
-      await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storageManager);
-    if (desktopOAuthToken) {
-      diagnostics.hasDesktopOAuthToken = true;
-      return { token: desktopOAuthToken, source: 'desktop-oauth', diagnostics };
-    }
-    diagnostics.unavailableReasons.push('missing_active_desktop_oauth_session');
-  } catch {
-    diagnostics.unavailableReasons.push('desktop_oauth_token_unavailable');
   }
 
   if (process.env.NODE_ENV !== 'production') {

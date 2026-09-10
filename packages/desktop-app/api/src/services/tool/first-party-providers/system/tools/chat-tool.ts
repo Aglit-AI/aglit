@@ -1,6 +1,8 @@
 import { withMessageSenderContext } from '../../../../chat/message-sender-context';
 import {
   getEmployeeReportAuthor,
+  getEmployeeReportScope,
+  isAcceptedEmployeeReport,
   isEmployeeReportContext,
   shouldWakeForEmployeeReport,
 } from '../../../../chat/employee-report-context';
@@ -365,7 +367,10 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private async prepareAttributedMessage(
-    message: string, agentId: string, sessionId: string, sessionPath: string | null,
+    message: string,
+    agentId: string,
+    sessionId: string,
+    sessionPath: string | null,
     context?: ToolExecutionContext
   ): Promise<string> {
     const metadata = await this.getMessageAuthorMetadata(agentId, context, sessionId);
@@ -373,10 +378,16 @@ export class ChatTool extends ChatInvocationTool {
     // Only the current authenticated call can identify a human sender. The
     // persisted task/session requester is an audience, not the sender of a turn.
     const remoteAuth = context?.metadata?.remoteAuth as { userEmail?: string } | undefined;
-    const senderEmail = context?.metadata?.userInitiated === true &&
-      typeof remoteAuth?.userEmail === 'string' ? remoteAuth.userEmail : undefined;
-    return withMessageSenderContext(message, author,
-      sessionPath ? this.readSessionRequestedByEmail(sessionPath) : null, senderEmail);
+    const senderEmail =
+      context?.metadata?.userInitiated === true && typeof remoteAuth?.userEmail === 'string'
+        ? remoteAuth.userEmail
+        : undefined;
+    return withMessageSenderContext(
+      message,
+      author,
+      sessionPath ? this.readSessionRequestedByEmail(sessionPath) : null,
+      senderEmail
+    );
   }
 
   private isPassiveCoordinationMessage(
@@ -507,7 +518,11 @@ export class ChatTool extends ChatInvocationTool {
       ? this.resolveExistingSession(requestedAgentId, sessionId)
       : null;
     const agentId = resolvedSession?.agentId ?? requestedAgentId;
-    const passiveCoordination = this.isPassiveCoordinationMessage(agentId ?? '', sessionId, context);
+    const passiveCoordination = this.isPassiveCoordinationMessage(
+      agentId ?? '',
+      sessionId,
+      context
+    );
     const continuationAuthor = getTaskContinuationAuthor(context);
     const executionMetadata = context?.metadata as Record<string, unknown> | undefined;
     const userInitiated = executionMetadata?.userInitiated === true;
@@ -520,11 +535,14 @@ export class ChatTool extends ChatInvocationTool {
       (!userInitiated &&
         (context?.hiddenFromConversation === true ||
           executionMetadata?.hiddenFromConversation === true));
-    const queuedMessageSource = passiveCoordination || continuationAuthor ? 'agent_coordination' : hiddenFromConversation
-      ? executionMetadata?.recoveredProviderRestart === true
-        ? 'task_provider_recovery'
-        : 'hidden_queued_user_message'
-      : 'queued_user_message';
+    const queuedMessageSource =
+      passiveCoordination || continuationAuthor
+        ? 'agent_coordination'
+        : hiddenFromConversation
+          ? executionMetadata?.recoveredProviderRestart === true
+            ? 'task_provider_recovery'
+            : 'hidden_queued_user_message'
+          : 'queued_user_message';
 
     // A queued message is a real user turn even when it is delivered through
     // the next in-flight tool result. Reset the previous turn before enqueueing
@@ -538,8 +556,13 @@ export class ChatTool extends ChatInvocationTool {
     try {
       const pendingMessageService = container.resolve(PendingUserMessageService);
       const authorMetadata = await this.getMessageAuthorMetadata(agentId ?? '', context, sessionId);
-      const deliveryMessage = await this.prepareAttributedMessage(message, agentId ?? '', sessionId,
-        resolvedSession?.sessionPath ?? (agentId ? this.getSessionPath(agentId, sessionId) : null), context);
+      const deliveryMessage = await this.prepareAttributedMessage(
+        message,
+        agentId ?? '',
+        sessionId,
+        resolvedSession?.sessionPath ?? (agentId ? this.getSessionPath(agentId, sessionId) : null),
+        context
+      );
       // Persist the visible turn before waking a provider. Otherwise a fast reply can
       // precede its own input in the timeline. The mailbox owns delivery across restarts.
       const existingMessagePath =
@@ -563,7 +586,11 @@ export class ChatTool extends ChatInvocationTool {
               // Employee reports are visible attributed records. Their mailbox
               // delivery remains passive coordination and must not become a
               // second, unattributed user message when consumed.
-              source: continuationAuthor ? 'manager_task_follow_up' : isEmployeeReportContext(context) ? 'employee_task_report' : queuedMessageSource,
+              source: continuationAuthor
+                ? 'manager_task_follow_up'
+                : isEmployeeReportContext(context)
+                  ? 'employee_task_report'
+                  : queuedMessageSource,
               ...authorMetadata,
               ...(clientMessageId ? { clientMessageId } : {}),
               ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
@@ -571,7 +598,8 @@ export class ChatTool extends ChatInvocationTool {
           });
       pendingMessageService.queue(sessionId, deliveryMessage, {
         displayMessage: message,
-        hiddenFromConversation: hiddenFromConversation || isEmployeeReportContext(context) || Boolean(continuationAuthor),
+        hiddenFromConversation:
+          hiddenFromConversation || isEmployeeReportContext(context) || Boolean(continuationAuthor),
         source: queuedMessageSource,
         ...(clientMessageId ? { idempotencyKey: clientMessageId } : {}),
       });
@@ -612,7 +640,24 @@ export class ChatTool extends ChatInvocationTool {
         await this.persistTaskRuntimeIdentity(sessionPath, context);
       }
 
-      if (agentId && (!passiveCoordination || shouldWakeForEmployeeReport(context)) && !deliveredToWaitingClarification) {
+      const employeeReportScope = getEmployeeReportScope(context);
+      const acceptedEmployeeReport =
+        agentId && shouldWakeForEmployeeReport(context) && employeeReportScope
+          ? isAcceptedEmployeeReport(
+              context,
+              await container
+                .resolve(TaskService)
+                .getTaskForExecution(employeeReportScope.taskId, employeeReportScope.workspaceId),
+              agentId,
+              sessionId
+            )
+          : false;
+      if (
+        agentId &&
+        (!passiveCoordination || shouldWakeForEmployeeReport(context)) &&
+        !acceptedEmployeeReport &&
+        !deliveredToWaitingClarification
+      ) {
         try {
           const { invokeSession, wasSessionUserCancelled } =
             await import('../../../../chat/chat-orchestrator-service');
@@ -685,10 +730,13 @@ export class ChatTool extends ChatInvocationTool {
             if (reviewerNeedsNativeThread) {
               // A tool-only SDK session has timeline records but no native owner to resume.
               // Keep feedback visible and queued; never create a competing worker for its caller.
-              console.info('[ChatTool] Reviewer feedback queued without starting a new native thread', {
-                sessionId,
-                provider,
-              });
+              console.info(
+                '[ChatTool] Reviewer feedback queued without starting a new native thread',
+                {
+                  sessionId,
+                  provider,
+                }
+              );
             } else if (!hasConversationHistory) {
               console.log(
                 `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
@@ -1270,7 +1318,13 @@ export class ChatTool extends ChatInvocationTool {
       args.attachments as AttachmentArg[],
       sessionPath
     );
-    const attributedMessage = await this.prepareAttributedMessage(message, agentId, sessionId, sessionPath, context);
+    const attributedMessage = await this.prepareAttributedMessage(
+      message,
+      agentId,
+      sessionId,
+      sessionPath,
+      context
+    );
     const prompt = this.buildCreatePrompt(attributedMessage, attachments, normalizedSessionContext);
     // Match follow-up delivery: an explicit image_attachment takes precedence over images
     // discovered in the general attachments list. Completion-proof verification creates a new
@@ -1587,7 +1641,9 @@ export class ChatTool extends ChatInvocationTool {
     // A live provider already owns this session. Its follow-up goes to the mailbox
     // below; claiming a continuation here rejects valid messages to running tasks.
     const resumedTaskRunIdentity =
-      passiveCoordination || contextTaskRunIdentity || hasProviderInvocationOwnerForSession(sessionId)
+      passiveCoordination ||
+      contextTaskRunIdentity ||
+      hasProviderInvocationOwnerForSession(sessionId)
         ? null
         : await this.resolveOrResumeTaskRuntimeIdentity(sessionId, context);
     const taskRunIdentity = contextTaskRunIdentity ?? resumedTaskRunIdentity;
@@ -1644,7 +1700,13 @@ export class ChatTool extends ChatInvocationTool {
     // missing provider-native session is an invocation error to diagnose, never a reason to inject
     // an internal history transcript into the user's conversation.
     const authorMetadata = await this.getMessageAuthorMetadata(agentId, context, sessionId);
-    const deliveryMessage = await this.prepareAttributedMessage(message, agentId, sessionId, sessionPath, context);
+    const deliveryMessage = await this.prepareAttributedMessage(
+      message,
+      agentId,
+      sessionId,
+      sessionPath,
+      context
+    );
     const nativeMessage = this.buildNativeFollowUpPrompt(deliveryMessage, attachments);
     const useDurableMailbox =
       passiveCoordination || context?.metadata?.completionProofVerifier !== true;
@@ -3283,10 +3345,14 @@ export class ChatTool extends ChatInvocationTool {
           typeof parentRecord.requestedByEmail === 'string'
             ? parentRecord.requestedByEmail.trim().toLowerCase()
             : null;
-        requestedByEmail = requestedByEmail ?? (parentRequestedByEmail ||
-          (parentAgentId
-            ? this.readSessionRequestedByEmail(this.getSessionPath(parentAgentId, parentSessionId))
-            : null));
+        requestedByEmail =
+          requestedByEmail ??
+          (parentRequestedByEmail ||
+            (parentAgentId
+              ? this.readSessionRequestedByEmail(
+                  this.getSessionPath(parentAgentId, parentSessionId)
+                )
+              : null));
         if (!workspaceId) {
           workspaceId =
             typeof parentRecord.workspaceId === 'string' && parentRecord.workspaceId.trim()

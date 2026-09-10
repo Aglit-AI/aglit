@@ -347,6 +347,12 @@ async function receiveEmployeeTaskProgressOnce(
     employeeReportContext(reportContext, {
       wake: args.status === 'completed' || args.status === 'needs_input',
       author: { kind: 'agent', id: scope.agentId, displayName: employee.name },
+      report: {
+        taskId: scope.employeeTaskId,
+        workspaceId: scope.workspaceId,
+        sourceSessionId: args.source_session_id,
+        status: String(args.status),
+      },
     })
   );
   if (queueResult.isError) return queueResult;
