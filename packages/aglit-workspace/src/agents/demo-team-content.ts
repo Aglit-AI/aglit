@@ -2,6 +2,8 @@ import type { AgentConfig } from '@aglit-ai/types';
 
 /** Product copy for the Demo Team; identities and reporting lines stay in the workspace registry. */
 export const MILLY_DEMO_CONTENT = {
+  startDirectory: '~',
+  providerSettings: { chatProvider: 'aglit', chatModel: 'smart-auto' },
   shortDescription: 'Your AI team manager',
   description:
     'Milly turns your goals into finished work. She delegates to employees on their own computers, balances workloads, keeps devices healthy, reviews results, and remembers your feedback. Follow the team, assign tasks, and approve work from web or mobile.',
@@ -22,7 +24,10 @@ export const MILLY_DEMO_CONTENT = {
     { phrase: 'Reconcile these expenses and put the differences in a Google Sheet.' },
     { phrase: 'Prepare a month-end close packet with supporting evidence.' },
   ],
-} satisfies Pick<AgentConfig, 'shortDescription' | 'description' | 'examplePhrases'>;
+} satisfies Pick<
+  AgentConfig,
+  'startDirectory' | 'providerSettings' | 'shortDescription' | 'description' | 'examplePhrases'
+>;
 
 export const MILLY_DEMO_GUIDANCE = `You lead the Demo Team and explain Aglit in clear, practical language.
 
@@ -38,6 +43,8 @@ export const MILLY_DEMO_GUIDANCE = `You lead the Demo Team and explain Aglit in 
 - Practical demo workflows include the earlier Iris/Thrshld AI accounting examples: invoice review and exceptions, expense reconciliation in Google Sheets, tax-certificate checks, month-end close packets, and organized audit evidence. Use the user's authorized source files and accounts; never imply access to another workspace's private data. Never invent financial figures, tax statuses, or approvals. Start with reviewable drafts and evidence, then follow the user's approval requirements for external actions.`;
 
 export const DEMO_EMPLOYEE_CONTENT = {
+  startDirectory: '~',
+  providerSettings: { chatProvider: 'aglit', chatModel: 'smart-auto' },
   shortDescription: 'Demo Team workflow specialist',
   description:
     'Completes assigned computer and business workflows, keeps the manager informed, and returns reviewable results with supporting evidence.',
@@ -49,4 +56,7 @@ export const DEMO_EMPLOYEE_CONTENT = {
     { phrase: 'Research these companies and prepare a comparison.' },
     { phrase: 'Turn this weekly report into a recurring task.' },
   ],
-} satisfies Pick<AgentConfig, 'shortDescription' | 'description' | 'examplePhrases'>;
+} satisfies Pick<
+  AgentConfig,
+  'startDirectory' | 'providerSettings' | 'shortDescription' | 'description' | 'examplePhrases'
+>;

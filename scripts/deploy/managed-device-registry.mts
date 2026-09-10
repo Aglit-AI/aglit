@@ -39,6 +39,8 @@ type ManagedRegistryMacosVmOptimizations = {
 };
 
 type ManagedRegistryDevice = {
+  productionDeployment?: boolean;
+  sourceAccess?: 'engineering' | 'demo-only';
   deviceId?: string;
   deviceName: string;
   dns: string;
@@ -133,6 +135,8 @@ const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
 
   return {
     deviceId: normalizeString(record.deviceId) || undefined,
+    productionDeployment: record.productionDeployment === true,
+    sourceAccess: record.sourceAccess === 'demo-only' ? 'demo-only' : undefined,
     deviceName,
     dns,
     rolloutHostDns: rolloutHostDns || undefined,
@@ -376,6 +380,12 @@ if (command === 'resolve-windows') {
       return {
         deviceId: device.deviceId ?? '',
         deviceName: device.deviceName || device.deviceId || device.vmName,
+        productionDeployment: device.productionDeployment === true,
+        sourceAccess: device.sourceAccess,
+        ...(device.sourceAccess === 'demo-only' ? {
+          demoIsolationScriptBase64: fs.readFileSync(new URL('./managed-demo-isolation.py', import.meta.url)).toString('base64'),
+          demoModelProviderScriptBase64: fs.readFileSync(new URL('./managed-demo-model-provider.py', import.meta.url)).toString('base64'),
+        } : {}),
         ...(normalizeString(device.rolloutHostDns) ? { dns: device.dns } : {}),
         vmName: device.vmName,
         remotePort: DEFAULT_REMOTE_PORT,

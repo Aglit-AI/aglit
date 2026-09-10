@@ -12,6 +12,9 @@ const asar = require('@electron/asar');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const {
+  requiresPresignedMacPayload,
+} = require('../../../scripts/deploy/managed-production-access.cjs');
 const { withWorkspaceDistLock } = require('../../../scripts/build/workspace-dist-lock.cjs');
 const {
   DEFAULT_PROVIDER_ENTRY_PACKAGES,
@@ -4488,12 +4491,17 @@ function assertManagedMacBundlePtySpawns(appPath) {
   success('Managed macOS packaged PTY spawn check passed');
 }
 
-
 function assertManagedMacBundleStorageWorkerStarts(appPath) {
   const runtime = resolveManagedMacPtyRuntime(appPath);
   if (!runtime) throw new Error('Managed macOS bundle has no standalone Node runtime');
   const workerPath = path.join(
-    path.dirname(runtime.nodePath), '..', 'desktop-app', 'api', 'src', 'services', 'core',
+    path.dirname(runtime.nodePath),
+    '..',
+    'desktop-app',
+    'api',
+    'src',
+    'services',
+    'core',
     'sqlite-storage-worker.cjs'
   );
   const validationSource = [
@@ -4503,14 +4511,18 @@ function assertManagedMacBundleStorageWorkerStarts(appPath) {
     "worker.on('error', error => { clearTimeout(timer); console.error(error.message); process.exitCode = 1; });",
     "worker.on('message', message => {",
     "  if (message.ready) worker.postMessage({ id: 1, operation: 'health' });",
-    "  else if (message.id === 1) { clearTimeout(timer); process.exitCode = message.result === true ? 0 : 1; void worker.terminate(); }",
-    "});",
+    '  else if (message.id === 1) { clearTimeout(timer); process.exitCode = message.result === true ? 0 : 1; void worker.terminate(); }',
+    '});',
   ].join('\n');
   const result = spawnSync(runtime.nodePath, ['-e', validationSource, workerPath], {
-    encoding: 'utf8', timeout: 7000, stdio: ['ignore', 'pipe', 'pipe'],
+    encoding: 'utf8',
+    timeout: 7000,
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (result.status !== 0) {
-    throw new Error(`Managed macOS packaged storage worker failed: ${String(result.stderr || result.error || result.status).trim()}`);
+    throw new Error(
+      `Managed macOS packaged storage worker failed: ${String(result.stderr || result.error || result.status).trim()}`
+    );
   }
   success('Managed macOS packaged storage worker health check passed');
 }
@@ -6162,11 +6174,21 @@ async function prepareManagedMacFastPayload({
     );
     const stagedElectronDir = path.join(unpackedDir, 'dist-electron', 'desktop-app', 'electron');
     const sqliteRuntimeRelativeDir = path.join('desktop-app', 'api', 'src', 'services', 'core');
-    const stagedSqliteRuntimeDir = path.join(unpackedDir, 'dist-electron', sqliteRuntimeRelativeDir);
-    const builtSqliteRuntimeDir = path.join(DESKTOP_APP_DIR, 'dist-electron', sqliteRuntimeRelativeDir);
+    const stagedSqliteRuntimeDir = path.join(
+      unpackedDir,
+      'dist-electron',
+      sqliteRuntimeRelativeDir
+    );
+    const builtSqliteRuntimeDir = path.join(
+      DESKTOP_APP_DIR,
+      'dist-electron',
+      sqliteRuntimeRelativeDir
+    );
     const sqliteRuntimeFiles = ['sqlite-storage-worker.cjs', 'sqlite-task-list-index.cjs'];
     const hasSqliteRuntime = () =>
-      sqliteRuntimeFiles.every(filename => fs.existsSync(path.join(stagedSqliteRuntimeDir, filename)));
+      sqliteRuntimeFiles.every(filename =>
+        fs.existsSync(path.join(stagedSqliteRuntimeDir, filename))
+      );
     let hasRuntimeEntrypoint = ['main.js', 'main.real.js'].some(entryName =>
       fs.existsSync(path.join(stagedElectronDir, entryName))
     );
@@ -6193,7 +6215,10 @@ async function prepareManagedMacFastPayload({
       );
       fs.mkdirSync(stagedSqliteRuntimeDir, { recursive: true });
       for (const filename of sqliteRuntimeFiles) {
-        fs.copyFileSync(path.join(builtSqliteRuntimeDir, filename), path.join(stagedSqliteRuntimeDir, filename));
+        fs.copyFileSync(
+          path.join(builtSqliteRuntimeDir, filename),
+          path.join(stagedSqliteRuntimeDir, filename)
+        );
       }
       hasRuntimeEntrypoint = ['main.js', 'main.real.js'].some(entryName =>
         fs.existsSync(path.join(stagedElectronDir, entryName))
@@ -7005,34 +7030,48 @@ function validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
 function validateManagedMacSdkPackage(sdkDir) {
   for (const relative of ['package.json', 'dist/index.js', 'dist/local-http-client.js']) {
     if (!fs.existsSync(path.join(sdkDir, relative))) {
-      throw new Error(`Managed macOS payload SDK is incomplete: ${path.join(sdkDir, relative)}. Build @aglit-ai/sdk and prepare a fresh runtime delta.`);
+      throw new Error(
+        `Managed macOS payload SDK is incomplete: ${path.join(sdkDir, relative)}. Build @aglit-ai/sdk and prepare a fresh runtime delta.`
+      );
     }
   }
-  const probe = spawnSync(process.execPath, [
-    '-e',
-    "const sdk=require(process.argv[1]);process.exit(sdk.LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION===1?0:42)",
-    path.join(sdkDir, 'dist', 'index.js'),
-  ], {
-    timeout: 15000,
-    killSignal: 'SIGKILL',
-    stdio: 'pipe',
-    env: {
-      ...process.env,
-      // The SDK entrypoint is an exact file; dependency lookup here uses the build's
-      // installed packages. The candidate's own dependency closure is checked remotely.
-      NODE_PATH: [path.join(REPO_ROOT, 'node_modules'), path.join(DESKTOP_APP_DIR, 'node_modules')].join(path.delimiter),
-    },
-  });
+  const probe = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      'const sdk=require(process.argv[1]);process.exit(sdk.LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION===1?0:42)',
+      path.join(sdkDir, 'dist', 'index.js'),
+    ],
+    {
+      timeout: 15000,
+      killSignal: 'SIGKILL',
+      stdio: 'pipe',
+      env: {
+        ...process.env,
+        // The SDK entrypoint is an exact file; dependency lookup here uses the build's
+        // installed packages. The candidate's own dependency closure is checked remotely.
+        NODE_PATH: [
+          path.join(REPO_ROOT, 'node_modules'),
+          path.join(DESKTOP_APP_DIR, 'node_modules'),
+        ].join(path.delimiter),
+      },
+    }
+  );
   if (probe.status !== 0 || probe.error) {
-    throw new Error(`Managed macOS payload SDK lacks pinned HTTP config support: ${sdkDir}. Build @aglit-ai/sdk and prepare a fresh runtime delta.`);
+    throw new Error(
+      `Managed macOS payload SDK lacks pinned HTTP config support: ${sdkDir}. Build @aglit-ai/sdk and prepare a fresh runtime delta.`
+    );
   }
   const hash = crypto.createHash('sha256');
-  const visit = (relative) => {
+  const visit = relative => {
     const absolute = path.join(sdkDir, relative);
     if (fs.statSync(absolute).isDirectory()) {
       for (const name of fs.readdirSync(absolute).sort()) visit(path.join(relative, name));
     } else {
-      hash.update(relative); hash.update('\0'); hash.update(fs.readFileSync(absolute)); hash.update('\0');
+      hash.update(relative);
+      hash.update('\0');
+      hash.update(fs.readFileSync(absolute));
+      hash.update('\0');
     }
   };
   visit('package.json');
@@ -7040,7 +7079,10 @@ function validateManagedMacSdkPackage(sdkDir) {
   return hash.digest('hex');
 }
 
-function stageManagedMacSdkRuntime(unpackedRootDir, sdkSourceDir = path.join(REPO_ROOT, 'packages', 'sdk')) {
+function stageManagedMacSdkRuntime(
+  unpackedRootDir,
+  sdkSourceDir = path.join(REPO_ROOT, 'packages', 'sdk')
+) {
   const sourceFingerprint = validateManagedMacSdkPackage(sdkSourceDir);
   const target = path.join(unpackedRootDir, 'node_modules', '@aglit-ai', 'sdk');
   fs.rmSync(target, { recursive: true, force: true });
@@ -7048,14 +7090,21 @@ function stageManagedMacSdkRuntime(unpackedRootDir, sdkSourceDir = path.join(REP
   fs.copyFileSync(path.join(sdkSourceDir, 'package.json'), path.join(target, 'package.json'));
   fs.cpSync(path.join(sdkSourceDir, 'dist'), path.join(target, 'dist'), { recursive: true });
   if (validateManagedMacSdkPackage(target) !== sourceFingerprint) {
-    throw new Error('Managed macOS staged SDK changed during packaging; prepare a fresh runtime delta.');
+    throw new Error(
+      'Managed macOS staged SDK changed during packaging; prepare a fresh runtime delta.'
+    );
   }
 }
 
-function validatePreparedManagedMacSdkRuntime(unpackedRootDir, sdkSourceDir = path.join(REPO_ROOT, 'packages', 'sdk')) {
+function validatePreparedManagedMacSdkRuntime(
+  unpackedRootDir,
+  sdkSourceDir = path.join(REPO_ROOT, 'packages', 'sdk')
+) {
   const target = path.join(unpackedRootDir, 'node_modules', '@aglit-ai', 'sdk');
   if (validateManagedMacSdkPackage(target) !== validateManagedMacSdkPackage(sdkSourceDir)) {
-    throw new Error('Prepared managed macOS runtime delta contains a stale SDK. Prepare a fresh runtime delta before retrying.');
+    throw new Error(
+      'Prepared managed macOS runtime delta contains a stale SDK. Prepare a fresh runtime delta before retrying.'
+    );
   }
 }
 
@@ -7119,20 +7168,24 @@ function validateManagedMacUnpackedRootNodeModules(unpackedRootDir) {
     );
   }
   const codex = readPackageJsonFromDir(path.join(nodeModulesRoot, '@openai', 'codex'));
-  const native = readPackageJsonFromDir(path.join(nodeModulesRoot, ...MANAGED_MAC_CODEX_NATIVE_PACKAGE.split('/')));
+  const native = readPackageJsonFromDir(
+    path.join(nodeModulesRoot, ...MANAGED_MAC_CODEX_NATIVE_PACKAGE.split('/'))
+  );
   const requiredCodex = readPackageJsonFromDir(DESKTOP_APP_DIR)?.dependencies?.['@openai/codex'];
   const nativeSpec = codex?.optionalDependencies?.[MANAGED_MAC_CODEX_NATIVE_PACKAGE];
-  const requiredNative = typeof nativeSpec === 'string'
-    ? nativeSpec.slice(nativeSpec.lastIndexOf('@') + 1)
-    : '';
+  const requiredNative =
+    typeof nativeSpec === 'string' ? nativeSpec.slice(nativeSpec.lastIndexOf('@') + 1) : '';
   const semver = require('semver');
   if (!requiredCodex || !semver.satisfies(codex?.version || '', requiredCodex)) {
-    throw new Error(`Managed macOS payload Codex ${codex?.version} does not satisfy ${requiredCodex}.`);
+    throw new Error(
+      `Managed macOS payload Codex ${codex?.version} does not satisfy ${requiredCodex}.`
+    );
   }
   if (!requiredNative || !semver.satisfies(native?.version || '', requiredNative)) {
-    throw new Error(`Managed macOS payload Codex native ${native?.version} does not satisfy ${requiredNative}.`);
+    throw new Error(
+      `Managed macOS payload Codex native ${native?.version} does not satisfy ${requiredNative}.`
+    );
   }
-
 }
 
 function copyManagedLinuxUnpackedRootNodeModules(unpackedRootDir) {
@@ -7414,6 +7467,7 @@ async function prepareManagedFastPayloads({
   delete env.APPLE_TEAM_ID;
   const platforms = new Set(hosts.map(host => host.platform));
   const buildStartMs = Date.now();
+  const presignedMacRequired = requiresPresignedMacPayload(hosts);
   buildManagedFastPathArtifacts({
     env,
     changedFiles,
@@ -7429,7 +7483,7 @@ async function prepareManagedFastPayloads({
     payloads.mac = await prepareManagedMacFastPayload({
       changedFiles,
       forceRebuild,
-      preferUnpackedRuntimeOnly,
+      preferUnpackedRuntimeOnly: preferUnpackedRuntimeOnly && !presignedMacRequired,
     });
   }
   if (platforms.has('win')) {
@@ -7655,6 +7709,7 @@ function toManagedRolloutHostsFromFlatDevice(entry) {
         {
           deviceId,
           deviceName,
+          productionDeployment: entry.productionDeployment === true,
           tags: normalizeTags(entry.tags),
           runtimeTarget,
           vmName,
@@ -8801,18 +8856,23 @@ async function deployManagedHosts({
       }
     } catch (err) {
       failures.push({ hostId: host.hostId, deviceName: host.deviceName, error: err });
-      warn(`Managed rollout failed for ${host.deviceName}; continuing remaining targets: ${err.message}`);
+      warn(
+        `Managed rollout failed for ${host.deviceName}; continuing remaining targets: ${err.message}`
+      );
     }
   };
   const workers = Array.from({ length: concurrency }, async () => {
     while (cursor < hostQueues.length) {
       const hostQueue = hostQueues[cursor++];
       if (consolidateSharedHosts && hostQueue.length > 1) {
-        await attempt({
-          ...hostQueue[0].host,
-          targetDeviceId: null,
-          deviceName: hostQueue.map(target => target.host.deviceName).join(', '),
-        }, hostQueue);
+        await attempt(
+          {
+            ...hostQueue[0].host,
+            targetDeviceId: null,
+            deviceName: hostQueue.map(target => target.host.deviceName).join(', '),
+          },
+          hostQueue
+        );
         continue;
       }
       for (const target of hostQueue) {
@@ -10317,6 +10377,9 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
   return [
     'scripts/deploy/managed-macos-tcc.py',
     'scripts/deploy/managed-macos-deploy-retention.py',
+    'scripts/deploy/managed-production-access.cjs',
+    'scripts/deploy/managed-demo-isolation.py',
+    'scripts/deploy/managed-demo-model-provider.py',
   ].map(repoPath => {
     const content = execFileSync('git', ['show', `${revision}:${repoPath}`], {
       cwd: repoRoot,
@@ -11105,23 +11168,30 @@ async function main() {
 
       let payloadsByPlatform;
       if (useManagedFastPath) {
-        if (rolloutHosts.some(host => host.platform === 'mac')) {
+        if (requiresPresignedMacPayload(rolloutHosts)) {
+          success(
+            'Using managed fast-path rollout with complete signed Mac bundles for developer devices'
+          );
+        } else if (rolloutHosts.some(host => host.platform === 'mac')) {
           success('Using managed fast-path rollout (supervised runtime delta mode)');
         } else {
           success('Using managed fast-path rollout (delta patch mode)');
         }
-        payloadsByPlatform = reuseManagedFastPayload
-          ? reusePreparedManagedFastPayloads({
-              hosts: rolloutHosts,
-              preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
-            })
-          : await prepareManagedFastPayloads({
-              hosts: rolloutHosts,
-              changedFiles: managedRolloutChangedFiles,
-              forceRebuild: forceRebuildManaged,
-              preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
-              skipChecks,
-            });
+        // Developer devices receive a complete bundle signed on the deployer.
+        // Runtime deltas would require distributing the private signing key.
+        payloadsByPlatform =
+          reuseManagedFastPayload && !requiresPresignedMacPayload(rolloutHosts)
+            ? reusePreparedManagedFastPayloads({
+                hosts: rolloutHosts,
+                preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
+              })
+            : await prepareManagedFastPayloads({
+                hosts: rolloutHosts,
+                changedFiles: managedRolloutChangedFiles,
+                forceRebuild: forceRebuildManaged,
+                preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
+                skipChecks,
+              });
       } else {
         if (rolloutHosts.some(host => host.platform === 'win')) {
           throw new Error(
@@ -11173,6 +11243,16 @@ async function main() {
         rolloutHosts,
       });
       payloadsByPlatform = ensureManagedMacPayloadSignedForTcc(payloadsByPlatform);
+      if (
+        requiresPresignedMacPayload(rolloutHosts) &&
+        (payloadsByPlatform.mac?.patchMode === 'unpacked-runtime-only' ||
+          !payloadsByPlatform.mac?.signedForStableTcc ||
+          !payloadsByPlatform.mac?.extraArgs?.includes('--no-sign'))
+      ) {
+        throw new Error(
+          'Developer Macs require a complete Developer-ID-signed payload; guest signing and unsigned fallback are forbidden.'
+        );
+      }
       if (allowManagedMacActiveWorkPromotion && payloadsByPlatform.mac) {
         payloadsByPlatform.mac.extraArgs = Array.from(
           new Set([

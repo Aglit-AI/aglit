@@ -338,6 +338,10 @@ const targets = data.guestTargets || [];
 const signingKeychainPath = process.env.AGLIT_MANAGED_SIGNING_KEYCHAIN_PATH;
 let signingKeychainBase64;
 if (signingKeychainPath) {
+  // Check the complete recipient set before reading any private signing bytes.
+  // Host-wide rollout selection must never fan production keys out to developers.
+  require(path.join(repoRoot, "scripts/deploy/managed-production-access.cjs"))
+    .assertProductionSigningRecipients(targets);
   const resolved = fs.realpathSync(signingKeychainPath);
   const stat = fs.statSync(resolved);
   if (path.basename(resolved) !== "aglit-signing.keychain-db" ||
@@ -1673,8 +1677,8 @@ def write_launch_agent(app_path, target):
         'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY': os.environ.get(
             'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY', ''
         ),
-        'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
-        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'),
+        'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', ''),
+        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', ''),
         'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
     }
     payload = {
@@ -1978,8 +1982,8 @@ def write_launch_agent(app_path, target):
             'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
             os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
         ),
-        'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
-        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'),
+        'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', ''),
+        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', ''),
         'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
     }
     payload = {
@@ -5772,6 +5776,22 @@ rm -f "$tmp_script"
         timeout=20,
     )
 
+def configure_guest_demo_model_provider(vm_name, guest):
+    if guest.get('sourceAccess') != 'demo-only':
+        return
+    script_b64 = guest.get('demoModelProviderScriptBase64')
+    if not script_b64:
+        raise RuntimeError('Demo model-provider setup is missing; refusing rollout')
+    tart_python(vm_name, [], base64.b64decode(script_b64), timeout=60)
+
+def verify_guest_demo_isolation(vm_name, guest, app_path=None):
+    if guest.get('sourceAccess') != 'demo-only':
+        return
+    script_b64 = guest.get('demoIsolationScriptBase64')
+    if not script_b64:
+        raise RuntimeError('Demo isolation audit is missing; refusing rollout')
+    tart_python(vm_name, [app_path] if app_path else [], base64.b64decode(script_b64), timeout=90)
+
 def seed_guest_device_identity(vm_name, guest):
     identity = guest.get('deviceIdentity') or {}
     private_key_b64 = identity.get('privateKeyBase64') or ''
@@ -5898,6 +5918,14 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
         timeout=75,
     )
 
+def guest_model_proxy_env(vm_name):
+    target = next((guest for guest in guest_targets if guest.get('vmName') == vm_name), None)
+    demo_only = target is None or target.get('sourceAccess') == 'demo-only'
+    return {
+        key: '' if demo_only else os.environ.get(key, '').strip()
+        for key in ('AGLIT_PROXY_DUMMY_TOKEN', 'AGLIT_LOCAL_MODEL_PROXY_BASE_URL')
+    }
+
 def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, preserve_running_supervisor=False):
     label = 'ai.aglit.desktop.managed'
     managed_workspace_ids_csv = ','.join(
@@ -5980,7 +6008,7 @@ launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog
 # RunAtLoad starts the watchdog during bootstrap. Do not synchronously kickstart it
 # here: the watchdog may kickstart the managed supervisor, which can deadlock the
 # deploy handoff while this bootstrap shell is still waiting for it to return.
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" AGLIT_CLOUDFLARE_TURN_KEY_ID="$AGLIT_CLOUDFLARE_TURN_KEY_ID" AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="$AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN" AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" AGLIT_CLOUDFLARE_TURN_KEY_ID="$AGLIT_CLOUDFLARE_TURN_KEY_ID" AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="$AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN" AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(guest_model_proxy_env(vm_name)['AGLIT_PROXY_DUMMY_TOKEN'])} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(guest_model_proxy_env(vm_name)['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'])} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -6216,12 +6244,13 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         # A packaged managed app must never inherit a local-dev URL from the
         # user's launchd environment.
         'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
-        'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
+        'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', ''),
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get(
             'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
-            'http://127.0.0.1:49281/backend-api/codex',
+            '',
         ),
         **{str(key): str(value) for key, value in env_overrides.items()},
+        **guest_model_proxy_env(vm_name),
     }
     env_lines = '\n'.join(f'launchctl setenv {q(key)} {q(value)}' for key, value in env.items())
     export_lines = '\n'.join(f'export {key}={q(value)}' for key, value in env.items())
@@ -6280,8 +6309,8 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '0'))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   launchctl setenv AGLIT_PUBLIC_API_BASE_URL https://app.aglit.ai
-  launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
-  launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/backend-api/codex
+  launchctl setenv AGLIT_PROXY_DUMMY_TOKEN {q(guest_model_proxy_env(vm_name)['AGLIT_PROXY_DUMMY_TOKEN'])}
+  launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL {q(guest_model_proxy_env(vm_name)['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'])}
   if [ -f "$plist" ]; then
     launchctl enable "gui/$uid/$label" >/dev/null 2>&1 || true
     launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
@@ -6417,6 +6446,8 @@ try:
             guest_lock_acquired = True
             active_guest_locks.add((vm_name, slug))
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
+            verify_guest_demo_isolation(vm_name, guest)
+            configure_guest_demo_model_provider(vm_name, guest)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
             seed_guest_signing_keychain(vm_name, guest)
@@ -6593,6 +6624,7 @@ codesign --verify --deep --strict {q(stage_app)}''',
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
                 verify_staged_app_bundle(vm_name, stage_app)
+                verify_guest_demo_isolation(vm_name, guest, stage_app)
                 if delta_unpacked_runtime_only:
                     # The managed guest may be under severe disk pressure. Promotion gives the
                     # supervisor-owned MCP canary a bounded startup window, so fault the candidate
@@ -10465,6 +10497,22 @@ rm -f "$tmp_script"
         timeout=20,
     )
 
+def configure_guest_demo_model_provider(vm_name, guest):
+    if guest.get('sourceAccess') != 'demo-only':
+        return
+    script_b64 = guest.get('demoModelProviderScriptBase64')
+    if not script_b64:
+        raise RuntimeError('Demo model-provider setup is missing; refusing rollout')
+    tart_python(vm_name, [], base64.b64decode(script_b64), timeout=60)
+
+def verify_guest_demo_isolation(vm_name, guest, app_path=None):
+    if guest.get('sourceAccess') != 'demo-only':
+        return
+    script_b64 = guest.get('demoIsolationScriptBase64')
+    if not script_b64:
+        raise RuntimeError('Demo isolation audit is missing; refusing rollout')
+    tart_python(vm_name, [app_path] if app_path else [], base64.b64decode(script_b64), timeout=90)
+
 def seed_guest_device_identity(vm_name, guest):
     identity = guest.get('deviceIdentity') or {}
     private_key_b64 = identity.get('privateKeyBase64') or ''
@@ -10591,6 +10639,14 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
         timeout=75,
     )
 
+def guest_model_proxy_env(vm_name):
+    target = next((guest for guest in guest_targets if guest.get('vmName') == vm_name), None)
+    demo_only = target is None or target.get('sourceAccess') == 'demo-only'
+    return {
+        key: '' if demo_only else os.environ.get(key, '').strip()
+        for key in ('AGLIT_PROXY_DUMMY_TOKEN', 'AGLIT_LOCAL_MODEL_PROXY_BASE_URL')
+    }
+
 def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, preserve_running_supervisor=False):
     label = 'ai.aglit.desktop.managed'
     managed_workspace_ids_csv = ','.join(
@@ -10673,7 +10729,7 @@ launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog
 # RunAtLoad starts the watchdog during bootstrap. Do not synchronously kickstart it
 # here: the watchdog may kickstart the managed supervisor, which can deadlock the
 # deploy handoff while this bootstrap shell is still waiting for it to return.
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" AGLIT_CLOUDFLARE_TURN_KEY_ID="$AGLIT_CLOUDFLARE_TURN_KEY_ID" AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="$AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN" AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" AGLIT_CLOUDFLARE_TURN_KEY_ID="$AGLIT_CLOUDFLARE_TURN_KEY_ID" AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="$AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN" AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(guest_model_proxy_env(vm_name)['AGLIT_PROXY_DUMMY_TOKEN'])} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(guest_model_proxy_env(vm_name)['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'])} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -10909,12 +10965,13 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         # A packaged managed app must never inherit a local-dev URL from the
         # user's launchd environment.
         'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
-        'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
+        'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', ''),
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get(
             'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
-            'http://127.0.0.1:49281/backend-api/codex',
+            '',
         ),
         **{str(key): str(value) for key, value in env_overrides.items()},
+        **guest_model_proxy_env(vm_name),
     }
     env_lines = '\n'.join(f'launchctl setenv {q(key)} {q(value)}' for key, value in env.items())
     export_lines = '\n'.join(f'export {key}={q(value)}' for key, value in env.items())
@@ -10970,8 +11027,8 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '0'))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   launchctl setenv AGLIT_PUBLIC_API_BASE_URL https://app.aglit.ai
-  launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
-  launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/backend-api/codex
+  launchctl setenv AGLIT_PROXY_DUMMY_TOKEN {q(guest_model_proxy_env(vm_name)['AGLIT_PROXY_DUMMY_TOKEN'])}
+  launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL {q(guest_model_proxy_env(vm_name)['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'])}
   if [ -f "$plist" ]; then
     launchctl enable "gui/$uid/$label" >/dev/null 2>&1 || true
     launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
@@ -11107,6 +11164,8 @@ try:
             guest_lock_acquired = True
             active_guest_locks.add((vm_name, slug))
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
+            verify_guest_demo_isolation(vm_name, guest)
+            configure_guest_demo_model_provider(vm_name, guest)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
             seed_guest_signing_keychain(vm_name, guest)
@@ -11280,6 +11339,7 @@ codesign --verify --deep --strict {q(stage_app)}''',
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
                 verify_staged_app_bundle(vm_name, stage_app)
+                verify_guest_demo_isolation(vm_name, guest, stage_app)
                 if delta_unpacked_runtime_only:
                     # The managed guest may be under severe disk pressure. Promotion gives the
                     # supervisor-owned MCP canary a bounded startup window, so fault the candidate

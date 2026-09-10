@@ -79,6 +79,10 @@ export type ManagedRegistryMacosVmOptimizations = {
 };
 
 export type ManagedDeviceRegistryEntry = {
+  /** Internal provisioning designation; never authentication or authorization proof. */
+  productionDeployment?: boolean;
+  /** Demo runtimes cannot retain proprietary repositories or production signing identities. */
+  sourceAccess?: 'engineering' | 'demo-only';
   /** Stable employee identity, independent of the primary laptop deviceId. */
   employeeId?: string;
   /** Additional registered devices. Private connection details are never projected. */
@@ -131,9 +135,13 @@ export const assertManagedDeviceRegistryInvariants = (
         throw new Error(`Duplicate registered employee: ${device.employeeId}`);
       }
       employeeIds.add(device.employeeId);
-      if (!device.deviceId) throw new Error('A registered employee requires a primary laptop identity');
+      if (!device.deviceId)
+        throw new Error('A registered employee requires a primary laptop identity');
     }
-    for (const deviceId of [device.deviceId, ...(device.registeredDevices ?? []).map(entry => entry.deviceId)]) {
+    for (const deviceId of [
+      device.deviceId,
+      ...(device.registeredDevices ?? []).map(entry => entry.deviceId),
+    ]) {
       if (!deviceId) continue;
       if (registeredDeviceIds.has(deviceId)) {
         throw new Error(`Duplicate registered device: ${deviceId}`);

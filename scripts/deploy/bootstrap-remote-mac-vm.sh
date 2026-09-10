@@ -1138,6 +1138,9 @@ printf '%s\n' 'Chrome enrollment token staged and verified; actual enrollment an
     print(result.stdout.decode('utf-8').strip())
 
 def install_guest_codex_proxy(target):
+    if target.get('sourceAccess') == 'demo-only':
+        print('  Demo guest uses the authenticated Aglit model provider; no local Codex proxy is provisioned.')
+        return
     vm_name = target.get('vmName')
     device_id = target.get('deviceId') or ''
     identity = target.get('deviceIdentity') if isinstance(target.get('deviceIdentity'), dict) else {}
@@ -1282,6 +1285,8 @@ for target in guest_targets:
     if not vm_name:
         raise RuntimeError(f'Managed Mac target is missing vmName: {target!r}')
     if codex_proxy_only:
+        if target.get('sourceAccess') == 'demo-only':
+            raise RuntimeError('Demo guests use the authenticated Aglit provider, not local Codex proxy recovery.')
         if tart_get(vm_name).get('Running') is not True:
             raise RuntimeError('Model proxy recovery requires an already running guest.')
         verify_guest_identity(target)
@@ -1305,6 +1310,17 @@ for target in guest_targets:
     ensure_vm_cpu_count(vm_name)
     ensure_vm_disk_size(vm_name)
     ensure_vm_running(vm_name)
+    if target.get('sourceAccess') == 'demo-only':
+        audit_script = target.get('demoIsolationScriptBase64')
+        if not audit_script:
+            raise RuntimeError('Demo isolation audit is missing; refusing bootstrap')
+        audit_command = 'import base64; exec(compile(base64.b64decode(' + repr(audit_script) + '), "<demo-isolation-audit>", "exec"))'
+        tart_shell(vm_name, '/usr/bin/python3 -c ' + shlex.quote(audit_command), timeout=90)
+        model_script = target.get('demoModelProviderScriptBase64')
+        if not model_script:
+            raise RuntimeError('Demo model-provider setup is missing; refusing bootstrap')
+        model_command = 'import base64; exec(compile(base64.b64decode(' + repr(model_script) + '), "<demo-model-provider>", "exec"))'
+        tart_shell(vm_name, '/usr/bin/python3 -c ' + shlex.quote(model_command), timeout=60)
     apply_guest_macos_vm_optimizations(target)
     stop_stale_dev_runtime_port_collisions(vm_name)
     sync_vm_guest_time(vm_name)
