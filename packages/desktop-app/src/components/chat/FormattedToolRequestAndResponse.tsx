@@ -1,4 +1,3 @@
-import { TaskAssignmentPreview } from './tools/response/system/TaskAssignmentPreview';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
@@ -66,7 +65,6 @@ import {
 } from './tool-previews/preview-focus';
 import { readableToolSummary } from './tool-previews/readable-tool-summary';
 import { normalizeToolIdentifier } from './toolIdentifiers';
-import { useVisibleFilePreviewExecution } from './useVisibleFilePreviewExecution';
 // New tool components - organized by provider and request/response
 import {
   // System (todos + wait)
@@ -247,6 +245,11 @@ import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
 import { ComputerMetricsResponse } from './tools/response/system/ComputerMetricsResponse';
 import { PauseUntilTaskPreview } from './tools/response/system/PauseUntilTaskPreview';
+import {
+  TaskAssignmentPreview,
+  isTaskAssignment,
+} from './tools/response/system/TaskAssignmentPreview';
+import { useVisibleFilePreviewExecution } from './useVisibleFilePreviewExecution';
 import {
   computeClickOverlay,
   resolveToolPreviewFrame,
@@ -2830,23 +2833,40 @@ function FormattedToolRequestAndResponseComponent({
     // System - Task (unified: create, update, delete, clone, list, get)
     case 'p1_task': {
       const taskAction = (args as { action?: string }).action;
-      if (taskAction === 'create' && typeof args.employee_id === 'string') {
-        return <TaskAssignmentPreview args={args} result={result} _meta={componentPreviewMeta}
-          isError={execution.isError} response={showResponse} />;
+      if (isTaskAssignment(execution)) {
+        return (
+          <TaskAssignmentPreview
+            args={args}
+            result={result}
+            _meta={componentPreviewMeta}
+            isError={execution.isError}
+            response={showResponse}
+          />
+        );
       }
 
       if (taskAction === 'pause_until') {
-        return <PauseUntilTaskPreview
-          args={args}
-          result={result}
-          isError={execution.isError}
-          _meta={componentPreviewMeta}
-          response={showResponse}
-          agentId={executionAgentId}
-          sessionId={executionSessionId}
-          workspaceId={typeof execution.metadata?.workspaceId === 'string' ? execution.metadata.workspaceId : undefined}
-          deviceId={typeof execution.metadata?.deviceId === 'string' ? execution.metadata.deviceId : undefined}
-        />;
+        return (
+          <PauseUntilTaskPreview
+            args={args}
+            result={result}
+            isError={execution.isError}
+            _meta={componentPreviewMeta}
+            response={showResponse}
+            agentId={executionAgentId}
+            sessionId={executionSessionId}
+            workspaceId={
+              typeof execution.metadata?.workspaceId === 'string'
+                ? execution.metadata.workspaceId
+                : undefined
+            }
+            deviceId={
+              typeof execution.metadata?.deviceId === 'string'
+                ? execution.metadata.deviceId
+                : undefined
+            }
+          />
+        );
       }
       if (taskAction === 'list_runs' || taskAction === 'get_run') {
         if (showResponse) {
@@ -2904,6 +2924,9 @@ function FormattedToolRequestAndResponseComponent({
         return <DeleteTaskRequest args={args} />;
       }
       // For create/update/clone, use CreateOrUpdateTask components
+      if (!['create', 'update', 'clone'].includes(taskAction ?? '')) {
+        return showResponse ? fallbackResponse : fallbackRequest;
+      }
       if (showResponse) {
         return (
           <CreateOrUpdateTaskResponse
@@ -2971,11 +2994,15 @@ const FormattedToolRequestAndResponseContent = memo(FormattedToolRequestAndRespo
 export const FormattedToolRequestAndResponse = memo(
   (inputProps: FormattedToolRequestAndResponseProps) => {
     const isTimelinePreview = useIsTimelineToolPreview();
-    const previewSessionId = inputProps.sessionId ??
+    const previewSessionId =
+      inputProps.sessionId ??
       (typeof inputProps.execution.metadata?.sessionId === 'string'
-        ? inputProps.execution.metadata.sessionId : undefined);
+        ? inputProps.execution.metadata.sessionId
+        : undefined);
     const { previewRef, execution } = useVisibleFilePreviewExecution(
-      inputProps.execution, previewSessionId, isTimelinePreview
+      inputProps.execution,
+      previewSessionId,
+      isTimelinePreview
     );
     const props = { ...inputProps, execution };
     const resolvePresentation = useToolPresentationStore(state => state.resolvePresentation);
@@ -3037,7 +3064,9 @@ export const FormattedToolRequestAndResponse = memo(
         sessionId={executionSessionId ?? undefined}
       >
         <ToolPreviewPresentationProvider presentation={presentation}>
-          <div ref={previewRef} className="min-h-0 w-full">{previewContent}</div>
+          <div ref={previewRef} className="min-h-0 w-full">
+            {previewContent}
+          </div>
         </ToolPreviewPresentationProvider>
       </ToolPreviewFocusProvider>
     );

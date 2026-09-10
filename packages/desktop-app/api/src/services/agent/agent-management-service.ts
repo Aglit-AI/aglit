@@ -1,5 +1,13 @@
-import { getEmployeeTaskDelegation, reportEmployeeTaskProgress } from '../devices/employee-task-progress';
-import { getAuthenticatedEmployeeTaskDelegation, getAuthenticatedEmployeeTaskReport, getAuthenticatedEmployeeCapacity } from '../../middleware/employee-task-principal';
+import { projectTaskAssignmentPresentation } from '../chat/task-assignment-presentation';
+import {
+  getEmployeeTaskDelegation,
+  reportEmployeeTaskProgress,
+} from '../devices/employee-task-progress';
+import {
+  getAuthenticatedEmployeeTaskDelegation,
+  getAuthenticatedEmployeeTaskReport,
+  getAuthenticatedEmployeeCapacity,
+} from '../../middleware/employee-task-principal';
 import * as crypto from 'crypto';
 import { spawnSync } from 'child_process';
 import { Request, Response } from 'express';
@@ -4368,12 +4376,16 @@ export class AgentManagementService {
   async executeAgentTool(req: Request, res: Response) {
     if (req.body?.method === 'employee/capacity') {
       const scope = getAuthenticatedEmployeeCapacity(req);
-      if (!scope) return res.status(403).json({ error: 'Authenticated employee capacity scope required' });
+      if (!scope)
+        return res.status(403).json({ error: 'Authenticated employee capacity scope required' });
       try {
         const { readEmployeeCapacity } = await import('../devices/employee-capacity');
-        return res.setHeader('Cache-Control', 'no-store').json({ capacity: await readEmployeeCapacity(scope) });
+        return res
+          .setHeader('Cache-Control', 'no-store')
+          .json({ capacity: await readEmployeeCapacity(scope) });
+      } catch {
+        return res.status(503).json({ error: 'Employee capacity unavailable' });
       }
-      catch { return res.status(503).json({ error: 'Employee capacity unavailable' }); }
     }
     const executeStart = Date.now();
     let toolExecutionIdForNonStreaming: string | null = null;
@@ -4752,12 +4764,15 @@ export class AgentManagementService {
         return;
       }
 
-      if (await forwardTerminalRequestToOwner(req, res, this.storageManager, {
-        agentId,
-        sessionId: requestSessionId,
-        toolId: stableId,
-        args,
-      })) return;
+      if (
+        await forwardTerminalRequestToOwner(req, res, this.storageManager, {
+          agentId,
+          sessionId: requestSessionId,
+          toolId: stableId,
+          args,
+        })
+      )
+        return;
 
       const { override: toolContextOverride, defaultOverride: defaultToolContextOverride } =
         this.resolveToolContextOverrides(agentConfig, tool, toolName);
@@ -5191,9 +5206,14 @@ export class AgentManagementService {
                 }
               );
               if (dependencyAbort.signal.aborted) {
-                console.info('[AgentManagementService] Released disconnected approval dependency waiter', {
-                  sessionId: requestSessionId, toolName, pendingApprovalId,
-                });
+                console.info(
+                  '[AgentManagementService] Released disconnected approval dependency waiter',
+                  {
+                    sessionId: requestSessionId,
+                    toolName,
+                    pendingApprovalId,
+                  }
+                );
                 return;
               }
             } finally {
@@ -5291,7 +5311,8 @@ export class AgentManagementService {
         }
       }
       const requiresRuntimeApproval =
-        !getAuthenticatedEmployeeTaskDelegation(req) && !getAuthenticatedEmployeeTaskReport(req) &&
+        !getAuthenticatedEmployeeTaskDelegation(req) &&
+        !getAuthenticatedEmployeeTaskReport(req) &&
         requiresApproval &&
         enableDesktopApprovals &&
         !sessionAutoApprove &&
@@ -5785,13 +5806,16 @@ export class AgentManagementService {
       );
       const persistToolExecution = persistToolExecutionRequested;
       persistToolExecutionForNonStreaming = persistToolExecution;
-      const shouldAutoResumeAfterDirectToolExecution = !getAuthenticatedEmployeeTaskDelegation(req) && !getAuthenticatedEmployeeTaskReport(req) && this.shouldAutoResumeDirectToolSession({
-        meta: _meta,
-        sessionId: requestSessionId,
-        toolName,
-        toolArgs: args,
-        hiddenFromConversation: hideToolExecutionFromConversation,
-      });
+      const shouldAutoResumeAfterDirectToolExecution =
+        !getAuthenticatedEmployeeTaskDelegation(req) &&
+        !getAuthenticatedEmployeeTaskReport(req) &&
+        this.shouldAutoResumeDirectToolSession({
+          meta: _meta,
+          sessionId: requestSessionId,
+          toolName,
+          toolArgs: args,
+          hiddenFromConversation: hideToolExecutionFromConversation,
+        });
 
       const toolSource = _meta?.source === 'user' ? 'user' : 'automation';
       let toolDisplayName = tool.displayName || toolName;
@@ -9431,14 +9455,15 @@ export class AgentManagementService {
               },
             }
           : {};
-      // Note: _meta lives in result._meta (the single source of truth for stream lookup)
-      // Do NOT duplicate it in metadata - consumers should access it from result._meta
+      // Keep full response metadata in the audit artifact. The text-only timeline
+      // retains only the bounded assignment presentation needed without full-tool reads.
       const metadata = {
         provider: 'mcp',
         agentId: agentId,
         mode: 'one-shot',
         isExecuting: false,
         ...(options?.metadata ?? {}),
+        ...projectTaskAssignmentPresentation(toolResponseMeta),
         ...(toolResponseMeta?.waitingForUserResolved === true
           ? { waitingForUserResolved: true }
           : {}),
@@ -9859,7 +9884,11 @@ export class AgentManagementService {
    * @param followUpSuggestions - Optional array of follow-up suggestions from finalize
    * @param imageUrl - Optional URL to an image to display in the notification (visual proof)
    */
-  private async reportToEmployeeManager(sessionId: string, status: 'progress' | 'needs_input' | 'completed', message: string): Promise<boolean> {
+  private async reportToEmployeeManager(
+    sessionId: string,
+    status: 'progress' | 'needs_input' | 'completed',
+    message: string
+  ): Promise<boolean> {
     const task = await container.resolve(TaskService).resolveTaskBySessionId(sessionId);
     if (!task || !getEmployeeTaskDelegation(task)) return false;
     await reportEmployeeTaskProgress(task, status, message, { sourceSessionId: sessionId });
@@ -9876,7 +9905,14 @@ export class AgentManagementService {
     imageUrl?: string,
     attentionKind: 'reply' | 'speak' = 'reply'
   ): Promise<void> {
-    if (await this.reportToEmployeeManager(sessionId, attentionKind === 'speak' ? 'progress' : 'completed', finalMessage)) return;
+    if (
+      await this.reportToEmployeeManager(
+        sessionId,
+        attentionKind === 'speak' ? 'progress' : 'completed',
+        finalMessage
+      )
+    )
+      return;
     console.log(
       `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}, hasImageUrl=${!!imageUrl}`
     );
@@ -10022,7 +10058,14 @@ export class AgentManagementService {
     completionSummary: string,
     imageUrl?: string
   ): Promise<void> {
-    if (await this.reportToEmployeeManager(sessionId, 'progress', `${todoContent}: ${completionSummary}`)) return;
+    if (
+      await this.reportToEmployeeManager(
+        sessionId,
+        'progress',
+        `${todoContent}: ${completionSummary}`
+      )
+    )
+      return;
     console.log(
       `🔔 [AgentManagementService] sendTodoCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasImageUrl=${!!imageUrl}`
     );

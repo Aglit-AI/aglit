@@ -1,3 +1,4 @@
+import { readTaskAssignmentPresentation } from './task-assignment-presentation';
 import { canProjectHiddenTaskLaunch } from './hidden-user-message-projection';
 import {
   AgentConfig,
@@ -66,7 +67,11 @@ import {
   type SessionTimelineLogEntry,
 } from './session-timeline-log';
 import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-resolver';
-import { emitEventToSession, isSessionActive, wasSessionFinalized } from './chat-orchestrator-service';
+import {
+  emitEventToSession,
+  isSessionActive,
+  wasSessionFinalized,
+} from './chat-orchestrator-service';
 import { isSuccessfulTerminalSystemToolResult } from './provider-finalization-policy';
 import { getManagedRemoteAccessDeviceOverrides } from '../remote/remote-access-service';
 import { projectToolExecutionsForChat } from './tool-execution-projection';
@@ -2600,10 +2605,7 @@ export class ChatHistoryService {
         await this.parseSessionMetadataAsync(sessionPath, resolvedAgentId, sessionId),
       ];
     } else {
-      const candidateAgentIds = this.discoverAgentCandidatesForSession(
-        resolvedAgentId,
-        sessionId
-      );
+      const candidateAgentIds = this.discoverAgentCandidatesForSession(resolvedAgentId, sessionId);
       const metadataCandidates = candidateAgentIds.map(candidateAgentId => ({
         agentId: candidateAgentId,
         sessionPath: this.storageManager.getFullFilePath([
@@ -3448,7 +3450,10 @@ export class ChatHistoryService {
           toolExecutionCountEstimate,
           toolExecutionWindowLimit * 2
         );
-      } while (true);
+      } while (
+        toolExecutionWindowLimit !== undefined &&
+        toolExecutionWindowLimit <= toolExecutionCountEstimate
+      );
       toolTime = Date.now() - t3;
     }
 
@@ -4531,6 +4536,21 @@ ${toolsList}
             typeof entryMetadata?.toolUseFilePath === 'string'
               ? entryMetadata.toolUseFilePath
               : undefined;
+          if (
+            !toolRecord.metadata?.employeeTask ||
+            (toolRecord.arguments.action === 'run' &&
+              !(toolRecord.metadata.employeeTask as { employee?: { sessionId?: string } }).employee
+                ?.sessionId)
+          ) {
+            const assignment = await readTaskAssignmentPresentation({
+              sessionPath,
+              toolUseFilePath,
+              executionId: toolRecord.id,
+              toolName: entryToolName,
+              arguments: toolRecord.arguments,
+            });
+            toolRecord.metadata = { ...toolRecord.metadata, ...assignment };
+          }
           if (options.includeFullToolData && toolUseFilePath && fs.existsSync(toolUseFilePath)) {
             try {
               const rawToolContent = await fs.promises.readFile(toolUseFilePath, 'utf-8');
@@ -5868,7 +5888,8 @@ ${toolsList}
 
   private resolveDisplayHiddenUserRequestText(entry: ConversationLogEntry): string {
     return canProjectHiddenTaskLaunch(entry)
-      ? this.resolveDisplayUserRequestText(entry.content ?? '') : '';
+      ? this.resolveDisplayUserRequestText(entry.content ?? '')
+      : '';
   }
 
   private resolveDisplayUserRequestText(content: string | null | undefined): string {
@@ -7359,9 +7380,11 @@ ${toolsList}
     for (const message of messages) {
       const previous = collapsed[collapsed.length - 1];
       if (
-        previous && this.isHydratedAssistantFinal(previous) &&
+        previous &&
+        this.isHydratedAssistantFinal(previous) &&
         this.assistantFinalPreference(previous) === 2 &&
-        message.role === 'assistant' && message.messageType === 'thought' &&
+        message.role === 'assistant' &&
+        message.messageType === 'thought' &&
         ['agent_message', 'assistant_message'].includes(String(message.metadata?.providerItemType))
       ) {
         // Legacy Codex runs persisted their closing paraphrase as an unphased thought.

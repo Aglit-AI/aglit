@@ -1,3 +1,4 @@
+import { taskAssignmentSignature } from '../utils/taskAssignmentSignature';
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { create } from 'zustand';
 
@@ -417,6 +418,20 @@ export const areConversationsEquivalent = (
   const leftTools = left.toolExecutions ?? [];
   const rightTools = right.toolExecutions ?? [];
   if (leftTools.length !== rightTools.length) {
+    return false;
+  }
+  if (
+    leftTools.some((tool, index) => {
+      const other = rightTools[index];
+      return (
+        tool.id !== other?.id ||
+        tool.isError !== other?.isError ||
+        tool.toolExecutionContext?.status !== other?.toolExecutionContext?.status ||
+        taskAssignmentSignature(tool.metadata?.employeeTask) !==
+          taskAssignmentSignature(other?.metadata?.employeeTask)
+      );
+    })
+  ) {
     return false;
   }
   if (Boolean(left.pausedAction) !== Boolean(right.pausedAction)) {

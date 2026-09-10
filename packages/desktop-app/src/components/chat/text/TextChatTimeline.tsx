@@ -1,7 +1,3 @@
-import { TaskAssignmentPreview } from '../tools/response/system/TaskAssignmentPreview';
-import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
-import { resolveToolPreviewMetadata } from '../utils/toolPreview';
-import { isLegacyEmployeeProjection } from './coordinationHistory';
 import {
   Fragment,
   memo,
@@ -68,6 +64,8 @@ import {
   toTimelineTimestampValue as toTimestampValue,
 } from '../timelineModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
+import { TaskAssignmentPreview } from '../tools/response/system/TaskAssignmentPreview';
+import { resolveToolPreviewMetadata } from '../utils/toolPreview';
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
 import {
   UserInfoForSubstitution,
@@ -81,9 +79,12 @@ import {
   resolveCompletedTodoProofItemFromTodo,
   resolveCompletedTodoProofItemsFromMetadata,
 } from './completedTodoProofItems';
+import { isLegacyEmployeeProjection } from './coordinationHistory';
 import { getMessageAuthor } from './messageAuthor';
 import { resolveSpeakProofAttachments } from './speakProofAttachment';
+import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
 import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
+import { fingerprintToolRecord } from './toolTimelineFingerprint';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
 
 const resolveSystemAction = (
@@ -686,9 +687,12 @@ export function buildTimelineItems(
   };
   const resolveRequestClarificationText = (tool: ToolExecutionRecord): string | null => {
     if (
-      tool.isError === true || tool.status === 'error' ||
-      tool.toolExecutionContext?.status === 'error' || tool.metadata?.status === 'error'
-    ) return null;
+      tool.isError === true ||
+      tool.status === 'error' ||
+      tool.toolExecutionContext?.status === 'error' ||
+      tool.metadata?.status === 'error'
+    )
+      return null;
     const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
     const action = resolveToolAction(tool).toLowerCase();
     if (normalizedToolId !== 'p1_system' || action !== 'request_clarification') {
@@ -1509,7 +1513,10 @@ export function buildTimelineItems(
         items[existingAssistantIndex] = { ...existing, data: nextMessage };
         return true;
       };
-      const appendSyntheticToolThought = (toolsToAttach: ToolExecutionRecord[], afterOutput = false): boolean => {
+      const appendSyntheticToolThought = (
+        toolsToAttach: ToolExecutionRecord[],
+        afterOutput = false
+      ): boolean => {
         if (toolsToAttach.length === 0) {
           return false;
         }
@@ -2347,31 +2354,6 @@ type CollapsedTimelineCacheEntry = {
   items: TextChatTimelineItem[];
 };
 
-const fingerprintToolRecord = (tool: ToolExecutionRecord | undefined): string => {
-  if (!tool) {
-    return '';
-  }
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : {};
-  const rawArgs =
-    tool.arguments && typeof tool.arguments === 'object'
-      ? (tool.arguments as Record<string, unknown>)
-      : {};
-  const finalMessage = typeof rawArgs.finalMessage === 'string' ? rawArgs.finalMessage : '';
-  return [
-    tool.id ?? '',
-    tool.isExecuting ? '1' : '0',
-    tool.isError ? '1' : '0',
-    String(tool.status ?? ''),
-    tool.result == null ? '0' : '1',
-    String(finalMessage),
-    metadata.waitingForUserResolved === true ? '1' : '0',
-    metadata.isExecuting === true ? '1' : '0',
-  ].join(':');
-};
-
 const fingerprintTimelineContent = (
   session: SessionConversation,
   options?: TimelineBuildOptions
@@ -2915,15 +2897,27 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     pending: boolean;
   } | null>(null);
   const displayItems = useMemo(() => {
-    const collapsed = getMemoizedCollapsedTimelineItems(items, stableToolExecutions, session?.agentId);
-    const combined = effectiveShowHiddenMessages ? collapsed : collapsed.filter(item =>
-      !isLegacyEmployeeProjection(item.data)
+    const collapsed = getMemoizedCollapsedTimelineItems(
+      items,
+      stableToolExecutions,
+      session?.agentId
     );
-    const visible = conversationOnly && !effectiveShowHiddenMessages
-      ? combined.filter(item => getChatCardKind(item.data) !== 'thought')
-      : combined;
+    const combined = effectiveShowHiddenMessages
+      ? collapsed
+      : collapsed.filter(item => !isLegacyEmployeeProjection(item.data));
+    const visible =
+      conversationOnly && !effectiveShowHiddenMessages
+        ? combined.filter(item => getChatCardKind(item.data) !== 'thought')
+        : combined;
     return addTaskAssignmentEntries(visible, stableToolExecutions);
-  }, [items, stableToolExecutions, session?.agentId, conversationOnly, effectiveShowHiddenMessages, hidePrewarmGreeting]);
+  }, [
+    items,
+    stableToolExecutions,
+    session?.agentId,
+    conversationOnly,
+    effectiveShowHiddenMessages,
+    hidePrewarmGreeting,
+  ]);
   const latestAssistantMessage = useMemo(() => {
     for (let i = displayItems.length - 1; i >= 0; i--) {
       const item = displayItems[i];
@@ -3857,10 +3851,18 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   ): React.JSX.Element | null => {
     if (item.type === 'task-assignment') {
       const tool = item.data as ToolExecutionRecord;
-      return <div className="px-1 sm:px-3" data-task-assignment-entry>
-        <TaskAssignmentPreview args={tool.arguments} result={tool.result} managerName={session.agentName}
-          _meta={resolveToolPreviewMetadata(tool)} isError={tool.isError} response={tool.result != null} />
-      </div>;
+      return (
+        <div className="px-1 sm:px-3" data-task-assignment-entry>
+          <TaskAssignmentPreview
+            args={tool.arguments}
+            result={tool.result}
+            managerName={session.agentName}
+            _meta={resolveToolPreviewMetadata(tool)}
+            isError={tool.isError}
+            response={tool.result != null}
+          />
+        </div>
+      );
     }
     const messageData = item.data as AssistantMessageWithChain;
     const isAssistant = messageData?.role === 'assistant';
@@ -3883,25 +3885,25 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     return (
       <>
-      <MessageItem
-        item={item}
-        index={index}
-        session={session}
-        latestAssistantMessage={latestAssistantCard}
-        collapsedMessages={collapsedMessages}
-        onToggleMessageCollapsed={onToggleMessageCollapsed}
-        formatTimestamp={formatTimestamp}
-        onToolBadgeClick={handleToolBadgeClick}
-        onAssistantCardClick={handleAssistantCardClick}
-        onSubtasksClick={message => setSubtasksParentMessage(message)}
-        isSessionActive={isAssistantTurnActive}
-        wasSessionManuallyStopped={wasSessionManuallyStopped}
-        truncateToOneLine={shouldTruncate}
-        agentName={agentName}
-        pendingToolApproval={pendingToolApproval}
-        approvingToolId={approvingToolId}
-        compactSpacing={compactSizing}
-      />
+        <MessageItem
+          item={item}
+          index={index}
+          session={session}
+          latestAssistantMessage={latestAssistantCard}
+          collapsedMessages={collapsedMessages}
+          onToggleMessageCollapsed={onToggleMessageCollapsed}
+          formatTimestamp={formatTimestamp}
+          onToolBadgeClick={handleToolBadgeClick}
+          onAssistantCardClick={handleAssistantCardClick}
+          onSubtasksClick={message => setSubtasksParentMessage(message)}
+          isSessionActive={isAssistantTurnActive}
+          wasSessionManuallyStopped={wasSessionManuallyStopped}
+          truncateToOneLine={shouldTruncate}
+          agentName={agentName}
+          pendingToolApproval={pendingToolApproval}
+          approvingToolId={approvingToolId}
+          compactSpacing={compactSizing}
+        />
       </>
     );
   };
@@ -3923,7 +3925,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         previousScrollTop: container.scrollTop,
         preserveReceiptPosition: Boolean(
           receipts &&
-            receipts.getBoundingClientRect().bottom > container.getBoundingClientRect().top
+          receipts.getBoundingClientRect().bottom > container.getBoundingClientRect().top
         ),
         pending: true,
       };
@@ -4445,28 +4447,29 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }
   // Streaming text element - styled to match regular assistant messages
   // Shows at most 3 lines of streaming text, no animated dots
-  const streamingTextElement = streamingPreviewVisible && (!conversationOnly || effectiveShowHiddenMessages) ? (
-    <div className="pb-2 last:pb-0">
-      <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
-        <div className="chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-all duration-150">
-          <div className="relative z-10">
-            <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
-              <MessageCircle size={16} className="text-neutral-500" />
-              <span className="font-semibold text-neutral-700">{derivedAgentName}</span>
-              <span className="text-[11px] text-neutral-400">{formatTimestamp(new Date())}</span>
-            </div>
-            <div className="relative break-words">
-              <div
-                className={`${assistantStreamingTextClass} whitespace-pre-wrap break-words text-neutral-600 italic assistant-text-glow transition-opacity duration-100 line-clamp-3`}
-              >
-                {cleanStreamingText}
+  const streamingTextElement =
+    streamingPreviewVisible && (!conversationOnly || effectiveShowHiddenMessages) ? (
+      <div className="pb-2 last:pb-0">
+        <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
+          <div className="chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-all duration-150">
+            <div className="relative z-10">
+              <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
+                <MessageCircle size={16} className="text-neutral-500" />
+                <span className="font-semibold text-neutral-700">{derivedAgentName}</span>
+                <span className="text-[11px] text-neutral-400">{formatTimestamp(new Date())}</span>
+              </div>
+              <div className="relative break-words">
+                <div
+                  className={`${assistantStreamingTextClass} whitespace-pre-wrap break-words text-neutral-600 italic assistant-text-glow transition-opacity duration-100 line-clamp-3`}
+                >
+                  {cleanStreamingText}
+                </div>
               </div>
             </div>
           </div>
         </div>
       </div>
-    </div>
-  ) : null;
+    ) : null;
 
   return (
     <Fragment>

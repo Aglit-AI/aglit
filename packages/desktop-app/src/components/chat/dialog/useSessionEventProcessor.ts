@@ -1,3 +1,4 @@
+import { enrichTaskAssignmentSnapshot } from '../../../utils/taskAssignmentSignature';
 import { useEffect, type Dispatch, type SetStateAction } from 'react';
 
 import type {
@@ -7,7 +8,12 @@ import type {
 } from '@aglit-ai/types';
 import { isNativeApprovalPausedAction } from '@aglit-ai/types';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import {
+  areConversationsEquivalent,
+  useSessionConversationStore,
+} from '../../../stores/sessionConversationStore';
+import type { SessionEvent } from './chatDialogStateHistory';
+import { taskAssignmentAttention } from './taskAssignmentAttention';
 import {
   areProviderSettingsEqual,
   buildMessageSignature,
@@ -123,9 +129,13 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     }
 
     let unsubscribed = false;
-    const release = deviceId && workspaceId
-      ? sessionEventsManager.retainSession(targetSessionId, targetAgentId, { deviceId, workspaceId })
-      : undefined;
+    const release =
+      deviceId && workspaceId
+        ? sessionEventsManager.retainSession(targetSessionId, targetAgentId, {
+            deviceId,
+            workspaceId,
+          })
+        : undefined;
 
     const ensureSubscription = () => {
       if (unsubscribed) {
@@ -133,14 +143,19 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       }
 
       if (!sessionEventsManager.isSubscribed(targetSessionId)) {
-        sessionEventsManager.subscribeToSession(targetSessionId, targetAgentId,
-          deviceId && workspaceId ? { deviceId, workspaceId } : undefined).catch(error => {
-          console.warn('[ChatDialogController] Failed to subscribe to session events', {
+        sessionEventsManager
+          .subscribeToSession(
             targetSessionId,
             targetAgentId,
-            error,
+            deviceId && workspaceId ? { deviceId, workspaceId } : undefined
+          )
+          .catch(error => {
+            console.warn('[ChatDialogController] Failed to subscribe to session events', {
+              targetSessionId,
+              targetAgentId,
+              error,
+            });
           });
-        });
       }
     };
 
@@ -413,6 +428,15 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
   );
 
   useEffect(() => {
+    if (!isOpen || !workspaceId || typeof window === 'undefined') return;
+    for (const tool of sharedConversation?.toolExecutions ?? []) {
+      const notification = taskAssignmentAttention(tool, workspaceId);
+      if (notification)
+        window.dispatchEvent(new CustomEvent('aglit:task-notification', { detail: notification }));
+    }
+  }, [isOpen, workspaceId, sharedConversation]);
+
+  useEffect(() => {
     const targetSessionId =
       sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
     if (!targetSessionId) {
@@ -454,7 +478,8 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     if (
       currentSession?.id === targetSessionId &&
       sharedTotal === localTotal &&
-      !providerSettingsChanged
+      !providerSettingsChanged &&
+      areConversationsEquivalent(currentSession, sharedConversation)
     ) {
       return;
     }
@@ -471,6 +496,20 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     const existingEvents = sessionEventsRef.current[targetSessionId];
     if (!existingEvents || existingEvents.length === 0 || currentSession?.id !== targetSessionId) {
       sessionEventsRef.current[targetSessionId] = conversationToEvents(sharedConversation);
+    } else {
+      // Preserve live events while upgrading their persisted snapshots. Otherwise the
+      // next event rebuild restores stale presentation after the store was enriched.
+      const sharedTools = new Map(
+        (sharedConversation.toolExecutions ?? []).map(tool => [tool.id, tool])
+      );
+      sessionEventsRef.current[targetSessionId] = (existingEvents as SessionEvent[]).map(event => {
+        if (event.kind !== 'tool_snapshot') return event;
+        const sharedTool = sharedTools.get(event.record.id);
+        const enriched = sharedTool
+          ? enrichTaskAssignmentSnapshot(event.record, sharedTool)
+          : event.record;
+        return enriched === event.record ? event : { ...event, record: enriched };
+      });
     }
 
     setCurrentSession(sharedConversation);

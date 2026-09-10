@@ -2,31 +2,82 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { CallToolResult, Task } from '@aglit-ai/types';
 import type { EmployeeTaskReference } from './employee-task-dispatch';
-import { assertEmployeeTaskCreationIdentity, scopeEmployeeTaskResult } from './employee-task-result';
+import {
+  assertEmployeeTaskCreationIdentity,
+  scopeEmployeeTaskResult,
+} from './employee-task-result';
 
 test('creation cannot confirm a local task substituted for the delegated identity', () => {
-  for (const result of [{}, { taskId: 'local-task' }, { taskId: 'et-child', task: { id: 'local-task' } }]) {
-    assert.throws(() => assertEmployeeTaskCreationIdentity({ content: [], _meta: { result } }, 'et-child'), /original delegated task identity/);
+  for (const result of [
+    {},
+    { taskId: 'local-task' },
+    { taskId: 'et-child', task: { id: 'local-task' } },
+  ]) {
+    assert.throws(
+      () => assertEmployeeTaskCreationIdentity({ content: [], _meta: { result } }, 'et-child'),
+      /original delegated task identity/
+    );
   }
   for (const result of [{ taskId: 'et-child' }, { task: { id: 'et-child' } }]) {
-    assert.doesNotThrow(() => assertEmployeeTaskCreationIdentity({ content: [], _meta: { result } }, 'et-child'));
+    assert.doesNotThrow(() =>
+      assertEmployeeTaskCreationIdentity({ content: [], _meta: { result } }, 'et-child')
+    );
   }
 });
 
 const reference = {
-  parentTaskId: 'manager-task', employeeDisplayName: 'Brian', updatedAt: '2026-09-09',
-  delegation: { version: 1, managerEmployeeId: 'manager', employeeId: 'employee',
-    sourceDeviceId: 'manager-device', targetDeviceId: 'employee-device', workspaceId: 'workspace',
-    agentId: 'employee-agent', originSessionId: 'manager-session', employeeTaskId: 'et-child', requestId: 'request' },
+  parentTaskId: 'manager-task',
+  employeeDisplayName: 'Brian',
+  updatedAt: '2026-09-09',
+  delegation: {
+    version: 1,
+    managerEmployeeId: 'manager',
+    employeeId: 'employee',
+    sourceDeviceId: 'manager-device',
+    targetDeviceId: 'employee-device',
+    workspaceId: 'workspace',
+    agentId: 'employee-agent',
+    originSessionId: 'manager-session',
+    employeeTaskId: 'et-child',
+    requestId: 'request',
+  },
 } as EmployeeTaskReference;
-const manager = { id: 'et-child', parentTaskId: 'manager-task', ticketId: 'AGLE-42', workspaceId: 'workspace', delegatedExecution: { role: 'manager' } } as Task;
+const manager = {
+  id: 'et-child',
+  parentTaskId: 'manager-task',
+  ticketId: 'AGLE-42',
+  workspaceId: 'workspace',
+  delegatedExecution: { role: 'manager' },
+} as Task;
 
 test('employee task, run, session and ticket remain scoped to the employee device', () => {
-  const outcome = { success: true, action: 'run', taskId: 'et-child', runId: 'employee-run', sessionId: 'employee-session', task: { id: 'et-child', ticketId: 'AGLE-1' } };
-  const input: CallToolResult = { content: [{ type: 'text', text: 'Started' }],
-    _meta: { result: outcome, task: outcome.task, sessionId: 'employee-session', agentId: 'employee-agent', streamId: 'employee-stream' } };
+  const outcome = {
+    success: true,
+    action: 'run',
+    taskId: 'et-child',
+    runId: 'employee-run',
+    sessionId: 'employee-session',
+    task: { id: 'et-child', ticketId: 'AGLE-1' },
+  };
+  const input: CallToolResult = {
+    content: [{ type: 'text', text: 'Started' }],
+    _meta: {
+      result: outcome,
+      task: outcome.task,
+      sessionId: 'employee-session',
+      agentId: 'employee-agent',
+      streamId: 'employee-stream',
+    },
+  };
   const output = scopeEmployeeTaskResult(input, reference, manager, 'manager-agent');
-  assert.deepEqual(output._meta?.task, { taskId: 'et-child', ticketId: 'AGLE-42', workspaceId: 'workspace', deviceId: 'manager-device', agentId: 'manager-agent', sessionId: 'manager-session' });
+  assert.deepEqual(output._meta?.task, {
+    taskId: 'et-child',
+    ticketId: 'AGLE-42',
+    workspaceId: 'workspace',
+    deviceId: 'manager-device',
+    agentId: 'manager-agent',
+    sessionId: 'manager-session',
+  });
   const result = output._meta!.result as any;
   assert.equal(result.task, manager);
   assert.equal(result.taskId, 'et-child');
@@ -34,20 +85,33 @@ test('employee task, run, session and ticket remain scoped to the employee devic
   assert.equal(result.employeeTask.deviceId, 'employee-device');
   assert.equal(result.employeeTask.result, outcome);
   assert.equal(result.employeeTask.result.runId, 'employee-run');
-  for (const key of ['sessionId', 'agentId', 'streamId']) assert.equal(output._meta![key], undefined);
+  for (const key of ['sessionId', 'agentId', 'streamId'])
+    assert.equal(output._meta![key], undefined);
   assert.equal(input._meta!.task, outcome.task);
   assert.equal(output.content, input.content);
 });
 
 test('mismatched manager task and workspace fail closed', () => {
   const input: CallToolResult = { content: [] };
-  for (const change of [{ id: 'manager-task' }, { workspaceId: 'other-workspace' }, { parentTaskId: 'wrong-parent' }]) {
-    assert.throws(() => scopeEmployeeTaskResult(input, reference, { ...manager, ...change }, 'manager-agent'), /persisted delegation/);
+  for (const change of [
+    { id: 'manager-task' },
+    { workspaceId: 'other-workspace' },
+    { parentTaskId: 'wrong-parent' },
+  ]) {
+    assert.throws(
+      () => scopeEmployeeTaskResult(input, reference, { ...manager, ...change }, 'manager-agent'),
+      /persisted delegation/
+    );
   }
 });
 
 test('employee errors retain failure and handoff receipt without ambient employee identity', () => {
-  const output = scopeEmployeeTaskResult({ isError: true, content: [], _meta: { error: 'Failed', task: { taskId: 'et-child' } } }, reference, manager, 'manager-agent');
+  const output = scopeEmployeeTaskResult(
+    { isError: true, content: [], _meta: { error: 'Failed', task: { taskId: 'et-child' } } },
+    reference,
+    manager,
+    'manager-agent'
+  );
   assert.equal(output.isError, true);
   assert.equal((output._meta!.result as any).success, false);
   assert.equal((output._meta!.employeeTask as any).parentTaskId, 'manager-task');
@@ -55,16 +119,31 @@ test('employee errors retain failure and handoff receipt without ambient employe
 });
 
 test('conversation link uses the canonical employee session, never the untrusted outcome session', () => {
-  const canonical = { ...manager, delegatedExecution: { ...manager.delegatedExecution!, sessionId: 'persisted-session' } };
-  const output = scopeEmployeeTaskResult({ content: [], _meta: { result: { sessionId: 'other-session' } } }, reference, canonical, 'manager-agent');
+  const canonical = {
+    ...manager,
+    delegatedExecution: { ...manager.delegatedExecution!, sessionId: 'persisted-session' },
+  };
+  const output = scopeEmployeeTaskResult(
+    { content: [], _meta: { result: { sessionId: 'other-session' } } },
+    reference,
+    canonical,
+    'manager-agent'
+  );
   const expected = '/devices/employee-device/workspaces/workspace/chats/persisted-session';
   assert.equal((output._meta!.result as any).employeeTask.chatPath, expected);
+  assert.equal((output._meta!.employeeTask as any).employee.sessionId, 'persisted-session');
   assert.match(JSON.stringify(output.content), /persisted-session/);
   assert.doesNotMatch(JSON.stringify(output.content), /other-session/);
 });
 
 test('queued delegation has no guessed conversation link', () => {
-  const output = scopeEmployeeTaskResult({ content: [], _meta: { result: { sessionId: 'other-session' } } }, reference, manager, 'manager-agent');
+  const output = scopeEmployeeTaskResult(
+    { content: [], _meta: { result: { sessionId: 'other-session' } } },
+    reference,
+    manager,
+    'manager-agent'
+  );
   assert.equal((output._meta!.result as any).employeeTask.chatPath, undefined);
+  assert.equal((output._meta!.employeeTask as any).employee.sessionId, undefined);
   assert.deepEqual(output.content, []);
 });

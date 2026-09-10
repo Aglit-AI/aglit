@@ -17,6 +17,7 @@ export const buildConversationFromEvents = (
   const messages: SessionMessage[] = [];
   const toolExecutions: ToolExecutionRecord[] = [];
   const toolStarts: Map<string, ToolStreamPayload> = new Map();
+  const settledToolIds = new Set<string>();
   let lastActivity = context.startTime;
   let title = context.title ?? '';
 
@@ -39,6 +40,9 @@ export const buildConversationFromEvents = (
       case 'tool_start': {
         if (event.payload) {
           const executionId = deriveToolExecutionId(context.sessionId, event.payload);
+          // Hydration can precede a replayed start for the same execution. A saved
+          // outcome must not turn back into an active tool when the stream reconnects.
+          if (settledToolIds.has(executionId)) break;
           const existingMetadata =
             (event.payload.metadata as Record<string, unknown> | null | undefined) ?? {};
           const normalizedPayload: ToolStreamPayload = {
@@ -57,6 +61,7 @@ export const buildConversationFromEvents = (
       case 'tool_complete': {
         // Standardized: use payload.id as the canonical tool execution ID
         const executionId = deriveToolExecutionId(context.sessionId, event.payload ?? {});
+        settledToolIds.add(executionId);
 
         // Remove from pending starts if matched
         if (toolStarts.has(executionId)) {
@@ -209,6 +214,21 @@ export const buildConversationFromEvents = (
         break;
       }
       case 'tool_snapshot': {
+        const record = event.record;
+        const settled =
+          record.isError ||
+          record.toolExecutionContext?.status === 'completed' ||
+          record.toolExecutionContext?.status === 'error' ||
+          (record.metadata?.isExecuting === false &&
+            record.approvalStatus !== 'pending' &&
+            record.result !== null &&
+            record.result !== undefined);
+        if (settled) {
+          settledToolIds.add(record.id);
+          toolStarts.delete(record.id);
+        } else if (settledToolIds.has(record.id)) {
+          break;
+        }
         toolExecutions.push(event.record);
         break;
       }

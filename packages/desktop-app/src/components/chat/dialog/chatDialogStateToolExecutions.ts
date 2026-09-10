@@ -36,7 +36,7 @@ const isPlaceholderResult = (value: any): boolean => {
   if (typeof value !== 'string') {
     return false;
   }
-  return value.trim().toUpperCase().includes('PENDING_APPROVAL');
+  return ['PENDING_APPROVAL', 'PENDING_EXECUTION'].includes(value.trim().toUpperCase());
 };
 
 const hasMeaningfulResult = (execution: ToolExecutionRecord | undefined): boolean => {
@@ -651,6 +651,10 @@ const getCanonicalToolKey = (
 ): { key: string; canonical: string; timestampSeconds: number } => {
   const canonicalName = extractCanonicalToolName(execution);
   const timestampSeconds = getTimestampBucketSeconds(execution);
+  const executionId = typeof execution.id === 'string' ? execution.id.trim() : '';
+  if (executionId) {
+    return { key: `id:${executionId}`, canonical: canonicalName, timestampSeconds };
+  }
 
   if (canonicalName) {
     return {
@@ -673,16 +677,25 @@ const pickPreferredExecution = (
   existing: ToolExecutionRecord,
   candidate: ToolExecutionRecord
 ): ToolExecutionRecord => {
-  const existingIsMcp = isMcpToolExecution(existing);
-  const candidateIsMcp = isMcpToolExecution(candidate);
-  if (existingIsMcp !== candidateIsMcp) {
-    return candidateIsMcp ? existing : candidate;
-  }
-
   const existingHasResult = hasMeaningfulResult(existing);
   const candidateHasResult = hasMeaningfulResult(candidate);
   if (existingHasResult !== candidateHasResult) {
     return candidateHasResult ? candidate : existing;
+  }
+
+  // Lightweight history can enrich the same completed execution from its audit
+  // artifact. A replayed text-only receipt must not discard that presentation.
+  if (existingHasResult && candidateHasResult && !existing.isError && !candidate.isError) {
+    const existingAssignment = Boolean(existing.metadata?.employeeTask);
+    const candidateAssignment = Boolean(candidate.metadata?.employeeTask);
+    if (existingAssignment !== candidateAssignment)
+      return candidateAssignment ? candidate : existing;
+  }
+
+  const existingIsMcp = isMcpToolExecution(existing);
+  const candidateIsMcp = isMcpToolExecution(candidate);
+  if (existingIsMcp !== candidateIsMcp) {
+    return candidateIsMcp ? existing : candidate;
   }
 
   const existingCompleted = existing.approvalStatus && existing.approvalStatus !== 'pending';
@@ -725,7 +738,7 @@ export const dedupeToolExecutions = (
     const { key, canonical, timestampSeconds } = getCanonicalToolKey(execution);
     const isMcp = isMcpToolExecution(execution);
 
-    if (isMcp) {
+    if (isMcp && !execution.id?.trim()) {
       const existingCanonical = canonicalMap.get(canonical);
       if (existingCanonical && !existingCanonical.isMcp) {
         const diff = Math.abs(timestampSeconds - existingCanonical.timestampSeconds);

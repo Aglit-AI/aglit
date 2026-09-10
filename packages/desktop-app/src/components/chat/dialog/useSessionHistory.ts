@@ -301,7 +301,8 @@ export const useSessionHistory = ({
       const olderTools = (olderChunk.toolExecutions ?? []).filter(tool => {
         const key = buildToolKey(tool);
         if (seenToolKeys.has(key)) {
-          return false;
+          const existing = existingTools.find(entry => buildToolKey(entry) === key);
+          return Boolean(tool.metadata?.employeeTask && !existing?.metadata?.employeeTask);
         }
         seenToolKeys.add(key);
         return true;
@@ -370,6 +371,15 @@ export const useSessionHistory = ({
         if (event.kind === 'tool_snapshot') {
           const key = buildToolKey(event.record);
           if (seenEventTools.has(key)) {
+            if (event.record.metadata?.employeeTask) {
+              mergedEvents = mergedEvents.map(existing =>
+                existing.kind === 'tool_snapshot' &&
+                buildToolKey(existing.record) === key &&
+                !existing.record.metadata?.employeeTask
+                  ? event
+                  : existing
+              );
+            }
             return;
           }
           seenEventTools.add(key);

@@ -611,6 +611,27 @@ describe('mergeConversationPreservingLocalState anonymous thoughts', () => {
 });
 
 describe('areConversationsEquivalent', () => {
+  it('invalidates cached rendering when an older assignment gains its presentation', () => {
+    const left = buildConversation([buildTool('assignment'), buildTool('later')]);
+    const right = {
+      ...left,
+      toolExecutions: left.toolExecutions?.map((tool, index) =>
+        index
+          ? tool
+          : {
+              ...tool,
+              metadata: {
+                ...tool.metadata,
+                employeeTask: {
+                  handoff: { task_id: 'task', employee_name: 'Agle' },
+                  employee: { chatPath: '/devices/agle/workspaces/team/chats/task' },
+                },
+              },
+            }
+      ),
+    };
+    expect(areConversationsEquivalent(left, right)).toBe(false);
+  });
   it('does not walk nested tool payloads or cyclic metadata', () => {
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;

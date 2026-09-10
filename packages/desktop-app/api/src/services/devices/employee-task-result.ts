@@ -3,7 +3,8 @@ import type { EmployeeTaskReference } from './employee-task-dispatch';
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown> : {};
+    ? (value as Record<string, unknown>)
+    : {};
 
 export function assertEmployeeTaskCreationIdentity(result: CallToolResult, taskId: string): void {
   const outcome = record(result._meta?.result);
@@ -20,8 +21,12 @@ export function scopeEmployeeTaskResult(
   managerAgentId: string
 ): CallToolResult {
   const scope = reference.delegation;
-  if (managerTask.id !== scope.employeeTaskId || managerTask.parentTaskId !== reference.parentTaskId ||
-      managerTask.workspaceId !== scope.workspaceId || managerTask.delegatedExecution?.role !== 'manager') {
+  if (
+    managerTask.id !== scope.employeeTaskId ||
+    managerTask.parentTaskId !== reference.parentTaskId ||
+    managerTask.workspaceId !== scope.workspaceId ||
+    managerTask.delegatedExecution?.role !== 'manager'
+  ) {
     throw new Error('Canonical manager task does not match the persisted delegation');
   }
   const employeeResult = record(result._meta?.result);
@@ -45,6 +50,7 @@ export function scopeEmployeeTaskResult(
     workspaceId: scope.workspaceId,
     agentId: scope.agentId,
     taskId: scope.employeeTaskId,
+    ...(employeeSessionId ? { sessionId: employeeSessionId } : {}),
     ...(chatPath ? { chatPath } : {}),
     // Keep run and session evidence inside its employee result. Never infer one from the other.
     result: employeeResult,
@@ -52,10 +58,17 @@ export function scopeEmployeeTaskResult(
   };
   return {
     ...result,
-    ...(chatPath ? { content: [...result.content, {
-      type: 'text' as const,
-      text: `Employee task conversation: [Open task chat](${chatPath}). Keep progress and follow-ups in this existing conversation.`,
-    }] } : {}),
+    ...(chatPath
+      ? {
+          content: [
+            ...result.content,
+            {
+              type: 'text' as const,
+              text: `Employee task conversation: [Open task chat](${chatPath}). Keep progress and follow-ups in this existing conversation.`,
+            },
+          ],
+        }
+      : {}),
     // Employee metadata must not become ambient manager task/session/stream identity.
     _meta: {
       toolName: 'p1_task',

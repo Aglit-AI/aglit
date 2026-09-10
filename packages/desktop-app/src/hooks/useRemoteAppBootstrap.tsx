@@ -2848,7 +2848,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           setAuthenticatedAccountUsesUserOauth(false);
           setIsAuthenticated(false);
           setRemoteRuntimeAuthReady(false);
-          setError(tunnelUnreachable ? readTrimmedString(payload?.message) : null);
+          setError(
+            canPromptForRemoteLogin && (requiresEmail || requiresTwoFactor)
+              ? null
+              : 'The device connection could not finish authentication. Retry the connection.'
+          );
           setShowLoginDialog(canPromptForRemoteLogin && requiresEmail && !requiresTwoFactor);
           setShowTwoFactorPage(canPromptForRemoteLogin && requiresTwoFactor);
           return;

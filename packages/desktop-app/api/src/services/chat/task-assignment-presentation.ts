@@ -1,0 +1,94 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+const strings = (value: unknown, keys: string[]) =>
+  Object.fromEntries(
+    keys.flatMap(key => {
+      const text = record(value)[key];
+      return typeof text === 'string' && text.length <= 8000 ? [[key, text]] : [];
+    })
+  );
+
+/** Bounded backend presentation, excluding nested results, task prompts, and requester data. */
+export function projectTaskAssignmentPresentation(meta: unknown): Record<string, unknown> {
+  const employeeTask = record(record(meta).employeeTask);
+  const handoff = strings(employeeTask.handoff, [
+    'task_id',
+    'task_name',
+    'manager_name',
+    'employee_name',
+  ]);
+  if (!handoff.task_id) return {};
+  const employee = strings(employeeTask.employee, [
+    'chatPath',
+    'agentId',
+    'deviceId',
+    'workspaceId',
+    'sessionId',
+  ]);
+  // Older canonical receipts kept the session inside the employee result. Require
+  // that it describes the exact backend-generated link before retaining it.
+  const legacySessionId = strings(record(employeeTask.employee).result, ['sessionId']).sessionId;
+  if (
+    !employee.sessionId &&
+    legacySessionId &&
+    employee.deviceId &&
+    employee.workspaceId &&
+    employee.chatPath ===
+      `/devices/${encodeURIComponent(employee.deviceId)}/workspaces/${encodeURIComponent(employee.workspaceId)}/chats/${encodeURIComponent(legacySessionId)}`
+  ) {
+    employee.sessionId = legacySessionId;
+  }
+  return {
+    employeeTask: {
+      handoff,
+      employeeDisplayName: strings(employeeTask, ['employeeDisplayName']).employeeDisplayName,
+      manager: strings(employeeTask.manager, ['ticketId']),
+      employee,
+    },
+  };
+}
+
+/** Repair old lightweight rows from their exact own audit artifact, without full-tool hydration. */
+export async function readTaskAssignmentPresentation(options: {
+  sessionPath: string;
+  toolUseFilePath?: string;
+  executionId: string;
+  toolName: string;
+  arguments: Record<string, unknown>;
+}): Promise<Record<string, unknown>> {
+  if (
+    options.toolName !== 'p1_task' ||
+    !['create', 'run'].includes(String(options.arguments.action)) ||
+    typeof options.arguments.employee_id !== 'string' ||
+    !options.toolUseFilePath ||
+    !/^[A-Za-z0-9_-]+$/.test(options.executionId)
+  )
+    return {};
+  try {
+    const directory = await fs.realpath(path.join(options.sessionPath, 'tool-use'));
+    const filename = await fs.realpath(options.toolUseFilePath);
+    if (
+      path.dirname(filename) !== directory ||
+      !path.basename(filename).endsWith(`_${options.executionId}.json`) ||
+      (await fs.stat(filename)).size > 8 * 1024 * 1024
+    )
+      return {};
+    const artifact = record(JSON.parse(await fs.readFile(filename, 'utf8')));
+    const request = record(artifact.request);
+    const args = record(request.arguments);
+    if (
+      request.toolName !== options.toolName ||
+      args.action !== options.arguments.action ||
+      args.employee_id !== options.arguments.employee_id
+    )
+      return {};
+    return projectTaskAssignmentPresentation(record(artifact.response)._meta);
+  } catch {
+    return {};
+  }
+}
