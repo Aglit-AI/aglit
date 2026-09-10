@@ -64,13 +64,33 @@ class RetentionTest(unittest.TestCase):
         self.assertEqual(self.history.read_text(), 'preserve native resume history\n')
 
     def test_demo_cleanup_rejects_unreadable_or_symlinked_retained_artifacts(self):
-        with self.assertRaisesRegex(RuntimeError, 'Unreadable'):
+        with self.assertRaisesRegex(
+            RuntimeError,
+            r'Unreadable or unsafe retained bundle deploy-20260905-120000-dev-base: '
+            r'runtime_archive_inventory_unavailable; refusing demo cleanup',
+        ):
             self.run_prune(source_audit=lambda _: {'findings': ['runtime_archive_inventory_unavailable']})
         self.assertTrue(self.old.exists())
         (self.root / 'backups').mkdir()
         (self.root / 'backups/Aglit AI-deploy-hidden.app').symlink_to(self.old, target_is_directory=True)
         with self.assertRaisesRegex(RuntimeError, 'Symlinked'):
             self.run_prune(source_audit=lambda _: {'findings': []})
+
+    def test_demo_cleanup_skips_empty_stage_but_rejects_nonempty_missing_bundle(self):
+        stage = self.root / 'deploy-20260910-152334-tahoe-base.stage'
+        stage.mkdir()
+        audited = []
+
+        def source_audit(app):
+            audited.append(app)
+            return {'findings': [] if app.is_dir() else ['runtime_archive_inventory_unavailable']}
+
+        self.run_prune(source_audit=source_audit)
+        self.assertNotIn(stage / 'Aglit AI.app', audited)
+        (stage / 'unexpected.txt').write_text('must not bypass audit')
+        with self.assertRaisesRegex(RuntimeError, 'runtime_archive_inventory_unavailable'):
+            self.run_prune(source_audit=source_audit)
+        self.assertTrue(stage.exists())
 
     def test_removes_only_unused_bundle_preserving_history_and_current(self):
         self.run_prune()

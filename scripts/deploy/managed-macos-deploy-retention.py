@@ -220,9 +220,20 @@ def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
         direct_app = candidate.parent == root / 'backups'
         app = candidate if direct_app else candidate / 'Aglit AI.app'
         if source_audit is not None:
+            # Promotion moves the bundle out of its stage directory. An empty
+            # stage has no retained source to audit; malformed nonempty stages
+            # must still fail the bundle audit below.
+            if candidate.parent == root and candidate.name.endswith('.stage') and not any(candidate.iterdir()):
+                continue
             findings = set(source_audit(app)['findings'])
-            if findings - {'first_party_source_map', 'first_party_typescript_source'}:
-                raise RuntimeError('Unreadable or unsafe retained bundle; refusing demo cleanup')
+            blocking = sorted(
+                findings - {'first_party_source_map', 'first_party_typescript_source'}
+            )
+            if blocking:
+                raise RuntimeError(
+                    'Unreadable or unsafe retained bundle '
+                    f'{candidate.name}: {", ".join(blocking)}; refusing demo cleanup'
+                )
             if not findings:
                 continue
         if candidate in newest:
