@@ -41,6 +41,18 @@ The host bridge pins `appium-mcp@1.92.2` and keeps one Appium XCUITest session p
 
 Hosts without full Xcode use the signed WebDriverAgent already installed on the phone. The bridge launches it once when Appium needs a session and then releases the bootstrap session before Appium attaches through `appium:webDriverAgentUrl`. This bootstrap is startup plumbing; it is not an alternate interactive automation backend.
 
+Managed macOS deployment stages the host bridge from the installer's exported
+`requiredRuntimeSources()` list. This includes the video adapter, native capture and launcher
+sources, capture metadata, and shared bridge contract. The deploy adapter fingerprints every
+JavaScript runtime dependency from that same list, so adding an installer dependency cannot
+silently leave the host upload or freshness check behind.
+
+When the host already has its bridge LaunchAgent and capture launcher, deployment uses the
+installer's `--update-runtime-only` path. It preserves LaunchAgent settings, credentials, and
+the signed native capture identity. An incompatible video adapter fails before runtime files
+change and requires a full signed capture installation. Verify the physical iPhone through
+`p1_iphone` after an update; file transfer or a healthy HTTP listener alone is insufficient proof.
+
 For local web and mobile work, run:
 
 ```sh

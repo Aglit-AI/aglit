@@ -615,20 +615,33 @@ install_host_ios_bridge_for_guest_targets() {
 
   local source_dir="$ROOT_DIR/packages/desktop-app/scripts/iphone"
   local installer="$source_dir/install-host-ios-device-bridge.js"
-  local bridge="$source_dir/host-ios-device-bridge.js"
-  local watchdog="$source_dir/host-ios-device-watchdog.js"
-  local reliability="$source_dir/iphone-bridge-reliability.js"
-  local appium_client="$source_dir/appium-mcp-client.js"
-  local appium_backend="$source_dir/appium-iphone-backend.js"
-  if [[ ! -f "$installer" || ! -f "$bridge" || ! -f "$watchdog" || ! -f "$reliability" || ! -f "$appium_client" || ! -f "$appium_backend" ]]; then
-    echo "Host iOS bridge source files are missing under $source_dir" >&2
-    exit 1
-  fi
-  local bridge_runtime_fingerprint
-  bridge_runtime_fingerprint="$(cat "$bridge" "$watchdog" "$reliability" "$appium_client" "$appium_backend" | shasum -a 256 | awk '{print $1}')"
+  local runtime_source_list
+  runtime_source_list="$(node -e 'const fs=require("fs"); const sources=require(process.argv[1]).requiredRuntimeSources(); for (const source of sources) { fs.accessSync(source); console.log(source); }' "$installer")"
+  local runtime_sources=()
+  local runtime_js_sources=()
+  local runtime_source
   local installed_bridge_dir='${HOME}/Library/Application Support/Aglit AI/host-ios-bridge'
+  local installed_js_paths=""
+  local installed_js_checks=""
+  while IFS= read -r runtime_source; do
+    runtime_sources+=("$runtime_source")
+    if [[ "$runtime_source" == *.js ]]; then
+      runtime_js_sources+=("$runtime_source")
+      local installed_path="$installed_bridge_dir/$(basename "$runtime_source")"
+      installed_js_paths+=" \"$installed_path\""
+      installed_js_checks+="test -f \"$installed_path\" && "
+    fi
+  done <<< "$runtime_source_list"
+  local bridge_runtime_fingerprint
+  bridge_runtime_fingerprint="$(cat "${runtime_js_sources[@]}" | shasum -a 256 | awk '{print $1}')"
   local installed_bridge_fingerprint_check
-  installed_bridge_fingerprint_check="test -f \"$installed_bridge_dir/host-ios-device-bridge.js\" && test -f \"$installed_bridge_dir/host-ios-device-watchdog.js\" && test -f \"$installed_bridge_dir/iphone-bridge-reliability.js\" && test -f \"$installed_bridge_dir/appium-mcp-client.js\" && test -f \"$installed_bridge_dir/appium-iphone-backend.js\" && test \"\$(cat \"$installed_bridge_dir/host-ios-device-bridge.js\" \"$installed_bridge_dir/host-ios-device-watchdog.js\" \"$installed_bridge_dir/iphone-bridge-reliability.js\" \"$installed_bridge_dir/appium-mcp-client.js\" \"$installed_bridge_dir/appium-iphone-backend.js\" | shasum -a 256 | awk '{print \$1}')\" = '$bridge_runtime_fingerprint'"
+  installed_bridge_fingerprint_check="${installed_js_checks}test \"\$(cat $installed_js_paths | shasum -a 256 | awk '{print \$1}')\" = '$bridge_runtime_fingerprint'"
+  local bridge_install_arg=""
+  if run_host_shell 'test -f "${HOME}/Library/LaunchAgents/ai.aglit.host-ios-bridge.plist" && test -x "${HOME}/Library/Application Support/Aglit AI/host-ios-bridge/iphone-video-capture"'; then
+    # Preserve the configured native capture identity and existing LaunchAgent settings.
+    # The installer rejects an incompatible adapter before updating any runtime files.
+    bridge_install_arg="--update-runtime-only"
+  fi
 
   local tunneld_label="${AGLIT_HOST_IOS_TUNNELD_LABEL:-ai.aglit.ios-tunneld}"
   local tunneld_host="${AGLIT_HOST_IOS_TUNNELD_HOST:-127.0.0.1}"
@@ -672,7 +685,7 @@ install_host_ios_bridge_for_guest_targets() {
         AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS="${AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS:-60000}" \
         AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS="${AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS:-180000}" \
         AGLIT_HOST_IOS_WATCHDOG_IOS_DEVICES_JSON="$GUEST_IOS_DEVICES_JSON" \
-        node install-host-ios-device-bridge.js
+        node install-host-ios-device-bridge.js ${bridge_install_arg:+$bridge_install_arg}
     )
     local bridge_url="http://${AGLIT_HOST_IOS_BRIDGE_BIND:-192.168.64.1}:${AGLIT_HOST_IOS_BRIDGE_PORT:-51873}"
     local bridge_ready=0
@@ -716,7 +729,7 @@ if (missing.length > 0) {
   remote_bridge_stage_q="$(shell_quote "$remote_bridge_stage")"
   guest_ios_devices_json_q="$(shell_quote "$GUEST_IOS_DEVICES_JSON")"
   run_host_shell "rm -rf $remote_bridge_stage_q && mkdir -p $remote_bridge_stage_q" >/dev/null
-  "${RSYNC_BASE_CMD[@]}" -a "$installer" "$bridge" "$watchdog" "$reliability" "$appium_client" "$appium_backend" "${TAILSCALE_HOST}:$(printf '%q' "$remote_bridge_stage")/"
+  "${RSYNC_BASE_CMD[@]}" -a "$installer" "${runtime_sources[@]}" "${TAILSCALE_HOST}:$(printf '%q' "$remote_bridge_stage")/"
   if ! run_host_shell "$tunneld_check"; then
     if ! run_host_shell "
 cd $remote_bridge_stage_q
@@ -746,7 +759,7 @@ AGLIT_HOST_IOS_BRIDGE_BIND='${AGLIT_HOST_IOS_BRIDGE_BIND:-192.168.64.1}' \
   AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS='${AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS:-60000}' \
   AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS='${AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS:-180000}' \
   AGLIT_HOST_IOS_WATCHDOG_IOS_DEVICES_JSON=$guest_ios_devices_json_q \
-  node install-host-ios-device-bridge.js
+  node install-host-ios-device-bridge.js $bridge_install_arg
 bridge_url='http://${AGLIT_HOST_IOS_BRIDGE_BIND:-192.168.64.1}:${AGLIT_HOST_IOS_BRIDGE_PORT:-51873}'
 bridge_ready=0
 for _ in \$(seq 1 30); do
