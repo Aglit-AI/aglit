@@ -1,5 +1,42 @@
 # Local public-stack ownership and recovery
 
+The hosted development proxy owns both sides of each forwarded connection. HTTP
+request aborts and downstream response closure destroy the upstream request and
+response, including paused SSE bodies. Upgraded connections bind error, end, and
+close events in both directions before connecting. Normal request-body completion
+does not cancel a response. A closed downstream receives no synthetic error response.
+
+```mermaid
+sequenceDiagram
+    participant C as Hosted browser client
+    participant P as Local host proxy
+    participant W as Public worker or runtime
+    C->>P: Open scoped stream or WebSocket
+    P->>W: Forward through existing authenticated route
+    W-->>P: Streaming response
+    P-->>C: Forward with backpressure
+    C->>P: Disconnect or abort
+    P->>W: Destroy owned upstream request, response, or socket
+    Note over P,W: Release paused buffers and both connection halves
+```
+
+On September 10, missing peer cleanup retained 101 upstream connections and 188
+closed descriptors in the local host proxy. It held about 55.6 MB of unread TCP
+receive queues; its worker held another 33.7 MB receive and 14 MB send. macOS network
+buffer use reached 98.3%, causing `No buffer space available` in SSH and capture.
+Gracefully terminating only the identified `dev-local.js` owner let the existing
+per-service supervisor replace the public stack. Usage settled at 7.8%, the hosted
+origin returned HTTP 200, and the separate model proxy, packaged app, Chrome, and
+SSH forwards remained alive. Low CPU and ordinary JS heap size do not establish
+that streaming network buffers are healthy.
+
+Focused real-socket regression tests cover aborted streaming responses, aborts
+before upstream headers, complete ordinary responses, and disconnects from either
+side of upgraded connections in
+`packages/public-api/infra/scripts/local-proxy-lifecycle.test.js`. Product validation
+must additionally exercise the authenticated hosted UI and verify socket counts
+settle after closing its owned stream.
+
 The existing `scripts/dev/run-public-api-stack.sh` owns the shared public/model stack lock. `packages/public-api/infra/scripts/dev-local.js` owns the public listeners and its individual Wrangler workers. Desktop/Electron readiness and watcher handoff remain separate responsibilities.
 
 A healthy listener set without a shared launcher still needs supervision: the launcher acquires the lock and monitors those existing services rather than exiting. Lock contention reuses an existing healthy owner.

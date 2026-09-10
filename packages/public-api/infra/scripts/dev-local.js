@@ -33,6 +33,7 @@ const console = new Console({
 });
 const { LocalViteImporterTracker } = require('./local-vite-importer-tracker');
 const { namespaceDesktopViteResponse } = require('./local-vite-response-namespace');
+const { bindHttpProxyLifecycle, bindUpgradeProxyLifecycle } = require('./local-proxy-lifecycle');
 const { assertLocalDevTlsCerts } = require('../../../../scripts/dev/local-aglit-dev-certs');
 const { resolveDevRemoteAccessOrigin } = require('../../../desktop-app/scripts/dev-user-data');
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
@@ -120,18 +121,36 @@ function resolveLocalRemoteAccessDeviceId() {
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(localRemoteAccessUrl.hostname)) return '';
   const os = require('os');
   const crypto = require('crypto');
-  const support = process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support') :
-    process.platform === 'win32' ? (process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming')) :
-    (process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'));
+  const support =
+    process.platform === 'darwin'
+      ? path.join(os.homedir(), 'Library', 'Application Support')
+      : process.platform === 'win32'
+        ? process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming')
+        : process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
   const userData = process.env.AGLIT_USER_DATA_PATH || path.join(support, 'Aglit AI (Dev)');
   try {
-    const installed = crypto.createPublicKey(fs.readFileSync(path.join(userData, 'app-rsa-key.pem')))
+    const installed = crypto
+      .createPublicKey(fs.readFileSync(path.join(userData, 'app-rsa-key.pem')))
       .export({ format: 'der', type: 'spki' });
-    const registry = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'packages/public-api/src/worker/managed-device-registry.json'), 'utf8'));
-    const matches = registry.filter(entry => entry.remoteAccess?.enabled !== false && entry.deviceIdentity?.publicKey &&
-      crypto.createPublicKey(entry.deviceIdentity.publicKey).export({ format: 'der', type: 'spki' }).equals(installed));
+    const registry = JSON.parse(
+      fs.readFileSync(
+        path.join(REPO_ROOT, 'packages/public-api/src/worker/managed-device-registry.json'),
+        'utf8'
+      )
+    );
+    const matches = registry.filter(
+      entry =>
+        entry.remoteAccess?.enabled !== false &&
+        entry.deviceIdentity?.publicKey &&
+        crypto
+          .createPublicKey(entry.deviceIdentity.publicKey)
+          .export({ format: 'der', type: 'spki' })
+          .equals(installed)
+    );
     return matches.length === 1 ? matches[0].deviceId : '';
-  } catch { return ''; }
+  } catch {
+    return '';
+  }
 }
 const LOCAL_REMOTE_ACCESS_DEVICE_ID = resolveLocalRemoteAccessDeviceId();
 const LOCAL_DEV_BIND_HOST =
@@ -1796,6 +1815,10 @@ function startLocalSubdomainHostProxy() {
           headers: upstreamHeaders,
         },
         upstreamResponse => {
+          if (res.destroyed) {
+            upstreamResponse.destroy();
+            return;
+          }
           logLocalSubdomainProxy(
             `[subdomain-host-proxy] device-api upstream response ${req.method} ${upstreamPath} status=${upstreamResponse.statusCode || 0} firstByteMs=${Date.now() - proxyStartedAt}`
           );
@@ -1812,6 +1835,11 @@ function startLocalSubdomainHostProxy() {
         );
       });
       upstreamRequest.on('error', error => {
+        if (res.destroyed) return;
+        if (res.headersSent) {
+          res.destroy(error);
+          return;
+        }
         console.warn(
           `[subdomain-host-proxy] device-api upstream error ${req.method} ${upstreamPath} after ${Date.now() - proxyStartedAt}ms: ${error.message}`
         );
@@ -1823,6 +1851,7 @@ function startLocalSubdomainHostProxy() {
           })
         );
       });
+      bindHttpProxyLifecycle(req, res, upstreamRequest);
       req.pipe(upstreamRequest);
       return;
     }
@@ -1868,6 +1897,10 @@ function startLocalSubdomainHostProxy() {
             headers: upstreamHeaders,
           },
           upstreamResponse => {
+            if (res.destroyed) {
+              upstreamResponse.destroy();
+              return;
+            }
             res.writeHead(
               upstreamResponse.statusCode || 502,
               sanitizeLocalProxyResponseHeaders(upstreamResponse.headers)
@@ -1876,6 +1909,11 @@ function startLocalSubdomainHostProxy() {
           }
         );
         upstreamRequest.on('error', error => {
+          if (res.destroyed) return;
+          if (res.headersSent) {
+            res.destroy(error);
+            return;
+          }
           res.writeHead(502, { 'content-type': 'application/json' });
           res.end(
             JSON.stringify({
@@ -1884,6 +1922,7 @@ function startLocalSubdomainHostProxy() {
             })
           );
         });
+        bindHttpProxyLifecycle(req, res, upstreamRequest);
         req.pipe(upstreamRequest);
         return;
       }
@@ -1963,6 +2002,10 @@ function startLocalSubdomainHostProxy() {
         headers: upstreamHeaders,
       },
       upstreamResponse => {
+        if (res.destroyed) {
+          upstreamResponse.destroy();
+          return;
+        }
         const shouldLogViteAssetResponse =
           typeof req.url === 'string' &&
           (req.url.startsWith('/remote-access/src/') ||
@@ -2026,6 +2069,11 @@ function startLocalSubdomainHostProxy() {
     );
 
     upstreamRequest.on('error', error => {
+      if (res.destroyed) return;
+      if (res.headersSent) {
+        res.destroy(error);
+        return;
+      }
       res.writeHead(502, { 'content-type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -2043,6 +2091,7 @@ function startLocalSubdomainHostProxy() {
       );
     });
 
+    bindHttpProxyLifecycle(req, res, upstreamRequest);
     req.pipe(upstreamRequest);
   };
 
@@ -2084,7 +2133,7 @@ function startLocalSubdomainHostProxy() {
         upstreamSocket.write(head);
         socket.pipe(upstreamSocket).pipe(socket);
       });
-      upstreamSocket.on('error', () => socket.destroy());
+      bindUpgradeProxyLifecycle(socket, upstreamSocket);
       return;
     }
     const localClientHint = getLocalClientHint(req.url, req.headers);
@@ -2136,7 +2185,7 @@ function startLocalSubdomainHostProxy() {
           upstreamSocket.write(head);
           socket.pipe(upstreamSocket).pipe(socket);
         });
-        upstreamSocket.on('error', () => socket.destroy());
+        bindUpgradeProxyLifecycle(socket, upstreamSocket);
         return;
       }
     }
@@ -2188,12 +2237,7 @@ function startLocalSubdomainHostProxy() {
       socket.pipe(upstreamSocket).pipe(socket);
     });
 
-    upstreamSocket.on('error', () => {
-      socket.destroy();
-    });
-    socket.on('error', () => {
-      upstreamSocket.destroy();
-    });
+    bindUpgradeProxyLifecycle(socket, upstreamSocket);
   });
 
   return new Promise((resolve, reject) => {
