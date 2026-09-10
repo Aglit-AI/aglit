@@ -1,4 +1,5 @@
 import { Suspense, lazy } from 'react';
+import { StartupErrorBoundary } from './components/StartupErrorBoundary';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 
@@ -246,6 +247,7 @@ if (typeof window !== 'undefined') {
 }
 
 root.render(
+  <StartupErrorBoundary>
   <QueryClientProvider client={queryClient}>
     {isDedicatedLocalRemoteDesktopHostPath ? (
       <Suspense fallback={null}>
@@ -280,6 +282,7 @@ root.render(
     {/* Temporarily disabled ReactQueryDevtools to prevent forced display */}
     {/* {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-right" />} */}
   </QueryClientProvider>
+  </StartupErrorBoundary>
 );
 
 if (typeof window !== 'undefined') {
