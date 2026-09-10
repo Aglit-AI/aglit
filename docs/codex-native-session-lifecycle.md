@@ -124,3 +124,61 @@ sequenceDiagram
         Guard-->>Codex: deny before side effects
     end
 ```
+
+
+## Bounded recovery and explicit release
+
+Provider recovery clears finalization state without resetting the retry budget. A fresh explicit
+conversation dispatch resets that budget. Unresolved todos are not grounds to reset it after each
+exit. The persisted invocation states `releasing` and `released` park an unfinished, resumable
+session: stale discovery and delayed provider-exit recovery retain that owner record and do not
+launch another provider. The same guard applies to `invokeSession` recovery, including durable
+task scheduler recovery. Explicit new work can replace the parked owner through normal dispatch.
+
+```mermaid
+flowchart TD
+    Exit[Provider exits] --> Release{Owner explicitly released?}
+    Release -->|yes| Park[Keep resumable owner; await explicit work]
+    Release -->|no| Budget{Recovery attempts remain?}
+    Budget -->|yes| Resume[Consume attempt; clear handoff state; resume same native thread]
+    Budget -->|no| Open[Keep unfinished work open; stop immediate retries]
+    User[Explicit new work] --> Fresh[Reset recovery budget; normal provider dispatch]
+```
+
+### Local incident evidence, 2026-09-07 UTC
+
+The read-only admission audit observed scheduler PID 99653 reporting five resident provider
+sessions, zero launch reservations, and a limit of five at 22:44. `p1_task get_active_count`
+reported three because it counted only durable rows in `starting` or `running`. The resident
+owners additionally included AGLE-2165 and AGLE-2171, whose normal native turn completions were
+followed by repeated automatic restarts. These were neither process crashes nor proof-verifier
+runs. AGLE-2153 was subsequently recovered at 22:45:24 as provider PID 42806.
+
+Evidence lives under the production userData agent/session folders and
+`~/.aglit-ai/runtime/active-provider-invocations`, with scheduler snapshots in
+`logs/task-scheduler-debug.jsonl`:
+
+| Task | Session | Native thread | Last meaningful tool evidence at audit |
+| --- | --- | --- | --- |
+| AGLE-2165 | `task-f32261f0-dc9b-454f-af92-933605dfbd85-64227d2d-09b0-4483-a6f3-d6404500ca25` | `01a07cd3-4cf2-7751-8940-4f7de7958510` | 17:02:35 successful `release_provider`; 17:04:13 file search |
+| AGLE-2171 | `task-474608bb-8f76-4380-ab38-4dafd8a9f535-aa145c4d-c887-4a41-a5a2-2a1e2384956d` | `01a07d90-4edc-7c51-a31c-24709dc98ffb` | 22:39:29 browser proof; 22:44:24 parent conversation result read |
+
+AGLE-2165 completed a normal native turn at 22:50:01.633 and restarted at 22:50:04.401,
+repeating that `p1_system` was unavailable and it could not read the mailbox. Its existing
+validation blockers were the hosted Task not found page and an iPhone network error
+`NSURLErrorDomain -1005`. AGLE-2171 exited normally at 22:49:48.856 and restarted at
+22:49:52.660, repeating that the product route was unavailable and all five todos remained open.
+Neither loop supplied new implementation or validation proof. The retry branch incremented its
+counter and then cleared it through `clearFinalizedFlag` whenever unresolved todos existed;
+separating state clearing from budget reset removes that immediate unbounded retry path.
+
+These observations establish the lifecycle defect, not completion of either feature. The local
+source changes have not been deployed or validated through the actual product path in this audit.
+## Codex speed preference
+
+As of 2026-09-08, the requested default is Astra Medium at normal speed.
+The adapter emits `service_tier = "default"`; model-proxy CLI fallback and
+signed-proxy handoff verification also use `default`. The local root launcher
+configuration uses the same setting. Existing native processes retain startup
+overrides until their next safe resume under the updated runtime; editing source
+does not change an in-flight request or establish production rollout.

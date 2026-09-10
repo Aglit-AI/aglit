@@ -1,18 +1,17 @@
 # Provider generation handoff lifecycle
 
-Provider cleanup uses two independent boundaries:
+Provider handoff and cleanup have separate owners:
 
 - `respond_to_user` is the canonical terminal handoff. It finalizes the current task turn.
-- `p1_system action="release_provider"` is an explicit nonterminal handoff. It ends only the
-  provider turn, preserves the session, native provider resume id, task ownership, and unresolved
-  todos, and allows a later user message to resume the same session.
+- Provider lifetime belongs to the runtime. The agent-facing `release_provider` action was
+  removed on 2026-09-08; stale calls are rejected without lifecycle side effects.
 
 `stop_session` is a user cancellation/pause operation. It is not a rollout handoff and must not be
 used to free provider admission.
 
-Both actions are verified release boundaries for their resident provider tree. They atomically
-persist each matching lease as `releasing`, terminate the process group, wait for the tree to exit
-(escalating after the grace period), and only then atomically persist `released`. Success is
+Runtime-owned teardown verifies release boundaries for the resident provider tree. It atomically
+persists each matching lease as `releasing`, terminates the process group, waits for the tree to exit
+(escalating after the grace period), and only then atomically persists `released`. Success is
 returned only when no provider tree remains; otherwise a structured failure is returned and the
 `releasing` lease remains admission-blocking. Released leases retain native resume ownership and
 session/todo metadata across generations.
@@ -80,11 +79,9 @@ sequenceDiagram
         Agent->>System: respond_to_user
         System->>Runtime: persist final message + task lifecycle
         Runtime-->>Provider: tool_complete
-    else nonterminal rollout handoff
-        Agent->>System: release_provider
-        System->>Runtime: persist releasing lease + terminate tree
-        Runtime-->>System: verified tree exit + released lease
-        System-->>Provider: resumable success (or structured failure)
+    else stale release action
+        Agent->>System: removed action
+        System-->>Agent: invalid action; no lifecycle side effects
     end
 
     Supervisor->>Supervisor: atomically promote one routing pointer

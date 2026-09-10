@@ -364,11 +364,21 @@ scope is never collapsed into that request.
 
 ## Narrow stream layout
 
-The page measures the actual stream-stage content width. At widths of `640px` or less it initially
-shows stream thumbnails only; viewport height alone does not force thumbnail mode. Normal desktop
-windows, including a 900×700 window whose stream stage is wider than 640px, keep the large primary
-stream. Selecting a compact thumbnail explicitly opens that stream in the large/fullscreen view;
-exiting returns to the thumbnail grid. The rule applies equally to local and remote-scoped routes.
+The page uses thumbnails when the viewport reaches the stacked-chat breakpoint (`960px` or
+less), or when the actual stream-stage content width is `640px` or less. Height alone does not
+force thumbnail mode. Existing chats use the shared collapsed-preview row, including desktop
+previews in compact chat cards; new chats use the same thumbnail component in the stream stage.
+The large desktop surface is not mounted in compact mode. Selecting a thumbnail opens the stream
+explicitly; exiting returns to thumbnails. Wide layouts retain the primary stream. The rule applies
+to local and remote-scoped web/mobile routes.
+
+Local product verification (2026-09-08): the existing scoped chat at `app.aglit.dev` showed
+Desktop and Files side by side in the thumbnail row at a constrained split width, with zero
+primary stream surfaces mounted. Clicking Desktop mounted one fullscreen primary surface;
+Exit live stream restored the thumbnail row and zero primary surfaces. The thumbnail showed
+Connecting during this check; advancing video was not part of the layout proof. Screenshot:
+`/session-assets/root-agent/codex-cli-aglit/browsers/ext-codex-cli-aglit/screenshots/view-1788912989486.png`.
+The two focused narrow-layout/thumbnail-selection Jest checks passed.
 
 Thumbnail media uses `object-fit: contain` on a black surface. Any aspect-ratio letterboxing is
 therefore black, never inherited white page chrome.
@@ -413,7 +423,79 @@ because that content is the result rather than redundant image metadata.
   issues no HTTP input requests.
 - Signaling load: with no pending events, verify one 25–30 second request replaces the previous
   250 ms polling loop and that a new answer/ICE event releases the request immediately.
-- Layout: verify a 900×700 desktop window keeps the large stream, then constrain the actual stream
-  stage to 640px or less, select a thumbnail, and verify the large view appears only after selection.
+- Layout: verify a viewport wider than 960px with a stage wider than 640px keeps the large stream,
+  then narrow the viewport to 960px or the stage to 640px, select a thumbnail, and verify the large view appears only after selection.
 - Styling: verify legacy cards and approval surfaces are black/white in the real chat while stream
   letterboxing and compact thumbnail padding remain black.
+
+
+### Ended native capture recovery
+
+A publisher process and its WebRTC peer can remain healthy after the native screen-capture track ends. An ended track must not satisfy capture reuse. The persistent renderer checks video-track liveness on orchestration and during its existing five-second reconciliation loop. Capture replacement is serialized with scope changes and suspension; it replaces the sender track in the existing peer, then releases the old capture. Failed replacements release only the new candidate capture and retry through the existing bounded capture/reconciliation path. Viewer and task identities remain intact.
+
+```mermaid
+sequenceDiagram
+    participant Native as Native capture
+    participant Publisher as Persistent publisher
+    participant Peer as Existing WebRTC sender
+    participant Viewer as Employee desktop viewer
+    Native-->>Publisher: Video track ends
+    Publisher->>Publisher: Reconcile and serialize liveness check
+    Publisher->>Native: Acquire replacement capture
+    Native-->>Publisher: Live video track
+    Publisher->>Peer: Replace track
+    Publisher->>Publisher: Release old capture
+    Peer-->>Viewer: Resume frames on existing connection
+```
+
+
+## Whole-screen recovery for system dialogs
+
+`p1_desktop` with `action: view, display: <get_displays id>` selects that entire display before app/window discovery. `appId: desktop` selects full-screen capture across displays. System dialogs can be controlled with `action: click, appId: desktop, coordinateSystem: screen, x, y`; no fabricated window ID is needed. Window-relative clicks retain their explicit window requirement. Capture proof and input annotations stay in the originating agent/session and display stream.
+
+The generated per-action execution contracts retain JSON Schema unions and literal constraints; only provider-facing presentation schemas are flattened. The consolidated validation boundary rejects missing/invalid targets before side effects.
+
+```mermaid
+sequenceDiagram
+  participant Agent
+  participant Boundary as Tool validation
+  participant Desktop
+  participant OS
+  Agent->>Boundary: view(display)
+  Boundary->>Desktop: Validated explicit display
+  Desktop->>OS: Capture display including system dialogs
+  OS-->>Agent: Session-scoped screenshot and display geometry
+  Agent->>Boundary: click(desktop, screen, x, y)
+  Boundary->>Desktop: Validated global target
+  Desktop->>OS: Global input using existing native helper
+  Desktop-->>Agent: Display-scoped input proof
+```
+
+Employees with one registered device do not render a device picker. Multiple screen devices retain the existing picker; non-screen peripherals retain the existing capability list.
+
+### Mobile fullscreen clipping recovery (September 9)
+
+On the real Android AGLI-13 conversation, the video decoded at 1440×900 but only
+32 CSS pixels were visible. The fullscreen desktop split rule reserved
+`min(panel-width, 100vw - 2rem)` for the chat drawer. Its specificity overrode
+the mobile expanded-stage rule even though the mobile drawer was hidden.
+The split reservation now applies only at desktop widths (961px and above),
+so the mobile stage occupies the viewport and preserves the existing player,
+peer, and input controls. The focused existing desktop-resize regression also
+checks that the reservation lives within the desktop media query.
+
+Physical Android diagnosis verified the exact rule correction on the same live
+production stream (stage 32→411 CSS pixels, right inset→0, decoded frames kept
+advancing). This in-page diagnostic is not deployed-source proof. Canonical
+app.aglit.dev source validation uses the original Mike AGLI-13 in an owned
+488px browser window; the source-layout gate passes (488px stage, right inset zero)
+and its focused desktop regression passes. Local remote publisher discovery still
+returns publisher_not_ready, so local video decoding is a separate open gate.
+Owned local window closed. Production CSS rollout is running through the normal
+public deployment wrapper; do not call the mobile feature complete before fresh
+deployed phone visual verification, without the diagnostic CSS patch.
+
+Production rollout completed with API version `c43a6c90-3919-4b52-8a82-e5073447895a`.
+Fresh `B0p2ST8n.css` returns HTTP200 and contains the desktop media restriction.
+Physical post-reload acceptance remains open until the phone owner records full
+stream bounds, advancing frames and usable exit controls without CSS injection.

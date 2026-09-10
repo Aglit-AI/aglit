@@ -1,5 +1,16 @@
 # Mobile notification navigation and actions
 
+Speech and reply notifications use distinct backend titles: `<Agent> says
+(<TASK-ID>: <Task title>)` and `<Agent> replied (<TASK-ID>: <Task title>)`.
+Both include the existing task identity whenever the session is task-linked. Plain
+chats omit the task suffix. The speech/reply text remains the body and existing
+session-scoped proof remains attached. Task-status completion notifications retain
+their separate `finished task` convention. Speech deduplication includes its content
+rather than reserving the entire task's completion key.
+
+The title changes passed focused source syntax checks; actual notification delivery
+and mobile presentation remain pending runtime validation and deployment.
+
 Mobile notification taps and native action buttons use two deliberately separate paths.
 
 ```mermaid

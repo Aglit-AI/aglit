@@ -6,7 +6,7 @@ A session identifier scopes data. It does not identify a message consumer, prove
 
 - Codex native memories are opt-in for Aglit sessions. Native thread history, checkpoints, Aglit task/todo records, and proof assets remain intact. The adapter no longer enables a second per-session memory consolidation pipeline by default. Explicit `features.memories=true` remains supported. This does not shrink old conversation history or establish a latency improvement by itself.
 - Automatic pending-message injection in the generic tool executor is restricted to provider MCP calls (`mcp_stdio`, with the existing `mcp-stdio` spelling supported). SDK observation, UI hydration, and native-tool mirrors do not drain the conversation mailbox. Hidden and user-initiated UI calls are also excluded. Existing source metadata selects the delivery channel; it is not an authorization credential or verified run lease.
-- `queue_message` preserves the distinction between omitted `resume_inactive_session` and explicit `false`. Omission retains automatic continuation of an existing inactive session; false only queues, and true requests resumption. Manually stopped and already running sessions retain their existing protections.
+- Cross-session agent coordination stays in the durable mailbox without launching a provider, even when `resume_inactive_session` is true. Explicit user continuation and same-session durable task dispatch can resume the existing native thread. A task identity belonging to the sender does not authorize waking another session. Queue-only input preserves paused and completed task state.
 
 ```mermaid
 sequenceDiagram
@@ -204,3 +204,139 @@ through the existing tools service with inactive-session resume enabled. The sha
 owns delivery and provider continuation instead of a separate raw HTTP resume path.
 Errors from the queue remain failures. Two focused regression tests pass; live
 approval/recovery and provider ownership gates remain open before rollout.
+
+## Chat task ownership and refresh checkpoints
+
+Trackable work converts the current chat through `set_chat_title(createTask=true)`.
+Existing linked tasks retain ownership. Ordinary recovery, verification, and reviewer
+follow-ups do not create child tasks; a child must have a substantial independent outcome.
+This is guidance, not a semantic duplicate detector at the task API boundary.
+
+The bounded session-storage conversation cache coalesces incoming updates without restarting
+its checkpoint deadline, and flushes pending state on pagehide. Continuous event delivery
+therefore cannot indefinitely postpone saving the latest snapshot. This preserves transcript
+state across refresh; it does not preserve a TCP connection or prove video continuity.
+
+Normal managed macOS rollouts preserve the stable supervisor when its code changes. The
+new supervisor bundle is staged in the LaunchAgent configuration for maintenance, while
+new application generations can be promoted. Only explicitly disruptive maintenance mode
+may replace the supervisor, whose restart currently closes long-lived client connections.
+A staged controller update must not be reported as running or as zero-downtime handoff proof.
+
+September 7 runtime rollout evidence: the first supervisor-replacing rollout recorded four
+failed health samples. After normal rollouts were changed to preserve the supervisor,
+`deploy-20260907-131255-dev-base` completed with 22 stable-alias samples and zero failures;
+PID 5050 retained the stable listener. Sampling does not prove an uninterrupted SSE socket.
+The extension updater serves 1.2.44, but the live native connection still reports Web Store
+1.2.34, so the new extension's concurrent-tab queue remains unverified in Chrome.
+
+The real local chat `5f626f36-0820-4f49-9c3c-9698200fdfa5` restored after a page refresh:
+the session-storage cache contained 21 messages before and 23 after fresh hydration, and
+the chat title was visible. This is refresh-restoration evidence, not a streaming-load benchmark.
+
+
+## Canonical task execution (September 7 simplification)
+
+Local and authenticated remote tool requests now share AgentManagementService and the
+canonical TaskTool. The workspace task fast-path router was removed, including its
+independent task creation, run launch, status projection, and unused preview helpers.
+It discarded caller sequences, hardcoded GPT-5.5, and bypassed canonical input handling.
+Provider configuration remains in the owning agent and explicit task sequence arguments;
+Agle defaults to Codex Astra medium. Remote requests still pass remoteAccessSecurity
+before tool dispatch; this change adds no routes or authentication exceptions.
+
+```mermaid
+sequenceDiagram
+    participant Caller as Local SDK / remote product
+    participant Auth as Existing authorization middleware
+    participant Agent as AgentManagementService
+    participant Tool as TaskTool
+    participant Scheduler as TaskSchedulerService
+    Caller->>Auth: Scoped tool request
+    Auth->>Agent: Authorized request
+    Agent->>Tool: Validated canonical tool input
+    Tool->>Scheduler: Run or explicitly continue the existing run
+    Scheduler-->>Tool: Persisted run and session identity
+    Tool-->>Caller: Canonical result and evidence
+```
+
+The resume action itself requests continuation; there is no explicitContinuation flag.
+It reopens the selected run's terminal projection in the same run/session. Automatic
+recovery selects only paused durable runs, while user continuation can select a terminal
+run explicitly. Ownership and single-writer checks remain in the scheduler.
+It does not add a replacement-session fallback.
+Session event listener notifications also retain the first 50ms deadline while coalescing
+subsequent events, preventing continuous events from indefinitely postponing rendering.
+
+Validation so far: changed TypeScript files pass syntax transpilation and diff checks;
+real local HTTP task listing and 17 existing task sequence updates returned canonical
+results with Astra medium persisted. Unknown run-history parameters returned HTTP 400.
+Live resumed-provider completion and remote UI streaming remain pending; these source
+changes are not yet deployed or claimed as end-to-end verified.
+
+
+Same-session local runtime validation: `resume` reopened task
+258aae28-7632-430e-bfef-51a4e7ec2298 with original run/session
+6bbb7e7f-c3c4-4b62-bf1f-0792cd3af983 (execution
+895450ca-53a8-4ddb-8263-27180113b65a). A real provider then registered for
+that session. Follow-up initially failed because sendFollowUp claimed a durable
+continuation before checking the live provider. It now skips that claim for an
+existing provider and uses the existing mailbox. Real local follow-up execution
+b6137720-c723-4221-bf40-dcef5be298cd returned queued=true and
+routedToActiveProvider=true in the same session. This verifies dispatch/ownership;
+final proof-task completion and post-deploy behavior remain separate gates.
+
+
+Codex tool readiness under concurrency: the scoped Aglit MCP server is required.
+Codex optional servers have a one-second initial catalog grace period; under load,
+AGLE-2152 and AGLE-2165 resumed with only generic MCP-resource helpers and reported
+no p1_system. Required startup uses the existing 60-second server startup timeout
+and fails the invocation when initialization fails. It must not run tool-less tasks.
+Native setting reference: https://developers.openai.com/codex/mcp
+
+
+Independent child tasks do not inherit the caller chat session. TaskTool create leaves
+the owner unset until the scheduler assigns a run; set_chat_title remains the explicit
+chat-conversion path. Updating a child clears an invalid mapping shared with its parent.
+The parentTaskId preserves hierarchy without making the parent provider count as a live
+child run. This prevents new work from incorrectly returning “already running.”
+Queued chat responses name canonical p1_chat actions and do not prescribe wait/poll loops
+or obsolete p1_system_chat / p1_system_wait tool IDs.
+
+Codex speed uses the native Fast service tier and fast_mode feature, retaining Medium
+reasoning by default. Removed the stale managed AGLIT_CODEX_SERVICE_TIER override that
+forced unsupported Flex on Astra. Explicit native service_tier CLI overrides remain honored.
+Existing provider turns are preserved; new invocations receive the new configuration.
+
+Model account attribution uses native model_providers.aglit.http_headers for the exact
+session ID and persisted workspace ID. The public model proxy contract documents both
+headers as attribution only. They never authenticate, authorize workspace access, or
+select an account pool. The shared local signer preserves these request headers and no
+longer overwrites them from one process-wide session/workspace environment. Account
+affinity continues using prompt_cache_key when present.
+
+September7 account audit: a bounded Mike log sample contained27 successful Agle-device
+Astra requests using the private-relay account, latest21:32:59UTC. Missing session and
+workspace attribution prevented assigning those requests to named tasks. Private-relay
+is included in the default pool; another account's quota failures concentrate ordered
+fallback traffic on Shiki. This evidence does not establish per-task balancing.
+# Internal coordination visibility (2026-09-08)
+
+Cross-session agent coordination uses the existing `agent_coordination` source.
+The queue boundary hides it automatically, without requiring an agent to pass a
+visibility flag. User-initiated messages continue through the ordinary visible
+input path. History reads classify existing coordination entries as hidden too;
+the shared timeline respects that source during rolling upgrades and never
+selects a hidden coordination entry as the fallback human request. Records remain
+available through the existing hidden-message/audit view.
+
+The reported AGLE-2189 message beginning “AGLE-2190 local changes ready for
+combined validation” was persisted at 2026-09-08T18:49:35.829Z with source
+`agent_coordination` and an Agle author, but no hidden flag. This confirmed the
+visibility bug without inferring intent from the message text.
+
+Local product validation: the real hosted AGLE-2189 chat rendered 31 cards, retained
+the original and latest human requests, and omitted that exact coordination message.
+An actual local SDK `queue_message` call between existing agents omitted `hidden`
+and returned `hiddenFromConversation: true`, without resuming the target provider
+(execution `c235cfa7-8b64-4c9e-a147-4d254d4c6f1c`). No unit tests were run.
