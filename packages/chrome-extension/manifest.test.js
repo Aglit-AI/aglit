@@ -121,7 +121,8 @@ describe('Chrome extension manifest', () => {
     expect(background).toContain(
       'function sendDebuggerCommand(tabId, method, params, timeoutMs = DEBUGGER_COMMAND_TIMEOUT_MS)'
     );
-    expect(captureHandler).toContain('screenshotCommandTimeoutMs');
+    expect(captureHandler).toContain('const deadlineAt = Date.now() + screenshotWaitTimeoutMs');
+    expect(captureHandler).toContain('remainingBudget');
     expect(captureHandler).toContain('captureBeyondViewport: false');
     expect(captureHandler).not.toContain('executeScriptWithFallback');
     expect(captureHandler).toContain(
@@ -129,7 +130,7 @@ describe('Chrome extension manifest', () => {
     );
     expect(captureHandler).not.toContain('isLikelyBlackJpegBase64');
     expect(captureHandler).toContain("format: 'jpeg'");
-    expect(captureHandler).toContain('debuggerActiveOperationCounts.delete(tab.id)');
+    expect(captureHandler).toContain('(debuggerActiveOperationCounts.get(tab.id) || 0) === 0');
     expect(captureHandler).toContain('state.attachedTabIds.delete(tab.id)');
     expect(captureHandler).toContain('detachDebugger(tab.id).catch(() => undefined)');
   });
@@ -148,14 +149,17 @@ describe('Chrome extension manifest', () => {
 
   it('bounds debugger attach and detach so per-tab locks are always released', () => {
     const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
-    const attachStart = background.indexOf('function attachDebugger');
+    const attachStart = background.indexOf('function runDebuggerConnection');
     const commandStart = background.indexOf('function sendDebuggerCommand', attachStart);
     const connectionHandlers = background.slice(attachStart, commandStart);
 
     expect(background).toContain('const DEBUGGER_CONNECTION_TIMEOUT_MS = 5000');
     expect(connectionHandlers).toContain('withTimeout');
-    expect(connectionHandlers).toContain('Debugger attach timed out');
-    expect(connectionHandlers).toContain('Debugger detach timed out');
+    expect(connectionHandlers).toContain('Debugger ${operation} timed out');
+    expect(connectionHandlers).toContain("runDebuggerConnection(tabId, 'attach', timeoutMs)");
+    expect(connectionHandlers).toContain(
+      "runDebuggerConnection(tabId, 'detach', DEBUGGER_CONNECTION_TIMEOUT_MS)"
+    );
   });
 
   it('emits a framed readiness message after the native host starts listening', async () => {
