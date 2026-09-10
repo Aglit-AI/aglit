@@ -61,6 +61,13 @@ describe('nonblocking metrics refresh', () => {
       const first = service.getMetrics();
       expect(first.aglit.socketsOpen).toBeNull();
       expect(service.getMetrics()).toBe(first);
+      let admissionResolved = false;
+      const admission = service.getFreshMetrics().then((metrics: any) => {
+        admissionResolved = true;
+        return metrics;
+      });
+      await Promise.resolve();
+      expect(admissionResolved).toBe(false);
       expect(exec).toHaveBeenCalledTimes(3);
       expect(stat).toHaveBeenCalledTimes(1);
       callbacks[0](null, {
@@ -71,6 +78,7 @@ describe('nonblocking metrics refresh', () => {
       callbacks[1](null, { stdout: '', stderr: '' });
       callbacks[2](null, { stdout: '1024', stderr: '' });
       await service.probeRefresh;
+      expect((await admission).system.memoryPercent).not.toBeNull();
       expect(service.getMetrics().aglit.socketsOpen).toBe(0);
       expect(exec).toHaveBeenCalledTimes(3);
     } finally {

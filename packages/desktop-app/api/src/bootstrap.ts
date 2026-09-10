@@ -549,7 +549,9 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   // Keep supervised generation children focused on remote access and active chat/tool
   // work. Scheduled background tasks can still be launched explicitly through task
   // APIs, but they should not compete with the always-available desktop stream host.
-  if (!disableTaskScheduler) {
+  if (disableTaskScheduler) {
+    taskScheduler.start({ deliveryOnly: true });
+  } else {
     if (!options.skipWarmup) {
       taskScheduler.start();
     } else {

@@ -530,70 +530,121 @@ describe('cross-generation task process discovery', () => {
     );
   });
 
-  it.each(['waiting', 'running', 'starting'])('keeps a %s continuation queued when provider capacity is full', async state => {
-    const service = createService() as any;
-    const task = { id: 'task-capacity-continuation', priority: 'p0',
-      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } } } as any;
-    const run = { id: 'run-capacity-continuation', taskId: task.id,
-      sessionId: 'session-capacity-continuation', state, providerPid: state === 'starting' ? 98765 : null };
-    service.taskService.listTaskRuns.mockResolvedValue([
-      { id: run.id, taskId: task.id, chatSessionId: run.sessionId, status: 'running' },
-    ]);
-    service.readPersistedProviderInvocationPid = jest.fn(() => null);
-    service.isPersistedProviderInvocationAlive = jest.fn(() => false);
-    service.durableRuntime = {
-      get: jest.fn().mockResolvedValueOnce(run).mockResolvedValue({ ...run, state: 'waiting', providerPid: null }),
-      requeueDeadProviderRun: jest.fn(async () => true),
-      requeueProviderlessActiveRun: jest.fn(async () => true),
-      claim: jest.fn(),
-    };
-    jest.spyOn(chatOrchestratorModule, 'reserveAutomaticProviderStart').mockReturnValue({
-      accepted: false, reason: 'capacity', activeCount: 2,
-    } as any);
-    service.toolsProviderService.executeTool.mockResolvedValue({ isError: false, content: [] });
-    service.tick = jest.fn();
-    await expect(service.continueTaskRun(task, {
-      sessionId: run.sessionId, runId: run.id, message: 'Keep this exact follow-up.',
-      author: { kind: 'agent', id: 'aglit-mike-agent', displayName: 'Mike' },
-    })).resolves.toEqual({ runId: run.id, sessionId: run.sessionId, agentId: 'aglit-agle-agent' });
-    expect(service.durableRuntime.claim).not.toHaveBeenCalled();
-    expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
-    expect(service.toolsProviderService.executeTool).toHaveBeenCalledWith('p1_chat',
-      expect.objectContaining({ session_id: run.sessionId, message: 'Keep this exact follow-up.', resume_inactive_session: false }),
-      expect.objectContaining({ metadata: { taskId: task.id, taskRunId: run.id, explicitTaskContinuation: true } }));
-    expect(service.tick).toHaveBeenCalled();
-    const { getTaskContinuationAuthor } = await import('../chat/task-continuation-author');
-    const dispatchedContext = service.toolsProviderService.executeTool.mock.calls.at(-1)[2];
-    expect(getTaskContinuationAuthor(dispatchedContext)).toEqual({ kind: 'agent', id: 'aglit-mike-agent', displayName: 'Mike' });
-    expect(dispatchedContext.agentId).toBe('aglit-agle-agent');
-    expect(dispatchedContext.sessionId).toBe(run.sessionId);
-  });
+  it.each(['waiting', 'running', 'starting'])(
+    'keeps a %s continuation queued when provider capacity is full',
+    async state => {
+      const service = createService() as any;
+      const task = {
+        id: 'task-capacity-continuation',
+        priority: 'p0',
+        sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+      } as any;
+      const run = {
+        id: 'run-capacity-continuation',
+        taskId: task.id,
+        sessionId: 'session-capacity-continuation',
+        state,
+        providerPid: state === 'starting' ? 98765 : null,
+      };
+      service.taskService.listTaskRuns.mockResolvedValue([
+        { id: run.id, taskId: task.id, chatSessionId: run.sessionId, status: 'running' },
+      ]);
+      service.readPersistedProviderInvocationPid = jest.fn(() => null);
+      service.isPersistedProviderInvocationAlive = jest.fn(() => false);
+      service.durableRuntime = {
+        get: jest
+          .fn()
+          .mockResolvedValueOnce(run)
+          .mockResolvedValue({ ...run, state: 'waiting', providerPid: null }),
+        requeueDeadProviderRun: jest.fn(async () => true),
+        requeueProviderlessActiveRun: jest.fn(async () => true),
+        claim: jest.fn(),
+      };
+      jest.spyOn(chatOrchestratorModule, 'reserveAutomaticProviderStart').mockReturnValue({
+        accepted: false,
+        reason: 'capacity',
+        activeCount: 2,
+      } as any);
+      service.toolsProviderService.executeTool.mockResolvedValue({ isError: false, content: [] });
+      service.tick = jest.fn();
+      await expect(
+        service.continueTaskRun(task, {
+          sessionId: run.sessionId,
+          runId: run.id,
+          message: 'Keep this exact follow-up.',
+          author: { kind: 'agent', id: 'aglit-mike-agent', displayName: 'Mike' },
+        })
+      ).resolves.toEqual({ runId: run.id, sessionId: run.sessionId, agentId: 'aglit-agle-agent' });
+      expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+      expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
+      expect(service.toolsProviderService.executeTool).toHaveBeenCalledWith(
+        'p1_chat',
+        expect.objectContaining({
+          session_id: run.sessionId,
+          message: 'Keep this exact follow-up.',
+          resume_inactive_session: false,
+        }),
+        expect.objectContaining({
+          metadata: { taskId: task.id, taskRunId: run.id, explicitTaskContinuation: true },
+        })
+      );
+      expect(service.tick).toHaveBeenCalled();
+      const { getTaskContinuationAuthor } = await import('../chat/task-continuation-author');
+      const dispatchedContext = service.toolsProviderService.executeTool.mock.calls.at(-1)[2];
+      expect(getTaskContinuationAuthor(dispatchedContext)).toEqual({
+        kind: 'agent',
+        id: 'aglit-mike-agent',
+        displayName: 'Mike',
+      });
+      expect(dispatchedContext.agentId).toBe('aglit-agle-agent');
+      expect(dispatchedContext.sessionId).toBe(run.sessionId);
+    }
+  );
 
-  it.each(['claim', 'dispatch'])('releases continuation capacity after a %s failure', async failure => {
-    const service = createService() as any;
-    const task = { id: 'task-reservation', sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } } } as any;
-    const run = { id: 'run-reservation', taskId: task.id, sessionId: 'session-reservation', state: 'waiting' };
-    service.taskService.listTaskRuns.mockResolvedValue([]);
-    service.leaseOwnerId = 'test-owner';
-    const release = jest.fn();
-    const reserve = jest.spyOn(chatOrchestratorModule, 'reserveAutomaticProviderStart').mockReturnValue({
-      accepted: true, activeCount: 0, reservation: { id: 'reservation', release },
-    });
-    service.durableRuntime = {
-      get: jest.fn(async () => run),
-      claim: jest.fn(async () => {
-        expect(reserve).toHaveBeenCalled();
-        if (failure === 'claim') throw new Error('claim failed');
-        return { ...run, state: 'starting', ownerId: service.leaseOwnerId };
-      }),
-    };
-    service.toolsProviderService.executeTool.mockRejectedValue(new Error('dispatch failed'));
-    service.requestBackfillTick = jest.fn();
-    await expect(service.continueTaskRun(task, {
-      sessionId: run.sessionId, runId: run.id, message: 'Resume existing thread.',
-    })).rejects.toThrow(`${failure} failed`);
-    expect(release).toHaveBeenCalledTimes(1);
-  });
+  it.each(['claim', 'dispatch'])(
+    'releases continuation capacity after a %s failure',
+    async failure => {
+      const service = createService() as any;
+      const task = {
+        id: 'task-reservation',
+        sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+      } as any;
+      const run = {
+        id: 'run-reservation',
+        taskId: task.id,
+        sessionId: 'session-reservation',
+        state: 'waiting',
+      };
+      service.taskService.listTaskRuns.mockResolvedValue([]);
+      service.leaseOwnerId = 'test-owner';
+      const release = jest.fn();
+      const reserve = jest
+        .spyOn(chatOrchestratorModule, 'reserveAutomaticProviderStart')
+        .mockReturnValue({
+          accepted: true,
+          activeCount: 0,
+          reservation: { id: 'reservation', release },
+        });
+      service.durableRuntime = {
+        get: jest.fn(async () => run),
+        claim: jest.fn(async () => {
+          expect(reserve).toHaveBeenCalled();
+          if (failure === 'claim') throw new Error('claim failed');
+          return { ...run, state: 'starting', ownerId: service.leaseOwnerId };
+        }),
+      };
+      service.toolsProviderService.executeTool.mockRejectedValue(new Error('dispatch failed'));
+      service.requestBackfillTick = jest.fn();
+      await expect(
+        service.continueTaskRun(task, {
+          sessionId: run.sessionId,
+          runId: run.id,
+          message: 'Resume existing thread.',
+        })
+      ).rejects.toThrow(`${failure} failed`);
+      expect(release).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it('reopens an existing cancelled row for an explicit continuation', async () => {
     const service = createService() as any;
@@ -1334,6 +1385,32 @@ describe('TaskSchedulerService polling interval', () => {
     expect(fs.existsSync(service.leasePath)).toBe(false);
 
     delete process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
+  });
+
+  it('delivers employee reports without admitting backlog tasks when scheduling is disabled', async () => {
+    jest.useFakeTimers();
+    const progress =
+      require('../devices/employee-task-progress') as typeof import('../devices/employee-task-progress');
+    const delivery = jest.spyOn(progress, 'flushEmployeeTaskProgressReports').mockResolvedValue();
+    const service = createConstructedService() as any;
+    const admission = jest.spyOn(service, 'runTickIfIdle');
+    const cadence = jest.spyOn(service, 'runTaskProgressCadenceIfIdle');
+    try {
+      service.start({ deliveryOnly: true });
+      service.start({ deliveryOnly: true });
+      expect(delivery).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(service.intervalMs);
+      expect(delivery).toHaveBeenCalledTimes(2);
+      expect(admission).not.toHaveBeenCalled();
+      expect(cadence).not.toHaveBeenCalled();
+      service.stop();
+      jest.advanceTimersByTime(service.intervalMs);
+      expect(delivery).toHaveBeenCalledTimes(2);
+    } finally {
+      service.stop();
+      delivery.mockRestore();
+      jest.useRealTimers();
+    }
   });
 
   it('does not overlap ticks when a previous poll is still running', async () => {
@@ -4754,92 +4831,105 @@ describe('TaskSchedulerService chat task session routing', () => {
   it.each([
     [false, 'pending'],
     [true, 'running'],
-  ] as const)('preserves async chat admission without a second run (provider confirmed: %s)', async (confirmed, expectedStatus) => {
-    const service = createService();
-    jest.spyOn(service as any, 'isTaskRunProviderActive').mockResolvedValue(confirmed);
-    (service as any).durableRuntime.get = jest.fn().mockResolvedValue(
-      confirmed ? { state: 'running', providerPid: 12345 } : { state: 'starting', providerPid: null }
-    );
-    const blockedResult = {
-      isError: false,
-      content: [{ type: 'text', text: 'Still blocked by todos.' }],
-      _meta: {
-        sessionId: 'agle-session',
-        agentId: 'aglit-agle-agent',
-        awaitFinalMessage: true,
-        awaitFinalMessageTimedOut: true,
-        awaitFinalMessageBlockedByUnresolvedTodos: true,
-        awaitFinalMessageUnresolvedTodosMessage: 'Cannot finalize: 1 todo(s) are not resolved.',
-      },
-    };
-    service.toolsProviderService.executeTool
-      .mockResolvedValueOnce(blockedResult)
-      .mockResolvedValueOnce(blockedResult)
-      .mockResolvedValueOnce({ isError: false });
+  ] as const)(
+    'preserves async chat admission without a second run (provider confirmed: %s)',
+    async (confirmed, expectedStatus) => {
+      const service = createService();
+      jest.spyOn(service as any, 'isTaskRunProviderActive').mockResolvedValue(confirmed);
+      (service as any).durableRuntime.get = jest
+        .fn()
+        .mockResolvedValue(
+          confirmed
+            ? { state: 'running', providerPid: 12345 }
+            : { state: 'starting', providerPid: null }
+        );
+      const blockedResult = {
+        isError: false,
+        content: [{ type: 'text', text: 'Still blocked by todos.' }],
+        _meta: {
+          sessionId: 'agle-session',
+          agentId: 'aglit-agle-agent',
+          awaitFinalMessage: true,
+          awaitFinalMessageTimedOut: true,
+          awaitFinalMessageBlockedByUnresolvedTodos: true,
+          awaitFinalMessageUnresolvedTodosMessage: 'Cannot finalize: 1 todo(s) are not resolved.',
+        },
+      };
+      service.toolsProviderService.executeTool
+        .mockResolvedValueOnce(blockedResult)
+        .mockResolvedValueOnce(blockedResult)
+        .mockResolvedValueOnce({ isError: false });
 
-    const task = {
-      id: 'task-agle-continue',
-      name: 'Fix delegated issues',
-      trigger: [],
-      sequence: {
-        tool: {
-          id: 'node-agle-continue',
-          type: 'call-tool',
-          config: {
-            toolId: 'p1_chat',
-            agentId: 'aglit-agle-agent',
-            arguments: {
-              action: 'send_message',
-              message: 'Fix Iris and Eglit',
+      const task = {
+        id: 'task-agle-continue',
+        name: 'Fix delegated issues',
+        trigger: [],
+        sequence: {
+          tool: {
+            id: 'node-agle-continue',
+            type: 'call-tool',
+            config: {
+              toolId: 'p1_chat',
+              agentId: 'aglit-agle-agent',
+              arguments: {
+                action: 'send_message',
+                message: 'Fix Iris and Eglit',
+              },
             },
           },
         },
-      },
-    } as any;
-    const startedAt = new Date();
-    const context = {
-      taskId: task.id,
-      taskName: task.name,
-      runId: 'run-agle-continue',
-      sessionId: 'task-task-agle-continue-run-agle-continue',
-      triggeredAt: startedAt.toISOString(),
-      trigger: [],
-      triggerSource: 'manual',
-      results: {},
-      nodes: {},
-      logs: [],
-    } as any;
+      } as any;
+      const startedAt = new Date();
+      const context = {
+        taskId: task.id,
+        taskName: task.name,
+        runId: 'run-agle-continue',
+        sessionId: 'task-task-agle-continue-run-agle-continue',
+        triggeredAt: startedAt.toISOString(),
+        trigger: [],
+        triggerSource: 'manual',
+        results: {},
+        nodes: {},
+        logs: [],
+      } as any;
 
-    await expect((service as any).executeTask(task, context, startedAt)).resolves.toBe(expectedStatus);
+      await expect((service as any).executeTask(task, context, startedAt)).resolves.toBe(
+        expectedStatus
+      );
 
-    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
-      task.id,
-      expect.objectContaining({
-        id: 'run-agle-continue',
-        status: expectedStatus,
-        chatSessionId: 'task-task-agle-continue-run-agle-continue',
-        summary: expect.stringContaining(confirmed ? 'still running' : 'awaiting assistant execution'),
-      })
-    );
-    expect(service.toolsProviderService.executeTool).toHaveBeenCalledTimes(2);
-    expect(service.taskService.updateTask).toHaveBeenLastCalledWith(
-      task.id,
-      expect.objectContaining({
-        nextRunAt: null,
-      })
-    );
-    expect(
-      (service as any).getTaskRunResumeSessionId({
-        id: 'run-agle-continue',
-        chatSessionId: 'task-task-agle-continue-run-agle-continue',
-        actionSnapshot: { workflowContext: context },
-      })
-    ).toBe('agle-session');
-  });
+      expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+        task.id,
+        expect.objectContaining({
+          id: 'run-agle-continue',
+          status: expectedStatus,
+          chatSessionId: 'task-task-agle-continue-run-agle-continue',
+          summary: expect.stringContaining(
+            confirmed ? 'still running' : 'awaiting assistant execution'
+          ),
+        })
+      );
+      expect(service.toolsProviderService.executeTool).toHaveBeenCalledTimes(2);
+      expect(service.taskService.updateTask).toHaveBeenLastCalledWith(
+        task.id,
+        expect.objectContaining({
+          nextRunAt: null,
+        })
+      );
+      expect(
+        (service as any).getTaskRunResumeSessionId({
+          id: 'run-agle-continue',
+          chatSessionId: 'task-task-agle-continue-run-agle-continue',
+          actionSnapshot: { workflowContext: context },
+        })
+      ).toBe('agle-session');
+    }
+  );
 
   it('preserves a running task when unresolved todos time out but its provider is still alive', async () => {
     const service = createService();
-    (service as any).durableRuntime.get = jest.fn().mockResolvedValue({ state: 'running', providerPid: 12345 });
+    (service as any).durableRuntime.get = jest
+      .fn()
+      .mockResolvedValue({ state: 'running', providerPid: 12345 });
     const blockedResult = {
       isError: false,
       content: [{ type: 'text', text: 'Still working through the remaining todo.' }],
@@ -5115,15 +5205,29 @@ describe('TaskSchedulerService chat task session routing', () => {
     try {
       const service = createService() as any;
       const task = {
-        id: 'task-initial-projection', name: 'Verify initial admission', status: 'active', trigger: [],
-        sequence: { tool: { id: 'initial-node', type: 'call-tool', config: {
-          toolId, agentId: 'aglit-agle-agent', arguments: {},
-        } } },
+        id: 'task-initial-projection',
+        name: 'Verify initial admission',
+        status: 'active',
+        trigger: [],
+        sequence: {
+          tool: {
+            id: 'initial-node',
+            type: 'call-tool',
+            config: {
+              toolId,
+              agentId: 'aglit-agle-agent',
+              arguments: {},
+            },
+          },
+        },
       };
       service.taskService.getTask.mockResolvedValue(task);
-      service.taskRunEnqueue = { enqueue: jest.fn(async (input: any) => ({
-        run: { id: input.runId, state: 'waiting' }, deduplicated: false,
-      })) };
+      service.taskRunEnqueue = {
+        enqueue: jest.fn(async (input: any) => ({
+          run: { id: input.runId, state: 'waiting' },
+          deduplicated: false,
+        })),
+      };
       service.durableRuntime = {
         claim: jest.fn().mockResolvedValue({ state: 'starting', providerPid: null }),
         get: jest.fn().mockResolvedValue({ state: 'starting', providerPid: null }),
@@ -5133,14 +5237,20 @@ describe('TaskSchedulerService chat task session routing', () => {
       };
       jest.spyOn(service, 'executeTask').mockImplementation(async () => {
         // Inspect the first persisted record while no provider has been attached.
-        expect(service.taskService.recordTaskRun).toHaveBeenNthCalledWith(1, task.id,
+        expect(service.taskService.recordTaskRun).toHaveBeenNthCalledWith(
+          1,
+          task.id,
           expect.objectContaining({
             status,
-            summary: status === 'pending'
-              ? 'Task "Verify initial admission" is queued and awaiting provider attachment.'
-              : 'Task "Verify initial admission" is running.',
-          }));
-        expect(service.durableRuntime.markRunning).toHaveBeenCalledTimes(status === 'pending' ? 0 : 1);
+            summary:
+              status === 'pending'
+                ? 'Task "Verify initial admission" is queued and awaiting provider attachment.'
+                : 'Task "Verify initial admission" is running.',
+          })
+        );
+        expect(service.durableRuntime.markRunning).toHaveBeenCalledTimes(
+          status === 'pending' ? 0 : 1
+        );
         return status === 'pending' ? 'pending' : 'succeeded';
       });
       const run = await service.startTaskExecution(task, { triggerSource: 'manual' });
@@ -5210,7 +5320,8 @@ describe('TaskSchedulerService chat task session routing', () => {
     service.taskService.listTaskRuns.mockResolvedValue([latestRun]);
     (service as any).taskRunEnqueue = {
       enqueue: jest.fn(async (input: any) => ({
-        run: { id: input.runId, state: 'waiting' }, deduplicated: false,
+        run: { id: input.runId, state: 'waiting' },
+        deduplicated: false,
       })),
     };
     (service as any).durableRuntime = {
@@ -7390,33 +7501,46 @@ describe('TaskSchedulerService chat task session routing', () => {
     const service = createService() as any;
     service.leaseOwnerId = 'test-owner';
     const activeRun = {
-      id: 'claimed-run', taskId: 'task', sessionId: 'session', state: 'starting',
-      ownerId: 'test-owner', leaseExpiresAt: Date.now() + 60_000, providerPid: null,
+      id: 'claimed-run',
+      taskId: 'task',
+      sessionId: 'session',
+      state: 'starting',
+      ownerId: 'test-owner',
+      leaseExpiresAt: Date.now() + 60_000,
+      providerPid: null,
     };
     service.durableRuntime = { getActiveBySessionId: jest.fn(async () => activeRun) };
     service.resumeTaskRun = jest.fn();
     await expect(service.resumePausedTaskRunForSession('session')).resolves.toEqual({
-      taskId: 'task', runId: 'claimed-run', ownerId: 'test-owner',
+      taskId: 'task',
+      runId: 'claimed-run',
+      ownerId: 'test-owner',
     });
     expect(service.resumeTaskRun).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { ownerId: 'another-owner' },
-    { leaseExpiresAt: 0 },
-    { providerPid: 1234 },
-  ])('does not launch an unowned continuation when the existing lease conflicts: %j', async override => {
-    const service = createService() as any;
-    service.leaseOwnerId = 'test-owner';
-    service.durableRuntime = {
-      getActiveBySessionId: jest.fn(async () => ({
-        id: 'claimed-run', taskId: 'task', sessionId: 'session', state: 'starting',
-        ownerId: 'test-owner', leaseExpiresAt: Date.now() + 60_000, providerPid: null,
-        ...override,
-      })),
-    };
-    await expect(service.resumePausedTaskRunForSession('session')).rejects.toThrow('already owned');
-  });
+  it.each([{ ownerId: 'another-owner' }, { leaseExpiresAt: 0 }, { providerPid: 1234 }])(
+    'does not launch an unowned continuation when the existing lease conflicts: %j',
+    async override => {
+      const service = createService() as any;
+      service.leaseOwnerId = 'test-owner';
+      service.durableRuntime = {
+        getActiveBySessionId: jest.fn(async () => ({
+          id: 'claimed-run',
+          taskId: 'task',
+          sessionId: 'session',
+          state: 'starting',
+          ownerId: 'test-owner',
+          leaseExpiresAt: Date.now() + 60_000,
+          providerPid: null,
+          ...override,
+        })),
+      };
+      await expect(service.resumePausedTaskRunForSession('session')).rejects.toThrow(
+        'already owned'
+      );
+    }
+  );
 
   it('rebinds a providerless recovered legacy UUID wrapper run to its delegated chat session', async () => {
     const service = createService() as any;

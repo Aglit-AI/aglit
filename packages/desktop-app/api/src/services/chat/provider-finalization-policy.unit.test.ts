@@ -1,12 +1,32 @@
 import {
   classifyInvalidCodexNativeResume,
   hasAuditedSessionHandoff,
+  isSuccessfulRespondToUserToolEntry,
   hasDurableVisibleAssistantReplyAfterLatestUserMessage,
   resolveProviderFinalizationRecoveryStrategy,
   shouldPromoteCompletedProviderMessage,
 } from './provider-finalization-policy';
 
 describe('provider finalization recovery policy', () => {
+  it('recognizes the canonical audited delivery receipt while rejecting errors, pending and prose', () => {
+    const entry = {
+      role: 'tool',
+      tool_name: 'p1_system',
+      arguments: { action: 'respond_to_user' },
+      content: 'Response delivered to the user.',
+      is_error: false,
+      metadata: { isExecuting: false },
+    };
+    expect(isSuccessfulRespondToUserToolEntry(entry)).toBe(true);
+    expect(isSuccessfulRespondToUserToolEntry({ ...entry, is_error: true })).toBe(false);
+    expect(isSuccessfulRespondToUserToolEntry({ ...entry, metadata: { isExecuting: true } })).toBe(
+      false
+    );
+    expect(isSuccessfulRespondToUserToolEntry({ ...entry, role: 'assistant' })).toBe(false);
+    expect(
+      isSuccessfulRespondToUserToolEntry({ ...entry, content: 'I delivered the response.' })
+    ).toBe(false);
+  });
   it('classifies only authoritative invalid native Codex thread errors', () => {
     expect(
       classifyInvalidCodexNativeResume(

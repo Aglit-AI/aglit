@@ -110,6 +110,12 @@ export function isSuccessfulTerminalSystemToolResult(input: {
   if (SUCCESSFUL_SYSTEM_TOOL_RESULT.test(text)) {
     return true;
   }
+  // Canonical non-waiting respond_to_user success from SystemToolsProvider.
+  // This is a tool receipt, not arbitrary provider prose; errors and pending
+  // execution were rejected above, and callers enforce the terminal tool action.
+  if (text === 'Response delivered to the user.') {
+    return true;
+  }
   if (text.startsWith('{') || text.startsWith('[')) {
     try {
       const parsed = JSON.parse(text) as Record<string, unknown>;

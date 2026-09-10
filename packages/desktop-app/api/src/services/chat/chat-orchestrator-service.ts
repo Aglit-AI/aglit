@@ -10,6 +10,7 @@ import { PendingUserMessageService } from './pending-user-message-service';
 import {
   clearSessionTerminalState,
   isSessionPersistentlyTerminal,
+  readSessionTerminalReason,
 } from './session-lifecycle-state-service';
 
 // Performance timing helper for provider invocation debugging
@@ -362,9 +363,10 @@ const getCurrentManagedGenerationAppPaths = async (): Promise<Set<string>> => {
     // Non-managed/local installs do not have a current generation marker.
   }
   try {
-    const parsed = await container
-      .resolve<FileStorageManager>('StorageManager')
-      .get<{ activeGenerationId?: unknown; generations?: unknown }>('deploy', 'runtime-generations');
+    const parsed = await container.resolve<FileStorageManager>('StorageManager').get<{
+      activeGenerationId?: unknown;
+      generations?: unknown;
+    }>('deploy', 'runtime-generations');
     if (!parsed) return paths;
     const activeGenerationId =
       typeof parsed.activeGenerationId === 'string' ? parsed.activeGenerationId.trim() : '';
@@ -387,9 +389,10 @@ const getCurrentManagedGenerationAppPaths = async (): Promise<Set<string>> => {
 
 const isProcessCurrentDeployGeneration = async (): Promise<boolean> => {
   try {
-    const parsed = await container
-      .resolve<FileStorageManager>('StorageManager')
-      .get<{ activeGenerationId?: unknown; generations?: unknown }>('deploy', 'runtime-generations');
+    const parsed = await container.resolve<FileStorageManager>('StorageManager').get<{
+      activeGenerationId?: unknown;
+      generations?: unknown;
+    }>('deploy', 'runtime-generations');
     if (!parsed) return false;
     const activeGenerationId =
       typeof parsed.activeGenerationId === 'string' ? parsed.activeGenerationId.trim() : '';
@@ -613,7 +616,10 @@ export interface ResidentProviderInvocation {
 export const isResidentProviderCapacityBlocking = (
   invocation: ResidentProviderInvocation
 ): boolean =>
-  (!invocation.status || invocation.status === 'starting' || invocation.status === 'active' || invocation.status === 'releasing') &&
+  (!invocation.status ||
+    invocation.status === 'starting' ||
+    invocation.status === 'active' ||
+    invocation.status === 'releasing') &&
   invocation.prewarm !== true &&
   invocation.hiddenUntilUserMessage !== true &&
   invocation.awaitingUserMessage !== true &&
@@ -632,8 +638,12 @@ const getActiveAutomaticProviderOwnerships = (
     const sessionIds = [invocation.sessionId, streamId]
       .map(value => (typeof value === 'string' ? value.trim() : ''))
       .filter(Boolean);
-    const taskIds = [...new Set([...(invocation.taskId ? [invocation.taskId] : []),
-      ...readAutomaticProviderTaskIds(sessionIds, invocation.sessionPath)])];
+    const taskIds = [
+      ...new Set([
+        ...(invocation.taskId ? [invocation.taskId] : []),
+        ...readAutomaticProviderTaskIds(sessionIds, invocation.sessionPath),
+      ]),
+    ];
     ownerships.push({
       sessionIds,
       taskIds,
@@ -1683,7 +1693,9 @@ export const clearReleasedProviderInvocationsForSession = async (
       (record.status === 'released' || record.status === 'releasing')
     ) {
       if (record.pid && isProviderProcessTreeAlive(record.pid)) {
-        throw new Error(`Cannot resume session ${sessionId}: its released provider is still exiting`);
+        throw new Error(
+          `Cannot resume session ${sessionId}: its released provider is still exiting`
+        );
       }
       unregisterProviderInvocation(record.streamId);
     }
@@ -1796,7 +1808,8 @@ export const releaseProviderInvocationsForSession = async (
       Array.from(activeProviderInvocations.values()).some(
         entry => entry.sessionId === normalizedSessionId && entry.hasPendingApproval === true
       ) ||
-      container.resolve(PausedToolService).listPendingApprovalsForSession(normalizedSessionId).length > 0;
+      container.resolve(PausedToolService).listPendingApprovalsForSession(normalizedSessionId)
+        .length > 0;
     if (hasPendingApproval) {
       return {
         success: false,
@@ -2143,7 +2156,11 @@ export const getSessionEventOwners = async (): Promise<SessionEventOwner[]> => {
       };
       owners.set(record.ownerProcessPid, owner);
     }
-    owner.sessions.push({ agentId: record.agentId, sessionId: record.sessionId, providerPid: record.pid! });
+    owner.sessions.push({
+      agentId: record.agentId,
+      sessionId: record.sessionId,
+      providerPid: record.pid!,
+    });
   }
   return [...owners.values()];
 };
@@ -6872,10 +6889,11 @@ export class ChatOrchestratorService {
       // The handoff may have run in a newer generation. Its durable paused row
       // outranks this owner's stale in-memory finalization flags and retry policy.
       const exitSessionConfig = readSessionConfig(sessionPath);
-      const taskRunId = typeof exitSessionConfig?.taskRunId === 'string'
-        ? exitSessionConfig.taskRunId : null;
+      const taskRunId =
+        typeof exitSessionConfig?.taskRunId === 'string' ? exitSessionConfig.taskRunId : null;
       const durableRun = taskRunId
-        ? await container.resolve(DurableTaskRuntimeStore).get(taskRunId) : null;
+        ? await container.resolve(DurableTaskRuntimeStore).get(taskRunId)
+        : null;
       if (durableRun?.sessionId === sessionId && durableRun.state === 'paused') {
         if (exitEntry) {
           exitEntry[1].status = 'released';
@@ -6918,9 +6936,11 @@ export class ChatOrchestratorService {
       const stopContext = hasUnresolvedTodos
         ? { hasUnresolvedTodos: true, unresolvedMessage: unresolvedMessage ?? undefined }
         : {};
+      const terminalReason = readSessionTerminalReason(sessionId, agentId, sessionPath);
       const userCancelled =
         wasSessionUserCancelled(sessionId) ||
-        isSessionPersistentlyTerminal(sessionId, agentId, sessionPath);
+        terminalReason === 'stopped' ||
+        terminalReason === 'cancelled';
       const isUserInitiatedStop = code === 143 || userCancelled;
       const isUnexpectedSigtermTermination = signal === 'SIGTERM' && !userCancelled;
       const isErrorExitForRetry =

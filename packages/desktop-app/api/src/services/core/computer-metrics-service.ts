@@ -310,6 +310,13 @@ export class ComputerMetricsService {
       });
   }
 
+  /** Explicit admission checks await the shared bounded probes; UI reads stay nonblocking. */
+  async getFreshMetrics(): Promise<ComputerMetricsSnapshot> {
+    this.refreshProbes();
+    await this.probeRefresh;
+    return this.getMetrics();
+  }
+
   getMetrics(): ComputerMetricsSnapshot {
     const now = Date.now();
     this.refreshProbes();
@@ -335,10 +342,10 @@ export class ComputerMetricsService {
     this.previousSystemCpuSnapshot = systemCpuSnapshot;
 
     const totalMemoryBytes = os.totalmem();
-    const availableMemoryBytes = probes?.memory ?? (process.platform === 'darwin' ? null : os.freemem());
-    const usedMemoryBytes = availableMemoryBytes === null
-      ? null
-      : Math.max(0, totalMemoryBytes - availableMemoryBytes);
+    const availableMemoryBytes =
+      probes?.memory ?? (process.platform === 'darwin' ? null : os.freemem());
+    const usedMemoryBytes =
+      availableMemoryBytes === null ? null : Math.max(0, totalMemoryBytes - availableMemoryBytes);
     const memoryPercent =
       totalMemoryBytes > 0 && usedMemoryBytes !== null
         ? roundToTenth((usedMemoryBytes / totalMemoryBytes) * 100)

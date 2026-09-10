@@ -25,6 +25,37 @@ describe('MCP localhost HTTP discovery', () => {
     expect(isMcpHttpHealthReady(200, '<html>fallback</html>')).toBe(false);
     expect(isMcpHttpHealthReady(200, { status: 'ok' })).toBe(false);
   });
+  it('accepts the source API health contract only after all SDK services are mounted', () => {
+    expect(
+      isMcpHttpHealthReady(200, {
+        status: 'ok',
+        mode: 'standalone',
+        services: ['agents', 'chat', 'tools'],
+      })
+    ).toBe(true);
+    expect(
+      isMcpHttpHealthReady(200, {
+        status: 'starting',
+        mode: 'standalone-hmr',
+        services: ['agents', 'chat', 'tools'],
+      })
+    ).toBe(false);
+    expect(
+      isMcpHttpHealthReady(200, {
+        status: 'ok',
+        mode: 'standalone',
+        services: ['chat'],
+      })
+    ).toBe(false);
+    expect(
+      isMcpHttpHealthReady(200, {
+        status: 'ok',
+        server: 'remote-access',
+        mode: 'standalone',
+        services: ['agents', 'chat', 'tools'],
+      })
+    ).toBe(false);
+  });
   it.each([
     'https://example.com:49117',
     'http://example.com:49117',

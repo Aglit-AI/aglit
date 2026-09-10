@@ -23,12 +23,24 @@ export const readPublishedMcpHttpPort = (config: unknown): string | null => {
 /** Remote-access health alone does not establish that localhost SDK routes are mounted. */
 export const isMcpHttpHealthReady = (status: number | undefined, health: unknown): boolean => {
   if (status !== 200 || !health || typeof health !== 'object') return false;
-  const record = health as { status?: unknown; server?: unknown; mcpServer?: unknown };
+  const record = health as {
+    status?: unknown;
+    server?: unknown;
+    mcpServer?: unknown;
+    mode?: unknown;
+    services?: unknown;
+  };
   if (record.server === 'deploy-supervisor' || record.server === 'deploy-supervisor-canary') {
     // A degraded active generation remains routable through the stable supervisor.
     return record.status === 'ok' || record.status === 'degraded';
   }
+  const services = Array.isArray(record.services) ? record.services : [];
+  const standaloneSdkReady =
+    record.mode === 'standalone' &&
+    ['agents', 'chat', 'tools'].every(service => services.includes(service));
   return (
-    record.status === 'ok' && record.server !== 'remote-access' && record.mcpServer === 'running'
+    record.status === 'ok' &&
+    record.server !== 'remote-access' &&
+    (record.mcpServer === 'running' || standaloneSdkReady)
   );
 };
