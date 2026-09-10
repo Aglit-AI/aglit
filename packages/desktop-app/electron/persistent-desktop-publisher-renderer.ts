@@ -1,6 +1,7 @@
 import {
   attachPersistentCloudflareRealtimeViewerInput,
   bootstrapPersistentCloudflareRealtimePublisher,
+  collectPersistentCloudflareRealtimeMediaStats,
   detachPersistentCloudflareRealtimeViewerInput,
   hasPersistentCloudflareRealtimeViewerInput,
   listPersistentCloudflareRealtimeViewerInputs,
@@ -14,7 +15,11 @@ import {
 } from '../src/components/chat/live-stream/cloudflareRealtimeProtocol';
 import { buildRemoteDesktopDisplayMediaOptions } from '../src/components/chat/live-stream/remoteDesktopMediaProfile';
 import type { PersistentDesktopPublisherBridge } from './persistent-desktop-publisher-contract';
-import { capturePersistentDesktopWithRetry } from './persistent-desktop-publisher-capture';
+import {
+  capturePersistentDesktopWithRetry,
+  hasLivePersistentDesktopCapture,
+  replacePersistentDesktopCapture,
+} from './persistent-desktop-publisher-capture';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
 import {
   isPersistentPublisherScopeExpired,
@@ -41,6 +46,7 @@ const attachedViewerScopes = new Map<string, PersistentDesktopPublisherOrchestra
 const requestedViewers = new Map<string, PersistentDesktopPublisherOrchestration>();
 const exactViewerWaits = new Map<string, Promise<void>>();
 const orchestrationScopeSeenAt = new Map<string, number>();
+const discoveryLogState = new Map<string, { signature: string; loggedAt: number }>();
 // ScreenCaptureKit source discovery can take 15–20 seconds on a cold or busy
 // managed macOS VM. Do not abort a healthy first capture and trigger a retry
 // loop just before the native picker resolves.
@@ -99,6 +105,7 @@ const publisherScopeDetails = (request: PersistentDesktopPublisherOrchestration)
 });
 
 const stopHeartbeat = (reason: string) => {
+  discoveryLogState.clear();
   if (heartbeatTimer != null) {
     window.clearInterval(heartbeatTimer);
     heartbeatTimer = null;
@@ -118,12 +125,29 @@ const startHeartbeat = (
 ) => {
   if (heartbeatTimer != null) window.clearInterval(heartbeatTimer);
   publisherSessionId = nextPublisherSessionId;
-  const emit = () =>
-    logPublisherEvent('publisher-heartbeat', {
-      ...publisherScopeDetails(request),
-      attachedViewers: attachedViewers.size,
-      sourceScopes: orchestrationScopes.size,
-    });
+  let sampleInFlight = false;
+  const emit = async () => {
+    if (sampleInFlight) return;
+    sampleInFlight = true;
+    try {
+      const media = await collectPersistentCloudflareRealtimeMediaStats();
+      if (publisherSessionId !== nextPublisherSessionId) return;
+      logPublisherEvent('publisher-heartbeat', {
+        ...publisherScopeDetails(request),
+        ...media,
+        attachedViewers: attachedViewers.size,
+        sourceScopes: orchestrationScopes.size,
+      });
+    } catch (error) {
+      if (publisherSessionId !== nextPublisherSessionId) return;
+      logPublisherEvent('publisher-media-sample-failed', {
+        ...publisherScopeDetails(request),
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      sampleInFlight = false;
+    }
+  };
   emit();
   // This is diagnostic logging only. Five-second heartbeats generated thousands
   // of synchronous log writes on busy managed devices and contributed to proxy
@@ -385,6 +409,20 @@ const pollOrchestration = async () => {
   if (orchestrationScopes.size === 0 && requestedViewers.size === 0) return;
   pollInFlight = true;
   try {
+    if (active && publisherSessionId && !hasLivePersistentDesktopCapture(capture)) {
+      // Reuse the existing source and viewer peers, but never reuse an ended capture.
+      // Serialize with scope changes/suspension and recheck state when the operation runs.
+      await (operationTail = operationTail.catch(() => undefined).then(async () => {
+        if (!active || !publisherSessionId || hasLivePersistentDesktopCapture(capture)) return;
+        const request = active;
+        capture = await replacePersistentDesktopCapture(
+          capture,
+          () => captureTarget(request),
+          replacePersistentCloudflareRealtimeCapture
+        );
+        logPublisherEvent('capture-recovered', publisherScopeDetails(request));
+      }));
+    }
     const discoveredViewerSessionIds = new Set<string>();
     const liveInputViewerSessionIds = listPersistentCloudflareRealtimeViewerInputs();
     const liveInputViewerSessionIdSet = new Set(liveInputViewerSessionIds);
@@ -427,6 +465,9 @@ const pollOrchestration = async () => {
       requests.push(request);
       requestsByScope.set(scopeKey, requests);
     }
+    for (const scopeKey of discoveryLogState.keys()) {
+      if (!requestsByScope.has(scopeKey)) discoveryLogState.delete(scopeKey);
+    }
     for (const requests of requestsByScope.values()) {
       const request = requests[0];
       if (!request) continue;
@@ -436,7 +477,8 @@ const pollOrchestration = async () => {
           .filter((viewerSessionId): viewerSessionId is string => Boolean(viewerSessionId))
       );
       const state = await window.persistentDesktopPublisher.discoverOrchestration(request);
-      logPublisherEvent('source-discovery', {
+      const discoveryDetails = {
+        publisherSessionId,
         agentId: request.agentId,
         deviceId: request.deviceId,
         sessionId: request.sessionId,
@@ -447,7 +489,20 @@ const pollOrchestration = async () => {
         sessions: state.sessions.length,
         attachedViewers: attachedViewers.size,
         requestedViewers: requestedIds.size,
-      });
+      };
+      const signature = JSON.stringify(discoveryDetails);
+      const previousLog = discoveryLogState.get(discoveryDetails.scopeKey);
+      const now = performance.now();
+      // Polling still reconciles input every five seconds. Only identical diagnostic
+      // summaries are coalesced; changes and individual attach/detach events remain visible.
+      if (
+        !previousLog ||
+        previousLog.signature !== signature ||
+        now - previousLog.loggedAt >= 60_000
+      ) {
+        discoveryLogState.set(discoveryDetails.scopeKey, { signature, loggedAt: now });
+        logPublisherEvent('source-discovery', discoveryDetails);
+      }
       for (const session of state.sessions) {
         // Only attach viewers this publisher was asked to serve. Historical sessions from the
         // same device/stream can outlive a tab; mutating the shared peer for each leftover
@@ -517,6 +572,25 @@ const pollOrchestration = async () => {
     console.warn('[PersistentDesktopPublisher] orchestration poll failed', error);
   } finally {
     pollInFlight = false;
+    if (active && orchestrationScopes.size === 0 && requestedViewers.size === 0) {
+      // Expired viewers used to stop reconciliation while leaving native capture
+      // and encoding alive indefinitely. Release media, retaining the bridge process.
+      operationTail = operationTail.catch(() => undefined).then(async () => {
+        // A new request may have arrived while the previous operation was finishing.
+        if (!active || orchestrationScopes.size || requestedViewers.size ||
+            pendingExactViewers.size || exactViewerWaits.size ||
+            listPersistentCloudflareRealtimeViewerInputs().length) return;
+        stopHeartbeat('idle');
+        await stopPersistentCloudflareRealtimePublisher();
+        capture?.getTracks().forEach(track => track.stop());
+        capture = null;
+        active = null;
+        publisherSessionId = null;
+        attachedViewers.clear();
+        attachedViewerScopes.clear();
+        window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
+      });
+    }
     if (
       CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED &&
       active != null &&
@@ -540,11 +614,12 @@ const applyOrchestration = async (request: PersistentDesktopPublisherOrchestrati
   // that state as live permanently wedged every same-scope retry.
   if (active && publisherSessionId && publisherSourceKey(active) === publisherSourceKey(request)) {
     orchestrationScopes.set(orchestrationScopeKey(request), request);
-    if (captureKey(active) !== captureKey(request)) {
-      const nextCapture = await captureTarget(request);
-      await replacePersistentCloudflareRealtimeCapture(nextCapture);
-      capture?.getTracks().forEach(track => track.stop());
-      capture = nextCapture;
+    if (captureKey(active) !== captureKey(request) || !hasLivePersistentDesktopCapture(capture)) {
+      capture = await replacePersistentDesktopCapture(
+        capture,
+        () => captureTarget(request),
+        replacePersistentCloudflareRealtimeCapture
+      );
       logPublisherEvent('capture-replaced', {
         sessionId: request.sessionId,
         streamId: request.streamId,

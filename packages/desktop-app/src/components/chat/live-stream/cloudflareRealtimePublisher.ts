@@ -146,6 +146,48 @@ export class CloudflareRealtimePublisher {
   private publisherLeaseInFlight: Promise<void> | null = null;
   private publisherLeaseFailures = 0;
 
+  async collectMediaStats(): Promise<Record<string, string | number | boolean | null>> {
+    const peer = this.peer;
+    const sessionId = this.sessionId;
+    const stats = await collectCloudflareRealtimePeerStats(peer);
+    // A reconnect may replace the peer while getStats is pending.
+    if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return {};
+    const tracks = this.mediaStream?.getVideoTracks() ?? [];
+    const track = tracks[0];
+    const settings = track?.getSettings();
+    const videoSenders = peer?.getSenders().filter(sender => sender.track?.kind === 'video') ?? [];
+    const senderStats: Record<string, string | number | boolean | null> = {};
+    videoSenders.forEach((sender, senderIndex) => {
+      const parameters = sender.getParameters();
+      const prefix = `videoSender.${senderIndex}`;
+      senderStats[`${prefix}.encodingCount`] = parameters.encodings.length;
+      senderStats[`${prefix}.degradationPreference`] = parameters.degradationPreference ?? null;
+      parameters.encodings.forEach((encoding, encodingIndex) => {
+        const encodingPrefix = `${prefix}.encoding.${encodingIndex}`;
+        senderStats[`${encodingPrefix}.active`] = encoding.active ?? true;
+        senderStats[`${encodingPrefix}.rid`] = encoding.rid ?? null;
+        senderStats[`${encodingPrefix}.maxBitrate`] = encoding.maxBitrate ?? null;
+        senderStats[`${encodingPrefix}.maxFramerate`] = encoding.maxFramerate ?? null;
+        senderStats[`${encodingPrefix}.scaleResolutionDownBy`] =
+          encoding.scaleResolutionDownBy ?? null;
+      });
+    });
+    return {
+      ...stats,
+      ...senderStats,
+      publisherSessionId: sessionId,
+      publisherPeerCount: peer ? 1 : 0,
+      videoSenderCount: videoSenders.length,
+      captureVideoTrackCount: tracks.length,
+      captureWidth: settings?.width ?? null,
+      captureHeight: settings?.height ?? null,
+      captureFrameRate: settings?.frameRate ?? null,
+      captureReadyState: track?.readyState ?? null,
+      captureMuted: track?.muted ?? null,
+      captureContentHint: track?.contentHint ?? null,
+    };
+  }
+
   private emitDisconnectDiagnostic(
     reason: string,
     options: { delayMs?: number; error?: unknown; peer?: RTCPeerConnection | null } = {}

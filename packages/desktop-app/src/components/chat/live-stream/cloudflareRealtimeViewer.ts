@@ -110,6 +110,7 @@ export class CloudflareRealtimeViewer {
   private reconnectTimer: number | null = null;
   private reconnectPromise: Promise<void> | null = null;
   private connectPromise: Promise<void> | null = null;
+  private inputAttachmentPeer: RTCPeerConnection | null = null;
   private reconnectAttempt = 0;
   private closed = false;
   private inputHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
@@ -549,6 +550,7 @@ export class CloudflareRealtimeViewer {
     // the first frame behind the provider's DataChannel request. Negotiations
     // stay serialized on this peer.
     if (inputTransportReady && peer === this.peer && !this.closed) {
+      this.inputAttachmentPeer = peer;
       void this.withTimeout(
         this.establishControlPlane(),
         NEGOTIATION_PHASE_TIMEOUT_MS,
@@ -560,6 +562,8 @@ export class CloudflareRealtimeViewer {
           error: error instanceof Error ? error.message : String(error),
         });
         this.options.onInputStateChange?.(false);
+      }).finally(() => {
+        if (this.inputAttachmentPeer === peer) this.inputAttachmentPeer = null;
       });
     }
 
@@ -1067,6 +1071,18 @@ export class CloudflareRealtimeViewer {
       this.scheduleReconnect(0, 'peer-connection-failed');
       return;
     }
+    // Takeover retries and foreground nudges can arrive before video/input negotiation
+    // finishes. A channel that is absent or still connecting is not a closed channel.
+    // Let the bounded negotiation/open timers own recovery and keep takeover queued.
+    if (
+      channel?.readyState !== 'open' &&
+      (this.connectPromise ||
+        this.reconnectPromise ||
+        (this.peer && this.inputAttachmentPeer === this.peer) ||
+        (channel?.readyState === 'connecting' && this.inputChannelOpenTimer != null))
+    ) {
+      return;
+    }
     if (!channel || channel.readyState !== 'open') {
       void this.restartControlPlane(channel ? 'input-never-opened' : 'input-channel-closed');
       return;
@@ -1350,7 +1366,7 @@ export class CloudflareRealtimeViewer {
     if (replyChannel !== inputChannel) replyChannel?.close();
   }
 
-  async close(): Promise<void> {
+  async close(requireAcknowledgement = false): Promise<void> {
     this.closed = true;
     this.clearTakeControlRetry();
     this.reconnectAttempt = 0;
@@ -1359,7 +1375,6 @@ export class CloudflareRealtimeViewer {
       this.reconnectTimer = null;
     }
     const sessionId = this.sessionId;
-    this.sessionId = null;
     this.disposePeer();
     this.reliableDeliveryFailureHandlers.clear();
     if (sessionId) {
@@ -1367,7 +1382,10 @@ export class CloudflareRealtimeViewer {
         this.options.api.closeSession?.(sessionId) ?? Promise.resolve(),
         SESSION_CLEANUP_TIMEOUT_MS,
         'close viewer session'
-      ).catch(error => {
+      ).then(() => {
+        this.sessionId = null;
+      }).catch(error => {
+        if (requireAcknowledgement) throw error;
         console.warn('[CloudflareRealtimeViewer] Viewer cleanup timed out during close', {
           sessionId,
           error,

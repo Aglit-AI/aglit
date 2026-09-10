@@ -18,6 +18,7 @@ import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { useIsTimelineToolPreview } from '../tool-previews/TimelineToolPreviewContext';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
 import { TerminalStreamView } from './TerminalStreamView';
+import { isTerminalTranscriptPath } from './terminalAssetPath';
 import { capTerminalContentForVariant } from './terminalContentLimits';
 import { hasVisibleTerminalText, resolveTerminalPreviewContent } from './terminalPreviewState';
 import { selectBestToolLiveStreamPreviewStream } from './toolLiveStreamPreviewSelection';
@@ -270,7 +271,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
         // Check for non-.ansi terminal frames (might be screenshots)
         for (let i = stream.frames.length - 1; i >= 0; i--) {
           const frame = stream.frames[i];
-          if ('path' in frame && frame.path && !frame.path.toLowerCase().endsWith('.ansi')) {
+          if ('path' in frame && frame.path && !isTerminalTranscriptPath(frame.path)) {
             const src = resolveAssetUrl ? resolveAssetUrl(frame.path) : frame.path;
             return { type: 'visual' as const, src, terminalPath: null, assetId: frame.path };
           }
@@ -289,7 +290,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     }
 
     if (fallbackFrame && 'path' in fallbackFrame && fallbackFrame.path) {
-      if (fallbackFrame.path.toLowerCase().endsWith('.ansi')) {
+      if (isTerminalTranscriptPath(fallbackFrame.path)) {
         return { type: 'terminal' as const, src: null, terminalPath: fallbackFrame.path };
       }
       const src = resolveAssetUrl ? resolveAssetUrl(fallbackFrame.path) : fallbackFrame.path;
@@ -302,6 +303,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     }
 
     if (frameSrc) {
+      if (isTerminalTranscriptPath(frameSrc)) {
+        return { type: 'terminal' as const, src: null, terminalPath: frameSrc };
+      }
       return { type: 'visual' as const, src: frameSrc, terminalPath: null, assetId: null };
     }
 

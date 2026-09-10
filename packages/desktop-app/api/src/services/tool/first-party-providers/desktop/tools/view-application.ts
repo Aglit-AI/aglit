@@ -273,7 +273,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     const normalizedContext = this.normalizeContext(context);
 
     // Auto-detect frontmost app if appId not provided
-    let appId: string = args.appId;
+    let appId: string = args.display !== undefined ? 'desktop' : args.appId;
     let autoDetectedWindowId: number | undefined;
 
     if (!appId) {
@@ -718,6 +718,16 @@ export class DesktopViewTool extends BaseDesktopTool {
     }
   }
 
+  private async getRequestedDisplays(requestedDisplay: unknown) {
+    const displays = await this.desktopService.getDisplays();
+    if (requestedDisplay === undefined) return displays;
+    const selected = displays.filter(display => String(display.id) === String(requestedDisplay));
+    if (!selected.length) {
+      throw new Error(`Display ${String(requestedDisplay)} not found. Use get_displays to select a connected display.`);
+    }
+    return selected;
+  }
+
   private async executeDesktopView(
     args: any,
     context?: ToolExecutionContext
@@ -734,7 +744,7 @@ export class DesktopViewTool extends BaseDesktopTool {
 
     if (preferLowLatencyStream) {
       const displays = await this.withTimeout(
-        () => this.desktopService.getDisplays(),
+        () => this.getRequestedDisplays(args.display),
         4000,
         'getDisplays'
       );
@@ -1023,7 +1033,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     const format: 'webp' | 'png' | 'jpg' = args?.format || 'webp';
     const displaysStart = performance.now();
     const displays = await this.withTimeout(
-      () => this.desktopService.getDisplays(),
+      () => this.getRequestedDisplays(args.display),
       4000,
       'getDisplays'
     );

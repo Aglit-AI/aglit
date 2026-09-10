@@ -153,7 +153,8 @@ const isPublicRemoteTerminalSurface = (): boolean => {
 
 const buildRemoteTerminalQuery = (
   sessionId: string,
-  agentId: string | null
+  agentId: string | null,
+  scope?: { deviceId?: string | null; workspaceId?: string | null }
 ): {
   sessionId?: string;
   agentId?: string;
@@ -166,8 +167,8 @@ const buildRemoteTerminalQuery = (
     workspaceId?: string;
     deviceId?: string;
   } = {};
-  const workspaceId = getRemoteWorkspaceIdFromLocation();
-  const deviceId = getRemoteDeviceId();
+  const workspaceId = scope?.workspaceId ?? getRemoteWorkspaceIdFromLocation();
+  const deviceId = scope?.deviceId ?? getRemoteDeviceId();
   if (!isPublicRemoteTerminalSurface() && !workspaceId && !deviceId) {
     return query;
   }
@@ -292,6 +293,14 @@ export function useTerminalStream({
   agentId,
   hideUserActionsFromAgent = false,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
+  const explicitScope = useMemo(() => {
+    const source = metadata?.sharedChatSource as Record<string, unknown> | undefined;
+    const candidate = source ?? metadata;
+    return {
+      deviceId: typeof candidate?.deviceId === 'string' ? candidate.deviceId : undefined,
+      workspaceId: typeof candidate?.workspaceId === 'string' ? candidate.workspaceId : undefined,
+    };
+  }, [metadata?.sharedChatSource, metadata?.deviceId, metadata?.workspaceId]);
   // Resolve terminal ID from various sources
   const metadataRecord = useMemo(() => {
     if (metadata && typeof metadata === 'object') {
@@ -398,7 +407,7 @@ export function useTerminalStream({
       )}/stream`;
       const baseUrl = getApiUrl(terminalStreamPath);
       const query = new URLSearchParams();
-      const remoteTerminalQuery = buildRemoteTerminalQuery(sessionId, resolvedAgentId);
+      const remoteTerminalQuery = buildRemoteTerminalQuery(sessionId, resolvedAgentId, explicitScope);
       for (const [key, value] of Object.entries(remoteTerminalQuery)) {
         query.set(key, value);
       }
@@ -693,7 +702,7 @@ export function useTerminalStream({
         abortControllerRef.current = null;
       }
     };
-  }, [enabled, resolvedTerminalSessionId, sessionId, resolvedAgentId, hideUserActionsFromAgent]);
+  }, [enabled, resolvedTerminalSessionId, sessionId, resolvedAgentId, hideUserActionsFromAgent, explicitScope]);
 
   // Update content ref when content changes
   useEffect(() => {
@@ -748,7 +757,7 @@ export function useTerminalStream({
         input: {
           windowId: resolvedTerminalSessionId,
           input,
-          ...buildRemoteTerminalQuery(sessionId, resolvedAgentId),
+          ...buildRemoteTerminalQuery(sessionId, resolvedAgentId, explicitScope),
         },
       })
       .then(() => {
@@ -784,6 +793,7 @@ export function useTerminalStream({
     resolvedTerminalSessionId,
     sessionId,
     resolvedAgentId,
+    explicitScope,
   ]);
 
   useEffect(
@@ -869,14 +879,14 @@ export function useTerminalStream({
             windowId: resolvedTerminalSessionId,
             cols: dimensions.cols,
             rows: dimensions.rows,
-            ...buildRemoteTerminalQuery(sessionId, resolvedAgentId),
+            ...buildRemoteTerminalQuery(sessionId, resolvedAgentId, explicitScope),
           },
         })
         .catch((error: unknown) => {
           console.warn('[TerminalStream] Failed to resize terminal:', error);
         });
     },
-    [resolvedTerminalSessionId, sessionId, resolvedAgentId]
+    [resolvedTerminalSessionId, sessionId, resolvedAgentId, explicitScope]
   );
 
   // Map new status to old status type for compatibility

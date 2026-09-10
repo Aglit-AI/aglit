@@ -1037,7 +1037,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
 ): Promise<void> => {
   if (await dispatchRegisteredDeviceInput(agentId, sessionId, message)) {
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
-      registeredDeviceId: message.target.registeredDeviceId,
+      directDesktop: false,
     });
     return;
   }

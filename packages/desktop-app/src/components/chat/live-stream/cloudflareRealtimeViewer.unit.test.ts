@@ -1090,6 +1090,52 @@ describe('CloudflareRealtimeViewer control plane', () => {
     expect(replies.close).toHaveBeenCalledTimes(1);
   });
 
+  it('queues takeover through slow video and input negotiation without replacing the viewer', async () => {
+    jest.useFakeTimers();
+    try {
+      const peer = makePeer({ inputReadyState: 'connecting' });
+      const api = createViewerSessionApi();
+      let releaseVideo!: () => void;
+      let releaseInput!: () => void;
+      const videoGate = new Promise<void>(resolve => { releaseVideo = resolve; });
+      const inputGate = new Promise<void>(resolve => { releaseInput = resolve; });
+      const addTracks = api.addTracks.getMockImplementation()!;
+      const addDataChannels = api.addDataChannels.getMockImplementation()!;
+      api.addTracks.mockImplementation(async () => { await videoGate; return addTracks(); });
+      api.addDataChannels.mockImplementation(async () => {
+        await inputGate;
+        return addDataChannels();
+      });
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:queued-takeover-negotiation',
+        createPeer: () => peer as unknown as RTCPeerConnection,
+        getSource: async () => ({ publisherSessionId: 'publisher-media', videoTrackName: 'desktop-video' }),
+      });
+      const connection = viewer.connect();
+      viewer.takeControl();
+      await jest.advanceTimersByTimeAsync(2_250);
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(peer.close).not.toHaveBeenCalled();
+      releaseVideo();
+      await connection;
+      await jest.advanceTimersByTimeAsync(2_250);
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(peer.close).not.toHaveBeenCalled();
+      releaseInput();
+      await jest.advanceTimersByTimeAsync(1_500);
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(peer.close).not.toHaveBeenCalled();
+      const channel = getInputChannel(peer)!;
+      channel.readyState = 'open';
+      channel.emit('open');
+      expect(channel.send.mock.calls.some(([value]) => JSON.parse(value).type === 'takeControl')).toBe(true);
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('retries take-control until the publisher acknowledges this viewer', async () => {
     jest.useFakeTimers({ now: 1_700_000_000_000 });
     try {

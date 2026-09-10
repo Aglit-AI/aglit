@@ -1,5 +1,7 @@
 import { type ReactNode, useRef, useState } from 'react';
 
+import { getRuntimeAPI } from '../../../api/runtime-api';
+import { snapshotToLiveStreamEvent } from '../dialog/chatDialogStateLiveStreams';
 import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStore';
 import {
   isDesktopStream,
@@ -38,16 +40,39 @@ export function SessionResourceLink({
       setStatus('This resource is not available in this conversation.');
       return;
     }
-    const stream = useLiveStreamStore.getState().streams[scope.sessionId]?.[reference.streamId];
+    busy.current = true;
+    setStatus('Opening resource…');
+    let stream = useLiveStreamStore.getState().streams[scope.sessionId]?.[reference.streamId];
+    if (!stream) {
+      try {
+        const snapshots = await getRuntimeAPI().getLiveStreamState(
+          scope.sessionId, scope.agentId, scope.workspaceId
+        );
+        const snapshot = snapshots?.[reference.streamId];
+        if (snapshot && snapshot.streamId === reference.streamId &&
+            (!snapshot.agentId || snapshot.agentId === scope.agentId) &&
+            (!snapshot.sessionId || snapshot.sessionId === scope.sessionId)) {
+          const restored = snapshotToLiveStreamEvent(snapshot, scope.sessionId, scope.agentId);
+          if (restored) {
+            useLiveStreamStore.getState().hydrateStreams(scope.sessionId, [restored], scope.agentId);
+            stream = restored;
+          }
+        }
+      } catch {
+        busy.current = false;
+        setStatus('Could not load this resource. Try the link again.');
+        return;
+      }
+    }
     if (
       !stream ||
       stream.agentId !== scope.agentId ||
       (stream.sessionId && stream.sessionId !== scope.sessionId)
     ) {
-      setStatus('This live resource is no longer available.');
+      busy.current = false;
+      setStatus('This live resource is no longer available. Ask the agent to reopen it in this conversation.');
       return;
     }
-    busy.current = true;
     setStatus('');
     useFocusedLiveStreamStore.getState().focusStream({
       sessionId: scope.sessionId,
@@ -66,7 +91,7 @@ export function SessionResourceLink({
       const focused = await focusLiveStreamPreviewTarget({ stream, ...scope });
       if (!focused) setStatus('Stream selected; its window is not available to focus.');
     } catch {
-      setStatus('Stream selected, but its window could not be brought to the front.');
+      setStatus('Stream selected, but its window could not be brought to the front. Ask the agent to restore this target in this conversation.');
     } finally {
       busy.current = false;
     }

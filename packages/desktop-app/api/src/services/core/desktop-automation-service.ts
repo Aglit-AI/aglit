@@ -679,6 +679,28 @@ export class DesktopService {
 
     this.deviceThumbnailCaptureInFlight = true;
     try {
+      const generationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
+      if (generationId) {
+        const supervisor = await this.storageManager.get<{ activeGenerationId?: string }>(
+          'deploy', 'runtime-generations'
+        );
+        // Old runtimes can remain alive to drain native task sessions. They must
+        // not each run ambient ScreenCaptureKit/TCC work alongside the active one.
+        // A candidate or unavailable supervisor state is not a capture owner.
+        if (supervisor?.activeGenerationId !== generationId) return;
+      }
+      const cachedFramePath = this.storageManager.getFullFilePath([
+        'agents', DEVICE_LATEST_FRAME_AGENT_ID, 'sessions', DEVICE_LATEST_FRAME_SESSION_ID,
+        ...DEVICE_LATEST_FRAME_RELATIVE_PATH,
+      ]);
+      try {
+        const cachedFrame = await fs.promises.stat(cachedFramePath);
+        // Reuse both recently captured task proof and the previous generation's
+        // thumbnail. Restarting the app must not restart the native capture cadence.
+        if (Date.now() - cachedFrame.mtimeMs < DesktopService.DEVICE_THUMBNAIL_CAPTURE_INTERVAL_MS) return;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
       const displays = await this.getCachedDisplays();
       const primaryDisplayIndex = displays.findIndex(display => display.primary);
       const selectedDisplayIndex = primaryDisplayIndex >= 0 ? primaryDisplayIndex : 0;

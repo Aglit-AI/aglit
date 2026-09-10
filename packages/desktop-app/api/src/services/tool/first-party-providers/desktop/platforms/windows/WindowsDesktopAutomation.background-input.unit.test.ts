@@ -17,6 +17,45 @@ describe('WindowsDesktopAutomation exact-window background input', () => {
     }
   });
 
+  it('restores an exact hidden HWND only after validating its real process identity', async () => {
+    const automation = new WindowsDesktopAutomation();
+    jest.spyOn(automation, 'inspectWindowHandle').mockResolvedValue({
+      id: 991, appId: 'C:\\Apps\\chrome.exe', ownerName: 'chrome', ownerProcessId: 4242,
+      isFrontmost: false, bounds: { x: 0, y: 0, width: 800, height: 600 },
+    });
+    const runner = jest.spyOn(automation as any, 'runPowerShell').mockResolvedValue(true);
+    const persistent = jest.spyOn(automation as any, 'runPowerShellUser32Script');
+    await expect(automation.focusWindow(991, 'C:\\Apps\\chrome.exe', 'chrome', 4242)).resolves.toBe(true);
+    const script = String(runner.mock.calls[0]?.[0]);
+    expect(script).toContain('$targetPid -ne 4242');
+    expect(script.indexOf('$targetPid -ne 4242')).toBeLessThan(script.indexOf('::ShowWindowAsync($handle'));
+    expect(script).not.toContain('::ShowWindow($handle');
+    expect(script).toContain('finally {');
+    expect(script).toContain('$finalForeground -ne $handle -or -not');
+    expect(persistent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['C:\\Apps\\other.exe', 4242],
+    ['C:\\Apps\\chrome.exe', 9000],
+  ])('refuses focus after HWND identity changes to %s / %s', async (appId, ownerProcessId) => {
+    const automation = new WindowsDesktopAutomation();
+    jest.spyOn(automation, 'inspectWindowHandle').mockResolvedValue({
+      id: 991, appId, ownerName: 'chrome', ownerProcessId,
+    });
+    const runner = jest.spyOn(automation as any, 'runPowerShell');
+    await expect(automation.focusWindow(991, 'C:\\Apps\\chrome.exe', 'chrome', 4242)).resolves.toBe(false);
+    expect(runner).not.toHaveBeenCalled();
+  });
+
+  it('does not synthesize hidden-window ownership from an HWND-only inspection', async () => {
+    const automation = new WindowsDesktopAutomation();
+    jest.spyOn(automation as any, 'runPowerShellJson').mockResolvedValue({
+      ok: true, visible: false, width: 800, height: 600,
+    });
+    await expect(automation.inspectWindowHandle(991)).resolves.toBeNull();
+  });
+
   it('fails closed when background typing has no exact HWND', async () => {
     const automation = new WindowsDesktopAutomation();
     const runner = jest.spyOn(automation as any, 'runPowerShellJson');

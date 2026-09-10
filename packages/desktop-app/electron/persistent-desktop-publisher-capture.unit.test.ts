@@ -1,7 +1,51 @@
 import {
   capturePersistentDesktopWithRetry,
+  hasLivePersistentDesktopCapture,
   isRetryablePersistentDesktopCaptureError,
+  replacePersistentDesktopCapture,
 } from './persistent-desktop-publisher-capture';
+
+describe('persistent capture recovery', () => {
+  const stream = (readyState: 'live' | 'ended') => {
+    const track = { readyState, stop: jest.fn() };
+    return { track, capture: {
+      getVideoTracks: () => [track], getTracks: () => [track],
+    } as unknown as MediaStream };
+  };
+
+  it('replaces an ended track without closing viewer peers', async () => {
+    const previous = stream('ended');
+    const next = stream('live');
+    const replace = jest.fn(async () => {
+      expect(previous.track.stop).not.toHaveBeenCalled();
+    });
+    expect(hasLivePersistentDesktopCapture(previous.capture)).toBe(false);
+    await expect(replacePersistentDesktopCapture(previous.capture, async () => next.capture, replace))
+      .resolves.toBe(next.capture);
+    expect(replace).toHaveBeenCalledWith(next.capture);
+    expect(previous.track.stop).toHaveBeenCalledTimes(1);
+    expect(next.track.stop).not.toHaveBeenCalled();
+  });
+
+  it('cleans up a replacement rejected by the existing sender', async () => {
+    const previous = stream('live');
+    const next = stream('live');
+    await expect(replacePersistentDesktopCapture(previous.capture, async () => next.capture,
+      async () => { throw new Error('sender unavailable'); })).rejects.toThrow('sender unavailable');
+    expect(previous.track.stop).not.toHaveBeenCalled();
+    expect(next.track.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an already-ended replacement before publishing it', async () => {
+    const next = stream('ended');
+    const replace = jest.fn();
+    await expect(replacePersistentDesktopCapture(null, async () => next.capture, replace))
+      .rejects.toThrow('no live video track');
+    expect(replace).not.toHaveBeenCalled();
+    expect(next.track.stop).toHaveBeenCalledTimes(1);
+    expect(hasLivePersistentDesktopCapture(null)).toBe(false);
+  });
+});
 
 describe('persistent desktop publisher capture retry', () => {
   it('retries one transient native capture failure', async () => {

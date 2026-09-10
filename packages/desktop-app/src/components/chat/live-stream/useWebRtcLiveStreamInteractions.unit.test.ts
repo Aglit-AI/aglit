@@ -953,6 +953,31 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     }
   });
 
+  it('leaves copy of selected timeline text in the browser after the remote stream was clicked', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement('div', null,
+      createElement(InteractionHarness, { payloads }),
+      createElement('p', { 'data-testid': 'timeline-text' }, 'Copy this chat reply')
+    ));
+    clickStreamToAcquireKeyboardOwnership(screen.getByTestId('stream'));
+    const selection = window.getSelection()!;
+    const range = document.createRange();
+    range.selectNodeContents(screen.getByTestId('timeline-text'));
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const beforeCopy = payloads.length;
+    try {
+      const event = new KeyboardEvent('keydown', {
+        key: 'c', metaKey: true, bubbles: true, cancelable: true,
+      });
+      document.body.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(payloads).toHaveLength(beforeCopy);
+    } finally {
+      selection.removeAllRanges();
+    }
+  });
+
   it('returns printable-key ownership to a local editor after the remote stream was clicked', () => {
     jest.useFakeTimers();
     try {

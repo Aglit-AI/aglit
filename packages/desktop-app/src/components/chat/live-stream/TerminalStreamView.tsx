@@ -8,6 +8,7 @@ import '@xterm/xterm/css/xterm.css';
 import { Loader2 } from 'lucide-react';
 
 import { useAttachmentStore } from '../../../stores/attachmentStore';
+import { TerminalWindowHeader } from './TerminalWindowHeader';
 import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
 import {
   hasVisibleTerminalText,
@@ -43,14 +44,11 @@ interface TerminalStreamViewProps {
 }
 
 const OUTER_BASE_CLASSES =
-  'relative flex h-full w-full flex-col overflow-hidden bg-[#1c1e23] text-[#dfe1e5] shadow-[0_12px_35px_rgba(0,0,0,0.45)]';
-const HEADER_CLASSES =
-  'flex items-center gap-2 border-b border-[#252830] bg-[#202226] px-3 py-2 text-[#b7bac2]';
+  'relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-[#1c1e23] text-[#dfe1e5] shadow-[0_12px_35px_rgba(0,0,0,0.45)]';
 // min-h-0 is required for flex children to shrink below content size
 // overflow-hidden prevents terminal from overflowing container bounds
 const BODY_BASE_CLASSES = 'relative flex-1 min-h-0 overflow-hidden bg-[#181a1e]';
 const TERMINAL_HOST_BASE_CLASSES = 'h-full w-full min-w-0 overflow-hidden text-left';
-const CONTROL_COLORS = ['#ff5f56', '#ffbd2e', '#27c93f'];
 const COMPACT_PREVIEW_UPWARD_LINE_OFFSET = 5;
 
 const TERMINAL_THEME = {
@@ -853,43 +851,8 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       onTouchMove={handleTouchMove}
       aria-hidden={hideFromAccessibility ? true : undefined}
     >
-      {isCompact ? (
-        <div className="flex h-6 shrink-0 items-center gap-1.5 border-b border-[#252830] bg-[#202226] px-2">
-          <span className="h-2 w-2 rounded-full bg-[#ff5f56]" aria-hidden="true" />
-          <span className="h-2 w-2 rounded-full bg-[#ffbd2e]" aria-hidden="true" />
-          {onExpand ? (
-            <button
-              type="button"
-              onClick={event => {
-                event.stopPropagation();
-                onExpand();
-              }}
-              className="h-2 w-2 rounded-full bg-[#27c93f] ring-offset-1 ring-offset-[#202226] hover:ring-1 hover:ring-[#72e386] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#72e386]"
-              aria-label={`Expand ${title}`}
-              title={`Expand ${title}`}
-            />
-          ) : (
-            <span className="h-2 w-2 rounded-full bg-[#27c93f]" aria-hidden="true" />
-          )}
-          <span className="ml-1 min-w-0 truncate text-[9px] font-medium text-[#b7bac2]">
-            {title}
-          </span>
-        </div>
-      ) : showHeader ? (
-        <div className={HEADER_CLASSES}>
-          <div className="flex items-center gap-1.5">
-            {CONTROL_COLORS.map(color => (
-              <span
-                key={color}
-                className="h-2.5 w-2.5 rounded-full"
-                style={{ backgroundColor: color }}
-              />
-            ))}
-          </div>
-          <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-[#9da5b4]">
-            {title}
-          </span>
-        </div>
+      {isCompact || showHeader ? (
+        <TerminalWindowHeader title={title} compact={isCompact} onExpand={onExpand} />
       ) : null}
       <div
         className={BODY_BASE_CLASSES}

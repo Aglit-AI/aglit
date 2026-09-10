@@ -13,6 +13,11 @@ The resulting binary is emitted to `.build/release/screen-capture-helper`. The d
 
 ## Logging
 
+macOS window and display screenshots go directly to the helper without an additional
+Electron screen-permission preflight per frame. ScreenCaptureKit enforces permission
+for capture; the helper preflights consent when refreshing its shareable-content
+cache. This avoids redundant synchronous TCC work during concurrent captures.
+
 The helper writes protocol messages to stdout and logs to stderr (and to a log file when configured).
 
 - Enable verbose logging with `AGLIT_SCK_HELPER_VERBOSE=1`.

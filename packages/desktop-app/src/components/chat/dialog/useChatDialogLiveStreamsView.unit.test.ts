@@ -88,3 +88,10 @@ describe('mergeLiveStreamsWithRetainedVisuals', () => {
     expect(mergeLiveStreamsWithRetainedVisuals([], [runningDesktopStream], false)).toEqual([]);
   });
 });
+
+
+it('includes only authenticated participant sessions in the shared stream rail', () => {
+  const streams = ['manager', 'employee', 'unrelated'].map(sessionId => ({ sessionId, streamId: 'display-1' }) as any);
+  expect(filterPublicStreamsForSession(streams, 'manager', null, ['employee']).map(stream => stream.sessionId))
+    .toEqual(['manager', 'employee']);
+});

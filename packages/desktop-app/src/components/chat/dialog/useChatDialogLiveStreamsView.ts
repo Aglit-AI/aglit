@@ -14,6 +14,8 @@ import {
   isSessionFileActivityStream,
 } from '../live-stream/sessionFileActivityStream';
 
+const EMPTY_PARTICIPANT_SESSIONS: readonly string[] = [];
+
 type SessionContextEntry = {
   liveStreamSnapshots?: Record<string, LiveStream> | null;
 };
@@ -29,12 +31,13 @@ const isResolvedChatSessionId = (value: string | null | undefined): value is str
 export const publicStreamMatchesSession = (
   stream: LiveStream,
   sessionId: string | null | undefined,
-  handoffSessionId?: string | null
+  handoffSessionId?: string | null,
+  participantSessionIds: readonly string[] = []
 ): boolean => {
   if (!sessionId) {
     return true;
   }
-  if (stream.sessionId === sessionId) {
+  if (stream.sessionId === sessionId || participantSessionIds.includes(stream.sessionId)) {
     return true;
   }
   const normalizedHandoff =
@@ -50,9 +53,10 @@ export const publicStreamMatchesSession = (
 export const filterPublicStreamsForSession = (
   streams: LiveStream[],
   sessionId: string | null | undefined,
-  handoffSessionId?: string | null
+  handoffSessionId?: string | null,
+  participantSessionIds: readonly string[] = []
 ): LiveStream[] =>
-  streams.filter(stream => publicStreamMatchesSession(stream, sessionId, handoffSessionId));
+  streams.filter(stream => publicStreamMatchesSession(stream, sessionId, handoffSessionId, participantSessionIds));
 
 export const mergeLiveStreamsWithRetainedVisuals = (
   currentStreams: LiveStream[],
@@ -83,6 +87,7 @@ export type UseChatDialogLiveStreamsViewParams = {
   liveStreamMap: Record<string, LiveStream> | null | undefined;
   sessionId: string | null;
   handoffStreamSessionId?: string | null;
+  participantSessionIds?: readonly string[];
   currentSession: SessionConversation | null;
   agentId: string | null | undefined;
   workspaceId?: string | null | undefined;
@@ -104,6 +109,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     liveStreamMap,
     sessionId,
     handoffStreamSessionId = null,
+    participantSessionIds = EMPTY_PARTICIPANT_SESSIONS,
     currentSession,
     agentId,
     workspaceId,
@@ -120,8 +126,8 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
 
   const matchesRetainedPublicStreamSession = useCallback(
     (stream: LiveStream): boolean =>
-      publicStreamMatchesSession(stream, retainedPublicStreamSessionId, handoffStreamSessionId),
-    [handoffStreamSessionId, retainedPublicStreamSessionId]
+      publicStreamMatchesSession(stream, retainedPublicStreamSessionId, handoffStreamSessionId, participantSessionIds),
+    [handoffStreamSessionId, retainedPublicStreamSessionId, participantSessionIds]
   );
 
   const resolveActivityTimestamp = useCallback((entry: LiveStream): number => {
@@ -185,13 +191,13 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       ? filterPublicStreamsForSession(
           storeLiveStreams,
           retainedPublicStreamSessionId,
-          handoffStreamSessionId
+          handoffStreamSessionId, participantSessionIds
         )
       : storeLiveStreams;
     const retainedVisualStreams = filterPublicStreamsForSession(
       retainedPublicStreams,
       retainedPublicStreamSessionId,
-      handoffStreamSessionId
+      handoffStreamSessionId, participantSessionIds
     );
     const explicitlyInactive =
       storeSessionEnded ||
@@ -207,6 +213,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     );
   }, [
     handoffStreamSessionId,
+    participantSessionIds,
     isPublicLayout,
     retainedPublicStreamSessionId,
     retainedPublicStreams,
@@ -392,7 +399,8 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     const normalizedStreams: LiveStream[] = [];
     const identityKeyIndex = new Map<string, number>();
     dedupedStreams.forEach(stream => {
-      const identityKey = resolvePriorityIdentityKey(stream);
+      const priorityKey = resolvePriorityIdentityKey(stream);
+      const identityKey = priorityKey ? `${stream.sessionId}:${priorityKey}` : null;
       if (!identityKey) {
         normalizedStreams.push(stream);
         return;

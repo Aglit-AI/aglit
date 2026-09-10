@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
-import { RuntimeApiEndpoint } from '@aglit-ai/types';
+
+import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
+
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
 
 export function useAssignedStreamDevices(scope: {
   enabled: boolean;
@@ -11,33 +14,74 @@ export function useAssignedStreamDevices(scope: {
   deviceId?: string | null;
 }) {
   const { enabled, sessionId, agentId, workspaceId, deviceId } = scope;
-  const [devices, setDevices] = useState<RegisteredDeviceDescriptor[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const scopeKey = JSON.stringify([sessionId, agentId, workspaceId, deviceId]);
+  const [inventory, setInventory] = useState<{
+    scopeKey: string;
+    devices: RegisteredDeviceDescriptor[];
+    participants: RuntimeApi.ChatDesktopParticipant[];
+  }>({ scopeKey, devices: [], participants: [] });
+  // A scope change renders before effects run. Never render the previous
+  // employee's metadata during that interval.
+  const devices = enabled && inventory.scopeKey === scopeKey ? inventory.devices : [];
+  const participants = enabled && inventory.scopeKey === scopeKey ? inventory.participants : [];
+  const participantSelection = useParticipantDesktopSelectionStore(state => state.selections[scopeKey]);
+  const setParticipantSelection = useParticipantDesktopSelectionStore(state => state.select);
+  const selectedParticipant = participants.find(participant => participant.deviceId === participantSelection)
+    ?? participants.at(-1) ?? null;
+  const selectParticipant = (deviceId: string) => {
+    setParticipantSelection(scopeKey, deviceId);
+    setSelection({ scopeKey, deviceId: null });
+  };
+  const [selection, setSelection] = useState<{ scopeKey: string; deviceId: string | null }>({
+    scopeKey,
+    deviceId: null,
+  });
+  const selectedId = selection.scopeKey === scopeKey ? selection.deviceId : null;
+  const setSelectedId = (deviceId: string | null) => setSelection({ scopeKey, deviceId });
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    setDevices([]);
-    setSelectedId(null);
+    setInventory({ scopeKey, devices: [], participants: [] });
+    setSelection({ scopeKey, deviceId: null });
     setError(null);
     if (!enabled || !sessionId || !agentId || !workspaceId || !deviceId) return;
     const controller = new AbortController();
-    void getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES, {
-      input: { sessionId, agentId, workspaceId, deviceId },
-      transport: 'http',
-      signal: controller.signal,
-    }).then(result => {
-      if (controller.signal.aborted) return;
-      setDevices(result.devices);
-    }).catch(() => {
-      if (!controller.signal.aborted) setError('Assigned devices are unavailable');
-    });
-    return () => controller.abort();
-  }, [enabled, sessionId, agentId, workspaceId, deviceId]);
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      try {
+        const result = await getRuntimeAPI().requestEndpoint(
+          RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES,
+          {
+            input: { sessionId, agentId, workspaceId, deviceId },
+            transport: 'http',
+            signal: controller.signal,
+          }
+        );
+        if (controller.signal.aborted) return;
+        setInventory({ scopeKey, devices: result.devices, participants: result.participants ?? [] });
+        setError(null);
+      } catch {
+        if (!controller.signal.aborted) setError('Assigned devices are unavailable');
+      } finally {
+        // Refresh metadata only, with one request in flight and no native probes.
+        if (!controller.signal.aborted) refreshTimer = setTimeout(refresh, 15_000);
+      }
+    };
+    void refresh();
+    return () => {
+      controller.abort();
+      if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+    };
+  }, [enabled, sessionId, agentId, workspaceId, deviceId, scopeKey]);
 
   const selected = devices.find(device => device.deviceId === (selectedId ?? deviceId)) ?? null;
-  return { devices, selected, selectedId, setSelectedId, error };
+  return { devices, selected, selectedId, setSelectedId, error, participants, selectedParticipant, selectParticipant };
 }
 
-export function AssignedStreamDeviceSelector({ devices, selectedId, onSelect, error }: {
+export function AssignedStreamDeviceSelector({
+  devices,
+  selectedId,
+  onSelect,
+}: {
   devices: readonly RegisteredDeviceDescriptor[];
   selectedId: string | null | undefined;
   onSelect: (deviceId: string) => void;
@@ -45,23 +89,63 @@ export function AssignedStreamDeviceSelector({ devices, selectedId, onSelect, er
 }) {
   const screens = devices.filter(device => device.capabilities.includes('screen_view'));
   const selected = screens.find(device => device.deviceId === selectedId);
-  if (!screens.length) return error ? <span role="status" className="text-xs text-slate-300">{error}</span> : null;
+  const peripherals = devices.filter(device => !device.capabilities.includes('screen_view'));
+  if (devices.length <= 1) return null;
   return (
-    <label className="flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-white/15 bg-slate-900 px-2 text-xs text-white">
-      {selected?.icon ? <img src={selected.icon} alt="" className="h-5 w-5 shrink-0 object-contain" /> : null}
-      <select
-        aria-label="Assigned device"
-        className="min-h-10 max-w-40 bg-transparent text-sm outline-none"
-        value={selectedId ?? ''}
-        onChange={event => onSelect(event.target.value)}
-      >
-        {screens.map(device => (
-          <option className="bg-slate-900" key={device.deviceId} value={device.deviceId}
-            disabled={device.availability === 'offline'}>
-            {device.displayName}{device.availability === 'offline' ? ' · Offline' : ''}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div className="flex shrink-0 items-center gap-2">
+      {screens.length > 1 ? (
+        <label className="flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-white/15 bg-slate-900 px-2 text-xs text-white">
+          {selected?.icon ? (
+            <img src={selected.icon} alt="" className="h-5 w-5 shrink-0 object-contain" />
+          ) : null}
+          <select
+            aria-label="Assigned device"
+            className="min-h-10 max-w-40 bg-transparent text-sm outline-none"
+            value={selectedId ?? ''}
+            onChange={event => onSelect(event.target.value)}
+          >
+            {screens.map(device => (
+              <option
+                className="bg-slate-900"
+                key={device.deviceId}
+                value={device.deviceId}
+                disabled={device.availability === 'offline'}
+              >
+                {device.displayName}
+                {device.availability === 'offline' ? ' · Offline' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {peripherals.length > 0 ? (
+        <details className="relative text-xs text-white">
+          <summary className="flex min-h-10 cursor-pointer items-center rounded-lg border border-white/15 bg-slate-900 px-3">
+            Other devices ({peripherals.length})
+          </summary>
+          <ul
+            aria-label="Assigned peripheral capabilities"
+            className="absolute right-0 z-50 mt-2 max-h-64 w-64 max-w-[80vw] overflow-y-auto rounded-lg border border-white/15 bg-slate-900 p-3 shadow-lg"
+          >
+            {peripherals.map(device => (
+              <li key={device.deviceId} className="flex items-start gap-2 py-2">
+                {device.icon ? (
+                  <img src={device.icon} alt="" className="h-5 w-5 shrink-0 object-contain" />
+                ) : null}
+                <div className="min-w-0">
+                  <div className="break-words font-medium">{device.displayName}</div>
+                  {device.capabilityLabels?.length ? (
+                    <div className="mt-1 text-slate-300">{device.capabilityLabels.join(' · ')}</div>
+                  ) : null}
+                  {device.availability === 'offline' ? (
+                    <div className="mt-1 text-slate-400">Offline</div>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
   );
 }

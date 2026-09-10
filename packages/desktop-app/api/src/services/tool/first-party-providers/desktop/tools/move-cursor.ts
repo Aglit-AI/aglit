@@ -89,11 +89,18 @@ export class MoveCursorTool extends BaseDesktopTool {
         if (!targetWindow?.bounds) {
           throw new Error(`Window ${windowId} was not found for ${appId}`);
         }
-        if (x > targetWindow.bounds.width || y > targetWindow.bounds.height) {
+        const windowX = args.coordinateSystem === 'screen' ? x - targetWindow.bounds.x : x;
+        const windowY = args.coordinateSystem === 'screen' ? y - targetWindow.bounds.y : y;
+        if (
+          windowX < 0 ||
+          windowY < 0 ||
+          windowX >= targetWindow.bounds.width ||
+          windowY >= targetWindow.bounds.height
+        ) {
           throw new Error('App-scoped cursor coordinates must fall within the target window');
         }
-        screenX = targetWindow.bounds.x + x;
-        screenY = targetWindow.bounds.y + y;
+        screenX = targetWindow.bounds.x + windowX;
+        screenY = targetWindow.bounds.y + windowY;
         targetPid =
           typeof targetWindow.ownerProcessId === 'number' && targetWindow.ownerProcessId > 0
             ? targetWindow.ownerProcessId

@@ -888,7 +888,7 @@ export const useWebRtcLiveStreamViewer = ({
           });
           parkCloudflareRealtimeViewer(handoffKey, cloudflareRealtimeViewer);
         } else {
-          viewerReleaseRef.current.add(() => cloudflareRealtimeViewer.close());
+          viewerReleaseRef.current.add(() => cloudflareRealtimeViewer.close(true));
         }
       } else {
         try {
@@ -1417,7 +1417,9 @@ export const useWebRtcLiveStreamViewer = ({
             input: {
               sessionId,
               streamId: normalizedStreamId,
-              ...(registeredDeviceId ? { registeredDeviceId, workspaceId, deviceId } : {}),
+              ...(registeredDeviceId ? {
+                registeredDeviceId, workspaceId: workspaceId ?? undefined, deviceId: deviceId ?? undefined,
+              } : {}),
               streamType: normalizedStreamType,
               ...(normalizedAppId ? { appId: normalizedAppId } : {}),
               ...(normalizedAppName ? { appName: normalizedAppName } : {}),
@@ -2407,7 +2409,7 @@ export const useWebRtcLiveStreamViewer = ({
             handshakeTimeoutMs,
           });
           setWebRtcUnavailableMessage(
-            'Live stream unavailable. The app, browser tab, or window is no longer active.'
+            'Could not connect to the live stream. Retrying shortly.'
           );
           stopWebRtcViewer({
             reason: 'handshake-timeout',
@@ -2682,7 +2684,7 @@ export const useWebRtcLiveStreamViewer = ({
             } else {
               setWebRtcUnavailableMessage(
                 getWebRtcErrorMessage(error) ||
-                  'Live stream unavailable. The app, browser tab, or window is no longer active.'
+                  'Could not connect to the live stream.'
               );
             }
             recordViewerDebugStep('poll-failure', {
@@ -2800,7 +2802,7 @@ export const useWebRtcLiveStreamViewer = ({
       setWebRtcBootstrapping(false);
       setWebRtcUnavailableMessage(
         getWebRtcErrorMessage(error) ||
-          'Live stream unavailable. The app, browser tab, or window is no longer active.'
+          'Could not connect to the live stream.'
       );
       stopWebRtcViewer({ reason: 'startup-error' });
     }

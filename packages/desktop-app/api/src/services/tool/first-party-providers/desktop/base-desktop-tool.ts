@@ -563,10 +563,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     artifactPath: string;
     screenshotSessionAssetUri?: string;
   }> {
-    if (process.platform !== 'darwin') {
-      throw new Error('Display screenshots are currently only supported on macOS');
-    }
-
     const format: 'webp' | 'png' | 'jpg' = options?.format ?? 'webp';
     const sessionDirs = options?.sessionDirs ?? this.resolveSessionDirectories(context);
     if (!sessionDirs) {

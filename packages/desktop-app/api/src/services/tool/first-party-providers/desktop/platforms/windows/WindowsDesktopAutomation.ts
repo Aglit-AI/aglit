@@ -69,6 +69,9 @@ namespace NativeAutomation {
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
+    public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
     public static extern bool BringWindowToTop(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -103,6 +106,9 @@ namespace NativeAutomation {
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int count);
 
     [DllImport("user32.dll")]
     public static extern IntPtr SetActiveWindow(IntPtr hWnd);
@@ -1127,6 +1133,10 @@ Start-Sleep -Milliseconds 50
       height?: number;
       pid?: number;
       visible?: boolean;
+      appId?: string;
+      ownerName?: string;
+      title?: string;
+      isFrontmost?: boolean;
     }>(
       String.raw`
 $ProgressPreference = 'SilentlyContinue'
@@ -1143,8 +1153,18 @@ if ($handle -eq [IntPtr]::Zero -or -not $isWindow) {
 } elseif (-not [NativeAutomation.User32]::GetWindowRect($handle, [ref]$rect)) {
   @{ ok = $false; reason = 'no-rect' } | ConvertTo-Json -Compress
 } else {
+  $ownerPid = 0
+  [NativeAutomation.User32]::GetWindowThreadProcessId($handle, [ref]$ownerPid) | Out-Null
+  $owner = Get-Process -Id $ownerPid -ErrorAction Stop
+  $title = New-Object System.Text.StringBuilder 1024
+  [NativeAutomation.User32]::GetWindowText($handle, $title, $title.Capacity) | Out-Null
   @{
     ok = $true
+    pid = $ownerPid
+    appId = $owner.Path
+    ownerName = $owner.ProcessName
+    title = $title.ToString()
+    isFrontmost = [NativeAutomation.User32]::GetForegroundWindow() -eq $handle
     x = $rect.Left
     y = $rect.Top
     width = [Math]::Abs($rect.Right - $rect.Left)
@@ -1154,7 +1174,7 @@ if ($handle -eq [IntPtr]::Zero -or -not $isWindow) {
 }
 `
     );
-    if (!response?.ok) {
+    if (!response?.ok || !response.appId || !response.pid) {
       return null;
     }
     const width = Number(response.width);
@@ -1165,16 +1185,17 @@ if ($handle -eq [IntPtr]::Zero -or -not $isWindow) {
     return {
       id: hwnd,
       numericId: hwnd,
-      title: '',
-      appId: '',
-      ownerName: '',
+      title: response.title ?? '',
+      appId: response.appId,
+      ownerName: response.ownerName ?? '',
+      ownerProcessId: response.pid,
       bounds: {
         x: Number(response.x) || 0,
         y: Number(response.y) || 0,
         width: Math.max(1, width),
         height: Math.max(1, height),
       },
-      isFrontmost: false,
+      isFrontmost: Boolean(response.isFrontmost),
       platform: 'windows',
     };
   }
@@ -1182,7 +1203,8 @@ if ($handle -eq [IntPtr]::Zero -or -not $isWindow) {
   async focusWindow(
     _windowId: number,
     _appIdentifier: string,
-    _processName?: string
+    _processName?: string,
+    processId?: number
   ): Promise<boolean> {
     if (process.platform !== 'win32') {
       return false;
@@ -1194,39 +1216,66 @@ if ($handle -eq [IntPtr]::Zero -or -not $isWindow) {
       return false;
     }
 
-    return this.runPowerShellUser32Script(String.raw`
+    // Inspect the exact HWND even when hidden. Never infer ownership from the
+    // requested app, or substitute another window when the HWND was recycled.
+    const target = await this.inspectWindowHandle(handle);
+    const expectedIdentity = _appIdentifier.trim().replace(/\//g, '\\').toLowerCase();
+    const actualIdentity = target?.appId?.replace(/\//g, '\\').toLowerCase();
+    const identityMatches = expectedIdentity.includes('\\')
+      ? actualIdentity === expectedIdentity
+      : [actualIdentity?.split('\\').pop(), target?.ownerName?.toLowerCase()].includes(expectedIdentity);
+    if (
+      !target?.ownerProcessId ||
+      !identityMatches ||
+      (processId !== undefined && target.ownerProcessId !== processId)
+    ) {
+      return false;
+    }
+
+    // Focus is infrequent; isolate its temporary input-thread attachment from the
+    // persistent click/key worker. Do not replay an uncertain activation.
+    return this.runPowerShell(this.buildUser32Script(String.raw`
 $handle = [System.IntPtr]::new([Int64]${handle});
-if ($handle -eq [System.IntPtr]::Zero) { exit 1 }
+$targetPid = 0
+if (-not [NativeAutomation.User32]::IsWindow($handle)) { exit 1 }
+$targetThread = [NativeAutomation.User32]::GetWindowThreadProcessId($handle, [ref]$targetPid)
+if ($targetPid -ne ${target.ownerProcessId}) { exit 1 }
+# ShowWindow ignores its first state argument when this helper was started with
+# windowsHide (STARTUPINFO SW_HIDE). Async honors the requested target state.
+if ([NativeAutomation.User32]::IsIconic($handle)) {
+  [NativeAutomation.User32]::ShowWindowAsync($handle, 9) | Out-Null
+} else {
+  [NativeAutomation.User32]::ShowWindowAsync($handle, 5) | Out-Null
+}
+for ($visibleAttempt = 0; $visibleAttempt -lt 20 -and -not [NativeAutomation.User32]::IsWindowVisible($handle); $visibleAttempt++) {
+  Start-Sleep -Milliseconds 25
+}
 $foreground = [NativeAutomation.User32]::GetForegroundWindow()
 $foregroundThread = [uint32]0
 $foregroundPid = 0
 if ($foreground -ne [System.IntPtr]::Zero) {
   $foregroundThread = [NativeAutomation.User32]::GetWindowThreadProcessId($foreground, [ref]$foregroundPid)
 }
-$targetPid = 0
-$targetThread = [NativeAutomation.User32]::GetWindowThreadProcessId($handle, [ref]$targetPid)
 $attached = $false
+try {
 if ($foregroundThread -ne 0 -and $targetThread -ne 0 -and $foregroundThread -ne $targetThread) {
   $attached = [NativeAutomation.User32]::AttachThreadInput($foregroundThread, $targetThread, $true)
-}
-if ([NativeAutomation.User32]::IsIconic($handle)) {
-  [NativeAutomation.User32]::ShowWindow($handle, 9) | Out-Null
-} else {
-  [NativeAutomation.User32]::ShowWindow($handle, 5) | Out-Null
 }
 [NativeAutomation.User32]::BringWindowToTop($handle) | Out-Null
 $setForeground = [NativeAutomation.User32]::SetForegroundWindow($handle)
 [NativeAutomation.User32]::SetActiveWindow($handle) | Out-Null
 [NativeAutomation.User32]::SetFocus($handle) | Out-Null
+} finally {
 if ($attached) {
   [NativeAutomation.User32]::AttachThreadInput($foregroundThread, $targetThread, $false) | Out-Null
 }
+}
 Start-Sleep -Milliseconds 50
 $finalForeground = [NativeAutomation.User32]::GetForegroundWindow()
-if (-not $setForeground -and $finalForeground -ne $handle) {
+if ($finalForeground -ne $handle -or -not [NativeAutomation.User32]::IsWindowVisible($handle)) {
   exit 1
 }
-`);
+`));
   }
 
   async setWindowBounds(

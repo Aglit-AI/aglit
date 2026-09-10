@@ -26,7 +26,7 @@ describe('TerminalStreamView compact layout', () => {
   });
 
   it('uses consistent traffic-light controls, the stream name, and an expand action', () => {
-    const source = fs.readFileSync(path.resolve(__dirname, './TerminalStreamView.tsx'), 'utf8');
+    const source = fs.readFileSync(path.resolve(__dirname, './TerminalWindowHeader.tsx'), 'utf8');
 
     expect(source).toContain('bg-[#ff5f56]');
     expect(source).toContain('bg-[#ffbd2e]');

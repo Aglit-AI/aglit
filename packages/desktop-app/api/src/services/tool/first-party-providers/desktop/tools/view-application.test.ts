@@ -26,6 +26,23 @@ const makeWindow = (overrides = {}) => ({
 });
 
 describe('DesktopViewTool', () => {
+  it('routes an explicit display to whole-screen capture without resolving an app window', async () => {
+    const service = { checkPlatformSupported: jest.fn(), getWindows: jest.fn() };
+    const tool = new DesktopViewTool(service);
+    tool.executeDesktopView = jest.fn().mockResolvedValue({ content: [] });
+    await tool.execute({ action: 'view', display: 1 }, { agentId: 'agent', sessionId: 'session' });
+    expect(tool.executeDesktopView).toHaveBeenCalledWith(
+      { action: 'view', display: 1 }, expect.objectContaining({ agentId: 'agent', sessionId: 'session' })
+    );
+    expect(service.getWindows).not.toHaveBeenCalled();
+  });
+
+  it('captures only the requested display and rejects a missing display', async () => {
+    const tool = new DesktopViewTool({ getDisplays: jest.fn().mockResolvedValue([{ id: '1' }, { id: '2' }]) });
+    await expect(tool.getRequestedDisplays(2)).resolves.toEqual([{ id: '2' }]);
+    await expect(tool.getRequestedDisplays(3)).rejects.toThrow('Display 3 not found');
+  });
+
   it('maps global and agent-scoped screenshots to remotely renderable session asset URIs', () => {
     const tool = new DesktopViewTool({});
 

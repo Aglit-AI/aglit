@@ -80,4 +80,44 @@ describe('DesktopViewTool streamTransport', () => {
     expect((result as any)?._meta?.streamTransportRequested).toBe('webrtc');
     expect((result as any)?._meta?.streamTransportActive).toBe('low_latency');
   });
+
+  it('captures Windows displays through the shared recorder and preserves scoped proof', async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const { BaseDesktopTool } = require('../base-desktop-tool');
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-display-proof-'));
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const screenshotPath = '/session-assets/agent-test/session-test/desktop/screens/display-1/proof.webp';
+    const captureDisplayScreenshot = jest.fn().mockResolvedValue(undefined);
+    const tool = Object.create(BaseDesktopTool.prototype);
+    Object.assign(tool, {
+      desktopService: { desktopCapturerService: { captureDisplayScreenshot } },
+      persistScreenshotAsset: jest.fn().mockResolvedValue(screenshotPath),
+      recordScreenshotIndexEntry: jest.fn().mockResolvedValue(undefined),
+      publishScreenshotFrame: jest.fn().mockResolvedValue(undefined),
+    });
+    Object.defineProperty(tool, 'id', { value: 'p1_desktop' });
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const context = { agentId: 'agent-test', sessionId: 'session-test' };
+      const result = await tool.captureDisplayScreenshot(
+        { id: '1', bounds: { x: 0, y: 0, width: 1920, height: 1080 } },
+        context,
+        { sessionDirs: { sessionPath }, filename: 'proof.webp' }
+      );
+      expect(captureDisplayScreenshot).toHaveBeenCalledWith(
+        '1',
+        expect.stringContaining('proof.webp'),
+        { format: 'webp', quality: 85 }
+      );
+      expect(result.screenshotPath).toBe(screenshotPath);
+      expect(tool.publishScreenshotFrame).toHaveBeenCalledWith(
+        expect.objectContaining({ context, displayId: '1', hostPath: screenshotPath })
+      );
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
 });

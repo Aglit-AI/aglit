@@ -189,6 +189,7 @@ type ActiveWebRtcHostConnection = {
   scrollInputDispatchesPending: number;
   cursorMetadataChannel: RTCDataChannel | null;
   cursorMetadataTimer: number | null;
+  cursorMetadataInFlight: boolean;
   lastCursorMetadataMessage: WebRtcHostCursorMessage | null;
   cursorMetadataFailureCount: number;
   reliableInputQueue: Promise<void>;
@@ -259,12 +260,6 @@ const DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS = 1;
 const DESKTOP_WEBRTC_CURSOR_METADATA_INTERVAL_MS = 66;
 const DESKTOP_WEBRTC_CURSOR_METADATA_KEEPALIVE_MS = 750;
 const DESKTOP_WEBRTC_CURSOR_METADATA_MAX_FAILURES = 5;
-const PHYSICAL_IOS_BRIDGE_BASE_URL = 'http://192.168.64.1:51873';
-const PHYSICAL_IOS_DEFAULT_UDID = '00000000-0000000000000000';
-const PHYSICAL_IOS_BUNDLE_ID = 'ai.aglit.mobile';
-const PHYSICAL_IOS_WEBRTC_TARGET_FPS = 3;
-const PHYSICAL_IOS_SCREENSHOT_INTERVAL_MS = 350;
-const PHYSICAL_IOS_SCREENSHOT_TIMEOUT_MS = 6_000;
 const WEBRTC_TYPE_BATCH_DELAY_MS = 8;
 const WEBRTC_SCROLL_BATCH_DELAY_MS = 16;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 15_000;
@@ -416,248 +411,13 @@ const normalizeCaptureTargetPart = (value: unknown): string => {
   return '';
 };
 
-const isPhysicalIosWebRtcRequest = (request: RemoteDesktopWebRtcRequest): boolean => {
-  const parts = [
-    request.streamId,
-    request.appId,
-    request.appName,
-    request.windowId,
-    request.windowTitle,
-  ]
-    .map(value => normalizeCaptureTargetPart(value).toLowerCase())
-    .filter(Boolean);
-  return parts.some(
-    part =>
-      part === 'aglit-iphone' ||
-      part === PHYSICAL_IOS_BUNDLE_ID ||
-      part.includes('physical-ios') ||
-      part.includes('iphone')
-  );
-};
-
-const getPhysicalIosBridgeUdid = (_request: RemoteDesktopWebRtcRequest): string =>
-  PHYSICAL_IOS_DEFAULT_UDID;
-
-type PhysicalIosBridgeDevice = {
-  udid?: string;
-  name?: string | null;
-};
-
-const fetchPhysicalIosBridgeGetJson = async <T,>(
-  path: string,
-  timeoutMs = PHYSICAL_IOS_SCREENSHOT_TIMEOUT_MS
-): Promise<T> => {
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(`${PHYSICAL_IOS_BRIDGE_BASE_URL}${path}`, {
-      method: 'GET',
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(`Host iPhone bridge returned HTTP ${response.status}`);
-    }
-    return (await response.json()) as T;
-  } finally {
-    window.clearTimeout(timeout);
-  }
-};
-
-const resolvePhysicalIosBridgeUdid = async (
-  request: RemoteDesktopWebRtcRequest
-): Promise<string> => {
-  const requestedUdid = getPhysicalIosBridgeUdid(request);
-  const status = await fetchPhysicalIosBridgeGetJson<{
-    ok?: boolean;
-    devices?: PhysicalIosBridgeDevice[];
-    error?: string;
-  }>('/devices');
-  if (status.ok === false) {
-    throw new Error(status.error || 'Host iPhone bridge could not list connected devices');
-  }
-  const devices = Array.isArray(status.devices) ? status.devices : [];
-  if (requestedUdid) {
-    const matchedDevice = devices.find(device => device.udid === requestedUdid);
-    if (!matchedDevice) {
-      throw new Error(
-        `Requested iPhone ${requestedUdid} is not connected or available from the host bridge.`
-      );
-    }
-    return requestedUdid;
-  }
-  const udid = devices.find(device => typeof device.udid === 'string')?.udid;
-  if (!udid) {
-    throw new Error('No connected iPhone was returned by the host bridge.');
-  }
-  return udid;
-};
-
-const fetchPhysicalIosBridgeJson = async <T,>(
-  path: string,
-  body: Record<string, unknown>,
-  timeoutMs = PHYSICAL_IOS_SCREENSHOT_TIMEOUT_MS
-): Promise<T> => {
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(`${PHYSICAL_IOS_BRIDGE_BASE_URL}${path}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(`Host iPhone bridge returned HTTP ${response.status}`);
-    }
-    return (await response.json()) as T;
-  } finally {
-    window.clearTimeout(timeout);
-  }
-};
-
-const isPhysicalIosLockedError = (error: unknown): boolean =>
-  /password protected|please unlock|device is locked/i.test(
-    error instanceof Error ? error.message : String(error)
-  );
-
-const sendPhysicalIosMobileAction = async (
-  udid: string,
-  action: string,
-  timeoutMs = PHYSICAL_IOS_SCREENSHOT_TIMEOUT_MS
-): Promise<void> => {
-  const result = await fetchPhysicalIosBridgeJson<{ ok?: boolean; error?: string }>(
-    '/mobile-action',
-    { udid, action },
-    timeoutMs
-  );
-  if (result.ok === false) {
-    throw new Error(result.error || `iPhone ${action} failed`);
-  }
-};
-
 const loadImageFromDataUrl = (dataUrl: string): Promise<HTMLImageElement> =>
   new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error('Failed to decode iPhone screenshot frame'));
+    image.onerror = () => reject(new Error('Failed to decode desktop capture frame'));
     image.src = dataUrl;
   });
-
-const createPhysicalIosWebRtcMediaStream = async (
-  request: RemoteDesktopWebRtcRequest
-): Promise<{ mediaStream: MediaStream; cleanup: () => void; udid: string }> => {
-  if (!canUseCanvasMediaCapture()) {
-    throw new Error('Canvas captureStream is not available for physical iPhone WebRTC');
-  }
-
-  const udid = await resolvePhysicalIosBridgeUdid(request);
-  const canvas = document.createElement('canvas');
-  canvas.width = 390;
-  canvas.height = 844;
-  const context = canvas.getContext('2d', { alpha: false });
-  if (!context) {
-    throw new Error('Unable to create physical iPhone WebRTC canvas context');
-  }
-  context.fillStyle = '#050505';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-
-  let stopped = false;
-  let lastFrameAt = 0;
-  let frameCount = 0;
-
-  const drawPngBase64 = async (pngBase64: string): Promise<void> => {
-    const image = await loadImageFromDataUrl(`data:image/png;base64,${pngBase64}`);
-    if (stopped) {
-      return;
-    }
-    if (image.naturalWidth > 0 && image.naturalHeight > 0) {
-      if (canvas.width !== image.naturalWidth || canvas.height !== image.naturalHeight) {
-        canvas.width = image.naturalWidth;
-        canvas.height = image.naturalHeight;
-      }
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      lastFrameAt = Date.now();
-      frameCount += 1;
-    }
-  };
-
-  const readFrame = async (): Promise<void> => {
-    const result = await fetchPhysicalIosBridgeJson<{
-      ok?: boolean;
-      pngBase64?: string;
-      error?: string;
-    }>('/screenshot', { udid });
-    if (!result.ok || typeof result.pngBase64 !== 'string' || result.pngBase64.length === 0) {
-      throw new Error(result.error || 'Host iPhone bridge did not return a screenshot frame');
-    }
-    await drawPngBase64(result.pngBase64);
-  };
-
-  try {
-    await sendPhysicalIosMobileAction(udid, 'wake', 8_000);
-  } catch (error) {
-    console.warn('[RemoteDesktopWebRtcHost] Physical iPhone wake failed before capture', {
-      streamId: request.streamId,
-      webrtcSessionId: request.webrtcSessionId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-
-  try {
-    await readFrame();
-  } catch (error) {
-    if (!isPhysicalIosLockedError(error)) {
-      throw error;
-    }
-    console.warn(
-      '[RemoteDesktopWebRtcHost] Physical iPhone is locked; attempting unlock before capture',
-      {
-        streamId: request.streamId,
-        webrtcSessionId: request.webrtcSessionId,
-        error: error instanceof Error ? error.message : String(error),
-      }
-    );
-    await sendPhysicalIosMobileAction(udid, 'unlock', 25_000);
-    await readFrame();
-  }
-  const mediaStream = canvas.captureStream(PHYSICAL_IOS_WEBRTC_TARGET_FPS);
-  const [track] = mediaStream.getVideoTracks();
-  if (track) {
-    track.contentHint = 'detail';
-  }
-
-  const pumpFrames = async (): Promise<void> => {
-    while (!stopped) {
-      const startedAt = Date.now();
-      try {
-        await readFrame();
-      } catch (error) {
-        const staleForMs = lastFrameAt > 0 ? Date.now() - lastFrameAt : undefined;
-        console.warn('[RemoteDesktopWebRtcHost] Physical iPhone frame refresh failed', {
-          streamId: request.streamId,
-          webrtcSessionId: request.webrtcSessionId,
-          staleForMs,
-          frameCount,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-      const elapsedMs = Date.now() - startedAt;
-      await new Promise(resolve =>
-        window.setTimeout(resolve, Math.max(100, PHYSICAL_IOS_SCREENSHOT_INTERVAL_MS - elapsedMs))
-      );
-    }
-  };
-  void pumpFrames();
-
-  return {
-    mediaStream,
-    udid,
-    cleanup: () => {
-      stopped = true;
-      stopMediaStreamTracks(mediaStream);
-    },
-  };
-};
 
 const createIpcFrameWebRtcMediaStream = async (
   request: RemoteDesktopWebRtcRequest,
@@ -667,6 +427,9 @@ const createIpcFrameWebRtcMediaStream = async (
     fps?: number;
   } = {}
 ): Promise<{ mediaStream: MediaStream; cleanup: () => void }> => {
+  if (request.registeredDeviceId && request.registeredDeviceId !== request.primaryLaptopDeviceId) {
+    throw new Error('Registered peripherals require their exact native video source');
+  }
   if (!isIpcFrameWebRtcFallbackEnabled()) {
     throw new Error('Desktop WebRTC IPC frame fallback is disabled');
   }
@@ -889,9 +652,6 @@ const buildWebRtcCaptureTargetKey = (request: RemoteDesktopWebRtcRequest): strin
 
   if (request.registeredDeviceId) {
     return JSON.stringify(['registered-device', request.workspaceId, request.primaryLaptopDeviceId, request.registeredDeviceId, request.webrtcSessionId]);
-  }
-  if (isPhysicalIosWebRtcRequest(request)) {
-    return `physical-ios:${getPhysicalIosBridgeUdid(request)}:${PHYSICAL_IOS_BUNDLE_ID}`;
   }
 
   if (streamType === 'desktop') {
@@ -1205,36 +965,37 @@ const dispatchWebRtcInputMessage = async (
   agentId?: string | null,
   request?: RemoteDesktopWebRtcRequest | null
 ): Promise<void> => {
-  if (request?.registeredDeviceId) {
-    await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
-      transport: 'http',
-      input: {
-        sessionId,
-        body: {
-          ...message,
-          agentId,
-          registeredDeviceId: request.registeredDeviceId,
-          workspaceId: request.workspaceId,
-          deviceId: request.primaryLaptopDeviceId,
-        },
-      },
-    });
-    return;
-  }
-  if (request && isPhysicalIosWebRtcRequest(request)) {
-    await dispatchPhysicalIosWebRtcInputMessage(request, message);
-    return;
-  }
-  // Legacy desktop viewers emitted focus packets on hover. They are intentionally a no-op for
-  // desktop/browser hosts and are not part of the generated HTTP input contract.
-  if (message.type === 'focus') return;
-
   const electronInvoke =
     typeof window !== 'undefined' &&
     window.electronAPI &&
     typeof window.electronAPI.invoke === 'function'
       ? window.electronAPI.invoke.bind(window.electronAPI)
       : null;
+  // The host's own registered laptop uses the same native bridge as a desktop
+  // target. The canonical dispatcher still verifies its signaling lease and
+  // registered assignment; identifiers alone never authorize native input.
+  const localRegisteredDesktop = electronInvoke && request?.registeredDeviceId &&
+    request.registeredDeviceId === request.primaryLaptopDeviceId;
+  if (request?.registeredDeviceId && !localRegisteredDesktop) {
+    const inputBody: Record<string, unknown> & { repeat?: number } = {
+      ...message,
+      agentId,
+      registeredDeviceId: request.registeredDeviceId,
+      workspaceId: request.workspaceId,
+      deviceId: request.primaryLaptopDeviceId,
+    };
+    await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
+      transport: 'http',
+      input: {
+        sessionId,
+        body: inputBody,
+      },
+    });
+    return;
+  }
+  // Legacy desktop viewers emitted focus packets on hover. They are intentionally a no-op for
+  // desktop/browser hosts and are not part of the generated HTTP input contract.
+  if (message.type === 'focus') return;
 
   if (electronInvoke) {
     const result = (await electronInvoke('remote-desktop:dispatch-webrtc-input', {
@@ -1292,12 +1053,14 @@ const startHostCursorMetadataPublisher = (
 
   const sendCursorPosition = async (): Promise<void> => {
     if (
+      connection.cursorMetadataInFlight ||
       channel.readyState !== 'open' ||
       connection.peer.connectionState === 'closed' ||
       connection.peer.connectionState === 'failed'
     ) {
       return;
     }
+    connection.cursorMetadataInFlight = true;
     try {
       const result = (await electronInvoke('remote-desktop:get-cursor-position', {
         displayId: connection.request.displayId ?? null,
@@ -1311,6 +1074,9 @@ const startHostCursorMetadataPublisher = (
         updatedAt?: number;
         error?: string;
       } | null;
+      // Native capture can finish after the viewer disconnects or is replaced.
+      if (channel.readyState !== 'open' ||
+          ['closed', 'failed'].includes(connection.peer.connectionState)) return;
       if (!result?.success || typeof result.x !== 'number' || typeof result.y !== 'number') {
         throw new Error(result?.error || 'No cursor position returned');
       }
@@ -1354,6 +1120,8 @@ const startHostCursorMetadataPublisher = (
           error: error instanceof Error ? error.message : String(error),
         });
       }
+    } finally {
+      connection.cursorMetadataInFlight = false;
     }
   };
 
@@ -1362,117 +1130,6 @@ const startHostCursorMetadataPublisher = (
     () => void sendCursorPosition(),
     DESKTOP_WEBRTC_CURSOR_METADATA_INTERVAL_MS
   );
-};
-
-const dispatchPhysicalIosWebRtcInputMessage = async (
-  request: RemoteDesktopWebRtcRequest,
-  message: WebRtcInputMessage
-): Promise<void> => {
-  const udid = await resolvePhysicalIosBridgeUdid(request);
-  const common = {
-    udid,
-    bundleId: PHYSICAL_IOS_BUNDLE_ID,
-  };
-  const postAction = (payload: Record<string, unknown>) =>
-    fetchPhysicalIosBridgeJson<{ ok?: boolean; error?: string }>(
-      '/mobile-action',
-      {
-        ...common,
-        ...payload,
-      },
-      10_000
-    ).then(result => {
-      if (!result.ok) {
-        throw new Error(result.error || 'Host iPhone bridge rejected WebRTC input');
-      }
-    });
-
-  switch (message.type) {
-    case 'focus':
-    case 'move':
-      return;
-    case 'click': {
-      await postAction({ action: 'tap', x: message.x, y: message.y });
-      if (message.clickType === 'double') {
-        await postAction({ action: 'tap', x: message.x, y: message.y });
-      }
-      return;
-    }
-    case 'mouseUp': {
-      await postAction({ action: 'tap', x: message.x, y: message.y });
-      return;
-    }
-    case 'mouseDown':
-    case 'mouseDrag':
-      return;
-    case 'drag': {
-      await postAction({
-        action: 'drag',
-        startX: message.fromX,
-        startY: message.fromY,
-        endX: message.toX,
-        endY: message.toY,
-      });
-      return;
-    }
-    case 'scroll': {
-      const x = typeof message.x === 'number' ? message.x : 195;
-      const y = typeof message.y === 'number' ? message.y : 420;
-      const deltaY = typeof message.deltaY === 'number' ? message.deltaY : 0;
-      const deltaX = typeof message.deltaX === 'number' ? message.deltaX : 0;
-      if (Math.abs(deltaY) >= Math.abs(deltaX)) {
-        const distance = Math.max(80, Math.min(360, Math.abs(deltaY) * 0.8));
-        await postAction({
-          action: 'swipe',
-          startX: x,
-          startY: y,
-          endX: x,
-          endY: deltaY >= 0 ? y - distance : y + distance,
-        });
-      } else if (deltaX !== 0) {
-        const distance = Math.max(80, Math.min(320, Math.abs(deltaX) * 0.8));
-        await postAction({
-          action: 'swipe',
-          startX: x,
-          startY: y,
-          endX: deltaX >= 0 ? x - distance : x + distance,
-          endY: y,
-        });
-      }
-      return;
-    }
-    case 'gesture':
-      if (message.gestureType === 'show_desktop') {
-        await postAction({ action: 'press', button: 'home' });
-      }
-      return;
-    case 'type':
-      await postAction({ action: 'type', text: message.text });
-      return;
-    case 'key': {
-      const key = message.key.toLowerCase();
-      if (key === 'enter' || key === 'return') {
-        await postAction({ action: 'type', text: '\n' });
-        return;
-      }
-      if (key === 'home' || key === 'escape') {
-        await postAction({ action: 'press', button: 'home' });
-        return;
-      }
-      if (key === 'lock' || key === 'power') {
-        await postAction({ action: 'press', button: 'lock' });
-        return;
-      }
-      if (message.key.length === 1) {
-        await postAction({ action: 'type', text: message.key });
-      }
-      return;
-    }
-    case 'fileDrop':
-      return;
-    default:
-      return;
-  }
 };
 
 const logWebRtcInputPerf = (
@@ -2843,7 +2500,8 @@ export function RemoteDesktopWebRtcHostProvider({
         cleanupHostConnection(request.webrtcSessionId);
       }
       recordFanoutHostConnectionPressure(request, currentSessionId);
-      if (!canUseLocalMediaCapture() && !isPhysicalIosWebRtcRequest(request)) {
+      if (!canUseLocalMediaCapture() &&
+          !(request.registeredDeviceId && request.registeredDeviceId !== request.primaryLaptopDeviceId)) {
         console.warn(
           '[RemoteDesktopWebRtcHost] WebRTC capture APIs not ready yet; deferring host start',
           {
@@ -3010,20 +2668,6 @@ export function RemoteDesktopWebRtcHostProvider({
           });
           displayStream = capture.mediaStream;
           mediaCleanup = capture.cleanup;
-        }
-
-        if (!displayStream && isPhysicalIosWebRtcRequest(normalizedRequest)) {
-          const physicalIosCapture = await createPhysicalIosWebRtcMediaStream(normalizedRequest);
-          displayStream = physicalIosCapture.mediaStream;
-          mediaCleanup = physicalIosCapture.cleanup;
-          logWebRtcHostInfo('Physical iPhone WebRTC capture ready', {
-            sessionId: currentSessionId,
-            webrtcSessionId: request.webrtcSessionId,
-            streamId: request.streamId,
-            udid: physicalIosCapture.udid,
-            startupMs: Date.now() - hostStartRequestedAt,
-            videoTrackCount: displayStream.getVideoTracks().length,
-          });
         }
 
         if (!displayStream && canUseLocalMediaCapture()) {
@@ -3450,6 +3094,7 @@ export function RemoteDesktopWebRtcHostProvider({
           scrollInputDispatchesPending: 0,
           cursorMetadataChannel: null,
           cursorMetadataTimer: null,
+          cursorMetadataInFlight: false,
           lastCursorMetadataMessage: null,
           cursorMetadataFailureCount: 0,
           reliableInputQueue: Promise.resolve(),

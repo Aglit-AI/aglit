@@ -55,6 +55,8 @@ interface CollapsedStreamPreviewProps {
   deviceId?: string | null;
   liveSurfaceTargetRef?: RefCallback<HTMLDivElement>;
   allowLiveWebRtcPreview?: boolean;
+  /** Backend-provided cached image for a target without a live stream event yet. */
+  previewImageSrc?: string | null;
 }
 
 function StreamPreviewInteractiveCard({
@@ -121,6 +123,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   deviceId,
   liveSurfaceTargetRef,
   allowLiveWebRtcPreview = true,
+  previewImageSrc,
 }: CollapsedStreamPreviewProps) {
   const storedLiveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
@@ -247,6 +250,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   const preservedWebRtcFrame = readPreservedWebRtcFrame(stableCacheKey);
   const displayFrameSrc =
+    previewImageSrc ??
     stablePreviewFrameSrc ??
     (failedPreviewFrameSrc === previewFrameSrc ? null : previewFrameSrc) ??
     preservedWebRtcFrame?.dataUrl ??
@@ -277,7 +281,9 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }, [displayTerminalFramePath, remoteScopeAuthReady]);
 
   const displayEntry = liveEntry ?? previewEntry;
-  const previewDisplayName = getCollapsedPreviewDisplayName(displayEntry, displayName);
+  const previewDisplayName = previewImageSrc
+    ? normalizeCollapsedPreviewDisplayName(displayName)
+    : getCollapsedPreviewDisplayName(displayEntry, displayName);
   if (isSessionFileActivityStreamId(streamId) && sessionFileActivityItems.length > 0) {
     const aggregateScale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
     const aggregateFrameStyle = {
@@ -434,7 +440,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             assetId={displayFrameAssetId ?? undefined}
             alt=""
             draggable={false}
-            className="h-full w-full object-contain"
+            className={`h-full w-full ${previewImageSrc || isDesktopPreviewStream ? 'object-cover' : 'object-contain'}`}
             fallback={<CollapsedFrameLoadingState />}
           />
         ) : (

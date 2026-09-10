@@ -337,7 +337,7 @@ export const CodePreview = memo(function CodePreview({
   const paddingClass = compact ? 'p-1' : 'p-3';
 
   return (
-    <div className={`flex h-full min-h-0 w-full flex-col overflow-hidden ${className ?? ''}`}>
+    <div data-code-preview className={`flex h-full min-h-0 w-full flex-col overflow-hidden ${className ?? ''}`}>
       {header ? <div className="shrink-0 border-b border-slate-800/60">{header}</div> : null}
       <div className="flex min-h-0 flex-1 bg-slate-950/70">
         {lineNumbers ? (

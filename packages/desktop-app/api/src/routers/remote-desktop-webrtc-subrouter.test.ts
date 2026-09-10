@@ -80,6 +80,24 @@ describe('getCloudflareStreamFanout', () => {
     });
   });
 
+  it.each(['device-agle-iphone', 'device-agle-android'])(
+    'does not substitute laptop playback for registered device %s',
+    registeredDeviceId => {
+      process.env.AGLIT_WEBRTC_MEDIA_FANOUT = 'cloudflare-stream';
+      process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL = 'https://example.com/publish';
+      process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL = 'https://example.com/playback';
+
+      expect(
+        getCloudflareStreamFanout({
+          streamType: 'desktop',
+          registeredDeviceId,
+          workspaceId: 'workspace-1',
+          primaryLaptopDeviceId: 'laptop-1',
+        })
+      ).toBeNull();
+    }
+  );
+
   it('does not use WHEP media fanout when viewer microphone audio is required', () => {
     process.env.AGLIT_WEBRTC_MEDIA_FANOUT = 'cloudflare-stream';
     process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL = 'https://example.com/publish';

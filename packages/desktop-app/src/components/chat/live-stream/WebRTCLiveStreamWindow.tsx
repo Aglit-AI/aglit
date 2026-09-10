@@ -12,7 +12,6 @@ import {
 } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
-import { AssignedStreamDeviceSelector, useAssignedStreamDevices } from './useAssignedStreamDevices';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
@@ -35,9 +34,10 @@ import {
   type VisualStreamWindowProps,
 } from './live-stream-props';
 import {
-  canDispatchRemoteDesktopInput,
   type RemoteDesktopInputControlUiState,
+  canDispatchRemoteDesktopInput,
 } from './remoteDesktopInputControl';
+import { AssignedStreamDeviceSelector, useAssignedStreamDevices } from './useAssignedStreamDevices';
 import { getVisualStreamType } from './useVisualStreamInteraction';
 import {
   type LocalCursorOverlayState,
@@ -218,13 +218,30 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const streamType = useMemo(() => getVisualStreamType(appId, event.type), [appId, event.type]);
   const assignedDevices = useAssignedStreamDevices({
     enabled: streamType === 'desktop',
-    sessionId: webRtcSignalingSessionId, agentId, workspaceId, deviceId,
+    sessionId: webRtcSignalingSessionId,
+    agentId,
+    workspaceId,
+    deviceId,
   });
   const registeredDeviceId = assignedDevices.selectedId;
-  const selectedPeripheral = Boolean(registeredDeviceId && assignedDevices.selected?.kind !== 'laptop');
+  const mediaScopeKey = JSON.stringify([
+    workspaceId,
+    agentId,
+    webRtcSignalingSessionId,
+    deviceId,
+    registeredDeviceId ?? deviceId,
+  ]);
+  const usesAssignedDeviceMedia = Boolean(registeredDeviceId && registeredDeviceId !== deviceId);
+  const selectedMediaEvent = useMemo(
+    () => (usesAssignedDeviceMedia ? { ...event, frames: [], displayBounds: undefined } : event),
+    [event, usesAssignedDeviceMedia]
+  );
+  const selectedPeripheral = Boolean(
+    registeredDeviceId && assignedDevices.selected?.kind !== 'laptop'
+  );
   useEffect(() => {
     setStreamRotationEnabled(false);
-  }, [streamId]);
+  }, [streamId, registeredDeviceId]);
   useEffect(() => {
     if (!isFullscreenOverride) {
       setStreamRotationEnabled(false);
@@ -588,7 +605,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     }) &&
     hasInteractionContext &&
     webRtcConnected &&
-    (!registeredDeviceId || assignedDevices.selected?.capabilities.includes('pointer_input') === true) &&
+    (!registeredDeviceId ||
+      assignedDevices.selected?.capabilities.includes('pointer_input') === true) &&
     canDispatchDesktopInput;
   useEffect(() => {
     if (streamType !== 'desktop' || !shouldAttachOwnedDedicatedWebRtc) {
@@ -629,6 +647,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handleDoubleClick,
     handleFileDrop,
     handleFixedKey,
+    handleDeviceButton,
     handleKeyboardCaptureInput,
     handleKeyDown,
     handleNativeKeyboardKeyDown,
@@ -676,8 +695,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     appId,
     browserInteractionWindowId,
     browserTabId,
-    currentFrame: selectedPeripheral ? null : currentInteractionFrame,
-    desktopDisplayId: selectedPeripheral ? null : desktopDisplayId,
+    currentFrame: usesAssignedDeviceMedia ? null : currentInteractionFrame,
+    desktopDisplayId: usesAssignedDeviceMedia ? null : desktopDisplayId,
     deviceId,
     hasInteractionContext,
     isPreview,
@@ -1158,57 +1177,85 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   );
 
   const renderKeyboardActionControl = (panelPlacement: 'header' | 'dock-left') => (
-    <WebRtcLiveStreamHeaderControls
-      handleFixedKey={handleFixedKey}
-      handleNativeKeyboardKeyDown={handleNativeKeyboardKeyDown}
-      handlePlatformShortcut={handlePlatformShortcut}
-      handleRemoteControlCopyShortcut={handleRemoteControlCopyShortcut}
-      handleRemoteCopyShortcut={handleRemoteCopyShortcut}
-      handleRemotePasteShortcut={handleRemotePasteShortcut}
-      handleReturnKeySubmit={handleReturnKeySubmit}
-      handleSearchShortcut={handleSearchShortcut}
-      handleTypeSubmit={handleTypeSubmit}
-      framesVisible={framesVisible}
-      isInteractive={isRtcInteractive}
-      isPreview={isPreview}
-      modifierPanelRows={modifierPanelRows}
-      onOpenAppPicker={() => setAppControlPickerOpen(true)}
-      onOpenChat={
-        allowOpenChatButton
-          ? (onOpenChat ??
-            (() => {
-              window.dispatchEvent(new CustomEvent('aglit:remote-surface-open-chat'));
-            }))
-          : undefined
-      }
-      onOpenComputer={onOpenComputer}
-      onOpenTerminal={onOpenTerminal}
-      onToggleFullscreen={onToggleFullscreen}
-      onToggleStreamRotation={() => setStreamRotationEnabled(value => !value)}
-      onToggleMicrophone={() => setViewerMicrophoneEnabled(value => !value)}
-      onToggleSpeaker={handleToggleSpeakerAudio}
-      onToggleFramesVisible={
-        canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
-      }
-      pendingModifier={pendingModifier}
-      pendingModifierLabel={pendingModifierLabel}
-      panelPlacement={panelPlacement}
-      pointerMode={pointerMode}
-      sendPreviewLabel={sendPreviewLabel}
-      setPointerMode={setPointerMode}
-      setShowTypePanel={setShowTypePanel}
-      setTypeInput={setTypeInput}
-      showTypePanel={showTypePanel}
-      isFullscreenLike={Boolean(isFullscreenOverride)}
-      isStreamRotated={streamRotationEnabled}
-      keyboardPanelHost={keyboardPanelHost}
-      showDesktopActionControls={showDesktopActionControls}
-      showAppPickerControl={showAppPickerControl && !selectedPeripheral}
-      microphoneEnabled={viewerMicrophoneEnabled}
-      speakerEnabled={speakerAudioEnabled}
-      typeInput={typeInput}
-      typeInputRef={typeInputRef}
-    />
+    <div className="flex items-center gap-2">
+      {selectedPeripheral && assignedDevices.selected?.capabilities.includes('hardware_buttons') ? (
+        <div role="group" aria-label="Device navigation" className="flex items-center gap-1">
+          {assignedDevices.selected.platform === 'android' ? (
+            <button
+              type="button"
+              aria-label="Device Back"
+              disabled={!isRtcInteractive}
+              className="min-h-10 rounded-lg border border-white/15 bg-slate-900 px-3 text-xs text-white disabled:opacity-40"
+              onClick={() => handleDeviceButton('Escape')}
+            >
+              Back
+            </button>
+          ) : null}
+          <button
+            type="button"
+            aria-label="Device Home"
+            disabled={!isRtcInteractive}
+            className="min-h-10 rounded-lg border border-white/15 bg-slate-900 px-3 text-xs text-white disabled:opacity-40"
+            onClick={() => handleDeviceButton('Home')}
+          >
+            Home
+          </button>
+        </div>
+      ) : null}
+      <WebRtcLiveStreamHeaderControls
+        handleFixedKey={handleFixedKey}
+        handleNativeKeyboardKeyDown={handleNativeKeyboardKeyDown}
+        handlePlatformShortcut={handlePlatformShortcut}
+        handleRemoteControlCopyShortcut={handleRemoteControlCopyShortcut}
+        handleRemoteCopyShortcut={handleRemoteCopyShortcut}
+        handleRemotePasteShortcut={handleRemotePasteShortcut}
+        handleReturnKeySubmit={handleReturnKeySubmit}
+        handleSearchShortcut={handleSearchShortcut}
+        handleTypeSubmit={handleTypeSubmit}
+        framesVisible={framesVisible}
+        isInteractive={isRtcInteractive}
+        isPreview={isPreview}
+        modifierPanelRows={modifierPanelRows}
+        onOpenAppPicker={() => setAppControlPickerOpen(true)}
+        onOpenChat={
+          allowOpenChatButton
+            ? (onOpenChat ??
+              (() => {
+                window.dispatchEvent(new CustomEvent('aglit:remote-surface-open-chat'));
+              }))
+            : undefined
+        }
+        onOpenComputer={onOpenComputer}
+        onOpenTerminal={onOpenTerminal}
+        onToggleFullscreen={onToggleFullscreen}
+        onToggleStreamRotation={() => setStreamRotationEnabled(value => !value)}
+        onToggleMicrophone={
+          selectedPeripheral ? undefined : () => setViewerMicrophoneEnabled(value => !value)
+        }
+        onToggleSpeaker={selectedPeripheral ? undefined : handleToggleSpeakerAudio}
+        onToggleFramesVisible={
+          canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
+        }
+        pendingModifier={pendingModifier}
+        pendingModifierLabel={pendingModifierLabel}
+        panelPlacement={panelPlacement}
+        pointerMode={pointerMode}
+        sendPreviewLabel={sendPreviewLabel}
+        setPointerMode={setPointerMode}
+        setShowTypePanel={setShowTypePanel}
+        setTypeInput={setTypeInput}
+        showTypePanel={showTypePanel}
+        isFullscreenLike={Boolean(isFullscreenOverride)}
+        isStreamRotated={streamRotationEnabled}
+        keyboardPanelHost={keyboardPanelHost}
+        showDesktopActionControls={showDesktopActionControls}
+        showAppPickerControl={showAppPickerControl && !selectedPeripheral}
+        microphoneEnabled={!selectedPeripheral && viewerMicrophoneEnabled}
+        speakerEnabled={!selectedPeripheral && speakerAudioEnabled}
+        typeInput={typeInput}
+        typeInputRef={typeInputRef}
+      />
+    </div>
   );
 
   const headerRightContent = showDesktopActionControls
@@ -1250,26 +1297,29 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   return (
     <>
       <WebRTCLiveStreamPlayer
-        key={registeredDeviceId ?? deviceId ?? 'current-device'}
-        deviceSelector={streamType === 'desktop' ? (
-        <AssignedStreamDeviceSelector
-          devices={assignedDevices.devices}
-          selectedId={registeredDeviceId ?? deviceId}
-          error={assignedDevices.error}
-          onSelect={nextDeviceId => {
-            if (nextDeviceId === (registeredDeviceId ?? deviceId)) return;
-            setWebRtcInputReady(false);
-            setWebRtcConnected(false);
-            setWebRtcRemoteStream(null);
-            setRemoteCursorOverlay(previous => ({ ...previous, visible: false }));
-            setLiveDesktopDisplayBounds(null);
-            assignedDevices.setSelectedId(nextDeviceId);
-          }}
-        />
-      ) : undefined}
+        key={mediaScopeKey}
+        mediaScopeKey={mediaScopeKey}
+        deviceSelector={
+          streamType === 'desktop' ? (
+            <AssignedStreamDeviceSelector
+              devices={assignedDevices.devices}
+              selectedId={registeredDeviceId ?? deviceId}
+              error={assignedDevices.error}
+              onSelect={nextDeviceId => {
+                if (nextDeviceId === (registeredDeviceId ?? deviceId)) return;
+                setWebRtcInputReady(false);
+                setWebRtcConnected(false);
+                setWebRtcRemoteStream(null);
+                setRemoteCursorOverlay(previous => ({ ...previous, visible: false }));
+                setLiveDesktopDisplayBounds(null);
+                assignedDevices.setSelectedId(nextDeviceId);
+              }}
+            />
+          ) : undefined
+        }
         variant={variant}
         showControls={showControls}
-        stream={event}
+        stream={selectedMediaEvent}
         rightContent={isPreview ? headerRightContent : undefined}
         floatingRightContent={floatingRightContent}
         onBack={onBack}
@@ -1349,11 +1399,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         suppressInternalLandscapeRotation={suppressInternalLandscapeRotation}
         manualLandscapeRotation={streamRotationEnabled}
         suppressStatusOverlay={suppressStatusOverlay}
-        latestAnnotationReason={latestAnnotation?.toolReason}
-        showTimeline={showTimeline}
-        visualFrames={timelineFrames}
-        onSelectFrame={onChangeStartFrame}
-        onSelectLive={() => onChangeStartFrame?.(null)}
+        latestAnnotationReason={usesAssignedDeviceMedia ? undefined : latestAnnotation?.toolReason}
+        showTimeline={!usesAssignedDeviceMedia && showTimeline}
+        visualFrames={usesAssignedDeviceMedia ? [] : timelineFrames}
+        onSelectFrame={usesAssignedDeviceMedia ? undefined : onChangeStartFrame}
+        onSelectLive={usesAssignedDeviceMedia ? undefined : () => onChangeStartFrame?.(null)}
         formatTimestamp={formatTimestamp}
         footerText={footerText}
         showFooter={showFooter}

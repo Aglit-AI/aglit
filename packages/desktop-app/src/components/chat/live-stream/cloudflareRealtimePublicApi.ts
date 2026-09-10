@@ -302,7 +302,17 @@ export const createCloudflareRealtimeViewerInvoker =
           ...scopedSession,
           realtimeSessionId: request.realtimeSessionId,
         } satisfies PublicApiRouteInput<typeof ROUTES.session>;
-        await invokeWithPublicAuthRecovery(() => client.invoke(ROUTES.session, input));
+        try {
+          await invokeWithPublicAuthRecovery(() => client.invoke(ROUTES.session, input));
+        } catch (error) {
+          // Retrying an acknowledged/expired viewer deletion is already complete.
+          // Keep auth, scope, transport and other 404 failures visible to cleanup.
+          if (!(error instanceof PublicApiClientError) || error.status !== 404 ||
+              !error.payload || typeof error.payload !== 'object' ||
+              (error.payload as Record<string, unknown>).error !== 'realtime_session_not_found') {
+            throw error;
+          }
+        }
         return {};
       }
       case 'publisher-heartbeat':

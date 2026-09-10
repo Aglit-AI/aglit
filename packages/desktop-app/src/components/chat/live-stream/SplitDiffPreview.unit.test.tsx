@@ -53,4 +53,29 @@ describe('SplitDiffPreview patch sanitization', () => {
     expect(markup).toContain('const oldValue = &quot;old&quot;;');
     expect(markup).toContain('const newValue = &quot;new&quot;;');
   });
+
+  it('omits unified file headers while retaining header-like source lines inside hunks', () => {
+    const diff = [
+      'diff --git a/example.txt b/example.txt',
+      'index 1234567..abcdef0 100644',
+      '--- a/example.txt',
+      '+++ b/example.txt',
+      '@@ -1 +1 @@',
+      '--- old content',
+      '+++ new content',
+      '--- /dev/null',
+      '+++ another.txt',
+      '@@ -0,0 +1 @@',
+      '+new file content',
+    ].join('\n');
+    const markup = renderToStaticMarkup(<SplitDiffPreview diffText={diff} />);
+
+    expect(markup).not.toContain('example.txt');
+    expect(markup).not.toContain('/dev/null');
+    expect(markup).not.toContain('another.txt');
+    expect(markup).not.toContain('1234567');
+    expect(markup).toContain('-- old content');
+    expect(markup).toContain('++ new content');
+    expect(markup).toContain('new file content');
+  });
 });

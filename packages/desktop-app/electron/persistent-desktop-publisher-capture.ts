@@ -4,6 +4,28 @@ const NON_RETRYABLE_CAPTURE_ERROR_NAMES = new Set([
   'TypeError',
 ]);
 
+export const hasLivePersistentDesktopCapture = (capture: MediaStream | null): boolean =>
+  capture?.getVideoTracks().some(track => track.readyState === 'live') === true;
+
+export const replacePersistentDesktopCapture = async (
+  previous: MediaStream | null,
+  acquire: () => Promise<MediaStream>,
+  replace: (next: MediaStream) => Promise<void>
+): Promise<MediaStream> => {
+  const next = await acquire();
+  try {
+    if (!hasLivePersistentDesktopCapture(next)) {
+      throw new Error('Replacement desktop capture has no live video track');
+    }
+    await replace(next);
+  } catch (error) {
+    next.getTracks().forEach(track => track.stop());
+    throw error;
+  }
+  previous?.getTracks().forEach(track => track.stop());
+  return next;
+};
+
 export const isRetryablePersistentDesktopCaptureError = (error: unknown): boolean =>
   !(error instanceof DOMException && NON_RETRYABLE_CAPTURE_ERROR_NAMES.has(error.name));
 

@@ -1751,7 +1751,6 @@ export class WindowRecordingService {
       sessionId?: string;
     }
   ): Promise<Buffer> {
-    this.assertScreenRecordingPermission('window screenshot');
     const format = options?.format ?? 'webp';
     const quality = format === 'png' ? 100 : (options?.quality ?? 85);
     const captureSize = this.resolveWindowCaptureDimensions(windowInfo, {
@@ -1787,6 +1786,11 @@ export class WindowRecordingService {
         height
       );
     }
+
+    // ScreenCaptureKit enforces capture permission in the helper. As with display
+    // screenshots, avoid an additional synchronous Electron/TCC preflight for
+    // every macOS window frame.
+    this.assertScreenRecordingPermission('window screenshot');
 
     try {
       return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(

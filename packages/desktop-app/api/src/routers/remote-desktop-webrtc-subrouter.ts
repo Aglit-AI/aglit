@@ -1,4 +1,8 @@
 import { Response, Router, RequestHandler } from 'express';
+import { once } from 'node:events';
+import { IphoneTool } from '../services/tool/first-party-providers/iphone/tools/iphone-tool';
+import { AndroidTool } from '../services/tool/first-party-providers/android/tools/android-tool';
+import { RegisteredDeviceVideoMetadata } from '../services/devices/registered-device-video-metadata';
 import { captureRegisteredDeviceScreen } from '../services/devices/registered-device-capture';
 import { container } from 'tsyringe';
 import { registeredDeviceScopeMiddleware, type RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
@@ -53,7 +57,9 @@ const isCloudflareStreamFanoutEnabled = (target?: RemoteDesktopWebRtcSessionTarg
   if (process.env.AGLIT_WEBRTC_MEDIA_FANOUT !== 'cloudflare-stream') {
     return false;
   }
-  if (target?.sendViewerMicrophoneAudio === true) {
+  // This configured playback URL belongs to the laptop publisher. A selected
+  // registered device must negotiate its own capture, never inherit that media.
+  if (target?.registeredDeviceId || target?.sendViewerMicrophoneAudio === true) {
     return false;
   }
   return Boolean(
@@ -589,6 +595,66 @@ export function addRemoteDesktopWebRtcRoutes(
   middleware.push(registeredDeviceScopeMiddleware);
   const routePath = (suffix: string): string =>
     buildRemoteDesktopWebRtcRoutePath(routePrefix, suffix);
+
+  router.get(
+    routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/device-video'),
+    ...middleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const { sessionId, webrtcSessionId } = req.params;
+      if (validateSessionOwner && !validateSessionOwner(req, res, sessionId)) return;
+      const target = req.registeredDeviceTarget;
+      const stillBound = () => {
+        const session = getRemoteDesktopWebRtcService().getSession(webrtcSessionId);
+        return Boolean(target && session && session.chatSessionId === sessionId &&
+          session.agentId === req.agentId && session.target?.registeredDeviceId === target.deviceId &&
+          session.target.workspaceId === target.workspaceId &&
+          session.target.primaryLaptopDeviceId === target.primaryLaptopDeviceId);
+      };
+      if (!target || !stillBound()) return res.status(403).json({ error: 'Registered stream target mismatch' });
+      if (target.connection.transport !== 'ios_bridge' && target.connection.transport !== 'adb') {
+        return res.status(503).json({ error: 'Continuous native video source unavailable' });
+      }
+      const controller = new AbortController();
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      const stop = () => {
+        controller.abort();
+        void reader?.cancel().catch(() => undefined);
+      };
+      res.once('close', stop);
+      // A deleted signaling lease must also stop an encoder that is stalled
+      // and has not produced another packet. This timer exists only per reader.
+      const leaseTimer = setInterval(() => {
+        if (!stillBound()) { stop(); res.destroy(); }
+      }, 250);
+      try {
+        const source = target.connection.transport === 'ios_bridge'
+          ? await new IphoneTool().openRegisteredVideo(target.connection, controller.signal)
+          : await new AndroidTool().openRegisteredVideo(target.connection, controller.signal);
+        reader = source.getReader();
+        const metadata = new RegisteredDeviceVideoMetadata(target.deviceId, target.connection);
+        if (controller.signal.aborted || !stillBound()) throw new Error('Registered video lease ended');
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        while (!controller.signal.aborted) {
+          const packet = await reader.read();
+          if (packet.done) break;
+          if (!stillBound()) throw new Error('Registered video lease ended');
+          metadata.push(packet.value);
+          if (!res.write(packet.value)) await once(res, 'drain', { signal: controller.signal });
+        }
+        res.end();
+      } catch {
+        if (!res.headersSent && !res.destroyed) {
+          res.status(503).json({ error: 'Continuous native video source unavailable' });
+        } else if (!res.destroyed) res.destroy();
+      } finally {
+        clearInterval(leaseTimer);
+        res.off('close', stop);
+        stop();
+      }
+    }
+  );
 
   router.get(
     routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/device-frame'),
@@ -1315,7 +1381,13 @@ export function addRemoteDesktopWebRtcRoutes(
 
       const webrtc = getRemoteDesktopWebRtcService();
       const existingSession = webrtc.getSession(webrtcSessionId);
-      if (!existingSession || existingSession.chatSessionId !== chatSessionId) {
+      // A lost successful deletion response must be safe to retry. An absent
+      // signaling session cannot authorize any further input. Existing sessions
+      // still require the exact chat and employee binding before deletion.
+      if (!existingSession) {
+        return res.json({ success: true, sessionId: webrtcSessionId });
+      }
+      if (existingSession.chatSessionId !== chatSessionId) {
         return res.status(404).json({ success: false, error: 'WebRTC session not found' });
       }
       if (existingSession.agentId !== requestAgentId) {

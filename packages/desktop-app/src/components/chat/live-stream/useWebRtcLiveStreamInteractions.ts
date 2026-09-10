@@ -642,7 +642,15 @@ export const useWebRtcLiveStreamInteractions = ({
       tabId:
         typeof browserTabId === 'number' && Number.isFinite(browserTabId) ? browserTabId : null,
     });
-  }, [appId, browserInteractionWindowId, browserTabId, sessionId, streamId, streamType, registeredDeviceId]);
+  }, [
+    appId,
+    browserInteractionWindowId,
+    browserTabId,
+    sessionId,
+    streamId,
+    streamType,
+    registeredDeviceId,
+  ]);
 
   const platformModifierKeys = useMemo(() => {
     const platform = remoteDesktopPlatform === 'mac' ? 'mac' : 'windows';
@@ -1224,7 +1232,15 @@ export const useWebRtcLiveStreamInteractions = ({
     panOffsetRef.current = { x: 0, y: 0 };
     setZoom(1);
     setPanOffset({ x: 0, y: 0 });
-  }, [sessionId, streamType, appId, browserInteractionWindowId, browserTabId, desktopDisplayId, registeredDeviceId]);
+  }, [
+    sessionId,
+    streamType,
+    appId,
+    browserInteractionWindowId,
+    browserTabId,
+    desktopDisplayId,
+    registeredDeviceId,
+  ]);
 
   const handleVideoLoadedMetadata = useCallback(() => {
     const video = webRtcVideoRef.current;
@@ -4784,6 +4800,20 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!isInteractive || !interaction.isReady) {
         return;
       }
+      // A DOM selection outside this stream belongs to the local page, even if a
+      // previous stream click still owns the keyboard lease. Let the browser emit
+      // its native copy event so the chat timeline can copy the selected text.
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'c') {
+        const selection = window.getSelection();
+        const container = interactiveContainerRef.current;
+        if (
+          selection && !selection.isCollapsed && selection.toString() &&
+          selection.anchorNode && selection.focusNode &&
+          !container?.contains(selection.anchorNode) && !container?.contains(selection.focusNode)
+        ) {
+          return;
+        }
+      }
       const hasExplicitOwnership = hasExplicitRemoteKeyboardOwnership();
       if (event.defaultPrevented && !hasExplicitOwnership && !options?.allowNativeCapture) {
         return;
@@ -5396,6 +5426,16 @@ export const useWebRtcLiveStreamInteractions = ({
     })();
   }, [buildPlatformClipboardModifiers, interaction, syncBrowserClipboardToRemote]);
 
+  const handleDeviceButton = useCallback(
+    (key: 'Home' | 'Escape') => {
+      if (!interaction.isReady) return;
+      flushPendingKeyboardType();
+      setPendingModifier(null);
+      void interaction.key({ key, reason: 'User device navigation button', modifiers: {} });
+    },
+    [flushPendingKeyboardType, interaction]
+  );
+
   const handleFixedKey = useCallback(
     (key: string) => {
       if (!interaction.isReady) {
@@ -5525,6 +5565,7 @@ export const useWebRtcLiveStreamInteractions = ({
     handleDoubleClick,
     handleFileDrop,
     handleFixedKey,
+    handleDeviceButton,
     handleKeyboardCaptureInput,
     handleKeyDown,
     handleNativeKeyboardKeyDown,

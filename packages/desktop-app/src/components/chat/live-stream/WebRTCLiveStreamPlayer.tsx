@@ -57,18 +57,20 @@ import {
   shouldSuppressWebRtcStatusOverlayForContinuity,
 } from './webRtcLiveStreamRenderState';
 import { isKeyboardCaptureEnterInputType } from './webRtcLiveStreamShared';
+import { recoverConnectedWebRtcVideoElement } from './webRtcMediaElementRecovery';
 import {
   buildPreservedWebRtcFrameKey,
   readPreservedWebRtcFrame,
   rememberPreservedWebRtcFrame,
 } from './webRtcPreservedFrameCache';
-import { recoverConnectedWebRtcVideoElement } from './webRtcMediaElementRecovery';
 
 type WebRTCLiveStreamPlayerProps = {
   deviceSelector?: ReactNode;
   variant?: LiveStreamWindowVariant;
   showControls?: boolean;
   stream: LiveStream;
+  /** Exact owner and registered target of media; independent of the displayed stream ID. */
+  mediaScopeKey?: string;
   rightContent?: ReactNode;
   floatingRightContent?: ReactNode;
   onBack?: () => void;
@@ -293,6 +295,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   variant = 'full',
   showControls = true,
   stream,
+  mediaScopeKey,
   rightContent,
   floatingRightContent,
   deviceSelector,
@@ -415,7 +418,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     onTouchStart,
     onWheel,
   ]);
-  const preservedFrameKey = buildPreservedWebRtcFrameKey(stream.sessionId, stream.streamId);
+  const basePreservedFrameKey = buildPreservedWebRtcFrameKey(stream.sessionId, stream.streamId);
+  const preservedFrameKey =
+    basePreservedFrameKey && mediaScopeKey
+      ? JSON.stringify([mediaScopeKey, basePreservedFrameKey])
+      : basePreservedFrameKey;
   const preservedFrameKeyRef = useRef(preservedFrameKey);
   const videoFrameKeyRef = useRef(preservedFrameKey);
   preservedFrameKeyRef.current = preservedFrameKey;
@@ -890,10 +897,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
 
     const recoverForegroundMedia = () => {
-      if (
-        document.visibilityState === 'hidden' ||
-        foregroundMediaRecoveryInFlightRef.current
-      ) {
+      if (document.visibilityState === 'hidden' || foregroundMediaRecoveryInFlightRef.current) {
         return;
       }
       foregroundMediaRecoveryInFlightRef.current = true;
@@ -1415,12 +1419,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       : t('liveStream.visualWindow.connectingLiveStream');
   const statusOverlay = showStatusOverlay ? (
     <div className="relative z-10 flex items-center gap-2 rounded-md px-3 py-2 text-slate-300">
-      {webRtcBootstrapping || waitingForDecodedVideo || webRtcUnavailableMessage ? (
+      {webRtcBootstrapping || (waitingForDecodedVideo && !webRtcUnavailableMessage) ? (
         <Loader2 className="h-8 w-8 animate-spin" />
       ) : null}
       <span className="text-xs">
         {webRtcUnavailableMessage
-          ? 'Reconnecting automatically...'
+          ? webRtcUnavailableMessage
           : webRtcBootstrapping || waitingForDecodedVideo
             ? connectingStatusText
             : 'Live stream unavailable.'}
@@ -1789,7 +1793,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           {isFullscreenLike ? <Minimize size={20} /> : <Maximize size={20} />}
         </button>
       )}
-      {deviceSelector ? (
+      {deviceSelector && !isFullscreenLike ? (
         <div className="absolute left-3 top-3 z-[60]" data-testid="assigned-device-control">
           {deviceSelector}
         </div>
@@ -1917,9 +1921,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         {showDesktopControlBanner ? (
           <div
             className={`${resolveDesktopControlBannerPointerEventsClassName({
-              canTakeControl: Boolean(
-                desktopControlBanner.showTakeControl && onTakeDesktopControl
-              ),
+              canTakeControl: Boolean(desktopControlBanner.showTakeControl && onTakeDesktopControl),
             })} absolute inset-x-4 z-40 flex justify-center ${resolveDesktopControlBannerTopClassName(
               mobileClient
             )}`}

@@ -41,6 +41,8 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   showControls = true,
   onInput,
   attachmentSessionId,
+  workspaceId,
+  deviceId,
   className,
   hideUserActionsFromAgent,
   startFrame,
@@ -130,6 +132,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     streamId,
     terminalSessionId: windowId,
     agentId: agentId ?? '', // hasInteractionContext ensures this is valid when enabled
+    metadata: { workspaceId, deviceId },
     enabled: shouldStreamLiveTerminal,
     hideUserActionsFromAgent,
   });

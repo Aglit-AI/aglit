@@ -361,6 +361,20 @@ describe('DesktopWindowTool app selection', () => {
     expect(forwardedArgs.y).toBe(200);
   });
 
+  it('routes explicit global clicks without resolving a system dialog window', async () => {
+    const service = { getWindowById: jest.fn(), getWindows: jest.fn() } as any;
+    const tool = new DesktopWindowTool(service);
+    const execute = jest.fn().mockResolvedValue({ content: [], isError: false });
+    (tool as any).clickTool = { execute };
+    const args = { action: 'click', appId: 'desktop', coordinateSystem: 'screen', x: 20, y: 30 };
+    expect(() => tool.validateArgs(args)).not.toThrow();
+    await tool.execute(args);
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ appId: 'desktop', x: 20, y: 30 }), undefined);
+    expect(service.getWindowById).not.toHaveBeenCalled();
+    expect(service.getWindows).not.toHaveBeenCalled();
+    expect(() => tool.validateArgs({ ...args, coordinateSystem: 'window' })).toThrow();
+  });
+
   it('keeps rejecting input actions without appId or windowId', () => {
     const tool = new DesktopWindowTool({} as any);
 

@@ -47,6 +47,27 @@ describe('normalizeCloudflareRealtimePublicApiBaseUrl', () => {
 });
 
 describe('createCloudflareRealtimeViewerInvoker', () => {
+  it.each([
+    [404, 'realtime_session_not_found', true],
+    [404, 'not_found', false],
+    [403, 'scope_mismatch', false],
+    [503, 'unavailable', false],
+  ])('handles viewer release status %s / %s without hiding other failures', async (status, error, complete) => {
+    const client = createPublicApiClient({
+      baseUrl: 'https://app.aglit.ai',
+      fetch: async () => new Response(JSON.stringify({ error }), {
+        status: Number(status), headers: { 'Content-Type': 'application/json' },
+      }),
+    });
+    const result = createCloudflareRealtimeViewerInvoker(client)({
+      action: 'close-session', agentId: 'agent-1', deviceId: 'device-1',
+      role: 'viewer', sessionId: 'chat-1', streamId: 'stream-1',
+      workspaceId: 'workspace-1', realtimeSessionId: 'closed-viewer',
+    });
+    if (complete) await expect(result).resolves.toEqual({});
+    else await expect(result).rejects.toMatchObject({ status });
+  });
+
   it('uses the generated scoped session route and generated JSON body', async () => {
     const requests: Array<{ body: unknown; headers: Headers; method?: string; url: string }> = [];
     const fetchMock: typeof fetch = async (input, init) => {

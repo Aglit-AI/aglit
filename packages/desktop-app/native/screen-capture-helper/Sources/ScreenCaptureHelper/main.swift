@@ -1016,10 +1016,13 @@ private func typeText(_ text: String, pid: Int32? = nil, forceHid: Bool = false)
         characters.withUnsafeBufferPointer { buffer in
             guard let baseAddress = buffer.baseAddress else { return }
             if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
+                // Literal text must not inherit flags from a preceding synthetic chord.
+                down.flags = []
                 down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
                 postKeyboardEvent(down, pid: pid, forceHid: forceHid)
             }
             if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+                up.flags = []
                 up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
                 postKeyboardEvent(up, pid: pid, forceHid: forceHid)
             }
@@ -2228,16 +2231,18 @@ final class ScreenCaptureHelper {
     /// Get shareable content with caching to avoid repeated slow enumeration
     /// Uses excludingDesktopWindows for faster enumeration by skipping desktop wallpaper windows
     private func getShareableContent(forceRefresh: Bool = false) async throws -> SCShareableContent {
-        // Background thumbnails and input-helper startup must never prompt for capture.
-        // The application permission flow owns consent; this helper only checks it.
-        guard CGPreflightScreenCaptureAccess() else {
-            throw HelperError.captureFailed("Screen Recording permission is required for Aglit Screen Capture Helper")
-        }
         if !forceRefresh,
            let cached = cachedContent,
            let cacheTime = contentCacheTime,
            Date().timeIntervalSince(cacheTime) < contentCacheTTL {
             return cached
+        }
+        // Check consent only when enumerating content: cache hits must not repeat
+        // synchronous TCC/signature work. This caches content, not authorization;
+        // ScreenCaptureKit still enforces permission when starting real capture.
+        // Background thumbnails and input-helper startup must never prompt.
+        guard CGPreflightScreenCaptureAccess() else {
+            throw HelperError.captureFailed("Screen Recording permission is required for Aglit Screen Capture Helper")
         }
         let start = CFAbsoluteTimeGetCurrent()
         // Use excludingDesktopWindows(true) for faster enumeration - skips desktop wallpaper windows

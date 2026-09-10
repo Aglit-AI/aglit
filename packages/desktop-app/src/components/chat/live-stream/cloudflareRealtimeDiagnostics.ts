@@ -41,10 +41,19 @@ export const collectCloudflareRealtimePeerStats = async (
 ): Promise<Record<string, string | number | boolean | null>> => {
   if (!peer || typeof peer.getStats !== 'function') return {};
   const report = await peer.getStats();
-  const stats: Record<string, string | number | boolean | null> = {};
+  const stats: Record<string, string | number | boolean | null> = {
+    sampledAtEpochMs: Date.now(),
+    inboundVideoRtpStreams: 0,
+    outboundVideoRtpStreams: 0,
+  };
   report.forEach(entry => {
     const kind = entry.kind ?? entry.mediaType;
     if (entry.type === 'inbound-rtp' && kind === 'video') {
+      stats.inboundVideoRtpStreams = Number(stats.inboundVideoRtpStreams) + 1;
+      stats.inboundTotalDecodeTime = finiteNumber(entry.totalDecodeTime);
+      stats.inboundFrameWidth = finiteNumber(entry.frameWidth);
+      stats.inboundFrameHeight = finiteNumber(entry.frameHeight);
+      stats.inboundDecoderImplementation = entry.decoderImplementation ?? null;
       stats.inboundBytes = finiteNumber(entry.bytesReceived);
       stats.inboundFramesDecoded = finiteNumber(entry.framesDecoded);
       stats.inboundFramesDropped = finiteNumber(entry.framesDropped);
@@ -53,6 +62,20 @@ export const collectCloudflareRealtimePeerStats = async (
       stats.inboundPacketsLost = finiteNumber(entry.packetsLost);
       stats.inboundQpSum = finiteNumber(entry.qpSum);
     } else if (entry.type === 'outbound-rtp' && kind === 'video') {
+      stats.outboundVideoRtpStreams = Number(stats.outboundVideoRtpStreams) + 1;
+      const codec = entry.codecId ? report.get(entry.codecId) : null;
+      // Keep each RTP encoding distinct; additional SSRCs must not silently overwrite evidence.
+      const prefix = `outboundVideo.${entry.id}`;
+      for (const field of [
+        'timestamp', 'ssrc', 'framesEncoded', 'framesSent', 'bytesSent',
+        'totalEncodeTime', 'framesPerSecond', 'frameWidth', 'frameHeight',
+      ]) {
+        stats[`${prefix}.${field}`] = finiteNumber(entry[field]);
+      }
+      stats[`${prefix}.encoderImplementation`] = entry.encoderImplementation ?? null;
+      stats[`${prefix}.qualityLimitationReason`] = entry.qualityLimitationReason ?? null;
+      stats[`${prefix}.codec`] = codec?.mimeType ?? null;
+      stats[`${prefix}.codecParameters`] = codec?.sdpFmtpLine ?? null;
       stats.outboundBytes = finiteNumber(entry.bytesSent);
       stats.outboundFramesEncoded = finiteNumber(entry.framesEncoded);
       stats.outboundFramesPerSecond = finiteNumber(entry.framesPerSecond);
