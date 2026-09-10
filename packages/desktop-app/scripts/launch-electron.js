@@ -109,6 +109,9 @@ const packageDir = path.resolve(__dirname, '..');
 let resolvedMainEntry = rawArgs[0];
 if (env.AGLIT_ELECTRON_DIST_DIR) {
   resolvedMainEntry = resolveElectronMainEntry({ packageDir });
+  if (path.basename(rawArgs[0]) === 'runtime-supervisor.js') {
+    resolvedMainEntry = path.join(path.dirname(resolvedMainEntry), 'runtime-supervisor.js');
+  }
 }
 if (!path.isAbsolute(resolvedMainEntry)) {
   resolvedMainEntry = path.resolve(process.cwd(), resolvedMainEntry);
@@ -264,7 +267,12 @@ function spawnElectron() {
       `AGLIT_SUPERVISED_GENERATION=${env.AGLIT_SUPERVISED_GENERATION || ''} ` +
       `AGLIT_DEPLOY_GENERATION_ID=${env.AGLIT_DEPLOY_GENERATION_ID || ''}`
   );
-  currentChild = spawn(electronBin, args, { stdio: 'inherit', env });
+  currentChild = spawn(electronBin, args, {
+    stdio: process.send ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit', env,
+  });
+  currentChild.on('message', message => {
+    if (process.connected) process.send?.(message);
+  });
   console.log(`[launch-electron] Spawned Electron pid=${currentChild.pid ?? 'unknown'}`);
   currentChild.on('exit', (code, signal) => {
     console.log(
@@ -292,6 +300,9 @@ function shutdown(signal) {
 }
 
 process.on('exit', releaseDevLauncherLock);
+process.on('message', message => {
+  if (currentChild?.connected) currentChild.send(message);
+});
 
 spawnElectron();
 

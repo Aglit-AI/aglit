@@ -54,7 +54,8 @@ const defaultAgents = (() => {
 })();
 
 export const containerPrewarmConfig: ContainerPrewarmConfig = {
-  enabled: forceDesktopPrewarm || process.env.AGLIT_CONTAINER_WARM_ENABLED === '1',
+  enabled: process.env.AGLIT_CONTAINER_WARM_ENABLED !== '0' &&
+    (forceDesktopPrewarm || process.env.AGLIT_CONTAINER_WARM_ENABLED === '1'),
   warmContainersPerAgent: toNumber(process.env.AGLIT_CONTAINER_WARM_PER_AGENT, 1),
   defaultAgents,
   idleTtlMs: toNumber(process.env.AGLIT_CONTAINER_WARM_IDLE_TTL_MS, 5 * 60 * 1000),
@@ -69,11 +70,11 @@ export const containerPrewarmConfig: ContainerPrewarmConfig = {
 
 export const isContainerPrewarmEnabled = (): boolean => {
   // Check environment variable directly to handle runtime changes (e.g., CLI setting it to '0')
-  if (forceDesktopPrewarm) {
-    return true;
-  }
   if (process.env.AGLIT_CONTAINER_WARM_ENABLED === '0') {
     return false;
+  }
+  if (forceDesktopPrewarm) {
+    return true;
   }
   return containerPrewarmConfig.enabled;
 };

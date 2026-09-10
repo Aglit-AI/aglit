@@ -37,6 +37,7 @@ import {
 } from '../api/src/services/sdk/local-sdk-server';
 import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
+import { assertIsolatedDevUserDataPath } from '../shared/user-data-isolation';
 import { matchDesktopCaptureScreenSource } from './desktop-capture-source-resolver';
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
@@ -379,34 +380,24 @@ let proactiveIdleLastSentAt = 0;
 const STARTUP_PROFILE_T0_MS = Date.now();
 // Get user data path with tilde expansion (env may not be loaded yet)
 // This constructs the expected Electron userData path before app is loaded
-function shouldUsePackagedUserDataInDevEarly(): boolean {
-  const explicit = (process.env.AGLIT_DEV_USE_PACKAGED_USER_DATA || '').trim().toLowerCase();
-  if (explicit === '0' || explicit === 'false' || explicit === 'no') {
-    return false;
-  }
-  return explicit === '1' || explicit === 'true' || explicit === 'yes';
-}
-
+// Shared task data uses the packaged remote API; early runtime paths stay isolated.
 function resolveUserDataAppNameEarly(): string {
-  if (isDevModeEarly() && !shouldUsePackagedUserDataInDevEarly()) {
+  if (isDevModeEarly()) {
     return 'Aglit AI (Dev)';
   }
   return 'Aglit AI';
 }
 
 function rewriteManagedDevUserDataPathEarly(userDataPath: string): string {
-  if (!shouldUsePackagedUserDataInDevEarly()) {
-    return userDataPath;
+  const packaged = process.platform === 'darwin'
+    ? path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI')
+    : process.platform === 'win32'
+      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Aglit AI')
+      : path.join(os.homedir(), '.config', 'Aglit AI');
+  if (isDevModeEarly()) {
+    assertIsolatedDevUserDataPath(userDataPath, packaged);
   }
-  const normalized = path.resolve(userDataPath).replace(/[\\/]+$/, '');
-  if (!normalized.endsWith(`${path.sep}Aglit AI (Dev)`)) {
-    return userDataPath;
-  }
-  const packaged = path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI');
-  if (!fs.existsSync(path.join(packaged, 'storage-v2.sqlite'))) {
-    return userDataPath;
-  }
-  return packaged;
+  return userDataPath;
 }
 
 function getUserDataPathEarly(): string {
@@ -423,12 +414,12 @@ function getUserDataPathEarly(): string {
   // Linux: ~/.config/{app.name}
   const appName = resolveUserDataAppNameEarly();
   if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support', appName);
+    return rewriteManagedDevUserDataPathEarly(path.join(os.homedir(), 'Library', 'Application Support', appName));
   } else if (process.platform === 'win32') {
     const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-    return path.join(appData, appName);
+    return rewriteManagedDevUserDataPathEarly(path.join(appData, appName));
   } else {
-    return path.join(os.homedir(), '.config', appName);
+    return rewriteManagedDevUserDataPathEarly(path.join(os.homedir(), '.config', appName));
   }
 }
 
@@ -1670,13 +1661,15 @@ const cleanupStaleStartupListeners = async (): Promise<void> => {
 
 // Providers now execute on the host; disable container prewarming by default.
 if (!process.env.AGLIT_CONTAINER_WARM_ENABLED) {
-  process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
+  process.env.AGLIT_CONTAINER_WARM_ENABLED =
+    process.env.AGLIT_DESKTOP_CONTAINER_PREWARM === '1' ? '1' : '0';
 }
 
-// Containers page still benefits from a warm session, so force desktop prewarming for the
-// terminal-profile agent even though the global flag defaults to disabled.
+// Container tools start their backend on demand. Do not launch Podman and its
+// polling/build work for every desktop generation when no container is requested.
+// Explicitly configured prewarming remains available.
 if (!process.env.AGLIT_DESKTOP_CONTAINER_PREWARM) {
-  process.env.AGLIT_DESKTOP_CONTAINER_PREWARM = '1';
+  process.env.AGLIT_DESKTOP_CONTAINER_PREWARM = '0';
 }
 // Conditional Electron imports - only when running in Electron context
 let BrowserWindow: any,
@@ -1729,10 +1722,13 @@ try {
     ''
   ).trim();
   if (userDataOverride) {
+    const resolved = userDataOverride.startsWith('~/')
+      ? path.join(os.homedir(), userDataOverride.slice(2))
+      : userDataOverride;
+    // Reject conflicting ownership before creation; never swallow this guard in
+    // the best-effort Electron profile setup below.
+    rewriteManagedDevUserDataPathEarly(resolved);
     try {
-      const resolved = userDataOverride.startsWith('~/')
-        ? path.join(os.homedir(), userDataOverride.slice(2))
-        : userDataOverride;
       fs.mkdirSync(resolved, { recursive: true });
       app.setPath('userData', resolved);
     } catch (error) {

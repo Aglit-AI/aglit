@@ -16,7 +16,8 @@ allowBuilds:
   '@openapitools/openapi-generator-cli': true
   '@qwen-code/audio-capture': true
   '@swc/core': true
-  better-sqlite3: true
+  # v13 ships N-API prebuilds; pnpm's implicit node-gyp fallback needs no build.
+  better-sqlite3: false
   classic-level: true
   cloudflared: true
   electron: true

@@ -362,7 +362,9 @@ const isRequiredOnlyObjectConstraint = schema => {
   if (!Array.isArray(schema.required) || schema.required.length === 0) return false;
   return (
     schema.type === undefined &&
-    schema.properties === undefined &&
+    (schema.properties === undefined || Object.values(schema.properties).every(
+      property => property && typeof property === 'object' && Object.keys(property).every(key => key === 'const')
+    )) &&
     schema.$ref === undefined &&
     schema.oneOf === undefined &&
     schema.anyOf === undefined &&
@@ -379,7 +381,11 @@ const resolveObjectConstraintUnions = (schema, unionKey) => {
   const baseRequired = Array.isArray(schema.required) ? schema.required : [];
   return variants.map(variant => {
     const mergedRequired = Array.from(new Set([...baseRequired, ...variant.required]));
-    const normalized = { ...schema, [unionKey]: undefined, required: mergedRequired };
+    const properties = { ...schema.properties };
+    for (const [key, refinement] of Object.entries(variant.properties || {})) {
+      properties[key] = { ...properties[key], ...refinement };
+    }
+    const normalized = { ...schema, properties, [unionKey]: undefined, required: mergedRequired };
     return normalized;
   });
 };
@@ -970,9 +976,12 @@ const generateToolSchemas = () => {
           const definitionName = reference.split('/').at(-1);
           const definition = definitionName ? allDefs[definitionName] : null;
           if (!definition) continue;
-          actionInputSchemas[action] = flattenSchemaForRuntime(
+          // Execution validation must retain required-target alternatives and
+          // literal constraints. Provider-facing flattening is presentation only.
+          actionInputSchemas[action] = resolveRefs(
             definition,
             allDefs,
+            new Set(),
             `${toolId}.${action}`
           );
         }

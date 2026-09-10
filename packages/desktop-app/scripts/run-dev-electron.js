@@ -1,4 +1,4 @@
-const { spawn, spawnSync } = require('child_process');
+const { spawnSync } = require('child_process');
 const { randomUUID } = require('crypto');
 const path = require('path');
 const fs = require('fs');
@@ -6,7 +6,12 @@ const dotenv = require('dotenv');
 const { prepareDevElectronDist } = require('./prepare-dev-electron-dist');
 const { applyDevUserDataIsolation } = require('./dev-user-data');
 
-const args = process.argv.slice(2);
+if (process.argv.length > 2) {
+  throw new Error('run-dev-electron.js takes no arguments; configure development through AGLIT_DEV_* environment options.');
+}
+// This launcher is exclusively for local development. A managed terminal can
+// inherit NODE_ENV=production; never let that select production data or startup.
+process.env.NODE_ENV = 'development';
 const envFile = path.resolve(__dirname, '..', '..', '..', '.env.development');
 const platformSuffix =
   process.platform === 'darwin'
@@ -57,9 +62,7 @@ const env = {
   AGLIT_DESKTOP_DIST_DIR: 'packages/desktop-app/dist-dev',
   AGLIT_ELECTRON_DIST_DIR: process.env.AGLIT_ELECTRON_DIST_DIR || 'dist-dev-electron',
   AGLIT_DISABLE_DIST_CACHE: '1',
-  // Every nodemon watcher owns one launcher lineage. Nodemon can leave the previous
-  // command's shell behind during a rebuild; the stable lineage lets the replacement
-  // retire only its own orphan without disrupting another agent's healthy dev stack.
+  // Each watcher has one stable launcher lineage for ownership diagnostics.
   AGLIT_DEV_ELECTRON_WATCHER_ID: process.env.AGLIT_DEV_ELECTRON_WATCHER_ID || randomUUID(),
 };
 if (env.NODE_ENV !== 'production') {
@@ -122,6 +125,7 @@ if (process.platform === 'darwin') {
       }
     }
   } catch (error) {
+    if (error.code === 'AGLIT_DEV_DIST_IN_USE') throw error;
     console.warn(
       '⚠️ Failed to prepare custom Electron dev bundle; continuing with default.',
       error
@@ -136,41 +140,6 @@ try {
   process.exit(1);
 }
 
-const nodemonBin = require.resolve('nodemon/bin/nodemon.js');
-const nodemonArgs = [...args];
-
-// An explicit proof run must survive unrelated edits in the shared workspace.
-// Keep nodemon's manual `rs` command available; ordinary dev still reloads automatically.
-if (process.env.AGLIT_DEV_AUTO_RESTART === '0') {
-  nodemonArgs.push('--ignore', '**/*');
-  console.log(
-    '[run-dev-electron] Validation mode: automatic Electron restarts are deferred. Type rs to rebuild/restart after edits; restart dev without AGLIT_DEV_AUTO_RESTART=0 to restore automatic reloads.'
-  );
-}
-
-if (skipElectronTypecheck && !nodemonArgs.includes('--exec')) {
-  const fastExecCommand = [
-    'node scripts/build-electron-main.js',
-    'node scripts/build-mcp-stdio-server.js',
-    'node scripts/sync-runtime-scripts.js',
-    'node scripts/launch-electron.js dist-electron/desktop-app/electron/main.js',
-  ].join(' && ');
-  nodemonArgs.push('--exec', fastExecCommand);
-  console.log(
-    '[run-dev-electron] Fast dev mode: skipping blocking Electron/API type checks and reusing existing build output.'
-  );
-} else if (runStrictElectronTypecheck) {
-  console.log('[run-dev-electron] Strict dev mode: blocking on Electron/API type checks.');
-}
-
-const child = spawn(process.execPath, [nodemonBin, ...nodemonArgs], {
-  stdio: 'inherit',
-  env,
+require('./dev-electron-watcher').runDevElectronWatcher(env, {
+  strict: runStrictElectronTypecheck,
 });
-
-child.on('exit', code => {
-  process.exit(code ?? 0);
-});
-
-process.on('SIGINT', () => child.kill('SIGINT'));
-process.on('SIGTERM', () => child.kill('SIGTERM'));

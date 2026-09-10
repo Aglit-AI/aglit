@@ -85,11 +85,8 @@ acquire_dev_stack_lock() {
   exit 1
 }
 
-if is_requested_stack_healthy; then
-  echo "Reusing healthy shared local Public API stack."
-  exit 0
-fi
-
+# A healthy stack without a launcher still needs an owner to notice later worker loss.
+# Lock contention reuses the existing supervisor; a newly acquired owner monitors services.
 acquire_dev_stack_lock
 trap release_dev_stack_lock EXIT
 trap 'exit 130' INT
@@ -101,26 +98,57 @@ fi
 
 cd "$PROJECT_ROOT"
 
-public_api_healthy=0
-model_proxy_healthy=0
-if is_public_api_stack_healthy; then
-  public_api_healthy=1
-fi
-if is_port_listening "$MODEL_PROXY_PORT"; then
-  model_proxy_healthy=1
-fi
+# Each service has its own recovery loop. Losing the public owner must not kill the
+# model proxy (and active providers), or leave a live wrapper holding an idle lock.
+stop_owned_tree() {
+  local pid="$1" child
+  for child in $(pgrep -P "$pid" 2>/dev/null || true); do
+    stop_owned_tree "$child"
+  done
+  kill -TERM "$pid" 2>/dev/null || true
+}
 
-if [[ "${AGLIT_PUBLIC_API_DEV_WITH_MODEL_PROXY:-1}" != "1" ]]; then
-  pnpm --filter @aglit-ai/public-api run dev
-elif [[ "$public_api_healthy" == "1" && "$model_proxy_healthy" != "1" ]]; then
-  echo "Reusing the shared Public API workers and starting only the missing model proxy."
-  pnpm exec tsx packages/model-proxy-service/src/server.ts
-elif [[ "$public_api_healthy" != "1" && "$model_proxy_healthy" == "1" ]]; then
-  echo "Reusing the shared model proxy and starting only the missing Public API workers."
-  pnpm --filter @aglit-ai/public-api run dev
-else
-  pnpm exec concurrently -k \
-    -n model-proxy,public-api -c yellow,cyan \
-    "pnpm exec tsx packages/model-proxy-service/src/server.ts" \
-    "pnpm --filter @aglit-ai/public-api run dev"
+supervise_service() (
+  local service="$1" child_pid="" status=0
+  shift
+  trap 'if [[ -n "$child_pid" ]]; then stop_owned_tree "$child_pid"; wait "$child_pid" 2>/dev/null || true; fi; exit 0' INT TERM HUP
+  while true; do
+    # Reuse an already-running sibling; acquire it only after its listeners disappear.
+    if [[ "$service" == "public-api" ]]; then
+      if is_public_api_stack_healthy; then sleep 2; continue; fi
+      # A live dev-local owner handles worker exits itself. Never compete with warmup.
+      if node -e 'const fs=require("fs");try {const lock=JSON.parse(fs.readFileSync(".dev-locks/public-api-dev.lock.json","utf8"));process.kill(lock.pid,0)} catch {process.exit(1)}'; then
+        sleep 2
+        continue
+      fi
+    elif is_port_listening "$MODEL_PROXY_PORT"; then
+      sleep 2
+      continue
+    fi
+    echo "[$(date -u +%FT%TZ)] Starting missing $service service."
+    "$@" &
+    child_pid=$!
+    status=0
+    wait "$child_pid" || status=$?
+    child_pid=""
+    echo "[$(date -u +%FT%TZ)] $service exited ($status); retrying in 2s." >&2
+    sleep 2
+  done
+)
+
+supervisor_pids=()
+stop_stack() {
+  trap '' INT TERM HUP
+  for pid in "${supervisor_pids[@]}"; do kill -TERM "$pid" 2>/dev/null || true; done
+  for pid in "${supervisor_pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+}
+trap 'stop_stack; exit 130' INT
+trap 'stop_stack; exit 143' TERM HUP
+
+supervise_service public-api pnpm --filter @aglit-ai/public-api run dev &
+supervisor_pids+=("$!")
+if [[ "${AGLIT_PUBLIC_API_DEV_WITH_MODEL_PROXY:-1}" == "1" ]]; then
+  supervise_service model-proxy pnpm exec tsx packages/model-proxy-service/src/server.ts &
+  supervisor_pids+=("$!")
 fi
+wait

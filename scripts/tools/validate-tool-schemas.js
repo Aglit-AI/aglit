@@ -1,126 +1,62 @@
 #!/usr/bin/env node
 
-/**
- * Validates tool schemas for Gemini compatibility.
- *
- * Gemini's function calling API does not support:
- * - $ref (JSON Schema references)
- * - anyOf, oneOf, allOf (union types)
- *
- * This script checks tool schemas and fails if any incompatible constructs are found.
- */
-
+// Provider-facing schemas are flattened for Gemini. Exact action schemas retain
+// unions for execution validation and must not be flattened to satisfy this check.
 const fs = require('fs');
 const path = require('path');
+const ts = require('typescript');
+const FORBIDDEN_KEYS = new Set(['$ref', 'anyOf', 'oneOf', 'allOf']);
 
-const TOOL_SCHEMAS_PATH = path.join(__dirname, '..', '..', 'packages', 'types', 'schema', 'tool-schemas');
-const FORBIDDEN_KEYS = ['$ref', 'anyOf', 'oneOf', 'allOf'];
-
-function findForbiddenKeys(obj, path = '', results = []) {
-  if (obj === null || typeof obj !== 'object') {
-    return results;
+function findForbiddenKeys(value, location, issues = []) {
+  if (!value || typeof value !== 'object') return issues;
+  for (const [key, child] of Object.entries(value)) {
+    const childPath = `${location}.${key}`;
+    if (FORBIDDEN_KEYS.has(key)) issues.push(childPath);
+    findForbiddenKeys(child, childPath, issues);
   }
-
-  if (Array.isArray(obj)) {
-    obj.forEach((item, index) => {
-      findForbiddenKeys(item, `${path}[${index}]`, results);
-    });
-  } else {
-    for (const [key, value] of Object.entries(obj)) {
-      const currentPath = path ? `${path}.${key}` : key;
-
-      if (FORBIDDEN_KEYS.includes(key)) {
-        results.push({
-          key,
-          path: currentPath,
-          value: typeof value === 'string' ? value : JSON.stringify(value).substring(0, 100)
-        });
-      }
-
-      findForbiddenKeys(value, currentPath, results);
-    }
-  }
-
-  return results;
+  return issues;
 }
 
-function validateYamlFile(filePath) {
-  // We'll check the raw file content for forbidden patterns
-  // This works for both YAML and generated JSON/TS files
-  const content = fs.readFileSync(filePath, 'utf8');
-  const issues = [];
-
-  for (const key of FORBIDDEN_KEYS) {
-    // Check for the key in various formats
-    const patterns = [
-      new RegExp(`"\\${key}"\\s*:`, 'g'),  // "$ref":
-      new RegExp(`'\\${key}'\\s*:`, 'g'),  // '$ref':
-      new RegExp(`^\\s*\\${key}\\s*:`, 'gm'), // $ref: (YAML style)
-    ];
-
-    for (const pattern of patterns) {
-      const matches = content.match(pattern);
-      if (matches) {
-        issues.push({
-          file: filePath,
-          key,
-          count: matches.length
-        });
-        break;
+function validateGeneratedSchemas(content) {
+  const source = ts.createSourceFile('tool-schemas.ts', content, ts.ScriptTarget.Latest, true);
+  let schemas;
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (declaration.name.getText(source) !== 'TOOL_SCHEMAS') continue;
+      if (!declaration.initializer || !ts.isObjectLiteralExpression(declaration.initializer)) {
+        throw new Error('TOOL_SCHEMAS must be a generated JSON object');
       }
+      schemas = JSON.parse(declaration.initializer.getText(source));
     }
   }
-
+  if (!schemas || !Object.keys(schemas).length) throw new Error('Generated TOOL_SCHEMAS is missing or empty');
+  const issues = [];
+  for (const [toolId, definition] of Object.entries(schemas)) {
+    if (!definition || !Object.hasOwn(definition, 'inputSchema')) {
+      throw new Error(`${toolId} is missing its provider input schema`);
+    }
+    findForbiddenKeys(definition.inputSchema, `${toolId}.inputSchema`, issues);
+    findForbiddenKeys(definition.outputSchema, `${toolId}.outputSchema`, issues);
+  }
   return issues;
 }
 
 function main() {
-  console.log('Validating tool schemas for Gemini compatibility...\n');
-
-  const allIssues = [];
-
-  // Only check the generated TypeScript file.
-  // Source YAML files can use $ref - the sync script resolves them.
-  // We only need to ensure the generated output is Gemini-compatible.
-  const generatedTsPath = path.join(
-    __dirname,
-    '..',
-    '..',
-    'packages',
-    'types',
-    'src',
-    'generated',
-    'tool-schemas.ts'
-  );
-  if (fs.existsSync(generatedTsPath)) {
-    const issues = validateYamlFile(generatedTsPath);
-    allIssues.push(...issues);
-  } else {
-    console.error('❌ Generated tool schemas file not found at:');
-    console.error(`   ${generatedTsPath}`);
-    console.error('\nRun "node scripts/sync/sync-tool-interface.js" to generate it.\n');
-    process.exit(1);
-  }
-
-  if (allIssues.length > 0) {
-    console.error('❌ Found Gemini-incompatible constructs in tool schemas:\n');
-
-    for (const issue of allIssues) {
-      console.error(`  ${issue.file}:`);
-      console.error(`    - "${issue.key}" found ${issue.count} time(s)`);
-      console.error('');
+  const generatedPath = path.resolve(__dirname, '../../packages/types/src/generated/tool-schemas.ts');
+  try {
+    const issues = validateGeneratedSchemas(fs.readFileSync(generatedPath, 'utf8'));
+    if (issues.length) {
+      console.error('Gemini-incompatible provider schemas:\n' + issues.join('\n'));
+      process.exitCode = 1;
+      return;
     }
-
-    console.error('Gemini function calling does not support:');
-    console.error('  - $ref (JSON Schema references) - inline the schema instead');
-    console.error('  - anyOf, oneOf, allOf (union types) - use simpler types');
-    console.error('\nPlease fix these issues before committing.\n');
-
-    process.exit(1);
+    console.log('Provider-facing tool schemas are Gemini-compatible; exact action validation is preserved.');
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
   }
-
-  console.log('✅ All tool schemas are Gemini-compatible!\n');
-  process.exit(0);
 }
 
-main();
+module.exports = { validateGeneratedSchemas };
+if (require.main === module) main();

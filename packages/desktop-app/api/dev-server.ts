@@ -27,7 +27,8 @@ import {
   type LocalSdkServerHandle,
 } from './src/services/sdk/local-sdk-server';
 import { PathManager } from './src/utils/path-manager';
-import { clearApiCache, clearApiCacheForPaths, clearApiCacheForProviderDirs } from './hmr-cache';
+import { clearApiCache, clearApiCacheForPaths, clearApiCacheForProviderDirs, isSharedDelegationContractPath } from './hmr-cache';
+import { installHotSwappableHttpHandler } from './hmr-http-handler';
 
 const SERVER_PORT = Number(process.env.SERVER_PORT || 49117);
 // Default to 0.0.0.0 in dev to avoid IPv4/IPv6 issues.
@@ -68,6 +69,7 @@ let wss: WebSocketServer;
 let cachedServices: any = null;
 let localSdkServer: LocalSdkServerHandle | null = null;
 let remoteAccessHttpServer: http.Server | null = null;
+let replaceRemoteAccessHttpHandler: ((next: http.RequestListener) => void) | null = null;
 const STT_PREWARM_RETRY_MS = Number(process.env.AGLIT_API_STT_PREWARM_RETRY_MS || 10000);
 let sttPrewarmRetryTimer: NodeJS.Timeout | null = null;
 let sttPrewarmInFlight: Promise<void> | null = null;
@@ -100,6 +102,14 @@ const routerHotSwap = new RouterHotSwapRegistry();
 function attachRemoteGatewayToCurrentServices(services: any, context: string): void {
   if (!remoteAccessHttpServer?.listening) {
     return;
+  }
+
+  // HTTP routers capture service instances at construction. Marking readiness
+  // alone leaves the remote surface on stale authorization/history code while
+  // localhost already serves the replacement graph.
+  if (replaceRemoteAccessHttpHandler) {
+    const { createRemoteAccessServer } = require('./src/remote-access-server');
+    replaceRemoteAccessHttpHandler(createRemoteAccessServer());
   }
 
   const remoteAccessService = services?.remoteAccessService;
@@ -301,7 +311,7 @@ async function startDevServer() {
   let reloadTimeout: NodeJS.Timeout | null = null;
   const pendingChanges = new Set<string>();
 
-  watcher.on('change', file => {
+  const queueReload = (file: string) => {
     const relative = path.relative(API_SRC_DIR, file);
     console.log(`[HMR] 🔄 ${relative}`);
     pendingChanges.add(file.replace(/\\/g, '/'));
@@ -313,7 +323,22 @@ async function startDevServer() {
       pendingChanges.clear();
       void reloadFromChanges(changes);
     }, 100);
-  });
+  };
+  watcher.on('change', queueReload);
+
+  // This stateless contract lives outside api/src. Rebuilding it must refresh
+  // authorization and dispatch together, including their CommonJS imports.
+  const delegationContractWatcher = chokidar.watch(
+    path.resolve(__dirname, '../../types/dist/employee-task-delegation.js'),
+    {
+      ignoreInitial: true,
+      awaitWriteFinish: { stabilityThreshold: 250, pollInterval: 100 },
+      usePolling: isWindows,
+      interval: isWindows ? 250 : undefined,
+    }
+  );
+  delegationContractWatcher.on('change', queueReload);
+  delegationContractWatcher.on('add', queueReload);
 
   console.log('[HMR Dev] ✅ Ready - edit api/src/* for fast reload');
 }
@@ -341,6 +366,9 @@ async function loadApp(isInitial: boolean = false) {
           host: remoteAccessHost,
         });
         remoteAccessHttpServer = remoteAccessResult?.server ?? remoteAccessResult ?? null;
+        if (remoteAccessHttpServer) {
+          replaceRemoteAccessHttpHandler = installHotSwappableHttpHandler(remoteAccessHttpServer);
+        }
         console.log(
           `[HMR] 🔐 Remote access gateway ready at http://${remoteAccessHost}:${remoteAccessPort}`
         );
@@ -400,6 +428,7 @@ async function reloadApp() {
     const { createApp } = require('./src/server');
     innerApp = await createApp(cachedServices, { hotSwap: routerHotSwap });
     await reloadRemoteChatServerIfRunning('app reload');
+    attachRemoteGatewayToCurrentServices(cachedServices, 'app reload');
 
     if (localSdkServer?.config?.transport === 'xpc') {
       const forceXpc = process.env.AGLIT_SDK_XPC_ONLY?.trim() === '1';
@@ -505,6 +534,7 @@ async function reloadRouters(changedFiles: string[]): Promise<boolean> {
     if (swappedPaths.length > 0) {
       console.log(`[HMR] ✅ Swapped routers: ${swappedPaths.join(', ')}`);
       await reloadRemoteChatServerIfRunning('router reload');
+      attachRemoteGatewayToCurrentServices(cachedServices, 'router reload');
       return true;
     }
   } catch (error) {
@@ -560,7 +590,8 @@ async function reloadFirstPartyTools(changedFiles: string[]): Promise<boolean> {
 
 async function reloadServices(changedFiles: string[]): Promise<boolean> {
   const serviceFiles = changedFiles.filter(
-    file => file.includes('/services/') && !file.includes('/services/tool/first-party-providers/')
+    file => isSharedDelegationContractPath(file) ||
+      (file.includes('/services/') && !file.includes('/services/tool/first-party-providers/'))
   );
   if (!serviceFiles.length) {
     return false;

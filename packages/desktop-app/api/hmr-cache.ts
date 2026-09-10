@@ -8,6 +8,10 @@
 /** Normalize a path to forward slashes for consistent matching across platforms. */
 const normalizePath = (p: string): string => p.replace(/\\/g, '/');
 
+/** Pure shared contract used by both authorization and task dispatch. */
+export const isSharedDelegationContractPath = (filePath: string): boolean =>
+  normalizePath(filePath).endsWith('/packages/types/dist/employee-task-delegation.js');
+
 const HMR_PERSISTENT_MODULE_MATCHES = [
   '/api/src/services/stt-bridge',
 ];
@@ -24,6 +28,9 @@ export function clearApiCache(): number {
 
   for (const key of Object.keys(require.cache)) {
     const nk = normalizePath(key);
+    if (isSharedDelegationContractPath(nk)) {
+      toDelete.push(key);
+    }
     if (nk.includes('/api/src/') && !nk.includes('node_modules') && !shouldPersistModule(key)) {
       toDelete.push(key);
     }

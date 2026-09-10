@@ -1,5 +1,6 @@
 const os = require('node:os');
 const path = require('node:path');
+const { assertIsolatedDevUserDataPath } = require('../shared/user-data-isolation');
 
 const ISOLATED_DEV_PORTS = Object.freeze({
   SERVER_PORT: '55217',
@@ -24,6 +25,49 @@ function getDefaultDevUserDataPath({
   return path.join(homeDir, '.config', 'Aglit AI (Dev)');
 }
 
+// Shared data is accessed through the packaged runtime's authenticated remote API.
+// It never changes the development process's database or supervisor state directory.
+function shouldUsePackagedDataOwner(env = process.env) {
+  return ['1', 'true', 'yes'].includes(
+    String(env.AGLIT_DEV_USE_PACKAGED_USER_DATA || '').trim().toLowerCase()
+  );
+}
+
+function resolveDevRemoteAccessOrigin(env = process.env) {
+  const shared = shouldUsePackagedDataOwner(env);
+  const explicitOrigin = String(env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN || '').trim();
+  const explicitPort = String(env.AGLIT_LOCAL_REMOTE_ACCESS_PORT || '').trim();
+  const defaultPort = shared ? '49118' : ISOLATED_DEV_PORTS.REMOTE_ACCESS_SERVER_PORT;
+  const value = explicitOrigin || `http://127.0.0.1:${explicitPort || defaultPort}`;
+  const url = new URL(value);
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username || url.password || url.search || url.hash || url.pathname !== '/'
+  ) {
+    throw new Error('AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN must be an HTTP(S) origin');
+  }
+  // Packaged data requires the explicit shared-data opt-in, even when a managed
+  // parent shell left its packaged origin in the development launch environment.
+  if (!shared && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && url.port === '49118') {
+    throw new Error(
+      'Packaged development data requires AGLIT_DEV_USE_PACKAGED_USER_DATA=1; remove packaged AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN/PORT overrides for isolated mode'
+    );
+  }
+  // Do not silently select an isolated runtime while claiming to share packaged data.
+  // The stable packaged remote listener owns routing across generation replacement.
+  if (shared && (
+    url.protocol !== 'http:' ||
+    !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+    url.port !== '49118' ||
+    (explicitPort && explicitPort !== '49118')
+  )) {
+    throw new Error(
+      'Shared development data requires the packaged stable remote listener on localhost:49118; remove conflicting AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN/PORT overrides'
+    );
+  }
+  return url.origin;
+}
+
 function applyDevUserDataIsolation(env = process.env, options = {}) {
   if (!options.force && String(env.NODE_ENV || '').toLowerCase() === 'production') {
     return null;
@@ -37,6 +81,19 @@ function applyDevUserDataIsolation(env = process.env, options = {}) {
   const electronUserDataPath =
     String(env.AGLIT_DEV_ELECTRON_USER_DATA_PATH || '').trim() || userDataPath;
 
+  const packagedUserDataPath = getDefaultDevUserDataPath({ ...options, env })
+    .replace(/Aglit AI \(Dev\)$/, 'Aglit AI');
+  const expandPath = value => value.startsWith('~/')
+    ? path.join(options.homeDir || os.homedir(), value.slice(2))
+    : value;
+  for (const value of [userDataPath, electronUserDataPath]) {
+    assertIsolatedDevUserDataPath(expandPath(value), packagedUserDataPath);
+  }
+  const remoteAccessOrigin = resolveDevRemoteAccessOrigin(env);
+  if (shouldUsePackagedDataOwner(env)) {
+    env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN = remoteAccessOrigin;
+  }
+
   env.AGLIT_USER_DATA_PATH = userDataPath;
   env.AGLIT_ELECTRON_USER_DATA_PATH = electronUserDataPath;
   for (const [key, fallback] of Object.entries(ISOLATED_DEV_PORTS)) {
@@ -47,4 +104,10 @@ function applyDevUserDataIsolation(env = process.env, options = {}) {
   return { userDataPath, electronUserDataPath };
 }
 
-module.exports = { applyDevUserDataIsolation, getDefaultDevUserDataPath, ISOLATED_DEV_PORTS };
+module.exports = {
+  applyDevUserDataIsolation,
+  getDefaultDevUserDataPath,
+  ISOLATED_DEV_PORTS,
+  shouldUsePackagedDataOwner,
+  resolveDevRemoteAccessOrigin,
+};

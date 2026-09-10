@@ -22,7 +22,7 @@ const getAppBundlePath = appName => path.join(DEV_ELECTRON_DIST_DIR, getAppBundl
 const getElectronCompatBundlePath = () => path.join(DEV_ELECTRON_DIST_DIR, 'Electron.app');
 const getResourcesPath = appName => path.join(getAppBundlePath(appName), 'Contents', 'Resources');
 const getMacExecutablePath = appName =>
-  path.join(getAppBundlePath(appName), 'Contents', 'MacOS', appName);
+  path.join(getAppBundlePath(appName), 'Contents', 'MacOS', 'Electron');
 const getFrameworksPath = appName => path.join(getAppBundlePath(appName), 'Contents', 'Frameworks');
 
 function signDevAppIfAvailable(appName, bundleId) {
@@ -211,10 +211,19 @@ function ensureDevRuntimeLayout(appName) {
   }
 
   const entryPackageJsonPath = path.join(appDir, 'package.json');
+  // Electron loads Resources/app even when an entry is passed on argv. Resolve
+  // that explicit entry here so the supervisor and its immutable candidates do
+  // not all fall through to the shared main.js symlink.
+  fs.writeFileSync(path.join(appDir, 'dev-entry.cjs'), [
+    "const path = require('path');",
+    "const entry = process.argv.find(arg => path.isAbsolute(arg) && ['main.js', 'runtime-supervisor.js'].includes(path.basename(arg)));",
+    "require(entry || path.join(__dirname, '../app.asar.unpacked/dist-electron/desktop-app/electron/main.js'));",
+    '',
+  ].join('\n'), 'utf8');
   const entryPackageJson = {
     name: 'aglit-ai-dev-electron-entry',
     private: true,
-    main: '../app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
+    main: './dev-entry.cjs',
   };
   fs.writeFileSync(entryPackageJsonPath, JSON.stringify(entryPackageJson, null, 2), 'utf8');
 }
@@ -410,6 +419,14 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
 
   const electronVersion = readElectronVersion();
   if (shouldReuseDist(electronVersion, appName, bundleId)) {
+    // A supervisor restart must reuse the executable retained task processes
+    // are using without rewriting its plist, resources, or signature.
+    const liveExecutables = execFileSync('/bin/ps', ['-axo', 'comm='], {
+      encoding: 'utf8', timeout: 5000,
+    }).split('\n');
+    if (liveExecutables.some(executable => executable.trim().startsWith(`${DEV_ELECTRON_DIST_DIR}/`))) {
+      return { distPath: DEV_ELECTRON_DIST_DIR, updated: false };
+    }
     ensureFrameworkLayout(appName);
     ensureElectronCompatBundleAlias(appName);
     const infoPlistPath = path.join(getAppBundlePath(appName), 'Contents', 'Info.plist');
@@ -421,6 +438,23 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
     return { distPath: DEV_ELECTRON_DIST_DIR, updated: false };
   }
 
+  // Retained native sessions can still execute Node/helpers from this bundle.
+  // Never replace the shared executable tree while any such process is alive.
+  let runningExecutables;
+  try {
+    runningExecutables = execFileSync('/bin/ps', ['-axo', 'comm='], {
+      encoding: 'utf8', timeout: 5000,
+    }).split('\n');
+  } catch (cause) {
+    const error = new Error('Cannot verify development executable ownership before replacement', { cause });
+    error.code = 'AGLIT_DEV_DIST_IN_USE';
+    throw error;
+  }
+  if (runningExecutables.some(executable => executable.trim().startsWith(`${DEV_ELECTRON_DIST_DIR}/`))) {
+    const error = new Error('Development executable bundle is still used by a live runtime or native session');
+    error.code = 'AGLIT_DEV_DIST_IN_USE';
+    throw error;
+  }
   const electronDistDir = getElectronDistDir();
   ensureDirectory(path.dirname(DEV_ELECTRON_DIST_DIR));
   const tempDistDir = fs.mkdtempSync(`${DEV_ELECTRON_DIST_DIR}-tmp-`);

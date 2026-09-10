@@ -34,6 +34,7 @@ const console = new Console({
 const { LocalViteImporterTracker } = require('./local-vite-importer-tracker');
 const { namespaceDesktopViteResponse } = require('./local-vite-response-namespace');
 const { assertLocalDevTlsCerts } = require('../../../../scripts/dev/local-aglit-dev-certs');
+const { resolveDevRemoteAccessOrigin } = require('../../../desktop-app/scripts/dev-user-data');
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 const DEV_LOCK_DIR = path.join(REPO_ROOT, '.dev-locks');
 const PUBLIC_API_DEV_LOCK_PATH = path.join(DEV_LOCK_DIR, 'public-api-dev.lock.json');
@@ -107,30 +108,32 @@ const LOCAL_DESKTOP_RUNTIME_PORT = Number.parseInt(
     '49217',
   10
 );
-const LOCAL_REMOTE_ACCESS_ORIGIN = (() => {
-  const explicitOrigin = String(process.env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN || '').trim();
-  const explicitPort = String(process.env.AGLIT_LOCAL_REMOTE_ACCESS_PORT || '').trim();
-  const value =
-    explicitOrigin ||
-    (explicitPort ? `http://127.0.0.1:${explicitPort}` : 'http://127.0.0.1:55218');
-  const url = new URL(value);
-  if (
-    !/^https?:$/.test(url.protocol) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    url.pathname !== '/'
-  ) {
-    throw new Error(`AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN must be an HTTP(S) origin: ${value}`);
-  }
-  return url.origin;
-})();
+const LOCAL_REMOTE_ACCESS_ORIGIN = resolveDevRemoteAccessOrigin(process.env);
 const localRemoteAccessUrl = new URL(LOCAL_REMOTE_ACCESS_ORIGIN);
 const LOCAL_REMOTE_ACCESS_PORT = Number.parseInt(
   localRemoteAccessUrl.port || (localRemoteAccessUrl.protocol === 'https:' ? '443' : '80'),
   10
 );
+// Bind the local transport override to its installed managed key. Other device aliases
+// must retain their own registered transport; a hostname alone never selects localhost.
+function resolveLocalRemoteAccessDeviceId() {
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(localRemoteAccessUrl.hostname)) return '';
+  const os = require('os');
+  const crypto = require('crypto');
+  const support = process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support') :
+    process.platform === 'win32' ? (process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming')) :
+    (process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'));
+  const userData = process.env.AGLIT_USER_DATA_PATH || path.join(support, 'Aglit AI (Dev)');
+  try {
+    const installed = crypto.createPublicKey(fs.readFileSync(path.join(userData, 'app-rsa-key.pem')))
+      .export({ format: 'der', type: 'spki' });
+    const registry = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'packages/public-api/src/worker/managed-device-registry.json'), 'utf8'));
+    const matches = registry.filter(entry => entry.remoteAccess?.enabled !== false && entry.deviceIdentity?.publicKey &&
+      crypto.createPublicKey(entry.deviceIdentity.publicKey).export({ format: 'der', type: 'spki' }).equals(installed));
+    return matches.length === 1 ? matches[0].deviceId : '';
+  } catch { return ''; }
+}
+const LOCAL_REMOTE_ACCESS_DEVICE_ID = resolveLocalRemoteAccessDeviceId();
 const LOCAL_DEV_BIND_HOST =
   process.env.AGLIT_LOCAL_DEV_BIND_HOST ||
   process.env.PUBLIC_API_LISTEN_IP ||
@@ -248,7 +251,9 @@ const LOCAL_OVERRIDES = {
     process.env.DEV_VITE_SERVER_URL ||
     `http://127.0.0.1:${process.env.VITE_DESKTOP_APP_PORT || process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || '5174'}`,
   DEV_SUBDOMAIN_PROXY_PORT: String(LOCAL_SUBDOMAIN_PROXY_PORT),
+  DEV_SUBDOMAIN_PROXY_UPSTREAM_ORIGIN: `http://127.0.0.1:${LOCAL_SUBDOMAIN_UPSTREAM_PORT}`,
   DEV_REMOTE_ACCESS_ORIGIN: LOCAL_REMOTE_ACCESS_ORIGIN,
+  DEV_REMOTE_ACCESS_DEVICE_ID: LOCAL_REMOTE_ACCESS_DEVICE_ID,
   REMOTE_ACCESS_SERVER_PORT: String(LOCAL_REMOTE_ACCESS_PORT),
   APNS_USE_SANDBOX: 'true', // Use sandbox APNs for iOS simulator
 };
@@ -1045,7 +1050,7 @@ function listChildPidsUnix(pid) {
   }
 }
 
-function killProcessTree(pid) {
+function killProcessTree(pid, signal = 'SIGTERM') {
   const numericPid = Number.parseInt(String(pid), 10);
   if (!Number.isFinite(numericPid) || numericPid <= 0 || numericPid === process.pid) {
     return;
@@ -1059,10 +1064,10 @@ function killProcessTree(pid) {
     return;
   }
   for (const childPid of listChildPidsUnix(numericPid)) {
-    killProcessTree(childPid);
+    killProcessTree(childPid, signal);
   }
   try {
-    process.kill(numericPid, 'SIGTERM');
+    process.kill(numericPid, signal);
   } catch {
     // Ignore if process already exited.
   }
@@ -2219,7 +2224,7 @@ function deployBundledWorkspaceDefaults() {
   );
 }
 
-function seedLocalModelCompanyAllowlist() {
+function seedLocalModelCompanyAllowlist(children, isShuttingDown) {
   if (!isolateLocalKv) {
     return;
   }
@@ -2230,21 +2235,35 @@ function seedLocalModelCompanyAllowlist() {
     'sync-model-company-allowlist-to-kv.mjs'
   );
   console.log(`${GREEN}Seeding signed-device model proxy authorization into local KV...${RESET}`);
-  const result = spawnSync(process.execPath, [syncScript, '--local'], {
+  const startedAt = Date.now();
+  const child = spawn(process.execPath, [syncScript, '--local'], {
     cwd: packageDirectory,
     env: process.env,
-    encoding: 'utf8',
+    stdio: ['ignore', 'inherit', 'inherit'],
   });
-  if (result.status !== 0) {
-    const details = String(result.stderr || result.stdout || '').trim();
-    throw new Error(
-      `Failed to seed local model proxy authorization${details ? `: ${details}` : ''}`
-    );
-  }
-  const summary = String(result.stdout || '').trim();
-  if (summary) {
-    console.log(summary);
-  }
+  children.add(child);
+  // Seed availability is not HTTP readiness. Missing authorization records continue to be
+  // denied by the existing worker middleware; never substitute permissive warmup data.
+  const timeout = setTimeout(() => {
+    console.warn('Local authorization seed exceeded 120s; stopping its process tree.');
+    killProcessTree(child.pid, 'SIGKILL');
+  }, 120_000);
+  child.once('error', error => {
+    console.warn(`Local authorization seed could not start: ${error.message}`);
+  });
+  child.once('close', code => {
+    clearTimeout(timeout);
+    children.delete(child);
+    if (isShuttingDown()) return;
+    console.log(`Local authorization seed exited (${code}) after ${Date.now() - startedAt}ms.`);
+    if (code !== 0) {
+      console.warn('Authorization seed failed; HTTP workers remain available. Retrying in 60s.');
+      const retry = setTimeout(() => {
+        if (!isShuttingDown()) seedLocalModelCompanyAllowlist(children, isShuttingDown);
+      }, 60_000);
+      retry.unref?.();
+    }
+  });
 }
 
 async function main() {
@@ -2253,6 +2272,8 @@ async function main() {
   // the healthy local worker; otherwise one failed production-backed test attempt takes every
   // local web/mobile route offline and leaves only a stale tunnel or fallback frame behind.
   verifyRemoteWranglerAuthentication();
+  // Authentication preflight precedes ownership transfer. Local authorization KV seeding
+  // runs after listeners start so a locked/slow seed cannot strand the hosted origin.
   if (!ensureSinglePublicApiDevInstance()) {
     return;
   }
@@ -2293,9 +2314,8 @@ async function main() {
   console.log('='.repeat(60));
   console.log('');
 
-  // Release only this stack's known ports after every remote-mode preflight has passed.
+  // Release only this stack's known ports after every startup preflight has passed.
   releaseDevPorts();
-  seedLocalModelCompanyAllowlist();
 
   const children = new Set();
   let shuttingDown = false;
@@ -2355,6 +2375,8 @@ async function main() {
     clearPublicApiDevLock();
     process.exit(0);
   });
+
+  seedLocalModelCompanyAllowlist(children, () => shuttingDown);
 }
 
 main().catch(error => {

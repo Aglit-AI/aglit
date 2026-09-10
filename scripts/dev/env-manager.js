@@ -24,6 +24,7 @@ const os = require('os');
 const path = require('path');
 const { createHash } = require('crypto');
 const { execSync, spawn, spawnSync } = require('child_process');
+const { parseSelectedDownloadArgs, writeSelectedEnvFile } = require('./selected-env-download');
 
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
 const ENV_SHARED = path.join(ROOT_DIR, '.env.shared');
@@ -634,7 +635,7 @@ function uploadEnvFileToGcp({ envFile, secretName, label, allowEmpty = false }) 
   console.log(`✅ Uploaded ${Object.keys(secrets).length} secrets to ${secretName}`);
 }
 
-function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = false }) {
+function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = false, selectedDownload }) {
   console.log(`☁️  Downloading ${label} secrets from Google Cloud Secret Manager...`);
   console.log(`   Project: ${GCP_PROJECT_ID}`);
   console.log(`   Secret: ${secretName}`);
@@ -646,6 +647,11 @@ function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = fal
     );
 
     const remoteSecrets = JSON.parse(secretData);
+    if (selectedDownload) {
+      writeSelectedEnvFile(selectedDownload, remoteSecrets);
+      console.log(`✅ Downloaded ${selectedDownload.selectedKeys.length} selected settings to ${selectedDownload.outputPath}`);
+      return;
+    }
     const remoteHash = hashEnvObject(remoteSecrets);
     const localSecrets = parseEnvFile(envFile);
     const localHash = hashEnvObject(localSecrets);
@@ -759,6 +765,10 @@ function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = fal
       `✅ Downloaded ${Object.keys(remoteSecrets).length} secrets to ${path.basename(envFile)}`
     );
   } catch (error) {
+    if (selectedDownload) {
+      console.error('❌ Scoped download failed; verify authentication, selected keys, and an unused output path. No credential values were logged.');
+      process.exit(1);
+    }
     if (allowMissing) {
       console.warn(`⚠️  Failed to download ${label} secrets: ${error.message}`);
       return;
@@ -960,9 +970,12 @@ function uploadToGcp(environment) {
 /**
  * Download secrets from Google Cloud Secret Manager
  */
-function downloadFromGcp(environment) {
+function downloadFromGcp(environment, selectedDownload) {
   const secretName = environment === 'prod' ? SECRET_NAME_PROD : SECRET_NAME_DEV;
   const envFile = environment === 'prod' ? ENV_PROD : ENV_DEV;
+  if (selectedDownload) {
+    return downloadEnvFileFromGcp({ envFile, secretName, label: environment, selectedDownload });
+  }
   const mobileLocalSecretName =
     environment === 'prod' ? MOBILE_ENV_LOCAL_SECRET_NAME_PROD : MOBILE_ENV_LOCAL_SECRET_NAME_DEV;
 
@@ -1166,6 +1179,8 @@ Commands:
   load <dev|prod>       Load and display merged environment variables
   upload <dev|prod>     Upload secrets to Google Cloud Secret Manager
   download <dev|prod>   Download secrets from Google Cloud Secret Manager
+  export-selected <dev|prod> --keys KEY[,KEY] --output NEW_FILE
+                       Export only selected existing local settings to a private dotenv file
   check <dev|prod>      Check local env vs Google Cloud secrets
   sync-wrangler <dev|prod>  Sync secrets to Cloudflare Workers
   stripe-listen         Start Stripe webhook forwarding for local dev
@@ -1174,6 +1189,7 @@ Examples:
   node scripts/dev/env-manager.js load dev
   node scripts/dev/env-manager.js upload prod
   node scripts/dev/env-manager.js download dev
+  node scripts/dev/env-manager.js download dev --keys GOOGLE_CLIENT_SECRET --output /private/path/google-oauth.env
   node scripts/dev/env-manager.js check dev
   node scripts/dev/env-manager.js sync-wrangler prod
   node scripts/dev/env-manager.js stripe-listen
@@ -1227,7 +1243,29 @@ switch (command) {
       console.error('❌ Please specify environment: dev or prod');
       process.exit(1);
     }
-    downloadFromGcp(environment);
+    try {
+      downloadFromGcp(environment, parseSelectedDownloadArgs(process.argv.slice(4)));
+    } catch (error) {
+      console.error(`❌ ${error.message}`);
+      process.exit(1);
+    }
+    break;
+
+  case 'export-selected':
+    if (!environment || !['dev', 'prod'].includes(environment)) {
+      console.error('❌ Please specify environment: dev or prod');
+      process.exit(1);
+    }
+    try {
+      const selectedDownload = parseSelectedDownloadArgs(process.argv.slice(4));
+      if (!selectedDownload) throw new Error('Selected export requires --keys and --output');
+      const selectedSource = environment === 'prod' ? ENV_PROD : ENV_DEV;
+      writeSelectedEnvFile(selectedDownload, parseEnvFile(selectedSource));
+      console.log(`✅ Exported ${selectedDownload.selectedKeys.length} selected settings to ${selectedDownload.outputPath}`);
+    } catch {
+      console.error('❌ Selected export failed; verify selected keys and an unused output path. No credential values were logged.');
+      process.exit(1);
+    }
     break;
 
   case 'check':

@@ -112,9 +112,6 @@ const DEV_REMOTE_ACCESS_PORT = resolvePort(process.env.REMOTE_ACCESS_SERVER_PORT
 const DEV_REMOTE_CHAT_PORT = resolvePort(process.env.REMOTE_CHAT_PORT, '49219');
 const DEV_DESKTOP_UI_PORT = resolvePort(process.env.VITE_DESKTOP_APP_PORT, '5174');
 const DEV_WEB_UI_PORT = resolvePort(process.env.VITE_WEB_APP_PORT, '5173');
-const FORCE_KILL_DUPLICATE_LISTENERS =
-  String(process.env.AGLIT_FORCE_KILL_DUPLICATE_LISTENERS || '1') !== '0';
-const FORCE_KILL_PORTS = new Set([DEV_DESKTOP_UI_PORT].filter(port => Number.isFinite(port)));
 const PRODUCTION_RESERVED_PORTS = new Set([49117, 49118, 49119]);
 
 // Windows defaults for more reliable file watching + automation
@@ -164,8 +161,9 @@ const DEV_PORTS = Array.from(
       DEV_SERVER_PORT,
       DEV_REMOTE_ACCESS_PORT,
       DEV_REMOTE_CHAT_PORT,
-      8787,
-      8788,
+      // Public API workers/HTTPS proxy have their own shared owner and lock.
+      // Desktop-only reloads must preserve that independent service lifecycle.
+      ...(DESKTOP_ONLY_MODE ? [] : [8787, 8788]),
     ].filter(
       port =>
         Number.isFinite(port) && port > 0 && !PRODUCTION_RESERVED_PORTS.has(Number(port))
@@ -546,7 +544,102 @@ async function isDesktopUiHealthy(timeoutMs = 1500) {
   }
 }
 
+function getDevPortCleanupHelpers() {
+  const isWin = process.platform === 'win32';
+  const normalizedRoot = ROOT_DIR.replace(/\\/g, '/').toLowerCase();
+  const normalizeCommand = value => (value || '').replace(/\\/g, '/').toLowerCase();
+
+  const isKnownDevProcess = (commandLine, pid) => {
+    const normalized = normalizeCommand(commandLine);
+    if (!normalized) return false;
+    if (normalized.includes(`${normalizedRoot}/`)) return true;
+    // Relative Node/pnpm commands need workspace ownership evidence too; a
+    // matching process name alone must never authorize killing another stack.
+    if (!/\b(node|pnpm|electron)\b/.test(normalized) || isWin) return false;
+    const result = spawnSync('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
+      encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const cwd = normalizeCommand((result.stdout || '').split('\n').find(line => line.startsWith('n'))?.slice(1));
+    return cwd === normalizedRoot || cwd.startsWith(`${normalizedRoot}/`);
+  };
+
+  const getCommandLineForPid = pid => {
+    if (!Number.isFinite(pid) || pid <= 0) {
+      return '';
+    }
+    if (isWin) {
+      try {
+        const psScript = [
+          `$devTargetPid = ${pid};`,
+          '$proc = Get-CimInstance Win32_Process -Filter "ProcessId=$devTargetPid" -ErrorAction SilentlyContinue;',
+          'if ($proc) { $proc.CommandLine }',
+        ].join(' ');
+        const escapedScript = psScript.replace(/"/g, '\\"');
+        return execSync(`powershell -NoProfile -Command "${escapedScript}"`, {
+          encoding: 'utf-8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+          shell: true,
+        }).trim();
+      } catch {
+        return '';
+      }
+    }
+    try {
+      return execSync(`ps -p ${pid} -o command=`, {
+        encoding: 'utf-8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+    } catch {
+      return '';
+    }
+  };
+
+  const shouldKillPid = (pid, port) => {
+    const commandLine = getCommandLineForPid(pid);
+    if (isKnownDevProcess(commandLine, pid)) {
+      return true;
+    }
+    log(
+      `  [WARN] Skipping PID ${pid} on port ${port} (not recognized as a dev process)`,
+      colors.yellow,
+      'warn'
+    );
+    return false;
+  };
+
+  const listWindowsPortPids = port => {
+    try {
+      const psScript = [
+        `$port = ${port};`,
+        '$conns = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue;',
+        '$pids = @();',
+        'foreach ($conn in $conns) { $pids += $conn.OwningProcess }',
+        '$pids | Sort-Object -Unique | ConvertTo-Json -Compress',
+      ].join(' ');
+      const escapedScript = psScript.replace(/"/g, '\\"');
+      const payload = execSync(`powershell -NoProfile -Command "${escapedScript}"`, {
+        encoding: 'utf-8',
+        stdio: 'pipe',
+        shell: true,
+      }).trim();
+      if (!payload) {
+        return [];
+      }
+      const parsed = JSON.parse(payload);
+      const values = Array.isArray(parsed) ? parsed : [parsed];
+      return values
+        .map(value => Number.parseInt(value, 10))
+        .filter(pid => Number.isFinite(pid) && pid > 0);
+    } catch {
+      return [];
+    }
+  };
+
+  return { shouldKillPid, listWindowsPortPids };
+}
+
 function killListenersOnPort(port) {
+  const { shouldKillPid, listWindowsPortPids } = getDevPortCleanupHelpers();
   const normalizedPort = Number.parseInt(port, 10);
   if (!Number.isFinite(normalizedPort) || normalizedPort <= 0) {
     return false;
@@ -557,6 +650,7 @@ function killListenersOnPort(port) {
       const pids = listWindowsPortPids(normalizedPort);
       let killed = false;
       for (const pid of pids) {
+        if (!shouldKillPid(pid, normalizedPort)) continue;
         try {
           execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'ignore' });
           killed = true;
@@ -567,13 +661,14 @@ function killListenersOnPort(port) {
       return killed;
     }
 
-    const pids = execSync(`lsof -ti:${normalizedPort}`, {
+    const pids = execSync(`lsof -nP -t -a -iTCP:${normalizedPort} -sTCP:LISTEN`, {
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'ignore'],
     })
       .trim()
       .split('\n')
-      .filter(Boolean);
+      .map(value => Number.parseInt(value, 10))
+      .filter(pid => Number.isFinite(pid) && shouldKillPid(pid, normalizedPort));
 
     if (pids.length === 0) {
       return false;
@@ -806,118 +901,7 @@ function cleanupDevPorts() {
   log('Cleaning up dev ports...', colors.yellow);
   const isWin = process.platform === 'win32';
   let killedAny = false;
-  const normalizedRoot = ROOT_DIR.replace(/\\/g, '/').toLowerCase();
-  const normalizeCommand = value => (value || '').replace(/\\/g, '/').toLowerCase();
-
-  const isKnownDevProcess = commandLine => {
-    const normalized = normalizeCommand(commandLine);
-    if (!normalized) {
-      return false;
-    }
-    if (normalized.includes(normalizedRoot)) {
-      return true;
-    }
-    if (normalized.includes('scripts/dev/dev-watch.js')) {
-      return true;
-    }
-    if (normalized.includes('run-dev-electron.js')) {
-      return true;
-    }
-    if (
-      (normalized.includes('dist-electron') || normalized.includes('dist-dev-electron')) &&
-      normalized.includes('electron')
-    ) {
-      return true;
-    }
-    if (
-      normalized.includes('pnpm') &&
-      (normalized.includes('@aglit-ai') || normalized.includes('aglit-ai'))
-    ) {
-      return true;
-    }
-    return false;
-  };
-
-  const getCommandLineForPid = pid => {
-    if (!Number.isFinite(pid) || pid <= 0) {
-      return '';
-    }
-    if (isWin) {
-      try {
-        const psScript = [
-          `$pid = ${pid};`,
-          '$proc = Get-CimInstance Win32_Process -Filter "ProcessId=$pid" -ErrorAction SilentlyContinue;',
-          'if ($proc) { $proc.CommandLine }',
-        ].join(' ');
-        const escapedScript = psScript.replace(/"/g, '\\"');
-        return execSync(`powershell -NoProfile -Command "${escapedScript}"`, {
-          encoding: 'utf-8',
-          stdio: ['ignore', 'pipe', 'ignore'],
-          shell: true,
-        }).trim();
-      } catch {
-        return '';
-      }
-    }
-    try {
-      return execSync(`ps -p ${pid} -o command=`, {
-        encoding: 'utf-8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim();
-    } catch {
-      return '';
-    }
-  };
-
-  const shouldKillPid = (pid, port) => {
-    const commandLine = getCommandLineForPid(pid);
-    if (isKnownDevProcess(commandLine)) {
-      return true;
-    }
-    if (FORCE_KILL_DUPLICATE_LISTENERS && FORCE_KILL_PORTS.has(Number(port))) {
-      log(
-        `  ⚠️ Force-killing unrecognized PID ${pid} on port ${port} to avoid duplicate listener collisions`,
-        colors.yellow,
-        'warn'
-      );
-      return true;
-    }
-    log(
-      `  [WARN] Skipping PID ${pid} on port ${port} (not recognized as a dev process)`,
-      colors.yellow,
-      'warn'
-    );
-    return false;
-  };
-
-  const listWindowsPortPids = port => {
-    try {
-      const psScript = [
-        `$port = ${port};`,
-        '$conns = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue;',
-        '$pids = @();',
-        'foreach ($conn in $conns) { $pids += $conn.OwningProcess }',
-        '$pids | Sort-Object -Unique | ConvertTo-Json -Compress',
-      ].join(' ');
-      const escapedScript = psScript.replace(/"/g, '\\"');
-      const payload = execSync(`powershell -NoProfile -Command "${escapedScript}"`, {
-        encoding: 'utf-8',
-        stdio: 'pipe',
-        shell: true,
-      }).trim();
-      if (!payload) {
-        return [];
-      }
-      const parsed = JSON.parse(payload);
-      const values = Array.isArray(parsed) ? parsed : [parsed];
-      return values
-        .map(value => Number.parseInt(value, 10))
-        .filter(pid => Number.isFinite(pid) && pid > 0);
-    } catch {
-      return [];
-    }
-  };
-
+  const { shouldKillPid, listWindowsPortPids } = getDevPortCleanupHelpers();
 
   for (const port of DEV_PORTS) {
     try {
@@ -941,7 +925,7 @@ function cleanupDevPorts() {
           killedAny = true;
         }
       } else {
-        const pids = execSync(`lsof -ti:${port}`, { encoding: 'utf-8', stdio: 'pipe' })
+        const pids = execSync(`lsof -nP -t -a -iTCP:${port} -sTCP:LISTEN`, { encoding: 'utf-8', stdio: 'pipe' })
           .trim()
           .split('\n')
           .filter(Boolean)
@@ -959,27 +943,8 @@ function cleanupDevPorts() {
     }
   }
 
-  // Also kill any stale Electron dev processes
-  try {
-    if (isWin) {
-      execSync('taskkill /F /IM electron.exe', { stdio: 'ignore' });
-    } else {
-      try {
-        execSync('pkill -f "electron dist-electron"', { stdio: 'ignore' });
-      } catch {
-        // Ignore if no legacy dev process is running.
-      }
-      try {
-        execSync('pkill -f "electron dist-dev-electron"', { stdio: 'ignore' });
-      } catch {
-        // Ignore if no isolated dev process is running.
-      }
-    }
-    log('  [OK] Killed stale Electron dev processes', colors.green);
-    killedAny = true;
-  } catch {
-    // No processes found
-  }
+  // Unbound processes are outside port cleanup ownership. In particular, never
+  // kill Electron globally: packaged runtimes and other dev sessions may coexist.
 
   if (!killedAny) {
     log('  [OK] No stale processes found', colors.green);
@@ -1005,6 +970,30 @@ async function main() {
   }
 
   try {
+    // A ready supervisor may outlive this UI/watch owner. Reuse its immutable
+    // generation and provider ownership instead of cleaning its ports or rebuilding.
+    let reuseDesktopSupervisor = false;
+    if (DESKTOP_ONLY_MODE) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${DEV_SERVER_PORT}/health`, {
+          signal: AbortSignal.timeout(5000),
+        });
+        const health = response.ok ? await response.json() : null;
+        reuseDesktopSupervisor = health?.server === 'deploy-supervisor' &&
+          health.status === 'ok' && Boolean(health.activeGenerationId) &&
+          health.generationHealth?.ok === true &&
+          health.generationHealth.mainGenerationId === health.activeGenerationId &&
+          health.generationHealth.remoteGenerationId === health.activeGenerationId;
+      } catch {
+        // An occupied API port is not permission to stop an unverified owner.
+      }
+      if (!reuseDesktopSupervisor && await isLocalPortListening(DEV_SERVER_PORT)) {
+        throw new Error('Existing desktop API is not a verified ready supervisor; preserve it and inspect its owner before startup.');
+      }
+    }
+    if (reuseDesktopSupervisor) {
+      log('Reusing ready desktop supervisor; preserving API generations and providers.', colors.green);
+    } else {
     // Clean up any stale dev processes first
     await cleanupDevPorts();
 
@@ -1043,6 +1032,8 @@ async function main() {
       );
     }
 
+    }
+
     // Start watchers with dependency order
     log('Starting development watchers...', colors.yellow);
     const watchers = [];
@@ -1079,8 +1070,15 @@ async function main() {
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
 
-    ensureApiEmitReadiness();
-    await runCommand('pnpm', ['exec', 'tsc', '-p', './api/tsconfig.json'], DESKTOP_APP_DIR, 'API-BUILD');
+    // Desktop-only Electron bundles API TypeScript directly with esbuild. A
+    // second full API tsc blocks startup on unrelated diagnostics and consumes
+    // substantial VM memory without providing its runtime implementation.
+    if (!reuseDesktopSupervisor && (!DESKTOP_ONLY_MODE || process.env.AGLIT_DEV_STRICT_ELECTRON_TSC === '1')) {
+      ensureApiEmitReadiness();
+      await runCommand('pnpm', ['exec', 'tsc', '-p', './api/tsconfig.json'], DESKTOP_APP_DIR, 'API-BUILD');
+    } else {
+      log('Desktop-only: API transpilation is handled by the Electron bundle; set AGLIT_DEV_STRICT_ELECTRON_TSC=1 for blocking type checks.', colors.dim);
+    }
 
     if (!DESKTOP_ONLY_MODE) {
       watchers.push(
@@ -1095,14 +1093,14 @@ async function main() {
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
 
-    const desktopElectronWatcher = runCommandBackground(
+    const desktopElectronWatcher = reuseDesktopSupervisor ? null : runCommandBackground(
       'pnpm',
       ['--dir', DESKTOP_APP_DIR, 'run', 'dev:electron'],
       ROOT_DIR,
       'DESKTOP-ELECTRON'
     );
-    watchers.push(desktopElectronWatcher);
-    const validationInput = process.env.AGLIT_DEV_AUTO_RESTART === '0'
+    if (desktopElectronWatcher) watchers.push(desktopElectronWatcher);
+    const validationInput = desktopElectronWatcher && process.env.AGLIT_DEV_AUTO_RESTART === '0'
       ? require('readline').createInterface({ input: process.stdin })
       : null;
     if (validationInput) {

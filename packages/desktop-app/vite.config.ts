@@ -7,6 +7,11 @@ import type { Plugin, ProxyOptions } from 'vite';
 import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
 
+const { resolveDevRemoteAccessOrigin, shouldUsePackagedDataOwner } = require('./scripts/dev-user-data') as {
+  resolveDevRemoteAccessOrigin: (env: Record<string, string | undefined>) => string;
+  shouldUsePackagedDataOwner: (env: Record<string, string | undefined>) => boolean;
+};
+
 const reactPath = path.resolve(__dirname, '../../node_modules/react');
 const reactDomPath = path.resolve(__dirname, '../../node_modules/react-dom');
 const monorepoNodeModulesPath = path.resolve(__dirname, '../../node_modules');
@@ -211,9 +216,12 @@ export default defineConfig(async ({ mode, command }) => {
   const serverPort = env.SERVER_PORT || '49117';
   const loopbackHost = env.VITE_LOOPBACK_HOST || '127.0.0.1';
   const apiBaseUrl = env.VITE_API_BASE_URL || `http://${loopbackHost}:${serverPort}`;
+  // Shared data requires the signed worker boundary even when only Vite was launched.
+  const usePublicApiDev = env.AGLIT_DEV_WITH_PUBLIC_API === '1' ||
+    (command === 'serve' && shouldUsePackagedDataOwner(env));
   const localPublicApiTarget =
     env.AGLIT_LOCAL_PUBLIC_API_ORIGIN ||
-    (env.AGLIT_DEV_WITH_PUBLIC_API === '1'
+    (usePublicApiDev
       ? `http://${loopbackHost}:${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'}`
       : apiBaseUrl);
   const publicApiTarget = isLocalDevBuild
@@ -224,12 +232,14 @@ export default defineConfig(async ({ mode, command }) => {
   const desktopPort = isLocalDevBuild
     ? '5174'
     : env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
-  const localRemoteAccessOrigin = new URL(
-    env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN ||
-      `http://${loopbackHost}:${isBundledBuild ? '49118' : '49218'}`
-  ).origin;
+  const localRemoteAccessOrigin = command === 'serve'
+    ? resolveDevRemoteAccessOrigin(env)
+    : new URL(
+        env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN ||
+          `http://${loopbackHost}:${isBundledBuild ? '49118' : '49218'}`
+      ).origin;
   const remoteAccessProxyTarget =
-    env.AGLIT_DEV_WITH_PUBLIC_API === '1' ? localPublicApiTarget : localRemoteAccessOrigin;
+    usePublicApiDev ? localPublicApiTarget : localRemoteAccessOrigin;
   const maxParallelFileOps =
     parsePositiveInteger(
       env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || env.ROLLUP_MAX_PARALLEL_FILE_OPS
@@ -351,6 +361,12 @@ export default defineConfig(async ({ mode, command }) => {
           // Ignore types package dist folder to prevent full reloads on build
           // (we resolve to source via aliases, so dist changes are irrelevant)
           '**/packages/types/dist/**',
+          // Electron/API bundles are not renderer inputs. Their large atomic rebuilds
+          // otherwise trigger Vite file work while the backend is being replaced.
+          '**/dist-electron/**',
+          '**/dist-dev-electron/**',
+          '**/packages/desktop-app/api/dist/**',
+          '**/packages/desktop-app/cli/dist/**',
           '**/.deploy-state/**',
           '**/.deploy-locks/**',
           '**/.deploy-logs/**',
