@@ -34,7 +34,7 @@ export function WaitPreviewBadge({ execution, overlay = true }: { execution: Too
   return (
     <span
       data-wait-preview-badge
-      className={`pointer-events-none absolute top-0 right-2 z-10 rounded-full border border-white/20 bg-black/75 px-2 py-1 text-[10px] font-medium tabular-nums text-white shadow-sm backdrop-blur-sm ${overlay ? '-translate-y-1/2' : ''}`}
+      className={`pointer-events-none rounded-full border border-white/20 bg-black/75 px-2 py-1 text-[10px] font-medium tabular-nums text-white shadow-sm backdrop-blur-sm ${overlay ? 'absolute top-0 right-2 z-10 -translate-y-1/2' : 'inline-flex'}`}
     >
       {execution.isError
         ? 'Wait interrupted'
