@@ -2,7 +2,8 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+import hashlib
 
 spec = importlib.util.spec_from_file_location("recovery", Path(__file__).with_name("managed-recovery-ssh-command.py"))
 recovery = importlib.util.module_from_spec(spec)
@@ -10,6 +11,17 @@ spec.loader.exec_module(recovery)
 
 
 class RecoveryBoundaryTests(unittest.TestCase):
+    def test_forward_grant_verifies_actual_runtime_before_actions(self):
+        grant = {"targetDeviceId": "9ebc83c5d85d7b0e", "managerDeviceId": "17c125cde5b5f413",
+                 "transport": "host-forward", "runtimeKeyPath": str(Path.home() / "Library/Application Support/Aglit AI/app-rsa-key.pem"),
+                 "publicKeyFingerprint": hashlib.sha256(b"verified-public-key").hexdigest()}
+        with patch.object(recovery.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"verified-public-key", b"")):
+            recovery.verify_grant(grant)
+            for changed in [{}, {**grant, "revoked": True}, {**grant, "targetDeviceId": grant["managerDeviceId"]},
+                            {**grant, "runtimeKeyPath": "/tmp/key.pem"}, {**grant, "publicKeyFingerprint": "wrong"}]:
+                with self.assertRaises(ValueError):
+                    recovery.verify_grant(changed)
+
     def test_unknown_shell_and_arguments_never_execute(self):
         runner = Mock()
         for action in ["", "sh", "disk; touch /tmp/pwned", "disk ", "health\nwhoami", "scp -t file", "processes --all"]:

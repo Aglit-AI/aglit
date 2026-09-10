@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Forced SSH command for explicitly provisioned, device diagnostics and explicitly granted repair."""
 import datetime
+import hashlib
 import json
 import os
 import signal
 import resource
+import re
 import tempfile
 from pathlib import Path
 import subprocess
@@ -17,6 +19,21 @@ COMMANDS = {
     "processes": [["/bin/ps", "-axo", "pid,ppid,user,lstart,rss,pcpu,comm"]],
     "identity": [["/bin/hostname"]],
 }
+
+
+def verify_grant(grant):
+    if (not isinstance(grant, dict) or not re.fullmatch(r"[a-f0-9]{16}", grant.get("targetDeviceId", "")) or
+            not re.fullmatch(r"[a-f0-9]{16}", grant.get("managerDeviceId", "")) or
+            grant["targetDeviceId"] == grant["managerDeviceId"] or grant.get("revoked")):
+        raise ValueError("invalid_recovery_grant")
+    if grant.get("transport") == "host-forward":
+        key = Path.home() / "Library/Application Support/Aglit AI/app-rsa-key.pem"
+        if grant.get("runtimeKeyPath") != str(key):
+            raise ValueError("runtime_user_mismatch")
+        public = subprocess.run(["/usr/bin/openssl", "pkey", "-in", str(key), "-pubout", "-outform", "DER"],
+                                check=True, capture_output=True, timeout=10).stdout
+        if hashlib.sha256(public).hexdigest() != grant.get("publicKeyFingerprint"):
+            raise ValueError("runtime_identity_mismatch")
 
 
 def execute(action, runner=subprocess.run):
@@ -88,8 +105,10 @@ def main():
     grant_path = Path(__file__).parent / "grant.json"
     try:
         grant = json.loads(grant_path.read_text())
-    except (OSError, ValueError):
-        grant = {}
+        verify_grant(grant)
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        print(json.dumps({"success": False, "error": "recovery_grant_unavailable"}))
+        return 126
     if grant.get("revoked"):
         result, status = {"success": False, "error": "grant_revoked"}, 126
     else:

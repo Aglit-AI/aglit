@@ -38,8 +38,15 @@ def main():
     parser.add_argument("--port", required=True, type=int)
     parser.add_argument("--allow-repair", action="store_true", help="Explicitly grant user-level bounded argv execution on this target guest")
     parser.add_argument("--revoke", action="store_true", help="Revoke this exact diagnostic grant and callback")
+    parser.add_argument("--windows-target-host", help="Operator SSH user@host for the registered Windows Hyper-V host")
+    parser.add_argument("--windows-runtime-user", default="User", help="Explicit existing Windows application runtime user")
+    parser.add_argument("--mac-target-host", help="Operator SSH user@host for manager-originated macOS recovery")
+    parser.add_argument("--mac-target-ssh-host", help="Explicit macOS runtime user@private-guest-ip")
+    parser.add_argument("--mac-target-host-key-alias", help="Existing pinned macOS guest SSH alias")
+    parser.add_argument("--preflight", action="store_true", help="Verify Windows target/manager identities without creating grants")
+    parser.add_argument("--resume", action="store_true", help="Resume this exact partially provisioned Windows recovery grant")
     args = parser.parse_args()
-    if sys.platform != "darwin" or not 49152 <= args.port <= 65535:
+    if (sys.platform != "darwin" and not args.windows_target_host) or not 49152 <= args.port <= 65535:
         parser.error("Requires a macOS target guest and a private port in 49152..65535")
     for value in [args.target_device_id, args.manager_device_id, args.manager_host_key_alias]:
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}", value):
@@ -50,6 +57,28 @@ def main():
     if args.target_device_id == args.manager_device_id:
         parser.error("Manager and target must be distinct")
     root = Path(__file__).resolve().parents[2]
+    if args.mac_target_host and args.windows_target_host:
+        parser.error("Choose exactly one target platform")
+    if args.mac_target_host:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+@[a-zA-Z0-9][a-zA-Z0-9.:-]*", args.mac_target_host):
+            parser.error("macOS host must be explicit user@host")
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("mac_recovery", Path(__file__).with_name("setup-managed-recovery-mac.py"))
+        adapter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(adapter)
+        adapter.mac_setup(args, root)
+        return
+    if args.windows_target_host:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+@[a-zA-Z0-9][a-zA-Z0-9.:-]*", args.windows_target_host):
+            parser.error("Windows host must be explicit user@host")
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("windows_recovery", Path(__file__).with_name("setup-managed-recovery-windows.py"))
+        adapter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(adapter)
+        adapter.windows_setup(args, root)
+        return
+    if args.preflight or args.resume:
+        parser.error("--preflight/--resume require an operator target host")
     registry = json.loads((root / "packages/public-api/src/worker/managed-device-registry.json").read_text())
 
     def device(device_id):
