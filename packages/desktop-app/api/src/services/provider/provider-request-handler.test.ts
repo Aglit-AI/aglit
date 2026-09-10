@@ -774,6 +774,7 @@ describe('resolveAglitPublicModelProxyAccessToken', () => {
     delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
     delete process.env.AGLIT_DEV_MODEL_PROXY_EMAIL;
     delete process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
+    delete process.env.AGLIT_MANAGED_DEVICE;
 
     const storageManager = {
       get: jest.fn().mockResolvedValue({
@@ -806,7 +807,7 @@ describe('resolveAglitPublicModelProxyAccessToken', () => {
     });
   });
 
-  it('mints a managed device model proxy token before desktop OAuth fallback', async () => {
+  it('rejects managed device signing material when desktop OAuth is unavailable', async () => {
     process.env.NODE_ENV = 'production';
     process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY = 'x'.repeat(64);
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = '7ff0961a4b103a28';
@@ -832,12 +833,11 @@ describe('resolveAglitPublicModelProxyAccessToken', () => {
     const resolution = await resolveAglitPublicModelProxyAccessToken(storageManager as any, null);
 
     expect(storageManager.get).not.toHaveBeenCalled();
-    expect(resolution.source).toBe('managed-device-identity');
-    expect(resolution.token).toMatch(/^aglit_model_proxy_v1\./);
+    expect(resolution.source).toBeNull();
+    expect(resolution.token).toBeNull();
     expect(resolution.diagnostics).toMatchObject({
       hasRequestScopedToken: false,
       hasEnvToken: false,
-      hasManagedDeviceIdentityToken: true,
       hasDesktopOAuthToken: false,
       managedDeviceId: '7ff0961a4b103a28',
     });
@@ -848,6 +848,7 @@ describe('resolveAglitPublicModelProxyAccessToken', () => {
     delete process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY;
     delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
     delete process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
+    delete process.env.AGLIT_MANAGED_DEVICE;
 
     const resolution = await resolveAglitPublicModelProxyAccessToken(
       { get: jest.fn().mockResolvedValue(null) } as any,
