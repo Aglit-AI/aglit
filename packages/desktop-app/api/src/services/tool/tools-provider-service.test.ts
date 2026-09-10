@@ -160,6 +160,31 @@ describe('ToolsProviderService Integration', () => {
   });
 
   describe('executeTool', () => {
+    it.each(
+      ['agent_coordination', 'task_provider_recovery', 'hidden_queued_user_message']
+        .flatMap(source => [false, true].map(withHuman => ({ source, withHuman })))
+    )('preserves internal updates without relabeling user input ($source, human=$withHuman)', async ({ source, withHuman }) => {
+      mockFirstParty.getProviderDescriptors.mockResolvedValue([
+        { id: 'p1', displayName: 'First Party', originalId: 'system', type: 'first-party' },
+      ]);
+      mockFirstParty.executeTool.mockResolvedValue({ content: [{ type: 'text', text: 'executed' }] });
+      const pendingService = {
+        consumeAllEntries: jest.fn().mockReturnValueOnce([
+          { message: 'Cleanup correction', source },
+          ...(withHuman ? [{ message: 'Please stop', source: 'queued_user_message' }] : []),
+        ]).mockReturnValue([]),
+      };
+      (service as any).pendingUserMessageService = pendingService;
+      const result = await service.executeTool('p1_file', { action: 'view' }, {
+        sessionId: 'recipient', agentId: 'root-agent', source: 'mcp_stdio',
+      } as any);
+      expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(withHuman ? 0 : 1);
+      expect(result._meta?.x_aglit_user_msg).toBe(withHuman ? 'Please stop' : undefined);
+      expect(JSON.stringify(result.content)).toContain('[INTERNAL UPDATES]');
+      expect(JSON.stringify(result.content)).toContain('Cleanup correction');
+      if (!withHuman) expect(JSON.stringify(result.content)).not.toContain('[USER MESSAGE]');
+    });
+
     it('does not poll unchanged todos or demand redundant views during ordinary tool work', async () => {
       const getSummary = jest.fn().mockResolvedValue({ unresolvedItems: [{ status: 'pending' }] });
       (service as any).sessionTodoService = { getSummary };
@@ -284,7 +309,7 @@ describe('ToolsProviderService Integration', () => {
 
     it('does not consume pending message on queue_message action', async () => {
       const pendingService = {
-        consumeAll: jest.fn().mockReturnValue(['queued message']),
+        consumeAllEntries: jest.fn().mockReturnValue([{ message: 'queued message' }]),
       };
 
       mockFirstParty.getProviderDescriptors.mockResolvedValue([
@@ -316,12 +341,12 @@ describe('ToolsProviderService Integration', () => {
         { sessionId: 'abc', source: 'mcp_stdio' } as any
       );
 
-      expect(pendingService.consumeAll).not.toHaveBeenCalled();
+      expect(pendingService.consumeAllEntries).not.toHaveBeenCalled();
     });
 
     it('does not consume pending messages for hidden UI startup tools', async () => {
       const pendingService = {
-        consumeAll: jest.fn().mockReturnValue(['do the real user request']),
+        consumeAllEntries: jest.fn().mockReturnValue([{ message: 'do the real user request' }]),
       };
 
       mockFirstParty.getProviderDescriptors.mockResolvedValue([
@@ -361,14 +386,14 @@ describe('ToolsProviderService Integration', () => {
         } as any
       );
 
-      expect(pendingService.consumeAll).not.toHaveBeenCalled();
+      expect(pendingService.consumeAllEntries).not.toHaveBeenCalled();
       expect(result._meta?.x_aglit_user_msg).toBeUndefined();
     });
 
     it.each([undefined, 'sdk', 'user', 'provider_read_mirror', 'provider_native_search_mirror'])(
       'leaves pending input intact for an observer with source %s',
       async source => {
-        const pendingService = { consumeAll: jest.fn().mockReturnValue(['user correction']) };
+        const pendingService = { consumeAllEntries: jest.fn().mockReturnValue([{ message: 'user correction' }]) };
         mockFirstParty.getProviderDescriptors.mockResolvedValue([
           { id: 'p1', displayName: 'First Party', originalId: 'system', type: 'first-party' },
         ]);
@@ -389,14 +414,14 @@ describe('ToolsProviderService Integration', () => {
           { id: 'observer', sessionId: 'abc', source }
         );
         expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(1);
-        expect(pendingService.consumeAll).not.toHaveBeenCalled();
+        expect(pendingService.consumeAllEntries).not.toHaveBeenCalled();
         expect(result._meta?.x_aglit_user_msg).toBeUndefined();
       }
     );
 
     it('skips a stale tool when user messages were pending before execution', async () => {
       const pendingService = {
-        consumeAll: jest.fn().mockReturnValue(['first', 'second']),
+        consumeAllEntries: jest.fn().mockReturnValue([{ message: 'first' }, { message: 'second' }]),
       };
 
       mockFirstParty.getProviderDescriptors.mockResolvedValue([
@@ -428,15 +453,28 @@ describe('ToolsProviderService Integration', () => {
         { sessionId: 'abc', source: 'mcp_stdio' } as any
       );
 
-      expect(pendingService.consumeAll).toHaveBeenCalledWith('abc');
+      expect(pendingService.consumeAllEntries).toHaveBeenCalledWith('abc');
       expect(result._meta?.x_aglit_user_msg).toBe('first\n\nsecond');
       expect(result._meta?.x_aglit_tool_skipped_for_user_message).toBe(true);
+      expect(mockFirstParty.executeTool).not.toHaveBeenCalled();
+
+      const waitResult = await pendingAwareService.executeTool(
+        'p1_system',
+        { action: 'wait', seconds: 1 },
+        { sessionId: 'abc', source: 'mcp_stdio' } as any
+      );
+      expect(waitResult._meta?.result).toMatchObject({
+        interruptedByUserMessage: true,
+        isExecuting: false,
+        statusLabel: 'New message received',
+        statusDetail: 'The wait ended early so the assistant can respond.',
+      });
       expect(mockFirstParty.executeTool).not.toHaveBeenCalled();
     });
 
     it('injects a user message that arrives while a tool is executing', async () => {
       const pendingService = {
-        consumeAll: jest.fn().mockReturnValueOnce([]).mockReturnValueOnce(['new direction']),
+        consumeAllEntries: jest.fn().mockReturnValueOnce([]).mockReturnValueOnce([{ message: 'new direction' }]),
       };
 
       mockFirstParty.getProviderDescriptors.mockResolvedValue([
@@ -469,7 +507,7 @@ describe('ToolsProviderService Integration', () => {
       );
 
       expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(1);
-      expect(pendingService.consumeAll).toHaveBeenCalledTimes(2);
+      expect(pendingService.consumeAllEntries).toHaveBeenCalledTimes(2);
       expect(result._meta?.x_aglit_user_msg).toBe('new direction');
       expect(result._meta?.x_aglit_tool_skipped_for_user_message).toBeUndefined();
     });
@@ -477,7 +515,7 @@ describe('ToolsProviderService Integration', () => {
       'preserves late input after successful %s',
       async action => {
         const pendingService = {
-          consumeAll: jest.fn().mockReturnValueOnce([]).mockReturnValueOnce(['new direction']),
+          consumeAllEntries: jest.fn().mockReturnValueOnce([]).mockReturnValueOnce([{ message: 'new direction' }]),
         };
 
         mockFirstParty.getProviderDescriptors.mockResolvedValue([
@@ -510,9 +548,9 @@ describe('ToolsProviderService Integration', () => {
         } as any);
 
         expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(1);
-        expect(pendingService.consumeAll).toHaveBeenCalledTimes(1);
+        expect(pendingService.consumeAllEntries).toHaveBeenCalledTimes(1);
         expect(result._meta?.x_aglit_user_msg).toBeUndefined();
-        expect(pendingService.consumeAll('abc')).toEqual(['new direction']);
+        expect(pendingService.consumeAllEntries('abc')).toEqual([{ message: 'new direction' }]);
         expect(result._meta?.x_aglit_ai_hint).toBeUndefined();
         expect(result._meta?.x_aglit_tool_skipped_for_user_message).toBeUndefined();
       }

@@ -149,18 +149,18 @@ export class CloseTerminalTool {
           content: [
             {
               type: 'text',
-              text: `**Session Not Found**
+              text: `**Terminal Close Could Not Be Verified**
 
-Session ID \`${sessionId}\` does not exist or has already been closed.
+Terminal ID \`${resolvedTerminalId}\` is unavailable in this runtime.
 
-No action needed - the session is already unavailable.`,
+No close was performed. This does not prove that a terminal owned by another runtime has stopped.`,
             },
           ],
-          isError: false,
+          isError: true,
           _meta: {
             sessionId,
             windowId: resolvedTerminalId,
-            alreadyClosed: true,
+            closeVerified: false,
             action: 'close',
             reason,
             toolReason: reason,

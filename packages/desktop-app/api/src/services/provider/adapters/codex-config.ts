@@ -1,5 +1,4 @@
 export type CodexReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
-export type CodexServiceTier = 'fast' | 'flex';
 
 export const CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS =
   'Subagent policy: do not spawn subagents. Complete the current task in this Codex thread and ' +
@@ -11,24 +10,23 @@ export const CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS =
   'Shared-checkout policy: for an existing repository, work only in the current checkout. Never ' +
   'create or reuse a git worktree, clone, alternate checkout, or task-specific repository, and ' +
   'never repoint or share node_modules across checkouts. Preserve unrelated concurrent edits. ' +
-  'Resource policy: before starting Vite, Metro, Wrangler, or another dev server, inspect the ' +
-  'existing local service and reuse it when healthy. Never start a duplicate repository dev server ' +
-  'for isolated validation. On a managed device, a background or delegated task must not start ' +
-  'Vite, Metro, Wrangler, or a type-check watch process merely to validate work; use the existing ' +
-  'service or the deployed product route unless the user explicitly requested a local dev server. ' +
-  'If a temporary server is genuinely required, record its process and ' +
-  'stop the complete process tree before finalizing. ' +
+  'Resource policy: before expensive work, check CPU, memory pressure, and existing services once. ' +
+  'Reuse a healthy compatible dev server. Additional dev instances and concurrent verification ' +
+  'are allowed when needed and resources permit; use distinct ports and explicit process ownership. ' +
+  'Do not restart another task service or change shared routing during its check. Stop your owned ' +
+  'temporary process tree when finished. ' +
   'Search resource rule: never run find against ~/Library/Application Support/Aglit AI, ~/Library, ' +
   'or another broad user-data root; these scans can saturate the VM. Use rg or rg --files within ' +
   'the repository, or query the exact session path/runtime API. ' +
-  'Coordination wait rule: never loop on p1_system wait while another task owns a resource or ' +
-  'verification lease. Repeated wait calls execute inside the shared runtime and can starve active ' +
-  'chats and streams. End the current turn with todos still pending and rely on a follow-up message ' +
-  'to resume the same native session. ' +
+  'Coordination rule: there is no global verification lease or coordinator permission gate. ' +
+  'Keep independent implementation and verification moving. If actual resource saturation blocks ' +
+  'heavy work, continue lighter work and retry the specific check after recovery; never loop on ' +
+  'wait, metrics, or chat polling, and never end solely because another task is verifying. ' +
   'Browser resource policy: reuse an existing verification tab instead of opening duplicates. ' +
   'Never close a tab merely because it is hidden or backgrounded. Close transient tabs once they ' +
-  'are no longer needed, and close a task verification tab only after its proof has been recorded ' +
-  'and independently accepted. ' +
+  'are no longer needed, and close an owned temporary verification tab after its proof has been ' +
+  'saved; retain the proof assets for independent review. Open verification tabs only when ready ' +
+  'to verify; independent tasks may verify concurrently when the device has headroom. ' +
   'Recording policy: run only one proof recording at a time and stop it immediately after the ' +
   'required evidence is captured. ' +
   'Local-dev routing hint: a periodic Public API or Wrangler restart can briefly produce ' +
@@ -46,7 +44,7 @@ export const CODEX_SUBAGENT_MAX_DEPTH = 1;
 
 export type CodexDefaultSettings = {
   reasoningEffort: CodexReasoningEffort;
-  serviceTier: CodexServiceTier | null;
+  serviceTier: 'default';
 };
 
 export const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoningEffort => {
@@ -57,18 +55,9 @@ export const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoni
   return 'medium';
 };
 
-export const normalizeCodexServiceTier = (raw?: string | null): CodexServiceTier | null => {
-  const value = (raw ?? '').trim().toLowerCase();
-  if (value === 'fast' || value === 'flex') {
-    return value;
-  }
-  return 'fast';
-};
-
 export const resolveCodexDefaultSettings = (env?: {
   AGLIT_CODEX_REASONING_EFFORT?: string | null;
-  AGLIT_CODEX_SERVICE_TIER?: string | null;
 }): CodexDefaultSettings => ({
   reasoningEffort: normalizeCodexReasoningEffort(env?.AGLIT_CODEX_REASONING_EFFORT),
-  serviceTier: normalizeCodexServiceTier(env?.AGLIT_CODEX_SERVICE_TIER),
+  serviceTier: 'default',
 });

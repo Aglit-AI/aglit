@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-const { createHash, createSign, randomUUID } = require('crypto');
+const { createHash, createPrivateKey, createSign, randomUUID } = require('crypto');
 const { once } = require('events');
 const fs = require('fs');
 const http = require('http');
@@ -127,6 +127,8 @@ function resolveConfig() {
   };
 
   const privateKey = get('AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY');
+  const authMode = get('AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE') || 'worker';
+  if (!['worker', 'managed-device'].includes(authMode)) throw new Error('Invalid proxy authentication mode');
   if (!privateKey) {
     throw new Error(
       'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY is not configured. Set it in the environment, ~/.aglit-ai/codex-proxy.env, or the repo .env.development file.'
@@ -193,12 +195,11 @@ function resolveConfig() {
       DEFAULT_HTTP2_ISOLATED_UPLOAD_BYTES
     ),
     privateKey,
+    authMode,
     responsesBodyCacheDir:
       get('AGLIT_CODEX_SIGNED_PROXY_RESPONSES_CACHE_DIR') || DEFAULT_RESPONSES_BODY_CACHE_DIR,
-    sessionId: get('AGLIT_CODEX_SIGNED_PROXY_SESSION_ID'),
     targetBaseUrl: (get('MODEL_WORKER_BASE_URL') || DEFAULT_TARGET_BASE_URL).replace(/\/+$/, ''),
     forceHttp2: get('AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2') === '1',
-    workspaceId: get('AGLIT_CODEX_SIGNED_PROXY_WORKSPACE_ID') || get('AGLIT_WORKSPACE_ID'),
     workerId: get('AGLIT_CODEX_SIGNED_PROXY_WORKER_ID') || DEFAULT_WORKER_ID,
   };
 }
@@ -387,7 +388,8 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
                 sessionError instanceof Error ? sessionError.message : String(sessionError);
               invalidate(next, sessionError);
             });
-            next.on('goaway', () => invalidate(next));
+            // GOAWAY stops admission, not streams already accepted by the peer.
+            next.on('goaway', () => retire(next));
             next.on('close', () => {
               if (session === next) session = null;
               failSessionStreams(
@@ -506,7 +508,9 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
           } catch (error) {
             lastRequestError = error;
             if (signal?.aborted) throw error;
-            if (client.closed || client.destroyed) invalidate(client, error);
+            // A graceful GOAWAY marks the session closed while accepted streams
+            // still drain. One rejected stream must not fail those other streams.
+            if (client.destroyed) invalidate(client, error);
             // Once a request stream exists, Mike may already have submitted the
             // inference upstream. Leave retry ownership to Codex so a transport
             // reset cannot silently duplicate quota-consuming model requests.
@@ -562,8 +566,14 @@ function signCanonical(privateKeyBase64, canonical) {
   signer.update(canonical, 'utf8');
   signer.end();
 
-  const pem = `REDACTED PRIVATE KEY\n`;
-  return signer.sign(pem).toString('base64');
+  // Managed registry identities encode the complete PEM; older signer setups
+  // encode PKCS#8 DER. Parse both representations as keys, without rewriting
+  // the identity material used by other managed authentication boundaries.
+  const decoded = Buffer.from(privateKeyBase64, 'base64');
+  const key = decoded.toString('utf8').startsWith('-----BEGIN ')
+    ? createPrivateKey(decoded)
+    : createPrivateKey({ key: decoded, format: 'der', type: 'pkcs8' });
+  return signer.sign(key).toString('base64');
 }
 
 function stripRequestHeaders(headers) {
@@ -625,6 +635,27 @@ function buildSignedHeaders({
   const nonce = randomUUID();
   const dispatchId = randomUUID();
   const bodySha256 = sha256Hex(body);
+  if (config.authMode === 'managed-device') {
+    const forwarded = Object.fromEntries(Object.entries(stripRequestHeaders(req.headers))
+      .filter(([name]) => !name.toLowerCase().startsWith('x-aglit-') ||
+        ['x-aglit-session-id', 'x-aglit-workspace-id'].includes(name.toLowerCase())));
+    const canonical = [
+      `method=${req.method || 'GET'}`, `path=${requestPath}`, `timestamp=${timestamp}`,
+      `nonce=${nonce}`, `deviceId=${config.deviceId}`, `bodySha256=${bodySha256}`,
+    ].join('\n');
+    return {
+      ...forwarded,
+      'x-aglit-device-id': config.deviceId,
+      'x-aglit-request-timestamp': timestamp,
+      'x-aglit-request-nonce': nonce,
+      'x-aglit-signed-path': requestPath,
+      'x-aglit-body-sha256': bodySha256,
+      'x-aglit-signature-version': 'v1',
+      'x-aglit-signature-algorithm': 'RSA-SHA256',
+      'x-aglit-request-signature': signCanonical(config.privateKey, canonical)
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+    };
+  }
   const canonical = buildCanonical({
     bodySha256,
     method: req.method || 'GET',
@@ -652,12 +683,9 @@ function buildSignedHeaders({
     'x-aglit-signed-path': requestPath,
     'x-aglit-worker-id': config.workerId,
   };
-  if (config.sessionId) {
-    headers['x-aglit-session-id'] = config.sessionId;
-  }
-  if (config.workspaceId) {
-    headers['x-aglit-workspace-id'] = config.workspaceId;
-  }
+  // stripRequestHeaders retains per-request session/workspace attribution. A shared
+  // relay cannot replace it with one task's startup environment. Auth identity above
+  // continues to come exclusively from the configured signer.
   return headers;
 }
 
@@ -1071,9 +1099,11 @@ async function handleRequest(req, res, config, sharedTransport) {
   const method = req.method || 'GET';
   const originalBody = await readBody(req);
   const body = forceResponsesStoreFalse(originalBody, requestPath, method);
-  const upstreamRequestPath = rewriteResponsesRequestPathForUpstream(requestPath, method);
+  const upstreamRequestPath = config.authMode === 'managed-device'
+    ? '/api/models' + requestPath.replace(/^\/backend-api\/codex(?=\/|$)/, '/v1')
+    : rewriteResponsesRequestPathForUpstream(requestPath, method);
 
-  if (sharedTransport.http2Pools) {
+  if (sharedTransport.http2Pools && config.authMode !== 'managed-device') {
     const prepared = prepareResponsesTransport(
       body,
       requestPath,
@@ -1132,6 +1162,10 @@ async function handleRequest(req, res, config, sharedTransport) {
 }
 
 function handleUpgrade(req, socket, head, config) {
+  if (config.authMode === 'managed-device') {
+    socket.end('HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+    return;
+  }
   const requestPath = req.url || '/';
   const upstreamUrl = new URL(requestPath, config.targetBaseUrl);
   const transport = upstreamUrl.protocol === 'http:' ? http : https;
@@ -1187,8 +1221,7 @@ function handleUpgrade(req, socket, head, config) {
   upstreamReq.end();
 }
 
-function main() {
-  const config = resolveConfig();
+function createTransport(config, gate, responsesBodyCache) {
   const targetUrl = new URL(config.targetBaseUrl);
   const createConfiguredHttp2Pool = () =>
     createHttp2SessionPool(config.targetBaseUrl, {
@@ -1198,16 +1231,16 @@ function main() {
       upstreamIdleTimeoutMs: config.upstreamIdleTimeoutMs,
     });
   const http2Pools =
-    targetUrl.protocol === 'https:' || config.forceHttp2
+    config.authMode !== 'managed-device' && (targetUrl.protocol === 'https:' || config.forceHttp2)
       ? Array.from({ length: config.http2SessionCount }, createConfiguredHttp2Pool)
       : null;
   const isolatedHttp2Pools = new Set();
   let nextHttp2PoolIndex = 0;
   const sharedTransport = {
-    gate: createConcurrencyGate(config.maxConcurrentStreams, config.maxQueuedRequests),
+    gate,
     http2Pools,
     isolatedHttp2Pools,
-    responsesBodyCache: loadResponsesBodyCache(config.responsesBodyCacheDir),
+    responsesBodyCache,
     selectHttp2Pool: bodyByteLength => {
       if (!http2Pools?.length) throw new Error('HTTP/2 upstream pool is unavailable.');
       if (bodyByteLength >= config.http2IsolatedUploadBytes) {
@@ -1238,8 +1271,77 @@ function main() {
       return { pool: http2Pools[selectedIndex], release: null };
     },
   };
+  return sharedTransport;
+}
+
+function main() {
+  const config = resolveConfig();
+  const gate = createConcurrencyGate(config.maxConcurrentStreams, config.maxQueuedRequests);
+  const cache = loadResponsesBodyCache(config.responsesBodyCacheDir);
+  const generations = new Set();
+  const createGeneration = nextConfig => {
+    const target = new URL(nextConfig.targetBaseUrl);
+    if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password ||
+        target.search || target.hash) {
+      throw new Error('Invalid configured model upstream URL.');
+    }
+    const generation = {
+      config: nextConfig,
+      transport: createTransport(nextConfig, gate, cache),
+      requests: 0,
+      retired: false,
+    };
+    generations.add(generation);
+    return generation;
+  };
+  const drain = generation => {
+    if (!generation.retired || generation.requests !== 0) return;
+    generation.transport.http2Pools?.forEach(pool => pool.close());
+    generation.transport.isolatedHttp2Pools.forEach(pool => pool.close());
+    generations.delete(generation);
+  };
+  let current = createGeneration(config);
+  let stopping = false;
+  const reload = () => {
+    if (stopping) return;
+    try {
+      const next = resolveConfig();
+      // Only trusted upstream transport settings reload; identity stays fixed.
+      const keys = ['targetBaseUrl', 'forceHttp2', 'http2ConnectHost', 'http2ConnectPort',
+        'http2SessionCount', 'http2IsolatedUploadBytes', 'connectTimeoutMs', 'upstreamIdleTimeoutMs'];
+      if (keys.every(key => next[key] === current.config[key])) return;
+      const nextConfig = { ...config };
+      for (const key of keys) nextConfig[key] = next[key];
+      const replacement = createGeneration(nextConfig);
+      const previous = current;
+      current = replacement;
+      previous.retired = true;
+      drain(previous);
+      process.stdout.write('Upstream configuration reloaded; prior requests draining.\n');
+    } catch {
+      process.stderr.write('Upstream configuration reload rejected; keeping current route.\n');
+    }
+  };
+  const validRequestTarget = req => {
+    const requestPath = req.url || '/';
+    return requestPath.startsWith('/') && !requestPath.startsWith('//') &&
+      !requestPath.includes('\\') && new URL(requestPath, current.config.targetBaseUrl).origin ===
+        new URL(current.config.targetBaseUrl).origin;
+  };
   const server = http.createServer((req, res) => {
-    handleRequest(req, res, config, sharedTransport).catch(error => {
+    if (stopping) {
+      res.writeHead(503, { Connection: 'close' });
+      res.end();
+      return;
+    }
+    if (!validRequestTarget(req)) {
+      res.writeHead(400);
+      res.end();
+      return;
+    }
+    const generation = current;
+    generation.requests += 1;
+    handleRequest(req, res, generation.config, generation.transport).catch(error => {
       if (res.headersSent) {
         res.destroy(error);
         return;
@@ -1252,16 +1354,46 @@ function main() {
           message: error instanceof Error ? error.message : String(error),
         })
       );
+    }).finally(() => {
+      generation.requests -= 1;
+      drain(generation);
     });
   });
   server.on('upgrade', (req, socket, head) => {
-    handleUpgrade(req, socket, head, config);
+    if (stopping) {
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    if (!validRequestTarget(req)) {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    handleUpgrade(req, socket, head, current.config);
   });
   server.on('close', () => {
-    http2Pools?.forEach(pool => pool.close());
-    isolatedHttp2Pools.forEach(pool => pool.close());
-    isolatedHttp2Pools.clear();
+    for (const generation of generations) {
+      generation.retired = true;
+      drain(generation);
+    }
   });
+
+  // Watch atomic config replacement without signalling legacy processes, whose
+  // default SIGHUP handling would terminate active streams.
+  fs.watchFile(CONFIG_FILE, { interval: 1000, persistent: false }, reload);
+  process.on('SIGHUP', reload);
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    fs.unwatchFile(CONFIG_FILE, reload);
+    server.close();
+    server.closeIdleConnections?.();
+    for (const generation of generations) {
+      generation.retired = true;
+      drain(generation);
+    }
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
 
   server.listen(config.listenPort, config.listenHost, () => {
     const statePath = path.join(os.tmpdir(), 'aglit-codex-signed-proxy.json');

@@ -30,7 +30,6 @@ import {
   getProviderProcessRetryLimit,
   getTransientProviderRetryDirective,
   handleSuccessfulAuditedReplyToolEvent,
-  handleSuccessfulProviderReleaseToolEvent,
   isAglitNonRetriableProviderError,
   isMajorProviderOutageStatus,
   readSessionProviderLockFromConversation,
@@ -276,40 +275,6 @@ describe('task workflow context environment', () => {
       sessionId: 'session-1',
     });
     expect(buildTaskWorkflowContextEnvironment({ sessionId: 'ordinary-chat' })).toEqual({});
-  });
-});
-
-describe('provider release tool boundary', () => {
-  it('emits a resumable release without terminating the active invocation', () => {
-    const emit = jest.fn();
-    const markObserved = jest.fn();
-
-    const handled = handleSuccessfulProviderReleaseToolEvent(
-      {
-        type: 'tool_complete',
-        toolName: 'p1_system',
-        arguments: { action: 'release_provider', reason: 'managed rollout handoff' },
-        isError: false,
-      },
-      {
-        sessionId: 'release-session',
-        agentId: 'root-agent',
-        emit,
-        markObserved,
-      }
-    );
-
-    expect(handled).toBe(true);
-    expect(markObserved).toHaveBeenCalledTimes(1);
-    expect(emit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'session_provider_released',
-        sessionId: 'release-session',
-        agentId: 'root-agent',
-        resumable: true,
-      })
-    );
-    expect(emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'session_finalized' }));
   });
 });
 

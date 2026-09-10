@@ -32,6 +32,8 @@ describe('CodexAdapter prepareSession', () => {
 
   beforeEach(() => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-prepare-session-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempRoot);
+    fs.mkdirSync(path.join(tempRoot, 'session'), { recursive: true });
     delete process.env.AGLIT_PROXY_DUMMY_TOKEN;
     delete process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
     delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
@@ -528,21 +530,12 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('--dangerously-bypass-approvals-and-sandbox');
   });
 
-  it('uses the fast Codex service tier by default', () => {
+  it('uses the default Codex service tier by default', () => {
     delete process.env.AGLIT_CODEX_SERVICE_TIER;
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'hello');
 
-    expect(sanitized.cliArgs).toContain('service_tier="fast"');
-  });
-
-  it('uses an explicitly configured default Codex service tier', () => {
-    process.env.AGLIT_CODEX_SERVICE_TIER = 'flex';
-    const adapter = new CodexAdapter();
-    const sanitized = adapter.sanitizeArgs([], 'hello');
-
-    expect(sanitized.cliArgs).toContain('service_tier="flex"');
-    delete process.env.AGLIT_CODEX_SERVICE_TIER;
+    expect(sanitized.cliArgs).toContain('service_tier="default"');
   });
 
   it('disables Codex subagents in launch overrides', () => {
@@ -566,7 +559,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'agent-test',
       sessionId: 'session-test',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env: {},
     });
@@ -687,7 +680,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'agent-test',
       sessionId: 'session-test',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env: {
         AGLIT_AUTO_APPROVE_TOOLS: '1',
@@ -704,7 +697,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'agent-test',
       sessionId: 'session-test',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env: {},
     });
@@ -718,7 +711,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'agent-test',
       sessionId: 'session-test',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env: {
         AGLIT_PUBLIC_API_ACCESS_TOKEN: 'test-token',
@@ -739,7 +732,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'agent-test',
       sessionId: 'session-test',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env: {
         AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: '1',
@@ -764,7 +757,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'agent-test',
       sessionId: 'session-test',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env: {
         AGLIT_PROXY_DUMMY_TOKEN: 'dummy-token',
@@ -784,7 +777,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'agent-test',
       sessionId: 'session-test',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env: {
         AGLIT_PUBLIC_API_ACCESS_TOKEN: 'public-token',
@@ -813,7 +806,7 @@ describe('CodexAdapter prepareSession', () => {
       const config = adapter.buildConfig({
         agentId: 'agent-test',
         sessionId: 'session-test',
-        commandPath: '/tmp/mcp-stdio-server.js',
+        commandPath: __filename,
         projectPath: '/tmp/project',
         env: {},
       });
@@ -849,7 +842,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'agent-test',
       sessionId: 'session-test',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env: {
         AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1/',
@@ -869,7 +862,7 @@ describe('CodexAdapter prepareSession', () => {
       const config = adapter.buildConfig({
         agentId: 'agent-test',
         sessionId: 'session-test',
-        commandPath: '/tmp/mcp-stdio-server.js',
+        commandPath: __filename,
         projectPath: '/tmp/project',
         env: {},
       });
@@ -913,13 +906,13 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'agent-test',
       sessionId: 'session-test',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env: {},
     });
 
     expect(config).toContain('web_search = "disabled"');
-    expect(config).toContain('service_tier = "fast"');
+    expect(config).toContain('service_tier = "default"');
     expect(config).toContain('tools_view_image = true');
     expect(config).toContain('computer_use = false');
     expect(config).toContain('memories = false');
@@ -943,7 +936,7 @@ describe('CodexAdapter prepareSession', () => {
       adapter.buildConfig({
         agentId: 'agent-test',
         sessionId: 'session-test',
-        commandPath: '/tmp/mcp-stdio-server.js',
+        commandPath: __filename,
         projectPath: '/tmp/project',
         env,
       })
@@ -955,7 +948,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'agent-test',
       sessionId: 'session-test',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env,
     });
@@ -973,7 +966,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'agent-test',
       sessionId: 'session-test',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env: {
         AGLIT_CODEX_COMPUTER_USE_ENABLED: '1',
@@ -1000,7 +993,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'agent-test',
       sessionId: 'session-test',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env: {
         CODEX_HOME_DIR: '/tmp/codex-session/.codex-home/.codex',
@@ -1174,7 +1167,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'aglit-lucas-agent',
       sessionId: 'chat-test-session',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env: {
         SERVER_PORT: '49217',
@@ -1209,7 +1202,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'aglit-agle-agent',
       sessionId: 'task-session',
-      commandPath: '/tmp/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: '/tmp/project',
       env: {
         AGLIT_AUTO_APPROVE_TOOLS: '1',
@@ -1593,6 +1586,34 @@ describe('CodexAdapter prepareSession', () => {
         hiddenFromConversation: false,
       })
     );
+  });
+
+  it.each([false, true])('only suppresses a provider postscript after successful terminal delivery (failed=%s)', failed => {
+    const adapter = new CodexAdapter();
+    const context = {
+      agentId: 'agent-test', sessionId: 'session-test', sessionPath: tempRoot,
+      toolUseDir: path.join(tempRoot, 'tool-use'), runtimeState: {},
+      safeWrite: jest.fn(), logAssistantMessage: jest.fn(), appendAssistantOutput: jest.fn(),
+      getAssistantOutput: () => '', requestAbortDueToToolError: jest.fn(), verboseLog: jest.fn(),
+    } as any;
+    adapter.handleInvocationEvent({
+      type: 'item.completed', item: {
+        type: 'mcp_tool_call', server: 'aglit-agent-test', tool: 'p1_system', status: 'completed',
+        arguments: { action: 'respond_to_user', finalMessage: 'Verified result.' },
+        result: { isError: failed, _meta: { toolName: 'p1_system', action: 'respond_to_user' }, content: [{ type: 'text', text: failed ? 'Delivery failed' : 'Response delivered to the user.' }] },
+      },
+    }, context);
+    adapter.handleInvocationEvent({
+      type: 'item.completed', item: { type: 'agent_message', text: 'A differently worded result.' },
+    }, context);
+    expect(context.logAssistantMessage).toHaveBeenCalledTimes(failed ? 1 : 0);
+    if (!failed) expect(adapter.handleProcessExit(context)).toBeUndefined();
+    context.logAssistantMessage.mockClear();
+    adapter.handleInvocationEvent({ type: 'turn.started' }, context);
+    adapter.handleInvocationEvent({
+      type: 'item.completed', item: { type: 'agent_message', text: 'Working on the next request.' },
+    }, context);
+    expect(context.logAssistantMessage).toHaveBeenCalledTimes(1);
   });
 
   it('streams assistant messages without a phase as thoughts and uses them as clean-exit fallback', () => {

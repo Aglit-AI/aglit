@@ -4,7 +4,6 @@ import * as path from 'path';
 import sharp from 'sharp';
 import { sanitizeToolResponseForStorage } from '../utils/sanitize-tool-response';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../services/tool/tool-response-size';
-import { shapeBrowserActionResponse } from '../services/tool/first-party-providers/browser/browser-response-shaper';
 
 const TRUNCATED_RESULT_TARGET_BYTES = 20480;
 const TRUNCATED_RESULT_MIN_TEXT_BYTES = 1024;
@@ -178,18 +177,20 @@ const UI_ONLY_META_KEYS = [
 
 export const compactToolResultForModel = (
   result: CallToolResult,
-  context: McpStdioResponseLimitContext = {}
+  _context: McpStdioResponseLimitContext = {}
 ): CallToolResult => {
-  const originalMeta = isRecord(result._meta) ? result._meta : undefined;
-  const action = context.action ?? originalMeta?.action;
-  const actionShapedResult =
-    context.toolId === 'p1_browser' || context.toolId === 'p1_browser_action'
-      ? shapeBrowserActionResponse(action, result)
-      : result;
-  const contentText = collectContentText(actionShapedResult);
-  const meta = isRecord(actionShapedResult._meta) ? { ...actionShapedResult._meta } : undefined;
-  const next: CallToolResult & { metadata?: unknown } = { ...actionShapedResult };
+  // BrowserProvider shapes completed actions. This boundary also receives pending
+  // transport envelopes: reshaping them would erase the execution/poll handle and
+  // invent a successful browser action before it has actually finished.
+  const contentText = collectContentText(result);
+  const meta = isRecord(result._meta) ? { ...result._meta } : undefined;
+  const next: CallToolResult & { metadata?: unknown } = { ...result };
   delete next.metadata;
+  // The execution layer may annotate a handled tool failure instead of retaining
+  // its MCP error bit. Preserve that explicit outcome without interpreting prose.
+  if (meta?.agentToolError === true) {
+    next.isError = true;
+  }
   if (!meta) {
     return next;
   }

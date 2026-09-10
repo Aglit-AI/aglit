@@ -58,7 +58,7 @@ export const parseMacVmStatAvailableBytes = (output: string): number | null => {
 
 const execFileAsync = promisify(execFile);
 
-const readAvailableMemoryBytes = async (): Promise<number> => {
+const readAvailableMemoryBytes = async (): Promise<number | null> => {
   const fallbackFreeMemoryBytes = os.freemem();
   if (process.platform !== 'darwin') {
     return fallbackFreeMemoryBytes;
@@ -75,10 +75,10 @@ const readAvailableMemoryBytes = async (): Promise<number> => {
       return Math.min(os.totalmem(), Math.max(fallbackFreeMemoryBytes, availableBytes));
     }
   } catch {
-    // Fall back to Node's freemem when vm_stat is unavailable or slow.
+    // A failed probe is unknown, not exhaustion. macOS freemem excludes reclaimable pages.
   }
 
-  return fallbackFreeMemoryBytes;
+  return null;
 };
 
 const sampleSystemCpu = (): CpuSnapshot => {
@@ -280,7 +280,7 @@ export class ComputerMetricsService {
   private probeRefresh: Promise<void> | null = null;
   private probesAtMs = 0;
   private probes: {
-    memory: number;
+    memory: number | null;
     disk: Awaited<ReturnType<typeof readDiskUsage>>;
     sockets: Awaited<ReturnType<typeof readSupervisorSocketOccupancy>>;
     socketLimit: number;
@@ -335,10 +335,14 @@ export class ComputerMetricsService {
     this.previousSystemCpuSnapshot = systemCpuSnapshot;
 
     const totalMemoryBytes = os.totalmem();
-    const availableMemoryBytes = probes?.memory ?? os.freemem();
-    const usedMemoryBytes = Math.max(0, totalMemoryBytes - availableMemoryBytes);
+    const availableMemoryBytes = probes?.memory ?? (process.platform === 'darwin' ? null : os.freemem());
+    const usedMemoryBytes = availableMemoryBytes === null
+      ? null
+      : Math.max(0, totalMemoryBytes - availableMemoryBytes);
     const memoryPercent =
-      totalMemoryBytes > 0 ? roundToTenth((usedMemoryBytes / totalMemoryBytes) * 100) : null;
+      totalMemoryBytes > 0 && usedMemoryBytes !== null
+        ? roundToTenth((usedMemoryBytes / totalMemoryBytes) * 100)
+        : null;
 
     const diskUsage = probes?.disk ?? null;
 

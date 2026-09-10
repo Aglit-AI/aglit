@@ -12,6 +12,7 @@ type LocalSdkRequest = {
   body?: unknown;
   params?: Record<string, string>;
   headers?: Record<string, string>;
+  signal?: AbortSignal | null;
 };
 
 type LowercaseHttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -235,6 +236,19 @@ const resolveConfiguredHttpBaseUrls = (configPath?: string): string[] => {
 };
 
 const resolveHttpFallbackBaseUrls = (configPath?: string): string[] => {
+  // Deployment probes use a private config so an unhealthy candidate cannot pass by
+  // reaching the previous active runtime through an environment or implicit fallback.
+  let pinned: { httpFallbackDisabled?: unknown; httpBaseUrl?: unknown } | undefined;
+  try {
+    pinned = JSON.parse(fs.readFileSync(resolveLocalSdkConfigPath(configPath), 'utf8'));
+  } catch {
+    // Normal runtime configuration retains its existing discovery behavior.
+  }
+  if (pinned?.httpFallbackDisabled === true) {
+    const url = typeof pinned.httpBaseUrl === 'string' ? normalizeHttpBaseUrl(pinned.httpBaseUrl) : null;
+    if (!url) throw new Error('Pinned localhost SDK configuration requires a valid HTTP endpoint');
+    return [url];
+  }
   const urls = resolveConfiguredHttpBaseUrls(configPath);
   const add = (raw: string | undefined) => {
     if (!raw) {
@@ -296,11 +310,15 @@ export async function callLocalSdkHttp(
   let lastError: unknown;
   let transportError: unknown;
   const method = request.method.toUpperCase();
+  request.signal?.throwIfAborted();
   const isIdempotent = IDEMPOTENT_HTTP_METHODS.has(method);
   const isReplaySafe = isIdempotent || isReadOnlyToolExecutionRequest(request);
   for (const baseUrl of baseUrls) {
     for (const authToken of authCandidates) {
       const controller = new AbortController();
+      const abortFromCaller = () => controller.abort(request.signal?.reason);
+      request.signal?.addEventListener('abort', abortFromCaller, { once: true });
+      if (request.signal?.aborted) abortFromCaller();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const requestInit: RequestInit & { dispatcher?: Dispatcher } = {
@@ -346,6 +364,7 @@ export async function callLocalSdkHttp(
         }
         return parsed;
       } catch (error) {
+        request.signal?.throwIfAborted();
         lastError = error;
         if (error && typeof error === 'object' && 'httpResponseReceived' in error) {
           throw error;
@@ -362,6 +381,7 @@ export async function callLocalSdkHttp(
         }
       } finally {
         clearTimeout(timer);
+        request.signal?.removeEventListener('abort', abortFromCaller);
       }
     }
   }
@@ -435,6 +455,7 @@ export const createLocalHttpFetch = (options?: LocalHttpClientOptions): FetchLik
         path: `${url.pathname}${url.search}`,
         body: requestBody,
         headers,
+        signal: init?.signal,
       },
       options
     );
@@ -474,3 +495,6 @@ export function createLocalHttpClient(options?: LocalHttpClientOptions) {
       desktop.DELETE(path, options),
   };
 }
+
+/** Capability checked by deployment probes before they trust pinned config metadata. */
+export const LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION = 1;

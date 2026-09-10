@@ -7,7 +7,7 @@
  * for production deployment.
  */
 
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 const esbuild = require('esbuild');
 const fs = require('fs');
 const path = require('path');
@@ -70,10 +70,21 @@ async function main() {
   // Step 2: Compile TypeScript (generates .js and .d.ts files)
   console.log('2. Compiling TypeScript...');
   try {
-    execSync('npx tsc', { cwd: ROOT_DIR, stdio: 'inherit' });
+    execFileSync(process.execPath, [require.resolve('typescript/bin/tsc')], {
+      cwd: ROOT_DIR,
+      stdio: 'inherit',
+    });
   } catch (error) {
     console.error('TypeScript compilation failed');
     process.exit(1);
+  }
+
+  // Keep the SDK entrypoint usable in an installed app without workspace-only schema files.
+  // These remain copies of the canonical OpenAPI sources, never separate contracts.
+  const schemaDir = path.join(DIST_DIR, 'schema');
+  fs.mkdirSync(schemaDir, { recursive: true });
+  for (const name of ['api.openapi.yaml', 'tools-api.openapi.yaml']) {
+    fs.copyFileSync(path.join(ROOT_DIR, '..', 'types', 'schema', name), path.join(schemaDir, name));
   }
 
   // Step 3: Minify JavaScript files with esbuild

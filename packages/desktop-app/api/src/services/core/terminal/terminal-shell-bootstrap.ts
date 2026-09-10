@@ -60,6 +60,8 @@ export function detectTerminalShellKind(
 
 export function getBootstrapShellArgs(shellKind: TerminalShellKind): string[] | null {
   switch (shellKind) {
+    case 'powershell':
+      return ['-NoLogo', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', 'bootstrap.ps1'];
     case 'bash':
       return ['--rcfile', 'bashrc', '-i'];
     case 'zsh':
@@ -73,6 +75,8 @@ export function getBootstrapShellArgs(shellKind: TerminalShellKind): string[] | 
 
 export function buildShellBootstrapFiles(shellKind: TerminalShellKind): ShellBootstrapFile[] {
   switch (shellKind) {
+    case 'powershell':
+      return [{ relativePath: 'bootstrap.ps1', content: buildPowerShellBootstrap() }];
     case 'bash':
       return [
         {
@@ -109,6 +113,38 @@ export function buildShellBootstrapFiles(shellKind: TerminalShellKind): ShellBoo
     default:
       return [];
   }
+}
+
+export function getTerminalClearLineSequence(shellBinary: string, platform: NodeJS.Platform = process.platform): string {
+  const kind = detectTerminalShellKind(shellBinary, platform);
+  // Ctrl+Home and Ctrl+End delete both sides of the Windows input line without
+  // executing it or generating a new prompt. Ctrl+U can become a section sign;
+  // bare Escape can form an Alt chord, and Ctrl+C emits a premature prompt.
+  return kind === 'powershell' || kind === 'cmd' ? '\u001b[1;5H\u001b[1;5F' : '\u0015';
+}
+
+function buildPowerShellBootstrap(): string {
+  return [
+    'Import-Module PSReadLine -ErrorAction Stop',
+    '$global:__aglitOriginalReadLine = (Get-Item Function:\\PSConsoleHostReadLine).ScriptBlock',
+    '$global:__aglitOriginalPrompt = (Get-Item Function:\\prompt).ScriptBlock',
+    'function global:PSConsoleHostReadLine {',
+    '  $line = & $global:__aglitOriginalReadLine',
+    '  if (-not [string]::IsNullOrWhiteSpace($line)) {',
+    '    $global:LASTEXITCODE = 0',
+    '    [Console]::Write(([char]27 + "]133;C" + [char]7))',
+    '  }',
+    '  return $line',
+    '}',
+    'function global:prompt {',
+    '  $succeeded = $?',
+    '  $nativeExit = $global:LASTEXITCODE',
+    '  $code = if ($succeeded) { 0 } elseif ($nativeExit) { [int]$nativeExit } else { 1 }',
+    '  [Console]::Write(([char]27 + "]133;D;" + $code + [char]7 + [char]27 + "]133;A" + [char]7))',
+    '  & $global:__aglitOriginalPrompt',
+    '}',
+    '',
+  ].join('\n');
 }
 
 function sourceIfReadable(target: string): string {

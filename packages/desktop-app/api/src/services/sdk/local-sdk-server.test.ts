@@ -96,11 +96,12 @@ describe('local SDK server config publication', () => {
     fs.writeFileSync(path.join(ipcDir, 'sdk-token.json'), JSON.stringify({ token: 'token-1' }));
 
     const appPath = '/Applications/.aglit-deploys/generations/deploy-1/Aglit AI.app';
-    const published = publishLocalSdkConfigForGeneration('deploy-1', appPath);
+    const published = publishLocalSdkConfigForGeneration('deploy-1', appPath, 55217);
 
     expect(published?.endpoint).toBe(path.join(ipcDir, 'sdk-deploy-1.sock'));
     const disk = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     expect(disk.endpoint).toBe(path.join(ipcDir, 'sdk-deploy-1.sock'));
+    expect(disk.httpBaseUrl).toBe('http://127.0.0.1:55217');
     expect(disk.token).toBe('token-1');
     if (process.platform === 'darwin') {
       expect(disk.helperPath).toBe(
@@ -152,7 +153,7 @@ describe('local SDK server config publication', () => {
     fs.mkdirSync(ipcDir, { recursive: true });
     fs.writeFileSync(path.join(ipcDir, 'sdk-token.json'), JSON.stringify({ token: 'token-1' }));
 
-    publishLocalSdkConfigForGeneration('deploy-safe', '/Applications/Aglit AI.app');
+    publishLocalSdkConfigForGeneration('deploy-safe', '/Applications/Aglit AI.app', 49117);
 
     expect(fs.existsSync(configPath)).toBe(true);
     expect(fs.existsSync(prodLikeConfigPath)).toBe(false);

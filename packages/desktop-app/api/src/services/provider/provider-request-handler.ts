@@ -362,34 +362,6 @@ function resolveSuccessfulSystemToolInvocation(
   return action && toolArguments ? { action, arguments: toolArguments } : null;
 }
 
-function resolveSuccessfulSystemToolAction(event: Record<string, unknown>): string | null {
-  return resolveSuccessfulSystemToolInvocation(event)?.action ?? null;
-}
-
-export function handleSuccessfulProviderReleaseToolEvent(
-  event: Record<string, unknown>,
-  options: {
-    sessionId: string;
-    agentId: string;
-    emit: (event: Record<string, unknown>) => void;
-    markObserved: () => void;
-  }
-): boolean {
-  if (resolveSuccessfulSystemToolAction(event) !== 'release_provider') {
-    return false;
-  }
-
-  options.markObserved();
-  options.emit({
-    type: 'session_provider_released',
-    sessionId: options.sessionId,
-    agentId: options.agentId,
-    resumable: true,
-    timestamp: new Date().toISOString(),
-  });
-  return true;
-}
-
 export function handleSuccessfulAuditedReplyToolEvent(
   event: Record<string, unknown>,
   options: {
@@ -3698,7 +3670,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       let observedProviderSessionFinalized = false;
       let observedProviderClarificationRequested = false;
-      let observedProviderNaturalYield = false;
 
       const safeWrite = (event: Record<string, unknown>) => {
         captureProviderErrorHintFromEvent(event);
@@ -3759,14 +3730,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           observedProviderClarificationRequested = true;
           markSessionAsClarificationRequested(actualSessionId);
         }
-        handleSuccessfulProviderReleaseToolEvent(event, {
-          sessionId: actualSessionId,
-          agentId,
-          emit: safeWrite,
-          markObserved: () => {
-            observedProviderNaturalYield = true;
-          },
-        });
         handleSuccessfulAuditedReplyToolEvent(event, {
           sessionId: actualSessionId,
           agentId,
@@ -4251,8 +4214,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const taskId = typeof identity?.taskId === 'string' ? identity.taskId.trim() : '';
         const runId = typeof identity?.runId === 'string' ? identity.runId.trim() : '';
         const ownerId = typeof identity?.ownerId === 'string' ? identity.ownerId.trim() : '';
-        if (!taskId || !runId || !ownerId || !isRecoverySession) {
-          throw new Error('Invalid durable task recovery identity');
+        if (!taskId || !runId || !ownerId) {
+          throw new Error('Invalid durable task invocation identity');
         }
         const durableRun = await container.resolve(DurableTaskRuntimeStore).get(runId);
         const identityMatches =
@@ -4262,7 +4225,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           durableRun.ownerId === ownerId &&
           (durableRun.state === 'starting' || durableRun.state === 'running');
         if (!identityMatches) {
-          throw new Error(`Durable task recovery identity is no longer current for run ${runId}`);
+          throw new Error(`Durable task invocation identity is no longer current for run ${runId}`);
         }
         sessionConfigTaskId = taskId;
         sessionConfigTaskRunId = runId;
@@ -5651,6 +5614,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         return;
       }
 
+      let releaseInvocationLaunchClaim = (): void => {};
       await new Promise<void>(resolve => {
         const invocationStartedAt = performance.now();
         let firstOutputReceived = false;
@@ -5897,7 +5861,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
 
         let launchClaimReleased = false;
-        const releaseLaunchClaim = (): void => {
+        releaseInvocationLaunchClaim = (): void => {
           if (launchClaimReleased) return;
           launchClaimReleased = true;
           releaseProviderSessionLaunch(actualSessionId, launchClaim);
@@ -5907,6 +5871,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           capacityRetryAttempt: number,
           transientProviderRetryAttempt: number = 0
         ): void => {
+          if (launchClaimReleased) return;
           if (aglitRoutedAttempt && aglitRouteCandidateIndex > 0) {
             clearAglitProviderFailoverInProgress(actualSessionId);
           }
@@ -5996,7 +5961,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               disableTools: disableToolsRequested,
               codexResumeSessionId: codexResumeSessionIdForAttempt,
               grokResumeSessionId: grokResumeSessionIdForAttempt,
-              additionalEnv: additionalEnvForAttempt,
+              additionalEnv: {
+                ...additionalEnvForAttempt,
+                // Persisted session scope is attribution, not model-proxy authorization.
+                AGLIT_WORKSPACE_ID: sessionAglitReferenceId ?? '',
+              },
             })
             .then(async (invocationHandle: ProviderInvocationHandle) => {
               const adapter = sessionOrchestratorService.getAdapter(invocationProvider);
@@ -6386,7 +6355,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   return;
                 }
                 resourcesCleaned = true;
-                releaseLaunchClaim();
                 unregisterProviderInvocation(registryStreamId, { persist: false });
               };
 
@@ -6463,6 +6431,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   });
                   if (attached) {
                     attachedProviderPidForThisInvocation = providerPid;
+                    // A queued chat receipt precedes provider startup. Publish the
+                    // actual admission transition through the durable report outbox.
+                    void (async () => {
+                      const { TaskService } = await import('../task/task-service');
+                      const { reportEmployeeTaskProgress } = await import('../devices/employee-task-progress');
+                      const task = await container.resolve(TaskService).resolveTaskBySessionId(actualSessionId);
+                      if (task) await reportEmployeeTaskProgress(task, 'progress',
+                        `I've started ${task.name}. I'll share an estimate after checking the work.`,
+                        { sourceSessionId: actualSessionId });
+                    })().catch(error => console.warn('[Provider] Employee start report remains unavailable:',
+                      error instanceof Error ? error.message : 'report failed'));
                   }
                   appendSessionProviderDebugLog(sessionPath, 'provider_durable_owner_attached', {
                     taskId: sessionConfigTaskId,
@@ -6916,8 +6895,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   observedProviderSessionFinalized ||
                   wasSessionFinalized(actualSessionId) ||
                   observedProviderClarificationRequested ||
-                  wasSessionClarificationRequested(actualSessionId) ||
-                  observedProviderNaturalYield;
+                  wasSessionClarificationRequested(actualSessionId);
                 if (
                   invocationProvider === 'codex' &&
                   codexResumeSessionIdForAttempt &&
@@ -7248,7 +7226,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 const hasPendingInputRequest =
                   observedProviderClarificationRequested ||
                   wasSessionClarificationRequested(actualSessionId) ||
-                  observedProviderNaturalYield ||
                   invocationState?.awaitingUserMessage === true;
                 let hasDurableVisibleAssistantReply = false;
                 try {
@@ -7356,8 +7333,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     observedProviderSessionFinalized || wasSessionFinalized(actualSessionId),
                   clarificationRequested:
                     observedProviderClarificationRequested ||
-                    wasSessionClarificationRequested(actualSessionId) ||
-                    observedProviderNaturalYield,
+                    wasSessionClarificationRequested(actualSessionId),
                 })
                   ? 'completed'
                   : 'failed';
@@ -7473,7 +7449,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }, 150);
                 return;
               }
-              releaseLaunchClaim();
               safeWrite({
                 type:
                   extractRetryableProviderHttpStatus(
@@ -7518,7 +7493,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         };
 
         startInvocationAttempt(0);
-      });
+      }).finally(() => releaseInvocationLaunchClaim());
     } catch (error) {
       console.error('âŒ [ProviderInvocationRouter] Handler error:', error);
 

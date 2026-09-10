@@ -22,7 +22,13 @@ const releaseId =
   process.env.MODEL_PROXY_RELEASE_ID ||
   `v${packageJson.version}-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, 'Z')}`;
 
+const httpPort = Number(process.env.MODEL_PROXY_PORT || 49280);
+const http2Port = Number(process.env.MODEL_PROXY_HTTP2_PORT || 49282);
+if (![httpPort, http2Port].every(port => Number.isInteger(port) && port > 0 && port <= 65535) || httpPort === http2Port) {
+  throw new Error('Model proxy listener ports must be distinct valid TCP ports.');
+}
 const args = process.argv.slice(2);
+const newInstanceOnly = args.includes('--new-instance-only');
 const flagValue = name => {
   const index = args.indexOf(name);
   return index >= 0 ? args[index + 1] : null;
@@ -153,6 +159,25 @@ try {
   console.log(`[model-proxy deploy] codex=${codexVersion}`);
   console.log(`[model-proxy deploy] serviceDir=${serviceDir}`);
 
+  if (newInstanceOnly) {
+    // Check before uploading or changing any live release. A separate label, directory,
+    // and both free listeners are required for a parallel candidate deployment.
+    const quote = value => "'" + String(value).replace(/'/g, "'\\''") + "'";
+    ssh(`bash -s -- ${quote(serviceDir)} ${quote(launchdLabel)} ${httpPort} ${http2Port}`, {
+      input: String.raw`set -eu
+if [ -e "$1/current" ] || launchctl print "gui/$(id -u)/$2" >/dev/null 2>&1; then
+  echo "Parallel deployment requires an unused service directory and launchd label" >&2
+  exit 1
+fi
+for port in "$3" "$4"; do
+  if /usr/sbin/lsof -nP -iTCP:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; then
+    echo "Parallel deployment listener $port is already occupied" >&2
+    exit 1
+  fi
+done
+`,
+    });
+  }
   ssh(`mkdir -p ${JSON.stringify(serviceDir)}/uploads ${JSON.stringify(serviceDir)}/releases`);
   scp(bundlePath, `${remote}:${serviceDir}/uploads/${basename(bundlePath)}`);
 
@@ -163,6 +188,8 @@ RELEASE_ID="$2"
 ARCHIVE_NAME="$3"
 NODE_VERSION="$4"
 LAUNCHD_LABEL="$5"
+HTTP_PORT="$6"
+HTTP2_PORT="$7"
 
 bytes_available() {
   df -Pk "$HOME" | awk 'NR==2 {print $4 * 1024}'
@@ -384,9 +411,9 @@ cat >> "$plist" <<PLIST
     <key>MODEL_PROXY_HOST</key>
     <string>0.0.0.0</string>
     <key>MODEL_PROXY_PORT</key>
-    <string>49280</string>
+    <string>$HTTP_PORT</string>
     <key>MODEL_PROXY_HTTP2_PORT</key>
-    <string>49282</string>
+    <string>$HTTP2_PORT</string>
     <key>MODEL_PROXY_REQUEST_LOG_PATH</key>
     <string>$SERVICE_DIR/logs/requests.jsonl</string>
     <key>MODEL_PROXY_REQUEST_LOG_MAX_BYTES</key>
@@ -418,7 +445,7 @@ plutil -lint "$plist"
 wait_for_model_proxy_health() {
   max_attempts="$1"
   for attempt in $(seq 1 "$max_attempts"); do
-    health_json="$(curl -fsS http://127.0.0.1:49280/health 2>/dev/null || true)"
+    health_json="$(curl -fsS http://127.0.0.1:$HTTP_PORT/health 2>/dev/null || true)"
     if [ -n "$health_json" ]; then
       echo "$health_json"
       if [ -n "$configured_codex_homes" ]; then
@@ -463,7 +490,7 @@ reload_model_proxy_launchd() {
     echo "[model-proxy deploy] launchctl bootstrap failed; trying launchctl load fallback" >&2
     launchctl load "$plist" || true
   fi
-  launchctl kickstart -k "gui/$(id -u)/$LAUNCHD_LABEL" 2>/dev/null || true
+  launchctl kickstart "gui/$(id -u)/$LAUNCHD_LABEL" 2>/dev/null || true
 }
 
 rollback_model_proxy_release() {
@@ -503,6 +530,8 @@ exit 1
     JSON.stringify(basename(bundlePath)),
     JSON.stringify(nodeVersion),
     JSON.stringify(launchdLabel),
+    String(httpPort),
+    String(http2Port),
   ].join(' ');
   const output = ssh(remoteCommand, {
     input: remoteScript,

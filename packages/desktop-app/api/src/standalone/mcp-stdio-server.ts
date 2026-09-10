@@ -8,13 +8,18 @@
  * to access your tools while keeping your existing frontend/backend architecture.
  */
 
-import { callLocalSdkHttp, closeLocalSdkIpcConnections, executeTool } from '@aglit-ai/sdk';
 import {
+  callLocalSdkHttp,
+  closeLocalSdkIpcConnections,
+  executeTool,
+  resolveLocalSdkConfigPath,
+} from '@aglit-ai/sdk';
+import type {
   AgentToolContext,
-  ALWAYS_ENABLED_TOOL_IDS,
   ExtendedJSONSchema,
   P1Agent_GetOutput,
 } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types/tool-types';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { AnyObjectSchema } from '@modelcontextprotocol/sdk/server/zod-compat.js';
@@ -36,6 +41,8 @@ import { shouldDisableMcpDescriptorApprovalForTool } from '../utils/mcp-descript
 import { PathManager } from '../utils/path-manager';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
 import { McpRuntimeGenerationTracker } from './mcp-runtime-generation';
+import { isMcpHttpHealthReady, readPublishedMcpHttpPort } from './mcp-http-discovery';
+import { normalizeMcpBusinessOutput } from './mcp-tool-business-output';
 import {
   applyAlwaysAllowedActionsForTool,
   filterInputSchemaByAllowedActions,
@@ -245,15 +252,17 @@ async function probeServerPort(
       });
       res.on('end', () => {
         let activeGenerationId: string | null = null;
+        let healthy = false;
         try {
           const parsed = JSON.parse(body) as { activeGenerationId?: unknown };
+          healthy = isMcpHttpHealthReady(res.statusCode, parsed);
           if (typeof parsed.activeGenerationId === 'string' && parsed.activeGenerationId.trim()) {
             activeGenerationId = parsed.activeGenerationId.trim();
           }
         } catch {
           // A healthy non-supervisor endpoint may not return generation metadata.
         }
-        resolve({ healthy: res.statusCode === 200, activeGenerationId });
+        resolve({ healthy, activeGenerationId });
       });
     });
     req.on('error', () => resolve({ healthy: false, activeGenerationId: null }));
@@ -271,19 +280,25 @@ async function probeServerPort(
  * across generation transitions.
  */
 async function discoverServerPort(): Promise<{ port: string; generationChanged: boolean }> {
-  process.stderr.write(`🔍 [MCP Stdio] Checking stable supervisor port...\n`);
-  const probe = await probeServerPort(STABLE_SUPERVISOR_PORT);
-  if (probe.healthy) {
-    process.stderr.write(
-      `✅ [MCP Stdio] Stable supervisor is healthy on port ${STABLE_SUPERVISOR_PORT}\n`
+  // Match the SDK's authoritative endpoint ordering, including unsupervised bundled runtimes.
+  let publishedPort: string | null = null;
+  try {
+    publishedPort = readPublishedMcpHttpPort(
+      JSON.parse(fs.readFileSync(resolveLocalSdkConfigPath(), 'utf8'))
     );
-  } else {
-    process.stderr.write(
-      `⚠️  [MCP Stdio] Stable supervisor is not healthy on port ${STABLE_SUPERVISOR_PORT}\n`
+  } catch {
+    // With no published endpoint, use the explicitly configured/stable target only.
+  }
+  const targetPort = publishedPort ?? STABLE_SUPERVISOR_PORT;
+  const probe = await probeServerPort(targetPort);
+  if (!probe.healthy) {
+    throw new Error(
+      `Local SDK endpoint on port ${targetPort} is not SDK-ready; remote-access health alone is insufficient`
     );
   }
-  SERVER_PORT = STABLE_SUPERVISOR_PORT;
-  process.env.SERVER_PORT = STABLE_SUPERVISOR_PORT;
+  process.stderr.write(`✅ [MCP Stdio] Local SDK endpoint is healthy on port ${targetPort}\n`);
+  SERVER_PORT = targetPort;
+  process.env.SERVER_PORT = targetPort;
   process.env.AGLIT_SDK_HTTP_BASE_URL = `http://${SERVER_HOST}:${SERVER_PORT}`;
   const generation = runtimeGenerationTracker.observe(probe.activeGenerationId);
   if (generation.changed) {
@@ -307,7 +322,7 @@ async function refreshActiveServerPort(): Promise<boolean> {
     process.env.AGLIT_SDK_HTTP_BASE_URL = `http://${SERVER_HOST}:${discovery.port}`;
     updateApiBaseAfterDiscovery();
     process.stderr.write(
-      `🔄 [MCP Stdio] Confirmed stable SDK supervisor target on port ${SERVER_PORT}\n`
+      `🔄 [MCP Stdio] Confirmed local SDK target on port ${SERVER_PORT}\n`
     );
     return discovery.generationChanged;
   })().finally(() => {
@@ -534,7 +549,7 @@ const normalizeToolResult = (response: ToolExecutionResponse | null | undefined)
   }
   const result = response.result as any;
   if (result && typeof result === 'object' && Array.isArray(result.content)) {
-    return result;
+    return normalizeMcpBusinessOutput(result);
   }
   const text = typeof result === 'string' ? result : JSON.stringify(result ?? null, null, 2);
   return {
@@ -739,6 +754,18 @@ let agentName = 'Aglit AI';
 let cachedAgentConfig: any = null;
 let agentConfigPromise: Promise<any> | null = null;
 
+// Keep the actual request in flight until it settles. A startup naming timeout must never
+// replace this promise with null and make tools/list dispatch a second configuration request.
+function loadAgentConfig(): Promise<any> {
+  if (cachedAgentConfig) return Promise.resolve(cachedAgentConfig);
+  if (!agentConfigPromise) {
+    agentConfigPromise = getAgentConfig().finally(() => {
+      agentConfigPromise = null;
+    });
+  }
+  return agentConfigPromise;
+}
+
 // Pre-fetched tools cache to speed up tools/list
 let prefetchedTools: any[] | null = null;
 let prefetchedToolsPromise: Promise<any[]> | null = null;
@@ -864,7 +891,7 @@ function startToolsPrefetch() {
   const config = cachedAgentConfig;
   if (!config?.toolIds?.length) return; // No config yet
 
-  const toolIds = [...config.toolIds, ...ALWAYS_ENABLED_TOOL_IDS];
+  const toolIds = [...new Set<string>([...config.toolIds, ...ALWAYS_ENABLED_TOOL_IDS])];
   process.stderr.write(`🚀 [MCP Stdio] Pre-fetching ${toolIds.length} tools...\n`);
   const startTime = Date.now();
 
@@ -1018,6 +1045,9 @@ function setupMCPHandlers(server: Server) {
         `🔍 [MCP Stdio] Fetching tools for agent: ${agentId}${agentVersion ? ` version: ${agentVersion}` : ''}\n`
       );
       process.stderr.write(`🔍 [MCP Stdio] Backend URL: ${API_BASE_DISPLAY}\n`);
+      // Settings and catalog resolution are independent authenticated reads. Overlap them
+      // instead of adding a settings round trip after all tool metadata has arrived.
+      const toolApprovalModePromise = getToolApprovalModeForMcp();
 
       // Use agent config from env var (fastest), cache, or fetch via SDK
       const agentConfigStart = Date.now();
@@ -1051,14 +1081,10 @@ function setupMCPHandlers(server: Server) {
       }
 
       if (!agentResponse) {
-        // Wait for any in-progress fetch, or trigger a new one if needed
-        if (agentConfigPromise) {
-          process.stderr.write(`📡 [MCP Stdio] Waiting for in-progress agent config fetch...\n`);
-          agentResponse = await agentConfigPromise;
-        }
+        process.stderr.write(`📡 [MCP Stdio] Resolving shared agent config request...\n`);
+        agentResponse = await loadAgentConfig();
         if (!agentResponse) {
-          process.stderr.write(`📡 [MCP Stdio] Cache miss - fetching agent config via SDK...\n`);
-          agentResponse = (await getAgentConfig()) || {};
+          throw new Error('Cannot list tools without resolved agent configuration');
         }
       } else if (cachedAgentConfig && !envAgentConfig) {
         process.stderr.write(`✅ [MCP Stdio] Using cached agent config (${agentName})\n`);
@@ -1150,7 +1176,7 @@ function setupMCPHandlers(server: Server) {
         }
       }
       process.stderr.write(`✅ [MCP Stdio] Tools registry has ${allTools.length} total tools\n`);
-      const toolApprovalMode = await getToolApprovalModeForMcp();
+      const toolApprovalMode = await toolApprovalModePromise;
       process.stderr.write(
         `🛡️  [MCP Stdio] Tool approval mode for descriptors: ${toolApprovalMode}\n`
       );
@@ -1462,6 +1488,9 @@ const delay = (ms: number): Promise<void> =>
 async function main() {
   try {
     const startTime = Date.now();
+    process.stderr.write(
+      `⏱️  [MCP Stdio] Process age before main (includes bundle loading): ${Math.round(process.uptime() * 1000)}ms\n`
+    );
     process.stderr.write(`\n⏰ [MCP Stdio] Startup timestamp: ${new Date().toISOString()}\n`);
     process.stderr.write(`📍 [MCP Stdio] Script started: ${__filename}\n`);
     process.stderr.write(
@@ -1524,22 +1553,9 @@ async function main() {
       process.stderr.write(
         `🔍 [MCP Stdio] No env config, fetching agent config (non-blocking)...\n`
       );
-      agentConfigPromise = Promise.race([
-        getAgentConfig(),
-        new Promise<any>(resolve =>
-          setTimeout(() => {
-            process.stderr.write(
-              `⚠️  [MCP Stdio] Agent config fetch timeout (2s), using default name\n`
-            );
-            resolve(null);
-          }, 2000)
-        ),
-      ]).catch(err => {
-        process.stderr.write(`⚠️  [MCP Stdio] Agent config fetch failed: ${err}\n`);
-        return null;
-      });
-      // Don't await - let it run in background, but list_tools can wait for it
-      void agentConfigPromise;
+      // Server initialization does not wait for the name. Catalog requests share the actual
+      // in-flight operation, including when backend contention makes it take over two seconds.
+      void loadAgentConfig();
     }
 
     // Validate version if specified
@@ -1597,7 +1613,7 @@ async function main() {
 
     const totalDuration = Date.now() - startTime;
     process.stderr.write(
-      `\n✅ [MCP Stdio] MCP server connected via stdio (total startup: ${totalDuration}ms)\n`
+      `\n✅ [MCP Stdio] MCP server connected via stdio (total startup: ${totalDuration}ms, process age: ${Math.round(process.uptime() * 1000)}ms)\n`
     );
     process.stderr.write(
       `📋 [MCP Stdio] Agent: ${agentName} (${agentId}${agentVersion ? ` v${agentVersion}` : ' latest'})\n`
@@ -1621,8 +1637,8 @@ async function main() {
   }
 }
 
-// Handle stdin close (parent process terminated)
-// Cleanup is handled by the main process and should only run when the app is shutting down.
+// A bridge owns its stdio/SDK connections, not global session housekeeping. EOF is common
+// between provider turns and must not dispatch a global cleanup request into the runtime.
 let stdinCloseCalled = false;
 const handleStdinClose = async () => {
   if (stdinCloseCalled) return;
@@ -1630,35 +1646,22 @@ const handleStdinClose = async () => {
 
   process.stderr.write(`🛑 [MCP Stdio] stdin closed (parent process exited), shutting down...\n`);
 
-  // Cleanup background processes and browser sessions
   try {
-    const cleanupUrl = resolveTargetUrl('/cleanup').toString();
-    await makeHttpRequest(cleanupUrl, { method: 'POST' });
-    process.stderr.write(`✅ [MCP Stdio] Cleanup completed\n`);
-  } catch {
-    // Ignore cleanup errors on stdin close
+    await server?.close();
+  } catch (error) {
+    process.stderr.write(`⚠️ [MCP Stdio] Could not close owned stdio transport: ${error}\n`);
+  } finally {
+    closeLocalSdkIpcConnections();
+    process.exit(0);
   }
-
-  process.exit(0);
 };
 
 process.stdin.on('close', handleStdinClose);
 process.stdin.on('end', handleStdinClose);
 
 // Handle graceful shutdown
-process.on('SIGINT', async () => {
-  process.stderr.write(`\n🛑 [MCP Stdio] Shutting down MCP server...\n`);
-
-  // Cleanup background processes and browser sessions via HTTP API
-  try {
-    const cleanupUrl = resolveTargetUrl('/cleanup').toString();
-    await makeHttpRequest(cleanupUrl, { method: 'POST' });
-    process.stderr.write(`✅ [MCP Stdio] Background cleanup completed\n`);
-  } catch (error) {
-    process.stderr.write(`⚠️ [MCP Stdio] Cleanup failed: ${error}\n`);
-  }
-
-  process.exit(0);
+process.on('SIGINT', () => {
+  void handleStdinClose();
 });
 
 let transportRecoveryPromise: Promise<void> | null = null;

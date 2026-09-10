@@ -183,12 +183,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
           .ModelManagementProvider,
     },
     {
-      key: 'asset',
-      matchPaths: ['asset'],
-      loader: async () =>
-        (await import('./first-party-providers/asset/asset-provider')).AssetProvider,
-    },
-    {
       key: 'custom',
       matchPaths: ['custom'],
       loader: async () =>

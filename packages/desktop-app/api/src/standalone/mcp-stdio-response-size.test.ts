@@ -59,7 +59,7 @@ describe('compactToolResultForModel', () => {
     expect(compacted._meta?.displayName).toBeUndefined();
     expect(compacted._meta?.actionLabel).toBeUndefined();
     expect((compacted as { metadata?: unknown }).metadata).toBeUndefined();
-    expect(compacted.content?.[0]).toMatchObject({ type: 'text' });
+    expect(getResultContent(compacted)[0]).toMatchObject({ type: 'text' });
   });
 
   it('keeps structured _meta.result when that is the model payload', () => {
@@ -78,84 +78,65 @@ describe('compactToolResultForModel', () => {
     });
   });
 
-  it('enforces the slim browser interaction contract after stream decoration', () => {
-    const proofUri = 'aglit-ai://session/sessions/session-123/browsers/tab-42/frame-123.png';
-    const frame = {
-      path: '/session-assets/root-agent/session-123/browsers/tab-42/frame-123.png',
-      timestamp: 123,
-      streamId: 'tab-42',
+  it('preserves the completed browser outcome, proof, and target without resummarizing', () => {
+    const proofUri = '/session-assets/root-agent/session-123/browsers/tab-42/frame.png';
+    const result = {
+      content: [
+        { type: 'text', text: 'Opened browser tab 42.' },
+        { type: 'resource_link', name: 'Browser proof', uri: proofUri },
+      ],
+      isError: false,
+      structuredContent: { action: 'open_tab', success: true, target: { tabId: 42 } },
+      _meta: { action: 'open_tab', tabId: 42, windowId: 'window-1', appIcon: 'large' },
     };
-    const compacted = compactToolResultForModel(
-      {
-        content: [
-          {
-            type: 'text',
-            text: 'Opened browser tab 42.',
-          },
-          {
-            type: 'resource_link',
-            name: 'Browser frame',
-            uri: proofUri,
-          },
-          {
-            type: 'text',
-            text: `Proof imageAssetUri: ${proofUri}\nLocal browser frame path: /tmp/frame.png`,
-          },
-        ],
-        isError: false,
-        metadata: { appIcon: 'data:image/png;base64,large' },
-        _meta: {
-          action: 'open_tab',
-          success: true,
-          sessionId: 'session-123',
-          windowId: 'window-1',
-          tabId: 42,
-          targetTabId: '42',
-          title: 'Example Domain',
-          url: 'https://example.com',
-          tabs: new Array(20).fill({ tabId: 42 }),
-          result: { pageIndex: 6, title: 'Example Domain', url: 'https://example.com' },
-          capture: { entries: [{ capturePath: '/tmp/capture' }] },
-          beforeFrame: frame,
-          afterFrame: frame,
-          latestFrame: frame,
-          latestFramePath: proofUri,
-          latestFrameHostPath: '/tmp/frame.png',
-          imageAssetUri: proofUri,
-          displayName: 'Browser',
-          actionLabel: 'Open Tab',
-          appIcon: 'data:image/png;base64,large',
-        },
-      } as any,
-      { toolId: 'p1_browser', action: 'open_tab' }
-    );
-
-    expect(compacted.content).toEqual([
-      {
-        type: 'text',
-        text: 'Opened browser tab 42: Example Domain.',
-      },
-      {
-        type: 'resource_link',
-        name: 'Browser proof',
-        uri: proofUri,
-        description: 'Browser state after the action',
-      },
-    ]);
-    expect(compacted._meta).toEqual({
-      action: 'open_tab',
-      success: true,
-      sessionId: 'session-123',
-      windowId: 'window-1',
-      tabId: 42,
-      targetTabId: '42',
-      url: 'https://example.com',
-      title: 'Example Domain',
-      tabIndex: 6,
-      pageIndex: 6,
+    const compacted = compactToolResultForModel(result as any, {
+      toolId: 'p1_browser', action: 'open_tab',
     });
-    expect(Buffer.byteLength(JSON.stringify(compacted), 'utf8')).toBeLessThan(1024);
+    expect(compacted.content).toEqual(result.content);
+    expect(compacted.structuredContent).toEqual(result.structuredContent);
+    expect(compacted._meta).toEqual({ action: 'open_tab', tabId: 42, windowId: 'window-1' });
   });
+
+  it('preserves native-host timeout failure even when a tab may have opened', () => {
+    const result = {
+      content: [{ type: 'text', text: 'Failed to create new tab for windowId "694853751": Native host request timeout' }],
+      isError: true,
+      structuredContent: {
+        action: 'open_tab', success: false,
+        target: { sessionId: 'codex-cli-aglit', windowId: '694853751' },
+      },
+      _meta: { action: 'open_tab', success: false, windowId: '694853751', executionId: 'execution-1' },
+    };
+    const compacted = compactToolResultForModel(result as any, {
+      toolId: 'p1_browser', action: 'open_tab',
+    });
+    expect(compacted).toEqual(result);
+    expect(JSON.stringify(compacted)).not.toContain('Opened browser tab');
+  });
+
+  it('preserves deferred browser state and its polling handle', () => {
+    const pending = {
+      status: 'pending', toolExecutionId: 'execution-1', toolName: 'p1_browser',
+      nextAction: { tool: 'p1_system', action: 'wait', tool_execution_id: 'execution-1' },
+    };
+    const result = { content: [{ type: 'text', text: JSON.stringify(pending) }], isError: false };
+    const compacted = compactToolResultForModel(result as any, {
+      toolId: 'p1_browser', action: 'open_tab',
+    });
+    expect(compacted).toEqual(result);
+    expect(JSON.parse(String(getResultContent(compacted)[0].text))).toEqual(pending);
+  });
+
+  it('restores the explicit execution-layer error bit', () => {
+    const result = {
+      content: [{ type: 'text', text: 'Native host request timeout' }],
+      isError: false,
+      _meta: { agentToolError: true, executionId: 'execution-1', windowId: 'window-1' },
+    };
+    expect(compactToolResultForModel(result as any, { toolId: 'p1_browser', action: 'open_tab' }))
+      .toEqual({ ...result, isError: true });
+  });
+
 });
 
 describe('McpStdioResponseSizeLimiter', () => {

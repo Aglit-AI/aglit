@@ -37,6 +37,7 @@ import {
   buildShellBootstrapFiles,
   detectTerminalShellKind,
   getBootstrapShellArgs,
+  getTerminalClearLineSequence,
 } from './terminal-shell-bootstrap';
 import { assessTerminalCommandResourceRisk } from './terminal-resource-guard';
 import type { DesktopAutomationTerminalProvider } from './desktop-automation-terminal-provider';
@@ -1059,10 +1060,6 @@ export class TerminalService {
     session: TerminalSession,
     shellBinary: string
   ): { envOverrides: NodeJS.ProcessEnv; shellArgs: string[] } | null {
-    if (process.platform === 'win32') {
-      return null;
-    }
-
     const shellKind = detectTerminalShellKind(shellBinary, process.platform);
     const shellArgs = getBootstrapShellArgs(shellKind);
     if (!shellArgs) {
@@ -1108,7 +1105,7 @@ export class TerminalService {
 
     return {
       shellArgs: shellArgs.map(arg =>
-        arg === 'bashrc' ? path.join(bootstrapRoot, 'bashrc') : arg
+        arg === 'bashrc' || arg === 'bootstrap.ps1' ? path.join(bootstrapRoot, arg) : arg
       ),
       envOverrides: {},
     };
@@ -1561,9 +1558,6 @@ export class TerminalService {
         }
       }
 
-      // OPTIMIZATION: Parallelize all I/O operations to avoid blocking
-      const asyncOperations: Promise<void>[] = [];
-
       // Initialize session folder with claude.md and agents.md (non-blocking)
       if (normalizedAgentId && agentSessionDir) {
         try {
@@ -1576,19 +1570,32 @@ export class TerminalService {
         }
       }
 
-      // Persist initial session metadata via StorageManager (non-blocking)
-      asyncOperations.push(
-        this.saveSessionMetadata(session).catch(err => {
-          console.warn(`⚠️ [TerminalService] Session metadata save failed:`, err);
-        })
-      );
-
-      // Fire and forget any outstanding async operations (metadata writes, etc.)
-      Promise.allSettled(asyncOperations).then(() => {
-        // console.log(
-        //   `✅ [TerminalService] All async session operations completed for: ${sessionId}`
-        // );
-      });
+      // Publish ownership before returning the terminal ID. A follow-up request may
+      // reach a newer runtime while this generation still owns the PTY.
+      await this.saveSessionMetadata(session);
+      if (session.privacyMode !== 'private') {
+        try {
+          const metadata = await this.storageManager.get<{
+            ownerProcessPid?: number;
+            agentId?: string;
+            sessionId?: string;
+            isActive?: boolean;
+          }>(this.getSessionStorageBase(session.agentId, session.sessionId, windowId), 'metadata');
+          if (
+            metadata?.ownerProcessPid !== process.pid ||
+            metadata.agentId !== session.agentId ||
+            metadata.sessionId !== session.sessionId ||
+            !metadata.isActive
+          ) {
+            throw new Error('Terminal ownership could not be persisted');
+          }
+        } catch (error) {
+          // This terminal has not been handed to a caller yet; release only its
+          // newly created resources if ownership publication failed.
+          await this.closeTerminal(windowId);
+          throw error;
+        }
+      }
 
       console.log('⏱️ [TerminalService] getOrCreateSession complete', {
         sessionId,
@@ -2253,6 +2260,7 @@ export class TerminalService {
     try {
       const metadata = {
         sessionId: session.sessionId,
+        ownerProcessPid: process.pid,
         displayName: session.displayName,
         agentId: session.agentId,
         profileId: session.profileId,
@@ -2621,12 +2629,9 @@ This README is generated once per session and provides guidance for analyzing te
             session.agentVersion ?? null
           );
         }
-      } else {
-        await this.warmSessionManager.notifySessionDestroyed(
-          session.agentId,
-          session.agentVersion ?? null
-        );
       }
+      // Native terminals do not consume a warm container. Replenishing the pool
+      // here would block their close on unrelated container-runtime startup.
 
       // Clean up session sandbox created for compatibility fallback
       await this.cleanupSessionSandbox(windowId);
@@ -3011,7 +3016,7 @@ This README is generated once per session and provides guidance for analyzing te
         // await between these writes, so scheduler/livestream work still cannot interleave. History
         // and resource checks intentionally continue to use `input`, not the control prelude.
         if (options?.clearPendingLine) {
-          pty.write('\u0015');
+          pty.write(getTerminalClearLineSequence(session.shell || '', process.platform));
         }
         pty.write(input);
 
@@ -3085,7 +3090,7 @@ This README is generated once per session and provides guidance for analyzing te
         session.process.stderr?.on('data', stderrHandler);
 
         // Send to existing process
-        if (options?.clearPendingLine) {
+        if (options?.clearPendingLine && process.platform !== 'win32') {
           session.process.stdin.write('\u0015');
         }
         session.process.stdin.write(input);
@@ -3198,7 +3203,7 @@ This README is generated once per session and provides guidance for analyzing te
 
         // Send the input immediately
         console.log(`📥 [TerminalService] Sending input: ${JSON.stringify(input)}`);
-        shellProcess.stdin.write(options?.clearPendingLine ? `\u0015${input}` : input);
+        shellProcess.stdin.write(options?.clearPendingLine && process.platform !== 'win32' ? `\u0015${input}` : input);
 
         // Wait for output if requested
         let output = '';

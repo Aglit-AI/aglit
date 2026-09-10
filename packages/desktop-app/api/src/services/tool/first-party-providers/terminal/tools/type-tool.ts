@@ -297,6 +297,9 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
       const clearedPendingInput = submitCommand && !commandAlreadyRunning;
 
       const waitForOutput = processedInput.includes('\n') || processedInput.includes('\r');
+      const backlogBeforeSend = typeof terminalService.getTerminalBacklog === 'function'
+        ? terminalService.getTerminalBacklog(resolvedTerminalId)
+        : (session.ptyBacklog ?? '');
       const sendResult = await terminalService.sendInput(
         resolvedTerminalId,
         processedInput,
@@ -311,8 +314,24 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
 
       // Re-fetch session to get updated state after command execution
       const updatedSession = terminalService.getSession(resolvedTerminalId);
-      const isProcessRunning = !!updatedSession?.activeCommandEntryId;
+      const submittedCommandEntry = [...(updatedSession?.commandHistory ?? [])]
+        .reverse()
+        .find(entry => !commandHistoryIdsBeforeSend.has(entry.id));
+      const commandCompletionObserved = !updatedSession?.activeCommandEntryId &&
+        typeof submittedCommandEntry?.exitCode === 'number';
+      // Shell hooks can arrive after sendInput returns. An idle snapshot alone
+      // cannot prove the newly submitted command has completed.
+      const isProcessRunning = !!updatedSession?.activeCommandEntryId ||
+        (submitCommand && !commandAlreadyRunning && !commandCompletionObserved);
       const processStatus = isProcessRunning ? 'running' : 'idle';
+      if (submitCommand) {
+        // Clear-line redraws can echo the previous command before the shell's
+        // new-command hook arrives. Only command-correlated output belongs in
+        // the new preview; raw PTY deltas include prompt redraws and old text.
+        const currentOutput = submittedCommandEntry?.rawOutput ?? submittedCommandEntry?.output;
+        normalizedOutput = typeof currentOutput === 'string'
+          ? sanitizeTerminalOutput(currentOutput, rawText) : '';
+      }
       let commandExitCode: number | null = null;
 
       const uiStreamStartup = isUiStreamStartupTerminalInput({
@@ -325,9 +344,6 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
       // promise open until a prompt returned made watchers and dev servers permanent active tool
       // executions. Report an already-observed fast completion when available; otherwise return
       // the exact terminal/command state immediately and let callers inspect it with `view`.
-      const submittedCommandEntry = [...(updatedSession?.commandHistory ?? [])]
-        .reverse()
-        .find(entry => !commandHistoryIdsBeforeSend.has(entry.id));
       const submittedCommandEntryId =
         updatedSession?.activeCommandEntryId ?? submittedCommandEntry?.id;
       if (
@@ -349,13 +365,16 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
       // `sendInput` only waits ~1s, so fast commands often return with an empty delta even
       // though the PTY backlog already has the typed output. Fill the preview from that
       // backlog so chat type previews are not a blank terminal card.
-      if (!normalizedOutput.trim()) {
+      if (!normalizedOutput.trim() && !submitCommand) {
         const backlog =
           typeof terminalService.getTerminalBacklog === 'function'
             ? terminalService.getTerminalBacklog(resolvedTerminalId)
             : (updatedSession?.ptyBacklog ?? '');
-        if (typeof backlog === 'string' && backlog.trim().length > 0) {
-          normalizedOutput = previewFromTerminalBacklog(backlog, rawText);
+        // Never fill a new command's preview with a previous command's output.
+        // If the bounded backlog rotated, wait for correlated output via view.
+        if (typeof backlog === 'string' && typeof backlogBeforeSend === 'string' &&
+            backlog.startsWith(backlogBeforeSend)) {
+          normalizedOutput = previewFromTerminalBacklog(backlog.slice(backlogBeforeSend.length), rawText);
         }
       }
 

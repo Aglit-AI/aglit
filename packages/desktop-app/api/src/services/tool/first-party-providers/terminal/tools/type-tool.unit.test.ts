@@ -19,6 +19,27 @@ const { TerminalStreamParser } =
   require('../terminal-events') as typeof import('../terminal-events');
 
 describe('TypeTool atomic command input', () => {
+  it('does not report completion or reuse old output before shell hooks arrive', async () => {
+    const session = { isActive: true, agentId: 'root-agent', commandHistory: [
+      { id: 'old-command', command: 'old command', exitCode: 0, output: 'OLD_RESULT' },
+    ], ptyBacklog: 'OLD_RESULT\n' };
+    const service = {
+      getSession: jest.fn().mockReturnValue(session),
+      getTerminalBacklog: jest.fn().mockReturnValue('OLD_RESULT\n'),
+      sendInput: jest.fn().mockResolvedValue({ output: 'OLD_RESULT', duration: 1 }),
+    };
+    const result = await new TypeTool().execute(service as any, {
+      text: 'new command', windowId: 'terminal-1', submit_command: true,
+      x_aglit_ai_tool_reason: 'Check fresh command output',
+    }, { sessionId: 'session-1' } as any);
+    const text = JSON.stringify(result.content);
+    expect(text).not.toContain('OLD_RESULT');
+    expect(text).not.toContain('Command Status: completed');
+    expect(result._meta?.isProcessRunning).toBe(true);
+    expect(result._meta?.commandExitCode).toBeNull();
+  });
+
+
   it('clears pending input and submits the command in one terminal dispatch', async () => {
     const session = {
       isActive: true,
@@ -187,7 +208,7 @@ describe('TypeTool atomic command input', () => {
     });
   });
 
-  it('fills lastOutputPreview from the terminal backlog when sendInput returns no output', async () => {
+  it('fills lastOutputPreview from the current command instead of the terminal backlog', async () => {
     const idleSession = {
       isActive: true,
       activeCommandEntryId: undefined,
@@ -195,10 +216,14 @@ describe('TypeTool atomic command input', () => {
       agentId: 'root-agent',
     };
     const terminalService = {
-      getSession: jest.fn().mockReturnValue(idleSession),
+      getSession: jest.fn().mockReturnValueOnce(idleSession).mockReturnValue({
+        ...idleSession, activeCommandEntryId: 'new-preview-command',
+        commandHistory: [{ id: 'new-preview-command', output: 'TYPE_PREVIEW_OK' }],
+      }),
       sendInput: jest.fn().mockResolvedValue({ output: '', duration: 1 }),
       getTerminalBacklog: jest
         .fn()
+        .mockReturnValueOnce('admin@host % ')
         .mockReturnValue('admin@host % echo TYPE_PREVIEW_OK\nTYPE_PREVIEW_OK\nadmin@host %'),
     };
 

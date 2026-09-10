@@ -5,6 +5,7 @@ import {
   buildShellBootstrapFiles,
   detectTerminalShellKind,
   getBootstrapShellArgs,
+  getTerminalClearLineSequence,
 } from './terminal-shell-bootstrap';
 
 describe('terminal-shell-bootstrap', () => {
@@ -21,6 +22,24 @@ describe('terminal-shell-bootstrap', () => {
     expect(getBootstrapShellArgs('zsh')).toEqual(['-l']);
     expect(getBootstrapShellArgs('fish')).toEqual(['-l']);
     expect(getBootstrapShellArgs('sh')).toBeNull();
+    expect(getBootstrapShellArgs('powershell')).toEqual(['-NoLogo', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', 'bootstrap.ps1']);
+  });
+
+  it('uses Windows console line cancellation without changing Unix shell input', () => {
+    expect(getTerminalClearLineSequence('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', 'win32')).toBe('\u001b[1;5H\u001b[1;5F');
+    expect(getTerminalClearLineSequence('cmd.exe', 'win32')).toBe('\u001b[1;5H\u001b[1;5F');
+    expect(getTerminalClearLineSequence('/bin/zsh', 'darwin')).toBe('\u0015');
+    expect(getTerminalClearLineSequence('bash.exe', 'win32')).toBe('\u0015');
+  });
+
+  it('wraps actual PowerShell read-line and prompt execution to report lifecycle and exit status', () => {
+    const [file] = buildShellBootstrapFiles('powershell');
+    expect(file.relativePath).toBe('bootstrap.ps1');
+    expect(file.content).toContain('$line = & $global:__aglitOriginalReadLine');
+    expect(file.content).toContain('$succeeded = $?');
+    expect(file.content).toContain('$global:LASTEXITCODE = 0');
+    expect(file.content).toContain('"]133;D;" + $code');
+    expect(file.content).toContain('& $global:__aglitOriginalPrompt');
   });
 
   it('builds zsh bootstrap files with completion and autosuggestion hooks', () => {

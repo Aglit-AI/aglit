@@ -49,7 +49,7 @@ When `MODEL_PROXY_BACKEND=codex`, the service reads `tokens.access_token` from `
 
 If `MODEL_PROXY_CODEX_HOMES` is configured, the service treats those auth directories as the default ordered pool. Account selection for POST `/v1/responses` and `/backend-api/codex/responses` uses `prompt_cache_key` first, then the signed `x-aglit-session-id` header when no cache key is available. The proxy hashes the pool id and the prefixed affinity key with SHA-256, then takes the first unsigned 32-bit big-endian value modulo the resolved pool size. Requests with the same key start on the same account while the pool contents and order remain unchanged. Different cache keys within one chat can select different accounts because the cache key takes precedence over the session header. Requests without an affinity key, including other routes, use round-robin selection.
 
-Multiple accounts can therefore consume quota simultaneously as different sessions run. Selection does not compare remaining quota, equalize token consumption, or exhaust one account before using another. Similar usage across accounts can result from the assigned workloads even though individual keys remain stable. Explicit quota and authentication failures place only the failing home on cooldown; requests assigned to an unavailable home advance through the ordered pool to the next usable account. This can concentrate fallback traffic on that account. Network failures and non-authentication client errors do not poison a home. After cooldown recovery, a key can return to its originally assigned account; changing the resolved pool can also change assignments.
+Multiple accounts can therefore consume quota simultaneously as different sessions run. Selection does not compare remaining quota, equalize token consumption, or exhaust one account before using another. Similar usage across accounts can result from the assigned workloads even though individual keys remain stable. Explicit quota and authentication failures place only the failing home on cooldown. On subsequent requests, keys assigned to a cooling-down home use the same affinity hash modulo the available-home count to choose among healthy accounts, preventing all fallback traffic from concentrating on the next account. Assignments whose preferred home is healthy stay unchanged. The request that first discovers a failure still retries through the ordered pool; if all homes are unavailable, the existing cooldown error path applies. Network failures and non-authentication client errors do not poison a home. After cooldown recovery, a key can return to its originally assigned account; changing the resolved pool can also change assignments.
 
 Configured homes are resolved to their underlying account identity before a pool is used. Missing directories are skipped, and duplicate homes for the same account collapse to one entry. When duplicate credentials exist, the proxy prefers a credential with a refresh token and then the access token with the later expiry. This prevents copied auth directories from making one account occupy multiple slots in a pool.
 
@@ -93,3 +93,34 @@ SSHPASS='...' pnpm --filter @aglit-ai/model-proxy-service run deploy:mike -- \
 The command builds locally, uploads a versioned release under `~/aglit-model-proxy-service/releases/`, installs the pinned `@openai/codex` dependency into that release, ensures the pinned Node runtime is present under `~/aglit-model-proxy-service/runtimes/`, updates the `current` symlink, rewrites the launchd service, restarts only `ai.aglit.model-proxy`, and verifies `/health`.
 
 If `MODEL_PROXY_CODEX_HOMES`, `MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON`, `MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON`, or `MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION` are not provided during deploy, the deploy script preserves the existing launchd values so an ordinary redeploy does not collapse the configured Codex auth rotation, account-pool config, or quota-safety flags back to defaults. `MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER` is treated differently because it is a temporary mitigation: ordinary redeploys now clear stale launchd values back to `0` unless you explicitly pass the flag/env again.
+
+### Parallel rollout without interrupting existing streams
+
+The first migration from a process without graceful shutdown support must leave that process running. Use the existing deploy script with a separate `MODEL_PROXY_MIKE_SERVICE_DIR`, `MODEL_PROXY_MIKE_LAUNCHD_LABEL`, `MODEL_PROXY_PORT`, and `MODEL_PROXY_HTTP2_PORT`, plus `--new-instance-only`. The flag checks that the directory/label are unused and both listeners are free before uploading. Supply the existing trusted worker public key and account-pool settings explicitly because a new label has no prior plist to inherit. Normal in-place deployment still replaces the selected process and is unsuitable for this migration.
+
+Validate a signed streaming request and an unsigned rejection on the candidate before switching the remotely managed Cloudflare tunnel ingress to its HTTP listener. Keep the connector and previous proxy alive. Direct HTTP/2 callers bypass that tunnel: point new clients at the candidate HTTP/2 listener and retain old clients until their existing streams/sessions naturally finish. An ingress switch alone does not migrate those direct clients. Do not stop the old process until both public and direct callers have retired it; a timeout is a rollout blocker, never permission to terminate a stream.
+
+```mermaid
+sequenceDiagram
+    participant Deploy
+    participant Old as Existing proxy
+    participant New as Candidate proxy
+    participant Ingress as Cloudflare connector
+    participant Direct as Direct HTTP/2 client
+    Deploy->>New: Start separate label and listeners
+    Deploy->>New: Verify signed stream and unsigned rejection
+    Deploy->>Ingress: Update ingress origin for new requests
+    Ingress->>New: New requests
+    Old-->>Ingress: Existing streams finish
+    Direct->>Old: Existing sessions remain connected
+    Direct->>New: New client configuration selects candidate
+    Deploy->>Old: Retire only after callers and streams finish
+```
+
+Mike migration on 2026-09-07: the active public tunnel and Tailscale Serve HTTPS origins now use `http://127.0.0.1:49380`, served by `ai.aglit.model-proxy-green` from `/Users/aglit/aglit-model-proxy-service-green` (HTTP/2 `49382`). The original `ai.aglit.model-proxy` remains on `49280`/`49282` for existing direct clients. Specify the green directory/label/ports when targeting that instance; default deployment arguments still select the original instance. Do not perform an in-place replacement while either instance has active streams.
+
+Migration proof: source-backed local signed Astra/medium/priority streaming and unsigned `401` passed; candidate HTTP and HTTP/2 and both stable HTTPS paths passed. The old signed stream started at `2026-09-07T22:11:57.500Z` completed after the Tailscale handler switch (`responseCompleted: true`, 210 SSE events). A new stable-path diagnostic at `22:12:28.173Z` completed on private-relay with Astra/medium/priority. These were explicit diagnostics attributed to an existing task, not proof that the task's autonomous workload had migrated. Existing direct clients must retire naturally before removing the original process.
+
+New shell-wrapper installations default to the stable authenticated upstream `https://mike.tailnet.ts.net`, which negotiates HTTP/2 and forwards to the active relay. Device-signed authentication remains required (`POST /backend-api/codex/responses` without a signature returns `401`). `MODEL_WORKER_BASE_URL` and `AGLIT_CODEX_MODEL_WORKER_BASE_URL` still explicitly override that default; HTTP/2 transport overrides remain supported. Keep normal clients on the stable origin so later ingress changes apply to their new requests without embedding a relay listener port.
+
+Changing installer defaults does not migrate running local signers. The wrapper reuses a healthy signer, and the installer restarts its LaunchAgent with `bootout` / `kickstart -k`; the signer has no graceful drain or live configuration reload. Do not rerun that restart path while it serves active sessions. The existing local signer on `49281` and its old upstream must remain running until their callers have naturally retired. Installer configuration changes and diagnostic streams alone are not proof of autonomous task migration.

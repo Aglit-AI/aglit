@@ -3,17 +3,16 @@
 import {
   CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS,
   normalizeCodexReasoningEffort,
-  normalizeCodexServiceTier,
   resolveCodexDefaultSettings,
 } from './codex-config';
 
 describe('codex-config', () => {
-  it('keeps verification tabs until their recorded proof is accepted', () => {
+  it('preserves proof while cleaning up owned verification tabs', () => {
     expect(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS).toContain(
       'reuse an existing verification tab instead of opening duplicates'
     );
     expect(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS).toContain(
-      'only after its proof has been recorded and independently accepted'
+      'saved; retain the proof assets for independent review'
     );
     expect(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS).toContain(
       'Never close a tab merely because it is hidden or backgrounded'
@@ -30,10 +29,10 @@ describe('codex-config', () => {
     );
   });
 
-  it('defaults to medium reasoning and fast service tier', () => {
+  it('defaults to medium reasoning and normal service tier', () => {
     expect(resolveCodexDefaultSettings({})).toEqual({
       reasoningEffort: 'medium',
-      serviceTier: 'fast',
+      serviceTier: 'default',
     });
   });
 
@@ -41,11 +40,10 @@ describe('codex-config', () => {
     expect(
       resolveCodexDefaultSettings({
         AGLIT_CODEX_REASONING_EFFORT: ' HIGH ',
-        AGLIT_CODEX_SERVICE_TIER: ' FLEX ',
       })
     ).toEqual({
       reasoningEffort: 'high',
-      serviceTier: 'flex',
+      serviceTier: 'default',
     });
   });
 
@@ -55,6 +53,5 @@ describe('codex-config', () => {
 
   it('falls back on invalid inputs', () => {
     expect(normalizeCodexReasoningEffort('turbo')).toBe('medium');
-    expect(normalizeCodexServiceTier('turbo')).toBe('fast');
   });
 });

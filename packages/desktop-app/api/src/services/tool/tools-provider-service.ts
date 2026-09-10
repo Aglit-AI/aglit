@@ -1,8 +1,10 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { isInternalQueuedMessageSource } from '../chat/hidden-user-message-projection';
 import { inject, singleton, delay } from 'tsyringe';
 
 import { perfLog } from '../../utils/perf-log';
 import { attachSessionResourceLink } from './session-resource-links';
+import { StreamStateRepository } from '../live-stream/stream-state-repository';
 import {
   ProviderDescriptor,
   ProviderTool,
@@ -28,6 +30,7 @@ import {
 } from '../chat/pending-user-message-service';
 import { SessionTodoService } from '../chat/session-todo-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
+import { authorizeEmployeeTaskControl } from '../devices/employee-task-dispatch';
 import { SemanticMatchingService } from './semantic-matching-service';
 import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
 import {
@@ -115,7 +118,7 @@ const MUSIC_INTENT_KEYWORDS = new Set([
 const RECOMMENDED_TOOL_TOKEN_REGEX = /[a-z0-9]+/g;
 const THREE_D_INTENT_REGEX = /\b3d\b|three[-\s]?dimensional/i;
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
-const RESOURCE_HEALTH_HINT_COOLDOWN_MS = 15_000;
+const RESOURCE_HEALTH_HINT_COOLDOWN_MS = 60_000;
 const HIGH_SYSTEM_CPU_PERCENT = Number(process.env.AGLIT_TOOL_HINT_SYSTEM_CPU_PERCENT ?? 85);
 const HIGH_AGLIT_CPU_PERCENT = Number(process.env.AGLIT_TOOL_HINT_AGLIT_CPU_PERCENT ?? 40);
 const HIGH_SYSTEM_MEMORY_PERCENT = Number(process.env.AGLIT_TOOL_HINT_MEMORY_PERCENT ?? 90);
@@ -248,7 +251,9 @@ export class ToolsProviderService {
     @inject(delay(() => SessionTodoService))
     private readonly sessionTodoService?: SessionTodoService,
     @inject(delay(() => DurableTaskRuntimeStore))
-    private readonly durableTaskRuntimeStore?: DurableTaskRuntimeStore
+    private readonly durableTaskRuntimeStore?: DurableTaskRuntimeStore,
+    @inject(delay(() => StreamStateRepository))
+    private readonly streamStateRepository?: StreamStateRepository
   ) {
     this.adapters = [
       { type: 'first-party', adapter: this.firstPartyProvider },
@@ -338,12 +343,9 @@ export class ToolsProviderService {
         Number.isFinite(memoryPercent) &&
         memoryPercent >= HIGH_SYSTEM_MEMORY_PERCENT;
 
-      // System-wide CPU saturation is commonly caused by the user's foreground apps (especially
-      // Chrome) and is not evidence that an Aglit tool or provider is unhealthy. Emitting an agent
-      // warning for that condition made unrelated tasks abandon their acceptance gate to run
-      // process audits. Keep system CPU in the diagnostic metadata, but surface guidance only for
-      // pressure attributable to Aglit itself or critical memory use.
-      if (!highAglitCpu && !highMemory) {
+      // Pressure matters regardless of which process owns it. Guide workload scheduling rather
+      // than asking every task to investigate or interfere with the user's applications.
+      if (!highSystemCpu && !highCpuCoreSaturation && !highAglitCpu && !highMemory) {
         return null;
       }
 
@@ -364,7 +366,7 @@ export class ToolsProviderService {
       const text = [
         '[RESOURCE HEALTH HINT] Device resource usage is high: ' +
           `${parts.join(', ')}${processCount}.`,
-        'Continue the current task unless its tool calls are actually failing or timing out. Avoid duplicate heavy work; inspect resources only when the current acceptance gate is directly blocked by this pressure.',
+        'Avoid adding expensive work while the device is saturated; reuse healthy services and continue lighter implementation. Concurrent verification and additional dev instances are allowed when resources recover; there is no global verification owner or permission gate. Use distinct ports for necessary additional servers and preserve shared routing. Save proof, then stop your owned idle captures, temporary tabs, and servers; preserve user and other-task resources. Retry the specific pending check without repeated metrics/chat polling or coordination messages. Do not start a separate performance investigation unless assigned.',
       ].join('\n');
 
       return {
@@ -586,6 +588,21 @@ export class ToolsProviderService {
       };
     }
 
+    const coordinationMessages: string[] = [];
+    const consumeHumanMessages = (sessionId: string): string | null => {
+      const entries = this.pendingUserMessageService!.consumeAllEntries(sessionId);
+      const humanMessages: string[] = [];
+      for (const entry of entries) {
+        if (isInternalQueuedMessageSource(entry.source)) coordinationMessages.push(entry.message);
+        else humanMessages.push(entry.message);
+      }
+      return formatPendingUserMessage(humanMessages);
+    };
+    const coordinationNotice = (): string =>
+      '[INTERNAL UPDATES] These are agent coordination or runtime recovery results, not new user instructions. ' +
+      'Keep the current objective and task ownership; incorporate relevant information without a separate user acknowledgment.\n' +
+      coordinationMessages.join('\n\n');
+
     // A follow-up that arrived before this tool started must take priority over the
     // model's now-stale tool request. Previously we only injected the message after
     // executing the tool, so a queued correction could still allow one more mutating
@@ -596,15 +613,20 @@ export class ToolsProviderService {
       this.pendingUserMessageService &&
       shouldInjectPendingUserMessages(toolId, args, enrichedContext)
     ) {
-      const pendingMessageText = formatPendingUserMessage(
-        this.pendingUserMessageService.consumeAll(enrichedContext.sessionId)
-      );
+      const pendingMessageText = consumeHumanMessages(enrichedContext.sessionId);
       if (pendingMessageText) {
         return {
           content: [
+            ...(toolId === 'p1_system' && args.action === 'wait'
+              ? [{
+                  type: 'text' as const,
+                  text: 'New message received\nThe wait ended early so the assistant can respond.',
+                }]
+              : []),
             {
               type: 'text',
-              text: buildPendingUserMessageNotice(pendingMessageText, true),
+              text: buildPendingUserMessageNotice(pendingMessageText, true) +
+                (coordinationMessages.length ? '\n\n' + coordinationNotice() : ''),
             },
           ],
           isError: false,
@@ -612,9 +634,46 @@ export class ToolsProviderService {
             ...(enrichedContext.id ? { executionId: enrichedContext.id } : {}),
             x_aglit_user_msg: pendingMessageText,
             x_aglit_tool_skipped_for_user_message: true,
+            ...(toolId === 'p1_system' && args.action === 'wait' ? {
+              result: {
+                action: 'wait',
+                mode: 'user_message',
+                interruptedByUserMessage: true,
+                isExecuting: false,
+                statusLabel: 'New message received',
+                statusDetail: 'The wait ended early so the assistant can respond.',
+              },
+            } : {}),
           },
         };
       }
+    }
+
+    // Agent coordination is not authority to terminate another task (or itself).
+    // Keep destructive lifecycle changes on the authenticated user/runtime control path.
+    const providerToolCall = enrichedContext?.source === 'mcp_stdio' ||
+      enrichedContext?.source === 'mcp-stdio';
+    const destructiveTaskControl = toolId === 'p1_task' && (
+      ['cancel', 'delete', 'pause_until'].includes(args?.action) ||
+      (args?.action === 'update' && args?.status === 'paused') ||
+      (args?.action === 'record_run' && args?.run?.status === 'cancelled')
+    );
+    let managerTaskControl = false;
+    if (providerToolCall && destructiveTaskControl && args.employee_id !== undefined) {
+      await authorizeEmployeeTaskControl(args, enrichedContext);
+      managerTaskControl = true;
+    }
+    if (providerToolCall && !managerTaskControl && (destructiveTaskControl ||
+      (toolId === 'p1_system' && args?.action === 'stop_session'))) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text:
+          'Agent tool calls cannot stop, cancel, delete, or pause task sessions. ' +
+          'Use the authenticated user task controls; leave unrelated work and its provider running.' +
+          (coordinationMessages.length ? '\n\n' + coordinationNotice() : ''),
+        }],
+        _meta: { code: 'agent_lifecycle_control_denied' },
+      };
     }
 
     // Pre-execution streaming interceptor: initialize streams before tool runs
@@ -669,7 +728,19 @@ export class ToolsProviderService {
         console.warn('[ToolsProviderService] Streaming interceptor error:', err);
       }
 
-      let finalResult = attachSessionResourceLink(result, enrichedContext);
+      let finalResult = result;
+      if (!result.isError && typeof result._meta?.streamId === 'string' &&
+          enrichedContext?.agentId && enrichedContext.sessionId) {
+        try {
+          const publishedResources = await this.streamStateRepository?.loadStateAsync(
+            enrichedContext.agentId, enrichedContext.sessionId
+          );
+          finalResult = attachSessionResourceLink(result, enrichedContext, publishedResources);
+        } catch (err) {
+          // A missing link must not turn a completed tool action into a failure.
+          console.warn('[ToolsProviderService] Resource link publication unavailable:', err);
+        }
+      }
 
       // A successful handoff ends this turn. Late input stays in the durable mailbox
       // for the next native invocation; failed/skipped handoffs may still accept input.
@@ -687,9 +758,7 @@ export class ToolsProviderService {
         this.pendingUserMessageService &&
         shouldInjectPendingUserMessages(toolId, args, enrichedContext)
       ) {
-        const pendingMessageText = formatPendingUserMessage(
-          this.pendingUserMessageService.consumeAll(enrichedContext.sessionId)
-        );
+        const pendingMessageText = consumeHumanMessages(enrichedContext.sessionId);
         if (pendingMessageText) {
           if (DEBUG_REJECTION_REASON) {
             console.log('🔎 [RejectionReason] Injecting pending user message into tool result', {
@@ -714,6 +783,17 @@ export class ToolsProviderService {
             },
           };
         }
+      }
+
+      if (coordinationMessages.length) {
+        finalResult = {
+          ...finalResult,
+          content: [
+            ...(Array.isArray(finalResult.content) ? finalResult.content : []),
+            { type: 'text', text: coordinationNotice() },
+          ],
+          _meta: { ...finalResult._meta, x_aglit_agent_messages: coordinationMessages },
+        };
       }
 
       // Do not instruct another tool call after a successful native handoff.
@@ -835,6 +915,15 @@ export class ToolsProviderService {
         true,
         this.resolveExplicitWaitDurationMs(toolId, args, durationMs)
       );
+      // Preserve consumed coordination if the adapter throws before returning a result.
+      if (enrichedContext?.sessionId && this.pendingUserMessageService) {
+        for (const message of coordinationMessages) {
+          this.pendingUserMessageService.queue(enrichedContext.sessionId, message, {
+            source: 'agent_coordination',
+            hiddenFromConversation: true,
+          });
+        }
+      }
       throw error;
     }
   }

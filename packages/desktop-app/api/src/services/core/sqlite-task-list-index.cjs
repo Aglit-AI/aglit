@@ -45,7 +45,7 @@ module.exports = function createTaskListIndex(database) {
                 ? 2
                 : 3,
           task.status || '',
-          `${task.name || ''}\n${task.description || ''}`.toLowerCase()
+          `${task.id}\n${task.ticketId || ''}\n${task.name || ''}\n${task.description || ''}`.toLowerCase()
         );
       }
       database.exec('RELEASE task_list_snapshot');
@@ -96,8 +96,17 @@ module.exports = function createTaskListIndex(database) {
       params.push(query.status);
     }
     if (query.search) {
-      where.push('instr(search, ?) > 0');
-      params.push(query.search.toLowerCase().trim());
+      const search = query.search.toLowerCase().trim();
+      // A ticket lookup must resolve its task, not a newer task whose description
+      // mentions that ticket. Keep resolution inside the authorized snapshot.
+      const exact = database
+        .prepare(
+          `SELECT id FROM task_list_index WHERE snapshot = ?
+           AND (lower(id) = ? OR lower(json_extract(value, '$.ticketId')) = ?) LIMIT 1`
+        )
+        .get(snapshot, search, search);
+      where.push(exact ? 'id = ?' : 'instr(search, ?) > 0');
+      params.push(exact ? exact.id : search);
     }
     const priority = query.prioritizeActionable ? 'priority' : '0';
     const signature = createHash('sha256')

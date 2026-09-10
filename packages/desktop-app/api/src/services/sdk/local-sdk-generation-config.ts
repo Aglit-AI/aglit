@@ -8,6 +8,7 @@ export type LocalSdkGenerationConfig = {
   version: number;
   transport: IpcTransport;
   endpoint?: string;
+  httpBaseUrl?: string;
   token?: string;
   helperPath?: string;
   xpcEndpointPath?: string;
@@ -59,10 +60,18 @@ const readJson = <T>(filePath: string): T | null => {
 
 const writeJson = (filePath: string, value: unknown): void => {
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(filePath, JSON.stringify(value, null, 2), {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+  const temporaryPath = `${filePath}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temporaryPath, JSON.stringify(value, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+      flag: 'wx',
+    });
+    // Readers must see the complete previous or next config during a handoff.
+    fs.renameSync(temporaryPath, filePath);
+  } finally {
+    fs.rmSync(temporaryPath, { force: true });
+  }
 };
 
 const isXpcOnly = (): boolean =>
@@ -70,10 +79,14 @@ const isXpcOnly = (): boolean =>
 
 export const publishLocalSdkConfigForGeneration = (
   generationId: string,
-  appPath: string
+  appPath: string,
+  stableHttpPort: number
 ): LocalSdkGenerationConfig | null => {
   const normalizedGenerationId = generationId.trim();
   if (!normalizedGenerationId) return null;
+  if (!Number.isInteger(stableHttpPort) || stableHttpPort < 1 || stableHttpPort > 65535) {
+    throw new Error('Generation SDK publication requires an explicit stable HTTP port');
+  }
 
   const ipcDir = resolveIpcDir();
   const configPath =
@@ -81,7 +94,7 @@ export const publishLocalSdkConfigForGeneration = (
   const tokenPath = path.join(ipcDir, 'sdk-token.json');
   const existing = readJson<LocalSdkGenerationConfig>(configPath);
   const existingToken = readJson<{ token?: string }>(tokenPath)?.token?.trim();
-  const token = existingToken || crypto.randomBytes(32).toString('hex');
+  const token = existingToken || existing?.token?.trim() || crypto.randomBytes(32).toString('hex');
   if (!existingToken) writeJson(tokenPath, { token });
 
   const endpointName = `sdk-${normalizedGenerationId
@@ -108,9 +121,11 @@ export const publishLocalSdkConfigForGeneration = (
       : undefined;
   const xpcOnly = isXpcOnly();
   const config: LocalSdkGenerationConfig = {
+    ...existing,
     version: 1,
     transport: xpcOnly ? 'xpc' : transport,
     endpoint,
+    httpBaseUrl: `http://127.0.0.1:${stableHttpPort}`,
     token,
     helperPath,
     xpcEndpointPath: xpcOnly ? path.join(ipcDir, 'sdk-xpc.endpoint') : undefined,

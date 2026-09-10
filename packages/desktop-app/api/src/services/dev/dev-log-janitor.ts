@@ -1,7 +1,9 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { PathManager } from '../../utils/path-manager';
+import { pruneWranglerLogs } from './wrangler-log-retention';
 
 type DevLogJanitorConfig = {
   logsDir: string;
@@ -260,8 +262,15 @@ async function enforceTotalCap(
 }
 
 export async function runDevLogJanitorOnce(): Promise<void> {
-  if (!PathManager.isDevMode()) return;
   if (process.env.AGLIT_DISABLE_DEV_LOG_JANITOR === '1') return;
+  // CLI diagnostics also accumulate when production task agents run development tools.
+  // Keep this separate from the dev-only helper-log policy below.
+  for (const home of [os.homedir(), path.join(PathManager.getUserDataPath(), 'codex-proxy-home')]) {
+    for (const relative of ['.config/.wrangler/logs', 'Library/Preferences/.wrangler/logs']) {
+      await pruneWranglerLogs(path.join(home, relative));
+    }
+  }
+  if (!PathManager.isDevMode()) return;
 
   const cfg = buildConfig();
   try {
@@ -295,7 +304,6 @@ let janitorStarted = false;
 
 export function startDevLogJanitor(): void {
   if (janitorStarted) return;
-  if (!PathManager.isDevMode()) return;
   if (process.env.AGLIT_DISABLE_DEV_LOG_JANITOR === '1') return;
 
   janitorStarted = true;

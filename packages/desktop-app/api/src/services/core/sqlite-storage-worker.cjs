@@ -209,6 +209,8 @@ runSqliteStartup(`
     payload TEXT,
     created_at INTEGER NOT NULL
   );
+  CREATE INDEX IF NOT EXISTS task_runtime_events_type_created_sequence
+    ON task_runtime_events(type, created_at, sequence);
   CREATE INDEX IF NOT EXISTS task_runtime_events_run
     ON task_runtime_events(run_id, sequence);
   CREATE TABLE IF NOT EXISTS task_runtime_leases (
@@ -945,7 +947,7 @@ function executeTaskRuntime(action, payload) {
           `UPDATE task_runtime_runs SET state = 'paused', owner_id = NULL,
              lease_expires_at = NULL, provider_pid = NULL, resource_key = COALESCE(?, resource_key),
              wait_reason = ?, wait_condition = ?, updated_at = ?
-           WHERE id = ? AND state IN ('starting', 'running') AND owner_id = ?`
+           WHERE id = ? AND state IN ('waiting', 'starting', 'running') AND owner_id IS ?`
         )
         .run(
           payload.resourceKey ? String(payload.resourceKey) : null,
@@ -953,7 +955,7 @@ function executeTaskRuntime(action, payload) {
           JSON.stringify(payload.condition),
           now,
           runId,
-          String(payload.ownerId)
+          payload.ownerId == null ? null : String(payload.ownerId)
         );
       if (Number(result.changes) > 0) {
         database.prepare('DELETE FROM task_runtime_leases WHERE run_id = ?').run(runId);
@@ -1103,6 +1105,14 @@ function executeTaskRuntime(action, payload) {
       .prepare('SELECT * FROM task_runtime_runs ORDER BY enqueued_at DESC LIMIT ?')
       .all(limit);
   }
+  if (action === 'run.list-capacity') {
+    const limit = Math.max(1, Math.min(500, Number(payload.limit || 500)));
+    return database.prepare(
+      `SELECT * FROM task_runtime_runs
+       WHERE state IN ('waiting', 'starting', 'running', 'paused')
+       ORDER BY enqueued_at ASC, id ASC LIMIT ?`
+    ).all(limit);
+  }
   if (action === 'run.list-active') {
     const limit = Math.max(1, Math.min(500, Number(payload.limit || 100)));
     return database
@@ -1164,6 +1174,14 @@ function executeTaskRuntime(action, payload) {
     return database
       .prepare('SELECT * FROM task_runtime_events WHERE idempotency_key = ?')
       .get(String(payload.idempotencyKey));
+  }
+  if (action === 'event.list-recent') {
+    return database.prepare(
+      `SELECT * FROM task_runtime_events
+       WHERE type = ? AND created_at >= ? AND sequence > ?
+       ORDER BY sequence ASC LIMIT ?`
+    ).all(String(payload.type), Number(payload.since), Number(payload.afterSequence ?? 0),
+      Math.min(100, Math.max(1, Number(payload.limit) || 100)));
   }
   if (action === 'event.get') {
     return database

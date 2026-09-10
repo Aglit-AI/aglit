@@ -26,10 +26,15 @@ export type AutomaticProviderAdmissionResult =
 interface StoredAutomaticProviderReservation {
   ownership: AutomaticProviderOwnership;
   expiresAt: number;
+  releaseWhenActive?: boolean;
 }
 
-const DEFAULT_MAX_AUTOMATIC_PROVIDER_RUNS = 5;
+const DEFAULT_MAX_AUTOMATIC_PROVIDER_RUNS = 3;
 const DEFAULT_RESERVATION_TTL_MS = 4 * 60 * 60 * 1000;
+
+// The delegated task namespace only tightens resource accounting; it grants no authority.
+export const isDelegatedEmployeeTaskOwnership = (ownership: AutomaticProviderOwnership): boolean =>
+  (ownership.taskIds ?? []).some(id => /^et-[a-f0-9]{40}$/.test(id.trim().toLowerCase().replace(/^task:/, '')));
 
 const normalizeIdentity = (value: string): string => value.trim().toLowerCase();
 
@@ -96,24 +101,22 @@ export class AutomaticProviderAdmissionController {
     private readonly reservations = new Map<string, StoredAutomaticProviderReservation>()
   ) {}
 
-  reserve(options: {
-    reservationId: string;
-    ownership: AutomaticProviderOwnership;
+  private getCapacityAccounting(options: {
     activeOwnerships: readonly AutomaticProviderOwnership[];
     capacityScope?: AutomaticProviderCapacityScope;
-    maxConcurrent?: number;
     now?: number;
-    reservationTtlMs?: number;
-  }): AutomaticProviderAdmissionResult {
+  }): { groups: Set<string>[]; activeCount: number } {
     const now = options.now ?? Date.now();
+    const liveGroups = deduplicateAutomaticProviderOwnerships(options.activeOwnerships);
     for (const [id, reservation] of this.reservations) {
-      if (reservation.expiresAt <= now) this.reservations.delete(id);
+      if (reservation.expiresAt <= now || (reservation.releaseWhenActive &&
+        liveGroups.some(group => overlaps(group, ownershipKeys(reservation.ownership))))) {
+        this.reservations.delete(id);
+      }
     }
-    const activeGroups = deduplicateAutomaticProviderOwnerships(options.activeOwnerships);
-    const reservationOwnerships = Array.from(
-      this.reservations.values(),
-      reservation => reservation.ownership
-    );
+    const reservationOwnerships = Array.from(this.reservations.values())
+      .filter(reservation => reservation.expiresAt > now)
+      .map(reservation => reservation.ownership);
     const groups = deduplicateAutomaticProviderOwnerships([
       ...options.activeOwnerships,
       ...reservationOwnerships,
@@ -130,11 +133,52 @@ export class AutomaticProviderAdmissionController {
     // Resource capacity counts every resident provider tree, including duplicate trees for the
     // same session. Only a reservation already represented by a live owner is de-duplicated.
     const activeCount = capacityActiveOwnerships.length + unownedReservationCount;
+    return { groups, activeCount };
+  }
+
+  private effectiveConcurrencyLimit(
+    activeOwnerships: readonly AutomaticProviderOwnership[], maxConcurrent?: number,
+    candidate?: AutomaticProviderOwnership
+  ): number {
+    const limit = maxConcurrent ?? getAutomaticProviderConcurrencyLimit();
+    const hasEmployeeWork = [...activeOwnerships, ...Array.from(this.reservations.values(), r => r.ownership),
+      ...(candidate ? [candidate] : [])].some(isDelegatedEmployeeTaskOwnership);
+    // At most three feature tasks per employee, including urgent work.
+    // Regular tasks competing on that runtime obey the same limit while it is occupied.
+    return hasEmployeeWork ? Math.min(3, limit) : limit;
+  }
+
+  inspectCapacity(options: {
+    activeOwnerships: readonly AutomaticProviderOwnership[];
+    capacityScope?: AutomaticProviderCapacityScope;
+    maxConcurrent?: number;
+    now?: number;
+  }): { activeCount: number; maxConcurrent: number; availableSlots: number } {
+    const { activeCount } = this.getCapacityAccounting(options);
+    const maxConcurrent = this.effectiveConcurrencyLimit(options.activeOwnerships, options.maxConcurrent);
+    return { activeCount, maxConcurrent, availableSlots: Math.max(0, maxConcurrent - activeCount) };
+  }
+
+  reserve(options: {
+    reservationId: string;
+    ownership: AutomaticProviderOwnership;
+    activeOwnerships: readonly AutomaticProviderOwnership[];
+    capacityScope?: AutomaticProviderCapacityScope;
+    maxConcurrent?: number;
+    now?: number;
+    reservationTtlMs?: number;
+    releaseWhenActive?: boolean;
+  }): AutomaticProviderAdmissionResult {
+    const now = options.now ?? Date.now();
+    for (const [id, reservation] of this.reservations) {
+      if (reservation.expiresAt <= now) this.reservations.delete(id);
+    }
+    const { groups, activeCount } = this.getCapacityAccounting({ ...options, now });
     const candidateKeys = ownershipKeys(options.ownership);
     if (groups.some(group => overlaps(group, candidateKeys))) {
       return { accepted: false, activeCount, reason: 'already_active' };
     }
-    const maxConcurrent = options.maxConcurrent ?? getAutomaticProviderConcurrencyLimit();
+    const maxConcurrent = this.effectiveConcurrencyLimit(options.activeOwnerships, options.maxConcurrent, options.ownership);
     // Priority controls queue ordering; it never creates capacity. Allowing P0 work to bypass this
     // boundary caused recovery bursts to exceed the configured provider limit, saturate the
     // runtime, and make every existing task less likely to finish.
@@ -143,6 +187,7 @@ export class AutomaticProviderAdmissionController {
     }
     this.reservations.set(options.reservationId, {
       ownership: options.ownership,
+      releaseWhenActive: options.releaseWhenActive,
       expiresAt: now + (options.reservationTtlMs ?? DEFAULT_RESERVATION_TTL_MS),
     });
     let released = false;

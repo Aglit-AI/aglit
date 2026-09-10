@@ -51,6 +51,8 @@ export type ProviderTool = MCPTool & {
  * so existing tools can continue to function without modification.
  */
 export type ToolExecutionContext = {
+  employeeTaskReport?: import("@aglit-ai/types/employee-task-delegation").EmployeeTaskDelegation;
+  employeeTaskDelegation?: import("@aglit-ai/types/employee-task-delegation").EmployeeTaskDelegation;
   /** Unique ID for this specific tool execution */
   id: string;
   /**

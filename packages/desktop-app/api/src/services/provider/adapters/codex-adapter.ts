@@ -8,6 +8,7 @@ import * as path from 'path';
 import * as zlib from 'zlib';
 import { PathManager } from '../../../utils/path-manager';
 import { materializeCodexValidationSkills } from '../../skills/skills-service';
+import { isSuccessfulTerminalSystemToolResult } from '../../chat/provider-finalization-policy';
 
 import { resolveProviderPlanInfo } from '../provider-plan-status';
 import type { ProviderIdentifier } from '../provider-process-manager-service';
@@ -203,7 +204,7 @@ export function redactCodexDiagnostic(value: string): string {
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]')
     .replace(/(AGLIT_PUBLIC_API_ACCESS_TOKEN=)[^\s]+/gi, '$1[REDACTED]')
     .replace(/(OPENAI_API_KEY=)[^\s]+/gi, '$1[REDACTED]')
-    .replace(/(sk-[A-Za-z0-9_-]{12,})/g, '[REDACTED_OPENAI_KEY]')
+    .replace(/\b(sk-[A-Za-z0-9_-]{12,})/g, '[REDACTED_OPENAI_KEY]')
     .replace(/("password"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2')
     .replace(/("token"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2')
     .replace(/("secret"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2')
@@ -862,7 +863,6 @@ export class CodexAdapter implements ProviderAdapter {
     );
     const defaultSettings = resolveCodexDefaultSettings({
       AGLIT_CODEX_REASONING_EFFORT: process.env.AGLIT_CODEX_REASONING_EFFORT,
-      AGLIT_CODEX_SERVICE_TIER: process.env.AGLIT_CODEX_SERVICE_TIER,
     });
     if (!hasReasoningEffortOverride) {
       sanitizedProviderArgs.push(
@@ -938,10 +938,12 @@ export class CodexAdapter implements ProviderAdapter {
     const escapeTomlString = (value: string) => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
     const escapedProject = escapeTomlString(params.projectPath);
     // Use short path format on Windows to avoid issues with spaces in paths
-    const nodeExecutable = PathManager.getNodeExecutablePathShort();
+    const nodeExecutable = PathManager.getShortPath(
+      fs.realpathSync(PathManager.getNodeExecutablePath())
+    );
     console.log(`[CodexAdapter] Using node executable for MCP server: ${nodeExecutable}`);
     const escapedNodeExecutable = escapeTomlString(nodeExecutable);
-    const commandPath = PathManager.getShortPath(params.commandPath);
+    const commandPath = PathManager.getShortPath(fs.realpathSync(params.commandPath));
     const escapedCommandPath = escapeTomlString(commandPath);
     const summaryComment = params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY
       ? '# Terminal profile summary\n' +
@@ -968,8 +970,6 @@ export class CodexAdapter implements ProviderAdapter {
     const defaultSettings = resolveCodexDefaultSettings({
       AGLIT_CODEX_REASONING_EFFORT:
         env.AGLIT_CODEX_REASONING_EFFORT ?? process.env.AGLIT_CODEX_REASONING_EFFORT,
-      AGLIT_CODEX_SERVICE_TIER:
-        env.AGLIT_CODEX_SERVICE_TIER ?? process.env.AGLIT_CODEX_SERVICE_TIER,
     });
     const publicModelProxyToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
     const localProxyDummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
@@ -989,16 +989,29 @@ export class CodexAdapter implements ProviderAdapter {
     )
       .trim()
       .replace(/\/+$/, '');
+    // Attribution belongs to this native session, never the shared relay process. These
+    // identifiers describe requests only; authentication and account pools remain server-owned.
+    const attributionHeaders = {
+      'x-aglit-session-id': params.sessionId,
+      ...(env.AGLIT_WORKSPACE_ID?.trim()
+        ? { 'x-aglit-workspace-id': env.AGLIT_WORKSPACE_ID.trim() }
+        : {}),
+    };
+    const attributionHeaderConfig = Object.entries(attributionHeaders)
+      .map(([key, value]) => `${JSON.stringify(key)} = ${JSON.stringify(value)}`)
+      .join(', ');
+    // TOML table scope lasts until the next table header. Keep root settings
+    // before the provider table so Codex reads reasoning, tools, and instructions.
+    const modelProviderConfigLine = useAglitModelProvider ? 'model_provider = "aglit"\n' : '';
     const aglitModelProviderConfig = useAglitModelProvider
-      ? `model_provider = "aglit"
-
-[model_providers.aglit]
+      ? `[model_providers.aglit]
 name = "Aglit"
 base_url = "${escapeTomlString(aglitModelProviderBaseUrl)}"
 wire_api = "responses"
 env_key = "${escapeTomlString(aglitModelProviderEnvKey)}"
 requires_openai_auth = false
 supports_websockets = false
+http_headers = { ${attributionHeaderConfig} }
 
 `
       : '';
@@ -1089,7 +1102,7 @@ enabled = true
       .join('\n');
 
     if (envSection) {
-      return `${summaryComment}${aglitModelProviderConfig}trust_level = "trusted"
+      return `${summaryComment}${modelProviderConfigLine}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 ${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 include_apply_patch_tool = false
@@ -1098,6 +1111,7 @@ tools_view_image = true
 developer_instructions = ${JSON.stringify(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS)}
 
 [features]
+fast_mode = true
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
 hooks = ${nativeSearchEnabled ? 'true' : 'false'}
@@ -1123,6 +1137,7 @@ enabled = false
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
 args = [${mcpArgs}]
+required = true
 startup_timeout_sec = ${startupTimeoutSec}
 tool_timeout_sec = ${toolTimeoutSec}
 ${mcpApprovalConfigLine}
@@ -1150,10 +1165,11 @@ ${nativeSearchHookConfig}
 ${computerUsePluginConfig}
 [projects."${escapedProject}"]
 trust_level = "${projectTrustLevel}"
-`;
+
+${aglitModelProviderConfig}`;
     }
 
-    return `${summaryComment}${aglitModelProviderConfig}trust_level = "trusted"
+    return `${summaryComment}${modelProviderConfigLine}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 ${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 include_apply_patch_tool = false
@@ -1162,6 +1178,7 @@ tools_view_image = true
 developer_instructions = ${JSON.stringify(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS)}
 
 [features]
+fast_mode = true
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
 hooks = ${nativeSearchEnabled ? 'true' : 'false'}
@@ -1185,6 +1202,7 @@ enabled = false
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
 args = [${mcpArgs}]
+required = true
 startup_timeout_sec = ${startupTimeoutSec}
 tool_timeout_sec = ${toolTimeoutSec}
 ${mcpApprovalConfigLine}
@@ -1209,10 +1227,12 @@ ${nativeSearchHookConfig}
 ${computerUsePluginConfig}
 [projects."${escapedProject}"]
 trust_level = "${projectTrustLevel}"
-`;
+
+${aglitModelProviderConfig}`;
   }
 
   writeConfigToHost(params: HostConfigParams): void {
+    PathManager.assertRuntimeOwnedSessionPath(params.sessionPath);
     const codexHome = params.env?.CODEX_HOME_DIR?.trim().length
       ? params.env.CODEX_HOME_DIR
       : PathManager.getCodexConfigDir();
@@ -1234,6 +1254,7 @@ trust_level = "${projectTrustLevel}"
   }
 
   buildEnvironment(context: EnvironmentContext): Record<string, string> {
+    PathManager.assertRuntimeOwnedSessionPath(context.sessionPath);
     // Pass SERVER_PORT so the MCP stdio server connects to the correct backend port.
     // This is critical because the server may run on different ports in dev vs production.
     const serverPort =
@@ -1283,6 +1304,7 @@ trust_level = "${projectTrustLevel}"
     }
 
     const env: Record<string, string> = {
+      NODE_ENV: PathManager.isDevMode() ? 'development' : 'production',
       CODEX_SESSION_PATH: context.sessionPath,
       CODEX_SESSION_ID: context.sessionId,
       HOME: hostHomeDir,
@@ -1626,6 +1648,7 @@ class CodexInvocationRuntime {
   private readonly diagnosticFilter = createCodexDiagnosticFilter();
   private hasEmittedAssistantMessage = false;
   private hasSpecificTurnFailureMessage = false;
+  private terminalResponseDelivered = false;
   private lastAssistantMessageText: string | null = null;
   private finalAssistantMessageText: string | null = null;
   private lastCodexThoughtText: string | null = null;
@@ -1941,6 +1964,7 @@ class CodexInvocationRuntime {
       const phase = typeof payload.phase === 'string' ? payload.phase.trim().toLowerCase() : '';
       const role = typeof payload.role === 'string' ? payload.role.trim().toLowerCase() : '';
       if (payload.type === 'message' && role === 'assistant' && phase === 'final_answer') {
+        if (this.terminalResponseDelivered) return { handled: true };
         const content = Array.isArray(payload.content) ? payload.content : [];
         const text = content
           .map(item =>
@@ -1969,6 +1993,7 @@ class CodexInvocationRuntime {
     if (event.type === 'event_msg' && event.payload && typeof event.payload === 'object') {
       const payload = event.payload as Record<string, unknown>;
       if (payload.type === 'task_complete') {
+        if (this.terminalResponseDelivered) return { handled: true };
         const lastAgentMessage =
           typeof payload.last_agent_message === 'string' ? payload.last_agent_message.trim() : '';
         if (lastAgentMessage) {
@@ -2057,6 +2082,10 @@ class CodexInvocationRuntime {
       return { handled: true };
     }
 
+    if (event.type === 'turn.started') {
+      this.terminalResponseDelivered = false;
+    }
+
     if (event.type === 'item.completed' && event.item) {
       const item = event.item;
       const rawItemType =
@@ -2064,6 +2093,32 @@ class CodexInvocationRuntime {
         (typeof item.type === 'string' ? item.type : undefined) ??
         '';
       const normalizedItemType = rawItemType.toLowerCase();
+      if (
+        normalizedItemType === 'mcp_tool_call' &&
+        item.server === `aglit-${this.context.agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}` &&
+        item.tool === 'p1_system' &&
+        item.arguments?.action === 'respond_to_user' &&
+        item.status === 'completed' &&
+        !item.error &&
+        item.result?.isError !== true &&
+        (isSuccessfulTerminalSystemToolResult({
+          content: Array.isArray(item.result?.content)
+            ? item.result.content
+                .filter((block: { type?: string }) => block.type === 'text')
+                .map((block: { text?: string }) => block.text).join('\n')
+            : undefined,
+          isError: item.result?.isError,
+        }) || (
+          item.result?._meta?.toolName === 'p1_system' &&
+          item.result?._meta?.action === 'respond_to_user' &&
+          item.result?.content?.some((block: { type?: string; text?: string }) =>
+            block.type === 'text' && block.text?.split('\n')[0] === 'Response delivered to the user.'
+          )
+        ))
+      ) {
+        this.terminalResponseDelivered = true;
+        return { handled: true };
+      }
       verboseLog(
         `🔍 [Codex] item.completed - item_type: ${rawItemType || 'undefined'}, keys: ${Object.keys(item).join(', ')}`
       );
@@ -2186,6 +2241,11 @@ class CodexInvocationRuntime {
       }
 
       if (isAssistantMessage && typeof item.text === 'string') {
+        if (this.terminalResponseDelivered) {
+          // The tool already persisted and streamed the authoritative final answer.
+          // Codex may emit a paraphrase without a phase before exiting; it is not a thought.
+          return { handled: true };
+        }
         const itemPhase = typeof item.phase === 'string' ? item.phase.trim().toLowerCase() : '';
         const isFinalAnswer = itemPhase === 'final_answer';
         if (
@@ -2286,7 +2346,7 @@ class CodexInvocationRuntime {
       this.codexPendingTool = null;
     }
 
-    if (this.hasSpecificTurnFailureMessage) {
+    if (this.hasSpecificTurnFailureMessage || this.terminalResponseDelivered) {
       return undefined;
     }
 

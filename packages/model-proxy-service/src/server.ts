@@ -2015,14 +2015,26 @@ const selectNextCodexHomeIndexForPool = (
 const selectCodexHomeIndexForRequest = (
   state: RuntimeState,
   poolId: string,
-  homeCount: number,
+  homes: string[],
   affinityKey: string | null
 ): number => {
-  if (!affinityKey || homeCount <= 0) {
-    return selectNextCodexHomeIndexForPool(state, poolId, homeCount);
+  if (!affinityKey || homes.length === 0) {
+    return selectNextCodexHomeIndexForPool(state, poolId, homes.length);
   }
   const digest = createHash('sha256').update(`${poolId}\n${affinityKey}`).digest();
-  return digest.readUInt32BE(0) % homeCount;
+  const hash = digest.readUInt32BE(0);
+  const preferredIndex = hash % homes.length;
+  const now = Date.now();
+  const isAvailable = (index: number): boolean =>
+    (state.codexHomeFailures.get(homes[index])?.retryAfterMs ?? 0) <= now;
+  if (isAvailable(preferredIndex)) return preferredIndex;
+
+  // Keep healthy session assignments stable while distributing unavailable-home
+  // traffic across healthy accounts instead of always overloading the next home.
+  const availableIndexes = homes.map((_, index) => index).filter(isAvailable);
+  return availableIndexes.length > 0
+    ? availableIndexes[hash % availableIndexes.length]
+    : preferredIndex;
 };
 
 const advanceCodexHomeIndex = (
@@ -3522,7 +3534,7 @@ const resolveManagedCodexAccessToken = async (
   let activeIndex = selectCodexHomeIndexForRequest(
     runtimeState,
     pool.poolId,
-    codexHomes.length,
+    codexHomes,
     affinityKey
   );
   let lastError = 'Codex auth token is unavailable for the model proxy.';
@@ -3657,7 +3669,7 @@ const handleCodexBackendProxyRequest = async (
   const startIndex = selectCodexHomeIndexForRequest(
     runtimeState,
     pool.poolId,
-    codexHomes.length,
+    codexHomes,
     affinityKey
   );
   let activeIndex = startIndex;
@@ -4370,7 +4382,7 @@ const handleCodexResponsesRequest = async (
     'tools.view_image=false',
     '-c',
     'model_reasoning_effort=medium',
-    ...(config.codexDisableFastPriorityServiceTier ? [] : ['-c', 'service_tier=fast']),
+    '-c', 'service_tier=default',
     ...codexCliModelArgument(model),
     prompt,
   ];
