@@ -171,10 +171,9 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     expect(source).toContain('void runAuthCheck()');
   });
 
-  it('snaps the header device to the URL only when the URL device actually changes', () => {
-    expect(source).toContain('const lastLiveRouteDeviceIdRef = useRef<string | null>(null)');
-    expect(source).toContain('const urlDeviceChanged =');
-    expect(source).toContain('liveRouteDeviceId !== lastLiveRouteDeviceIdRef.current');
-    expect(source).toContain('urlDeviceChanged');
+  it('keeps the matched scoped URL authoritative during header refreshes', () => {
+    expect(source).toContain('liveRouteDeviceId === effectiveRouteDeviceId');
+    expect(source).toContain('liveRoute.workspaceId === effectiveRouteWorkspaceId');
+    expect(source).toContain('setRemoteHeaderSelectedDeviceId(liveRouteDeviceId)');
   });
 });

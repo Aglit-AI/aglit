@@ -14,8 +14,8 @@ import {
 import { type AttachmentPayload, ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
 import { CollapsedStreamPreview } from '@/components/chat/live-stream/CollapsedStreamPreview';
-import { useAssignedStreamDevices } from '@/components/chat/live-stream/useAssignedStreamDevices';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
+import { useAssignedStreamDevices } from '@/components/chat/live-stream/useAssignedStreamDevices';
 import {
   getWebRtcLiveStreamKey,
   requestWebRtcRetryForStream,
@@ -2318,19 +2318,23 @@ export const NewChatPage = React.memo(function NewChatPage() {
           id: resource.id,
         });
         const description = isPrimaryAssistant
-          ? selectedWorkspace.primaryAssistantShortDescription?.trim() ||
+          ? remoteResolvedContext?.resolvedAgentShortDescription?.trim() ||
+            selectedWorkspace.primaryAssistantShortDescription?.trim() ||
             remotePrimaryAssistant?.shortDescription?.trim() ||
             remotePrimaryAssistant?.description?.trim() ||
             resource.description
           : resource.description;
         const examplePhrases = isPrimaryAssistant
-          ? selectedWorkspace.primaryAssistantExamplePhrases?.length
-            ? selectedWorkspace.primaryAssistantExamplePhrases
-            : remotePrimaryAssistant?.examplePhrases || resource.examplePhrases
+          ? remoteResolvedContext?.resolvedAgentExamplePhrases?.length
+            ? remoteResolvedContext.resolvedAgentExamplePhrases
+            : selectedWorkspace.primaryAssistantExamplePhrases?.length
+              ? selectedWorkspace.primaryAssistantExamplePhrases
+              : remotePrimaryAssistant?.examplePhrases || resource.examplePhrases
           : resource.examplePhrases;
         return {
           id: resource.id,
           name:
+            (isPrimaryAssistant ? remoteResolvedContext?.resolvedAgentName?.trim() : null) ||
             (isPrimaryAssistant ? selectedWorkspace.primaryAssistantName?.trim() : null) ||
             (isPrimaryAssistant ? remotePrimaryAssistant?.name?.trim() : null) ||
             resource.name,
@@ -2529,20 +2533,42 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const [selectedAssistantId, setSelectedAssistantId] = React.useState(resolveSelectedEmployeeId);
   const selectedEmployeeScopeRef = React.useRef<string | null>(selectedEmployeeScopeKey);
+  const selectedEmployeePrimaryRef = React.useRef(primaryAssistantId);
   React.useEffect(() => {
     const scopeChanged = selectedEmployeeScopeRef.current !== selectedEmployeeScopeKey;
+    const previousPrimary = selectedEmployeePrimaryRef.current;
     selectedEmployeeScopeRef.current = selectedEmployeeScopeKey;
-    if (!scopeChanged && !routeRequestedChatAgentId) {
+    selectedEmployeePrimaryRef.current = primaryAssistantId;
+    const resolvedPrimaryChanged = previousPrimary !== primaryAssistantId;
+    if (!scopeChanged && !routeRequestedChatAgentId && !resolvedPrimaryChanged) {
       return;
     }
     const nextSelectedEmployeeId = resolveSelectedEmployeeId();
-    setSelectedAssistantId(current =>
-      current === nextSelectedEmployeeId ? current : nextSelectedEmployeeId
-    );
-  }, [resolveSelectedEmployeeId, routeRequestedChatAgentId, selectedEmployeeScopeKey]);
+    setSelectedAssistantId(current => {
+      // Follow late authenticated identity when the current selection was the
+      // default. Preserve explicit or independently selected employees.
+      if (!scopeChanged && !routeRequestedChatAgentId && resolvedPrimaryChanged) {
+        return current === previousPrimary ? primaryAssistantId : current;
+      }
+      return current === nextSelectedEmployeeId ? current : nextSelectedEmployeeId;
+    });
+  }, [
+    primaryAssistantId,
+    resolveSelectedEmployeeId,
+    routeRequestedChatAgentId,
+    selectedEmployeeScopeKey,
+  ]);
   React.useEffect(() => {
+    if (isRemoteScopedPage && !remoteResolvedContext?.resolvedAgentId) {
+      return;
+    }
     persistRemoteEmployeeSelection(selectedEmployeeScopeKey, selectedAssistantId);
-  }, [selectedAssistantId, selectedEmployeeScopeKey]);
+  }, [
+    isRemoteScopedPage,
+    remoteResolvedContext?.resolvedAgentId,
+    selectedAssistantId,
+    selectedEmployeeScopeKey,
+  ]);
   const selectedAssistant = React.useMemo(
     () => workspaceAgents.find(agent => agent.id === selectedAssistantId) || null,
     [selectedAssistantId, workspaceAgents]
@@ -3170,7 +3196,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   >([]);
   const [, setSuggestionRailItems] = React.useState<AglitCardRailItem[]>([]);
   const [focusedLiveStreamId, setFocusedLiveStreamId] = React.useState<string | null>(null);
-  const [participantDesktopOpenScope, setParticipantDesktopOpenScope] = React.useState<string | null>(null);
+  const [participantDesktopOpenScope, setParticipantDesktopOpenScope] = React.useState<
+    string | null
+  >(null);
   const [fullscreenLiveStreamId, setFullscreenLiveStreamId] = React.useState<string | null>(null);
   const [configuredStreamLaunchState, setConfiguredStreamLaunchState] = React.useState<
     Record<string, 'starting' | 'error'>
@@ -8260,7 +8288,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const activeChatSessionId = concreteRouteSessionId;
   const activeChatAgentId = activeChatSessionId
     ? (activeChatSessionId === activeRouteSessionId
-        ? normalizeSessionAgentId(activeConversationAgentId) : null) ||
+        ? normalizeSessionAgentId(activeConversationAgentId)
+        : null) ||
       getCreatedSessionAgentId(activeChatSessionId, routeChatAgentId || sessionLaunchAgentId) ||
       routeChatAgentId ||
       sessionLaunchAgentId ||
@@ -8273,28 +8302,42 @@ export const NewChatPage = React.memo(function NewChatPage() {
     workspaceId: embeddedStreamWorkspaceId,
     deviceId: headerSelectorSelectedDeviceId,
   });
-  const selectedDesktopParticipant = chatDesktopParticipants.participants.length > 1
-    ? chatDesktopParticipants.selectedParticipant : null;
+  const selectedDesktopParticipant =
+    chatDesktopParticipants.participants.length > 1
+      ? chatDesktopParticipants.selectedParticipant
+      : null;
   const participantDesktopScope = JSON.stringify([
-    activeChatSessionId, activeChatAgentId, embeddedStreamWorkspaceId, headerSelectorSelectedDeviceId,
+    activeChatSessionId,
+    activeChatAgentId,
+    embeddedStreamWorkspaceId,
+    headerSelectorSelectedDeviceId,
   ]);
-  const participantDesktopOpen = participantDesktopOpenScope === participantDesktopScope &&
+  const participantDesktopOpen =
+    participantDesktopOpenScope === participantDesktopScope &&
     Boolean(selectedDesktopParticipant && compactDesktopStream);
-  const participantBaseStream = participantDesktopOpen ? compactDesktopStream : streamStagePrimaryStream;
+  const participantBaseStream = participantDesktopOpen
+    ? compactDesktopStream
+    : streamStagePrimaryStream;
   const showConversationTextOnly = Boolean(
-    activeChatSessionId && !participantDesktopOpen &&
+    activeChatSessionId &&
+    !participantDesktopOpen &&
     (shouldUseCompactStreamStage || !focusedLiveStreamId) &&
-    !fullscreenLiveStreamId && !isRemoteLaunchedDesktopView
+    !fullscreenLiveStreamId &&
+    !isRemoteLaunchedDesktopView
   );
-  const selectedEmployeeDesktop = selectedDesktopParticipant &&
+  const selectedEmployeeDesktop =
+    selectedDesktopParticipant &&
     selectedDesktopParticipant.deviceId !== headerSelectorSelectedDeviceId
-    ? selectedDesktopParticipant : null;
+      ? selectedDesktopParticipant
+      : null;
   // Participant selection changes desktop routing only. Browser and terminal
   // streams retain the device/session that owns their original stream.
   const focusedEmployeeDesktop = isDesktopLiveStream(participantBaseStream)
-    ? selectedEmployeeDesktop : null;
+    ? selectedEmployeeDesktop
+    : null;
   const participantPrimaryStream = React.useMemo(() => {
-    if (!selectedDesktopParticipant || !isDesktopLiveStream(participantBaseStream)) return participantBaseStream;
+    if (!selectedDesktopParticipant || !isDesktopLiveStream(participantBaseStream))
+      return participantBaseStream;
     return {
       ...participantBaseStream!,
       agentId: selectedDesktopParticipant.agentId,
@@ -8305,36 +8348,44 @@ export const NewChatPage = React.memo(function NewChatPage() {
       desktopPlatform: selectedDesktopParticipant.platform,
     } as LiveStream;
   }, [selectedDesktopParticipant, selectedEmployeeDesktop, participantBaseStream]);
-  const compactDesktopPreview = chatDesktopParticipants.participants.length > 1 ? (
-    <div role="group" aria-label="Participant desktops" className="flex max-w-full gap-2 overflow-x-auto">
-      {chatDesktopParticipants.participants.map(participant => (
-      <CollapsedStreamPreview
-        key={participant.deviceId}
-        sessionId={participant.sessionId}
-        streamId={`participant-desktop:${participant.deviceId}`}
-        workspaceId={embeddedStreamWorkspaceId}
-        deviceId={participant.deviceId}
-        displayName={participant.desktopLabel}
-        previewImageSrc={participant.thumbnailUri}
-        emphasized
-        selected={selectedDesktopParticipant?.deviceId === participant.deviceId}
-        allowLiveWebRtcPreview={false}
-        onExpand={() => {
-        const deviceId = participant.deviceId;
-        chatDesktopParticipants.selectParticipant(deviceId);
-        // A text-only chat may have no registered desktop event yet. Open the
-        // existing desktop placeholder directly; the viewer starts the selected
-        // device's real stream with its explicit session/device scope.
-        setParticipantDesktopOpenScope(participantDesktopScope);
-        if (compactDesktopStream) {
-          setFocusedLiveStreamId(compactDesktopStream.streamId);
-          if (isCompactStreamViewport) setFullscreenLiveStreamId(compactDesktopStream.streamId);
-        }
-      }}
-      />
-      ))}
-    </div>
-  ) : defaultCompactDesktopPreview;
+  const compactDesktopPreview =
+    chatDesktopParticipants.participants.length > 1 ? (
+      <div
+        role="group"
+        aria-label="Participant desktops"
+        className="flex max-w-full gap-2 overflow-x-auto"
+      >
+        {chatDesktopParticipants.participants.map(participant => (
+          <CollapsedStreamPreview
+            key={participant.deviceId}
+            sessionId={participant.sessionId}
+            streamId={`participant-desktop:${participant.deviceId}`}
+            workspaceId={embeddedStreamWorkspaceId}
+            deviceId={participant.deviceId}
+            displayName={participant.desktopLabel}
+            previewImageSrc={participant.thumbnailUri}
+            emphasized
+            selected={selectedDesktopParticipant?.deviceId === participant.deviceId}
+            allowLiveWebRtcPreview={false}
+            onExpand={() => {
+              const deviceId = participant.deviceId;
+              chatDesktopParticipants.selectParticipant(deviceId);
+              // A text-only chat may have no registered desktop event yet. Open the
+              // existing desktop placeholder directly; the viewer starts the selected
+              // device's real stream with its explicit session/device scope.
+              setParticipantDesktopOpenScope(participantDesktopScope);
+              if (compactDesktopStream) {
+                setFocusedLiveStreamId(compactDesktopStream.streamId);
+                if (isCompactStreamViewport)
+                  setFullscreenLiveStreamId(compactDesktopStream.streamId);
+              }
+            }}
+          />
+        ))}
+      </div>
+    ) : (
+      defaultCompactDesktopPreview
+    );
   const rightChatPanelOpen = Boolean(activeChatSessionId);
   const handleChatPanelResizePointerDown = React.useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -8923,7 +8974,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   primaryStream={participantPrimaryStream}
                   agentId={focusedEmployeeDesktop?.agentId ?? agentId}
                   streamControlSessionId={
-                    focusedEmployeeDesktop?.sessionId ?? (isRemoteScopedRoute
+                    focusedEmployeeDesktop?.sessionId ??
+                    (isRemoteScopedRoute
                       ? streamOnlySessionId
                       : (streamStagePrimaryStream?.sessionId ??
                         preservedStreamSessionId ??
@@ -8937,7 +8989,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   fullscreenLiveStreamId={fullscreenLiveStreamId}
                   workspaceId={embeddedStreamWorkspaceId}
                   deviceId={focusedEmployeeDesktop?.deviceId ?? headerSelectorSelectedDeviceId}
-                  employeeName={focusedEmployeeDesktop?.displayName ?? selectedAssistant?.name ?? selectedAssistantId}
+                  employeeName={
+                    focusedEmployeeDesktop?.displayName ??
+                    selectedAssistant?.name ??
+                    selectedAssistantId
+                  }
                   failureSessionId={
                     concreteRouteSessionId ??
                     draftSessionId ??
@@ -8961,9 +9017,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   onOpenComputer={handleOpenComputerFromStreamStage}
                   onRetry={() => {
                     if (participantDesktopOpen && participantPrimaryStream?.sessionId) {
-                      requestWebRtcRetryForStream(getWebRtcLiveStreamKey(
-                        participantPrimaryStream.sessionId, participantPrimaryStream.streamId
-                      ));
+                      requestWebRtcRetryForStream(
+                        getWebRtcLiveStreamKey(
+                          participantPrimaryStream.sessionId,
+                          participantPrimaryStream.streamId
+                        )
+                      );
                       return;
                     }
                     if (!streamStagePrimaryConfiguredStream) {
