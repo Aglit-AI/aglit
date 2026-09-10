@@ -1,0 +1,143 @@
+import type { EmployeeTaskDelegation, EmployeeTaskRequest, EmployeeFileTransferManifest, EmployeeDeviceAssignment, EmployeeCapacityScope, EmployeeCapacityRequest } from './generated/runtime-api-types';
+import type { RegisteredDeviceCatalog } from './device-registration';
+export type { EmployeeTaskDelegation, EmployeeTaskRequest, EmployeeFileTransferManifest, EmployeeCapacityScope, EmployeeCapacityRequest };
+
+export const MAX_EMPLOYEE_FILE_TRANSFER_BYTES = 1024 * 1024 * 1024;
+export const isEmployeeDelegationId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= 256 && /^[A-Za-z0-9][A-Za-z0-9_-]*(?![\s\S])/.test(value);
+
+function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid employee delegation object');
+  return value as Record<string, unknown>;
+}
+function exact(value: unknown, required: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
+  const parsed = record(value);
+  if (required.some(key => !Object.prototype.hasOwnProperty.call(parsed, key)) ||
+      Reflect.ownKeys(parsed).some(key => typeof key !== 'string' || ![...required, ...optional].includes(key))) {
+    throw new Error('Unknown or missing employee delegation fields');
+  }
+  return parsed;
+}
+export function parseEmployeeCapacityRequest(value: unknown): EmployeeCapacityRequest {
+  const parsed = exact(value, ['method', 'delegation']);
+  if (parsed.method !== 'employee/capacity') throw new Error('Invalid employee capacity method');
+  const ids = ['managerEmployeeId', 'employeeId', 'sourceDeviceId', 'targetDeviceId', 'workspaceId', 'agentId', 'requestId'];
+  const scope = exact(parsed.delegation, ['version', ...ids]);
+  if (scope.version !== 1 || ids.some(key => !isEmployeeDelegationId(scope[key]))) throw new Error('Invalid employee capacity scope');
+  return { method: 'employee/capacity', delegation: scope as unknown as EmployeeCapacityScope };
+}
+
+export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegation {
+  const ids = ['managerEmployeeId', 'employeeId', 'sourceDeviceId', 'targetDeviceId', 'workspaceId', 'agentId', 'originSessionId', 'employeeTaskId', 'requestId'];
+  const ticketFields = ['canonicalTicketId', 'canonicalTicketNumber'];
+  const parsed = exact(value, ['version', ...ids], [...ticketFields, 'requestedByEmail']);
+  if (parsed.requestedByEmail !== undefined && (typeof parsed.requestedByEmail !== 'string' ||
+      parsed.requestedByEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parsed.requestedByEmail))) {
+    throw new Error('Invalid delegation requester');
+  }
+  if (parsed.version !== 1 || ids.some(key => !isEmployeeDelegationId(parsed[key])) ||
+      !/^et-[a-f0-9]{40}(?![\s\S])/.test(String(parsed.employeeTaskId))) throw new Error('Invalid employee delegation scope');
+  const hasTicket = ticketFields.some(key => parsed[key] !== undefined);
+  if (hasTicket && (typeof parsed.canonicalTicketId !== 'string' ||
+      !/^[A-Z][A-Z0-9]*-[1-9][0-9]*(?![\s\S])/.test(parsed.canonicalTicketId) ||
+      !Number.isSafeInteger(parsed.canonicalTicketNumber) || Number(parsed.canonicalTicketNumber) < 1 ||
+      !parsed.canonicalTicketId.endsWith(`-${parsed.canonicalTicketNumber}`))) {
+    throw new Error('Invalid canonical manager ticket');
+  }
+  return Object.fromEntries(['version', ...ids, ...(hasTicket ? ticketFields : []),
+    ...(parsed.requestedByEmail ? ['requestedByEmail'] : [])].map(key => [key, parsed[key]])) as unknown as EmployeeTaskDelegation;
+}
+
+/** Ticket linkage may be added to legacy records; ownership fields never change. */
+export function employeeTaskOwnership(scope: EmployeeTaskDelegation): Record<string, unknown> {
+  const { requestId: _request, canonicalTicketId: _ticket, canonicalTicketNumber: _number, ...ownership } = scope;
+  return ownership;
+}
+
+/** Canonical task argument spellings only; this does not replace generated schema validation. */
+export function assertEmployeeTaskArguments(args: Record<string, unknown>, scope: EmployeeTaskDelegation): void {
+  const action = String(args.action);
+  const fields: Record<string, string[]> = {
+    create: ['name', 'description', 'categories', 'priority', 'parentTaskId', 'delegation_message', 'estimated_duration_minutes'],
+    report_progress: ['task_id', 'report_id', 'status', 'message', 'source_session_id', 'run_id', 'estimated_duration_minutes'],
+    run: ['taskId', 'focus', 'message'], get: ['taskId'], get_run: ['taskId', 'runId'],
+    list_runs: ['taskId', 'limit'], update: ['taskId', 'status', 'priority'],
+    resume: ['task_id', 'run_id'],
+    pause_until: ['task_id', 'run_id', 'session_id', 'reason', 'condition', 'resource'],
+    continue: ['task_id', 'run_id', 'session_id', 'objective', 'message', 'focus', 'send_follow_up'],
+  };
+  if (!fields[action]) throw new Error('This task operation is not delegatable');
+  const snakeScope = ['resume', 'pause_until', 'continue', 'report_progress'].includes(action);
+  const workspaceField = snakeScope ? 'workspace_id' : 'workspaceId';
+  const allowed = ['action', ...(['pause_until', 'report_progress'].includes(action) ? [] : [workspaceField]), 'x_aglit_ai_tool_reason', ...fields[action]];
+  if (Object.keys(args).some(key => !allowed.includes(key))) throw new Error('Unsupported delegated task arguments');
+  if (args[workspaceField] !== undefined && args[workspaceField] !== scope.workspaceId) throw new Error('Delegated workspace mismatch');
+  if (action !== 'create' && args[snakeScope ? 'task_id' : 'taskId'] !== scope.employeeTaskId) throw new Error('Delegated task mismatch');
+  if (action === 'report_progress' && (!isEmployeeDelegationId(args.report_id) || !isEmployeeDelegationId(args.source_session_id) ||
+      (args.run_id !== undefined && !isEmployeeDelegationId(args.run_id)) ||
+      !['completed', 'needs_input', 'progress'].includes(String(args.status)) || typeof args.message !== 'string' || !args.message.trim() || args.message.length > 32000)) {
+    throw new Error('Invalid employee report');
+  }
+  if (action === 'update' && ((args.status !== undefined && args.status !== 'paused') ||
+      (args.status === undefined && args.priority === undefined))) throw new Error('Only task priority or pause may be updated by the manager');
+}
+export function parseEmployeeTaskRequest(value: unknown): EmployeeTaskRequest {
+  const parsed = exact(value, ['method', 'params', 'delegation']);
+  const params = exact(parsed.params, ['name', 'arguments']);
+  if (parsed.method !== 'tools/call' || params.name !== 'p1_task') throw new Error('Only employee task operations are accepted');
+  const delegation = parseEmployeeTaskDelegation(parsed.delegation);
+  const args = record(params.arguments);
+  assertEmployeeTaskArguments(args, delegation);
+  return { method: 'tools/call', params: { name: 'p1_task', arguments: args }, delegation };
+}
+
+export function resolveEmployeeDelegationAssignments(scope: EmployeeTaskDelegation | EmployeeCapacityScope, assignments: readonly EmployeeDeviceAssignment[]) {
+  const managers = assignments.filter(entry => entry.employeeId === scope.managerEmployeeId);
+  const employees = assignments.filter(entry => entry.employeeId === scope.employeeId);
+  if (managers.length !== 1 || employees.length !== 1 || scope.managerEmployeeId === scope.employeeId) return null;
+  const manager = managers[0], employee = employees[0];
+  return employee.managerEmployeeId === manager.employeeId &&
+    manager.primaryLaptopDeviceId === scope.sourceDeviceId && employee.primaryLaptopDeviceId === scope.targetDeviceId &&
+    employee.agentId === scope.agentId && scope.sourceDeviceId !== scope.targetDeviceId
+    ? { manager, employee } : null;
+}
+/** Key verification and owner authorization remain in consolidated middleware. */
+export function isEmployeeTaskDelegationAuthorized(scope: EmployeeTaskDelegation | EmployeeCapacityScope, assignments: readonly EmployeeDeviceAssignment[], catalog: RegisteredDeviceCatalog): boolean {
+  if (!resolveEmployeeDelegationAssignments(scope, assignments)) return false;
+  return [scope.sourceDeviceId, scope.targetDeviceId].every(id => {
+    const matches = catalog.devices.filter(entry => entry.descriptor.deviceId === id);
+    return matches.length === 1 && matches[0].descriptor.kind === 'laptop' && matches[0].workspaceIds.includes(scope.workspaceId);
+  });
+}
+
+export function parseEmployeeFileTransferManifest(value: unknown): EmployeeFileTransferManifest {
+  const fields = ['version', 'delegation', 'direction', 'sourceSessionId', 'targetAgentId', 'targetTaskId', 'targetSessionId', 'assetPath', 'byteCount', 'sha256'];
+  const parsed = exact(value, fields, ['sourceAssetPath']);
+  const delegation = parseEmployeeTaskDelegation(parsed.delegation);
+  const assetName = typeof parsed.assetPath === 'string' ? parsed.assetPath.split('/') : [];
+  if (parsed.version !== 1 || !['to_employee', 'to_manager'].includes(String(parsed.direction)) ||
+      !['sourceSessionId', 'targetAgentId', 'targetTaskId', 'targetSessionId'].every(key => isEmployeeDelegationId(parsed[key])) ||
+      assetName.length !== 3 || assetName[0] !== 'transfers' || assetName[1] !== delegation.requestId ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}(?![\s\S])/.test(assetName[2]) ||
+      typeof parsed.byteCount !== 'number' || !Number.isSafeInteger(parsed.byteCount) || parsed.byteCount < 0 || parsed.byteCount > MAX_EMPLOYEE_FILE_TRANSFER_BYTES ||
+      typeof parsed.sha256 !== 'string' || !/^[a-f0-9]{64}(?![\s\S])/.test(parsed.sha256)) throw new Error('Invalid employee file manifest');
+  if (parsed.sourceAssetPath !== undefined && (typeof parsed.sourceAssetPath !== 'string' ||
+      parsed.sourceAssetPath.length > 2048 || /[\\\u0000-\u001f\u007f]/.test(parsed.sourceAssetPath) ||
+      parsed.sourceAssetPath.split('/').some(part => !part || part === '.' || part === '..'))) {
+    throw new Error('Invalid source asset provenance path');
+  }
+  return { version: 1, delegation, direction: parsed.direction as 'to_employee' | 'to_manager',
+    sourceSessionId: parsed.sourceSessionId as string,
+    ...(parsed.sourceAssetPath !== undefined ? { sourceAssetPath: parsed.sourceAssetPath as string } : {}),
+    targetAgentId: parsed.targetAgentId as string, targetTaskId: parsed.targetTaskId as string,
+    targetSessionId: parsed.targetSessionId as string, assetPath: parsed.assetPath as string,
+    byteCount: parsed.byteCount, sha256: parsed.sha256 };
+}
+export function decodeEmployeeFileTransferManifestHeader(value: string): { manifest: EmployeeFileTransferManifest; rawJson: string } {
+  if (!value || value.length > 16384 || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error('Invalid employee manifest header');
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+  const rawJson = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')), c => c.charCodeAt(0)));
+  const manifest = parseEmployeeFileTransferManifest(JSON.parse(rawJson));
+  if (JSON.stringify(manifest) !== rawJson) throw new Error('Employee manifest must use canonical JSON');
+  return { manifest, rawJson };
+}

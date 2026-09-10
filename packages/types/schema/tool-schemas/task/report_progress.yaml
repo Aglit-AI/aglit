@@ -1,0 +1,35 @@
+$defs:
+  P1TaskReportProgressInput:
+    type: object
+    additionalProperties: false
+    required: [action, task_id, status, message]
+    properties:
+      action:
+        type: string
+        const: report_progress
+        description: Post an attributed progress update in the shared manager chat, visible to the manager and user. Report an estimate, meaningful blocker, or result of your current delegated task. Employee completion is ready for manager review, not final acceptance.
+      task_id: { type: string }
+      status: { type: string, enum: [progress, needs_input, completed] }
+      message:
+        type: string
+        minLength: 1
+        maxLength: 20000
+        description: One or two first-person sentences for a director who wants the outcome, expected timing, and anything requiring a decision. Put commands, internal IDs, code details, and diagnostics in a transferred review artifact and include its readable link when useful. For completion, state what works, what was verified, and where to see the result.
+      estimated_duration_minutes: { type: number, minimum: 1, description: Optional employee estimate of remaining work duration. }
+      report_id: { type: string, description: Runtime delivery identity. Local workers derive this from the verified task session and report. }
+      source_session_id: { type: string, description: Runtime provenance. Must be the current delegated employee task session. }
+      run_id: { type: string, description: Runtime provenance. Exact persisted employee task run ID; never inferred from the session or workflow node. }
+      execution_status:
+        type: string
+        enum: [waiting, starting, running, paused, succeeded, failed, cancelled]
+        description: Runtime-derived durable run state. Local report calls derive this from the verified run rather than trusting caller input.
+  P1TaskReportProgressOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, task_id, delivered]
+    properties:
+      success: { type: boolean, const: true }
+      action: { type: string, const: report_progress }
+      task_id: { type: string }
+      delivered: { type: boolean }
+      queued_for_retry: { type: boolean }

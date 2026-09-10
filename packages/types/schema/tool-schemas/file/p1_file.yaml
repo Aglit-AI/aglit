@@ -9,6 +9,7 @@ p1_file:
     - session_write
   inputSchema:
     oneOf:
+      - $ref: ./transfer.yaml#/$defs/P1FileTransferInput
       - $ref: ./view.yaml#/$defs/P1FileViewInput
       - $ref: ./write.yaml#/$defs/P1FileWriteInput
       - $ref: ./update.yaml#/$defs/P1FileUpdateInput
@@ -23,6 +24,7 @@ p1_file:
     discriminator:
       propertyName: action
       mapping:
+        transfer: ./transfer.yaml#/$defs/P1FileTransferInput
         view: ./view.yaml#/$defs/P1FileViewInput
         write: ./write.yaml#/$defs/P1FileWriteInput
         update: ./update.yaml#/$defs/P1FileUpdateInput
@@ -36,6 +38,7 @@ p1_file:
         revert: ./revert.yaml#/$defs/P1FileRevertInput
   outputSchema:
     oneOf:
+      - $ref: ./transfer.yaml#/$defs/P1FileTransferOutput
       - $ref: ./view.yaml#/$defs/P1FileViewOutput
       - $ref: ./write.yaml#/$defs/P1FileWriteOutput
       - $ref: ./update.yaml#/$defs/P1FileUpdateOutput
@@ -51,6 +54,7 @@ p1_file:
     discriminator:
       propertyName: action
       mapping:
+        transfer: ./transfer.yaml#/$defs/P1FileTransferOutput
         view: ./view.yaml#/$defs/P1FileViewOutput
         write: ./write.yaml#/$defs/P1FileWriteOutput
         update: ./update.yaml#/$defs/P1FileUpdateOutput

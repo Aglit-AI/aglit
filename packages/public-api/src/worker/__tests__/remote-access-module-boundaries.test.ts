@@ -110,10 +110,29 @@ describe('remote access module boundaries', () => {
         asRemoteEnv({
           ENVIRONMENT: 'development',
           DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:49118',
+          DEV_REMOTE_ACCESS_DEVICE_ID: '6274c588cc041450',
         }),
         new Request('https://app.aglit.dev/remote-access/api/auth')
       )
     ).toBe('http://127.0.0.1:49118');
+    expect(
+      resolveAuthProxyTunnelOrigin(
+        { deviceId: '9ebc83c5d85d7b0e' },
+        asRemoteEnv({
+          ENVIRONMENT: 'development',
+          DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:49118',
+          DEV_REMOTE_ACCESS_DEVICE_ID: '6274c588cc041450',
+        }),
+        new Request('https://app.aglit.dev/remote-access/api/auth')
+      )
+    ).toBe('https://9ebc83c5d85d7b0e-api.aglit.dev');
+    expect(
+      resolveAuthProxyTunnelOrigin(
+        { deviceId: '6274c588cc041450' },
+        asRemoteEnv({ ENVIRONMENT: 'development', DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:49118' }),
+        new Request('https://app.aglit.dev/remote-access/api/auth')
+      )
+    ).toBe('https://6274c588cc041450-api.aglit.dev');
     expect(
       resolveAuthProxyTunnelOrigin(
         { deviceId: '6274c588cc041450' },

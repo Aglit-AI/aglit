@@ -1,0 +1,55 @@
+$defs:
+  P1TaskListEmployeesInput:
+    type: object
+    additionalProperties: false
+    required: [action]
+    properties:
+      action:
+        type: string
+        const: list_employees
+        description: Discover your code-owned manager and direct reports, with last-known delegated task status. Does not poll remote employees unless include_capacity is explicitly true.
+      include_capacity:
+        type: boolean
+        default: false
+        description: Fetch a bounded fresh task queue, available provider slots, and CPU/memory/disk snapshot from each code-owned direct report before allocating work. Unreachable or stale capacity is unknown, never idle. UI roster reads should omit this.
+      workspace_id:
+        type: string
+        minLength: 1
+        description: Explicit authenticated workspace scope for the Tasks surface. When omitted, uses the existing agent session workspace; never falls back to a default workspace.
+  TaskEmployeeDirectoryEntry:
+    type: object
+    additionalProperties: false
+    required: [employee_id, name, agent_id, device_id]
+    properties:
+      employee_id: { type: string }
+      name: { type: string }
+      agent_id: { type: string }
+      device_id:
+        type: string
+        description: Code-owned primary laptop routing identity; does not grant access.
+      manager_employee_id:
+        type: string
+        description: Code-owned direct manager identity. Omitted for employees without a manager.
+      capacity:
+        type: object
+        additionalProperties: true
+        description: Opt-in signed read-only snapshot. Includes observed_at, task queue, device metrics with measured timestamp, and provider slots; unavailable status means unknown. Does not reserve capacity.
+      delegated_tasks:
+        type: array
+        items: { type: object, additionalProperties: true }
+  P1TaskListEmployeesOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, self, employees]
+    properties:
+      success: { type: boolean, const: true }
+      action: { type: string, const: list_employees }
+      self:
+        oneOf:
+          - { $ref: '#/$defs/TaskEmployeeDirectoryEntry' }
+          - { type: 'null' }
+        description: Current code-owned employee, or null when the workspace has no employee assignments.
+      manager: { $ref: '#/$defs/TaskEmployeeDirectoryEntry' }
+      employees:
+        type: array
+        items: { $ref: '#/$defs/TaskEmployeeDirectoryEntry' }

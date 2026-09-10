@@ -31,6 +31,85 @@ Public API Router (aglit.ai/api/*)
                                   Generated Subdomain (hash.aglit.ai)
 ```
 
+## Local hosted worker lifecycle
+
+Reuse the canonical `https://app.aglit.dev/` services for validation.
+`scripts/dev/run-public-api-stack.sh` supervises the public stack separately from
+the model proxy, reuses healthy services, and defers to a live public lock owner
+during startup. Public service loss must not terminate active model providers.
+`infra/scripts/dev-local.js` restarts an exited worker after two seconds while
+retaining its healthy sibling and host proxy.
+
+The authorization KV seed starts asynchronously after host-proxy startup. A seed
+exceeding 120 seconds has its process tree stopped; failed seeding is attempted
+again after 60 seconds. Missing authorization records remain denied by existing
+middleware. Listener readiness does not authorize scoped metadata access.
+
+```mermaid
+sequenceDiagram
+    participant L as Shared launcher
+    participant P as Public owner
+    participant W as Workers and host proxy
+    participant S as Authorization seed
+    participant M as Model proxy
+    L->>P: Start missing public service
+    L->>M: Reuse healthy service
+    P->>W: Start workers and host proxy
+    P->>S: Start asynchronous seed
+    S-->>P: Failure or 120-second timeout
+    P->>S: Retry after 60 seconds
+    Note over W: Authorization stays deny-by-default
+    W-->>P: One worker exits
+    P->>W: Restart exited worker after two seconds
+    P-->>L: Public owner exits
+    L->>P: Restart missing public service
+    Note over M: Public failure preserves model providers
+```
+
+### Validation status (2026-09-07)
+
+Node and Bash syntax checks passed with marker
+`PUBLIC_LIFECYCLE_SYNTAX_9422_OK` (execution
+`1c64d18e-572e-4818-9502-be1f5c5e3500`). The updated launcher was loaded in the
+existing `aglit-dev:0.1` pane on September 8 at 00:08:39 UTC. The previous public
+owner was stopped gracefully; the shared launcher lock was transferred without
+terminating the old model-parent shell or either model process. New public owner
+18373 and both workers were listening by 00:09:12 UTC; hosted HTTPS returned 200
+in 1.91 seconds (execution `5d9b2449-2834-4fa0-9c9b-b7cbfde5729d`). Model PIDs
+805 (port 49280) and 68070 (port 55280) were unchanged.
+
+The authorization seed succeeded after 96,616 ms, after HTTP workers became
+ready. The scoped unauthenticated request returned 401. An initial user-profile
+request timed out; the subsequent check returned 401 in 0.332 seconds (execution
+`76f4f918-e2b3-4bf9-b291-2aa4ef58b6bf`). These are supporting runtime observations,
+not complete acceptance proof. The owned hosted browser tab was resolved and
+refreshed, but background screenshots failed because CDP capture was unavailable;
+focus-taking capture was correctly refused. Real visible behavior remains unverified.
+
+An isolated worker-exit check stopped the public worker launcher at 00:17:37 UTC.
+The first successful authorization response returned at 00:17:54 UTC (401), after
+502 responses and one timeout. The replacement worker PID was 32043; public owner
+18373, sibling worker 18627, and both model PIDs were unchanged (execution
+`fce15485-409e-4099-bf39-8378eb1dbe55`). This proves automatic replacement at the
+runtime layer, not uninterrupted service or the browser behavior.
+
+The full public owner was stopped at 00:18:50 UTC. The shared launcher observed
+its exit at 00:18:52 and started its replacement at 00:18:55. New owner 34771 and
+workers 34878/34883 held the expected public ports; both model processes remained
+unchanged. The final HTTP check at 00:20:15 returned 401 in 0.222 seconds; seeding
+succeeded after 72,946 ms (executions `f41428f4-aa1f-4544-be84-66964fe89131` and
+`ac4f008b-3b2f-42b9-9c3a-d1d76ccdd047`). Earlier samples saw connection failures,
+502s, and a timeout; the sparse checks do not establish an exact outage duration.
+The public-only window was then released for coordinated desktop validation.
+
+Acceptance requires coordinated real authenticated hosted checks through worker
+loss, public-owner loss, slow/failed seeding, and desktop-only restart, with a
+recording from the same background browser target and matching HTTP/PID evidence.
+Verify authorization denial during warmup and unchanged model providers. Immediate
+terminal output may be stale: confirm a unique completion marker in a subsequent
+view. Browser proof must have the correct agent/session scope. All acceptance
+checks remain open while another task owns the shared runtime validation window.
+
 ## Deployment
 
 Deployment is managed with the **Wrangler CLI** (Workers + routes via the `wrangler*.toml` configs). CDKTF/Terraform has been sunset (for now).

@@ -159,7 +159,7 @@ describe('Public API worker security and CORS', () => {
     expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
 
-  it('routes the incomplete devices root through authenticated remote bootstrap', async () => {
+  it('rejects the unauthenticated devices root before remote bootstrap', async () => {
     const env = {
       ...createEnv(),
       ENVIRONMENT: 'production',
@@ -170,8 +170,8 @@ describe('Public API worker security and CORS', () => {
 
     const response = await app.request('https://app.aglit.ai/devices', { method: 'GET' }, env);
 
-    expect(response.status).toBe(302);
-    expect(response.headers.get('location')).toBe('https://app.aglit.ai/remote-access');
+    expect(response.status).toBe(401);
+    expect(response.headers.get('location')).toBeNull();
     expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
   it.each([
@@ -193,9 +193,9 @@ describe('Public API worker security and CORS', () => {
     expect(await response.json()).not.toEqual(expect.objectContaining({ error: 'Unauthorized' }));
   });
 
-  it('allows canonical session sync to validate its form payload in the handler', async () => {
+  it.each(['', '?deviceId=17c125cde5b5f413'])('validates session-sync credentials before viewer scoping (%s)', async query => {
     const response = await app.request(
-      'https://app.aglit.ai/remote-access/api/session/sync',
+      `https://app.aglit.ai/remote-access/api/session/sync${query}`,
       {
         method: 'POST',
         headers: {

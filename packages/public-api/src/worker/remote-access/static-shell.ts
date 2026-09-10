@@ -472,14 +472,25 @@ export const getLocalDevRemoteAccessOrigin = (env: RemoteChatEnv): string =>
       `http://127.0.0.1:${env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49118'}`
   );
 
+/** Transport override only; the requested device must match the installed local key. */
+export const getLocalDevRemoteAccessOriginForDevice = (
+  deviceId: string | null | undefined,
+  env: RemoteChatEnv,
+  request: Request
+): string | null => {
+  const localDeviceId = env.DEV_REMOTE_ACCESS_DEVICE_ID?.trim();
+  return localDeviceId && deviceId?.trim() === localDeviceId &&
+    isLocalDevRemoteSurfaceRequest(request, env)
+    ? getLocalDevRemoteAccessOrigin(env) : null;
+};
+
 export const resolveAuthProxyTunnelOrigin = (
   device: { deviceId: string },
   env: RemoteChatEnv,
   request: Request
 ): string | null => {
-  if (isLocalDevRemoteSurfaceRequest(request, env)) {
-    return getLocalDevRemoteAccessOrigin(env);
-  }
+  const localOrigin = getLocalDevRemoteAccessOriginForDevice(device.deviceId, env, request);
+  if (localOrigin) return localOrigin;
   return resolveDeviceTunnelOrigin(device, env).origin;
 };
 

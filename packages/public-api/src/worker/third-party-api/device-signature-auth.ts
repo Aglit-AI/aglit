@@ -103,6 +103,8 @@ export const verifyThirdPartyDeviceRequest = async (input: {
   request: Request;
   bodySha256: string;
   expectedPath?: string;
+  /** Only scoped employee-file routes authenticate a signed stream manifest. */
+  expectedSignatureVersion?: 'v1' | 'asset-v1';
   env: ThirdPartyDeviceAuthEnv;
 }): Promise<DeviceAuthResult> => {
   const { request, bodySha256, expectedPath } = input;
@@ -119,7 +121,7 @@ export const verifyThirdPartyDeviceRequest = async (input: {
   if (!deviceId || !timestamp || !nonce || !signedPath || !signedBodySha256 || !signature) {
     return unauthorized('missing_device_signature', 'Signed device request headers are required.');
   }
-  if (version !== SIGNATURE_VERSION || algorithm !== SIGNATURE_ALGORITHM) {
+  if (version !== (input.expectedSignatureVersion ?? SIGNATURE_VERSION) || algorithm !== SIGNATURE_ALGORITHM) {
     return unauthorized('unsupported_signature_metadata', 'Unsupported device signature metadata.');
   }
   if (expectedPath && signedPath !== expectedPath) {

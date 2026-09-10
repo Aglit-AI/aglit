@@ -89,6 +89,7 @@ test('employee projection includes only assigned devices and never private trans
   const privateDevices = devices.map(device => ({
     ...device,
     transport: 'private-host',
+    capabilityLabels: ['private-host action'],
     credential: 'private-value',
   }));
   const output = getEmployeeRegisteredDevices(privateDevices, {
@@ -101,4 +102,5 @@ test('employee projection includes only assigned devices and never private trans
   );
   assert.equal(JSON.stringify(output).includes('private'), false);
   assert.deepEqual(output[1].capabilities, ['print']);
+  assert.deepEqual(output[1].capabilityLabels, ['Print']);
 });

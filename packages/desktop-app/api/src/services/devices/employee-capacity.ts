@@ -1,0 +1,84 @@
+import { randomUUID } from 'node:crypto';
+import { container } from 'tsyringe';
+import type { EmployeeCapacityRequest, EmployeeCapacityScope } from '@aglit-ai/types/employee-task-delegation';
+import { readManagedDeviceIdentity, signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
+import { getPublicApiBaseUrl } from '../../config/remote-config';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { ComputerMetricsService } from '../core/computer-metrics-service';
+import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
+import { TaskService } from '../task/task-service';
+import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
+import { getAutomaticProviderCapacity } from '../chat/chat-orchestrator-service';
+import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
+import type { ToolExecutionContext } from '../tool/tool-provider-types';
+
+/** Called only with a request-object principal installed by consolidated authentication. */
+export async function readEmployeeCapacity(scope: EmployeeCapacityScope): Promise<Record<string, unknown>> {
+  const runs = await container.resolve(DurableTaskRuntimeStore).listCapacityRuns(500);
+  const service = container.resolve(TaskService);
+  const tasks = [];
+  // Resolve only current task definitions, never the UI's stale-while-revalidate list.
+  for (const id of new Set(runs.map(run => run.taskId))) {
+    const task = await service.getTaskForExecution(id, scope.workspaceId);
+    if (!task || task.workspaceId !== scope.workspaceId || getTaskDefinitionAgentId(task) !== scope.agentId) continue;
+    tasks.push({ task_id: task.id, name: task.name, priority: task.priority,
+      runs: runs.filter(run => run.taskId === id).map(run => ({ state: run.state, queued_at: new Date(run.enqueuedAt).toISOString(),
+        ...(run.waitReason ? { wait_reason: run.waitReason } : {}) })) });
+  }
+  const employeeRuns = tasks.flatMap(task => task.runs);
+  const capacity = getAutomaticProviderCapacity('task-scheduler');
+  const metrics = container.resolve(ComputerMetricsService).getMetrics();
+  return {
+    status: 'available', observed_at: new Date().toISOString(), incomplete: runs.length >= 500,
+    active_count: employeeRuns.filter(run => run.state === 'starting' || run.state === 'running').length,
+    queued_count: employeeRuns.filter(run => run.state === 'waiting').length,
+    paused_count: employeeRuns.filter(run => run.state === 'paused').length,
+    tasks,
+    device: { metrics_captured_at: metrics.capturedAt, cpu_percent: metrics.system.cpuPercent,
+      memory_percent: metrics.system.memoryPercent, disk_percent: metrics.system.diskPercent,
+      disk_free_bytes: metrics.system.diskTotalBytes !== null && metrics.system.diskUsedBytes !== null
+        ? metrics.system.diskTotalBytes - metrics.system.diskUsedBytes : null,
+      active_provider_count: capacity.activeCount, max_concurrent_providers: capacity.maxConcurrent,
+      available_provider_slots: capacity.availableSlots },
+    advisory: 'Read-only snapshot; no capacity is reserved. Null or stale measurements and incomplete counts mean unknown, not idle.',
+  };
+}
+
+/** Explicit manager admission read; never invoked by ordinary UI roster polling. */
+export async function fetchEmployeeCapacity(
+  workspaceId: string, managerAgentId: string, sourceDeviceId: string, employeeId: string,
+  context?: ToolExecutionContext
+): Promise<Record<string, unknown>> {
+  try {
+    if (context?.employeeTaskDelegation) throw new Error('Nested employee capacity reads are forbidden');
+    const storage = container.resolve(FileStorageManager);
+    const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspaceId);
+    const managers = assignments.filter(entry => entry.agentId === managerAgentId && entry.primaryLaptopDeviceId === sourceDeviceId);
+    if (managers.length !== 1) throw new Error('Manager assignment unavailable');
+    const reports = assignments.filter(entry => entry.employeeId === employeeId && entry.managerEmployeeId === managers[0].employeeId);
+    if (reports.length !== 1 || reports[0].primaryLaptopDeviceId === sourceDeviceId) throw new Error('Direct report assignment unavailable');
+    const employee = reports[0];
+    const identity = readManagedDeviceIdentity(storage.userDataPath, sourceDeviceId);
+    const body: EmployeeCapacityRequest = { method: 'employee/capacity', delegation: {
+      version: 1, managerEmployeeId: managers[0].employeeId, employeeId,
+      sourceDeviceId, targetDeviceId: employee.primaryLaptopDeviceId, workspaceId, agentId: employee.agentId, requestId: randomUUID(),
+    } };
+    context?.abortSignal?.throwIfAborted();
+    const response = await signedManagedDeviceRequest({
+      baseUrl: getPublicApiBaseUrl(), path: `/remote-access/api/agents/${encodeURIComponent(employee.agentId)}/tools/execute`,
+      method: 'POST', deviceId: identity.deviceId, privateKey: identity.privateKey, body: { ...body }, timeoutMs: 8000,
+      ...(context?.abortSignal ? { fetchImpl: ((url, init) => fetch(url, {
+        ...init, signal: AbortSignal.any([context.abortSignal!, ...(init?.signal ? [init.signal] : [])]),
+      })) as typeof fetch } : {}),
+    });
+    const snapshot = response.capacity as Record<string, unknown> | undefined;
+    const observedAt = typeof snapshot?.observed_at === 'string' ? Date.parse(snapshot.observed_at) : NaN;
+    if (response.error || snapshot?.status !== 'available' || !Number.isFinite(observedAt) ||
+        Date.now() - observedAt > 30_000 || observedAt - Date.now() > 5000) throw new Error('Fresh employee snapshot unavailable');
+    return snapshot;
+  } catch {
+    context?.abortSignal?.throwIfAborted();
+    return { status: 'unavailable', observed_at: new Date().toISOString(),
+      advisory: 'Employee capacity is unknown. Obtain a fresh health update before allocating expensive work; do not infer idle from cached delegated tasks.' };
+  }
+}

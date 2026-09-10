@@ -1,3 +1,5 @@
+import managedDevices from '../../../../../public-api/src/worker/managed-device-registry.json';
+
 const ENTERPRISE_PRIMARY_AGENT_NAMES: Record<string, string> = {
   'a16z-lucas-agent': 'Andre',
   'adobe-lucas-agent': 'Addy',
@@ -75,6 +77,16 @@ export function resolveManagedDeviceAgentDisplayName(
   if (typeof agentId !== 'string') {
     return undefined;
   }
+  const normalizedId = agentId.trim().toLowerCase();
+  if (normalizedId === 'root-agent') {
+    const deviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() || process.env.AGLIT_MANAGED_DEVICE_ID?.trim();
+    const device = managedDevices.find(entry => entry.deviceId === deviceId);
+    return process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME?.trim() || device?.deviceName?.trim() || undefined;
+  }
+  const assignedDevice = managedDevices.find(entry => entry.workspaces?.some(workspace =>
+    'primaryAssistantAgentId' in workspace &&
+    workspace.primaryAssistantAgentId?.trim().toLowerCase() === normalizedId));
+  if (assignedDevice?.deviceName?.trim()) return assignedDevice.deviceName.trim();
   const match = agentId.trim().match(MANAGED_DEVICE_AGENT_ID_PATTERN);
   const deviceSlug = match?.[1]?.trim().toLowerCase();
   if (!deviceSlug || deviceSlug === 'ai') {

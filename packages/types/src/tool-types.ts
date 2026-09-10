@@ -1,4 +1,7 @@
 import type { RequestMeta } from '@modelcontextprotocol/sdk/types.js';
+import type { components as DesktopApiComponents } from './generated/desktop-api-types';
+
+export type EmployeeTaskHandoffMetadata = DesktopApiComponents['schemas']['EmployeeTaskHandoff'];
 import type { AgentToolContext } from './generated/tool-schemas';
 import type { LiveStreamFrameEntry } from './live-stream-types';
 
@@ -54,6 +57,29 @@ export interface AglitToolRequestMeta extends RequestMeta {
  * is set. System tools that don't produce streams should use "system" as windowId.
  */
 export interface ToolResultMeta {
+  /** Backend receipt rendered as a persistent task card on web and mobile. */
+  employeeTask?: {
+    handoff?: EmployeeTaskHandoffMetadata;
+    /** Explicit manager scope; employee results never replace ambient manager identity. */
+    manager?: {
+      taskId: string;
+      ticketId?: string;
+      workspaceId: string;
+      deviceId: string;
+      agentId: string;
+      sessionId: string;
+    };
+    /** Original employee scope and result retained for inspectable delegated evidence. */
+    employee?: {
+      employeeId: string;
+      deviceId: string;
+      workspaceId: string;
+      agentId: string;
+      taskId: string;
+      result: Record<string, unknown>;
+      metadata?: ToolResultMeta;
+    };
+  };
   /**
    * Window ID for window-scoped operations.
    * RECOMMENDED: This is the source of truth for stream identification.

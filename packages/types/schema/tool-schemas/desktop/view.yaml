@@ -16,6 +16,7 @@ $defs:
       fast:
         type: boolean
       display:
+        description: Capture the whole display, including system dialogs. Use the display ID returned by get_displays.
         oneOf:
           - type: number
           - type: string
@@ -32,6 +33,10 @@ $defs:
           - windowId
       - required:
           - display
+      - required: [appId]
+        properties:
+          appId:
+            const: desktop
     additionalProperties: true
   P1DesktopViewOutput:
     type: object

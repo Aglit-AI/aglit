@@ -21,11 +21,11 @@ $defs:
         type: boolean
         default: false
         description: >-
-          Explicitly create a workspace-visible task linked to this chat. Defaults to false only for
-          super-simple chats such as greetings, time checks, and capability descriptions. Set true
-          for research, debugging, investigation, feature work, bug fixes, delegated work, and other
-          trackable work; use the task continuation flow instead when matching tracked work already
-          exists.
+          Convert this chat into a workspace-visible task, reusing its linked task if present.
+          Set true for trackable work instead of creating another task/chat for this objective.
+          Keep ordinary steps, recovery, validation, and reviewer follow-ups in the current task.
+          Separate child tasks are only for substantial subtasks with distinct outcomes.
+          Leave false for super-simple conversations.
   P1SystemSetChatTitleOutput:
     type: object
     properties:

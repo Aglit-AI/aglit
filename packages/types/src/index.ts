@@ -96,6 +96,8 @@ export type {
   AgentChatConfig,
   ListChatsResponse,
   SessionEvent,
+  TaskChatReadyData,
+  ChatAttentionData,
   LiveStreamEvent,
   // Note: ToolCall conflicts with tool-types.ts, use RuntimeApi.ToolCall if needed
   // Operation input/output types
@@ -402,4 +404,3 @@ export type {
 } from './user-settings-types';
 
 // Internationalization (i18n) - centralized translations and language utilities
-

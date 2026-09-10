@@ -2,6 +2,8 @@ import type { SubdomainRegistration } from '@aglit-ai/types';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import app from '../subdomain-proxy-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
+import managedDevices from '../managed-device-registry.json';
+import { normalizeManagedDeviceRegistry } from '../managed-device-registry-types';
 
 const MIKI_WORKSPACE_ID = '847c4eeb65397d80721e250d5d8615e6';
 
@@ -40,6 +42,48 @@ describe('subdomain proxy worker', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
   });
+
+  it('routes an exact local candidate registration while preserving the public host and signature', async () => {
+    const env = { ...createEnv(), ENVIRONMENT: 'development' };
+    const device = normalizeManagedDeviceRegistry(managedDevices).find(
+      entry => entry.deviceIdentity?.publicKey && entry.remoteAccess?.enabled !== false
+    )!;
+    const alias = `${device.deviceId}-api`;
+    const registration = createRegistration({ subdomainHash: alias,
+      publicKey: device.deviceIdentity!.publicKey, managedByRegistry: true, routeKind: 'tunnel' });
+    registration.mcpServerInfo.tunnelUrl = 'http://127.0.0.1:55328';
+    await env.SUBDOMAIN_REGISTRY.put(alias, JSON.stringify(registration));
+    const upstream = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('denied', { status: 401 }));
+    const response = await app.request(`https://${alias}.aglit.dev/remote-access/api/agents/test/tools/execute`,
+      { method: 'POST', headers: { 'x-device-signature': 'signature' }, body: '{}' }, env);
+    expect(response.status).toBe(401);
+    expect(upstream).toHaveBeenCalledTimes(1);
+    const request = upstream.mock.calls[0][0] as Request;
+    expect(request.url).toBe('http://127.0.0.1:55328/remote-access/api/agents/test/tools/execute');
+    expect(request.headers.get('x-forwarded-host')).toBe(`${alias}.aglit.dev`);
+    expect(request.headers.get('x-device-signature')).toBe('signature');
+  });
+
+  it.each(['wrong-key', 'wrong-alias', 'remote-origin', 'inactive'])(
+    'rejects an invalid local candidate registration (%s) before forwarding', async failure => {
+      const env = { ...createEnv(), ENVIRONMENT: 'development' };
+      const device = normalizeManagedDeviceRegistry(managedDevices).find(
+        entry => entry.deviceIdentity?.publicKey && entry.remoteAccess?.enabled !== false
+      )!;
+      const alias = `${device.deviceId}-api`;
+      const registration = createRegistration({ subdomainHash: alias,
+        publicKey: device.deviceIdentity!.publicKey, managedByRegistry: true, routeKind: 'tunnel' });
+      registration.mcpServerInfo.tunnelUrl = 'http://127.0.0.1:55328';
+      if (failure === 'wrong-key') registration.publicKey = 'wrong';
+      if (failure === 'wrong-alias') registration.subdomainHash = 'another-api';
+      if (failure === 'remote-origin') registration.mcpServerInfo.tunnelUrl = 'https://example.com';
+      if (failure === 'inactive') registration.mcpServerInfo.tunnelStatus = 'inactive';
+      await env.SUBDOMAIN_REGISTRY.put(alias, JSON.stringify(registration));
+      const upstream = jest.spyOn(globalThis, 'fetch');
+      const response = await app.request(`https://${alias}.aglit.dev/remote-access/api/health`, {}, env);
+      expect(response.status).toBe(503);
+      expect(upstream).not.toHaveBeenCalled();
+    });
 
   it('forwards vanity remote-access asset requests through the public api worker', async () => {
     const env = createEnv();

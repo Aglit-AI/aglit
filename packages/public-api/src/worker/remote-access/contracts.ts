@@ -151,8 +151,12 @@ export interface RemoteChatEnv {
   DEV_VITE_SERVER_URL?: string;
   /** URL of the local remote access server in development (e.g., http://127.0.0.1:49218) */
   DEV_REMOTE_ACCESS_ORIGIN?: string;
+  /** Installed managed-key identity bound to the local transport override. */
+  DEV_REMOTE_ACCESS_DEVICE_ID?: string;
   /** Local subdomain host proxy port in development (e.g., 8788) */
   DEV_SUBDOMAIN_PROXY_PORT?: string;
+  /** Local-only HTTP origin of the existing subdomain worker behind the TLS host proxy. */
+  DEV_SUBDOMAIN_PROXY_UPSTREAM_ORIGIN?: string;
   /** Host for API endpoints in dev mode (e.g., localhost:8787) */
   REMOTE_DEMO_DOMAIN_ROOT?: string;
   /** Local desktop API port in development (e.g., 49217) */

@@ -8,7 +8,7 @@ $defs:
       action:
         type: string
         const: get_active_count
-        description: Count task runs that are currently starting or running on this device.
+        description: Read durable active task counts and the current task-provider admission capacity on this device.
   P1TaskGetActiveCountOutput:
     type: object
     additionalProperties: false
@@ -18,9 +18,10 @@ $defs:
       - activeCount
       - startingCount
       - runningCount
-      - queueHintThreshold
+      - activeProviderCount
+      - maxConcurrentProviders
+      - availableProviderSlots
       - shouldQueueNewTasks
-      - immediateStartAllowed
       - advisory
     properties:
       success:
@@ -39,17 +40,21 @@ $defs:
       runningCount:
         type: integer
         minimum: 0
-      queueHintThreshold:
+      activeProviderCount:
         type: integer
-        const: 5
-        description: Queueing is advised only when activeCount is greater than this threshold.
+        minimum: 0
+        description: Task-scoped resident provider trees plus unexpired launch reservations not represented by a resident owner, using scheduler admission accounting.
+      maxConcurrentProviders:
+        type: integer
+        minimum: 1
+        description: Configured task-provider admission limit.
+      availableProviderSlots:
+        type: integer
+        minimum: 0
+        description: Current unreserved task-provider slots. This read-only snapshot does not reserve capacity or guarantee admission for a particular task.
       shouldQueueNewTasks:
         type: boolean
-        description: True when more than five task runs are active.
-      immediateStartAllowed:
-        type: boolean
-        const: true
-        description: The advisory never blocks an explicitly required immediate start.
+        description: True when the current task-provider admission capacity has no available slots. Priority does not bypass this limit.
       advisory:
         type: string
         description: Human-readable load guidance for the calling agent.

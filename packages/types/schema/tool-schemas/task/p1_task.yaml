@@ -1,8 +1,9 @@
 p1_task:
   displayName: Task
-  description: Unified automation task management. Use action="continue" before creating or delegating overlapping complex, recovery, bug-fix, or repeated work so unfinished task chats receive follow-ups instead of duplicate tasks. Use action="get_active_count" before starting additional concurrent work; when it reports more than five active runs, prefer enqueueing to prevent computer overload, while allowing an explicitly user-required task to start immediately. For multi-step work, create explicit subtasks with parentTaskId and blockedByTaskIds only after continuation search is not a strong match, so progress and dependencies are visible on the Tasks page.
+  description: Unified automation task management. Use list_employees to discover your manager and direct reports. Delegate substantial work with create plus employee_id, then run the returned task on that employee with employee_id. Create records work; only the run result confirms started or queued. Include your own delegation_message and an estimated_duration_minutes value only when grounded. Ask workers for estimates or actionable revisions with continue, and pause_until/resume their existing tasks when priorities change. Workers send meaningful progress, blockers, and completion to their manager with report_progress. Ordinary tools execute locally. Continue the task already linked to this chat. To track the current chat, use p1_system set_chat_title with createTask=true instead of creating a separate task. Use action="continue" to find overlapping existing work. Create a child task only for a substantial, independently useful subtask with a distinct outcome, linked by parentTaskId. Ordinary steps, recovery, validation, and reviewer follow-ups remain in the current task; do not recursively create tasks for the same objective. Use action="get_active_count" before starting additional concurrent work; when it reports no available provider slots, enqueue additional work. Admission uses resident task-provider owners and pending launch reservations; priority never bypasses capacity.
   x_aglit_ai_autoexecute:
-    - get_reviewers
+    - list_employees
+    - report_progress
     - get
     - get_active_count
     - list
@@ -230,9 +231,9 @@ p1_task:
                 description: Config.
             additionalProperties: false
     oneOf:
+      - $ref: ./report_progress.yaml#/$defs/P1TaskReportProgressInput
+      - $ref: ./list_employees.yaml#/$defs/P1TaskListEmployeesInput
       - $ref: ./create.yaml#/$defs/P1TaskCreateInput
-      - $ref: ./reviewers.yaml#/$defs/P1TaskGetReviewersInput
-      - $ref: ./reviewers.yaml#/$defs/P1TaskSetReviewersInput
       - $ref: ./update.yaml#/$defs/P1TaskUpdateInput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteInput
       - $ref: ./clone.yaml#/$defs/P1TaskCloneInput
@@ -247,7 +248,6 @@ p1_task:
       - $ref: ./cancel.yaml#/$defs/P1TaskCancelInput
       - $ref: ./list_runs.yaml#/$defs/P1TaskListRunsInput
       - $ref: ./get_run.yaml#/$defs/P1TaskGetRunInput
-      - $ref: ./record_run.yaml#/$defs/P1TaskRecordRunInput
       - $ref: ./get_webhook_config.yaml#/$defs/P1TaskGetWebhookConfigInput
       - $ref: ./enable_webhook.yaml#/$defs/P1TaskEnableWebhookInput
       - $ref: ./disable_webhook.yaml#/$defs/P1TaskDisableWebhookInput
@@ -262,8 +262,8 @@ p1_task:
     discriminator:
       propertyName: action
       mapping:
-        get_reviewers: ./reviewers.yaml#/$defs/P1TaskGetReviewersInput
-        set_reviewers: ./reviewers.yaml#/$defs/P1TaskSetReviewersInput
+        report_progress: ./report_progress.yaml#/$defs/P1TaskReportProgressInput
+        list_employees: ./list_employees.yaml#/$defs/P1TaskListEmployeesInput
         create: ./create.yaml#/$defs/P1TaskCreateInput
         update: ./update.yaml#/$defs/P1TaskUpdateInput
         delete: ./delete.yaml#/$defs/P1TaskDeleteInput
@@ -279,7 +279,6 @@ p1_task:
         cancel: ./cancel.yaml#/$defs/P1TaskCancelInput
         list_runs: ./list_runs.yaml#/$defs/P1TaskListRunsInput
         get_run: ./get_run.yaml#/$defs/P1TaskGetRunInput
-        record_run: ./record_run.yaml#/$defs/P1TaskRecordRunInput
         get_webhook_config: ./get_webhook_config.yaml#/$defs/P1TaskGetWebhookConfigInput
         enable_webhook: ./enable_webhook.yaml#/$defs/P1TaskEnableWebhookInput
         disable_webhook: ./disable_webhook.yaml#/$defs/P1TaskDisableWebhookInput
@@ -444,9 +443,9 @@ p1_task:
             description: Action snapshot.
         additionalProperties: false
     oneOf:
+      - $ref: ./report_progress.yaml#/$defs/P1TaskReportProgressOutput
+      - $ref: ./list_employees.yaml#/$defs/P1TaskListEmployeesOutput
       - $ref: ./create.yaml#/$defs/P1TaskCreateOutput
-      - $ref: ./reviewers.yaml#/$defs/P1TaskGetReviewersOutput
-      - $ref: ./reviewers.yaml#/$defs/P1TaskSetReviewersOutput
       - $ref: ./update.yaml#/$defs/P1TaskUpdateOutput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteOutput
       - $ref: ./clone.yaml#/$defs/P1TaskCloneOutput
@@ -461,7 +460,6 @@ p1_task:
       - $ref: ./cancel.yaml#/$defs/P1TaskCancelOutput
       - $ref: ./list_runs.yaml#/$defs/P1TaskListRunsOutput
       - $ref: ./get_run.yaml#/$defs/P1TaskGetRunOutput
-      - $ref: ./record_run.yaml#/$defs/P1TaskRecordRunOutput
       - $ref: ./get_webhook_config.yaml#/$defs/P1TaskGetWebhookConfigOutput
       - $ref: ./enable_webhook.yaml#/$defs/P1TaskEnableWebhookOutput
       - $ref: ./disable_webhook.yaml#/$defs/P1TaskDisableWebhookOutput

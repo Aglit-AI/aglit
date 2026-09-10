@@ -9,6 +9,12 @@ import type {
 } from '@aglit-ai/types';
 
 export interface AglitRepoResources {
+  /** Team display membership; authorization remains in deviceAssignments. */
+  retiredEmployeeDeviceIds?: string[];
+  employeeTeams?: Array<{ id: string; name: string; managerDeviceId: string; icDeviceIds: string[] }>;
+
+  /** Independent employee roster; assignments cannot define roster completeness. */
+  employeeIds?: string[];
   /** Code-owned device assignments; primary laptops are mandatory when registering employees. */
   deviceAssignments?: EmployeeDeviceAssignment[];
   agents: AgentConfig[];

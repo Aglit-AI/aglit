@@ -15,8 +15,29 @@ function run(): void {
     false,
     'Aglit workspace must not orchestrate streams.'
   );
-  assert.equal(resources.agents.length, 1, 'Aglit workspace must expose one shared base agent.');
-  assert.equal(agent?.id, 'aglit-agle-agent', 'Aglit base agent must retain its stable ID.');
+  const employees = resources.agents.filter(candidate => !['aglit-mike-agent', 'aglit-milly-agent'].includes(candidate.id));
+  for (const name of ['Agle', 'Brian', 'Eglit', 'Miki']) {
+    assert.ok(employees.some(employee => employee.name === name), `${name} must be available.`);
+  }
+  assert.equal(new Set(resources.agents.map(candidate => candidate.id)).size, resources.agents.length);
+  for (const employee of employees) {
+    assert.equal(employee.shortDescription, 'Aglit software engineer');
+    assert.equal(employee.description, employees[0].description);
+    assert.equal(employee.extendedSystemPrompt, employees[0].extendedSystemPrompt);
+  }
+  assert.equal(agent?.id, 'aglit-mike-agent', 'Mike must be the manager.');
+  assert.equal(AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId, agent.id);
+  const assignments = resources.deviceAssignments ?? [];
+  const manager = assignments.find(entry => entry.agentId === agent.id)!;
+  assert.equal(manager.managerEmployeeId, undefined);
+  for (const name of ['agle', 'miki', 'eglit']) {
+    assert.equal(assignments.find(entry => entry.agentId === `aglit-${name}-agent`)?.managerEmployeeId, manager.employeeId);
+  }
+  for (const name of ['brian']) {
+    assert.equal(assignments.find(entry => entry.agentId === `aglit-${name}-agent`)?.managerEmployeeId, 'employee-6ff440cb793a8849');
+  }
+  assert.ok(!assignments.some(entry => entry.agentId === 'aglit-lucas-agent'));
+  assert.equal(resources.employeeTeams?.length, 2);
   assert.equal(agent?.extendedSystemPrompt, AGLIT_BASE_SYSTEM_PROMPT);
   assert.equal(resources.tasks.length, 0);
   assert.equal(resources.customTools.length, 0);

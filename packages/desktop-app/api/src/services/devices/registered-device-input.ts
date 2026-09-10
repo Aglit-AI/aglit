@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
 import registry from '../../../../../public-api/src/worker/registered-device-catalog.json';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -8,6 +9,7 @@ import { IphoneTool } from '../tool/first-party-providers/iphone/tools/iphone-to
 import { AndroidTool } from '../tool/first-party-providers/android/tools/android-tool';
 import { getRegisteredDeviceFrameSize } from './registered-device-capture';
 import { resolveAssignedDeviceConnection } from './registered-device-service';
+import { recordRegisteredDeviceActivity } from './registered-device-availability';
 
 // Native phone adapters accept complete gestures. Keep only the start of an
 // authorized pointer sequence; never turn an orphaned release into a tap.
@@ -26,29 +28,32 @@ export async function dispatchRegisteredDeviceInput(
   const session = container.resolve(RemoteDesktopWebRtcService).getSession(message.target.webrtcSessionId);
   const target = session?.target;
   if (!message.target.registeredDeviceId && !target?.registeredDeviceId) return false;
-  if (!agentId || !session || session.agentId !== agentId ||
+  if (!agentId || !session || !target?.registeredDeviceId || session.agentId !== agentId ||
       session.chatSessionId !== chatSessionId || session.streamId !== message.target.streamId ||
       target?.registeredDeviceId !== message.target.registeredDeviceId ||
       !target.workspaceId || !target.primaryLaptopDeviceId) {
     throw new Error('Registered input target is no longer bound to this signaling session');
   }
+  // Capture the authorized values before yielding. The persisted target may be
+  // replaced or mutated while assignment lookup or native execution is pending.
+  const { registeredDeviceId, workspaceId, primaryLaptopDeviceId } = target;
   const actionCapability = message.type === 'type' ||
     (message.type === 'key' && (message.key.length === 1 || ['Enter', 'Return', 'Tab', 'Backspace'].includes(message.key)))
     ? 'text_input'
     : message.type === 'key' || message.type === 'gesture' ? 'hardware_buttons' : 'pointer_input';
   const assignments = await getManagedWorkspaceDeviceAssignments(
-    container.resolve(FileStorageManager), target.workspaceId
+    container.resolve(FileStorageManager), workspaceId
   );
   const connection = resolveAssignedDeviceConnection(registry, assignments, {
-    agentId, workspaceId: target.workspaceId, primaryLaptopDeviceId: target.primaryLaptopDeviceId,
-  }, target.registeredDeviceId, 'screen_view', target.primaryLaptopDeviceId);
+    agentId, workspaceId, primaryLaptopDeviceId,
+  }, registeredDeviceId, 'screen_view', primaryLaptopDeviceId);
   if (connection.transport === 'desktop') return false;
   resolveAssignedDeviceConnection(registry, assignments, {
-    agentId, workspaceId: target.workspaceId, primaryLaptopDeviceId: target.primaryLaptopDeviceId,
-  }, target.registeredDeviceId, actionCapability, target.primaryLaptopDeviceId);
-  const dimensions = getRegisteredDeviceFrameSize(target.registeredDeviceId, connection);
+    agentId, workspaceId, primaryLaptopDeviceId,
+  }, registeredDeviceId, actionCapability, primaryLaptopDeviceId);
+  const dimensions = getRegisteredDeviceFrameSize(registeredDeviceId, connection);
   const pointerKey = JSON.stringify([agentId, chatSessionId, message.target.webrtcSessionId,
-    target.registeredDeviceId]);
+    registeredDeviceId]);
   for (const [key, start] of pointerStarts) {
     if (Date.now() - start.at > POINTER_SEQUENCE_TIMEOUT_MS) pointerStarts.delete(key);
   }
@@ -58,12 +63,12 @@ export async function dispatchRegisteredDeviceInput(
     const current = container.resolve(RemoteDesktopWebRtcService).getSession(message.target.webrtcSessionId);
     if (!current || current.agentId !== agentId || current.chatSessionId !== chatSessionId ||
         current.streamId !== message.target.streamId ||
-        current.target?.registeredDeviceId !== target.registeredDeviceId ||
-        current.target?.workspaceId !== target.workspaceId ||
-        current.target?.primaryLaptopDeviceId !== target.primaryLaptopDeviceId) {
+        current.target?.registeredDeviceId !== registeredDeviceId ||
+        current.target?.workspaceId !== workspaceId ||
+        current.target?.primaryLaptopDeviceId !== primaryLaptopDeviceId) {
       throw new Error('Registered input session was released before native dispatch');
     }
-    const context = { agentId, sessionId: chatSessionId };
+    const context = { id: randomUUID(), agentId, sessionId: chatSessionId };
     if (connection.transport === 'ios_bridge') {
       await new IphoneTool().executeRegisteredAction(action, {
         ...args,
@@ -72,6 +77,7 @@ export async function dispatchRegisteredDeviceInput(
     } else {
       await new AndroidTool().executeRegisteredAction(action, args, connection, context);
     }
+    recordRegisteredDeviceActivity(registeredDeviceId, connection);
   };
   if (['click', 'mouseDown', 'mouseUp', 'drag', 'scroll'].includes(message.type) && !dimensions) {
     throw new Error('Registered input requires a fresh frame from the exact native target');

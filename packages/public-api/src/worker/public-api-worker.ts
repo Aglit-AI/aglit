@@ -1,3 +1,4 @@
+import { RemoteAuthenticationUnavailableError, remoteAuthenticationUnavailableResponse } from './remote-access/session-validation';
 /**
  * Main Public API Worker - Cloudflare Worker Entry Point
  *
@@ -52,6 +53,8 @@ import {
 } from './middleware/default-deny-auth-policy';
 import { verifyThirdPartyDeviceRequest } from './third-party-api/device-signature-auth';
 import { matchManagedDeviceRealtimeAuthRoute } from './remote-access/realtime-handlers';
+import { isManagedDeviceViewerAuthorized } from './remote-access/worker-app';
+import { authenticateEmployeeRequest } from './remote-access/employee-task-delegation-auth';
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
@@ -69,6 +72,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   DEV_VITE_SERVER_URL?: string;
   DEV_REMOTE_ACCESS_ORIGIN?: string;
+  DEV_REMOTE_ACCESS_DEVICE_ID?: string;
   DEMO_REQUESTS: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
@@ -199,8 +203,10 @@ const authenticateManagedDeviceRealtimeRequest = async (
     (method === 'POST' && (pathname === '/me/push/send' || pathname === '/api/users/me/push/send'));
   const isDeviceConnectorRegistration =
     method === 'POST' && pathname === '/api/subdomains/register-device';
+  const isManagedModelRequest =
+    (method === 'GET' || method === 'POST') && pathname.startsWith('/api/models/');
   if (
-    (!routeMatch && !isDeviceConnectorRegistration && !isManagedNotificationDelivery) ||
+    (!routeMatch && !isDeviceConnectorRegistration && !isManagedNotificationDelivery && !isManagedModelRequest) ||
     !c.req.header('x-aglit-request-signature')?.trim()
   ) {
     return false;
@@ -225,7 +231,7 @@ const authenticateManagedDeviceRealtimeRequest = async (
   const deviceAuth = await verifyThirdPartyDeviceRequest({
     request: c.req.raw,
     bodySha256: createHash('sha256').update(rawBody).digest('hex'),
-    expectedPath: isManagedNotificationDelivery
+    expectedPath: isManagedNotificationDelivery || isManagedModelRequest
       ? `${pathname}${new URL(c.req.url).search}`
       : pathname,
     env: c.env,
@@ -244,13 +250,26 @@ const authenticateManagedDeviceRealtimeRequest = async (
     );
   }
 
+  if (isManagedModelRequest) {
+    if (!c.env.AGLIT_ARTIFACTS) {
+      return c.json({ error: 'model_replay_protection_unavailable' }, 503);
+    }
+    const nonceKey = createHash('sha256').update(JSON.stringify([
+      deviceAuth.deviceId, c.req.header('x-aglit-request-nonce'),
+    ])).digest('hex');
+    const claimed = await c.env.AGLIT_ARTIFACTS.put(`managed-model/nonces/${nonceKey}`, '1', {
+      onlyIf: { etagDoesNotMatch: '*' },
+    });
+    if (!claimed) return c.json({ error: 'device_signature_replayed' }, 409);
+  }
+
   c.set('managedDeviceAuth', deviceAuth);
-  if (isManagedNotificationDelivery) {
+  if (isManagedNotificationDelivery || isManagedModelRequest) {
     if (!deviceAuth.ownerUserId || !deviceAuth.ownerEmail) {
       return c.json(
         {
           error: 'managed_device_owner_missing',
-          message: 'Managed device notification delivery requires a registered owner.',
+          message: 'Managed device access requires a registered owner.',
         },
         403
       );
@@ -259,6 +278,7 @@ const authenticateManagedDeviceRealtimeRequest = async (
       id: deviceAuth.ownerUserId,
       userId: deviceAuth.ownerUserId,
       email: deviceAuth.ownerEmail,
+      ...(isManagedModelRequest ? { deviceId: deviceAuth.deviceId } : {}),
       firstName: '',
       lastName: '',
     });
@@ -269,6 +289,9 @@ const authenticateManagedDeviceRealtimeRequest = async (
 const requireParentApiAuth = createDefaultDenyAuthMiddleware(
   PARENT_PUBLIC_API_ROUTES,
   async (c, next) => {
+    const employee = await authenticateEmployeeRequest(c.req.raw, c.env);
+    if (employee instanceof Response) return employee;
+    if (employee) { c.set('employeeDelegation', employee); return next(); }
     const managedDeviceAuth = await authenticateManagedDeviceRealtimeRequest(c);
     if (managedDeviceAuth instanceof Response) {
       return managedDeviceAuth;
@@ -417,10 +440,83 @@ app.use(
 // auth services and execute the same deny-by-default policy as user routes
 // before any dev proxy, mounted worker, tunnel, bootstrap, or asset fallback.
 app.use('*', async (c, next) => {
-  if (!isApiNamespacePath(c.req.path)) {
+  const url = new URL(c.req.url);
+  const isScopedNavigation =
+    url.pathname === '/devices' ||
+    url.pathname.startsWith('/devices/') ||
+    ((url.pathname === '/remote-access' || url.pathname === '/remote-access/') &&
+      ['deviceId', 'workspaceId', 'sessionId', 'agentId'].some(key => url.searchParams.has(key)));
+  if (!isApiNamespacePath(c.req.path) && !isScopedNavigation) {
     return next();
   }
-  return requireParentApiAuth(c as never, next);
+  // Only translate a pre-dispatch authentication failure for a document request.
+  // Never turn a downstream/API failure or an authorization denial into a login.
+  let dispatched = false;
+  let deviceAuthorizationDenial: Response | undefined;
+  const response = await requireParentApiAuth(c as never, async () => {
+    // These markers are installed only by the consolidated signature boundary.
+    // Device principals retain their own exact scope; they are never user viewers.
+    // Explicit bootstrap/capability exceptions establish their credentials below.
+    // In particular, session sync validates the submitted session + CSRF form before
+    // cookies exist. Do not run a user-viewer check before that authentication step.
+    const isExplicitPublicRoute = PARENT_PUBLIC_API_ROUTES.some(route =>
+      route.method === c.req.method.toUpperCase() && route.pattern.test(url.pathname)
+    );
+    if (!isExplicitPublicRoute && !c.get('employeeDelegation') && !c.get('managedDeviceAuth')) {
+      const scopedDeviceIds = url.searchParams.getAll('deviceId');
+      try {
+        const devicePath = /^\/(?:remote-access\/api\/)?devices\/([^/]+)/.exec(url.pathname);
+        if (devicePath) scopedDeviceIds.push(decodeURIComponent(devicePath[1]));
+        const agentIds = url.searchParams.getAll('agentId');
+        const agentPath = /\/agents\/([^/]+)/.exec(url.pathname);
+        if (agentPath) agentIds.push(decodeURIComponent(agentPath[1]));
+        for (const agentId of agentIds) {
+          const separator = agentId.lastIndexOf('@');
+          if (separator >= 0) scopedDeviceIds.push(agentId.slice(separator + 1));
+        }
+        if (scopedDeviceIds.length === 0 && url.pathname.startsWith('/remote-access')) {
+          const deviceCookie = c.req.header('cookie')?.split(';')
+            .map(value => value.trim()).find(value => value.startsWith('aglit_chat_device_id='));
+          if (deviceCookie) scopedDeviceIds.push(decodeURIComponent(deviceCookie.slice('aglit_chat_device_id='.length)));
+        }
+      } catch {
+        deviceAuthorizationDenial = c.json({ error: 'invalid_device_scope' }, 400);
+        c.res = deviceAuthorizationDenial;
+        return;
+      }
+      const viewer = (c as Context).get('authenticatedUser') as { email?: string } | undefined;
+      if (scopedDeviceIds.some(deviceId => !isManagedDeviceViewerAuthorized(deviceId, viewer?.email))) {
+        deviceAuthorizationDenial = c.json({ error: 'device_forbidden' }, viewer?.email ? 403 : 401);
+        c.res = deviceAuthorizationDenial;
+        return;
+      }
+    }
+    dispatched = true;
+    await next();
+  });
+  if (deviceAuthorizationDenial) return deviceAuthorizationDenial;
+  const destination = c.req.header('Sec-Fetch-Dest');
+  const isHtmlNavigation =
+    c.req.method === 'GET' &&
+    isScopedNavigation &&
+    !isApiNamespacePath(url.pathname) &&
+    !url.pathname.split('/').includes('api') &&
+    (destination === 'document' || (!destination && c.req.header('Accept')?.includes('text/html')));
+  if (!dispatched && isHtmlNavigation && response instanceof Response && response.status === 401) {
+    const loginUrl = new URL('/', url.origin);
+    loginUrl.searchParams.set('login', '1');
+    // Relative URLs retain the browser's public origin across reverse proxies.
+    loginUrl.searchParams.set('redirectTo', `${url.pathname}${url.search}`);
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: `${loginUrl.pathname}${loginUrl.search}`,
+        'Cache-Control': 'no-store',
+        Vary: 'Accept, Sec-Fetch-Dest, Cookie, Authorization',
+      },
+    });
+  }
+  return response;
 });
 
 app.use('*', async (c, next) => {
@@ -980,6 +1076,11 @@ app.notFound(c => {
 
 // Global error handler
 app.onError((err, c) => {
+  if (err instanceof RemoteAuthenticationUnavailableError) {
+    const response = remoteAuthenticationUnavailableResponse();
+    Object.entries(SECURITY_HEADERS).forEach(([key, value]) => response.headers.set(key, value));
+    return response;
+  }
   console.error('Public API error:', err);
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
   return c.json(

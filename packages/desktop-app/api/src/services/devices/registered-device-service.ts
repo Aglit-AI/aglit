@@ -7,7 +7,9 @@ import {
 import {
   normalizeRegisteredDeviceCatalog,
   type RegisteredDeviceConnection,
-} from '../../../../../public-api/src/worker/registered-device-catalog';
+} from '@aglit-ai/types/device-registration';
+
+import { getObservedRegisteredDeviceAvailability } from './registered-device-availability';
 
 export interface RegisteredDeviceScope {
   workspaceId: string;
@@ -57,11 +59,16 @@ export function resolveEmployeeDeviceInventory(
   const registry = normalizeRegisteredDeviceCatalog(rawRegistry);
   const catalog = registry.devices
     .filter(device => device.workspaceIds.includes(scope.workspaceId))
-    .map(device => ({
-      ...device.descriptor,
-      availability: registry.runtimeRegistrations.find(runtime =>
-        runtime.deviceId === device.descriptor.deviceId)?.availability ?? 'unknown' as const,
-    }));
+    .map(device => {
+      const runtime = registry.runtimeRegistrations.find(entry =>
+        entry.deviceId === device.descriptor.deviceId);
+      return {
+        ...device.descriptor,
+        availability: runtime?.availability === 'offline' ? 'offline' as const :
+          (runtime && getObservedRegisteredDeviceAvailability(runtime.deviceId, runtime.connection)) ??
+          runtime?.availability ?? 'unknown' as const,
+      };
+    });
   validateEmployeeDeviceRegistrations(catalog, assignments, assignments.map(entry => entry.employeeId));
   const assignment = assignments.find(candidate =>
     candidate.agentId === scope.agentId &&

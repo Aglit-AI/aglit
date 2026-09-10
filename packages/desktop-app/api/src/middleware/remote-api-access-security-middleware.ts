@@ -1,3 +1,5 @@
+import { authenticateEmployeeTaskDelegation } from './employee-task-delegation-auth';
+import { assertCanonicalChatScope } from './canonical-chat-scope';
 import type { Buffer } from 'node:buffer';
 import { NextFunction, Response } from 'express';
 import {
@@ -13,13 +15,14 @@ import {
 } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import registeredDeviceCatalogSource from '../../../../public-api/src/worker/registered-device-catalog.json';
-import { normalizeRegisteredDeviceCatalog } from '../../../../public-api/src/worker/registered-device-catalog';
+import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { resolveAssignedDeviceConnection } from '../services/devices/registered-device-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
+import { canReceiveSessionAttention, resolveLocalAttentionOwner } from '../services/remote/notification-session-scope';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
@@ -82,12 +85,23 @@ export type RemoteAccessSecurityMode = 'mcp' | 'remote';
  * Extended request with agent information
  */
 export interface RemoteAccessRequest extends SubdomainRequest {
+  /** Set only after consolidated remote authorization completes; never read routing input as proof. */
+  authorizedSessionEventScope?: {
+    deviceId: string;
+    workspaceIds: ReadonlySet<string>;
+    /** Installed by consolidated session authorization; absent means deny attention. */
+    canAccessAttention?: (input: {
+      agentId: string;
+      sessionId: string;
+      recipientEmails: readonly string[];
+    }) => boolean;
+  };
   /** Private native binding produced only after consolidated authorization. */
   registeredDeviceTarget?: {
     deviceId: string;
     workspaceId: string;
     primaryLaptopDeviceId: string;
-    connection: import('../../../../public-api/src/worker/registered-device-catalog').RegisteredDeviceConnection;
+    connection: import('@aglit-ai/types/device-registration').RegisteredDeviceConnection;
   };
   agentId?: string;
   agent?: any;
@@ -1138,6 +1152,10 @@ export async function registeredDeviceScopeMiddleware(
 
 export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityMode) {
   return async (req: RemoteAccessRequest, res: Response, next: NextFunction) => {
+    if (await authenticateEmployeeTaskDelegation(req, res)) {
+      if (!res.headersSent) next();
+      return;
+    }
     const requestId = (req as any).requestId || Math.random().toString(36).substr(2, 9);
     const middlewareStartedAt = Date.now();
     const requireApiKey = false;
@@ -2164,6 +2182,28 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       // is an implementation detail under this consolidated entry point.
       const nextWithRegisteredDeviceScope: NextFunction = async error => {
         if (error) return next(error);
+        const chatScopeMatch = req.method === 'GET'
+          ? /^\/chats\/([^/]+)(?:\/|$)/.exec(normalizedSecurityPath) : null;
+        if (mode === 'remote' && chatScopeMatch && agentId) {
+          try {
+            assertCanonicalChatScope({
+              userDataPath: container.resolve(FileStorageManager).userDataPath,
+              sessionId: decodeURIComponent(chatScopeMatch[1]),
+              authorizedAgentId: agentId,
+              authorizedWorkspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
+              // Agent API keys cannot inherit another agent's session via a workspace hint.
+              allowWorkspaceOwnerRepair: Boolean(req.remoteUser?.email && requestedWorkspaceId),
+            });
+          } catch {
+            res.status(403).json({ error: 'Session workspace access denied' });
+            return;
+          }
+        }
+        if (mode === 'remote' && normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' &&
+            (!requestedDeviceId || !requestedWorkspaceId)) {
+          res.status(403).json({ error: 'Authorized device/workspace scope is required.' });
+          return;
+        }
         // Registered-device authorization must see the authenticated plaintext,
         // before a handler can inspect or route its selected target.
         const remoteSessions = container.resolve(RemoteSessionService);
@@ -2200,7 +2240,42 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           res.status(503).json({ error: 'Device registration is unavailable' });
           return;
         }
-        await registeredDeviceScopeMiddleware(req, res, next);
+        // Resolve local ownership from authenticated OAuth or key-bound managed assignment.
+        // A request's routing IDs or workspace membership never establish ownership.
+        const attentionStorage = container.resolve(FileStorageManager);
+        let localOwnerEmail: string | undefined;
+        try {
+          if (mode === 'remote' && normalizedSecurityPath.replace(/\/$/, '') === '/chats/active') {
+            localOwnerEmail = await resolveLocalAttentionOwner(attentionStorage, requestedDeviceId ?? '');
+          }
+        } catch { /* Missing owner identity is deny-by-default for legacy chats. */ }
+        await registeredDeviceScopeMiddleware(req, res, scopeError => {
+          if (scopeError) return next(scopeError);
+          if (
+            mode === 'remote' &&
+            requestedDeviceId &&
+            requestedWorkspaceId &&
+            !isRemoteAccessAuthPath(req.path || req.originalUrl || '')
+          ) {
+            req.authorizedSessionEventScope = {
+              deviceId: requestedDeviceId,
+              workspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
+              canAccessAttention: input => {
+                try {
+                  return canReceiveSessionAttention(attentionStorage, {
+                    ...input,
+                    viewerEmail: req.remoteUser?.email ?? '',
+                    localOwnerEmail,
+                    workspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
+                  });
+                } catch {
+                  return false;
+                }
+              },
+            };
+          }
+          next();
+        });
       };
       if (mode === 'remote' && !isRemoteAccessAuthPath(req.path || req.originalUrl || '')) {
         // Validate the full session/signing/2FA boundary before checking registry routing.

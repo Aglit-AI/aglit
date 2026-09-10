@@ -261,10 +261,15 @@ export interface PushNotificationPayload {
    */
   imageUrl?: string;
   data?: {
+    /** Canonical attention identity shared by authenticated SSE and push delivery. */
+    eventId?: string;
+    /** Producer timestamp; transport delivery must not reset replay freshness. */
+    createdAt?: string;
     agentId?: string;
     agentName?: string;
     sessionId?: string;
     taskId?: string;
+    taskRunId?: string;
     todoId?: string;
     taskName?: string;
     ticketId?: string;
@@ -294,6 +299,8 @@ export interface PushNotificationPayload {
     notificationActionIdempotencyKey?: string;
     notificationActionExpiresAt?: string;
     notificationActionAllowed?: PushNotificationActionKind[];
+    /** Backend-owned reason the in-product chat should request attention. */
+    attentionKind?: 'speak' | 'reply' | 'clarification' | 'approval';
     /** Marks a notification as requiring prompt user attention. */
     urgent?: boolean;
     /** User-global preference bucket used by the public push worker. */

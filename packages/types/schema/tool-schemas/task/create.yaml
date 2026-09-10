@@ -29,6 +29,19 @@ $defs:
       - action
       - name
     properties:
+      employee_id:
+        type: string
+        minLength: 1
+        description: Optional direct-report employee ID. The manager delegates this task operation to that employee’s assigned laptop; subsequent task tools run locally there. Omit for your own tasks.
+      delegation_message:
+        type: string
+        minLength: 1
+        maxLength: 20000
+        description: Manager-written handoff message shown verbatim with the employee task. Does not imply that execution has started.
+      estimated_duration_minutes:
+        type: number
+        minimum: 1
+        description: Optional manager estimate of work duration, not a promised start time. Omit when unknown.
       action:
         type: string
         const: create
@@ -49,7 +62,11 @@ $defs:
       requestedByEmail:
         type: string
         format: email
-        description: Email of the user who initiated the task and should receive task notifications. The value is normalized before persistence.
+        description: >-
+          Email of the user who initiated a local task and should receive task notifications.
+          The value is normalized before persistence. When employee_id is set, omit this field:
+          delegation inherits the original requester from the authenticated manager session,
+          separately from manager message authorship.
       allowedNotificationRecipientEmails:
         type: array
         items:

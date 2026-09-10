@@ -9,26 +9,14 @@ const workspaces = Array.isArray(generatedEnterpriseWorkspaces.workspaces)
   ? generatedEnterpriseWorkspaces.workspaces
   : [];
 
-const primaryAssistantNames = new Map();
+// Display names can repeat across workspaces (and inherit a device name).
+// Workspace and agent identifiers, never names, define routing identity.
+const workspaceIds = new Set();
 for (const workspace of workspaces) {
-  const primaryAssistantName =
-    typeof workspace?.primaryAssistantName === 'string'
-      ? workspace.primaryAssistantName.trim()
-      : '';
-  if (!primaryAssistantName) {
-    continue;
+  if (!workspace.workspaceId || workspaceIds.has(workspace.workspaceId)) {
+    fail(`Missing or duplicate workspace identity: ${workspace.workspaceId}.`);
   }
-  const normalizedName = primaryAssistantName.toLocaleLowerCase();
-  const existingWorkspace = primaryAssistantNames.get(normalizedName);
-  if (existingWorkspace) {
-    fail(
-      `Workspace primary assistant names must be unique: "${primaryAssistantName}" is used by both ${existingWorkspace} and ${workspace.workspaceKey ?? workspace.workspaceId ?? 'unknown workspace'}.`
-    );
-  }
-  primaryAssistantNames.set(
-    normalizedName,
-    workspace.workspaceKey ?? workspace.workspaceId ?? 'unknown workspace'
-  );
+  workspaceIds.add(workspace.workspaceId);
 }
 
 const managedDeviceNames = new Set();
@@ -79,15 +67,15 @@ if (!aglitWorkspace) {
   fail('Missing generated workspace entry for aglit.');
 }
 
-if (aglitWorkspace.primaryAssistantName !== 'Agle') {
+if (aglitWorkspace.primaryAssistantName !== 'Mike') {
   fail(
-    `Aglit workspace primaryAssistantName must be Agle, got ${JSON.stringify(aglitWorkspace.primaryAssistantName)}.`
+    `Aglit workspace primaryAssistantName must be Mike, got ${JSON.stringify(aglitWorkspace.primaryAssistantName)}.`
   );
 }
 
-if (aglitWorkspace.primaryAssistantAgentId !== 'aglit-agle-agent') {
+if (aglitWorkspace.primaryAssistantAgentId !== 'aglit-mike-agent') {
   fail(
-    `Aglit workspace primaryAssistantAgentId must be aglit-agle-agent, got ${JSON.stringify(aglitWorkspace.primaryAssistantAgentId)}.`
+    `Aglit workspace primaryAssistantAgentId must be aglit-mike-agent, got ${JSON.stringify(aglitWorkspace.primaryAssistantAgentId)}.`
   );
 }
 
@@ -102,8 +90,11 @@ if (taskEntries.length !== 0) {
 }
 
 const agentEntries = Array.isArray(bootstrapResources.agents) ? bootstrapResources.agents : [];
-if (agentEntries.length !== 1 || agentEntries[0]?.name !== 'Agle') {
-  fail('Aglit workspace bootstrap agents must contain only the stable Agle base agent.');
+const agentIds = new Set(agentEntries.map(agent => agent.id));
+if (agentIds.size !== agentEntries.length ||
+    !['aglit-mike-agent', 'aglit-agle-agent', 'aglit-miki-agent', 'aglit-brian-agent', 'aglit-eglit-agent']
+      .every(id => agentIds.has(id))) {
+  fail('Aglit workspace bootstrap must contain Mike and each employee with unique agent IDs.');
 }
 
 for (const resourceType of [
@@ -156,5 +147,5 @@ if (!mikiTasks.some(entry => entry?.id === 'miki-account-bootstrap-smoke')) {
 }
 
 console.log(
-  '[validate-generated-workspaces] PASS: agent names are unique and aglit/miki workspaces expose expected bootstrap resources'
+  '[validate-generated-workspaces] PASS: workspace identities and aglit/miki bootstrap resources are valid'
 );

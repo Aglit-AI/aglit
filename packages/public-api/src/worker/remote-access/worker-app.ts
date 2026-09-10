@@ -1,3 +1,4 @@
+import { RemoteAuthenticationUnavailableError, remoteAuthenticationUnavailableResponse, validateRemotePublicSession } from './session-validation';
 import type { Context, Env, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
@@ -32,6 +33,11 @@ import {
   type BuiltinCompanyAllowlistEntry,
 } from '../builtin-company-allowlist';
 import generatedEnterpriseWorkspaces from '../generated-enterprise-workspaces.json';
+import {
+  alignResolvedEmployeeAuthContext,
+  applyEmployeeAuthAgent,
+  resolveEmployeeAuthContext,
+} from './employee-auth-context';
 import managedDeviceRegistryRaw from '../managed-device-registry.json';
 import {
   normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries,
@@ -42,6 +48,7 @@ import { createModelProxyAuthToken } from '../model-proxy-auth-token';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { getCloudflareRealtimeHealth } from '../cloudflare-realtime-sfu';
 import { type DeviceAuthResult } from '../third-party-api/device-signature-auth';
+import type { AuthenticatedEmployeeRequest } from './employee-task-delegation-auth';
 import {
   AUTH_PROXY_RETRY_DELAYS_MS,
   REMOTE_ACCESS_REQUEST_HEADER,
@@ -62,6 +69,7 @@ import {
   fetchStaticAsset,
   getLocalDevMainApiOrigin,
   getLocalDevRemoteAccessOrigin,
+  getLocalDevRemoteAccessOriginForDevice,
   isLocalDevRemoteSurfaceRequest,
   resolveAuthProxyTunnelOrigin,
   isLoopbackHostname,
@@ -395,6 +403,7 @@ type Variables = {
   authService: AuthorizationService;
   userService: UserInformationService;
   managedDeviceAuth?: Extract<DeviceAuthResult, { ok: true }>;
+  employeeDelegation?: AuthenticatedEmployeeRequest;
 };
 export type RemoteAccessApiVariables = Variables;
 
@@ -558,6 +567,25 @@ const applyManagedRegistryMetadataToDeviceRegistration = (
       ? { managedWorkspaces: registryMetadata.managedWorkspaces }
       : {}),
   };
+};
+
+/** Code-owned managed-device restrictions are a ceiling on stored sharing records.
+ * A true result for an unmanaged device leaves ordinary ownership checks in charge.
+ */
+export const isManagedDeviceViewerAuthorized = (
+  deviceId: string,
+  viewerEmail: string | null | undefined
+): boolean => {
+  const entry = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId.trim().toLowerCase());
+  if (!entry) return true;
+  if (entry.remoteAccess?.enabled === false || entry.runtimeTarget === 'host') return false;
+  const email = viewerEmail?.trim().toLowerCase();
+  if (!email) return false;
+  return email === entry.remoteAccess?.ownerEmail?.trim().toLowerCase() ||
+    email === entry.remoteAccess?.registeredByEmail?.trim().toLowerCase() ||
+    isAllowedEmailForPatterns(email, normalizeRemoteAccessAllowedEmailPatterns(
+      entry.remoteAccessAllowedEmailPatterns
+    ));
 };
 
 const loadManagedRegistryDeviceForViewer = (
@@ -2132,6 +2160,8 @@ const resolveManagedWorkspaceAccessPatch = (
       : Array.isArray(scopedDeviceRecord.remoteAccessAllowedEmailPatterns)
         ? { remoteAccessAllowedEmailPatterns: [] }
         : {}),
+    // Device-scoped auth must describe its employee, not the workspace manager.
+    ...resolveEmployeeAuthContext(scopedDeviceRecord, normalizedWorkspaceId),
   };
 };
 
@@ -3717,7 +3747,7 @@ const handleSessionSync = async (c: HonoRequestContext) => {
     }
 
     const normalizedSessionId = sessionId.trim();
-    const session = await authService.validateSession(normalizedSessionId);
+    const session = await validateRemotePublicSession(authService, normalizedSessionId);
     if (!session) {
       return respondWithError(
         c,
@@ -3826,6 +3856,7 @@ const handleSessionSync = async (c: HonoRequestContext) => {
     applySecurityHeaders(response.headers, nonce, parseAllowedOrigins(getRemoteEnv(c)));
     return response;
   } catch (error) {
+    if (error instanceof RemoteAuthenticationUnavailableError) throw error;
     console.error('[RemoteChatProxy] session sync failed:', error);
     return respondWithError(
       c,
@@ -3885,7 +3916,7 @@ const resolveAuthenticatedUser = async (
     const sessionId = authService.extractSessionFromCookie(cookieHeader);
 
     if (sessionId) {
-      const session = await authService.validateSession(sessionId);
+      const session = await validateRemotePublicSession(authService, sessionId);
       if (session?.email) {
         infoLog('[RemoteChatProxy] WebSocket auth via remoteSession + session cookie');
         return {
@@ -3951,7 +3982,7 @@ const resolveAuthenticatedUser = async (
 
   if (sessionId) {
     try {
-      const session = await authService.validateSession(sessionId);
+      const session = await validateRemotePublicSession(authService, sessionId);
       if (session?.email) {
         // The session is the consolidated authentication boundary. Do not re-verify
         // optional OAuth token cookies on every proxied request: that performed two
@@ -3968,6 +3999,7 @@ const resolveAuthenticatedUser = async (
         };
       }
     } catch (error) {
+      if (error instanceof RemoteAuthenticationUnavailableError) throw error;
       console.error('[RemoteChatProxy] Session validation failed', error);
     }
   }
@@ -3986,7 +4018,7 @@ const resolveAuthenticatedUser = async (
     const isSafeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(c.req.method.toUpperCase());
     const csrfHeader = c.req.header('X-AGLIT-CSRF') ?? c.req.header('x-aglit-csrf') ?? '';
     try {
-      const session = await authService.validateSession(publicSessionId);
+      const session = await validateRemotePublicSession(authService, publicSessionId);
       if (
         session?.email &&
         (isSafeMethod || authService.validateCsrfToken(session.csrfToken, csrfHeader))
@@ -4006,6 +4038,7 @@ const resolveAuthenticatedUser = async (
         hasCsrfHeader: Boolean(csrfHeader),
       });
     } catch (error) {
+      if (error instanceof RemoteAuthenticationUnavailableError) throw error;
       console.warn('[RemoteChatProxy] Public session header validation failed', error);
     }
   }
@@ -4216,6 +4249,11 @@ const resolveTunnelRegistrationForRequestedDevice = async (
   sharedDevice: ScopedRemoteDeviceRecord | null;
 }> => {
   const env = getRemoteEnv(c);
+  // Resolve authorization before any stored sharing record, owner tunnel, or
+  // deterministic alias can be mistaken for evidence of viewer access.
+  if (requestedDeviceId && !isManagedDeviceViewerAuthorized(requestedDeviceId, viewerEmail)) {
+    return { tunnelInfo: null, ownerUserId: userId, sharedDevice: null };
+  }
   if (!requestedDeviceId) {
     const directTunnelInfo = await getTunnelRegistration(c, userId);
     console.log('[RemoteChatProxy] Requested device tunnel selection', {
@@ -4853,9 +4891,8 @@ const resolveWorkspaceTunnelBaseUrl = async (
   viewerEmail?: string | null
 ): Promise<string | Response> => {
   const env = getRemoteEnv(c);
-  if (isLocalDevRemoteSurfaceRequest(c.req.raw, env)) {
-    return getLocalDevRemoteAccessOrigin(env);
-  }
+  const localOrigin = getLocalDevRemoteAccessOriginForDevice(requestedDeviceId, env, c.req.raw);
+  if (localOrigin) return localOrigin;
 
   if (workspaceId && requestedDeviceId) {
     const deterministicDevice = buildDeterministicDeviceRegistration(
@@ -5761,6 +5798,17 @@ const createProxiedRequest = async (
     );
   }
 
+  const deviceAliasOrigin = workerIdentityDeviceId
+    ? buildDeterministicDeviceApiOrigin(workerIdentityDeviceId, env) : null;
+  if (env.ENVIRONMENT !== 'production' && deviceAliasOrigin &&
+      targetUrlObj.origin === new URL(deviceAliasOrigin).origin) {
+    // Use the existing local alias worker; it resolves the requested device's
+    // registered candidate transport and independently checks its identity.
+    headers.set(AGLIT_PROXY_TARGET_HOST_HEADER, targetUrlObj.host);
+    const transportUrl = new URL(`${targetUrlObj.pathname}${targetUrlObj.search}`,
+      env.DEV_SUBDOMAIN_PROXY_UPSTREAM_ORIGIN?.trim() || 'http://127.0.0.1:8789');
+    return new Request(transportUrl.toString(), init);
+  }
   return new Request(targetUrlObj.toString(), init);
 };
 
@@ -6348,7 +6396,72 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
   });
 };
 
+/** Authenticated employee task/file operations never enter user bootstrap or fallback. */
+const proxyEmployeeRequest = async (c: HonoRequestContext, request: AuthenticatedEmployeeRequest): Promise<Response> => {
+  const env = getRemoteEnv(c);
+  const origin = resolveDeviceTunnelOrigin({ deviceId: request.targetDeviceId }, env).origin;
+  if (!origin) return c.json({ error: 'Employee transport unavailable' }, 503);
+  const pathname = new URL(c.req.url).pathname;
+  const file = request.kind === 'file';
+  const headers = new Headers({ 'content-type': file ? 'application/octet-stream' : 'application/json', 'cache-control': 'no-store' });
+  if (file && request.byteCount !== undefined) headers.set('content-length', String(request.byteCount));
+  // Only signed metadata crosses the gateway. No caller cookies, user identity,
+  // remote session, internal target, or worker-proof headers are inherited.
+  for (const name of ['x-aglit-device-id', 'x-aglit-request-timestamp', 'x-aglit-request-nonce',
+    'x-aglit-signed-path', 'x-aglit-body-sha256', 'x-aglit-signature-version',
+    'x-aglit-signature-algorithm', 'x-aglit-request-signature', 'x-aglit-employee-file-manifest']) {
+    const value = c.req.header(name); if (value) headers.set(name, value);
+  }
+  const timestamp = String(Date.now()), nonce = crypto.randomUUID();
+  const bodyHash = await sha256Base64url(serializeTunnelRequestBody(request.rawBody));
+  const payload = buildRemoteWorkerIdentityPayload({ method: file ? 'PUT' : 'POST', path: pathname,
+    email: '', userId: '', authMode: 'employee-delegation', timestamp, nonce, bodyHash });
+  let transportStage: 'worker-identity' | 'request' | 'fetch' | 'response' = 'worker-identity';
+  let selectedTransportOrigin: string | null = null;
+  try {
+    const signature = await crypto.subtle.sign({ name: 'RSASSA-PKCS1-v1_5' },
+      await importRemoteWorkerIdentityPrivateKey(env), new TextEncoder().encode(payload));
+    headers.set('x-aglit-worker-identity-version', REMOTE_WORKER_IDENTITY_VERSION);
+    headers.set('x-aglit-worker-identity-algorithm', REMOTE_WORKER_IDENTITY_ALGORITHM);
+    headers.set('x-aglit-worker-identity-timestamp', timestamp);
+    headers.set('x-aglit-worker-identity-nonce', nonce);
+    headers.set('x-aglit-worker-identity-path', pathname);
+    headers.set('x-aglit-worker-identity-signature', btoa(String.fromCharCode(...new Uint8Array(signature))));
+    transportStage = 'request';
+    const init = { method: file ? 'PUT' : 'POST', headers, body: file ? c.req.raw.body : request.rawBody,
+      redirect: 'manual' as const, signal: c.req.raw.signal, ...(file ? { duplex: 'half' as const } : {}) };
+    // No transport retries: the manager recovers the known task after ambiguity.
+    let transportOrigin = origin;
+    // The authenticated public worker can dispatch through an internal service
+    // URL, so incoming host detection does not identify the configured alias
+    // transport. Match the same environment used by the canonical alias builder.
+    if (env.ENVIRONMENT !== 'production') {
+      headers.set(AGLIT_PROXY_TARGET_HOST_HEADER, new URL(origin).host);
+      transportOrigin = env.DEV_SUBDOMAIN_PROXY_UPSTREAM_ORIGIN?.trim() || "http://127.0.0.1:8789";
+    }
+    selectedTransportOrigin = transportOrigin;
+    const upstreamRequest = new Request(`${transportOrigin}${pathname}`, init);
+    transportStage = 'fetch';
+    const result = await fetch(upstreamRequest);
+    transportStage = 'response';
+    const resultHeaders = new Headers({ 'cache-control': 'no-store' });
+    const contentType = result.headers.get('content-type'); if (contentType) resultHeaders.set('content-type', contentType);
+    return new Response(result.body, { status: result.status, headers: resultHeaders });
+  } catch (error) {
+    console.warn('[RemoteChatProxy] Employee transport failed', {
+      stage: transportStage, targetDeviceId: request.targetDeviceId,
+      origin: selectedTransportOrigin,
+      localSurface: isLocalDevRemoteSurfaceRequest(c.req.raw, env),
+      requestAborted: c.req.raw.signal.aborted,
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
+    return c.json({ error: 'Employee execution transport unavailable' }, 503);
+  }
+};
+
 const handleChatRequest = async (c: HonoRequestContext) => {
+  const employee = c.get('employeeDelegation') as AuthenticatedEmployeeRequest | undefined;
+  if (employee) return proxyEmployeeRequest(c, employee);
   const nonce = generateNonce();
   const url = new URL(c.req.url);
   const env = getRemoteEnv(c);
@@ -7150,7 +7263,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               }
             : scopedPublishedWorkspaceAccess;
           enriched = {
-            ...enriched,
+            ...alignResolvedEmployeeAuthContext(enriched, scopedPublishedWorkspaceAccess),
             aglitAccess: mergeWorkspaceAccessPayload(
               'aglitAccess' in enriched ? enriched.aglitAccess : null,
               authoritativeWorkspaceAccess,
@@ -7679,6 +7792,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       ) {
         target.searchParams.set('deviceId', deviceIdOverride.trim());
       }
+      if (isScopedChatAuthRoute) {
+        applyEmployeeAuthAgent(target, requestedWorkspaceId);
+      }
       return target.toString();
     };
     const orderedDevices =
@@ -7941,10 +8057,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   });
 
   const localDevRemoteProxyBaseUrl =
-    env.ENVIRONMENT !== 'production' &&
-    isLocalDevRequestHost &&
-    isRemoteRuntimeApiPath(url.pathname)
-      ? getLocalDevRemoteAccessOrigin(env)
+    isRemoteRuntimeApiPath(url.pathname) && requestedDeviceId &&
+    getLocalDevRemoteAccessOriginForDevice(requestedDeviceId, env, c.req.raw)
+      // User chat reads and signed employee operations must use the same local
+      // device alias. Its existing proxy selects an explicitly registered candidate
+      // before the default local runtime; bypassing it split task execution from UI.
+      ? resolveDeviceTunnelOrigin({ deviceId: requestedDeviceId }, env).origin
       : null;
   let agentBaseOrResponse: string | Response;
   try {
@@ -9372,6 +9490,7 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
     });
 
     routeApp.onError((err, c) => {
+      if (err instanceof RemoteAuthenticationUnavailableError) return remoteAuthenticationUnavailableResponse();
       if (err instanceof HTTPException) {
         return c.json({ error: err.message, status: err.status }, err.status);
       }

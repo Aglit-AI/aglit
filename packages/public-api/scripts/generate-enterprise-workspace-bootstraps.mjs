@@ -347,6 +347,10 @@ const buildWorkspaceEntry = async workspaceDirName => {
   const workspaceEntry = {
     workspaceKey: workspaceDirName,
     workspaceId,
+    ...(Array.isArray(metadata.deviceAssignments) ? { deviceAssignments: metadata.deviceAssignments } : {}),
+    ...(Array.isArray(metadata.employeeTeams) ? { employeeTeams: metadata.employeeTeams } : {}),
+    ...(Array.isArray(metadata.employeeProfiles) ? { employeeProfiles: metadata.employeeProfiles } : {}),
+    ...(Array.isArray(metadata.retiredEmployeeDeviceIds) ? { retiredEmployeeDeviceIds: metadata.retiredEmployeeDeviceIds } : {}),
     vanitySubdomains,
     slug: metadata.slug,
     displayName: metadata.displayName,
@@ -431,6 +435,10 @@ const buildStandaloneWorkspaceEntry = async config => {
     workspaceEntry: {
       workspaceKey: config.packageDirName,
       workspaceId,
+      ...(Array.isArray(metadata.deviceAssignments) ? { deviceAssignments: metadata.deviceAssignments } : {}),
+    ...(Array.isArray(metadata.employeeTeams) ? { employeeTeams: metadata.employeeTeams } : {}),
+    ...(Array.isArray(metadata.employeeProfiles) ? { employeeProfiles: metadata.employeeProfiles } : {}),
+    ...(Array.isArray(metadata.retiredEmployeeDeviceIds) ? { retiredEmployeeDeviceIds: metadata.retiredEmployeeDeviceIds } : {}),
       vanitySubdomains,
       slug: metadata.slug,
       displayName: metadata.displayName,

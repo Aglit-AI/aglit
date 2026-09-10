@@ -1,0 +1,37 @@
+import type { Task } from '@aglit-ai/types';
+import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
+import { employeeTaskOwnership } from '@aglit-ai/types/employee-task-delegation';
+import type { FileStorageManager } from '../core/file-storage-manager';
+
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+/** Used by consolidated device authentication before admitting any task operation. */
+export function assertEmployeeTaskBinding(
+  task: Task | null, scope: EmployeeTaskDelegation, action: string
+): void {
+  if (!task) {
+    if (action === 'create') return;
+    throw new Error('The delegated employee task does not exist');
+  }
+  const config = record(record(record(task.sequence).tool).config);
+  const binding = record(record(config.metadata).employeeTaskDelegation);
+  if (task.id !== scope.employeeTaskId || task.workspaceId !== scope.workspaceId ||
+      config.agentId !== scope.agentId ||
+      Object.entries(employeeTaskOwnership(scope)).some(([key, value]) => binding[key] !== value)) {
+    throw new Error('Employee task ownership does not match the authenticated manager');
+  }
+}
+
+/** Reverse reports can reach only the manager's persisted delegation origin. */
+export async function assertEmployeeManagerTaskBinding(
+  storage: FileStorageManager, managerAgentId: string, scope: EmployeeTaskDelegation
+) {
+  const { readEmployeeTaskReference } = await import('./employee-task-dispatch');
+  const reference = await readEmployeeTaskReference(storage, managerAgentId, scope.employeeTaskId);
+  if (!reference.parentTaskId || Object.entries(employeeTaskOwnership(scope)).some(([key, value]) =>
+    (reference.delegation as unknown as Record<string, unknown>)[key] !== value)) {
+    throw new Error('Employee report does not match the manager task reference');
+  }
+  return reference;
+}

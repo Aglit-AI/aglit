@@ -155,6 +155,10 @@ $defs:
       - hasErrors
       - status
     properties:
+      executionStatus:
+        type: string
+        enum: [running, queued, resuming, interrupted, blocked, completed]
+        description: Durable execution state reported by the session owner.
       id:
         type: string
         description: ID.

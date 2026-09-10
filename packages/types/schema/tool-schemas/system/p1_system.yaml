@@ -6,7 +6,6 @@ p1_system:
     - wait
     - request_clarification
     - respond_to_user
-    - release_provider
     - set_chat_title
     - execute_app_js
     - view_app_logs
@@ -14,13 +13,9 @@ p1_system:
     - list_speech_clips
     - view_tool_result
     - update
-    - list
-    - get
-    - search
-    - refresh
-    - errors
     - list_deep_links
     - open_deep_link
+    - open_windowed_chats
     - list_tools
     - view_action_input_schema
     - get_system_prompt
@@ -30,13 +25,13 @@ p1_system:
       - $ref: ./wait.yaml#/$defs/P1SystemWaitInput
       - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
       - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
-      - $ref: ./release_provider.yaml#/$defs/P1SystemReleaseProviderInput
       - $ref: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyInput
       - $ref: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentInput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
       - $ref: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsInput
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
+      - $ref: ./open_windowed_chats.yaml#/$defs/P1SystemOpenWindowedChatsInput
       - $ref: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput
       - $ref: ./list_tools.yaml#/$defs/P1SystemListToolsInput
       - $ref: ./enable_anywhere_access.yaml#/$defs/P1SystemEnableAnywhereAccessInput
@@ -77,13 +72,13 @@ p1_system:
         wait: ./wait.yaml#/$defs/P1SystemWaitInput
         request_clarification: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
         respond_to_user: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
-        release_provider: ./release_provider.yaml#/$defs/P1SystemReleaseProviderInput
         create_api_key: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyInput
         preview_agent: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentInput
         get_chat_config: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
         update_chat_config: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
         computer_metrics: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsInput
         list_deep_links: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
+        open_windowed_chats: ./open_windowed_chats.yaml#/$defs/P1SystemOpenWindowedChatsInput
         open_deep_link: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput
         list_tools: ./list_tools.yaml#/$defs/P1SystemListToolsInput
         enable_anywhere_access: ./enable_anywhere_access.yaml#/$defs/P1SystemEnableAnywhereAccessInput
@@ -123,13 +118,13 @@ p1_system:
       - $ref: ./wait.yaml#/$defs/P1SystemWaitOutput
       - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationOutput
       - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserOutput
-      - $ref: ./release_provider.yaml#/$defs/P1SystemReleaseProviderOutput
       - $ref: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyOutput
       - $ref: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentOutput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigOutput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigOutput
       - $ref: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsOutput
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksOutput
+      - $ref: ./open_windowed_chats.yaml#/$defs/P1SystemOpenWindowedChatsOutput
       - $ref: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkOutput
       - $ref: ./list_tools.yaml#/$defs/P1SystemListToolsOutput
       - $ref: ./enable_anywhere_access.yaml#/$defs/P1SystemEnableAnywhereAccessOutput

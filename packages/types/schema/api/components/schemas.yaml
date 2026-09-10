@@ -112,6 +112,40 @@ components:
   # SCHEMAS
   # --------------------------------------------------------------------------
   schemas:
+    EmployeeTaskHandoff:
+      type: object
+      description: Backend-owned presentation receipt for a persistent employee task card in web and mobile chat. Admission is distinct from task lifecycle and tool success.
+      required: [employee_id, employee_name, task_id, admission_status, estimated_duration_minutes, estimate_source]
+      properties:
+        employee_id:
+          type: string
+        employee_name:
+          type: string
+        task_id:
+          type: string
+        task_name:
+          type: string
+        message:
+          type: string
+        admission_status:
+          type: string
+          enum: [created, started, running, queued, waiting, paused, completed, failed, cancelled, unknown]
+          description: Started means admitted only; running requires confirmed durable assistant execution. Active task lifecycle never implies running.
+        admission_reason:
+          type: string
+        start_criteria:
+          type: string
+          description: Human-readable start condition supplied by the backend, such as capacity, scheduled date, or prerequisite task. Omission means confirmation is pending.
+        estimated_duration_minutes:
+          type: number
+          nullable: true
+          minimum: 1
+        estimate_source:
+          type: string
+          nullable: true
+          enum: [manager, employee]
+      additionalProperties: false
+
     # Common schemas
     SuccessResponse:
       type: object
@@ -1311,6 +1345,22 @@ components:
         score:
           type: number
 
+    EmployeeTaskCard:
+      type: object
+      additionalProperties: false
+      required: [handoff, createdAt, updatedAt]
+      properties:
+        handoff:
+          $ref: '#/components/schemas/EmployeeTaskHandoff'
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Persisted creation time; null for legacy receipts without creation evidence. Never inferred from receipt updates.
+        updatedAt:
+          type: string
+          format: date-time
+
     Conversation:
       type: object
       required: [id, agentId, messages]
@@ -1353,6 +1403,13 @@ components:
           nullable: true
         sessionContext:
           type: object
+          additionalProperties: true
+          properties:
+            employeeTaskCards:
+              type: array
+              description: Authorized local receipts for this originating manager session, independent of message and tool pagination.
+              items:
+                $ref: '#/components/schemas/EmployeeTaskCard'
         liveStreamSnapshots:
           type: object
         followUpSuggestions:
@@ -1935,6 +1992,51 @@ components:
         sessionId:
           type: string
 
+    DelegatedTaskExecution:
+      type: object
+      additionalProperties: false
+      required: [role, managerEmployeeId, managerDeviceId, managerAgentId, employeeId, employeeDeviceId, employeeAgentId, taskId, originSessionId]
+      description: Read-only persisted linkage. The manager owns the canonical Task and ticket; the employee retains an execution replica with the same ID. IDs never confer authorization.
+      properties:
+        role:
+          type: string
+          enum: [manager, employee]
+        managerEmployeeId:
+          type: string
+        managerDeviceId:
+          type: string
+        managerAgentId:
+          type: string
+        employeeId:
+          type: string
+        employeeDeviceId:
+          type: string
+        employeeAgentId:
+          type: string
+        taskId:
+          type: string
+        originSessionId:
+          type: string
+        runId:
+          type: string
+          description: Exact persisted employee run ID, never a workflow node ID.
+        sessionId:
+          type: string
+          description: Exact employee run chat session.
+        legacyTicketId:
+          type: string
+          description: Previous employee ticket retained as migration evidence.
+        reportedStatus:
+          type: string
+          enum: [progress, needs_input, completed]
+        reportMessage:
+          type: string
+        reportId:
+          type: string
+        reportedAt:
+          type: string
+          format: date-time
+
     Task:
       type: object
       additionalProperties: true
@@ -1980,6 +2082,9 @@ components:
         ticketNumber:
           type: integer
           description: Monotonic workspace-local ticket number used to build ticketId.
+        delegatedExecution:
+          readOnly: true
+          $ref: '#/components/schemas/DelegatedTaskExecution'
         workspaceId:
           type: string
           description: Workspace that owns the task and its ticket counter.

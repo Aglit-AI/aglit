@@ -6,6 +6,10 @@ $defs:
       - action
       - taskId
     properties:
+      employee_id:
+        type: string
+        minLength: 1
+        description: Optional direct-report employee ID. Managers can change priority, pause, or resume only their delegated employee tasks.
       action:
         type: string
         const: update

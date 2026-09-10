@@ -18,6 +18,8 @@
     "types": ["@cloudflare/workers-types", "node", "jest"],
     "baseUrl": ".",
     "paths": {
+      "@aglit-ai/types/device-registration": ["../types/dist/device-registration.d.ts"],
+      "@aglit-ai/types/employee-task-delegation": ["../types/dist/employee-task-delegation.d.ts"],
       "@aglit-ai/types/generated/*": ["../types/dist/generated/*"]
     }
   },

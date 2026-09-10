@@ -2,7 +2,15 @@ openapi: 3.1.0
 info:
   title: Aglit Public API
   version: 1.0.0
-  description: Schema-backed route manifest for the Aglit public API worker.
+  description: >-
+    Schema-backed route manifest for the Aglit public API worker. The consolidated
+    pre-dispatch authentication boundary denies scoped requests before any shell,
+    metadata, fallback, or device tunnel. Missing or invalid authentication on
+    scoped HTML document navigation returns a non-cacheable 302 to the same-origin
+    /?login=1 entry with the original path and query in redirectTo. Both are
+    origin-relative to preserve the browser origin across proxies; login validates credentials
+    and syncs the session cookie before returning to that route. API requests retain
+    401 JSON and authorization denials retain 403; route identifiers never grant access.
 servers:
   - url: https://app.aglit.ai
     description: Production public API origin
@@ -651,8 +659,24 @@ paths:
         description: Provider-native model endpoint path under /api/models.
         schema:
           type: string
+      - name: x-aglit-session-id
+        in: header
+        required: false
+        description: Per-request chat attribution only; never authenticates or authorizes access.
+        schema:
+          type: string
+      - name: x-aglit-workspace-id
+        in: header
+        required: false
+        description: Per-request workspace attribution only; never selects authentication, membership, or account-pool authorization.
+        schema:
+          type: string
     get:
       operationId: get_api_models_proxyPath
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+        - managedDeviceSignature: []
       summary: Proxy a provider-native model GET request.
       description: Authenticates, allowlists, rate-gates, and forwards the request to the configured model worker without changing the provider-native response.
       responses:
@@ -664,6 +688,10 @@ paths:
                 $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_api_models_proxyPath
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+        - managedDeviceSignature: []
       summary: Proxy a provider-native model POST request.
       description: Authenticates, allowlists, rate-gates, and forwards the request to the configured model worker without changing the provider-native response or stream.
       requestBody:
@@ -2327,6 +2355,11 @@ paths:
                 $ref: '#/components/schemas/GenericObject'
 components:
   securitySchemes:
+    managedDeviceSignature:
+      type: apiKey
+      in: header
+      name: x-aglit-request-signature
+      description: Managed device RSA-SHA256 signature over method, path, timestamp, nonce, deviceId and bodySha256 using the registered device key. Requires x-aglit-device-id, x-aglit-request-timestamp, x-aglit-request-nonce, x-aglit-signed-path, x-aglit-body-sha256, x-aglit-signature-version=v1 and x-aglit-signature-algorithm=RSA-SHA256. Consolidated authentication verifies the key, digest, timestamp and replay before model device allowlisting; device IDs and attribution headers grant no access.
     bearerAuth:
       type: http
       scheme: bearer
@@ -2959,6 +2992,26 @@ components:
         - deviceId
         - deviceName
       properties:
+        attachedDevices:
+          type: array
+          description: Registered companion devices available through this employee's computer. This is inventory, not live connection status or an access grant.
+          items:
+            type: object
+            additionalProperties: false
+            required: [deviceId, displayName, platform]
+            properties:
+              deviceId: { type: string }
+              displayName: { type: string }
+              platform: { type: string }
+        employeeTeam:
+          type: object
+          additionalProperties: false
+          required: [id, name, role]
+          description: Code-owned team presentation. Does not grant workspace or device access.
+          properties:
+            id: { type: string }
+            name: { type: string }
+            role: { type: string, enum: [Manager, IC] }
         deviceId:
           type: string
         deviceName:

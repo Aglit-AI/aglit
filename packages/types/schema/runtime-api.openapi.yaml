@@ -77,6 +77,193 @@ components:
       description: Short-lived, single-action capability issued with a mobile notification
 
   schemas:
+    EmployeeFileTransferReceipt:
+      type: object
+      additionalProperties: false
+      required: [success, deviceId, agentId, sessionId, taskId, requestId, assetPath, sessionAssetUrl, filePath, byteCount, sha256, source]
+      properties:
+        success:
+          type: boolean
+          const: true
+        deviceId:
+          type: string
+        agentId:
+          type: string
+        sessionId:
+          type: string
+        taskId:
+          type: string
+        requestId:
+          type: string
+        assetPath:
+          type: string
+        sessionAssetUrl:
+          type: string
+        filePath:
+          type: string
+          description: Receiving employee computer path, never a path on the sending computer.
+        byteCount:
+          type: integer
+        sha256:
+          type: string
+        source:
+          type: object
+          additionalProperties: false
+          required: [deviceId, agentId, sessionId, employeeTaskId]
+          properties:
+            deviceId:
+              type: string
+            agentId:
+              type: string
+            sessionId:
+              type: string
+            employeeTaskId:
+              type: string
+            assetPath:
+              type: string
+    EmployeeDelegationId:
+      type: string
+      minLength: 1
+      maxLength: 256
+      pattern: '^[A-Za-z0-9][A-Za-z0-9_-]*(?![\s\S])'
+      description: Exact routing identifier; never authentication or task ownership evidence.
+    EmployeeTaskDelegation:
+      type: object
+      additionalProperties: false
+      required: [version, managerEmployeeId, employeeId, sourceDeviceId, targetDeviceId, workspaceId, agentId, originSessionId, employeeTaskId, requestId]
+      properties:
+        requestedByEmail:
+          type: string
+          format: email
+          description: Original requester inherited from the authenticated manager session, never from model-supplied arguments. Notification audience only; grants no access.
+        version:
+          type: integer
+          enum: [1]
+        managerEmployeeId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        employeeId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        sourceDeviceId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        targetDeviceId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        workspaceId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        agentId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        originSessionId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        employeeTaskId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        canonicalTicketId:
+          type: string
+          description: Manager-allocated ticket, paired with canonicalTicketNumber.
+        canonicalTicketNumber:
+          type: integer
+          minimum: 1
+        requestId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+      description: >-
+        Origin-approved manager task operation for a code-owned direct report. sourceDeviceId
+        is the manager computer and targetDeviceId is the employee computer. agentId is
+        the employee agent. For create, employeeTaskId is et- plus the first 40 hexadecimal
+        SHA-256 characters of JSON.stringify([workspaceId,managerEmployeeId,employeeId,
+        sourceDeviceId,targetDeviceId,agentId,originSessionId,requestId]). Later operations
+        require the task's persisted immutable relationship to match, excluding requestId.
+        Ordinary tools execute locally; this principal never grants general remote tool access.
+    EmployeeCapacityScope:
+      type: object
+      additionalProperties: false
+      required: [version, managerEmployeeId, employeeId, sourceDeviceId, targetDeviceId, workspaceId, agentId, requestId]
+      properties:
+        version: { type: integer, enum: [1] }
+        managerEmployeeId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        employeeId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        sourceDeviceId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        targetDeviceId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        workspaceId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        agentId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        requestId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+      description: Read-only direct-report capacity scope. Device signatures, owner keys and code-owned workspace assignment authorize access; identifiers alone never do.
+    EmployeeCapacityRequest:
+      type: object
+      additionalProperties: false
+      required: [method, delegation]
+      properties:
+        method: { type: string, enum: [employee/capacity] }
+        delegation:
+          $ref: '#/components/schemas/EmployeeCapacityScope'
+      description: Bounded read-only snapshot, with no remote tool, task mutation, provider, or session creation.
+    EmployeeTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [method, params, delegation]
+      properties:
+        method:
+          type: string
+          enum: [tools/call]
+        params:
+          type: object
+          additionalProperties: false
+          required: [name, arguments]
+          properties:
+            name:
+              type: string
+              enum: [p1_task]
+            arguments:
+              type: object
+              properties: {}
+              additionalProperties: true
+              description: Only canonical create, run, get, get_run, list_runs, update, resume, pause_until, continue, and report_progress inputs are accepted; target validates the generated p1_task schema before side effects.
+        delegation:
+          $ref: '#/components/schemas/EmployeeTaskDelegation'
+    EmployeeFileTransferManifest:
+      type: object
+      additionalProperties: false
+      required: [version, delegation, direction, sourceSessionId, targetAgentId, targetTaskId, targetSessionId, assetPath, byteCount, sha256]
+      properties:
+        version:
+          type: integer
+          enum: [1]
+        delegation:
+          $ref: '#/components/schemas/EmployeeTaskDelegation'
+        direction:
+          type: string
+          enum: [to_employee, to_manager]
+        sourceSessionId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        sourceAssetPath:
+          type: string
+          description: Optional safe path relative to the source session assets; original source provenance is retained alongside the received copy.
+        targetAgentId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        targetTaskId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        targetSessionId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        assetPath:
+          type: string
+          description: transfers/<requestId>/<asset_name>, with a safe ASCII filename and no overwrites.
+        byteCount:
+          type: integer
+          minimum: 0
+          maximum: 1073741824
+        sha256:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+      description: >-
+        asset-v1 signs this exact canonical JSON manifest. Its digest and byte count bind
+        the streamed binary body. The immutable manager-to-employee delegation remains
+        the same in either direction; direction selects the actual signing and receiving
+        devices. The receiver must verify the persisted task relationship and actual
+        target task run/session before publishing, never infer ownership from IDs.
     RegisteredDeviceDescriptor:
       type: object
       additionalProperties: false
@@ -101,12 +288,38 @@ components:
           items:
             type: string
             enum: [screen_view, pointer_input, text_input, hardware_buttons, terminal, files, print, scan]
+        capabilityLabels:
+          type: array
+          description: Backend-owned human-readable names of supported capabilities, in capabilities order. Informational metadata; execution still requires capability and assignment authorization.
+          items:
+            type: string
+            minLength: 1
         icon:
           type: string
           description: Backend-provided device icon asset.
         availability:
           type: string
           enum: [online, offline, unknown]
+
+    ChatDesktopParticipant:
+      type: object
+      additionalProperties: false
+      required: [agentId, deviceId, sessionId, displayName, desktopLabel, thumbnailUri]
+      description: A participant derived from the authenticated chat and its persisted delegated runs. Each media request independently authorizes the explicit target scope. Cached thumbnails do not start capture or grant device access.
+      properties:
+        isActive:
+          type: boolean
+          description: Whether the authenticated participant's persisted delegated run is executing. Combine with the manager session's activity in shared chat headers.
+        agentId: { type: string, minLength: 1 }
+        deviceId: { type: string, minLength: 1 }
+        sessionId: { type: string, minLength: 1 }
+        displayName: { type: string, minLength: 1 }
+        desktopLabel: { type: string, minLength: 1 }
+        thumbnailUri: { type: string, minLength: 1 }
+        platform:
+          type: string
+          enum: [mac, win, linux, ios, android, other]
+        icon: { type: string }
 
     EmployeeDeviceAssignment:
       type: object
@@ -118,6 +331,10 @@ components:
           type: string
           minLength: 1
           description: Stable workspace employee identity, independent of its current laptop or reusable agent profile.
+        managerEmployeeId:
+          type: string
+          minLength: 1
+          description: Code-owned direct manager in the same workspace. Grants only relationship-scoped task delegation and artifact exchange after authentication; never general device access.
         agentId:
           type: string
           minLength: 1
@@ -565,11 +782,84 @@ components:
             - queued_messages_updated
             - todos_updated
             - remote_camera_request
+            - task_chat_ready
+            - chat_attention
         sessionId:
           $ref: '#/components/schemas/SessionId'
         data:
           type: object
+          description: Event payload. For task_chat_ready, TaskChatReadyData emitted after launch. For chat_attention, ChatAttentionData from the canonical backend notification publisher, delivered only within the consolidated middleware's authorized session-event scope.
       required: [type, sessionId]
+
+    ChatAttentionData:
+      type: object
+      description: Backend notification metadata delivered through the authenticated session stream independently of browser push permission. Consolidated middleware authorizes the authenticated viewer against current session ownership and explicitly shared task recipients, in addition to device/workspace scope. Live and replayed copies also enforce the original internal notification audience, which is never exposed to browser clients. Transport copies retain eventId and createdAt; clients deduplicate by eventId and honor explicit-close watermarks. The open_window attention kind is an explicit transient navigation request for an existing task chat; it is not sent as push or persisted for reconnect replay. Contains no notification action credentials; actions use the authorized chat runtime.
+      required: [eventId, createdAt, notificationType, attentionKind, agentId, sessionId, deviceId, workspaceId, title, body]
+      properties:
+        eventId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        notificationType:
+          type: string
+          enum: [task_updated, session_completed, task_clarification_required, tool_approval_required]
+        attentionKind:
+          type: string
+          enum: [speak, reply, clarification, approval, open_window]
+        agentId:
+          type: string
+        sessionId:
+          $ref: '#/components/schemas/SessionId'
+        deviceId:
+          type: string
+        workspaceId:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        imageAssetUri:
+          type: string
+          description: Optional agent/session-scoped proof asset path, without signed notification credentials.
+        agentName:
+          type: string
+        taskId:
+          type: string
+        taskName:
+          type: string
+        ticketId:
+          type: string
+        taskRunId:
+          type: string
+        id:
+          type: string
+          description: Canonical tool execution identity for approval attention.
+
+    TaskChatReadyData:
+      type: object
+      description: Backend-owned in-product task chat attention, persisted in the durable task event log before delivery over the authenticated session stream independently of OS focus and push permission. Live delivery and reconnect replay require the device/workspace scope authorized by consolidated remote middleware. Active-stream reconnects replay the original event for ten minutes; taskRunId and sessionId identify the same attention event across live delivery and replay.
+      properties:
+        agentId:
+          type: string
+        sessionId:
+          $ref: '#/components/schemas/SessionId'
+        taskId:
+          type: string
+        taskRunId:
+          type: string
+        taskName:
+          type: string
+        ticketId:
+          type: string
+        workspaceId:
+          type: string
+        deviceId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+      required: [agentId, sessionId, taskId, taskRunId, taskName, workspaceId, deviceId, createdAt]
 
     RemoteCameraRequestEvent:
       type: object
@@ -1560,7 +1850,7 @@ paths:
   /chats/{sessionId}/live-streams/devices:
     get:
       operationId: listEmployeeStreamDevices
-      summary: List registered devices assigned to the employee
+      summary: List assigned devices and desktop participants in this chat
       description: Requires consolidated authenticated workspace/device access. IDs are routing context only; private transport and credential fields are never returned.
       tags: [Session]
       x-remote-access: true
@@ -1599,6 +1889,11 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/RegisteredDeviceDescriptor'
+                  participants:
+                    type: array
+                    description: Manager first, followed by the most recently delegated employee with a persisted run in this exact chat. Historical employees remain in chat history rather than the current desktop selector. Does not grant access to the target devices.
+                    items:
+                      $ref: '#/components/schemas/ChatDesktopParticipant'
         '400':
           description: Required explicit scope fields are missing
         '401':
@@ -1909,6 +2204,63 @@ paths:
             application/json:
               schema:
                 type: object
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/device-video:
+    get:
+      operationId: getRegisteredDeviceWebRtcVideo
+      summary: Stream continuous native video for an authorized registered device
+      description: |
+        The consolidated boundary validates the exact persisted signaling target before opening
+        the native encoder. No screenshot polling is permitted. Reader disconnect or signaling
+        session release stops the source. Private native identifiers and transport addresses
+        are not returned. Packets use a 16-byte big-endian header: payload length (uint32),
+        kind (uint8), version (uint8, 1), reserved (uint16, 0), presentation timestamp in
+        microseconds (uint64). Maximum payload is 16777216 bytes. Kind 1 contains UTF-8 JSON
+        decoder configuration (codec, codedWidth, codedHeight); kind 2 contains an Annex-B
+        H.264 key access unit including SPS/PPS; kind 3 contains a delta access unit;
+        kind 4 is an empty end marker; kind 5 is a UTF-8 error. Configuration precedes a
+        keyframe at startup and after geometry or codec changes.
+      tags: [Session]
+      x-remote-access: true
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: webrtcSessionId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: registeredDeviceId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: workspaceId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: deviceId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: agentId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Continuous native H.264 access units with scoped source lifetime
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401':
+          description: Authentication required
+        '403':
+          description: Registered target or workspace access denied
+        '404':
+          description: Signaling session not found
+        '503':
+          description: Continuous native video source unavailable
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/device-frame:
     get:
@@ -2221,6 +2573,7 @@ paths:
     delete:
       operationId: deleteRemoteDesktopWebRtcSession
       summary: Delete a remote desktop WebRTC signaling session
+      description: Authenticated scoped deletion is idempotent. An absent signaling session succeeds because it cannot retain an input lease. An existing session belonging to another chat or agent is rejected.
       tags: [Session]
       parameters:
         - name: sessionId
@@ -2274,6 +2627,112 @@ paths:
               schema:
                 type: object
 
+  /session-assets/{agentId}/{sessionId}/{assetPath}:
+    get:
+      x-remote-access: true
+      operationId: getAgentSessionAsset
+      summary: Read an authorized agent-scoped session asset
+      description: |
+        Uses the consolidated device/workspace/session authorization boundary.
+        Agent and session identifiers are routing context, not access grants.
+        For device-latest-frame/desktop/latest.png, cached mode reads only the
+        persisted frame and never starts native capture, including when absent.
+      tags: [Session]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: assetPath
+          in: path
+          required: true
+          schema: { type: string }
+        - name: captureMode
+          in: query
+          schema:
+            type: string
+            enum: [cached, live]
+            default: live
+          description: Applies only to the device latest-frame asset; cached never initiates capture.
+        - name: devicePreviewVersion
+          in: query
+          schema: { type: string }
+          description: Backend-provided cache version for a device thumbnail.
+      responses:
+        '200':
+          description: Authorized asset bytes
+        '400':
+          description: Invalid capture mode
+        '401':
+          description: Authentication required
+        '403':
+          description: Device, workspace, or session access denied
+        '404':
+          description: Persisted asset is unavailable
+    put:
+      x-remote-access: true
+      operationId: transferEmployeeSessionAsset
+      summary: Stream an authorized manager/report task file into an existing receiving session
+      description: |
+        Consolidated authentication verifies the asset-v1 signed manifest and direct
+        manager/report relationship before forwarding bytes. The receiver independently
+        verifies the persisted delegated task and receiving session relationship.
+        Bytes stream to an exclusive temporary file; SHA-256 and exact byte count must
+        match before atomic no-overwrite publication. This grants no asset read access.
+      security:
+        - requestSigning: []
+      tags: [Session]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: assetPath
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: x-aglit-employee-file-manifest
+          in: header
+          required: true
+          schema:
+            type: string
+          description: Base64url canonical JSON EmployeeFileTransferManifest, authenticated by asset-v1 signature. Never contains file bytes.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: Verified file and original source provenance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeFileTransferReceipt'
+        '400':
+          description: Invalid manifest, count, or digest
+        '401':
+          description: Device authentication required
+        '403':
+          description: Manager/report, task, or session relationship denied
+        '409':
+          description: Request or destination already exists; no overwrite
+        '413':
+          description: Transfer exceeds signed byte count or limit
+
   /session-assets/sessions/{sessionId}/{assetPath}:
     get:
       x-remote-access: true
@@ -2281,6 +2740,13 @@ paths:
       summary: Get a session asset (screenshot, trace, etc.)
       tags: [Session]
       parameters:
+        - name: captureMode
+          in: query
+          schema:
+            type: string
+            enum: [cached, live]
+            default: live
+          description: For the device latest-frame asset, cached reads persisted bytes without native capture.
         - name: agentId
           in: query
           required: false

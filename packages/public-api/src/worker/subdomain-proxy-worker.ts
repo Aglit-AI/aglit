@@ -18,7 +18,10 @@ import {
 import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { shouldLogInfo } from '../core/info-logging';
+import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
+import managedDevices from './managed-device-registry.json';
+import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, Fetcher, KVNamespace } from '@cloudflare/workers-types';
@@ -33,6 +36,8 @@ interface Env {
   MODELS_PROXY_TUNNEL_URL?: string;
   MODELS_PROXY_RESOLVE_OVERRIDE?: string;
   DEV_REMOTE_ACCESS_ORIGIN?: string;
+  DEV_REMOTE_ACCESS_DEVICE_ID?: string;
+  DOMAIN_NAME?: string;
   REMOTE_ACCESS_SERVER_PORT?: string;
   DEBUG?: string;
   SUBDOMAIN_ANALYTICS?: AnalyticsEngineDataset;
@@ -899,7 +904,41 @@ app.all('*', async c => {
       });
     }
     if ((c.env as Env).ENVIRONMENT !== 'production') {
-      const proxyUrl = new URL(`${getLocalRemoteAccessOrigin(c.env as Env)}${url.pathname}`);
+      const localDeviceId = (c.env as Env).DEV_REMOTE_ACCESS_DEVICE_ID?.trim();
+      // Local candidate forwarding is a host transport override only. The same
+      // signed request reaches the destination's consolidated identity boundary.
+      const candidate = await c.env.SUBDOMAIN_REGISTRY.get<SubdomainRegistration>(subdomainHash, 'json');
+      let candidateOrigin: string | null = null;
+      if (candidate) {
+        const managedDevice = normalizeManagedDeviceRegistry(managedDevices).find(
+          device => device.deviceId === deterministicDeviceApiId
+        );
+        const normalizeKey = (value: string | undefined) => value?.replace(/\s/g, '') || '';
+        const registeredKey = normalizeKey(candidate.publicKey);
+        try {
+          const transport = new URL(candidate.mcpServerInfo?.tunnelUrl || '');
+          if (candidate.subdomainHash !== subdomainHash || candidate.status !== 'active' ||
+              candidate.managedByRegistry !== true || candidate.routeKind !== 'tunnel' ||
+              candidate.mcpServerInfo?.tunnelStatus !== 'active' ||
+              managedDevice?.remoteAccess?.enabled === false || !registeredKey ||
+              registeredKey !== normalizeKey(managedDevice?.deviceIdentity?.publicKey) ||
+              transport.protocol !== 'http:' || transport.hostname !== '127.0.0.1' ||
+              transport.username || transport.password || transport.pathname !== '/' ||
+              transport.search || transport.hash) {
+            return c.json({ error: 'Device transport unavailable' }, 503);
+          }
+          candidateOrigin = transport.origin;
+        } catch {
+          return c.json({ error: 'Device transport unavailable' }, 503);
+        }
+      }
+      const targetOrigin = candidateOrigin || (localDeviceId === deterministicDeviceApiId
+        ? getLocalRemoteAccessOrigin(c.env as Env)
+        : buildDeterministicDeviceApiOrigin(deterministicDeviceApiId, {
+            ENVIRONMENT: 'production', DOMAIN_NAME: (c.env as Env).DOMAIN_NAME,
+          }));
+      if (!targetOrigin) return c.json({ error: 'Device transport unavailable' }, 503);
+      const proxyUrl = new URL(`${targetOrigin}${url.pathname}`);
       proxyUrl.search = url.search;
       logEvent(c, 'DEV_DEVICE_API_PROXY', {
         hostname,
@@ -908,7 +947,11 @@ app.all('*', async c => {
         proxyUrl: proxyUrl.toString(),
         responseTime: Date.now() - startTime,
       });
-      const response = await fetch(buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort));
+      const resolvedHost = candidateOrigin || localDeviceId === deterministicDeviceApiId
+        ? requestHostWithPort : proxyUrl.host;
+      const response = await fetch(buildProxyRequest(proxyUrl, c.req.raw, resolvedHost, {
+        headers: { [AGLIT_PROXY_TARGET_HOST_HEADER]: resolvedHost },
+      }));
       return withDeviceApiCors(response, c.req.raw, c.env as Env);
     }
     logEvent(c, 'DEVICE_API_HOST_BYPASS', {

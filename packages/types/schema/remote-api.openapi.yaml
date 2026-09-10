@@ -5,6 +5,20 @@ info:
   description: |
     Unified remote API for chat, terminal, and desktop device access.
 
+    Scoped browser navigation contract:
+    - Device routes in x-aglit-browser-routes and /remote-access navigation carrying deviceId,
+      workspaceId, sessionId, or agentId require authentication at the consolidated parent
+      boundary before canonical redirects, proxying, bootstrap payloads, or application shells.
+    - Unauthenticated scoped navigation returns metadata-free 401/403 responses. Identifiers
+      provide routing context only; authentication does not establish workspace membership.
+    - Authenticated requests must also pass device/workspace authorization before scoped data.
+    - Chat reads validate persisted canonical and agent-owned session workspace scope inside
+      the consolidated boundary before history hydration. A stale agent hint may resolve to
+      a historical owner only with matching persisted workspace evidence; missing or conflicting
+      redirect scope returns metadata-free 403 before the handler runs.
+    - Session verification store failures return metadata-free 503 auth_service_unavailable,
+      with Retry-After and no cookie clearing or login redirect. No scoped handler runs.
+
     Canonical auth contract:
     - OAuth bearer token in `Authorization` or `X-Aglit-Authorization`
     - Remote user hint in `X-Aglit-User-Email` or `email`
@@ -85,6 +99,16 @@ x-aglit-browser-routes:
     page: chat
 components:
   securitySchemes:
+    employeeDeviceSignature:
+      type: apiKey
+      in: header
+      name: x-aglit-request-signature
+      description: >-
+        Managed-device RSA-SHA256 signature, verified by the consolidated boundary
+        against code-owned manager/report assignments and device ownership. v1 binds
+        method, exact path, complete task request body, nonce, and timestamp. asset-v1
+        signs canonical manifest JSON whose hash/count bind the binary stream. Fresh
+        single-use nonce and durable request claims are mandatory. No user impersonation.
     oauth:
       type: http
       scheme: bearer
@@ -143,6 +167,14 @@ components:
           type: string
         description: Workspace reference identifier used to scope remote workspace session history.
   schemas:
+    EmployeeFileTransferReceipt:
+      $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeFileTransferReceipt
+    EmployeeCapacityRequest:
+      $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeCapacityRequest
+    EmployeeTaskRequest:
+      $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeTaskRequest
+    EmployeeFileTransferManifest:
+      $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeFileTransferManifest
     AgentId:
       $ref: runtime-api.openapi.yaml#/components/schemas/AgentId
     SessionId:
@@ -502,6 +534,8 @@ components:
         - success
         - sessions
 paths:
+  /session-assets/{agentId}/{sessionId}/{assetPath}:
+    $ref: runtime-api.openapi.yaml#/paths/~1session-assets~1{agentId}~1{sessionId}~1{assetPath}
   /notification-assets/{assetId}:
     get:
       operationId: getEncryptedNotificationAsset
@@ -1416,6 +1450,59 @@ paths:
                       type: object
                 required:
                   - success
+  /agents/{agentId}/tools/execute:
+    post:
+      operationId: executeEmployeeTask
+      summary: Execute an employee task operation or an ordinary authenticated agent tool
+      description: >-
+        Requests containing delegation require a signed manager-device principal and
+        accept p1_task create, run, get, get_run, list_runs, update, resume, pause_until, continue, or report_progress only. Reports reverse the signing source and destination while retaining the immutable manager/report scope. The employee must
+        report directly to the signed manager in the code-owned workspace. Exact route
+        agent and persisted task scope are required; query parameters are forbidden for
+        delegated requests. The strict employee/capacity envelope reads a bounded fresh direct-report
+        task/provider/device snapshot under the same signed relationship, without task binding,
+        tool execution, or session creation. Ordinary OAuth requests retain the existing execution path.
+      tags: [Agents]
+      security:
+        - oauth: []
+        - employeeDeviceSignature: []
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - $ref: '#/components/schemas/EmployeeTaskRequest'
+                - $ref: '#/components/schemas/EmployeeCapacityRequest'
+                - type: object
+                  additionalProperties: true
+                  not:
+                    required: [delegation]
+      responses:
+        '200':
+          description: Existing task tool result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {}
+                additionalProperties: true
+        '400':
+          description: Invalid strict request or canonical task input
+        '401':
+          description: Missing, invalid, or expired signature
+        '403':
+          description: Manager/report, owner, device, or task scope denied
+        '409':
+          description: Nonce consumed or request already claimed; recover the known task without replaying a mutation
+        '503':
+          description: Authentication, replay protection, or target transport unavailable
   /tools/execute:
     post:
       operationId: executeToolPublic
@@ -1497,6 +1584,16 @@ paths:
                   keyHint:
                     type: string
                     description: Hint for the encryption key (when crypto is enabled)
+        '503':
+          description: Authentication verification is temporarily unavailable; retry without clearing the public session.
+          headers:
+            Retry-After:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       operationId: authenticate
       summary: Create or complete a remote auth session
@@ -1684,10 +1781,12 @@ paths:
     get:
       operationId: activeChatsStream
       summary: SSE stream for active session updates
+      description: Requires consolidated remote authentication and an authorized device/workspace scope. Initial snapshots and live/replayed session events are filtered against current session ownership or explicit shared recipients; workspace membership alone does not authorize private session metadata. Missing resolved scope is rejected before streaming. Internal notification audiences and action credentials are not returned to browser clients.
       tags:
         - Streaming
       parameters:
         - $ref: '#/components/parameters/RemoteDeviceIdQuery'
+        - $ref: '#/components/parameters/RemoteWorkspaceIdQuery'
       responses:
         '200':
           description: SSE stream
@@ -1695,6 +1794,8 @@ paths:
             text/event-stream:
               schema:
                 type: object
+        '403':
+          description: Missing or unauthorized session-event scope
   /chats:
     get:
       operationId: listChats

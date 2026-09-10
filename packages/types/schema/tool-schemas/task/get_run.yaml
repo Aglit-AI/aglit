@@ -7,6 +7,10 @@ $defs:
       - taskId
       - runId
     properties:
+      employee_id:
+        type: string
+        minLength: 1
+        description: Optional direct-report employee ID. The manager delegates this task operation to that employee’s assigned laptop; subsequent task tools run locally there. Omit for your own tasks.
       action:
         type: string
         const: get_run
@@ -43,4 +47,13 @@ $defs:
       run:
         $ref: "#/$defs/TaskRunDef"
         description: Run.
+      durable_state:
+        type: object
+        additionalProperties: false
+        required: [status, wait_reason, wait_condition, condition_label]
+        properties:
+          status: { type: string, enum: [waiting, starting, running, paused, succeeded, failed, cancelled] }
+          wait_reason: { type: [string, 'null'] }
+          wait_condition: { type: [object, 'null'], additionalProperties: true }
+          condition_label: { type: [string, 'null'], description: Current backend-resolved human-readable wait condition. }
     additionalProperties: false

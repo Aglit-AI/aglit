@@ -9,6 +9,18 @@
  * Update the OpenAPI spec first, then regenerate the client/types.
  */
 
+import type { components } from '@aglit-ai/types/generated/public-api-types';
+/**
+ * AUTO-GENERATION NOTICE
+ *
+ * The public API route surface in this package is derived from
+ * packages/types/schema/public-api.openapi.yaml via:
+ *   node scripts/sync/sync-public-api-types.js
+ *
+ * Do not hand-edit route names, exported route contracts, or path mappings here.
+ * Update the OpenAPI spec first, then regenerate the client/types.
+ */
+
 import type {
   ComputerMetricsSnapshot,
   CreateUserWithOAuthRequest,
@@ -50,46 +62,8 @@ export const DEFAULT_PUBLIC_API_REMOTE_ACCESS_API_URL = `${DEFAULT_PUBLIC_API_RO
 export const DEFAULT_PUBLIC_API_OAUTH_CALLBACK_URL = `${DEFAULT_PUBLIC_API_ROOT_URL}/oauth/callback`;
 export const DEFAULT_PUBLIC_API_APPLE_OAUTH_CALLBACK_URL = `${DEFAULT_PUBLIC_API_ROOT_URL}/auth/apple/callback`;
 
-export type RemoteDesktopDevice = {
-  deviceId: string;
-  deviceName: string;
-  enabled?: boolean;
-  isHealthy?: boolean;
-  shared?: boolean;
-  registrationType?: 'personal' | 'shared' | 'managed';
-  scopeType?: 'company' | 'organization' | 'team';
-  scopeId?: string;
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-  tags?: string[];
-  registeredAt?: string;
-  lastUpdated?: string;
-  lastSeen?: string;
-  lastDesktopFrameUrl?: string;
-  lastDesktopFrameUpdatedAt?: string;
-  agentEmailBoxes?: Array<{
-    agentId?: string;
-    actualEmail?: string;
-    emailAlias?: string;
-  }>;
-  platform?: 'mac' | 'win' | 'linux';
-  specs?: Record<string, unknown>;
-  managedWorkspaces?: PublicApiManagedWorkspace[];
-};
-
-export type PublicApiManagedWorkspace = {
-  slug?: string;
-  workspaceId?: string;
-  companyId?: string;
-  companyName?: string;
-  companyLogoUrl?: string;
-  primaryAssistantAgentId?: string;
-  primaryAssistantName?: string;
-  primaryAssistantShortDescription?: string;
-  primaryAssistantExamplePhrases?: string[];
-  remoteAccessAllowedEmailPatterns?: string[];
-};
+export type RemoteDesktopDevice = components['schemas']['PublicApiRemoteDesktopDevice'];
+export type PublicApiManagedWorkspace = components['schemas']['PublicApiManagedWorkspace'];
 
 export type PublicApiCompanyRole = {
   id?: string;
@@ -244,11 +218,7 @@ export type PublicApiLogoutResponse = {
   message?: string;
 };
 
-export type PublicApiDeviceListResponse = {
-  success: boolean;
-  devices: RemoteDesktopDevice[];
-  totalDevices: number;
-};
+export type PublicApiDeviceListResponse = components['schemas']['PublicApiRemoteDesktopDeviceListResponse'];
 
 export type PublicApiRemoteDeviceRegistrationInput = {
   deviceId: string;

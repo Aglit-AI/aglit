@@ -1,3 +1,5 @@
+import { projectRegisteredDevice } from '@aglit-ai/types/device-registration';
+export { projectRegisteredDevice } from '@aglit-ai/types/device-registration';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
 
 export type ManagedRegistryPlatform = 'mac' | 'win' | 'linux';
@@ -294,29 +296,3 @@ export const normalizeManagedDeviceRegistry = (value: unknown): ManagedDeviceReg
 
   return assertManagedDeviceRegistryInvariants(registry);
 };
-
-
-/** Strip private connection/credential fields before worker or UI consumption. */
-export function projectRegisteredDevice(value: unknown): RegisteredDeviceDescriptor {
-  if (!value || typeof value !== 'object') throw new Error('Invalid device registration');
-  const device = value as Record<string, unknown>;
-  const deviceId = normalizeOptionalString(device.deviceId);
-  const displayName = normalizeOptionalString(device.displayName);
-  const kinds = ['laptop', 'phone', 'tablet', 'printer', 'peripheral'];
-  const capabilities = ['screen_view', 'pointer_input', 'text_input', 'hardware_buttons', 'terminal', 'files', 'print', 'scan'];
-  if (!deviceId || !displayName || !kinds.includes(String(device.kind)) ||
-      !Array.isArray(device.capabilities) || device.capabilities.some(capability => !capabilities.includes(String(capability)))) {
-    throw new Error(`Invalid device registration: ${deviceId || 'missing identity'}`);
-  }
-  if (device.platform !== undefined && !['mac', 'win', 'linux', 'ios', 'android', 'other'].includes(String(device.platform))) {
-    throw new Error(`Invalid device platform: ${deviceId}`);
-  }
-  return {
-    deviceId,
-    displayName,
-    kind: device.kind as RegisteredDeviceDescriptor['kind'],
-    capabilities: [...new Set(device.capabilities)] as RegisteredDeviceDescriptor['capabilities'],
-    ...(device.platform ? { platform: device.platform as RegisteredDeviceDescriptor['platform'] } : {}),
-    ...(normalizeOptionalString(device.icon) ? { icon: normalizeOptionalString(device.icon) } : {}),
-  };
-}

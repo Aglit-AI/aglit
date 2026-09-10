@@ -212,6 +212,25 @@ describe('Remote chat proxy session sync security', () => {
     jest.restoreAllMocks();
   });
 
+  it.each([
+    '/devices/device-a/workspaces/workspace-a/chats/chat-a',
+    '/remote-access/api/auth?deviceId=device-a&workspaceId=workspace-a',
+    '/remote-access/api/agents?deviceId=device-a&workspaceId=workspace-a',
+  ])('returns 503 without a login redirect or tunnel when session verification is unavailable: %s', async path => {
+    mockAuthService.validateSession.mockRejectedValueOnce(new Error('KV temporarily unavailable'));
+    const fetchSpy = jest.spyOn(globalThis, 'fetch');
+    const response = await createApp().request(`https://app.aglit.ai${path}`, {
+      headers: { Cookie: 'aglit_session_id=valid-browser-session', Accept: 'application/json' },
+    }, createProdEnv());
+    expect(response.status).toBe(503);
+    expect(response.headers.get('location')).toBeNull();
+    expect(response.headers.get('set-cookie')).toBeNull();
+    expect(response.headers.get('retry-after')).toBe('1');
+    expect(await response.json()).toEqual({ error: 'auth_service_unavailable', message: 'Authentication is temporarily unavailable. Retry this request.' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(mockAuthService.validateSession).toHaveBeenCalledWith('valid-browser-session', { throwOnUnavailable: true });
+  });
+
   it('blocks session sync from unapproved origins', async () => {
     const app = createApp();
     const response = await app.request(

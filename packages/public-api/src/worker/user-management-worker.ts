@@ -45,6 +45,7 @@ import {
 } from '../services/company-scope-access-service';
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
+import { employeeTeamForDevice, employeeProfileForWorkspace, isRetiredEmployeeDevice } from './employee-team-presentation';
 import managedDeviceRegistryRaw from './managed-device-registry.json';
 import {
   getManagedDeviceAgentName,
@@ -2404,6 +2405,7 @@ const listManagedRegistryDevicesForUser = (
                           mergedWorkspaceRecord.primaryAssistantExamplePhrases,
                       }
                     : {}),
+                  ...employeeProfileForWorkspace(deviceId, String(mergedWorkspaceRecord.workspaceId ?? '')),
                   ...(Array.isArray(mergedWorkspaceRecord.remoteAccessAllowedEmailPatterns)
                     ? {
                         remoteAccessAllowedEmailPatterns:
@@ -7168,7 +7170,7 @@ app.get('/me/devices', requireAuth, async c => {
       });
     }
 
-    const devices = Array.from(visibleDevices.values()).sort(
+    const devices = Array.from(visibleDevices.values()).filter(device => !isRetiredEmployeeDevice(device.deviceId)).sort(
       (left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left)
     );
 
@@ -7176,6 +7178,13 @@ app.get('/me/devices', requireAuth, async c => {
       success: true,
       devices: devices.map(d => ({
         deviceId: d.deviceId,
+        employeeTeam: employeeTeamForDevice(d.deviceId),
+        attachedDevices: MANAGED_DEVICE_REGISTRY.find(device => device.deviceId === d.deviceId)
+          ?.registeredDevices?.map(device => ({
+            deviceId: device.deviceId,
+            displayName: device.displayName,
+            platform: device.platform,
+          })),
         deviceName: d.deviceName,
         agentEmailBoxes: d.agentEmailBoxes,
         platform: d.platform,

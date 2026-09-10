@@ -1229,6 +1229,15 @@
                   extensionId:
                     type: string
                     description: Extension ID if detected
+                  connected:
+                    type: boolean
+                    description: Whether the live extension native messaging connection is ready
+                  extensionVersion:
+                    type: string
+                    description: Version reported by the currently connected extension, without an on-disk fallback
+                  liveExtensionId:
+                    type: [string, "null"]
+                    description: Identity reported by the currently connected extension, without an on-disk fallback
                   extensionPath:
                     type: string
                     description: Extension path if detected
@@ -1289,6 +1298,12 @@
                 properties:
                   success:
                     type: boolean
+                  error:
+                    type: string
+                    description: Reason the prepared extension could not become live
+                  connected:
+                    type: boolean
+                    description: Whether a native extension connection is available
                   updated:
                     type: boolean
                   extensionPath:

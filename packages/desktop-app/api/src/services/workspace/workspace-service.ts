@@ -1,4 +1,5 @@
-import type { EmployeeDeviceAssignment } from '@aglit-ai/types/device-registration';
+import { validateEmployeeManagement, type EmployeeDeviceAssignment } from '@aglit-ai/types/device-registration';
+import { withManagerRolePrompt } from '../agent/manager-role-prompt';
 import { createHash } from 'crypto';
 import { appendFileSync, mkdirSync, promises as fs } from 'fs';
 import path from 'path';
@@ -60,6 +61,7 @@ interface PackageResourceManifest {
   websiteBranding?: Record<string, unknown>;
   runtimeConfig?: Record<string, unknown>;
   resources: {
+    employeeIds?: string[];
     deviceAssignments?: EmployeeDeviceAssignment[];
     agents: Array<Record<string, unknown>>;
     tasks: Array<Record<string, unknown>>;
@@ -1254,6 +1256,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
     ...(websiteBranding ? { websiteBranding } : {}),
     ...(runtimeConfig ? { runtimeConfig } : {}),
     resources: {
+      employeeIds: Array.isArray(metadata.employeeIds) ? metadata.employeeIds as string[] : [],
       deviceAssignments: Array.isArray(metadata.deviceAssignments) ? metadata.deviceAssignments as EmployeeDeviceAssignment[] : [],
       agents: Array.isArray(agents) ? agents : [],
       tasks,
@@ -1593,6 +1596,7 @@ async function loadPackageManifestUncached(
               : defaultsManifest.websiteBranding,
           runtimeConfig: toRecord(rawManifest?.runtime) ?? defaultsManifest.runtimeConfig,
           resources: {
+            employeeIds: Array.isArray(resources.employeeIds) ? resources.employeeIds as string[] : [],
             deviceAssignments: Array.isArray(resources.deviceAssignments) ? resources.deviceAssignments as EmployeeDeviceAssignment[] : [],
             agents: Array.isArray(resources.agents)
               ? (resources.agents as Array<Record<string, unknown>>)
@@ -2090,13 +2094,17 @@ function toManagedAgentResource(
   rawAgent: Record<string, unknown>,
   source: ManagedSourceDescriptor,
   managedCustomToolIds: Set<string>,
-  fallbackIndex: number
+  fallbackIndex: number,
+  deviceAssignments: readonly EmployeeDeviceAssignment[] = []
 ): ManagedAgentResource {
   const originalId = normalizeResourceId(
     typeof rawAgent.id === 'string' ? rawAgent.id : undefined,
     `agent-${fallbackIndex + 1}`
   );
   const clonedAgent = deepClone(rawAgent);
+  clonedAgent.extendedSystemPrompt = withManagerRolePrompt(
+    clonedAgent.extendedSystemPrompt, originalId, deviceAssignments
+  );
 
   const toolIds = toStringArray(clonedAgent.toolIds);
 
@@ -2247,7 +2255,8 @@ export async function getManagedWorkspaceAgent(
       context.manifest.resources.agents[index],
       source,
       managedCustomToolIds,
-      index
+      index,
+      context.manifest.resources.deviceAssignments
     );
     if (selectedAgents && !selectedAgents.has(managedAgent.id)) {
       continue;
@@ -2512,7 +2521,8 @@ async function computeManagedResourcesSnapshot(
         rawAgent,
         source,
         managedCustomToolOriginalIds,
-        index
+        index,
+        context.manifest.resources.deviceAssignments
       );
       if (selectedAgents && !selectedAgents.has(managedAgent.id)) {
         return;
@@ -2808,5 +2818,21 @@ export async function getManagedWorkspaceDeviceAssignments(
   if (!reference) throw new Error('Workspace device assignments are unavailable');
   const context = await loadPackageContextFromReference(storageManager, reference);
   if (!context) throw new Error('Workspace device assignments could not be loaded');
-  return context.manifest.resources.deviceAssignments ?? [];
+  const { employeeIds = [], deviceAssignments = [] } = context.manifest.resources;
+  const roster = new Set(employeeIds);
+  if (roster.size !== employeeIds.length || employeeIds.some(id => typeof id !== 'string' || !id.trim())) {
+    throw new Error('Workspace requires unique nonempty employee identities');
+  }
+  const assigned = new Set<string>();
+  for (const assignment of deviceAssignments) {
+    if (!roster.has(assignment.employeeId) || assigned.has(assignment.employeeId)) {
+      throw new Error('Workspace device assignment references an unknown or duplicate employee');
+    }
+    assigned.add(assignment.employeeId);
+  }
+  if (assigned.size !== roster.size) {
+    throw new Error('Every workspace employee requires a primary laptop assignment');
+  }
+  validateEmployeeManagement(deviceAssignments);
+  return deviceAssignments;
 }

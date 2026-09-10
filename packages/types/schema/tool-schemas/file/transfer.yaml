@@ -1,0 +1,41 @@
+$defs:
+  P1FileTransferInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id, task_id, target_session_id, source_path, asset_name]
+    properties:
+      action:
+        type: string
+        const: transfer
+        x_aglit_ai_action_presentation:
+          transfer:
+            actionLabel: Transfer file
+            resolvedToolId: p1_file
+            appIcon: 📄
+      employee_id:
+        type: string
+        description: Receiving employee identity. Only the manager/report relationship recorded for the delegated task is authorized.
+      task_id:
+        type: string
+        description: Delegated employee child task ID; resolves the persisted manager/report relationship in either transfer direction.
+      target_session_id:
+        type: string
+        description: Existing receiving task session, verified against persisted task ownership. Start the employee task before sending files; arbitrary sessions are rejected.
+      source_path:
+        type: string
+        description: Absolute regular-file path on the current employee computer. Bytes stream directly without model or tool-log encoding.
+      asset_name:
+        type: string
+        maxLength: 160
+        pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$'
+        description: Filename under transfers/<requestId>/ in the verified receiving session. Existing files are never overwritten.
+  P1FileTransferOutput:
+    type: object
+    required: [action, success]
+    properties:
+      action:
+        type: string
+        const: transfer
+      success:
+        type: boolean
+    additionalProperties: true

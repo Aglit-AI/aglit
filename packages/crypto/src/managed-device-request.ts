@@ -23,6 +23,40 @@ export const readManagedDeviceIdentity = (userDataPath: string, deviceId: string
   };
 };
 
+/** asset-v1 signs metadata that binds a binary stream digest before forwarding. */
+export const createManagedDeviceRequestHeaders = (options: {
+  method: 'GET' | 'POST' | 'PUT'; signedPath: string; deviceId: string;
+  privateKey: string; bodySha256: string; signatureVersion?: 'v1' | 'asset-v1';
+}): Record<string, string> => {
+  const timestamp = new Date().toISOString();
+  const nonce = crypto.randomUUID();
+  const bodySha256 = options.bodySha256;
+  const canonical = [
+    `method=${options.method}`,
+    `path=${options.signedPath}`,
+    `timestamp=${timestamp}`,
+    `nonce=${nonce}`,
+    `deviceId=${options.deviceId}`,
+    `bodySha256=${bodySha256}`,
+  ].join('\n');
+  const signature = base64Url(
+    crypto.sign('RSA-SHA256', Buffer.from(canonical), {
+      key: options.privateKey,
+      padding: crypto.constants.RSA_PKCS1_PADDING,
+    })
+  );
+  return {
+    'x-aglit-device-id': options.deviceId,
+    'x-aglit-request-timestamp': timestamp,
+    'x-aglit-request-nonce': nonce,
+    'x-aglit-signed-path': options.signedPath,
+    'x-aglit-body-sha256': bodySha256,
+    'x-aglit-signature-version': options.signatureVersion ?? 'v1',
+    'x-aglit-signature-algorithm': 'RSA-SHA256',
+    'x-aglit-request-signature': signature,
+  };
+};
+
 export const signedManagedDeviceRequest = async (options: {
   baseUrl: string;
   body?: Record<string, unknown>;
@@ -36,23 +70,10 @@ export const signedManagedDeviceRequest = async (options: {
   const bodyText = options.method === 'GET' ? '' : JSON.stringify(options.body ?? {});
   const targetUrl = new URL(options.path, `${options.baseUrl.replace(/\/+$/, '')}/`);
   const signedPath = targetUrl.pathname;
-  const timestamp = new Date().toISOString();
-  const nonce = crypto.randomUUID();
-  const bodySha256 = crypto.createHash('sha256').update(bodyText).digest('hex');
-  const canonical = [
-    `method=${options.method}`,
-    `path=${signedPath}`,
-    `timestamp=${timestamp}`,
-    `nonce=${nonce}`,
-    `deviceId=${options.deviceId}`,
-    `bodySha256=${bodySha256}`,
-  ].join('\n');
-  const signature = base64Url(
-    crypto.sign('RSA-SHA256', Buffer.from(canonical), {
-      key: options.privateKey,
-      padding: crypto.constants.RSA_PKCS1_PADDING,
-    })
-  );
+  const signatureHeaders = createManagedDeviceRequestHeaders({
+    method: options.method, signedPath, deviceId: options.deviceId, privateKey: options.privateKey,
+    bodySha256: crypto.createHash('sha256').update(bodyText).digest('hex'),
+  });
   const timeoutMs = options.timeoutMs ?? DEFAULT_MANAGED_DEVICE_REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
   const timeout = setTimeout(
@@ -68,14 +89,7 @@ export const signedManagedDeviceRequest = async (options: {
       method: options.method,
       headers: {
         ...(bodyText ? { 'content-type': 'application/json' } : {}),
-        'x-aglit-device-id': options.deviceId,
-        'x-aglit-request-timestamp': timestamp,
-        'x-aglit-request-nonce': nonce,
-        'x-aglit-signed-path': signedPath,
-        'x-aglit-body-sha256': bodySha256,
-        'x-aglit-signature-version': 'v1',
-        'x-aglit-signature-algorithm': 'RSA-SHA256',
-        'x-aglit-request-signature': signature,
+        ...signatureHeaders,
       },
       ...(bodyText ? { body: bodyText } : {}),
       signal: controller.signal,

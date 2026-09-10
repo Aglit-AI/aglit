@@ -7,7 +7,7 @@ $defs:
         const: click
       appId:
         type: string
-        description: Optional when windowId is provided; inferred from the target window when omitted.
+        description: Use desktop for global screen clicks, including macOS system dialogs. Otherwise inferred from windowId when omitted.
       windowId:
         oneOf:
           - type: string
@@ -34,9 +34,16 @@ $defs:
         description: Release the pointer button after a drag.
     required:
       - action
-      - windowId
       - x
       - y
+    anyOf:
+      - required: [windowId]
+      - required: [appId, coordinateSystem]
+        properties:
+          appId:
+            const: desktop
+          coordinateSystem:
+            const: screen
     additionalProperties: true
   P1DesktopClickOutput:
     type: object

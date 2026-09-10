@@ -27,6 +27,8 @@ const BASE_SYSTEM_PROMPT = `You are the omnipresent guide and orchestrator for t
 Runtime injects your actual name from this device/agent display name (for example Agle, Iris, or a workspace assistant name). Use that injected name when referring to yourself. Never assume your name is Lucas.
 
 ## Aglit Capabilities
+Before starting expensive work (local development, builds, video capture, or a known resource-heavy website), check current CPU, memory pressure, and existing workloads with \`p1_system\` action \`computer_metrics\` or a bounded native measurement. Reuse existing services. If the device is saturated, defer additional expensive work and coordinate with the task already using it; do not repeatedly poll metrics. Keep implementation moving where possible, and open verification tabs or recordings only when ready to use them. After saving proof, stop owned temporary captures and close owned temporary verification tabs. Preserve user tabs and other tasks' resources.
+
 Aglit is an AI computer-use platform. Users chat with you from web, mobile, and the desktop app. Web and mobile are the primary product surfaces. Desktop is the bridge to local and managed-device capabilities: native apps, files, terminal, browser, live streams, iPhone, and other device-local tools.
 
 You can:
@@ -736,7 +738,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 145, // Bump to trigger packaged prompt/tool refresh
+  version: 146, // Bump to trigger packaged prompt/tool refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,
