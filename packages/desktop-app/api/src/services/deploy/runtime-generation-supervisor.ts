@@ -1,3 +1,10 @@
+import { createLocalClient, resolveLocalSdkConfigPath } from '@aglit-ai/sdk';
+import {
+  assertMcpCanaryGeneration,
+  assertMcpCanarySdkSupport,
+  createMcpCanarySdkConfig,
+  stopMcpCanaryChild,
+} from './mcp-canary-sdk-config';
 import { RSAOperations, derivePublicKeyFingerprint } from '@aglit-ai/crypto';
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import type { DeviceTunnelTokenApiResponse } from '@aglit-ai/types';
@@ -10,6 +17,9 @@ import { spawn, spawnSync, type ChildProcess } from 'child_process';
 import { pipeline } from 'stream';
 
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
+import { isRetiredGenerationProfile } from './generation-profile-retention';
+import { waitForManagedChromeExtensionReadiness } from './managed-chrome-extension-readiness';
+import { createCandidateDesktopClient } from './candidate-desktop-client';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
@@ -39,6 +49,7 @@ type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed'
 type RuntimeGeneration = {
   id: string;
   appPath: string;
+  developmentEntryPath?: string;
   mainPort: number;
   remotePort: number;
   pid?: number;
@@ -171,7 +182,10 @@ export type SupervisorOptions = {
   firstGenerationRemotePort?: number;
   appPath?: string;
   autostartGeneration?: boolean;
+  /** Immutable local build entry; absent for packaged generations. */
+  developmentEntryPath?: string;
   startTunnel?: boolean;
+  stableMainPort?: number;
   standby?: boolean;
   managedChromeExtension?: boolean;
   managedChromeExtensionSourceDirectory?: string;
@@ -817,8 +831,7 @@ export const countLiveProviderSessionsOwnedByGeneration = (
   let ownedSessionCandidates = sessionIds;
   if (!ownedSessionCandidates) {
     try {
-      ownedSessionCandidates = fs
-        .readdirSync(invocationDir)
+      ownedSessionCandidates = fs.readdirSync(invocationDir)
         .filter(filename => filename.endsWith('.json'))
         .map(filename => filename.slice(0, -5));
     } catch (error) {
@@ -1767,11 +1780,27 @@ export const verifyNativeArtifactProvenance = (
 };
 
 export const resolvePersistentPublisherRelease = (
-  appPath: string
+  appPath: string,
+  compiledEntryPath?: string
 ): { appPath: string; fingerprint: string } | null => {
   const buildInfo = readBuildInfoForAppPath(appPath);
   const fingerprint = buildInfo?.publisherFingerprint?.trim();
-  return fingerprint ? { appPath, fingerprint } : null;
+  if (fingerprint) return { appPath, fingerprint };
+  if (!compiledEntryPath) return null;
+  // Source-built generations have explicit compiled artifacts rather than an
+  // installed app manifest. Fingerprint those same publisher artifacts instead
+  // of looking beside the Electron executable and silently skipping startup.
+  const hash = crypto.createHash('sha256');
+  for (const filename of [
+    'persistent-desktop-publisher.html',
+    'persistent-desktop-publisher-renderer.js',
+    'persistent-desktop-publisher-preload.js',
+  ]) {
+    const artifact = path.join(path.dirname(compiledEntryPath), filename);
+    if (!fs.existsSync(artifact)) return null;
+    hash.update(filename).update(fs.readFileSync(artifact));
+  }
+  return { appPath: compiledEntryPath, fingerprint: hash.digest('hex') };
 };
 
 const PERSISTENT_PUBLISHER_VOLATILE_INPUT_TIMEOUT_MS = 750;
@@ -1798,6 +1827,7 @@ export class RuntimeGenerationSupervisor {
   private readonly storageManager: FileStorageManager;
   private readonly children = new Map<string, ChildProcess>();
   private readonly server: http.Server;
+  private mainServer: http.Server | null = null;
   private managedChromeExtensionServer: http.Server | null = null;
   private managedChromeExtensionRefreshPromise: Promise<ManagedChromeExtensionMetadata | null> | null =
     null;
@@ -1855,7 +1885,9 @@ export class RuntimeGenerationSupervisor {
     this.host = options.host || process.env.REMOTE_ACCESS_HOST || '127.0.0.1';
     this.stableRemotePort =
       options.stableRemotePort ?? readIntEnv('REMOTE_ACCESS_SERVER_PORT', 49118);
-    this.appPath = normalizeManagedAppPath(options.appPath || defaultAppPath());
+    this.appPath = options.developmentEntryPath
+      ? path.resolve(options.appPath || defaultAppPath())
+      : normalizeManagedAppPath(options.appPath || defaultAppPath());
     this.isStandby = options.standby === true;
     this.statePath = path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-generations.json');
     this.storageManager = this.resolveStorageManagerSafe();
@@ -1905,8 +1937,7 @@ export class RuntimeGenerationSupervisor {
       this.latestQueuedVolatileInputs.set(volatileInputKey, {
         request: { ...request },
         packet: coalescePublisherInput(
-          this.latestQueuedVolatileInputs.get(volatileInputKey)?.packet,
-          packet
+          this.latestQueuedVolatileInputs.get(volatileInputKey)?.packet, packet
         ),
       });
       return;
@@ -2134,12 +2165,15 @@ export class RuntimeGenerationSupervisor {
     // the only live origin for the named tunnel while this replacement supervisor is
     // recovering state. ensureCloudflareTunnel() will preserve a healthy orphaned
     // connector, or replace it after the new connector has verified public health.
-    await this.reapUntrackedAglitAppRoots('startup');
+    if (!this.options.developmentEntryPath) await this.reapUntrackedAglitAppRoots('startup');
 
     if (this.options.autostartGeneration !== false && !this.getActiveGeneration()) {
       await this.ensureActiveGeneration('startup');
+      if (this.options.developmentEntryPath && !this.getActiveGeneration()) {
+        throw new Error('Development generation failed initial readiness');
+      }
     }
-    await this.reapUntrackedAglitAppRoots('post-startup-active-generation');
+    if (!this.options.developmentEntryPath) await this.reapUntrackedAglitAppRoots('post-startup-active-generation');
 
     // After supervisor (re)start, if we loaded/re-attached an "active" generation (pid alive from state),
     // proactively verify its remote health. The child pid being alive does NOT guarantee its
@@ -2149,12 +2183,17 @@ export class RuntimeGenerationSupervisor {
     // (remoteOk false while publicAlias may pass) after supervisor cycles or restarts.
     const activeOnStart = this.getActiveGeneration();
     const initialPublisherRelease = resolvePersistentPublisherRelease(
-      activeOnStart?.appPath ?? this.appPath
+      activeOnStart?.appPath ?? this.appPath,
+      activeOnStart?.developmentEntryPath ?? this.options.developmentEntryPath
     );
     if (initialPublisherRelease && this.options.persistentPublisherLifecycle) {
       await this.options.persistentPublisherLifecycle.reconcile(initialPublisherRelease);
     }
     if (activeOnStart) {
+      // Reattaching an existing generation does not promote it. Repair legacy discovery
+      // here too, after claiming the stable listeners, so a supervisor-only upgrade
+      // cannot leave clients using an omitted or stale HTTP endpoint indefinitely.
+      this.publishActiveGenerationSdkConfig(activeOnStart, 'startup reattachment');
       setTimeout(() => {
         this.checkGenerationHealth(activeOnStart, {
           includePublicAlias: false,
@@ -2216,6 +2255,27 @@ export class RuntimeGenerationSupervisor {
         resolve();
       });
     });
+    if (this.options.stableMainPort && this.options.stableMainPort !== this.stableRemotePort) {
+      this.mainServer = http.createServer((req, res) => {
+        void this.handleRequest(req, res).catch(() => {
+          if (!res.headersSent) res.writeHead(502);
+          res.end();
+        });
+      });
+      this.mainServer.on('upgrade', (req, socket, head) => {
+        void this.handleUpgrade(req, socket as any, head).catch(() => socket.destroy());
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          this.mainServer!.once('error', reject);
+          this.mainServer!.listen(this.options.stableMainPort, this.host, resolve);
+        });
+        configureRemoteAccessServerTimeouts(this.mainServer);
+      } catch (error) {
+        this.server.close();
+        throw error;
+      }
+    }
   }
 
   private isManagedChromeExtensionEnabled(): boolean {
@@ -2256,11 +2316,19 @@ export class RuntimeGenerationSupervisor {
 
   async refreshManagedChromeExtension(
     sourceDirectory = this.options.managedChromeExtensionSourceDirectory ||
-      path.join(this.appPath, 'Contents', 'Resources', 'chrome-extension')
+      path.join(
+        this.getActiveGeneration()?.appPath ?? this.appPath,
+        'Contents',
+        'Resources',
+        'chrome-extension'
+      )
   ): Promise<ManagedChromeExtensionMetadata | null> {
     if (!this.isManagedChromeExtensionEnabled() || this.isStandby) return null;
     if (this.managedChromeExtensionRefreshPromise) {
-      return this.managedChromeExtensionRefreshPromise;
+      // A promotion may request a newer source while startup is packaging the
+      // previous one. Wait for that write, then process this request's source.
+      await this.managedChromeExtensionRefreshPromise.catch(() => undefined);
+      return this.refreshManagedChromeExtension(sourceDirectory);
     }
     const port =
       this.options.managedChromeExtensionUpdatePort ??
@@ -2353,6 +2421,11 @@ export class RuntimeGenerationSupervisor {
 
   async close(): Promise<void> {
     this.isClosing = true;
+    if (this.mainServer) {
+      this.mainServer.close();
+      this.mainServer.closeAllConnections?.();
+      this.mainServer = null;
+    }
     if (this.reapTimer) {
       clearInterval(this.reapTimer);
       this.reapTimer = null;
@@ -2400,7 +2473,9 @@ export class RuntimeGenerationSupervisor {
       await terminateCloudflaredConnectorPids([this.adoptedTunnelPid]);
       this.adoptedTunnelPid = null;
     }
-    await terminateStaleSupervisorCloudflareConnectors({ keepPid: null });
+    if (!this.options.developmentEntryPath) {
+      await terminateStaleSupervisorCloudflareConnectors({ keepPid: null });
+    }
     for (const child of this.children.values()) {
       await terminateProcessTree(child.pid);
     }
@@ -2750,7 +2825,11 @@ export class RuntimeGenerationSupervisor {
 
   private publishActiveGenerationSdkConfig(generation: RuntimeGeneration, reason: string): void {
     try {
-      publishLocalSdkConfigForGeneration(generation.id, generation.appPath);
+      publishLocalSdkConfigForGeneration(
+        generation.id,
+        generation.appPath,
+        this.options.stableMainPort ?? this.stableRemotePort
+      );
     } catch (error) {
       console.warn(
         `[DeploySupervisor] Failed to publish SDK IPC config for active generation ${generation.id} during ${reason}:`,
@@ -2762,11 +2841,11 @@ export class RuntimeGenerationSupervisor {
   private nextPortPair(): { mainPort: number; remotePort: number } {
     const baseMainPort = readIntEnv(
       'AGLIT_RUNTIME_SUPERVISOR_GENERATION_MAIN_PORT_BASE',
-      DEFAULT_MAIN_PORT
+      this.options.firstGenerationMainPort ?? DEFAULT_MAIN_PORT
     );
     const baseRemotePort = readIntEnv(
       'AGLIT_RUNTIME_SUPERVISOR_GENERATION_REMOTE_PORT_BASE',
-      DEFAULT_REMOTE_PORT
+      this.options.firstGenerationRemotePort ?? DEFAULT_REMOTE_PORT
     );
     const used = new Set<number>();
     for (const generation of Object.values(this.state.generations)) {
@@ -2790,6 +2869,7 @@ export class RuntimeGenerationSupervisor {
   private async spawnGeneration(options: {
     id?: string;
     appPath: string;
+    developmentEntryPath?: string;
     mainPort?: number;
     remotePort?: number;
   }): Promise<RuntimeGeneration> {
@@ -2812,12 +2892,15 @@ export class RuntimeGenerationSupervisor {
     const appPath = options.appPath || this.appPath;
     assertLaunchableAppPath(appPath);
     const executablePath = resolveAppExecutable(appPath);
-    const runtimeRoot = resolveRuntimeRootForAppPath(appPath);
+    const runtimeRoot = this.options.developmentEntryPath
+      ? (process.env.AGLIT_RUNTIME_ROOT || resolveRuntimeRootForAppPath(appPath))
+      : resolveRuntimeRootForAppPath(appPath);
     const bundledPackageResourcesRoot = resolveBundledPackageResourcesRootForAppPath(
       appPath,
       runtimeRoot
     );
-    const args = process.argv.filter(
+    const developmentEntryPath = options.developmentEntryPath ?? this.options.developmentEntryPath;
+    const args = developmentEntryPath ? [executablePath, developmentEntryPath] : process.argv.filter(
       arg =>
         arg !== '--aglit-runtime-supervisor' && !arg.startsWith('--js-flags=--max-old-space-size=')
     );
@@ -2825,7 +2908,7 @@ export class RuntimeGenerationSupervisor {
     // Keep candidate parity with the currently stable managed generation until the heavy
     // application bootstrap is split from the stream host.
     args.push('--js-flags=--max-old-space-size=4096');
-    const managedRuntime = isManagedRuntimeSupervisor();
+    const managedRuntime = !this.options.developmentEntryPath && isManagedRuntimeSupervisor();
     const managedDeviceId = getManagedRemoteAccessDeviceId();
     const managedDeviceName = getManagedRemoteAccessDeviceName();
     const niceValue = getManagedGenerationNiceValue();
@@ -2852,6 +2935,10 @@ export class RuntimeGenerationSupervisor {
       cwd: path.dirname(executablePath),
       env: {
         ...process.env,
+        ...(developmentEntryPath ? {
+          NODE_ENV: 'development',
+          AGLIT_ELECTRON_DIST_DIR: path.resolve(path.dirname(developmentEntryPath), '../..'),
+        } : {}),
         AGLIT_SUPERVISED_GENERATION: '1',
         ...(managedRuntime
           ? {
@@ -2946,6 +3033,7 @@ export class RuntimeGenerationSupervisor {
     const generation: RuntimeGeneration = {
       id,
       appPath,
+      ...(developmentEntryPath ? { developmentEntryPath } : {}),
       mainPort: ports.mainPort,
       remotePort: ports.remotePort,
       pid: child.pid,
@@ -3100,6 +3188,9 @@ export class RuntimeGenerationSupervisor {
         (await this.spawnGeneration({
           id: `gen-${Date.now().toString(36)}-recovery`,
           appPath: recoveryAppPath,
+          developmentEntryPath: reason === 'startup'
+            ? this.options.developmentEntryPath
+            : seed?.developmentEntryPath,
           mainPort:
             seed?.mainPort ??
             this.options.firstGenerationMainPort ??
@@ -3336,7 +3427,9 @@ export class RuntimeGenerationSupervisor {
         `[DeploySupervisor] Active generation ${failedGeneration.id} ${reason}; restarting from ${failedGeneration.appPath}`
       );
 
-      await prewarmRuntimeBundleForRecovery(failedGeneration.appPath || this.appPath);
+      if (!failedGeneration.developmentEntryPath) {
+        await prewarmRuntimeBundleForRecovery(failedGeneration.appPath || this.appPath);
+      }
 
       const current = this.getActiveGeneration();
       if (current && current.id !== failedGeneration.id) {
@@ -3351,6 +3444,7 @@ export class RuntimeGenerationSupervisor {
         // The canonical app can already contain a newer candidate during rollout, so
         // substituting it here can restart different bytes and break the fallback handoff.
         appPath: failedGeneration.appPath || this.appPath,
+        developmentEntryPath: failedGeneration.developmentEntryPath,
       });
       replacementGenerationId = replacement.id;
       await this.waitForGenerationReady(replacement.id, PROMOTE_TIMEOUT_MS);
@@ -3744,6 +3838,51 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
   }
 
+  /** Local watcher IPC uses the same readiness and drain owner as managed generations. */
+  async replaceDevelopmentGeneration(entryPath: string): Promise<void> {
+    if (!this.options.developmentEntryPath || this.isClosing) {
+      throw new Error('This supervisor does not accept development builds');
+    }
+    if (this.promotionInFlightGenerationId || this.activeRecoveryPromise) {
+      throw new Error('A runtime transition is already in progress');
+    }
+    const buildRoot = path.resolve(path.dirname(this.options.developmentEntryPath), '../../..');
+    const resolvedEntry = await fs.promises.realpath(entryPath);
+    const relative = path.relative(await fs.promises.realpath(buildRoot), resolvedEntry);
+    if (relative.startsWith('..') || path.isAbsolute(relative) || path.basename(resolvedEntry) !== 'main.js') {
+      throw new Error('Development entry must belong to the existing build root');
+    }
+    if (this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.isClosing) {
+      throw new Error('A runtime transition started while validating the build');
+    }
+    const previous = this.getActiveGeneration();
+    const id = `dev-${now().toString(36)}`;
+    this.promotionInFlightGenerationId = id;
+    try {
+      await this.spawnGeneration({ id, appPath: this.appPath, developmentEntryPath: resolvedEntry });
+      await this.waitForGenerationReady(id, PROMOTE_TIMEOUT_MS);
+      await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
+      await this.verifyCandidateMcp(id, undefined, 'candidate');
+      await this.verifyDesktopCaptureReadyBeforePromotion(id, previous?.id ?? null);
+      await this.promoteGeneration(id);
+      console.info(`[DeploySupervisor] ${new Date().toISOString()} Local build ready and selected: ${id}`);
+    } catch (error) {
+      if (this.state.activeGenerationId === id && previous && isGenerationProcessAlive(previous)) {
+        await this.promoteGeneration(previous.id).catch(rollbackError => {
+          console.error('[DeploySupervisor] Local handoff rollback persistence failed', rollbackError);
+        });
+      }
+      if (this.state.activeGenerationId !== id) {
+        this.failGeneration(id, error);
+        await terminateProcessTree(this.children.get(id)?.pid);
+        this.children.delete(id);
+      }
+      throw error;
+    } finally {
+      this.promotionInFlightGenerationId = null;
+    }
+  }
+
   private async waitForGenerationReady(id: string, timeoutMs: number): Promise<RuntimeGeneration> {
     const deadline = now() + timeoutMs;
     const generation = this.state.generations[id];
@@ -3842,7 +3981,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
     await this.persistStateDurably();
     this.publishActiveGenerationSdkConfig(next, 'promotion');
-    void this.refreshManagedChromeExtension(
+    // Explicit managed rollouts already passed the awaited live-extension gate. Recovery and
+    // initial-startup promotions keep this auxiliary refresh non-blocking for core availability.
+    if (!this.options.developmentEntryPath) void this.refreshManagedChromeExtension(
       path.join(next.appPath, 'Contents', 'Resources', 'chrome-extension')
     ).catch(error => {
       console.warn(
@@ -3850,6 +3991,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         error
       );
     });
+
 
     if (previous && previous.id !== id) {
       setTimeout(() => {
@@ -3959,6 +4101,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     await this.verifyCandidateMcp(id, undefined, 'candidate');
     await this.verifyPublicCandidateCanary(id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
     await this.verifyDesktopCaptureReadyBeforePromotion(id, previousId);
+    await this.verifyManagedChromeExtensionBeforePromotion(id);
     await this.promoteGeneration(id);
     try {
       await this.verifyCandidateMcp(id, this.stableRemotePort, 'post-promotion');
@@ -4016,6 +4159,49 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
   }
 
+  private async verifyManagedChromeExtensionBeforePromotion(id: string): Promise<void> {
+    const generation = this.state.generations[id];
+    if (!generation) throw new Error(`Generation not found: ${id}`);
+    if (process.platform !== 'darwin' || !this.isManagedChromeExtensionEnabled() ||
+        this.options.developmentEntryPath || generation.developmentEntryPath) return;
+    const baseline = this.getActiveGeneration();
+    const config = createMcpCanarySdkConfig(resolveLocalSdkConfigPath(), generation.mainPort);
+    try {
+      const metadata = await this.refreshManagedChromeExtension(
+        path.join(generation.appPath, 'Contents', 'Resources', 'chrome-extension')
+      );
+      if (!metadata) throw new Error('Candidate managed extension metadata is unavailable');
+      const client = createCandidateDesktopClient(config.configPath, generation.mainPort);
+      // Both existing endpoints prepare the serving runtime's extension bundle. Keep them
+      // pinned to the candidate so the active baseline cannot overwrite the new source.
+      const ensured = await client.POST('/system/chrome-extension-ensure', { signal: AbortSignal.timeout(15000) });
+      if (ensured.data?.success !== true) {
+        throw new Error(ensured.data?.error || 'Candidate extension ensure did not verify the live bundle');
+      }
+      await waitForManagedChromeExtensionReadiness({
+        expected: metadata,
+        timeoutMs: 120000,
+        readStatus: async () => {
+          const result = await client.GET('/system/chrome-extension-status', { signal: AbortSignal.timeout(15000) });
+          if (!result.data) throw new Error('Candidate extension status endpoint failed');
+          return result.data;
+        },
+      });
+      console.log(`[DeploySupervisor] Managed Chrome extension ${metadata.extensionId} v${metadata.version} verified before promotion of ${id}`);
+    } catch (error) {
+      // The baseline remains active throughout this gate. Restore its update source when
+      // possible, without replacing its process, Chrome profile, or tunnel on failure.
+      if (baseline && baseline.id !== id && this.state.activeGenerationId === baseline.id) {
+        await this.refreshManagedChromeExtension(
+          path.join(baseline.appPath, 'Contents', 'Resources', 'chrome-extension')
+        ).catch(restoreError => console.warn('[DeploySupervisor] Failed to restore baseline extension update source:', restoreError));
+      }
+      throw error;
+    } finally {
+      config.cleanup();
+    }
+  }
+
   private async verifyCandidateMcp(
     id: string,
     targetPort?: number,
@@ -4035,7 +4221,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       throw new Error(`Generation not found: ${id}`);
     }
     const resourcesDirectory = path.join(generation.appPath, 'Contents', 'Resources');
-    const packagedRuntime = ['app.asar.unpacked', 'app']
+    const developmentDist = generation.developmentEntryPath
+      ? path.resolve(path.dirname(generation.developmentEntryPath), '../..')
+      : null;
+    const packagedRuntime = developmentDist ? {
+      resourcesRoot: process.env.AGLIT_RUNTIME_ROOT || developmentDist,
+      nodePath: path.join(developmentDist, 'runtime', process.platform === 'win32' ? 'node.exe' : 'node'),
+      mcpServerPath: path.join(developmentDist, 'desktop-app', 'standalone', 'mcp-stdio-server.js'),
+    } : ['app.asar.unpacked', 'app']
       .map(resourceName => {
         const resourcesRoot = path.join(resourcesDirectory, resourceName);
         return {
@@ -4053,160 +4246,177 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       .find(
         candidate => fs.existsSync(candidate.nodePath) && fs.existsSync(candidate.mcpServerPath)
       );
-    if (!packagedRuntime) {
+    if (!packagedRuntime || !fs.existsSync(packagedRuntime.nodePath) || !fs.existsSync(packagedRuntime.mcpServerPath)) {
       throw new Error(`Generation ${id} is missing its packaged MCP runtime`);
     }
     const { resourcesRoot, nodePath, mcpServerPath } = packagedRuntime;
+    assertMcpCanarySdkSupport(nodePath, resourcesRoot);
     const mcpTargetPort = targetPort ?? generation.mainPort;
-
-    const child = spawn(
-      nodePath,
-      [
-        mcpServerPath,
-        '--agent-id',
-        agentId,
-        '--session-id',
-        `deploy-mcp-canary-${id}-${agentId}`,
-        '--deploy-canary',
-      ],
-      {
-        env: {
-          ...process.env,
-          AGLIT_AGENT_CONFIG: JSON.stringify({
-            displayName: 'Deploy MCP Canary',
-            toolIds: ['p1_system'],
-          }),
-          AGLIT_ENABLE_MCP_FILE_LOG: '0',
-          AGLIT_RUNTIME_SUPERVISOR_PORT: String(mcpTargetPort),
-          AGLIT_SDK_HTTP_BASE_URL: `http://127.0.0.1:${mcpTargetPort}`,
-          AGLIT_SDK_TRANSPORT: 'http',
-          AGLIT_USER_DATA_PATH: PathManager.getUserDataPath(),
-          NODE_ENV: 'production',
-          NODE_PATH: [
-            // Runtime-only bundles keep JavaScript in app.asar.unpacked while Electron's
-            // platform-native optional dependencies (notably Sharp) remain in app/node_modules.
-            // A fresh MCP must see both roots or it can initialize from source successfully but
-            // crash before its first protocol response when the native module is required.
-            path.join(resourcesDirectory, 'app', 'node_modules'),
-            path.join(resourcesDirectory, 'app.asar.unpacked', 'node_modules'),
-            path.join(defaultAppPath(), 'Contents', 'Resources', 'app', 'node_modules'),
-            process.env.NODE_PATH,
-          ]
-            .filter((entry): entry is string => Boolean(entry))
-            .join(path.delimiter),
-        },
-        stdio: ['pipe', 'pipe', 'pipe'],
-      }
-    );
-    const pending = new Map<
-      number,
-      { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }
-    >();
-    let stdoutBuffer = '';
-    let stderr = '';
-    const rejectPending = (error: Error): void => {
-      for (const request of pending.values()) request.reject(error);
-      pending.clear();
-    };
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', chunk => {
-      stdoutBuffer += String(chunk);
-      const lines = stdoutBuffer.split('\n');
-      stdoutBuffer = lines.pop() ?? '';
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        try {
-          const message = JSON.parse(line) as Record<string, unknown>;
-          const responseId = typeof message.id === 'number' ? message.id : null;
-          if (responseId === null) continue;
-          const request = pending.get(responseId);
-          if (!request) continue;
-          pending.delete(responseId);
-          request.resolve(message);
-        } catch {
-          // Ignore non-protocol stdout. The packaged server is expected to keep diagnostics on stderr.
-        }
-      }
-    });
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', chunk => {
-      stderr = `${stderr}${String(chunk)}`.slice(-4_000);
-    });
-    child.once('error', error => rejectPending(error));
-    child.once('exit', (code, signal) => {
-      rejectPending(
-        new Error(`Candidate MCP exited before verification (code=${code}, signal=${signal})`)
-      );
-    });
-
-    let nextId = 1;
-    const request = (method: string, params: Record<string, unknown> = {}) => {
-      const requestId = nextId++;
-      return new Promise<Record<string, unknown>>((resolve, reject) => {
-        pending.set(requestId, { resolve, reject });
-        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params })}\n`);
-      });
-    };
-    const withMcpTimeout = <T>(promise: Promise<T>, label: string): Promise<T> =>
-      Promise.race([
-        promise,
-        new Promise<T>((_, reject) => {
-          const timer = setTimeout(
-            () => reject(new Error(`${label} timed out after ${MCP_CANARY_VERIFY_TIMEOUT_MS}ms`)),
-            MCP_CANARY_VERIFY_TIMEOUT_MS
-          );
-          timer.unref?.();
-        }),
-      ]);
-
+    const probeConfig = createMcpCanarySdkConfig(resolveLocalSdkConfigPath(), mcpTargetPort);
     try {
-      const initialized = await withMcpTimeout(
-        request('initialize', {
-          protocolVersion: '2025-06-18',
-          capabilities: {},
-          clientInfo: { name: 'aglit-deploy-mcp-canary', version: '1.0.0' },
-        }),
-        'Candidate MCP initialize'
-      );
-      if (initialized.error) {
-        throw new Error(`Candidate MCP initialize failed: ${JSON.stringify(initialized.error)}`);
-      }
-      child.stdin.write(
-        `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`
-      );
-      const listed = await withMcpTimeout(request('tools/list'), 'Candidate MCP tools/list');
-      const tools =
-        (listed.result as { tools?: Array<{ name?: string }> } | undefined)?.tools ?? [];
-      if (!tools.some(tool => tool.name === 'p1_system')) {
-        throw new Error('Candidate MCP tools/list did not expose p1_system');
-      }
-      const called = await withMcpTimeout(
-        request('tools/call', {
-          name: 'p1_system',
-          arguments: {
-            action: 'computer_metrics',
-            x_aglit_ai_tool_reason: 'Verifying candidate MCP before deploy promotion',
-          },
-        }),
-        'Candidate MCP read-only tool call'
-      );
-      const callResult = called.result as { isError?: boolean } | undefined;
-      if (called.error || callResult?.isError) {
-        throw new Error(
-          `Candidate MCP read-only tool call failed: ${JSON.stringify(called.error ?? called.result)}`
+      const assertTargetGeneration = async () => {
+        const result = await fetchJsonResult<unknown>(
+          `http://127.0.0.1:${mcpTargetPort}/health`,
+          MCP_CANARY_VERIFY_TIMEOUT_MS
         );
-      }
-      console.log(`[DeploySupervisor] MCP verified for ${id} (${phase}, agent=${agentId})`);
-    } catch (error) {
-      const detail = stderr.trim().split('\n').slice(-8).join(' | ');
-      throw new Error(
-        `MCP verification failed for ${id} (${phase}, agent=${agentId}): ${
-          error instanceof Error ? error.message : String(error)
-        }${detail ? ` (${detail})` : ''}`
+        if (!result.ok) throw new Error(`MCP canary target health failed for ${id}`);
+        assertMcpCanaryGeneration(result.data, id);
+      };
+      await assertTargetGeneration();
+
+      const child = spawn(
+        nodePath,
+        [
+          mcpServerPath,
+          '--agent-id',
+          agentId,
+          '--session-id',
+          `deploy-mcp-canary-${id}-${agentId}`,
+          '--deploy-canary',
+        ],
+        {
+          env: {
+            ...process.env,
+            AGLIT_AGENT_CONFIG: JSON.stringify({
+              displayName: 'Deploy MCP Canary',
+              toolIds: ['p1_system'],
+            }),
+            AGLIT_ENABLE_MCP_FILE_LOG: '0',
+            AGLIT_SDK_IPC_CONFIG_PATH: probeConfig.configPath,
+            AGLIT_RUNTIME_SUPERVISOR_PORT: String(mcpTargetPort),
+            AGLIT_SDK_HTTP_BASE_URL: `http://127.0.0.1:${mcpTargetPort}`,
+            AGLIT_SDK_TRANSPORT: 'http',
+            AGLIT_USER_DATA_PATH: PathManager.getUserDataPath(),
+            NODE_ENV: developmentDist ? 'development' : 'production',
+            ...(developmentDist ? { AGLIT_ELECTRON_DIST_DIR: developmentDist } : {}),
+            NODE_PATH: [
+              // Runtime-only bundles keep JavaScript in app.asar.unpacked while Electron's
+              // platform-native optional dependencies (notably Sharp) remain in app/node_modules.
+              // A fresh MCP must see both roots or it can initialize from source successfully but
+              // crash before its first protocol response when the native module is required.
+              path.join(resourcesDirectory, 'app', 'node_modules'),
+              path.join(resourcesDirectory, 'app.asar.unpacked', 'node_modules'),
+              path.join(defaultAppPath(), 'Contents', 'Resources', 'app', 'node_modules'),
+              process.env.NODE_PATH,
+            ]
+              .filter((entry): entry is string => Boolean(entry))
+              .join(path.delimiter),
+          },
+          stdio: ['pipe', 'pipe', 'pipe'],
+        }
       );
+      const pending = new Map<
+        number,
+        { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }
+      >();
+      let stdoutBuffer = '';
+      let stderr = '';
+      const rejectPending = (error: Error): void => {
+        for (const request of pending.values()) request.reject(error);
+        pending.clear();
+      };
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', chunk => {
+        stdoutBuffer += String(chunk);
+        const lines = stdoutBuffer.split('\n');
+        stdoutBuffer = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const message = JSON.parse(line) as Record<string, unknown>;
+            const responseId = typeof message.id === 'number' ? message.id : null;
+            if (responseId === null) continue;
+            const request = pending.get(responseId);
+            if (!request) continue;
+            pending.delete(responseId);
+            request.resolve(message);
+          } catch {
+            // Ignore non-protocol stdout. The packaged server is expected to keep diagnostics on stderr.
+          }
+        }
+      });
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', chunk => {
+        stderr = `${stderr}${String(chunk)}`.slice(-4_000);
+      });
+      child.once('error', error => rejectPending(error));
+      child.once('exit', (code, signal) => {
+        rejectPending(
+          new Error(`Candidate MCP exited before verification (code=${code}, signal=${signal})`)
+        );
+      });
+
+      let nextId = 1;
+      const request = (method: string, params: Record<string, unknown> = {}) => {
+        const requestId = nextId++;
+        return new Promise<Record<string, unknown>>((resolve, reject) => {
+          pending.set(requestId, { resolve, reject });
+          child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params })}\n`);
+        });
+      };
+      const withMcpTimeout = <T>(promise: Promise<T>, label: string): Promise<T> =>
+        Promise.race([
+          promise,
+          new Promise<T>((_, reject) => {
+            const timer = setTimeout(
+              () => reject(new Error(`${label} timed out after ${MCP_CANARY_VERIFY_TIMEOUT_MS}ms`)),
+              MCP_CANARY_VERIFY_TIMEOUT_MS
+            );
+            timer.unref?.();
+          }),
+        ]);
+
+      try {
+        const initialized = await withMcpTimeout(
+          request('initialize', {
+            protocolVersion: '2025-06-18',
+            capabilities: {},
+            clientInfo: { name: 'aglit-deploy-mcp-canary', version: '1.0.0' },
+          }),
+          'Candidate MCP initialize'
+        );
+        if (initialized.error) {
+          throw new Error(`Candidate MCP initialize failed: ${JSON.stringify(initialized.error)}`);
+        }
+        child.stdin.write(
+          `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`
+        );
+        const listed = await withMcpTimeout(request('tools/list'), 'Candidate MCP tools/list');
+        const tools =
+          (listed.result as { tools?: Array<{ name?: string }> } | undefined)?.tools ?? [];
+        if (!tools.some(tool => tool.name === 'p1_system')) {
+          throw new Error('Candidate MCP tools/list did not expose p1_system');
+        }
+        const called = await withMcpTimeout(
+          request('tools/call', {
+            name: 'p1_system',
+            arguments: {
+              action: 'computer_metrics',
+              x_aglit_ai_tool_reason: 'Verifying candidate MCP before deploy promotion',
+            },
+          }),
+          'Candidate MCP read-only tool call'
+        );
+        const callResult = called.result as { isError?: boolean } | undefined;
+        if (called.error || callResult?.isError) {
+          throw new Error(
+            `Candidate MCP read-only tool call failed: ${JSON.stringify(called.error ?? called.result)}`
+          );
+        }
+        await assertTargetGeneration();
+        console.log(`[DeploySupervisor] MCP verified for ${id} (${phase}, agent=${agentId})`);
+      } catch (error) {
+        const detail = stderr.trim().split('\n').slice(-8).join(' | ');
+        throw new Error(
+          `MCP verification failed for ${id} (${phase}, agent=${agentId}): ${
+            error instanceof Error ? error.message : String(error)
+          }${detail ? ` (${detail})` : ''}`
+        );
+      } finally {
+        await stopMcpCanaryChild(child);
+      }
     } finally {
-      child.stdin.destroy();
-      child.kill('SIGTERM');
+      probeConfig.cleanup();
     }
   }
 
@@ -4512,11 +4722,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const tunnelProcess = provider.spawnTunnel({
         localPort: this.stableRemotePort,
         targetHost: `http://127.0.0.1:${this.stableRemotePort}`,
-        persistentLogPath: path.join(
-          PathManager.getUserDataPath(),
-          'logs',
-          'cloudflare-connector.log'
-        ),
+        persistentLogPath: path.join(PathManager.getUserDataPath(), 'logs', 'cloudflare-connector.log'),
         metadata: {
           purpose: 'user-remote-access',
           deviceId,
@@ -4999,6 +5205,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             boundedGenerationHandoff: true,
             standbyPreflight: true,
             mcpCanaryVerifyTimeoutMs: MCP_CANARY_VERIFY_TIMEOUT_MS,
+            pinnedMcpSdkConfigVersion: 1,
+            stableSdkHttpPublicationVersion: 2,
+            retiredGenerationProfileRetentionVersion: 1,
+            managedChromeExtensionReadinessVersion: 2,
           },
           process: {
             pid: process.pid,
@@ -5268,7 +5478,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             `Generation promotion did not activate requested generation ${promotionOutcome.requestedGenerationId}; active generation is ${promotionOutcome.activeGenerationId ?? 'none'}`
           );
         }
-        const publisherRelease = resolvePersistentPublisherRelease(generation.appPath);
+        const publisherRelease = resolvePersistentPublisherRelease(
+          generation.appPath,
+          generation.developmentEntryPath ?? this.options.developmentEntryPath
+        );
         if (publisherRelease && this.options.persistentPublisherLifecycle) {
           // The publisher is supervisor-owned and intentionally survives runtime generations.
           // reconcile() records the newest release for crash recovery without recycling a live
@@ -5517,7 +5730,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   ): void {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     const isLongLivedRequest = isLongLivedRemoteProxyRequest(req.url || '', req.headers.accept);
-    const targetPort = requiresLocalSdkAuthorization(url.pathname)
+    const targetPort = req.socket.localPort === this.options.stableMainPort || requiresLocalSdkAuthorization(url.pathname)
       ? generation.mainPort
       : generation.remotePort;
     const headers: http.OutgoingHttpHeaders = {
@@ -5635,12 +5848,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       socket.destroy?.();
       return;
     }
+    const targetPort = req.socket.localPort === this.options.stableMainPort
+      ? generation.mainPort
+      : generation.remotePort;
     const upstream = http.request({
       host: '127.0.0.1',
-      port: generation.remotePort,
+      port: targetPort,
       method: req.method,
       path: req.url,
-      headers: { ...req.headers, host: `127.0.0.1:${generation.remotePort}` },
+      headers: { ...req.headers, host: `127.0.0.1:${targetPort}` },
       agent: generationProxyAgent,
     });
     upstream.on('upgrade', (upstreamRes, upstreamSocket, upstreamHead) => {
@@ -5737,14 +5953,20 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (
         removed >= ORPHAN_GENERATION_PROFILE_CLEANUP_LIMIT ||
         !entry.isDirectory() ||
-        (!entry.name.startsWith('gen-') && !entry.name.startsWith('deploy-')) ||
         retainedGenerationIds.has(entry.name)
       ) {
         continue;
       }
       const profilePath = path.join(profileRoot, entry.name);
       try {
-        if (fs.statSync(profilePath).mtimeMs > cutoff) {
+        if (
+          !isRetiredGenerationProfile({
+            name: entry.name,
+            modifiedAt: fs.statSync(profilePath).mtimeMs,
+            cutoff,
+            retainedGenerationIds,
+          })
+        ) {
           continue;
         }
         await removePathRecursive(profilePath);
@@ -5765,7 +5987,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async reapUntrackedAglitAppRoots(reason: string): Promise<number> {
-    if (process.platform !== 'darwin' || !isManagedRuntimeSupervisor()) {
+    if (this.options.developmentEntryPath || process.platform !== 'darwin' || !isManagedRuntimeSupervisor()) {
       return 0;
     }
 
@@ -5875,6 +6097,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (!force && countLiveProviderSessionsOwnedByGeneration(generation) > 0) {
         continue;
       }
+      if (!force && this.options.developmentEntryPath &&
+          generation.requiresReplacementWebRtcPeer &&
+          (generation.connectedWebRtcPeerSessionIds?.length ?? 0) > 0) {
+        continue;
+      }
 
       this.retiringGenerationIds.add(generation.id);
       try {
@@ -5883,11 +6110,22 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         if (!electronExited && !force) {
           continue;
         }
-        reapRetiredGenerationHelpers(generation.appPath);
+        // Local generations share an Electron executable; path-wide helper cleanup
+        // would also match the active generation and stable publisher.
+        if (!generation.developmentEntryPath) reapRetiredGenerationHelpers(generation.appPath);
         this.children.delete(generation.id);
         generation.status = 'stopped';
         generation.stoppedAt = now();
         generation.requiresReplacementWebRtcPeer = false;
+        if (generation.developmentEntryPath && this.options.developmentEntryPath &&
+            generation.developmentEntryPath !== this.options.developmentEntryPath) {
+          const buildRoot = path.resolve(path.dirname(this.options.developmentEntryPath), '../../..');
+          const generationRoot = path.resolve(path.dirname(generation.developmentEntryPath), '../..');
+          const relativeRoot = path.relative(buildRoot, generationRoot);
+          if (relativeRoot && !relativeRoot.startsWith('..') && !path.isAbsolute(relativeRoot)) {
+            await removePathRecursive(generationRoot);
+          }
+        }
         for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
           if (generationId === generation.id) {
             delete this.state.sessionPins[key];

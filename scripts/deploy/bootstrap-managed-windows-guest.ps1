@@ -3,6 +3,25 @@ param(
   [string]$VmName,
   [string]$GuestUser = 'aglit',
   [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
+  [switch]$DevelopmentToolchainOnly,
+  [switch]$InstallCandidateDependencies,
+  [string]$RuntimeUserHome = 'C:\Users\User',
+  [string]$NodeInstallerScriptPath = '',
+  [string]$PnpmVersion = '11.3.0',
+  [string]$CandidateSourceBundlePath = '',
+  [string]$CandidateSourcePatchPath = '',
+  [string]$CandidateSourceFollowupArchivePath = '',
+  [switch]$StartCandidateApi,
+  [switch]$VerifyCandidateApi,
+  [switch]$RestartCandidateApi,
+  [switch]$StartCandidateModelProxy,
+  [string]$GitHubPrivateKeyPath = '',
+  [string]$GitHubKnownHostsPath = '',
+  [int]$CandidateManagerForwardPort = 0,
+  [string]$CandidateDeviceId = '',
+  [string]$CandidatePublicApiUrl = '',
+  [string]$CandidateNewSourceArchivePath = '',
+  [string]$ExpectedCandidateCommit = '',
   [int]$TargetDiskSizeGb = 200,
   [int]$TargetDisplayWidth = 1440,
   [int]$TargetDisplayHeight = 900
@@ -180,6 +199,452 @@ function Ensure-ManagedWindowsVmRunning {
   } while ((Get-Date) -lt $deadline)
 
   throw "VM $VmName did not become ready for PowerShell Direct bootstrap"
+}
+
+if (($InstallCandidateDependencies -or $StartCandidateApi -or $VerifyCandidateApi) -and -not $DevelopmentToolchainOnly) {
+  throw 'Candidate dependency setup requires DevelopmentToolchainOnly.'
+}
+if ($StartCandidateModelProxy -and -not $StartCandidateApi) { throw 'Candidate model proxy setup requires StartCandidateApi.' }
+if ($GitHubPrivateKeyPath -or $GitHubKnownHostsPath) {
+  if (-not $DevelopmentToolchainOnly -or -not (Test-Path -LiteralPath $GitHubPrivateKeyPath -PathType Leaf) -or -not (Test-Path -LiteralPath $GitHubKnownHostsPath -PathType Leaf)) {
+    throw 'GitHub access setup requires development mode, an explicit private key file, and verified GitHub known-host entries.'
+  }
+}
+
+if ($DevelopmentToolchainOnly) {
+  if (-not (Test-Path -LiteralPath $NodeInstallerScriptPath -PathType Leaf)) {
+    throw 'Development toolchain setup requires the existing scripts/install/install-node-runtime.js payload.'
+  }
+  $candidates = Get-GuestCredentialCandidates -PreferredUser $GuestUser -Password $GuestPassword -DomainPrefixes @($VmName)
+  $access = Resolve-WorkingGuestCredential -VmName $VmName -Candidates $candidates
+  $session = New-PSSession -VMName $VmName -Credential $access.Credential
+  try {
+    if ($GitHubPrivateKeyPath) {
+      $githubStage = Invoke-Command -Session $session -ArgumentList $RuntimeUserHome -ScriptBlock {
+        param($runtimeHome)
+        if ($env:USERNAME -ine (Split-Path $runtimeHome -Leaf)) {
+          throw 'GitHub setup must connect as the runtime user so repository access is verified with the employee identity.'
+        }
+        $directory = Join-Path $runtimeHome '.ssh'
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
+        $stage = Join-Path $directory ('aglit-github-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $stage | Out-Null
+        $owner = New-Object Security.Principal.NTAccount((Split-Path $runtimeHome -Leaf))
+        $acl = New-Object Security.AccessControl.DirectorySecurity
+        $acl.SetOwner($owner)
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($identity in @($owner, (New-Object Security.Principal.SecurityIdentifier('S-1-5-18')), (New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')))) {
+          $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($identity, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+        }
+        Set-Acl -LiteralPath $stage -AclObject $acl
+        $stage
+      }
+      try {
+        Copy-Item -LiteralPath $GitHubPrivateKeyPath -Destination (Join-Path $githubStage 'key') -ToSession $session
+        Copy-Item -LiteralPath $GitHubKnownHostsPath -Destination (Join-Path $githubStage 'known_hosts') -ToSession $session
+        Invoke-Command -Session $session -ArgumentList $RuntimeUserHome, $githubStage -ScriptBlock {
+          param($runtimeHome, $stage)
+          $sshRoot = Join-Path $runtimeHome '.ssh'
+          $key = Join-Path $sshRoot 'aglit-github'
+          $knownHosts = Join-Path $sshRoot 'aglit-github-known-hosts'
+          $stagedKey = Join-Path $stage 'key'
+          if ((Test-Path -LiteralPath $key) -and (Get-FileHash -LiteralPath $key).Hash -ne (Get-FileHash -LiteralPath $stagedKey).Hash) {
+            throw 'An existing GitHub key differs; it has been preserved.'
+          }
+          $owner = New-Object Security.Principal.NTAccount((Split-Path $runtimeHome -Leaf))
+          $acl = New-Object Security.AccessControl.FileSecurity
+          $acl.SetOwner($owner)
+          $acl.SetAccessRuleProtection($true, $false)
+          $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($owner, 'FullControl', 'Allow')))
+          # Keep the restrictive file ACL when moving out of the protected stage;
+          # copying into .ssh first would briefly inherit a wider destination ACL.
+          Set-Acl -LiteralPath $stagedKey -AclObject $acl
+          Move-Item -LiteralPath $stagedKey -Destination $key -Force
+          Copy-Item -LiteralPath (Join-Path $stage 'known_hosts') -Destination $knownHosts
+          $git = Join-Path $runtimeHome 'Tools\AglitDevelopment\git\cmd\git.exe'
+          if (-not (Test-Path -LiteralPath $git)) { $git = (Get-Command git.exe -ErrorAction Stop).Source }
+          $ssh = Join-Path $env:WINDIR 'System32\OpenSSH\ssh.exe'
+          if (-not (Test-Path -LiteralPath $ssh)) { throw 'The existing Windows OpenSSH client is required.' }
+          $sshCommand = '"' + $ssh.Replace('\', '/') + '" -i "' + $key.Replace('\', '/') + '" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="' + $knownHosts.Replace('\', '/') + '"'
+          $repo = Join-Path $runtimeHome 'Projects\aglit-ai'
+          & $git -C $repo config core.sshCommand $sshCommand
+          if ($LASTEXITCODE -ne 0) { throw 'Could not configure repository GitHub SSH access.' }
+          & $git -C $repo ls-remote origin HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub repository access verification failed.' }
+          $installedAcl = Get-Acl -LiteralPath $key
+          if (-not $installedAcl.AreAccessRulesProtected -or @($installedAcl.Access).Count -ne 1 -or $installedAcl.Access[0].IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -ne $owner.Translate([Security.Principal.SecurityIdentifier]).Value) {
+            throw 'Installed GitHub key access does not match the runtime-user-only policy.'
+          }
+          Write-Output 'GitHub SSH repository access verified for the runtime user.'
+          Write-Output 'GitHub private key ACL verified: runtime user only, inheritance disabled.'
+        }
+      } finally {
+        Invoke-Command -Session $session -ArgumentList $githubStage -ScriptBlock {
+          param($stage)
+          Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop
+          if (Test-Path -LiteralPath $stage) { throw 'Guest GitHub credential staging cleanup failed.' }
+          Write-Output 'Guest GitHub credential staging removed.'
+        }
+      }
+    }
+    $candidateBindHost = '127.0.0.1'
+    $candidateGateway = ''
+    if ($CandidateManagerForwardPort -gt 0) {
+      if ($CandidateManagerForwardPort -lt 1024 -or $CandidateManagerForwardPort -gt 65535) { throw 'Invalid candidate manager forward port.' }
+      $network = Invoke-Command -Session $session -ScriptBlock {
+        $route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1
+        $ip = Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $route.InterfaceIndex | Where-Object { $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1
+        @{ guestIp = $ip.IPAddress; gateway = $route.NextHop }
+      }
+      if (-not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -EQ $network.gateway)) { throw 'Candidate gateway is not an address on this managed host.' }
+      $candidateBindHost = $network.guestIp
+      $candidateGateway = $network.gateway
+      & netsh.exe interface portproxy add v4tov4 "listenaddress=$candidateGateway" "listenport=$CandidateManagerForwardPort" connectaddress=127.0.0.1 "connectport=$CandidateManagerForwardPort" | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw 'Candidate manager host proxy setup failed.' }
+      Remove-NetFirewallRule -Name 'AglitCandidateManagerGateway' -ErrorAction SilentlyContinue
+      New-NetFirewallRule -Name 'AglitCandidateManagerGateway' -DisplayName 'Aglit candidate manager gateway' -Direction Inbound -Action Allow -Protocol TCP -LocalAddress $candidateGateway -LocalPort $CandidateManagerForwardPort -RemoteAddress $candidateBindHost | Out-Null
+      if (-not $CandidatePublicApiUrl) { $CandidatePublicApiUrl = "http://${candidateGateway}:$CandidateManagerForwardPort" }
+    }
+    $toolsRoot = Join-Path $RuntimeUserHome 'Tools\AglitDevelopment'
+    Invoke-Command -Session $session -ScriptBlock { param($root) New-Item -ItemType Directory -Path $root -Force | Out-Null } -ArgumentList $toolsRoot
+    $installerDestination = Join-Path $toolsRoot 'install-node-runtime.js'
+    Copy-Item -LiteralPath $NodeInstallerScriptPath -Destination $installerDestination -ToSession $session -Force
+    $sourceFiles = @{}
+    foreach ($entry in @(
+      @{ name = 'bundle'; source = $CandidateSourceBundlePath; target = 'candidate-source.bundle' },
+      @{ name = 'patch'; source = $CandidateSourcePatchPath; target = 'candidate-source.patch' },
+      @{ name = 'followup'; source = $CandidateSourceFollowupArchivePath; target = 'candidate-source-followup.tar.gz' },
+      @{ name = 'newSource'; source = $CandidateNewSourceArchivePath; target = 'candidate-new-source.tar.gz' }
+    )) {
+      if (-not [string]::IsNullOrWhiteSpace($entry.source)) {
+        if (-not (Test-Path -LiteralPath $entry.source -PathType Leaf)) { throw 'Candidate source payload is missing.' }
+        $destination = Join-Path $toolsRoot $entry.target
+        $guestFileService = Get-VMIntegrationService -VMName $VmName -Name 'Guest Service Interface' -ErrorAction SilentlyContinue
+        if ($guestFileService -and $guestFileService.Enabled) {
+          Copy-VMFile -VMName $VmName -SourcePath $entry.source -DestinationPath $destination -FileSource Host -CreateFullPath -Force
+        } else {
+          Copy-Item -LiteralPath $entry.source -Destination $destination -ToSession $session -Force
+        }
+        $sourceFiles[$entry.name] = @{ path = $destination; sha256 = (Get-FileHash -LiteralPath $entry.source -Algorithm SHA256).Hash }
+      }
+    }
+    Invoke-Command -Session $session -ArgumentList $RuntimeUserHome, $toolsRoot, $installerDestination, $PnpmVersion, $sourceFiles, $ExpectedCandidateCommit, $InstallCandidateDependencies.IsPresent, $StartCandidateApi.IsPresent, $CandidateDeviceId, $CandidatePublicApiUrl, $VerifyCandidateApi.IsPresent, $candidateBindHost, $candidateGateway, $RestartCandidateApi.IsPresent, $StartCandidateModelProxy.IsPresent -ScriptBlock {
+      param($runtimeHome, $toolsRoot, $installer, $pnpmVersion, $sourceFiles, $expectedCommit, $installDependencies, $startCandidateApi, $candidateDeviceId, $candidatePublicApiUrl, $verifyCandidateApi, $candidateBindHost, $candidateGateway, $restartCandidateApi, $startCandidateModelProxy)
+      $ErrorActionPreference = 'Stop'
+      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+      $resources = Join-Path $runtimeHome 'Apps\Aglit AI Prod\resources'
+      $bundledNode = Join-Path $resources 'app.asar.unpacked\dist-electron\runtime\node.exe'
+      if (-not (Test-Path -LiteralPath $bundledNode)) { throw 'Installed Windows Node runtime is unavailable.' }
+      $env:NODE_ENV = 'development'
+      $env:AGLIT_USER_DATA_PATH = Join-Path $runtimeHome 'AppData\Roaming\Aglit AI (Dev)'
+      & $bundledNode -e 'process.resourcesPath=process.argv[1];require(process.argv[2]).ensureNodeRuntime().then(ok=>process.exit(ok?0:1))' $resources $installer
+      if ($LASTEXITCODE -ne 0) { throw 'Existing Node runtime installer failed.' }
+      $node = Join-Path $env:AGLIT_USER_DATA_PATH 'runtime\node.exe'
+      $gitRoot = Join-Path $toolsRoot 'git'
+      $git = Join-Path $gitRoot 'cmd\git.exe'
+      function Invoke-CandidateGit {
+        param([string[]]$GitArguments)
+        # Windows PowerShell remoting treats native stderr progress as an error
+        # under Stop. Preserve diagnostics as text and use Git's exit status.
+        $savedPreference = $ErrorActionPreference
+        try {
+          $ErrorActionPreference = 'Continue'
+          $nativeOutput = & $git @GitArguments 2>&1
+          $nativeExitCode = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $savedPreference }
+        $nativeOutput | ForEach-Object { $_.ToString() }
+        if ($nativeExitCode -ne 0) {
+          $diagnostic = ($nativeOutput | ForEach-Object { $_.ToString() }) -join "`n"
+          throw "Candidate Git failed with exit code ${nativeExitCode}: $diagnostic"
+        }
+      }
+      if (-not (Test-Path -LiteralPath $git)) {
+        $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/git-for-windows/git/releases/latest'
+        $asset = @($release.assets | Where-Object { $_.name -match '^MinGit-[0-9.]+-64-bit\.zip$' })
+        if ($asset.Count -ne 1 -or $asset[0].digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Official MinGit checksum is unavailable.' }
+        $archive = Join-Path $toolsRoot 'mingit-download.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri $asset[0].browser_download_url -OutFile $archive
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $asset[0].digest.Substring(7)) { throw 'MinGit checksum mismatch.' }
+        Expand-Archive -LiteralPath $archive -DestinationPath $gitRoot -Force
+        Remove-Item -LiteralPath $archive -Force
+      }
+      $pnpmRoot = Join-Path $toolsRoot ('pnpm-' + $pnpmVersion)
+      $pnpmCli = Join-Path $pnpmRoot 'package\bin\pnpm.cjs'
+      if (-not (Test-Path -LiteralPath $pnpmCli)) {
+        $package = Invoke-RestMethod -Uri ('https://registry.npmjs.org/pnpm/' + $pnpmVersion)
+        if ($package.dist.integrity -notmatch '^sha512-[A-Za-z0-9+/=]+$') { throw 'Official pnpm integrity is unavailable.' }
+        $archive = Join-Path $toolsRoot 'pnpm-download.tgz'
+        Invoke-WebRequest -UseBasicParsing -Uri $package.dist.tarball -OutFile $archive
+        $digest = [Security.Cryptography.SHA512]::Create()
+        try { $actual = 'sha512-' + [Convert]::ToBase64String($digest.ComputeHash([IO.File]::ReadAllBytes($archive))) }
+        finally { $digest.Dispose() }
+        if ($actual -ne $package.dist.integrity) { throw 'pnpm integrity mismatch.' }
+        New-Item -ItemType Directory -Path $pnpmRoot -Force | Out-Null
+        & tar.exe -xzf $archive -C $pnpmRoot
+        if ($LASTEXITCODE -ne 0) { throw 'pnpm extraction failed.' }
+        Remove-Item -LiteralPath $archive -Force
+      }
+      $bin = Join-Path $toolsRoot 'bin'
+      New-Item -ItemType Directory -Path $bin -Force | Out-Null
+      [IO.File]::WriteAllText((Join-Path $bin 'pnpm.cmd'), ('@"' + $node + '" "' + $pnpmCli + '" %*' + "`r`n"))
+      $gitVersion = & $git --version
+      if ($LASTEXITCODE -ne 0) { throw 'Git verification failed.' }
+      $actualPnpmVersion = & $node $pnpmCli --version
+      if ($LASTEXITCODE -ne 0 -or $actualPnpmVersion -ne $pnpmVersion) { throw 'pnpm verification failed.' }
+      $candidateRepo = Join-Path (Join-Path $runtimeHome 'Projects') 'aglit-ai'
+      # Source-only candidates materialize generated assets during build: a cold
+      # MinGit installation has no LFS executable or authenticated LFS transport.
+      $env:GIT_LFS_SKIP_SMUDGE = '1'
+      if ($sourceFiles.bundle -or $sourceFiles.patch -or $sourceFiles.newSource) {
+        if (-not $sourceFiles.bundle -or $expectedCommit -notmatch '^[a-f0-9]{40}$') { throw 'Self-contained source bundle and exact expected commit are required.' }
+        foreach ($entry in $sourceFiles.Values) {
+          if ((Get-FileHash -LiteralPath $entry.path -Algorithm SHA256).Hash -ne $entry.sha256) { throw 'Candidate source transfer checksum mismatch.' }
+        }
+        if (Test-Path -LiteralPath (Join-Path $candidateRepo '.git')) {
+          $hasHead = $true
+          try { Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'rev-parse', '--verify', 'HEAD') | Out-Null }
+          catch { $hasHead = $false }
+          if (-not $hasHead) {
+            $origin = Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'config', '--get', 'remote.origin.url')
+            if ($origin -ne $sourceFiles.bundle.path) {
+              throw 'Incomplete candidate is not a clone of this bundle; preserve it and coordinate.'
+            }
+            $preservedClone = $candidateRepo + '.incomplete-' + [Guid]::NewGuid().ToString('N')
+            Move-Item -LiteralPath $candidateRepo -Destination $preservedClone
+            Write-Output "[windows-bootstrap] preserved interrupted candidate at $preservedClone"
+          }
+        }
+        if (-not (Test-Path -LiteralPath $candidateRepo)) {
+          New-Item -ItemType Directory -Path (Split-Path $candidateRepo) -Force | Out-Null
+          # Candidate bundles may contain a shallow HEAD snapshot. Bundle headers do
+          # not retain .git/shallow, so ordinary clone incorrectly traverses parents.
+          Invoke-CandidateGit -GitArguments @('init', $candidateRepo)
+          Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'config', 'core.autocrlf', 'false')
+          Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'config', 'core.longpaths', 'true')
+          Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'remote', 'add', 'origin', $sourceFiles.bundle.path)
+          Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'bundle', 'unbundle', $sourceFiles.bundle.path)
+          [IO.File]::WriteAllText((Join-Path $candidateRepo '.git\shallow'), $expectedCommit + "`n", [Text.Encoding]::ASCII)
+          Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'fsck', '--connectivity-only', $expectedCommit)
+          Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, '-c', 'filter.lfs.process=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.required=false', 'checkout', '--detach', $expectedCommit)
+        }
+        $headCommit = Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'rev-parse', 'HEAD')
+        if ($headCommit -ne $expectedCommit) { throw 'Existing candidate checkout does not match expected source commit; preserve it and coordinate.' }
+        $stampPath = Join-Path (Join-Path $candidateRepo '.git') 'aglit-candidate-source.json'
+        $stamp = @{ commit = $headCommit; patch = $sourceFiles.patch.sha256; newSource = $sourceFiles.newSource.sha256 }
+        $oldStamp = if (Test-Path -LiteralPath $stampPath) { Get-Content -LiteralPath $stampPath -Raw | ConvertFrom-Json } else { $null }
+        $alreadyApplied = $oldStamp -and $oldStamp.commit -eq $stamp.commit -and $oldStamp.patch -eq $stamp.patch -and $oldStamp.newSource -eq $stamp.newSource
+        if (-not $alreadyApplied) {
+          if (@(Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'status', '--porcelain')).Count -gt 0) { throw 'Candidate checkout has changes; source overlay cannot replace concurrent work.' }
+          if ($sourceFiles.patch) {
+            Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'apply', '--check', $sourceFiles.patch.path)
+            Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'apply', $sourceFiles.patch.path)
+          }
+          if ($sourceFiles.newSource) {
+            $members = @(& tar.exe -tzf $sourceFiles.newSource.path)
+            if ($LASTEXITCODE -ne 0 -or @($members | Where-Object { $_.Replace([char]92, [char]47) -match '(^/|(^|/)\.\.(/|$)|^[A-Za-z]:)' }).Count -gt 0) { throw 'Candidate source archive contains unsafe paths.' }
+            & tar.exe -xzf $sourceFiles.newSource.path -C $candidateRepo
+            if ($LASTEXITCODE -ne 0) { throw 'Candidate source archive extraction failed.' }
+          }
+          $stamp | ConvertTo-Json -Compress | Set-Content -LiteralPath $stampPath -Encoding UTF8
+        }
+      }
+      if ($sourceFiles.followup) {
+        if (-not (Test-Path -LiteralPath (Join-Path $candidateRepo '.git\aglit-candidate-source.json'))) {
+          throw 'Follow-up source requires the previously verified candidate checkout.'
+        }
+        if ((Get-FileHash -LiteralPath $sourceFiles.followup.path -Algorithm SHA256).Hash -ne $sourceFiles.followup.sha256) {
+          throw 'Follow-up transfer checksum mismatch.'
+        }
+        $members = @(& tar.exe -tzf $sourceFiles.followup.path)
+        if ($LASTEXITCODE -ne 0 -or @($members | Where-Object { $_.Replace([char]92, [char]47) -match '(^/|(^|/)\.\.(/|$)|^[A-Za-z]:)' }).Count -gt 0) {
+          throw 'Follow-up archive contains unsafe paths.'
+        }
+        $stagedFollowup = Join-Path $toolsRoot ('followup-' + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $stagedFollowup | Out-Null
+        try {
+          & tar.exe -xzf $sourceFiles.followup.path -C $stagedFollowup
+          if ($LASTEXITCODE -ne 0) { throw 'Follow-up archive extraction failed.' }
+          $manifest = Get-Content -LiteralPath (Join-Path $stagedFollowup 'manifest.json') -Raw | ConvertFrom-Json
+          if ($manifest.version -ne 1 -or @($manifest.files).Count -eq 0) { throw 'Invalid follow-up manifest.' }
+          foreach ($entry in $manifest.files) {
+            if (($entry.path -notmatch '^(packages|scripts|docs)/' -and $entry.path -ne 'pnpm-workspace.yaml') -or $entry.path -match '(^|/)\.\.?(/|$)|[:\\]' -or
+                ($null -ne $entry.expectedSha256 -and $entry.expectedSha256 -notmatch '^[a-f0-9]{64}$') -or $entry.sha256 -notmatch '^[a-f0-9]{64}$') {
+              throw 'Invalid follow-up file scope.'
+            }
+            $source = Join-Path $stagedFollowup $entry.path
+            $target = Join-Path $candidateRepo $entry.path
+            $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+            $targetHash = if (Test-Path -LiteralPath $target) { (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() } else { $null }
+            if ($sourceHash -ne $entry.sha256 -or $targetHash -notin @($entry.expectedSha256, $entry.sha256)) {
+              throw "Follow-up would overwrite concurrent source changes: $($entry.path)"
+            }
+          }
+          foreach ($entry in $manifest.files) {
+            Copy-Item -LiteralPath (Join-Path $stagedFollowup $entry.path) -Destination (Join-Path $candidateRepo $entry.path) -Force
+          }
+          Write-Output "[windows-bootstrap] verified and applied $(@($manifest.files).Count) follow-up source files"
+        } finally { Remove-Item -LiteralPath $stagedFollowup -Recurse -Force }
+      }
+      if ($installDependencies) {
+        if (-not (Test-Path -LiteralPath (Join-Path $candidateRepo '.git'))) { throw 'Candidate dependency setup requires a provisioned source checkout.' }
+        $env:Path = $bin + [IO.Path]::PathSeparator + (Split-Path $git) + [IO.Path]::PathSeparator + (Split-Path $node) + [IO.Path]::PathSeparator + $env:Path
+        $env:CI = 'true'
+        function Invoke-CandidatePnpm {
+          param([string[]]$PnpmArguments)
+          $savedPreference = $ErrorActionPreference
+          try {
+            $ErrorActionPreference = 'Continue'
+            & $node $pnpmCli @PnpmArguments 2>&1 | ForEach-Object { $_.ToString() }
+            $nativeExitCode = $LASTEXITCODE
+          } finally { $ErrorActionPreference = $savedPreference }
+          if ($nativeExitCode -ne 0) { throw "Candidate pnpm command failed with exit code $nativeExitCode." }
+        }
+        Push-Location $candidateRepo
+        try {
+          Invoke-CandidatePnpm -PnpmArguments @('--filter', '@aglit-ai/desktop-app...', 'install', '--frozen-lockfile', '--network-concurrency=4', '--child-concurrency=1')
+          Invoke-CandidatePnpm -PnpmArguments @('--filter', '@aglit-ai/desktop-app', 'run', 'build:deps')
+        } finally { Pop-Location }
+      }
+      if ($startCandidateApi) {
+        $registry = Get-Content -LiteralPath (Join-Path $candidateRepo 'packages\public-api\src\worker\managed-device-registry.json') -Raw | ConvertFrom-Json
+        $devices = @($registry | Where-Object { $_.deviceId -eq $candidateDeviceId -and $_.platform -eq 'win' })
+        if ($devices.Count -ne 1) { throw 'An exact registered Windows candidate device is required.' }
+        $device = $devices[0]
+        $candidateData = Join-Path $runtimeHome 'AppData\Roaming\Aglit AI (Dev)'
+        $installedKey = Join-Path $runtimeHome 'AppData\Roaming\Aglit AI\app-rsa-key.pem'
+        $candidateKey = Join-Path $candidateData 'app-rsa-key.pem'
+        $fingerprintCode = 'const fs=require("fs"),c=require("crypto");console.log(c.createHash("sha256").update(c.createPublicKey(fs.readFileSync(process.argv[1])).export({format:"der",type:"spki"})).digest("hex"))'
+        $fingerprintScript = Join-Path $toolsRoot 'candidate-identity-fingerprint.cjs'
+        [IO.File]::WriteAllText($fingerprintScript, $fingerprintCode.Replace('process.argv[1]', 'process.argv[2]'))
+        $installedFingerprint = & $node $fingerprintScript $installedKey
+        if ($LASTEXITCODE -ne 0 -or $installedFingerprint -ne $device.deviceIdentity.publicKeyFingerprint) { throw 'Installed candidate device identity does not match the registry.' }
+        New-Item -ItemType Directory -Path $candidateData -Force | Out-Null
+        if (-not (Test-Path -LiteralPath $candidateKey)) { Copy-Item -LiteralPath $installedKey -Destination $candidateKey }
+        $candidateFingerprint = & $node $fingerprintScript $candidateKey
+        if ($LASTEXITCODE -ne 0 -or $candidateFingerprint -ne $installedFingerprint) { throw 'Existing candidate identity differs; preserve it and coordinate.' }
+        $settingsPath = Join-Path $candidateData 'system-settings.json'
+        if (Test-Path -LiteralPath $settingsPath) {
+          $existingSettings = (Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json).settings
+          if ($existingSettings.remoteAccessDeviceId -ne $candidateDeviceId -or $existingSettings.enableAnywhereAccess -ne $false -or $existingSettings.runInVirtualMachine -ne $true) {
+            throw 'Existing candidate settings do not match isolated managed-device scope; preserve them and coordinate.'
+          }
+        } else {
+          $candidateSettingsJson = @{ settings = @{ runInVirtualMachine = $true; remoteAccessDeviceId = $candidateDeviceId; remoteAccessDeviceName = $device.deviceName; enableAnywhereAccess = $false } } | ConvertTo-Json -Depth 5
+          [IO.File]::WriteAllText($settingsPath, $candidateSettingsJson, (New-Object Text.UTF8Encoding($false)))
+        }
+        function Quote-CandidatePowerShell([string]$Value) { return "'" + $Value.Replace("'", "''") + "'" }
+        $candidateEnvironment = [ordered]@{
+          NODE_ENV = 'development'; AGLIT_DEV_USE_PACKAGED_USER_DATA = '0'; AGLIT_USER_DATA_PATH = $candidateData
+          AGLIT_RUNTIME_ROOT = Join-Path $resources 'app.asar.unpacked'
+          AGLIT_MANAGED_DEVICE = '1'; AGLIT_MANAGED_DEVICE_ID = $candidateDeviceId; AGLIT_REMOTE_ACCESS_DEVICE_ID = $candidateDeviceId
+          AGLIT_REMOTE_ACCESS_DEVICE_NAME = $device.deviceName; AGLIT_MANAGED_WORKSPACE_IDS = ($device.workspaces.workspaceId -join ',')
+          SERVER_PORT = '55217'; PORT = '55217'; REMOTE_ACCESS_SERVER_PORT = '55218'; REMOTE_CHAT_PORT = '55219'; REMOTE_WEBHOOK_PORT = '55220'; ELECTRON_BRIDGE_PORT = '55221'
+          REMOTE_ACCESS_HOST = $candidateBindHost
+          AGLIT_DISABLE_TASK_SCHEDULER = '1'; AGLIT_DISABLE_SLACK_SOCKET_MODE = '1'; AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT = '1'; AGLIT_MAX_AUTOMATIC_PROVIDER_RUNS = '3'
+          Path = $bin + ';' + (Split-Path $git) + ';' + (Split-Path $node) + ';' + $env:Path
+        }
+        if ($candidatePublicApiUrl) { $candidateEnvironment.AGLIT_PUBLIC_API_URL = $candidatePublicApiUrl }
+        if ($startCandidateModelProxy -or (Test-Path -LiteralPath (Join-Path $toolsRoot 'candidate-model-proxy.ps1'))) {
+          $candidateEnvironment.AGLIT_PROXY_DUMMY_TOKEN = 'local-signed-proxy'
+          $candidateEnvironment.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = 'http://127.0.0.1:49281/backend-api/codex'
+        }
+        $launchLines = @('$ErrorActionPreference = ''Continue''', ('Set-Location -LiteralPath ' + (Quote-CandidatePowerShell $candidateRepo)))
+        foreach ($entry in $candidateEnvironment.GetEnumerator()) { $launchLines += '$env:' + $entry.Key + ' = ' + (Quote-CandidatePowerShell $entry.Value) }
+        $launchLines += '& ' + (Quote-CandidatePowerShell $node) + ' ' + (Quote-CandidatePowerShell $pnpmCli) + ' --filter @aglit-ai/desktop-app run dev:api:cross-platform >> ' + (Quote-CandidatePowerShell (Join-Path $toolsRoot 'candidate-api.log')) + ' 2>&1'
+        $launchPath = Join-Path $toolsRoot 'candidate-api.ps1'
+        if ($restartCandidateApi) {
+          $listener = Get-NetTCPConnection -State Listen -LocalPort 55217 -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($listener) {
+            $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
+            if ($owner.CommandLine -notlike "*$candidateRepo*" -or $owner.CommandLine -notlike '*dev-server.ts*') { throw 'Candidate port is owned by another process; preserving it.' }
+            Stop-ScheduledTask -TaskName 'AglitCandidateApi' -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            if (Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue) { Stop-Process -Id $listener.OwningProcess }
+          }
+        }
+        if ($candidateGateway) {
+          # Windows can create an application-wide deny after the first firewall
+          # prompt. Preserve that deny everywhere except the explicitly scoped
+          # host-to-candidate TCP endpoint; a broad block overrides an allow rule.
+          $nodeBlocks = @(Get-NetFirewallRule -Enabled True -Direction Inbound -Action Block | Where-Object {
+            $_.Name -like 'TCP Query User*' -and
+            (($_ | Get-NetFirewallApplicationFilter).Program -ieq $node)
+          })
+          if ($nodeBlocks.Count -gt 0) {
+            $gatewayBytes = [Net.IPAddress]::Parse($candidateGateway).GetAddressBytes()
+            if ($gatewayBytes.Length -ne 4) { throw 'Scoped candidate firewall recovery requires an IPv4 gateway.' }
+            [uint64]$gatewayNumber = 0
+            foreach ($octet in $gatewayBytes) { $gatewayNumber = ($gatewayNumber -shl 8) -bor $octet }
+            $otherPeers = @()
+            # Each sibling subnet excludes the gateway; their union is every
+            # other IPv4 address, without Windows-invalid endpoint ranges.
+            for ($prefixLength = 1; $prefixLength -le 32; $prefixLength++) {
+              $shift = 32 - $prefixLength
+              [uint64]$sibling = (($gatewayNumber -shr $shift) -bxor 1) -shl $shift
+              $address = @(24,16,8,0 | ForEach-Object { [string](($sibling -shr $_) -band 255) }) -join '.'
+              $otherPeers += "$address/$prefixLength"
+            }
+            Remove-NetFirewallRule -Name 'AglitCandidateNodeOtherPorts' -ErrorAction SilentlyContinue
+            Remove-NetFirewallRule -Name 'AglitCandidateNodeOtherPeers' -ErrorAction SilentlyContinue
+            New-NetFirewallRule -Name 'AglitCandidateNodeOtherPorts' -DisplayName 'Preserve candidate Node deny on other ports' -Program $node -Direction Inbound -Action Block -Protocol TCP -LocalPort '1-55217','55219-65535' | Out-Null
+            New-NetFirewallRule -Name 'AglitCandidateNodeOtherPeers' -DisplayName 'Preserve candidate Node deny from other peers' -Program $node -Direction Inbound -Action Block -Protocol TCP -LocalPort 55218 -RemoteAddress $otherPeers | Out-Null
+            $nodeBlocks | Disable-NetFirewallRule | Out-Null
+          }
+          Remove-NetFirewallRule -Name 'AglitCandidateApiFromHost' -ErrorAction SilentlyContinue
+          New-NetFirewallRule -Name 'AglitCandidateApiFromHost' -DisplayName 'Aglit candidate API from managed host' -Program $node -Direction Inbound -Action Allow -Protocol TCP -LocalAddress $candidateBindHost -LocalPort 55218 -RemoteAddress $candidateGateway | Out-Null
+        }
+        $launchLines | Set-Content -LiteralPath $launchPath -Encoding UTF8
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -File "' + $launchPath + '"')
+        $runtimeUser = $env:COMPUTERNAME + '\' + (Split-Path $runtimeHome -Leaf)
+        $principal = New-ScheduledTaskPrincipal -UserId $runtimeUser -LogonType Interactive -RunLevel Highest
+        $taskSettings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
+        if ($startCandidateModelProxy) {
+          if (-not $candidatePublicApiUrl) { throw 'Candidate model proxy requires the candidate manager gateway URL.' }
+          $signer = Join-Path $candidateRepo 'scripts\tools\aglit-codex-signed-proxy.js'
+          $signerSecrets = Join-Path $runtimeHome '.aglit-ai\codex-proxy-secrets.env'
+          if (-not (Test-Path -LiteralPath $signerSecrets)) { throw 'Existing managed proxy credentials are missing.' }
+          $signerFingerprintScript = Join-Path $toolsRoot 'candidate-model-identity.cjs'
+          [IO.File]::WriteAllText($signerFingerprintScript, 'const fs=require("fs"),c=require("crypto");const line=fs.readFileSync(process.argv[2],"utf8").split(/\r?\n/).find(l=>l.startsWith("AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY="));const b=Buffer.from(line.slice(line.indexOf("=")+1).trim(),"base64");const k=b.toString().startsWith("-----BEGIN ")?c.createPrivateKey(b):c.createPrivateKey({key:b,format:"der",type:"pkcs8"});console.log(c.createHash("sha256").update(c.createPublicKey(k).export({format:"der",type:"spki"})).digest("hex"));')
+          $signerFingerprint = & $node $signerFingerprintScript $signerSecrets
+          if ($LASTEXITCODE -ne 0 -or $signerFingerprint -ne $installedFingerprint) { throw 'Managed signer identity differs from the installed device identity.' }
+          $signerListener = Get-NetTCPConnection -State Listen -LocalPort 49281 -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($signerListener) { throw 'A model proxy already owns port 49281; preserve it and verify before changing its configuration.' }
+          $signerLaunch = Join-Path $toolsRoot 'candidate-model-proxy.ps1'
+          @(
+            ('$env:AGLIT_CODEX_SIGNED_PROXY_ENV_FILE = ' + (Quote-CandidatePowerShell $signerSecrets)),
+            ('$env:MODEL_WORKER_BASE_URL = ' + (Quote-CandidatePowerShell $candidatePublicApiUrl)),
+            '$env:AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE = ''managed-device''',
+            ('$env:AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID = ' + (Quote-CandidatePowerShell $candidateDeviceId)),
+            ('& ' + (Quote-CandidatePowerShell $node) + ' ' + (Quote-CandidatePowerShell $signer) + ' >> ' + (Quote-CandidatePowerShell (Join-Path $toolsRoot 'candidate-model-proxy.log')) + ' 2>&1')
+          ) | Set-Content -LiteralPath $signerLaunch -Encoding UTF8
+          $signerAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -File "' + $signerLaunch + '"')
+          Register-ScheduledTask -TaskName 'AglitCandidateModelProxy' -Action $signerAction -Principal $principal -Settings $taskSettings -Force | Out-Null
+          Start-ScheduledTask -TaskName 'AglitCandidateModelProxy'
+        }
+        Register-ScheduledTask -TaskName 'AglitCandidateApi' -Action $action -Principal $principal -Settings $taskSettings -Force | Out-Null
+        Start-ScheduledTask -TaskName 'AglitCandidateApi'
+        Write-Output '[windows-bootstrap] candidate launch requested in the interactive runtime user session; API validation remains required'
+      }
+      if ($verifyCandidateApi) {
+        Push-Location $candidateRepo
+        try {
+          $verifyArgs = @((Join-Path $candidateRepo 'node_modules\tsx\dist\cli.mjs'), (Join-Path $candidateRepo 'scripts\deploy\verify-employee-candidate.ts'), '--device-id', $candidateDeviceId, '--register-workspace')
+          if ($candidatePublicApiUrl) { $verifyArgs += @('--model-gateway-url', $candidatePublicApiUrl) }
+          $verifyErrorPreference = $ErrorActionPreference
+          try {
+            $ErrorActionPreference = 'Continue'
+            & $node @verifyArgs 2>&1 | ForEach-Object { $_.ToString() }
+            $verifyExitCode = $LASTEXITCODE
+          } finally { $ErrorActionPreference = $verifyErrorPreference }
+          if ($verifyExitCode -ne 0) { throw 'Authenticated candidate verification failed.' }
+        } finally { Pop-Location }
+      }
+      [ordered]@{ toolsRoot = $toolsRoot; node = $node; nodeVersion = (& $node --version); git = $git; gitVersion = $gitVersion;
+        pnpm = (Join-Path $bin 'pnpm.cmd'); pnpmVersion = $actualPnpmVersion; candidateUserData = $env:AGLIT_USER_DATA_PATH;
+        candidateRepo = (Join-Path $runtimeHome 'Projects\aglit-ai'); productionChanged = $false } | ConvertTo-Json -Compress
+    }
+  } finally { Remove-PSSession -Session $session }
+  return
 }
 
 Write-Output "[windows-bootstrap] enabling Hyper-V Guest Service Interface"

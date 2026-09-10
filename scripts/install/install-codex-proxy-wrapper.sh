@@ -39,7 +39,7 @@ import_proxy_secrets() {
     [[ "$line" =~ ^[[:space:]]*$ ]] && continue
     if [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)= ]]; then
       case "${BASH_REMATCH[1]}" in
-        AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY|MODEL_WORKER_BASE_URL|AGLIT_EMAIL|AGLIT_WORKSPACE_ID|AGLIT_REMOTE_ACCESS_DEVICE_ID|AGLIT_MANAGED_DEVICE_ID|AGLIT_CODEX_SIGNED_PROXY_COMPANY_ID|AGLIT_CODEX_SIGNED_PROXY_COMPANY_TIER|AGLIT_CODEX_SIGNED_PROXY_CONNECT_TIMEOUT_MS|AGLIT_CODEX_SIGNED_PROXY_DEVICE_HOST|AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID|AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2|AGLIT_CODEX_SIGNED_PROXY_HOST|AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_HOST|AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_PORT|AGLIT_CODEX_SIGNED_PROXY_HTTP2_ISOLATED_UPLOAD_BYTES|AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT|AGLIT_CODEX_SIGNED_PROXY_MAX_CONCURRENT_STREAMS|AGLIT_CODEX_SIGNED_PROXY_MAX_QUEUED_REQUESTS|AGLIT_CODEX_SIGNED_PROXY_PORT|AGLIT_CODEX_SIGNED_PROXY_SESSION_ID|AGLIT_CODEX_SIGNED_PROXY_UPSTREAM_IDLE_TIMEOUT_MS|AGLIT_CODEX_SIGNED_PROXY_USER_EMAIL|AGLIT_CODEX_SIGNED_PROXY_WORKER_ID|AGLIT_CODEX_SIGNED_PROXY_WORKSPACE_ID)
+        AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE|AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY|MODEL_WORKER_BASE_URL|AGLIT_EMAIL|AGLIT_WORKSPACE_ID|AGLIT_REMOTE_ACCESS_DEVICE_ID|AGLIT_MANAGED_DEVICE_ID|AGLIT_CODEX_SIGNED_PROXY_COMPANY_ID|AGLIT_CODEX_SIGNED_PROXY_COMPANY_TIER|AGLIT_CODEX_SIGNED_PROXY_CONNECT_TIMEOUT_MS|AGLIT_CODEX_SIGNED_PROXY_DEVICE_HOST|AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID|AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2|AGLIT_CODEX_SIGNED_PROXY_HOST|AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_HOST|AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_PORT|AGLIT_CODEX_SIGNED_PROXY_HTTP2_ISOLATED_UPLOAD_BYTES|AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT|AGLIT_CODEX_SIGNED_PROXY_MAX_CONCURRENT_STREAMS|AGLIT_CODEX_SIGNED_PROXY_MAX_QUEUED_REQUESTS|AGLIT_CODEX_SIGNED_PROXY_PORT|AGLIT_CODEX_SIGNED_PROXY_UPSTREAM_IDLE_TIMEOUT_MS|AGLIT_CODEX_SIGNED_PROXY_USER_EMAIL|AGLIT_CODEX_SIGNED_PROXY_WORKER_ID)
           printf '%s\n' "$line" >>"$tmp_file"
           ;;
       esac
@@ -58,7 +58,9 @@ import_proxy_secrets() {
 }
 
 write_proxy_config() {
-  local default_model_worker_base_url="${AGLIT_CODEX_MODEL_WORKER_BASE_URL:-http://mike.tailnet.ts.net:49282}"
+  local default_model_worker_base_url="${AGLIT_CODEX_MODEL_WORKER_BASE_URL:-https://mike.tailnet.ts.net}"
+  local config_tmp
+  config_tmp="$(mktemp "$config_file.XXXXXX")"
   {
     echo "# Durable local pointer used by the Aglit Codex signed proxy helper."
     echo "AGLIT_CODEX_SIGNED_PROXY_ENV_FILE=$secrets_file"
@@ -70,8 +72,9 @@ write_proxy_config() {
     [[ -n "${AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT:-}" ]] && echo "AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT=$AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT"
     [[ -n "${AGLIT_CODEX_SIGNED_PROXY_CONNECT_TIMEOUT_MS:-}" ]] && echo "AGLIT_CODEX_SIGNED_PROXY_CONNECT_TIMEOUT_MS=$AGLIT_CODEX_SIGNED_PROXY_CONNECT_TIMEOUT_MS"
     echo "AGLIT_CODEX_SIGNED_PROXY_UPSTREAM_IDLE_TIMEOUT_MS=${AGLIT_CODEX_SIGNED_PROXY_UPSTREAM_IDLE_TIMEOUT_MS:-120000}"
-  } >"$config_file"
-  chmod 600 "$config_file"
+  } >"$config_tmp"
+  chmod 600 "$config_tmp"
+  mv -f "$config_tmp" "$config_file"
 }
 
 configure_codex_toml() {
@@ -260,10 +263,15 @@ PLIST
 
   launch_agent_domain="gui/$(id -u)"
   launch_agent_service="$launch_agent_domain/$launch_agent_label"
-  launchctl bootout "$launch_agent_service" >/dev/null 2>&1 || true
-
+  # Preserve active streams. New signers watch config; legacy signers require
+  # a separately coordinated initial replacement after all streams finish.
   bootstrap_ok=0
+  if launchctl print "$launch_agent_service" >/dev/null 2>&1; then
+    bootstrap_ok=1
+    echo "Preserving loaded signer; binary/plist changes apply on next start."
+  fi
   for attempt in 1 2 3; do
+    [[ "$bootstrap_ok" == "1" ]] && break
     if launchctl bootstrap "$launch_agent_domain" "$launch_agent_plist"; then
       bootstrap_ok=1
       break
@@ -273,14 +281,14 @@ PLIST
 
   if [[ "$bootstrap_ok" != "1" ]]; then
     if launchctl print "$launch_agent_service" >/dev/null 2>&1; then
-      echo "Warning: launchctl bootstrap failed, but $launch_agent_label is already loaded; kickstarting existing service." >&2
+      echo "Warning: launchctl bootstrap failed, but $launch_agent_label is already loaded; preserving existing service." >&2
     else
       echo "Error: failed to bootstrap $launch_agent_label; proxy was not loaded." >&2
       exit 1
     fi
   fi
 
-  launchctl kickstart -k "$launch_agent_service" >/dev/null 2>&1 || true
+  launchctl kickstart "$launch_agent_service" >/dev/null 2>&1 || true
 
   for attempt in 1 2 3 4 5; do
     if curl -fsS --max-time 2 "http://${AGLIT_CODEX_SIGNED_PROXY_HOST:-127.0.0.1}:${AGLIT_CODEX_SIGNED_PROXY_PORT:-49281}/health" >/dev/null; then

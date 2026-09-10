@@ -125,3 +125,36 @@ test('Mac runtime payload contains a runnable matching Codex CLI and rejects sta
   fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, version: '0.1.0' }));
   assert.throws(() => validateManagedMacUnpackedRootNodeModules(root), /does not satisfy/);
 });
+
+test('every managed Mac runtime delta carries the built SDK and rejects stale adapter-only reuse', t => {
+  const { stageManagedMacSdkRuntime, validatePreparedManagedMacSdkRuntime } = require('./deploy');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-mac-sdk-delta-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = path.join(root, 'source-sdk');
+  const payload = path.join(root, 'payload');
+  fs.mkdirSync(path.join(source, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify({ name: '@aglit-ai/sdk', version: '0.1.10' }));
+  fs.writeFileSync(path.join(source, 'dist/index.js'), 'exports.LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION=1');
+  fs.writeFileSync(path.join(source, 'dist/local-http-client.js'), 'exports.revision=1');
+  assert.throws(() => validatePreparedManagedMacSdkRuntime(payload, source), /incomplete/);
+  stageManagedMacSdkRuntime(payload, source);
+  validatePreparedManagedMacSdkRuntime(payload, source);
+  const staged = path.join(payload, 'node_modules/@aglit-ai/sdk');
+  assert.equal(fs.readFileSync(path.join(staged, 'dist/local-http-client.js'), 'utf8'), 'exports.revision=1');
+  fs.writeFileSync(path.join(source, 'dist/local-http-client.js'), 'exports.revision=2');
+  assert.throws(() => validatePreparedManagedMacSdkRuntime(payload, source), /stale SDK/);
+  stageManagedMacSdkRuntime(payload, source);
+  validatePreparedManagedMacSdkRuntime(payload, source);
+  fs.writeFileSync(path.join(staged, 'dist/index.js'), 'module.exports={}');
+  assert.throws(() => validatePreparedManagedMacSdkRuntime(payload, source), /lacks pinned/);
+  fs.writeFileSync(path.join(source, 'dist/index.js'), 'module.exports={}');
+  assert.throws(() => stageManagedMacSdkRuntime(payload, source), /lacks pinned/);
+});
+
+test('managed fast builds refresh bundled MCP when its business output or bridge changes', () => {
+  const { shouldRunManagedDesktopTarget } = require('./deploy');
+  for (const file of ['mcp-stdio-server.ts', 'mcp-tool-business-output.ts']) {
+    assert.equal(shouldRunManagedDesktopTarget('prepare-runtime', [`packages/desktop-app/api/src/standalone/${file}`]), true);
+  }
+  assert.equal(shouldRunManagedDesktopTarget('prepare-runtime', ['packages/desktop-app/src/App.tsx']), false);
+});

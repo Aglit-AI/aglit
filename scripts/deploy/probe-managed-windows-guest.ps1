@@ -1,4 +1,5 @@
 param(
+  [switch]$CandidateReadiness,
   [string]$VmName = 'Aglit-Windows-VM',
   [string]$GuestUser = 'aglit',
   [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD'
@@ -52,6 +53,91 @@ function Resolve-GuestCredential {
 
 $resolved = Resolve-GuestCredential -VmName $VmName -PreferredUser $GuestUser -Password $GuestPassword
 $cred = $resolved.Credential
+
+if ($CandidateReadiness) {
+  $readiness = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
+    $runtimeHome = 'C:\Users\User'
+    $userData = Join-Path $runtimeHome 'AppData\Roaming\Aglit AI'
+    $repoCandidates = @(
+      (Join-Path $runtimeHome 'Projects\aglit-ai'),
+      (Join-Path $runtimeHome 'aglit-ai'),
+      (Join-Path $env:USERPROFILE 'Projects\aglit-ai'),
+      'C:\Projects\aglit-ai', 'C:\aglit-ai'
+    ) | Select-Object -Unique
+    $commands = [ordered]@{}
+    foreach ($name in @('git', 'node', 'pnpm', 'gh', 'ssh')) {
+      $command = Get-Command $name -ErrorAction SilentlyContinue
+      $commands[$name] = if ($command) { [string]$command.Source } else { $null }
+    }
+    $repositories = foreach ($repo in $repoCandidates) {
+      if (Test-Path -LiteralPath $repo -PathType Container) {
+        $gitRoot = Test-Path -LiteralPath (Join-Path $repo '.git')
+        $dirtyCount = $null
+        if ($gitRoot -and $commands.git) {
+          $dirtyCount = @(& $commands.git -C $repo status --porcelain 2>$null).Count
+        }
+        [ordered]@{
+          path = $repo; git = $gitRoot; dirtyCount = $dirtyCount
+          dependencies = Test-Path -LiteralPath (Join-Path $repo 'node_modules')
+          devEntry = Test-Path -LiteralPath (Join-Path $repo 'packages\desktop-app\scripts\run-dev-entry.js')
+          employeeAuth = Test-Path -LiteralPath (Join-Path $repo 'packages\desktop-app\api\src\middleware\employee-task-delegation-auth.ts')
+        }
+      }
+    }
+    $githubAuthenticated = $false
+    if ($commands.gh) { & $commands.gh auth status *> $null; $githubAuthenticated = $LASTEXITCODE -eq 0 }
+    $packagedRoot = Join-Path $runtimeHome 'Apps\Aglit AI Prod\resources\app.asar.unpacked'
+    $packagedArtifacts = [ordered]@{}
+    foreach ($relative in @('node_modules', 'node_modules\tsx', 'node_modules\typescript', 'node_modules\tsyringe',
+      'dist-electron\runtime\node.exe', 'dist-electron\desktop-app\api\src\index.js', 'dist-api', 'api\dist')) {
+      $packagedArtifacts[$relative] = Test-Path -LiteralPath (Join-Path $packagedRoot $relative)
+    }
+    $profileArtifacts = [ordered]@{}
+    foreach ($relative in @('AppData\Roaming\Aglit AI\runtime\node.exe', 'AppData\Roaming\Aglit AI\codex-home\auth.json',
+      'AppData\Local\Microsoft\WindowsApps\winget.exe', '.aglit-ai\bin\git.exe',
+      '.aglit-ai\codex-proxy-secrets.env', '.aglit-ai\bin\aglit-codex-signed-proxy.js')) {
+      $profileArtifacts[$relative] = Test-Path -LiteralPath (Join-Path $runtimeHome $relative)
+    }
+    $globalTools = [ordered]@{}
+    foreach ($candidate in @('C:\Program Files\Git\cmd\git.exe', 'C:\Program Files\nodejs\node.exe', 'C:\Program Files\GitHub CLI\gh.exe')) {
+      $globalTools[$candidate] = Test-Path -LiteralPath $candidate
+    }
+    $app = @(Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue | Select-Object Id, SessionId, Path)
+    $os = Get-CimInstance Win32_OperatingSystem
+    [ordered]@{
+      guestUser = $env:USERNAME; runtimeHomeExists = Test-Path -LiteralPath $runtimeHome
+      commands = $commands; repositories = @($repositories)
+      packagedArtifacts = $packagedArtifacts; profileArtifacts = $profileArtifacts; globalTools = $globalTools
+      githubAuthenticated = $githubAuthenticated
+      gitSshConfigurationPresent = Test-Path -LiteralPath (Join-Path $runtimeHome '.ssh')
+      codexAccountPresent = Test-Path -LiteralPath (Join-Path $runtimeHome '.codex\auth.json')
+      managedKeyPresent = Test-Path -LiteralPath (Join-Path $userData 'app-rsa-key.pem')
+      candidateSignerSourceSha256 = if (Test-Path -LiteralPath (Join-Path $runtimeHome 'Projects\aglit-ai\scripts\tools\aglit-codex-signed-proxy.js')) {
+        (Get-FileHash -LiteralPath (Join-Path $runtimeHome 'Projects\aglit-ai\scripts\tools\aglit-codex-signed-proxy.js') -Algorithm SHA256).Hash.ToLowerInvariant()
+      } else { $null }
+      appProcesses = $app
+      tunnelProcessCount = @(Get-Process -Name cloudflared -ErrorAction SilentlyContinue).Count
+      listeningPorts = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+        Where-Object { $_.LocalPort -in 49117, 49118, 49217, 49218, 49281, 55217, 55218, 55219, 55221 } |
+        Select-Object LocalAddress, LocalPort, OwningProcess)
+      candidateApiLogTail = if (Test-Path -LiteralPath (Join-Path $runtimeHome 'Tools\AglitDevelopment\candidate-api.log')) {
+        @(Get-Content -LiteralPath (Join-Path $runtimeHome 'Tools\AglitDevelopment\candidate-api.log') -Tail 40 | ForEach-Object { [string]$_ })
+      } else { @() }
+      candidateFirewallRules = @(Get-NetFirewallRule -Enabled True -Direction Inbound | Where-Object {
+        $_.Name -like 'AglitCandidate*' -or $_.DisplayName -like '*Node*'
+      } | ForEach-Object {
+        $rule = $_
+        $address = $rule | Get-NetFirewallAddressFilter
+        $application = $rule | Get-NetFirewallApplicationFilter
+        [ordered]@{ name = $rule.Name; action = [string]$rule.Action; profile = [string]$rule.Profile; program = $application.Program; localAddress = $address.LocalAddress; remoteAddress = $address.RemoteAddress }
+      })
+      freeMemoryMb = [math]::Round($os.FreePhysicalMemory / 1024)
+      freeDiskGb = [math]::Round((Get-PSDrive C).Free / 1GB, 1)
+    }
+  }
+  $readiness | ConvertTo-Json -Depth 8
+  return
+}
 
 $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
   $runtimeProfileRoot = 'C:\Users\User'

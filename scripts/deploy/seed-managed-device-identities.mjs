@@ -34,6 +34,7 @@ const readOption = name => {
   return args[index + 1] ?? '';
 };
 const rotate = hasFlag('--rotate');
+const stageRotation = hasFlag('--stage-rotation');
 const uploadSecrets = hasFlag('--upload-secrets') || rotate;
 const restoreSecrets = hasFlag('--restore-secrets');
 const selectedDeviceIds = new Set(
@@ -55,6 +56,79 @@ const registry = JSON.parse(registryRaw);
 
 if (!Array.isArray(registry)) {
   throw new Error(`Managed device registry is not an array: ${registryPath}`);
+}
+
+// Rotation is a coordinated trust cutover: the gateway embeds registry public keys.
+// Stage first when a gateway/runtime cutover is not yet authorized. This mode never
+// changes active local keys, the registry, Secret Manager latest, or a running guest.
+if (stageRotation) {
+  if (!rotate || selectedDeviceIds.size !== 1 || selectedTags.size ||
+      hasFlag('--upload-secrets') || restoreSecrets) {
+    throw new Error('--stage-rotation requires --rotate and exactly one --device-id, without secret or tag flags.');
+  }
+  const [deviceId] = selectedDeviceIds;
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(deviceId)) {
+    throw new Error('Invalid rotation device ID.');
+  }
+  const matches = registry.filter(device => device?.deviceId === deviceId && device.rolloutEnabled === true);
+  if (matches.length !== 1 || !matches[0].deviceIdentity?.publicKey) {
+    throw new Error('Rotation requires exactly one enabled registry device with an existing public key.');
+  }
+  const device = matches[0];
+  const currentFingerprint = derivePublicKeyFingerprint(device.deviceIdentity.publicKey);
+  if (currentFingerprint !== device.deviceIdentity.publicKeyFingerprint) {
+    throw new Error('Current registry identity fingerprint mismatch.');
+  }
+  const activeKeyPath = resolvePrivateKeyPath(deviceId, identityRoot);
+  if (fs.existsSync(activeKeyPath) &&
+      derivePublicKeyFingerprint(derivePublicKeyPem(fs.readFileSync(activeKeyPath, 'utf8'))) !== currentFingerprint) {
+    throw new Error('Active local key does not match the current registry; reconcile before staging.');
+  }
+  const stagedRoot = path.join(identityRoot, '.rotations');
+  const stagedDeviceRoot = path.join(stagedRoot, deviceId);
+  const stagedKeyPath = resolvePrivateKeyPath(deviceId, stagedRoot);
+  const manifestPath = path.join(stagedDeviceRoot, 'rotation.json');
+  fs.mkdirSync(stagedRoot, { recursive: true, mode: 0o700 });
+  if (fs.lstatSync(stagedRoot).isSymbolicLink()) throw new Error('Rotation staging must not be a symlink.');
+  let manifest;
+  if (fs.existsSync(stagedDeviceRoot)) {
+    if (fs.lstatSync(stagedDeviceRoot).isSymbolicLink()) throw new Error('Rotation device staging must not be a symlink.');
+    manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const candidateFingerprint = derivePublicKeyFingerprint(derivePublicKeyPem(fs.readFileSync(stagedKeyPath, 'utf8')));
+    if (manifest.deviceId !== deviceId || manifest.currentFingerprint !== currentFingerprint ||
+        manifest.candidateFingerprint !== candidateFingerprint || candidateFingerprint === currentFingerprint) {
+      throw new Error('Existing staged rotation does not match the active identity.');
+    }
+  } else {
+    fs.mkdirSync(stagedDeviceRoot, { mode: 0o700 });
+    try {
+      const privateKeyPem = generatePrivateKeyPem();
+      const publicKey = derivePublicKeyPem(privateKeyPem);
+      const candidateFingerprint = derivePublicKeyFingerprint(publicKey);
+      fs.writeFileSync(stagedKeyPath, privateKeyPem, { flag: 'wx', mode: 0o600 });
+      const candidateRegistryEntry = {
+        ...device,
+        deviceIdentity: { keyAlgorithm: 'RSA', keySize: 4096, publicKey, publicKeyFingerprint: candidateFingerprint },
+      };
+      fs.writeFileSync(path.join(stagedDeviceRoot, 'registry-entry.json'),
+        `${JSON.stringify(candidateRegistryEntry, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+      manifest = {
+        version: 1, deviceId, currentFingerprint, candidateFingerprint,
+        state: 'staged-only', createdAt: new Date().toISOString(),
+        requiresGatewayRegistryDeployment: true,
+      };
+      fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    } catch (error) {
+      fs.rmSync(stagedDeviceRoot, { recursive: true, force: true });
+      throw error;
+    }
+  }
+  console.log(JSON.stringify({
+    deviceId, currentFingerprint: manifest.currentFingerprint,
+    candidateFingerprint: manifest.candidateFingerprint, state: 'staged-only',
+    activeIdentityUnchanged: true, requiresGatewayRegistryDeployment: true,
+  }, null, 2));
+  process.exit(0);
 }
 
 const flattenRegistryDevices = entries =>

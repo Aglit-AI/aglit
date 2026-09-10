@@ -1,0 +1,81 @@
+import { spawnSync, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+/** A canary must never inherit the active generation's endpoint or HTTP fallbacks. */
+export function createMcpCanarySdkConfig(sourcePath: string, port: number) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Error('Invalid MCP canary port');
+  const source = JSON.parse(fs.readFileSync(sourcePath, 'utf8'));
+  if (typeof source.token !== 'string' || !source.token.trim()) {
+    throw new Error('MCP canary requires the existing localhost SDK credential');
+  }
+  const directory = fs.mkdtempSync(path.join(path.dirname(sourcePath), 'mcp-canary-'));
+  fs.chmodSync(directory, 0o700);
+  const configPath = path.join(directory, 'sdk-ipc.json');
+  const cleanup = () => fs.rmSync(directory, { recursive: true, force: true });
+  try {
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        ...source,
+        httpBaseUrl: `http://127.0.0.1:${port}`,
+        httpFallbackDisabled: true,
+      }),
+      { mode: 0o600, flag: 'wx' }
+    );
+    return { configPath, cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+export function assertMcpCanaryGeneration(health: unknown, expectedId: string): void {
+  const payload = health as { generationId?: unknown; activeGenerationId?: unknown } | null;
+  const actual = payload?.activeGenerationId ?? payload?.generationId;
+  if (actual !== expectedId)
+    throw new Error(`MCP canary endpoint does not serve generation ${expectedId}`);
+}
+
+/** Old packaged SDKs must fail readiness instead of silently ignoring the strict config field. */
+export function assertMcpCanarySdkSupport(nodePath: string, runtimeRoot: string): void {
+  const result = spawnSync(
+    nodePath,
+    [
+      '-e',
+      "try{const sdk=require(require.resolve('@aglit-ai/sdk',{paths:[process.argv[1]]}));process.exit(sdk.LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION===1?0:42)}catch(error){process.stderr.write(String(error.message).slice(0,1000));process.exit(43)}",
+      runtimeRoot,
+    ],
+    { timeout: 15000, killSignal: 'SIGKILL', windowsHide: true, stdio: 'pipe' }
+  );
+  if (result.status === 43) {
+    throw new Error(`Candidate packaged SDK could not load: ${String(result.stderr).trim()}`);
+  }
+  if (result.status !== 0 || result.error) {
+    throw new Error(
+      'Candidate packaged SDK does not support pinned HTTP config; rebuild its SDK artifact'
+    );
+  }
+}
+
+export async function stopMcpCanaryChild(child: ChildProcess): Promise<void> {
+  child.stdin?.destroy();
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const waitForExit = (timeoutMs: number) =>
+    new Promise<boolean>(resolve => {
+      const finish = (exited: boolean) => {
+        clearTimeout(timer);
+        child.off('exit', exitedListener);
+        resolve(exited);
+      };
+      const exitedListener = () => finish(true);
+      const timer = setTimeout(() => finish(false), timeoutMs);
+      child.once('exit', exitedListener);
+      if (child.exitCode !== null || child.signalCode !== null) finish(true);
+    });
+  child.kill('SIGTERM');
+  if (await waitForExit(2000)) return;
+  child.kill('SIGKILL');
+  if (!(await waitForExit(2000))) throw new Error('Candidate MCP did not exit after SIGKILL');
+}

@@ -74,7 +74,15 @@ $effectiveInstallTimeoutSeconds = if ($InstallTimeoutSeconds -gt 0) {
 } elseif ($env:AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS) {
   [int]$env:AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS
 } else {
-  240
+  900
+}
+$effectiveGuestHealthWaitSeconds = if ($GuestHealthWaitSeconds -gt 0) { $GuestHealthWaitSeconds } else { 60 }
+if ($effectiveGuestHealthWaitSeconds -lt 5 -or $effectiveGuestHealthWaitSeconds -gt 900) {
+  throw 'GuestHealthWaitSeconds must be between 5 and 900.'
+}
+$minimumInstallTimeoutSeconds = 45 + (2 * $effectiveGuestHealthWaitSeconds) + 360 + 120
+if ($effectiveInstallTimeoutSeconds -lt $minimumInstallTimeoutSeconds) {
+  throw "InstallTimeoutSeconds must be at least $minimumInstallTimeoutSeconds to cover preparation, both readiness windows, and rollback."
 }
 
 $script:HostRunnerStartedAt = Get-Date

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "recovery:ssh:setup": "python3 ../../scripts/deploy/setup-managed-recovery-ssh.py",
     "identities:seed": "node ../../scripts/deploy/seed-managed-device-identities.mjs --upload-secrets",
     "identities:rotate": "node ../../scripts/deploy/seed-managed-device-identities.mjs --rotate --upload-secrets",
     "identities:restore": "node ../../scripts/deploy/seed-managed-device-identities.mjs --restore-secrets",

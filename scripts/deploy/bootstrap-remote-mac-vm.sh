@@ -16,6 +16,7 @@ Options:
   --host-id <magic-dns-name>      Tailscale MagicDNS host name resolved via the shared registry
   --device-id <vm-device-id>      Managed VM device ID; resolves to the owning host
   --ssh-host <user@host>          Direct pre-registry host target for VM-only bootstrap
+  --ssh-jump-host <user@host>     Reach the managed host through an SSH jump host
   --vm-name <name>                Direct pre-registry Tart VM name
   --display <size>                Tart display setting
                                   Default: 1440x900px
@@ -25,8 +26,14 @@ Options:
                                   Default: 200
   --source-app <path>             Local packaged app bundle used for baseline install
                                   Default: release/mac-arm64/Aglit AI.app
+  --chrome-enrollment-token-file <path>  Chrome Enterprise Core enrollment token file
+  --chrome-enrollment-only        Stage browser enrollment without resizing/restarting the VM
+                                  Chrome is never restarted; verify enrollment after its next launch
   --permissions-only             Seed and verify managed TCC grants without resizing,
                                   restarting, or otherwise reconfiguring the guest VM
+  --codex-proxy-only              Restore the managed model proxy in an already running guest
+                                  without restarting the VM or installing the app
+  --model-gateway-url <url>       Managed model gateway (HTTPS, or loopback for candidate validation)
   --skip-app-install              Only bootstrap VM infrastructure; do not install app baseline
   --help                          Show this help
 EOF
@@ -37,6 +44,7 @@ MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-d
 HOST_ID=""
 TARGET_DEVICE_ID=""
 DIRECT_SSH_HOST=""
+SSH_TRANSPORT_ARGS=(-o ConnectTimeout=15)
 DIRECT_VM_NAME=""
 VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1440x900px}"
 VM_CPU_COUNT="${AGLIT_MANAGED_MAC_VM_CPU_COUNT:-auto}"
@@ -44,6 +52,10 @@ VM_DISK_SIZE_GB="${AGLIT_MANAGED_MAC_VM_DISK_SIZE_GB:-200}"
 SOURCE_APP="${AGLIT_MANAGED_MAC_SOURCE_APP:-$ROOT_DIR/release/mac-arm64/Aglit AI.app}"
 SKIP_APP_INSTALL=0
 PERMISSIONS_ONLY=0
+CODEX_PROXY_ONLY=0
+MODEL_GATEWAY_URL="https://app.aglit.ai"
+CHROME_ENROLLMENT_ONLY=0
+CHROME_ENROLLMENT_TOKEN_FILE="${AGLIT_CHROME_ENROLLMENT_TOKEN_FILE:-}"
 
 shell_quote() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
@@ -61,6 +73,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --ssh-host)
       DIRECT_SSH_HOST="${2:-}"
+      shift 2
+      ;;
+    --ssh-jump-host)
+      if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
+        echo "SSH jump host requires a user@host or host value." >&2
+        exit 1
+      fi
+      SSH_TRANSPORT_ARGS+=(-J "$2")
       shift 2
       ;;
     --vm-name)
@@ -87,10 +107,28 @@ while [[ $# -gt 0 ]]; do
       SKIP_APP_INSTALL=1
       shift
       ;;
+    --chrome-enrollment-token-file)
+      CHROME_ENROLLMENT_TOKEN_FILE="${2:-}"
+      shift 2
+      ;;
+    --chrome-enrollment-only)
+      CHROME_ENROLLMENT_ONLY=1
+      SKIP_APP_INSTALL=1
+      shift
+      ;;
     --permissions-only)
       PERMISSIONS_ONLY=1
       SKIP_APP_INSTALL=1
       shift
+      ;;
+    --codex-proxy-only)
+      CODEX_PROXY_ONLY=1
+      SKIP_APP_INSTALL=1
+      shift
+      ;;
+    --model-gateway-url)
+      MODEL_GATEWAY_URL="${2:-}"
+      shift 2
       ;;
     --help|-h)
       usage
@@ -103,6 +141,25 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+case "$MODEL_GATEWAY_URL" in
+  https://*|http://127.0.0.1:*) ;;
+  *) echo "Model gateway requires HTTPS or a loopback candidate forward." >&2; exit 1 ;;
+esac
+
+if [[ "$CODEX_PROXY_ONLY" == "1" && ( "$PERMISSIONS_ONLY" == "1" || "$CHROME_ENROLLMENT_ONLY" == "1" || -n "$DIRECT_SSH_HOST" ) ]]; then
+  echo "Model proxy recovery requires a registry target and cannot be combined with other recovery modes." >&2
+  exit 1
+fi
+
+if [[ "$CHROME_ENROLLMENT_ONLY" == "1" && ( -z "$CHROME_ENROLLMENT_TOKEN_FILE" || "$PERMISSIONS_ONLY" == "1" ) ]]; then
+  echo "Chrome enrollment mode requires a token file and cannot be combined with permissions-only." >&2
+  exit 1
+fi
+if [[ -n "$CHROME_ENROLLMENT_TOKEN_FILE" && ( ! -f "$CHROME_ENROLLMENT_TOKEN_FILE" || ! -r "$CHROME_ENROLLMENT_TOKEN_FILE" ) ]]; then
+  echo "Chrome enrollment token must be a readable regular file." >&2
+  exit 1
+fi
 
 DIRECT_TARGET=0
 if [[ -n "$DIRECT_SSH_HOST" || -n "$DIRECT_VM_NAME" ]]; then
@@ -219,34 +276,45 @@ echo "Permissions only: $PERMISSIONS_ONLY"
 echo "Host transport: ssh"
 
 echo "Ensuring managed host has a user-space python3 (not the Xcode CLT stub)..."
-ssh "$TAILSCALE_HOST" 'bash -s' < "$ROOT_DIR/scripts/deploy/ensure-managed-mac-host-python.sh"
+ssh "${SSH_TRANSPORT_ARGS[@]}" "$TAILSCALE_HOST" 'bash -s' < "$ROOT_DIR/scripts/deploy/ensure-managed-mac-host-python.sh"
+
+CHROME_ENROLLMENT_TOKEN_REMOTE=""
+if [[ -n "$CHROME_ENROLLMENT_TOKEN_FILE" ]]; then
+  CHROME_ENROLLMENT_TOKEN_REMOTE="$(ssh "${SSH_TRANSPORT_ARGS[@]}" "$TAILSCALE_HOST" 'umask 077; mktemp /tmp/aglit-chrome-enrollment.XXXXXX')"
+  trap 'ssh "${SSH_TRANSPORT_ARGS[@]}" "$TAILSCALE_HOST" "rm -f -- $(shell_quote "$CHROME_ENROLLMENT_TOKEN_REMOTE")" >/dev/null 2>&1 || true' EXIT
+  ssh "${SSH_TRANSPORT_ARGS[@]}" "$TAILSCALE_HOST" "cat > $(shell_quote "$CHROME_ENROLLMENT_TOKEN_REMOTE")" < "$CHROME_ENROLLMENT_TOKEN_FILE"
+fi
 
 CODEX_SETUP_TAR_REMOTE="/tmp/aglit-codex-proxy-setup-$$.tar"
 TCC_SETUP_SCRIPT_REMOTE="/tmp/aglit-managed-macos-tcc-$$.py"
 echo "Uploading managed macOS permission setup to host..."
-ssh "$TAILSCALE_HOST" "cat > $(shell_quote "$TCC_SETUP_SCRIPT_REMOTE")" \
+ssh "${SSH_TRANSPORT_ARGS[@]}" "$TAILSCALE_HOST" "cat > $(shell_quote "$TCC_SETUP_SCRIPT_REMOTE")" \
   < "$ROOT_DIR/scripts/deploy/managed-macos-tcc.py"
-if [[ "$PERMISSIONS_ONLY" != "1" ]]; then
+if [[ "$PERMISSIONS_ONLY" != "1" && "$CHROME_ENROLLMENT_ONLY" != "1" ]]; then
   echo "Uploading Codex proxy setup bundle to host..."
   COPYFILE_DISABLE=1 tar -C "$ROOT_DIR" -cf - \
     scripts/install/install-codex-proxy-wrapper.sh \
     scripts/tools/codex-proxy-wrapper.zsh \
     scripts/tools/aglit-codex-signed-proxy.js \
-    packages/model-proxy-service/package.json | ssh "$TAILSCALE_HOST" "cat > $(shell_quote "$CODEX_SETUP_TAR_REMOTE")"
+    packages/model-proxy-service/package.json | ssh "${SSH_TRANSPORT_ARGS[@]}" "$TAILSCALE_HOST" "cat > $(shell_quote "$CODEX_SETUP_TAR_REMOTE")"
 fi
 
 remote_env_cmd="$(
-  printf 'PATH="$HOME/.local/bin:$PATH" HOST_BOOTSTRAP_GUEST_TARGETS_B64=%q HOST_BOOTSTRAP_VM_DISPLAY=%q HOST_BOOTSTRAP_VM_CPU_COUNT=%q HOST_BOOTSTRAP_VM_DISK_SIZE_GB=%q HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH=%q HOST_BOOTSTRAP_TCC_SETUP_SCRIPT_PATH=%q HOST_BOOTSTRAP_PERMISSIONS_ONLY=%q python3 -' \
+  printf 'PATH="$HOME/.local/bin:$PATH" HOST_BOOTSTRAP_GUEST_TARGETS_B64=%q HOST_BOOTSTRAP_VM_DISPLAY=%q HOST_BOOTSTRAP_VM_CPU_COUNT=%q HOST_BOOTSTRAP_VM_DISK_SIZE_GB=%q HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH=%q HOST_BOOTSTRAP_TCC_SETUP_SCRIPT_PATH=%q HOST_BOOTSTRAP_PERMISSIONS_ONLY=%q HOST_BOOTSTRAP_CHROME_ENROLLMENT_ONLY=%q HOST_BOOTSTRAP_CHROME_ENROLLMENT_TOKEN_PATH=%q HOST_BOOTSTRAP_CODEX_PROXY_ONLY=%q python3 -' \
     "$GUEST_TARGETS_B64" \
     "$VM_DISPLAY" \
     "$VM_CPU_COUNT" \
     "$VM_DISK_SIZE_GB" \
     "$CODEX_SETUP_TAR_REMOTE" \
     "$TCC_SETUP_SCRIPT_REMOTE" \
-    "$PERMISSIONS_ONLY"
+    "$PERMISSIONS_ONLY" \
+    "$CHROME_ENROLLMENT_ONLY" \
+    "$CHROME_ENROLLMENT_TOKEN_REMOTE" \
+    "$CODEX_PROXY_ONLY"
 )"
+remote_env_cmd="HOST_BOOTSTRAP_MODEL_GATEWAY_URL=$(shell_quote "$MODEL_GATEWAY_URL") $remote_env_cmd"
 
-ssh "$TAILSCALE_HOST" "$remote_env_cmd" <<'PY'
+ssh "${SSH_TRANSPORT_ARGS[@]}" "$TAILSCALE_HOST" "$remote_env_cmd" <<'PY'
 import base64
 import contextlib
 import fcntl
@@ -268,6 +336,10 @@ vm_disk_size_gb = os.environ.get('HOST_BOOTSTRAP_VM_DISK_SIZE_GB', '200').strip(
 codex_setup_tar_path = os.environ.get('HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH', '').strip()
 tcc_setup_script_path = os.environ.get('HOST_BOOTSTRAP_TCC_SETUP_SCRIPT_PATH', '').strip()
 permissions_only = os.environ.get('HOST_BOOTSTRAP_PERMISSIONS_ONLY', '0').strip() == '1'
+codex_proxy_only = os.environ.get('HOST_BOOTSTRAP_CODEX_PROXY_ONLY') == '1'
+model_gateway_url = os.environ['HOST_BOOTSTRAP_MODEL_GATEWAY_URL']
+chrome_enrollment_only = os.environ.get('HOST_BOOTSTRAP_CHROME_ENROLLMENT_ONLY') == '1'
+chrome_enrollment_token_path = os.environ.get('HOST_BOOTSTRAP_CHROME_ENROLLMENT_TOKEN_PATH', '')
 tart_run_extra_args = shlex.split(os.environ.get('AGLIT_TART_RUN_EXTRA_ARGS', '').strip())
 
 if not guest_targets:
@@ -330,7 +402,7 @@ def tart_lock_path(vm_name):
 @contextlib.contextmanager
 def maybe_tart_cli_lock(cmd):
     if len(cmd) >= 3 and cmd[0] == tart and cmd[1] in TART_LOCKED_SUBCOMMANDS:
-        vm_name = cmd[2]
+        vm_name = cmd[3] if cmd[1] == 'exec' and cmd[2] == '-i' else cmd[2]
         os.makedirs('/tmp', exist_ok=True)
         with open(tart_lock_path(vm_name), 'w', encoding='utf-8') as lock_file:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
@@ -427,7 +499,7 @@ def tart_shell(vm_name, script, *, timeout=None, check=True):
 
 def tart_shell_input(vm_name, script, input_text=None, input_bytes=None, *, timeout=None, check=True):
     return run(
-        [tart, 'exec', vm_name, '/bin/sh', '-lc', script],
+        [tart, 'exec', '-i', vm_name, '/bin/sh', '-lc', script],
         input_text=input_text,
         input_bytes=input_bytes,
         timeout=timeout,
@@ -1042,6 +1114,29 @@ rm -f "$tmp_policy_script"
     )
     seed_guest_permissions(vm_name)
 
+def stage_chrome_enrollment(vm_name):
+    if not chrome_enrollment_token_path:
+        return
+    with open(chrome_enrollment_token_path, 'rb') as handle:
+        token = handle.read(4097).strip()
+    if not token or len(token) > 4096 or any(byte < 33 or byte > 126 for byte in token):
+        raise RuntimeError('Chrome enrollment token must be one nonempty printable token (maximum 4096 bytes).')
+    # Transfer secrets via stdin only; neither argv nor command failure logs contain the token.
+    script = r"""
+set -eu
+umask 077
+staged=$(mktemp /tmp/aglit-chrome-token.XXXXXX)
+trap 'rm -f "$staged"' EXIT
+cat > "$staged"
+test -s "$staged" || { printf '%s\n' 'Chrome enrollment token transfer was empty.' >&2; exit 1; }
+sudo -n mkdir -p /Library/Google/Chrome
+sudo -n install -o root -g wheel -m 644 "$staged" /Library/Google/Chrome/CloudManagementEnrollmentToken
+sudo -n cmp -s "$staged" /Library/Google/Chrome/CloudManagementEnrollmentToken
+printf '%s\n' 'Chrome enrollment token staged and verified; actual enrollment and live extension verification remain pending until Chrome processes enrollment.'
+"""
+    result = tart_shell_input(vm_name, script, input_bytes=token + b'\n', timeout=30)
+    print(result.stdout.decode('utf-8').strip())
+
 def install_guest_codex_proxy(target):
     vm_name = target.get('vmName')
     device_id = target.get('deviceId') or ''
@@ -1070,14 +1165,14 @@ def install_guest_codex_proxy(target):
     workspace_id = next((str(value).strip() for value in workspace_ids if str(value).strip()), '')
     env_content = '\n'.join([
         f'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY={private_key_base64}',
-        'MODEL_WORKER_BASE_URL=https://models.aglit.ai',
+        f'MODEL_WORKER_BASE_URL={model_gateway_url}',
+        'AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE=managed-device',
         f'AGLIT_MANAGED_DEVICE_ID={device_id}',
         f'AGLIT_REMOTE_ACCESS_DEVICE_ID={device_id}',
         f'AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID={device_id}',
         'AGLIT_CODEX_SIGNED_PROXY_USER_EMAIL=managed-codex@aglit.ai',
         'AGLIT_CODEX_SIGNED_PROXY_COMPANY_ID=aglit.ai',
         'AGLIT_CODEX_SIGNED_PROXY_COMPANY_TIER=business',
-        f'AGLIT_CODEX_SIGNED_PROXY_WORKSPACE_ID={workspace_id}',
         '',
     ])
     tart_shell_input(
@@ -1088,7 +1183,7 @@ mkdir -p "$HOME/.aglit-ai"
 env_file="$HOME/.aglit-ai/codex-proxy-managed.env"
 cat > "$env_file"
 chmod 600 "$env_file"
-AGLIT_CODEX_SIGNED_PROXY_ENV_FILE="$env_file" "$HOME/.aglit-ai/codex-proxy-setup/scripts/install/install-codex-proxy-wrapper.sh"
+MODEL_WORKER_BASE_URL="$(sed -n 's/^MODEL_WORKER_BASE_URL=//p' "$env_file")" AGLIT_CODEX_SIGNED_PROXY_ENV_FILE="$env_file" "$HOME/.aglit-ai/codex-proxy-setup/scripts/install/install-codex-proxy-wrapper.sh"
 ''',
         input_text=env_content,
         timeout=180,
@@ -1186,6 +1281,19 @@ for target in guest_targets:
     device_name = target.get('deviceName') or target.get('deviceId') or vm_name
     if not vm_name:
         raise RuntimeError(f'Managed Mac target is missing vmName: {target!r}')
+    if codex_proxy_only:
+        if tart_get(vm_name).get('Running') is not True:
+            raise RuntimeError('Model proxy recovery requires an already running guest.')
+        verify_guest_identity(target)
+        install_guest_codex_proxy(target)
+        tart_shell(vm_name, 'curl --fail --silent --show-error --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:49281/health', timeout=30)
+        print(f'Managed model proxy health verified for {device_name} [{vm_name}].')
+        continue
+    if chrome_enrollment_only:
+        if tart_get(vm_name).get('Running') is not True:
+            raise RuntimeError('Chrome enrollment-only requires an already running guest.')
+        stage_chrome_enrollment(vm_name)
+        continue
     if permissions_only:
         print(f'Seeding managed permissions for {device_name} [{vm_name}] without stopping the VM...')
         ensure_vm_running(vm_name)
@@ -1202,6 +1310,7 @@ for target in guest_targets:
     sync_vm_guest_time(vm_name)
     ensure_guest_display_capture_ready(vm_name)
     bootstrap_guest_policy(vm_name)
+    stage_chrome_enrollment(vm_name)
     install_guest_codex_proxy(target)
     verify_guest_identity(target)
     verify_guest_runtime_state(target)

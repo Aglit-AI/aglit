@@ -1,11 +1,11 @@
 import 'reflect-metadata';
+import path from 'path';
 
 import { app, BrowserWindow, desktopCapturer, ipcMain, session } from 'electron';
 
 import {
   RuntimeGenerationSupervisor,
   RuntimeSupervisorAlreadyRunningError,
-  startRuntimeGenerationSupervisor,
 } from '../api/src/services/deploy/runtime-generation-supervisor';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
@@ -203,9 +203,47 @@ app
         })()
       : undefined;
 
-    supervisor = await startRuntimeGenerationSupervisor({
+    const developmentEntryPath = process.env.AGLIT_RUNTIME_MODE === 'development' && process.env.NODE_ENV !== 'production'
+      ? path.join(__dirname, 'main.js') : undefined;
+    supervisor = new RuntimeGenerationSupervisor({
+      ...(developmentEntryPath ? {
+        developmentEntryPath,
+        appPath: process.execPath,
+        stableMainPort: Number(process.env.SERVER_PORT || 55217),
+        startTunnel: false,
+        managedChromeExtension: false,
+        firstGenerationMainPort: Number(process.env.SERVER_PORT || 55217) + 20,
+        firstGenerationRemotePort: Number(process.env.REMOTE_ACCESS_SERVER_PORT || 55218) + 20,
+      } : {}),
       ...(persistentPublisherLifecycle ? { persistentPublisherLifecycle } : {}),
     });
+    if (developmentEntryPath) {
+      let shuttingDown = false;
+      const shutdown = async () => {
+        if (shuttingDown) return;
+        shuttingDown = true;
+        try { await supervisor!.close(); }
+        finally { app.exit(0); }
+      };
+      process.once('SIGTERM', () => { void shutdown(); });
+      process.once('SIGINT', () => { void shutdown(); });
+    }
+    await supervisor.start();
+    if (developmentEntryPath && process.send) {
+      process.on('message', async (message: unknown) => {
+        const request = message as { type?: string; id?: string; entryPath?: string };
+        if (request?.type !== 'replace-development-generation' ||
+            typeof request.id !== 'string' || typeof request.entryPath !== 'string') return;
+        try {
+          await supervisor!.replaceDevelopmentGeneration(request.entryPath);
+          process.send?.({ type: 'development-generation-result', id: request.id, success: true });
+        } catch (error) {
+          process.send?.({ type: 'development-generation-result', id: request.id, success: false,
+            error: error instanceof Error ? error.message : String(error) });
+        }
+      });
+      process.send({ type: 'development-supervisor-ready' });
+    }
     app.on('activate', () => {
       void supervisor.focusActiveGeneration();
     });

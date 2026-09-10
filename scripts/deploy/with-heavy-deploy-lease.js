@@ -202,6 +202,13 @@ process.on('exit', release);
 
 async function main() {
   await acquire();
+  // Apply before spawn so build subprocesses inherit the lower scheduling priority.
+  // Keep any already-lower priority; never compete with interactive device control.
+  try {
+    os.setPriority(Math.max(os.getPriority(), os.constants.priority.PRIORITY_BELOW_NORMAL));
+  } catch (error) {
+    console.warn(`[HeavyDeployLease] Could not lower build priority: ${error.code || error.message}`);
+  }
   child = spawn(command, commandArgs, {
     cwd: process.cwd(),
     env: {

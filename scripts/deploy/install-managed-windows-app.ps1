@@ -17,6 +17,7 @@ param(
   [string]$CodexSetupConfigPath = '',
   [switch]$UnpackedRuntimeOnly,
   [int]$LaunchWaitSeconds = 45,
+  [ValidateRange(5, 900)]
   [int]$GuestHealthWaitSeconds = 60
 )
 
@@ -735,34 +736,6 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
   }
 
-  foreach ($taskName in @('Aglit AI Prod Startup', 'Aglit AI Prod Interactive Recovery')) {
-    try { Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue } catch {}
-  }
-
-  for ($attempt = 1; $attempt -le 16; $attempt++) {
-    $managedProcesses = @(
-      Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-        Where-Object {
-          $_.ProcessId -and (
-            $_.Name -ieq 'Aglit AI.exe' -or
-            $_.Name -ieq 'cloudflared.exe' -or
-            ($_.CommandLine -like '*Aglit AI Prod*') -or
-            ($_.CommandLine -like '*app.asar.unpacked*') -or
-            ($_.CommandLine -like '*Start Aglit AI Prod*')
-          )
-        }
-    ) | Where-Object { $_ -and $_.ProcessId -and $_.ProcessId -ne $PID }
-    if (-not $managedProcesses) {
-      break
-    }
-    foreach ($managedProcess in $managedProcesses) {
-      try {
-        Stop-Process -Id $managedProcess.ProcessId -Force -ErrorAction Stop
-      } catch {}
-    }
-    Start-Sleep -Milliseconds 750
-  }
-
   [ordered]@{
     guestUser = $using:resolvedGuestUser
     activeConsoleUser = $activeConsoleUser
@@ -778,7 +751,7 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     tempPath = $tempPath
   } | ConvertTo-Json -Compress
 }
-Write-ManagedInstallTiming -Name 'discover-guest-state-and-stop-app' -StartedAt $stepStartedAt
+Write-ManagedInstallTiming -Name 'discover-guest-state' -StartedAt $stepStartedAt
 
 $guestState = $guestStateJson | ConvertFrom-Json
 
@@ -889,10 +862,8 @@ try {
   try {
     $guestHealthWaitSeconds = [int]$payload.guestHealthWaitSeconds
   } catch {}
-  if ($guestHealthWaitSeconds -lt 5) {
-    $guestHealthWaitSeconds = 5
-  } elseif ($guestHealthWaitSeconds -gt 300) {
-    $guestHealthWaitSeconds = 300
+  if ($guestHealthWaitSeconds -lt 5 -or $guestHealthWaitSeconds -gt 900) {
+    throw 'GuestHealthWaitSeconds must be between 5 and 900; refusing to silently shorten the readiness window.'
   }
   $hostSourceIsDirectory = [bool]$payload.hostSourceIsDirectory
   $unpackedRuntimeOnly = [bool]$payload.unpackedRuntimeOnly
@@ -941,11 +912,10 @@ try {
 	        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
 	          Where-Object {
 	            $_.ProcessId -and (
-	              $_.Name -ieq 'Aglit AI.exe' -or
-	              $_.Name -ieq 'cloudflared.exe' -or
-	              ($_.CommandLine -like '*Aglit AI Prod*') -or
-	              ($_.CommandLine -like '*app.asar.unpacked*') -or
-	              ($_.CommandLine -like '*Start Aglit AI Prod*')
+	              ($_.ExecutablePath -and $_.ExecutablePath.StartsWith(
+	                ((Split-Path -Parent $exePath).TrimEnd('\') + '\'),
+	                [System.StringComparison]::OrdinalIgnoreCase
+	              ) -and $_.Name -ine 'cloudflared.exe')
 	            )
 	          }
 	      ) | Where-Object { $_ -and $_.ProcessId -and $_.ProcessId -ne $PID }
@@ -959,13 +929,6 @@ try {
 	    }
 	  }
 
-	  $guestStepStartedAt = Get-Date
-	  Stop-ManagedAglitRuntime
-	  $deadline = (Get-Date).AddSeconds(20)
-	  while ((Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
-	    Start-Sleep -Milliseconds 500
-	  }
-  Add-GuestTiming -Name 'wait-existing-app-stop' -StartedAt $guestStepStartedAt
 
   $guestStepStartedAt = Get-Date
   $privacyPolicyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
@@ -1155,7 +1118,6 @@ requires_openai_auth = false
     }
 
 	    for ($attempt = 1; $attempt -le 6; $attempt++) {
-	      try { Stop-ManagedAglitRuntime } catch {}
 	      try {
 	        & attrib.exe -R -S -H "$Path\*" /S /D 2>$null | Out-Null
 	      } catch {}
@@ -1938,6 +1900,8 @@ requires_openai_auth = false
       'better-sqlite3\build\Release\better_sqlite3.node',
       'cloudflared\bin\cloudflared.exe',
       'node-pty\package.json',
+      'node-pty\lib\index.js',
+      'node-pty\lib\windowsPtyAgent.js',
       'sharp\package.json',
       'ws\package.json',
       '@img\sharp-win32-x64\package.json',
@@ -1948,6 +1912,16 @@ requires_openai_auth = false
       if (-not (Test-Path -LiteralPath (Join-Path $NodeModulesRoot $relativePath))) {
         $missingChecks.Add($relativePath) | Out-Null
       }
+    }
+    # A manifest alone does not establish a usable Windows PTY package. Native payloads may
+    # use a locally built Release directory or node-pty's architecture-specific prebuilds.
+    $ptyArchitecture = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+    $ptyNativeCandidates = @(
+      (Join-Path $NodeModulesRoot 'node-pty\build\Release\conpty.node'),
+      (Join-Path $NodeModulesRoot "node-pty\prebuilds\win32-$ptyArchitecture\conpty.node")
+    )
+    if (-not @($ptyNativeCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }).Count) {
+      $missingChecks.Add('node-pty\conpty.node (build/Release or matching Windows prebuild)') | Out-Null
     }
     return @($missingChecks)
   }
@@ -2074,6 +2048,189 @@ requires_openai_auth = false
     }
   }
 
+  function Invoke-ManagedWindowsReadinessProbe {
+    param(
+      [string]$RuntimeRoot,
+      [string]$ProbeScript,
+      [hashtable]$ProbeEnvironment,
+      [string]$SuccessMarker,
+      [string]$Context
+    )
+
+    $probeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("aglit-managed-readiness-{0}" -f [guid]::NewGuid().ToString('N'))
+    $probe = $null
+    $probeStarted = $false
+    try {
+      New-Item -ItemType Directory -Path $probeRoot -ErrorAction Stop | Out-Null
+      $probeScriptPath = Join-Path $probeRoot 'check.cjs'
+      Set-Content -LiteralPath $probeScriptPath -Value $probeScript -Encoding ASCII
+      $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+      $startInfo.FileName = Join-Path $RuntimeRoot 'node.exe'
+      # The only argument is a generated Windows file path (no trailing separator).
+      $startInfo.Arguments = '"' + $probeScriptPath + '"'
+      $startInfo.UseShellExecute = $false
+      $startInfo.CreateNoWindow = $true
+      $startInfo.RedirectStandardOutput = $true
+      $startInfo.RedirectStandardError = $true
+      foreach ($key in $ProbeEnvironment.Keys) {
+        $startInfo.EnvironmentVariables[$key] = [string]$ProbeEnvironment[$key]
+      }
+      $probe = New-Object System.Diagnostics.Process
+      $probe.StartInfo = $startInfo
+      $probeStarted = $probe.Start()
+      if (-not $probeStarted) { throw "Unable to start $Context readiness probe" }
+      $probeOutput = $probe.StandardOutput.ReadToEndAsync()
+      $probeError = $probe.StandardError.ReadToEndAsync()
+      if (-not $probe.WaitForExit(20000)) {
+        throw "$Context readiness exceeded its 20-second process limit"
+      }
+      if (-not $probeOutput.Wait(5000) -or -not $probeError.Wait(5000)) {
+        throw "$Context readiness output did not close after the probe exited"
+      }
+      if ($probe.ExitCode -ne 0 -or $probeOutput.Result -notmatch [regex]::Escape($SuccessMarker)) {
+        throw "Readiness failed for $Context (exit=$($probe.ExitCode)): $($probeError.Result)"
+      }
+    } finally {
+      if ($null -ne $probe) {
+        if ($probeStarted -and -not $probe.HasExited) {
+          # Kill only this owned probe tree; never select app/browser processes by name.
+          & taskkill.exe /PID $probe.Id /T /F 2>$null | Out-Null
+          if (-not $probe.WaitForExit(5000)) {
+            throw "Unable to stop owned readiness probe pid=$($probe.Id)"
+          }
+        }
+        $probe.Dispose()
+      }
+      if (Test-Path -LiteralPath $probeRoot) {
+        Remove-Item -LiteralPath $probeRoot -Recurse -Force -ErrorAction Stop
+      }
+    }
+  }
+
+  function Assert-ManagedWindowsNativePtyReadiness {
+    param([string]$RuntimeRoot, [string]$NodeModulesRoot)
+    # A real ConPTY must emit the marker and exit successfully, not merely load.
+      $probeScript = @'
+const pty = require(require('path').join(process.env.AGLIT_PTY_CHECK_MODULES, 'node-pty'));
+let output = '';
+const terminal = pty.spawn(process.execPath, ['-e', 'process.stdout.write("AGLIT_PTY_READY")'], {
+  name: 'xterm-color', cols: 80, rows: 24, cwd: process.env.TEMP, env: process.env
+});
+const timeout = setTimeout(() => {
+  try { terminal.kill(); } catch {}
+  process.stderr.write('Native PTY spawn/output/exit timed out\n');
+  process.exit(1);
+}, 10000);
+terminal.onData(data => { output = (output + data).slice(-4096); });
+terminal.onExit(({ exitCode }) => {
+  clearTimeout(timeout);
+  if (exitCode !== 0 || !output.includes('AGLIT_PTY_READY')) {
+    process.stderr.write('Native PTY did not produce expected output and clean exit\n');
+    process.exit(1);
+  }
+  process.stdout.write('AGLIT_NATIVE_PTY_READY\n');
+  process.exit(0);
+});
+'@
+    Invoke-ManagedWindowsReadinessProbe -RuntimeRoot $RuntimeRoot -ProbeScript $probeScript -ProbeEnvironment @{
+      AGLIT_PTY_CHECK_MODULES = $NodeModulesRoot
+    } -SuccessMarker 'AGLIT_NATIVE_PTY_READY' -Context 'staged native PTY'
+  }
+
+  function Publish-ManagedWindowsLegacySdkEndpoint {
+    param([string]$RuntimeRoot, [string]$NodeModulesRoot, [string]$UserDataRoot)
+    $probeScript = @'
+const fs = require('fs');
+const path = require('path');
+(async () => {
+  const { createDesktopClient } = require(path.join(process.env.AGLIT_SDK_CHECK_MODULES, '@aglit-ai', 'sdk'));
+  const configPath = path.join(process.env.AGLIT_SDK_CHECK_USER_DATA, 'ipc', 'sdk-ipc.json');
+  const mainHttpBaseUrl = 'http://127.0.0.1:49117';
+  const deadline = Date.now() + 15000;
+  do {
+    try {
+      const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      if (typeof config.token !== 'string' || !config.token.trim()) throw new Error('No SDK credential');
+      const client = createDesktopClient({
+        baseUrl: mainHttpBaseUrl,
+        headers: { 'x-aglit-sdk-authorization': config.token },
+        fetch: (input, init) => fetch(input, { ...init, redirect: 'error', signal: AbortSignal.timeout(2000) })
+      });
+      const result = await client.GET('/user/tools');
+      if (!result.response.ok || !Array.isArray(result.data?.tools) || !result.data.tools.length) {
+        throw new Error('Main SDK tool discovery was not ready');
+      }
+      // Re-read to retain any credential/socket metadata rotated during the request.
+      const current = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      current.httpBaseUrl = mainHttpBaseUrl;
+      const temporaryPath = configPath + '.http-publish-' + process.pid;
+      try {
+        fs.writeFileSync(temporaryPath, JSON.stringify(current, null, 2) + '\n', { mode: 0o600 });
+        fs.renameSync(temporaryPath, configPath);
+      } finally {
+        fs.rmSync(temporaryPath, { force: true });
+      }
+      process.stdout.write('AGLIT_LEGACY_SDK_ENDPOINT_READY\n');
+      process.exit(0);
+    } catch {
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  } while (Date.now() < deadline);
+  throw new Error('Authenticated legacy main SDK tool discovery did not become ready');
+})().catch(() => {
+  process.stderr.write('Authenticated legacy main SDK endpoint publication failed\n');
+  process.exit(1);
+});
+'@
+    Invoke-ManagedWindowsReadinessProbe -RuntimeRoot $RuntimeRoot -ProbeScript $probeScript -ProbeEnvironment @{
+      AGLIT_SDK_CHECK_MODULES = $NodeModulesRoot
+      AGLIT_SDK_CHECK_USER_DATA = $UserDataRoot
+    } -SuccessMarker 'AGLIT_LEGACY_SDK_ENDPOINT_READY' -Context 'authenticated legacy main SDK endpoint publication'
+  }
+
+  function Assert-ManagedWindowsSdkDiscoveryReadiness {
+    param([string]$RuntimeRoot, [string]$NodeModulesRoot, [string]$UserDataRoot)
+    $probeScript = @'
+const path = require('path');
+(async () => {
+  const { createLocalHttpClient } = require(path.join(process.env.AGLIT_SDK_CHECK_MODULES, '@aglit-ai', 'sdk'));
+  const configPath = path.join(process.env.AGLIT_SDK_CHECK_USER_DATA, 'ipc', 'sdk-ipc.json');
+  const config = JSON.parse(require('fs').readFileSync(configPath, 'utf8'));
+  const publishedUrl = new URL(config.httpBaseUrl);
+  if (publishedUrl.protocol !== 'http:' ||
+      !['localhost', '127.0.0.1', '[::1]'].includes(publishedUrl.hostname) ||
+      !/^\d+$/.test(publishedUrl.port) || publishedUrl.pathname !== '/' ||
+      publishedUrl.username || publishedUrl.password || publishedUrl.search || publishedUrl.hash) {
+    throw new Error('Runtime did not publish a localhost SDK endpoint');
+  }
+  const client = createLocalHttpClient({
+    configPath, timeoutMs: 15000,
+    fetch: (input, init) => {
+      // SDK fallback discovery cannot turn a stale published endpoint into success.
+      if (new URL(String(input)).origin !== publishedUrl.origin) {
+        return Promise.reject(new Error('Readiness must use the published runtime endpoint'));
+      }
+      return fetch(input, { ...init, redirect: 'error' });
+    }
+  });
+  const result = await client.GET('/user/tools');
+  if (!result.response.ok || !result.data || !Array.isArray(result.data.tools) || !result.data.tools.length) {
+    throw new Error('Tool discovery returned no tool inventory');
+  }
+  process.stdout.write('AGLIT_SDK_DISCOVERY_READY\n');
+  process.exit(0);
+})().catch(() => {
+  // Do not print SDK errors: transport diagnostics may contain auth configuration.
+  process.stderr.write('Authenticated packaged SDK tool discovery failed\n');
+  process.exit(1);
+});
+'@
+    Invoke-ManagedWindowsReadinessProbe -RuntimeRoot $RuntimeRoot -ProbeScript $probeScript -ProbeEnvironment @{
+      AGLIT_SDK_CHECK_MODULES = $NodeModulesRoot
+      AGLIT_SDK_CHECK_USER_DATA = $UserDataRoot
+    } -SuccessMarker 'AGLIT_SDK_DISCOVERY_READY' -Context 'authenticated packaged SDK tool discovery'
+  }
+
   function Assert-ManagedWindowsRuntimeBaselineForDelta {
     param(
       [string]$IncomingDistElectron
@@ -2111,6 +2268,34 @@ requires_openai_auth = false
         "Missing in dist-electron runtime node_modules: $($runtimeMissing -join ', '); " +
         "missing in app.asar.unpacked root node_modules: $($rootMissing -join ', ')"
       )
+    }
+  }
+
+  function Restore-ManagedWindowsPublishedResources {
+    param(
+      [string]$LiveResourcesDir,
+      [string]$PreviousResourcesDir
+    )
+
+    $failedResourcesDir = "$LiveResourcesDir.managed-failed"
+    # Quiesce only this installation, even if a locked diagnostic directory prevents
+    # recovery. Never restart the failed candidate or recursively delete live files.
+    Stop-ManagedAglitRuntime
+    if (-not (Test-Path -LiteralPath $PreviousResourcesDir -PathType Container)) {
+      throw "Previous Windows resources are unavailable for rollback: $PreviousResourcesDir"
+    }
+    if (Test-Path -LiteralPath $failedResourcesDir) {
+      Remove-Item -LiteralPath $failedResourcesDir -Recurse -Force -ErrorAction Stop
+    }
+    [System.IO.Directory]::Move($LiveResourcesDir, $failedResourcesDir)
+    # If this fails, leave both directories intact for recovery, with the candidate
+    # stopped. Do not put known-bad resources back into service as a fallback.
+    [System.IO.Directory]::Move($PreviousResourcesDir, $LiveResourcesDir)
+    Start-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction Stop
+    Publish-ManagedWindowsLegacySdkEndpoint -RuntimeRoot (Join-Path $LiveResourcesDir 'app.asar.unpacked\dist-electron\runtime') -NodeModulesRoot (Join-Path $LiveResourcesDir 'app.asar.unpacked\node_modules') -UserDataRoot $runtimeUserDataRoot
+    return [ordered]@{
+      status = 'baseline-restored-sdk-ready'
+      failedResources = $failedResourcesDir
     }
   }
 
@@ -2223,6 +2408,46 @@ requires_openai_auth = false
     }
     Copy-Item -LiteralPath $seedAppRoot -Destination $appRoot -Recurse -Force
   }
+  # All destructive legacy payload helpers operate on this private copy. Never delete
+  # children of live resources: Windows can lock a native DLL after sibling JS files
+  # have already been removed. A same-volume directory rename fails without that damage.
+  $liveResourcesDir = $appResourcesDir
+  $liveDestPath = $destPath
+  $liveRuntimeRoot = $appRuntimeRoot
+  $liveDistElectron = $destUnpackedDistElectron
+  $transactionId = [guid]::NewGuid().ToString('N')
+  $stagedResourcesDir = "$liveResourcesDir.managed-stage"
+  $previousResourcesDir = "$liveResourcesDir.managed-previous-$transactionId"
+  $resourcesPublished = $false
+  $resourcesInstallLock = [System.IO.File]::Open(
+    "$liveResourcesDir.managed-install.lock",
+    [System.IO.FileMode]::OpenOrCreate,
+    [System.IO.FileAccess]::ReadWrite,
+    [System.IO.FileShare]::None
+  )
+  try {
+    $previousResourcesToRetire = @(
+      Get-ChildItem -LiteralPath (Split-Path -Parent $liveResourcesDir) -Directory -Force |
+        Where-Object {
+          $_.Name -like ((Split-Path -Leaf $liveResourcesDir) + '.managed-previous-*') -and
+          -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+        } | Select-Object -ExpandProperty FullName
+    )
+    if (Test-Path -LiteralPath $stagedResourcesDir) {
+      Remove-Item -LiteralPath $stagedResourcesDir -Recurse -Force -ErrorAction Stop
+    }
+    New-Item -ItemType Directory -Path $stagedResourcesDir -ErrorAction Stop | Out-Null
+    if (Test-Path -LiteralPath $liveResourcesDir) {
+      & robocopy.exe $liveResourcesDir $stagedResourcesDir /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+      if ($LASTEXITCODE -gt 7) {
+        throw "Failed to stage existing Windows resources (robocopy $LASTEXITCODE); live installation unchanged. stage=$stagedResourcesDir"
+      }
+    }
+    $appResourcesDir = $stagedResourcesDir
+    $destPath = Join-Path $stagedResourcesDir (Split-Path -Leaf $liveDestPath)
+    $appRuntimeRoot = Join-Path $stagedResourcesDir (Split-Path -Leaf $liveRuntimeRoot)
+    $destUnpackedDistElectron = Join-Path $appRuntimeRoot (Split-Path -Leaf $liveDistElectron)
+
   if (-not (Test-Path -LiteralPath $appResourcesDir)) {
     New-Item -ItemType Directory -Path $appResourcesDir -Force | Out-Null
   }
@@ -2409,20 +2634,8 @@ requires_openai_auth = false
   Add-GuestTiming -Name 'mirror-windows-runtime-packages-to-root' -StartedAt $guestStepStartedAt
 
   $guestStepStartedAt = Get-Date
-  Grant-RuntimeAppAccess -RootPath $appRoot -UserName $runtimeUserName -CriticalPaths @(
-    $exePath,
-    $destPath,
-    $appResourcesDir,
-    $appRuntimeRoot,
-    (Join-Path $appRuntimeRoot 'dist-electron'),
-    (Join-Path $appRuntimeRoot 'node_modules'),
-    (Join-Path $appResourcesDir 'workspaces')
-  )
-  Add-GuestTiming -Name 'grant-runtime-app-access' -StartedAt $guestStepStartedAt
-
-  $guestStepStartedAt = Get-Date
-  Ensure-WindowsRuntimeExecutable -RuntimeRoot (Join-Path $destUnpackedDistElectron 'runtime') -Context 'installed app runtime'
-  Ensure-WindowsRuntimeNodeModules -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules') -Context 'installed app runtime'
+  Ensure-WindowsRuntimeExecutable -RuntimeRoot (Join-Path $destUnpackedDistElectron 'runtime') -Context 'staged app runtime'
+  Ensure-WindowsRuntimeNodeModules -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules') -Context 'staged app runtime'
   $installedElectronRuntimeNodeModules = Join-Path $destUnpackedDistElectron 'runtime\node_modules'
   $installedRootNodeModules = Join-Path $appRuntimeRoot 'node_modules'
   $installedRuntimePackageJson = Join-Path $appRuntimeRoot 'package.json'
@@ -2441,7 +2654,63 @@ requires_openai_auth = false
       "missing in app.asar.unpacked root node_modules: $($rootMissing -join ', ')"
     )
   }
+  Assert-ManagedWindowsNativePtyReadiness -RuntimeRoot (Join-Path $destUnpackedDistElectron 'runtime') -NodeModulesRoot $installedRootNodeModules
   Add-GuestTiming -Name 'validate-installed-runtime' -StartedAt $guestStepStartedAt
+
+    # Validation above must finish before the first live-path mutation. Keep the
+    # complete previous resources for recovery; never recursively remove them here.
+    $previousResourcesMoved = $false
+    $runtimeStoppedForPublish = $false
+    try {
+      Stop-ManagedAglitRuntime
+      $runtimeStoppedForPublish = $true
+      if (Test-Path -LiteralPath $liveResourcesDir) {
+        [System.IO.Directory]::Move($liveResourcesDir, $previousResourcesDir)
+        $previousResourcesMoved = $true
+      }
+      [System.IO.Directory]::Move($stagedResourcesDir, $liveResourcesDir)
+      $resourcesPublished = $true
+    } catch {
+      $publishError = $_
+      if ($previousResourcesMoved) {
+        try {
+          [System.IO.Directory]::Move($previousResourcesDir, $liveResourcesDir)
+        } catch {
+          throw "Windows resources publish failed and automatic restore failed. Previous installation remains at $previousResourcesDir; stage=$stagedResourcesDir. Restore error: $($_.Exception.Message). Publish error: $($publishError.Exception.Message)"
+        }
+      }
+      if ($runtimeStoppedForPublish) {
+        try {
+          Start-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction Stop
+          Publish-ManagedWindowsLegacySdkEndpoint -RuntimeRoot (Join-Path $liveResourcesDir 'app.asar.unpacked\dist-electron\runtime') -NodeModulesRoot (Join-Path $liveResourcesDir 'app.asar.unpacked\node_modules') -UserDataRoot $runtimeUserDataRoot
+        } catch {
+          throw "Windows resources restored but baseline restart failed: $($_.Exception.Message). Publish error: $($publishError.Exception.Message)"
+        }
+      }
+      throw "Windows resources switch failed; previous installation preserved. stage=$stagedResourcesDir. $($publishError.Exception.Message)"
+    }
+    Write-Output "Managed Windows resources validated and switched; previous resources retained at $previousResourcesDir"
+  } finally {
+    $appResourcesDir = $liveResourcesDir
+    $destPath = $liveDestPath
+    $appRuntimeRoot = $liveRuntimeRoot
+    $destUnpackedDistElectron = $liveDistElectron
+    # Retain exclusive ownership through runtime readiness and any rollback.
+    if (-not $resourcesPublished) { $resourcesInstallLock.Dispose() }
+  }
+
+  $guestStepStartedAt = Get-Date
+  Grant-RuntimeAppAccess -RootPath $appRoot -UserName $runtimeUserName -CriticalPaths @(
+    $exePath,
+    $destPath,
+    $appResourcesDir,
+    $appRuntimeRoot,
+    (Join-Path $appRuntimeRoot 'dist-electron'),
+    (Join-Path $appRuntimeRoot 'node_modules'),
+    (Join-Path $appResourcesDir 'workspaces')
+  )
+  Add-GuestTiming -Name 'grant-runtime-app-access' -StartedAt $guestStepStartedAt
+
 
   $guestStepStartedAt = Get-Date
   if (-not (Test-Path -LiteralPath $startupDir)) {
@@ -2760,7 +3029,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   if ($health) {
     $browserDeadline = (Get-Date).AddSeconds([Math]::Max(30, $guestHealthWaitSeconds))
     try {
-      Invoke-WebRequest -UseBasicParsing -Method POST -Uri 'http://127.0.0.1:49117/system/chrome-extension-ensure' -TimeoutSec 10 | Out-Null
+      Invoke-WebRequest -UseBasicParsing -Method POST -Uri 'http://127.0.0.1:49117/system/chrome-extension-ensure' -TimeoutSec 20 | Out-Null
     } catch {}
     do {
       try {
@@ -2813,6 +3082,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   if ($launchSessionId -ne 1 -or $activeConsoleSessionId -ne 1 -or $activeConsoleState -ne 'Active' -or $activeConsoleUserName -ne $runtimeUserName) {
     throw "Aglit AI launched outside the required active console session. runtimeUser=$runtimeUserName activeConsoleUser=$activeConsoleUserName activeConsoleSessionId=$activeConsoleSessionId activeConsoleState=$activeConsoleState launchPid=$($launchProcess.Id) launchSessionId=$launchSessionId"
   }
+
+  $guestStepStartedAt = Get-Date
+  Publish-ManagedWindowsLegacySdkEndpoint -RuntimeRoot (Join-Path $destUnpackedDistElectron 'runtime') -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules') -UserDataRoot $runtimeUserDataRoot
+  Assert-ManagedWindowsSdkDiscoveryReadiness -RuntimeRoot (Join-Path $destUnpackedDistElectron 'runtime') -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules') -UserDataRoot $runtimeUserDataRoot
+  Add-GuestTiming -Name 'validate-authenticated-sdk-tool-discovery' -StartedAt $guestStepStartedAt
 
   $managedRemoteAccessUpdate = $null
   $remoteUserAccessStatus = $null
@@ -2931,6 +3205,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       bootstrapTail = $bootstrapTail
     }
     'managed-health-not-ready'
+    throw 'Managed Windows app health did not become ready during the guest install readiness window'
+  }
+
+  # Prune only older snapshots observed before this deployment, after staged native
+  # PTY, app health, interactive launch, and browser readiness have passed. Always
+  # retain this deployment's complete previous resources as the rollback baseline.
+  if ($health -and $previousResourcesMoved) {
+    foreach ($retiredResourcesDir in $previousResourcesToRetire) {
+      try {
+        Remove-Item -LiteralPath $retiredResourcesDir -Recurse -Force -ErrorAction Stop
+      } catch {
+        Write-Warning "Older Windows resources could not be retired (possibly still locked); current rollback baseline retained. path=$retiredResourcesDir error=$($_.Exception.Message)"
+      }
+    }
   }
 
   $appAsarSize = $null
@@ -3116,14 +3404,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   Set-Content -LiteralPath $resultPath -Value $installResultJson -Encoding UTF8
   'managed-install-result-written'
   } catch {
+    $originalInstallError = $_
+    $resourceRecovery = $null
+    if ($resourcesPublished) {
+      try {
+        $resourceRecovery = Restore-ManagedWindowsPublishedResources -LiveResourcesDir $liveResourcesDir -PreviousResourcesDir $previousResourcesDir
+      } catch {
+        $resourceRecovery = [ordered]@{
+          status = 'failed'
+          error = $_.Exception.Message
+          previousResources = $previousResourcesDir
+          failedResources = "$liveResourcesDir.managed-failed"
+        }
+      }
+    }
     $failureErrorMessage = 'unknown error'
     $failureErrorType = 'unknown'
     $failureScriptStackTrace = ''
     $failureLastCompletedStep = ''
     try {
-      $failureErrorMessage = [string]$_.Exception.Message
-      $failureErrorType = [string]$_.Exception.GetType().FullName
-      $failureScriptStackTrace = [string]$_.ScriptStackTrace
+      $failureErrorMessage = [string]$originalInstallError.Exception.Message
+      $failureErrorType = [string]$originalInstallError.Exception.GetType().FullName
+      $failureScriptStackTrace = [string]$originalInstallError.ScriptStackTrace
       if ($guestTimings.Count -gt 0) {
         $failureLastCompletedStep = [string]$guestTimings[$guestTimings.Count - 1].name
       }
@@ -3135,6 +3437,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       errorType = $failureErrorType
       scriptStackTrace = $failureScriptStackTrace
       lastCompletedStep = $failureLastCompletedStep
+      resourceRecovery = $resourceRecovery
       appExe = $exePath
       appAsar = $destPath
     } | ConvertTo-Json -Depth 6 -Compress
@@ -3142,7 +3445,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       Set-Content -LiteralPath $resultPath -Value $failureResultJson -Encoding UTF8
       'managed-install-result-written'
     } catch {}
-    throw
+    throw $originalInstallError
+  } finally {
+    if ($null -ne $resourcesInstallLock) { $resourcesInstallLock.Dispose() }
   }
   }
 
@@ -3151,7 +3456,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   try {
     Set-Content -LiteralPath $hostGuestInstallScriptPath -Value $guestInstallScriptBlock.ToString() -Encoding UTF8
     Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $hostGuestInstallScriptPath -GuestTempPath $guestInstallScriptTemp | Out-Null
-    $guestInstallTimeoutSeconds = [Math]::Max(120, $LaunchWaitSeconds + $GuestHealthWaitSeconds + 180)
+    # Health and browser readiness have separate budgets. Reserve time for staging
+    # and rollback as well, so remoting cannot interrupt an in-progress recovery.
+    $guestInstallTimeoutSeconds = [Math]::Max(10, $LaunchWaitSeconds) + (2 * $GuestHealthWaitSeconds) + 360
     $installInvokeOutput = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
       param($scriptPath, $payloadPath)
 

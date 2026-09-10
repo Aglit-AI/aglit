@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { runManagedDeviceGcloud } from './managed-device-gcloud-auth.mjs';
 
 const DEFAULT_GCP_PROJECT_ID = 'peak-tide-473203-f4';
 const DEFAULT_SECRET_PREFIX = 'aglit-managed-device-identity';
@@ -49,17 +49,7 @@ export const resolveSecretPrefix = () =>
 
 export const resolveSecretName = deviceId => `${resolveSecretPrefix()}-${deviceId}`;
 
-const gcloudBin = () => process.env.GCLOUD_BIN?.trim() || 'gcloud';
-
-const gcloud = args =>
-  execFileSync(gcloudBin(), args, {
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      CLOUDSDK_CORE_DISABLE_PROMPTS: '1',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+const gcloud = runManagedDeviceGcloud;
 
 const ensureDir = target => {
   fs.mkdirSync(target, { recursive: true, mode: 0o700 });

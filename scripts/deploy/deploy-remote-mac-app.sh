@@ -334,9 +334,28 @@ const path = require("path");
 const data = JSON.parse(fs.readFileSync(0, "utf8"));
 const repoRoot = process.env.ROOT_DIR || process.cwd();
 const targets = data.guestTargets || [];
+// Explicit bootstrap only: never copy login.keychain or change the default keychain.
+const signingKeychainPath = process.env.AGLIT_MANAGED_SIGNING_KEYCHAIN_PATH;
+let signingKeychainBase64;
+if (signingKeychainPath) {
+  const resolved = fs.realpathSync(signingKeychainPath);
+  const stat = fs.statSync(resolved);
+  if (path.basename(resolved) !== "aglit-signing.keychain-db" ||
+      !stat.isFile() || stat.size <= 0 || stat.size > 16 * 1024 * 1024) {
+    throw new Error("Signing bootstrap requires the dedicated aglit-signing.keychain-db (maximum 16 MiB)");
+  }
+  signingKeychainBase64 = fs.readFileSync(resolved).toString("base64");
+}
 for (const target of targets) {
   const deviceId = typeof target.deviceId === "string" ? target.deviceId.trim() : "";
   if (!deviceId) continue;
+  if (signingKeychainBase64) {
+    target.signingKeychainBase64 = signingKeychainBase64;
+    target.signingKeychainPassword = process.env.AGLIT_MANAGED_SIGNING_KEYCHAIN_PASSWORD || "admin";
+    target.signingKeychainSeedScriptBase64 = fs.readFileSync(
+      path.join(repoRoot, "scripts/deploy/managed-macos-signing-keychain.py")
+    ).toString("base64");
+  }
   const accountPath = path.join(
     repoRoot,
     "packages",
@@ -4390,6 +4409,7 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
             email_task_triggers_enabled,
             managed_workspace_ids,
         )
+        ensure_managed_supervisor_workspace_scope(vm_name, remote_port, managed_workspace_ids)
         repair_guest_managed_capture_permissions(vm_name)
         return True
     launch_agent = tart_shell(
@@ -4411,6 +4431,39 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
         f'managed supervisor is unavailable on {vm_name}; refusing deploy because managed mac '
         'rollouts require supervised generation promotion.'
     )
+
+def ensure_managed_supervisor_workspace_scope(vm_name, remote_port, managed_workspace_ids):
+    # A healthy listener can still be running with the previous workspace assignment.
+    # Read only the expected non-secret setting; never emit the process environment.
+    script = r'''
+import json
+import re
+import subprocess
+import sys
+import urllib.request
+port = int(sys.argv[1])
+expected = set(json.loads(sys.argv[2]))
+with urllib.request.urlopen(f'http://127.0.0.1:{port}/__aglit/deploy/status', timeout=10) as response:
+    supervisor = json.load(response)['supervisor']
+pid = (supervisor.get('process') or {}).get('pid')
+if not isinstance(pid, int) or pid <= 0:
+    raise RuntimeError('Supervisor status does not identify its process')
+environment = subprocess.check_output(['ps', 'eww', '-p', str(pid)], text=True)
+match = re.search(r'(?:^|\s)AGLIT_MANAGED_WORKSPACE_IDS=([^\s]*)', environment)
+actual = set(filter(None, (match.group(1) if match else '').split(',')))
+print(json.dumps({'matches': actual == expected}))
+'''
+    result = supervisor_python(vm_name, [str(remote_port), json.dumps(managed_workspace_ids)], script.encode('utf-8'), timeout=20)
+    matches = json.loads(result.stdout.decode('utf-8').strip()).get('matches') is True
+    if matches:
+        return
+    if not allow_active_webrtc_promotion:
+        raise RuntimeError('Managed workspace assignment changed; rerun with --allow-active-work-promotion for a controlled supervisor handoff')
+    print('Activating corrected managed workspace assignment through generation-preserving supervisor restart')
+    restart_supervisor(vm_name, remote_port)
+    result = supervisor_python(vm_name, [str(remote_port), json.dumps(managed_workspace_ids)], script.encode('utf-8'), timeout=20)
+    if json.loads(result.stdout.decode('utf-8').strip()).get('matches') is not True:
+        raise RuntimeError('Supervisor workspace assignment is still stale after handoff')
 
 def repair_guest_managed_launch_agent_plist_if_needed(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids):
     managed_workspace_ids_csv = ','.join(
@@ -4462,6 +4515,9 @@ needs_rewrite = (
     current_executable != expected_executable
     or current_workdir != expected_workdir
     or current_resources != expected_resources
+    or env.get('AGLIT_MANAGED_WORKSPACE_IDS') != managed_workspace_ids
+    or env.get('AGLIT_MANAGED_DEVICE_ID') != device_id
+    or env.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR') != require_two_factor
     or env.get('AGLIT_PUBLIC_API_BASE_URL') != 'https://app.aglit.ai'
     or not expected_worker_public_key
     or env.get('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY') != expected_worker_public_key
@@ -5064,9 +5120,12 @@ if not current_build.get('supervisorFingerprint'):
 else:
     current_build['path'] = current_app
 candidate_build = build_identity(candidate_app)
+installed_build = build_identity(current_app)
+installed_bundle_matches = installed_build['supervisorFingerprint'] == current_build['supervisorFingerprint']
 if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerprint']:
     print(json.dumps({
         'updateRequired': False,
+        'installedBundleMatches': installed_bundle_matches,
         'currentAppPath': current_app,
         'currentBuild': current_build,
         'candidateBuild': candidate_build,
@@ -5082,6 +5141,7 @@ if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerpr
 # deterministic and perform the one real launch from the canonical path.
 print(json.dumps({
     'updateRequired': True,
+    'installedBundleMatches': installed_bundle_matches,
     'currentAppPath': current_app,
     'currentBuild': current_build,
     'candidateBuild': candidate_build,
@@ -5226,6 +5286,10 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
         and capabilities.get('protectsInFlightPromotionFromReaping') is True
         and capabilities.get('durablePromotionState') is True
         and int(capabilities.get('mcpCanaryVerifyTimeoutMs') or 0) >= 120000
+        and int(capabilities.get('pinnedMcpSdkConfigVersion') or 0) >= 1
+        and int(capabilities.get('stableSdkHttpPublicationVersion') or 0) >= 2
+        and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
+        and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
     )
 
 def reap_supervisor(vm_name, remote_port, force=False):
@@ -5722,6 +5786,24 @@ def seed_guest_device_identity(vm_name, guest):
         secret_env={'AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64': private_key_b64},
     )
 
+def seed_guest_signing_keychain(vm_name, guest):
+    keychain_b64 = guest.get('signingKeychainBase64') or ''
+    if not keychain_b64:
+        return
+    script_b64 = guest.get('signingKeychainSeedScriptBase64') or ''
+    if not script_b64:
+        raise RuntimeError('Managed signing bootstrap helper is missing')
+    tart_python(
+        vm_name,
+        [sign_identity],
+        base64.b64decode(script_b64),
+        timeout=60,
+        secret_env={
+            'AGLIT_MANAGED_SIGNING_KEYCHAIN_B64': keychain_b64,
+            'AGLIT_MANAGED_SIGNING_KEYCHAIN_PASSWORD': guest.get('signingKeychainPassword') or 'admin',
+        },
+    )
+
 def seed_guest_managed_accounts(vm_name, guest):
     accounts_b64 = guest.get('accountCredentialsBase64') or ''
     if not accounts_b64:
@@ -5898,9 +5980,6 @@ launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog
 # RunAtLoad starts the watchdog during bootstrap. Do not synchronously kickstart it
 # here: the watchdog may kickstart the managed supervisor, which can deadlock the
 # deploy handoff while this bootstrap shell is still waiting for it to return.
-if [ {q('1' if preserve_running_supervisor else '0')} = "1" ]; then
-  exit 0
-fi
 AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" AGLIT_CLOUDFLARE_TURN_KEY_ID="$AGLIT_CLOUDFLARE_TURN_KEY_ID" AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="$AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN" AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
@@ -5999,6 +6078,9 @@ with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
 test -f "$plist_path"
+if [ {q('1' if preserve_running_supervisor else '0')} = "1" ]; then
+  exit 0
+fi
 	managed_app_path={q(app_path)}
 	# Do not mutate macOS TCC.db during deploy. Privacy grants must come from the managed VM image or an approved MDM/PPPC profile.
 for key in \
@@ -6319,6 +6401,7 @@ try:
         frameworks_backup = None
         supervised_promote_attempted = False
         supervised_canonical_replaced = False
+        supervisor_bootstrap_verified = False
         supervisor_recovery_required = False
         missing_active_recovery_base = False
         guest_lock_acquired = False
@@ -6336,6 +6419,7 @@ try:
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
+            seed_guest_signing_keychain(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
             install_chrome_file_url_policy(vm_name)
             remove_guest_duplicate_apps(vm_name, target_app)
@@ -6569,8 +6653,14 @@ done''',
                     vm_name, supervisor_port
                 )
                 promotion_app_path = candidate_app_path
-                if supervisor_lacks_safe_promotion:
-                    if not supervisor_fingerprint_changed:
+                supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch:
+                    if not allow_active_webrtc_promotion:
+                        raise RuntimeError(
+                            'running supervisor requires a disruptive maintenance upgrade; '
+                            'refusing to interrupt live clients during a normal rollout'
+                        )
+                    if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
                             'running supervisor lacks the current safe-promotion readiness contract '
                             'and the staged build does not provide a newer controller'
@@ -6616,6 +6706,7 @@ done''',
                         raise RuntimeError(
                             'upgraded supervisor did not report the current safe-promotion readiness contract'
                         )
+                    supervisor_bootstrap_verified = True
                 if supervisor_fingerprint_changed:
                     current_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
@@ -6666,12 +6757,10 @@ done''',
                 handoff = preflight_managed_supervisor_handoff(
                     vm_name, generation_app_path, supervisor_port, generation_id
                 )
-                if handoff.get('updateRequired'):
+                if handoff.get('updateRequired') and allow_active_webrtc_promotion:
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # Supervisor-only fixes (socket caps, proxy agents, drain behavior) run in this
-                    # process. Updating the LaunchAgent plist without recycling pid leaves the old
-                    # controller live until a crash. Accept a brief tunnel blip so the promoted
-                    # controller is actually the process on 49118.
+                    # Controller replacement closes live sockets. Only the explicitly
+                    # disruptive maintenance mode may recycle this stable listener.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
                     print(
                         'supervisor code changed; restarting the LaunchAgent so the promoted '
@@ -6683,6 +6772,12 @@ done''',
                         supervisor_port,
                         generation_id,
                         candidate_fingerprint,
+                    )
+                elif handoff.get('updateRequired'):
+                    set_managed_supervisor_app_path(vm_name, generation_app_path)
+                    print(
+                        'runtime generation promoted; supervisor update staged for maintenance. '
+                        'Preserving the current controller and its live client connections.'
                     )
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
@@ -6836,7 +6931,10 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                     # promotion response. Verify that recovery against the new bundle before
                     # restoring the old canonical app; restoring first makes recovery impossible
                     # and turns every valid supervisor handoff into a false deployment failure.
-                    if supervised_canonical_replaced:
+                    # A verified supervisor upgrade owns the canonical bundle independently
+                    # of the candidate runtime. Do not replace its files underneath the live
+                    # process merely because a later runtime/publisher gate failed.
+                    if supervised_canonical_replaced and not supervisor_bootstrap_verified:
                         try:
                             restore_supervised_canonical_app(vm_name, target_app, backup_app)
                         except Exception:
@@ -9014,6 +9112,7 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
             email_task_triggers_enabled,
             managed_workspace_ids,
         )
+        ensure_managed_supervisor_workspace_scope(vm_name, remote_port, managed_workspace_ids)
         repair_guest_managed_capture_permissions(vm_name)
         return True
     launch_agent = tart_shell(
@@ -9035,6 +9134,39 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
         f'managed supervisor is unavailable on {vm_name}; refusing deploy because managed mac '
         'rollouts require supervised generation promotion.'
     )
+
+def ensure_managed_supervisor_workspace_scope(vm_name, remote_port, managed_workspace_ids):
+    # A healthy listener can still be running with the previous workspace assignment.
+    # Read only the expected non-secret setting; never emit the process environment.
+    script = r'''
+import json
+import re
+import subprocess
+import sys
+import urllib.request
+port = int(sys.argv[1])
+expected = set(json.loads(sys.argv[2]))
+with urllib.request.urlopen(f'http://127.0.0.1:{port}/__aglit/deploy/status', timeout=10) as response:
+    supervisor = json.load(response)['supervisor']
+pid = (supervisor.get('process') or {}).get('pid')
+if not isinstance(pid, int) or pid <= 0:
+    raise RuntimeError('Supervisor status does not identify its process')
+environment = subprocess.check_output(['ps', 'eww', '-p', str(pid)], text=True)
+match = re.search(r'(?:^|\s)AGLIT_MANAGED_WORKSPACE_IDS=([^\s]*)', environment)
+actual = set(filter(None, (match.group(1) if match else '').split(',')))
+print(json.dumps({'matches': actual == expected}))
+'''
+    result = supervisor_python(vm_name, [str(remote_port), json.dumps(managed_workspace_ids)], script.encode('utf-8'), timeout=20)
+    matches = json.loads(result.stdout.decode('utf-8').strip()).get('matches') is True
+    if matches:
+        return
+    if not allow_active_webrtc_promotion:
+        raise RuntimeError('Managed workspace assignment changed; rerun with --allow-active-work-promotion for a controlled supervisor handoff')
+    print('Activating corrected managed workspace assignment through generation-preserving supervisor restart')
+    restart_supervisor(vm_name, remote_port)
+    result = supervisor_python(vm_name, [str(remote_port), json.dumps(managed_workspace_ids)], script.encode('utf-8'), timeout=20)
+    if json.loads(result.stdout.decode('utf-8').strip()).get('matches') is not True:
+        raise RuntimeError('Supervisor workspace assignment is still stale after handoff')
 
 def repair_guest_managed_launch_agent_plist_if_needed(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids):
     managed_workspace_ids_csv = ','.join(
@@ -9086,6 +9218,9 @@ needs_rewrite = (
     current_executable != expected_executable
     or current_workdir != expected_workdir
     or current_resources != expected_resources
+    or env.get('AGLIT_MANAGED_WORKSPACE_IDS') != managed_workspace_ids
+    or env.get('AGLIT_MANAGED_DEVICE_ID') != device_id
+    or env.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR') != require_two_factor
     or env.get('AGLIT_PUBLIC_API_BASE_URL') != 'https://app.aglit.ai'
     or not expected_worker_public_key
     or env.get('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY') != expected_worker_public_key
@@ -9687,9 +9822,12 @@ if not current_build.get('supervisorFingerprint'):
 else:
     current_build['path'] = current_app
 candidate_build = build_identity(candidate_app)
+installed_build = build_identity(current_app)
+installed_bundle_matches = installed_build['supervisorFingerprint'] == current_build['supervisorFingerprint']
 if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerprint']:
     print(json.dumps({
         'updateRequired': False,
+        'installedBundleMatches': installed_bundle_matches,
         'currentAppPath': current_app,
         'currentBuild': current_build,
         'candidateBuild': candidate_build,
@@ -9705,6 +9843,7 @@ if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerpr
 # deterministic and perform the one real launch from the canonical path.
 print(json.dumps({
     'updateRequired': True,
+    'installedBundleMatches': installed_bundle_matches,
     'currentAppPath': current_app,
     'currentBuild': current_build,
     'candidateBuild': candidate_build,
@@ -9849,6 +9988,10 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
         and capabilities.get('protectsInFlightPromotionFromReaping') is True
         and capabilities.get('durablePromotionState') is True
         and int(capabilities.get('mcpCanaryVerifyTimeoutMs') or 0) >= 120000
+        and int(capabilities.get('pinnedMcpSdkConfigVersion') or 0) >= 1
+        and int(capabilities.get('stableSdkHttpPublicationVersion') or 0) >= 2
+        and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
+        and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
     )
 
 def reap_supervisor(vm_name, remote_port, force=False):
@@ -10336,6 +10479,24 @@ def seed_guest_device_identity(vm_name, guest):
         secret_env={'AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64': private_key_b64},
     )
 
+def seed_guest_signing_keychain(vm_name, guest):
+    keychain_b64 = guest.get('signingKeychainBase64') or ''
+    if not keychain_b64:
+        return
+    script_b64 = guest.get('signingKeychainSeedScriptBase64') or ''
+    if not script_b64:
+        raise RuntimeError('Managed signing bootstrap helper is missing')
+    tart_python(
+        vm_name,
+        [sign_identity],
+        base64.b64decode(script_b64),
+        timeout=60,
+        secret_env={
+            'AGLIT_MANAGED_SIGNING_KEYCHAIN_B64': keychain_b64,
+            'AGLIT_MANAGED_SIGNING_KEYCHAIN_PASSWORD': guest.get('signingKeychainPassword') or 'admin',
+        },
+    )
+
 def seed_guest_managed_accounts(vm_name, guest):
     accounts_b64 = guest.get('accountCredentialsBase64') or ''
     if not accounts_b64:
@@ -10512,9 +10673,6 @@ launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog
 # RunAtLoad starts the watchdog during bootstrap. Do not synchronously kickstart it
 # here: the watchdog may kickstart the managed supervisor, which can deadlock the
 # deploy handoff while this bootstrap shell is still waiting for it to return.
-if [ {q('1' if preserve_running_supervisor else '0')} = "1" ]; then
-  exit 0
-fi
 AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" AGLIT_CLOUDFLARE_TURN_KEY_ID="$AGLIT_CLOUDFLARE_TURN_KEY_ID" AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="$AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN" AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
@@ -10613,6 +10771,9 @@ with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
 test -f "$plist_path"
+if [ {q('1' if preserve_running_supervisor else '0')} = "1" ]; then
+  exit 0
+fi
 	managed_app_path={q(app_path)}
 	# Do not mutate macOS TCC.db during deploy. Privacy grants must come from the managed VM image or an approved MDM/PPPC profile.
 for key in \
@@ -10930,6 +11091,7 @@ try:
         frameworks_backup = None
         supervised_promote_attempted = False
         supervised_canonical_replaced = False
+        supervisor_bootstrap_verified = False
         supervisor_recovery_required = False
         missing_active_recovery_base = False
         guest_lock_acquired = False
@@ -10947,6 +11109,7 @@ try:
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
+            seed_guest_signing_keychain(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
             install_chrome_file_url_policy(vm_name)
             remove_guest_duplicate_apps(vm_name, target_app)
@@ -11177,8 +11340,14 @@ done''',
                     vm_name, supervisor_port
                 )
                 promotion_app_path = candidate_app_path
-                if supervisor_lacks_safe_promotion:
-                    if not supervisor_fingerprint_changed:
+                supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch:
+                    if not allow_active_webrtc_promotion:
+                        raise RuntimeError(
+                            'running supervisor requires a disruptive maintenance upgrade; '
+                            'refusing to interrupt live clients during a normal rollout'
+                        )
+                    if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
                             'running supervisor lacks the current safe-promotion readiness contract '
                             'and the staged build does not provide a newer controller'
@@ -11224,6 +11393,7 @@ done''',
                         raise RuntimeError(
                             'upgraded supervisor did not report the current safe-promotion readiness contract'
                         )
+                    supervisor_bootstrap_verified = True
                 if supervisor_fingerprint_changed:
                     current_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
@@ -11274,12 +11444,10 @@ done''',
                 handoff = preflight_managed_supervisor_handoff(
                     vm_name, generation_app_path, supervisor_port, generation_id
                 )
-                if handoff.get('updateRequired'):
+                if handoff.get('updateRequired') and allow_active_webrtc_promotion:
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # Supervisor-only fixes (socket caps, proxy agents, drain behavior) run in this
-                    # process. Updating the LaunchAgent plist without recycling pid leaves the old
-                    # controller live until a crash. Accept a brief tunnel blip so the promoted
-                    # controller is actually the process on 49118.
+                    # Controller replacement closes live sockets. Only the explicitly
+                    # disruptive maintenance mode may recycle this stable listener.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
                     print(
                         'supervisor code changed; restarting the LaunchAgent so the promoted '
@@ -11291,6 +11459,12 @@ done''',
                         supervisor_port,
                         generation_id,
                         candidate_fingerprint,
+                    )
+                elif handoff.get('updateRequired'):
+                    set_managed_supervisor_app_path(vm_name, generation_app_path)
+                    print(
+                        'runtime generation promoted; supervisor update staged for maintenance. '
+                        'Preserving the current controller and its live client connections.'
                     )
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
@@ -11444,7 +11618,10 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                     # promotion response. Verify that recovery against the new bundle before
                     # restoring the old canonical app; restoring first makes recovery impossible
                     # and turns every valid supervisor handoff into a false deployment failure.
-                    if supervised_canonical_replaced:
+                    # A verified supervisor upgrade owns the canonical bundle independently
+                    # of the candidate runtime. Do not replace its files underneath the live
+                    # process merely because a later runtime/publisher gate failed.
+                    if supervised_canonical_replaced and not supervisor_bootstrap_verified:
                         try:
                             restore_supervised_canonical_app(vm_name, target_app, backup_app)
                         except Exception:

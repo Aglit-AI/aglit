@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { runManagedDeviceGcloud } from './managed-device-gcloud-auth.mjs';
 import {
   resolveAccountRoot,
   resolveAccountsPath,
@@ -55,17 +55,7 @@ const splitCsv = value =>
     .map(item => item.trim())
     .filter(Boolean);
 
-const gcloudBin = () => process.env.GCLOUD_BIN?.trim() || 'gcloud';
-
-const gcloud = (gcloudArgs, stdio = ['ignore', 'pipe', 'pipe']) =>
-  execFileSync(gcloudBin(), gcloudArgs, {
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      CLOUDSDK_CORE_DISABLE_PROMPTS: '1',
-    },
-    stdio,
-  });
+const gcloud = runManagedDeviceGcloud;
 
 const resolveAccountSecretPrefix = () =>
   process.env.AGLIT_MANAGED_DEVICE_ACCOUNT_SECRET_PREFIX?.trim() || DEFAULT_SECRET_PREFIX;

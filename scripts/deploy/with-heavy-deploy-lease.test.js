@@ -27,6 +27,26 @@ function run(args, env) {
   });
 }
 
+test('runs build descendants below interactive process priority', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-heavy-priority-'));
+  const probe = path.join(root, 'priority.cjs');
+  fs.writeFileSync(probe, `
+    const os = require('node:os');
+    if (os.getPriority() < os.constants.priority.PRIORITY_BELOW_NORMAL) process.exit(9);
+    console.log('build-priority-verified');
+  `);
+  try {
+    const result = await run(['--label', 'desktop-managed', '--', process.execPath, probe], {
+      AGLIT_DEPLOY_WORK_DIR: root,
+    });
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /build-priority-verified/);
+    assert.ok(!fs.existsSync(path.join(root, '.deploy-locks', 'desktop.lease')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('queues a second heavy deployment until the first releases its lease', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-heavy-lease-'));
   const env = {

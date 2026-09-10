@@ -17,8 +17,8 @@ Options:
                                   Default: release/win-unpacked/resources
   --host-staging-path <path>      Host-local staging path on the Windows host
                                   Default: C:\Users\<host-user>\app.asar.new
-  --allow-disruptive-cutover      Permit the legacy Windows install path that force-stops
-                                  Aglit AI and cloudflared inside the guest
+  --allow-disruptive-cutover      Permit the brief guest app stop needed to switch validated
+                                  resources; preserve Chrome and shared tunnel processes
   --help                          Show this help
 
 Environment:
@@ -78,10 +78,17 @@ run_timed() {
 }
 
 if ! [[ "$INSTALL_TIMEOUT_SECONDS" =~ ^[0-9]+$ ]]; then
-  INSTALL_TIMEOUT_SECONDS=180
+  echo 'AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS must be an integer.' >&2
+  exit 1
 fi
-if ! [[ "$GUEST_HEALTH_WAIT_SECONDS" =~ ^[0-9]+$ ]] || (( GUEST_HEALTH_WAIT_SECONDS < 5 )); then
-  GUEST_HEALTH_WAIT_SECONDS=180
+if ! [[ "$GUEST_HEALTH_WAIT_SECONDS" =~ ^[0-9]+$ ]] || (( GUEST_HEALTH_WAIT_SECONDS < 5 || GUEST_HEALTH_WAIT_SECONDS > 900 )); then
+  echo 'AGLIT_MANAGED_WINDOWS_GUEST_HEALTH_WAIT_SECONDS must be between 5 and 900.' >&2
+  exit 1
+fi
+MINIMUM_INSTALL_TIMEOUT_SECONDS=$((45 + 2 * GUEST_HEALTH_WAIT_SECONDS + 360 + 120))
+if (( INSTALL_TIMEOUT_SECONDS < MINIMUM_INSTALL_TIMEOUT_SECONDS )); then
+  echo "AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS must be at least $MINIMUM_INSTALL_TIMEOUT_SECONDS to cover preparation, both readiness windows, and rollback." >&2
+  exit 1
 fi
 if ! [[ "$POLL_INTERVAL_SECONDS" =~ ^[0-9]+$ ]] || (( POLL_INTERVAL_SECONDS < 1 )); then
   POLL_INTERVAL_SECONDS=2
@@ -516,8 +523,8 @@ if [[ "$RUNTIME_TARGET" != "host" && "$ALLOW_DISRUPTIVE_CUTOVER" != "1" ]]; then
   fi
   cat >&2 <<EOF
 Managed Windows public alias is currently ${alias_state} for ${MANAGED_DEVICE_ID:-unknown}.
-Refusing legacy Windows deploy because scripts/deploy/install-managed-windows-app.ps1 force-stops
-Aglit AI and cloudflared instead of promoting a staged generation.
+Windows deployment requires a brief Aglit AI stop to switch validated resources.
+Chrome and shared tunnel processes are preserved; app availability may briefly pause.
 Use --allow-disruptive-cutover or AGLIT_MANAGED_WINDOWS_ALLOW_DISRUPTIVE_CUTOVER=1
 only for an intentional bootstrap/maintenance window.
 EOF

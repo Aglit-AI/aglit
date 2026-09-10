@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Forced SSH command for explicitly provisioned, read-only device recovery."""
+import datetime
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+COMMANDS = {
+    "disk": [["/bin/df", "-h", "/"]],
+    "memory": [["/usr/bin/memory_pressure", "-Q"], ["/usr/sbin/sysctl", "vm.swapusage"]],
+    # comm deliberately excludes command arguments, which may contain credentials.
+    "processes": [["/bin/ps", "-axo", "pid,ppid,user,lstart,rss,pcpu,comm"]],
+    "identity": [["/bin/hostname"]],
+}
+
+
+def execute(action, runner=subprocess.run):
+    if action != "health" and action not in COMMANDS:
+        return {"success": False, "error": "recovery_action_denied",
+                "allowedActions": ["health", *COMMANDS]}, 126
+    results = {}
+    for name in (COMMANDS if action == "health" else [action]):
+        results[name] = []
+        for argv in COMMANDS[name]:
+            try:
+                result = runner(argv, capture_output=True, text=True, timeout=15,
+                                env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"})
+                output = result.stdout
+                if name == "processes":
+                    lines = output.splitlines()
+                    # Keep the header and 40 highest-RSS processes; never return an unbounded inventory.
+                    output = "\n".join(lines[:1] + sorted(
+                        lines[1:], key=lambda line: int(line.split()[8]), reverse=True)[:40])
+                results[name].append({"exitCode": result.returncode, "output": output[:32768],
+                                      "error": result.stderr[:2048]})
+            except (subprocess.TimeoutExpired, OSError, ValueError):
+                results[name].append({"exitCode": -1, "error": "diagnostic_unavailable"})
+    success = all(item["exitCode"] == 0 for group in results.values() for item in group)
+    return {"success": success, "diagnostics": results}, 0 if success else 1
+
+
+def main():
+    action = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+    result, status = execute(action)
+    audit = Path(__file__).parent / "audit.jsonl"
+    # Bounded operational audit; rejected commands are never recorded verbatim.
+    if audit.exists() and audit.stat().st_size > 262144:
+        audit.replace(audit.with_suffix(".previous.jsonl"))
+    record = {"timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "action": action if action in COMMANDS or action == "health" else "denied",
+              "success": result["success"]}
+    with audit.open("a") as stream:
+        os.chmod(audit, 0o600)
+        stream.write(json.dumps(record) + "\n")
+    print(json.dumps(result))
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

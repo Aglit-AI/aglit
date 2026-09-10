@@ -3,15 +3,15 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
-import { spawn } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 
 export const MANAGED_CHROME_EXTENSION_UPDATE_PORT = 49119;
 export const MANAGED_CHROME_EXTENSION_UPDATE_PATH = '/chrome-extension/update.xml';
 export const MANAGED_CHROME_EXTENSION_CRX_PATH = '/chrome-extension/aglit-ai-managed.crx';
 export const MANAGED_CHROME_EXTENSION_METADATA_PATH = '/chrome-extension/metadata.json';
 export const getManagedChromeExtensionMacPolicyPath = (
-  _username = process.env.USER?.trim() || os.userInfo().username
-): string => path.join('/Library/Preferences', 'com.google.Chrome.plist');
+  username = process.env.USER?.trim() || os.userInfo().username
+): string => path.join('/Library/Managed Preferences', username, 'com.google.Chrome.plist');
 
 export type ManagedChromeExtensionMetadata = {
   extensionId: string;
@@ -28,6 +28,7 @@ export type ManagedChromeExtensionPaths = {
   crx: string;
   updateManifest: string;
   metadata: string;
+  unpacked: string;
 };
 
 const extensionIdAlphabet = 'abcdefghijklmnop';
@@ -48,7 +49,111 @@ export const getManagedChromeExtensionPaths = (
     crx: path.join(root, 'aglit-ai-managed.crx'),
     updateManifest: path.join(root, 'update.xml'),
     metadata: path.join(root, 'metadata.json'),
+    unpacked: path.join(root, 'unpacked'),
   };
+};
+
+/** Read-only path selection, isolated from legacy runtime bundle writers. */
+export const getPreparedChromeExtensionPath = (userDataPath: string): string => {
+  const paths = getManagedChromeExtensionPaths(userDataPath);
+  const managed = process.env.AGLIT_MANAGED_DEVICE === '1' ||
+    process.env.AGLIT_MANAGED_DEVICE_ID || process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID;
+  return managed && fs.existsSync(paths.metadata)
+    ? paths.unpacked : path.join(userDataPath, 'chrome-extension');
+};
+
+/** Prepare the existing managed identity for Chrome's one-time Load unpacked flow. */
+export const prepareManagedChromeExtensionUnpacked = (options: {
+  sourceDirectory: string;
+  userDataPath: string;
+}): { success: true; updated: boolean; path: string } => {
+  const paths = getManagedChromeExtensionPaths(options.userDataPath);
+  const metadata = JSON.parse(fs.readFileSync(paths.metadata, 'utf8')) as ManagedChromeExtensionMetadata;
+  // Preparation never creates/replaces the managed signing key or metadata.
+  const publicKey = crypto.createPublicKey(crypto.createPrivateKey(fs.readFileSync(paths.key)))
+    .export({ type: 'spki', format: 'der' });
+  const extensionId = deriveChromeExtensionId(publicKey);
+  const manifest = JSON.parse(fs.readFileSync(path.join(options.sourceDirectory, 'manifest.json'), 'utf8'));
+  if (metadata.extensionId !== extensionId || manifest.version !== metadata.version) {
+    throw new Error('Managed unpacked identity/version does not match the existing managed artifacts');
+  }
+  const hash = crypto.createHash('sha256');
+  const visit = (directory: string) => {
+    const entries = fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name === '.DS_Store') continue;
+      const fullPath = path.join(directory, entry.name);
+      hash.update(`${entry.isDirectory() ? 'd' : 'f'}:${path.relative(options.sourceDirectory, fullPath)}\0`);
+      if (entry.isDirectory()) visit(fullPath);
+      else if (entry.isFile()) hash.update(fs.readFileSync(fullPath));
+      else throw new Error('Managed extension source must contain only regular files and directories');
+    }
+  };
+  visit(options.sourceDirectory);
+  if (hash.digest('hex') !== metadata.sourceHash) {
+    throw new Error('Managed unpacked source does not match the existing managed artifact hash');
+  }
+  const target = paths.unpacked;
+  const profile = 'globalThis.AGLIT_NATIVE_HOST_PROFILE = "prod";\n';
+  const expectedManifest = { ...manifest, key: publicKey.toString('base64'), update_url: metadata.updateUrl };
+  const identityStamp = JSON.stringify({ extensionId, version: metadata.version, sourceHash: metadata.sourceHash, profile: 'prod' });
+  const isCurrent = () => {
+    try {
+      return !fs.lstatSync(target).isSymbolicLink() &&
+        fs.readFileSync(path.join(target, '.managed-unpacked-identity'), 'utf8') === identityStamp &&
+        fs.readFileSync(path.join(target, 'manifest.json'), 'utf8') === `${JSON.stringify(expectedManifest, null, 2)}\n` &&
+        fs.readFileSync(path.join(target, 'native-host-profile.js'), 'utf8') === profile;
+    } catch { return false; }
+  };
+  if (isCurrent()) return { success: true, updated: false, path: target };
+
+  // Chrome's native picker resolves symlinks. Keep a real directory at the stable
+  // registered path; a process-owned lock serializes supervisor/API publication.
+  const lock = path.join(paths.root, '.unpacked-prepare.lock');
+  let descriptor: number;
+  try { descriptor = fs.openSync(lock, 'wx', 0o600); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    const owner = Number(fs.readFileSync(lock, 'utf8'));
+    if (!Number.isInteger(owner) || owner <= 0) throw new Error('Managed unpacked preparation lock is invalid');
+    try { process.kill(owner, 0); throw new Error('Managed unpacked preparation is already running'); }
+    catch (probe) { if ((probe as NodeJS.ErrnoException).code !== 'ESRCH') throw probe; }
+    fs.unlinkSync(lock);
+    descriptor = fs.openSync(lock, 'wx', 0o600);
+  }
+  fs.writeFileSync(descriptor, String(process.pid));
+  const stage = path.join(paths.root, '.unpacked-stage');
+  try {
+    if (isCurrent()) return { success: true, updated: false, path: target };
+    fs.rmSync(stage, { recursive: true, force: true });
+    fs.cpSync(options.sourceDirectory, stage, { recursive: true });
+    fs.writeFileSync(path.join(stage, 'manifest.json'), `${JSON.stringify(expectedManifest, null, 2)}\n`);
+    fs.writeFileSync(path.join(stage, 'native-host-profile.js'), profile);
+    fs.writeFileSync(path.join(stage, '.managed-unpacked-identity'), identityStamp);
+    if (fs.existsSync(target)) {
+      if (process.platform !== 'darwin') {
+        throw new Error('Atomic managed unpacked replacement requires the macOS managed artifact path');
+      }
+      // renameatx_np(RENAME_SWAP) exchanges both entries atomically, including
+      // an old directory or symlink. Chrome never sees a missing/partial bundle.
+      execFileSync('/usr/bin/python3', ['-c',
+        'import ctypes, os, sys\n' +
+        'libc = ctypes.CDLL(None, use_errno=True)\n' +
+        'rename = libc.renameatx_np\n' +
+        'rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]\n' +
+        'rename.restype = ctypes.c_int\n' +
+        'result = rename(-2, os.fsencode(sys.argv[1]), -2, os.fsencode(sys.argv[2]), 2)\n' +
+        'if result != 0: raise OSError(ctypes.get_errno(), "Managed extension atomic directory exchange failed")\n',
+        stage, target], { timeout: 10000, stdio: ['ignore', 'ignore', 'pipe'] });
+    } else {
+      fs.renameSync(stage, target);
+    }
+    return { success: true, updated: true, path: target };
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+    fs.closeSync(descriptor);
+    fs.unlinkSync(lock);
+  }
 };
 
 const generatePrivateKey = async (): Promise<string> =>
@@ -213,6 +318,7 @@ export const ensureManagedChromeExtensionArtifacts = async (options: {
     existing.sourceHash === sourceHash &&
     (await fs.promises.stat(paths.crx).catch(() => null))?.isFile()
   ) {
+    prepareManagedChromeExtensionUnpacked(options);
     return existing;
   }
   if (existing?.version === version && existing.sourceHash !== sourceHash) {
@@ -261,6 +367,7 @@ export const ensureManagedChromeExtensionArtifacts = async (options: {
     await fs.promises.rename(packedCrx, paths.crx);
     await fs.promises.rename(path.join(temporaryRoot, 'update.xml'), paths.updateManifest);
     await fs.promises.rename(path.join(temporaryRoot, 'metadata.json'), paths.metadata);
+    prepareManagedChromeExtensionUnpacked(options);
     return metadata;
   } finally {
     await fs.promises.rm(temporaryRoot, { recursive: true, force: true });

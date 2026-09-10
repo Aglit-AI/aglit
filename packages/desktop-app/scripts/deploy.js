@@ -742,6 +742,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/types/',
   ],
   'prepare-runtime': [
+    'packages/desktop-app/api/src/standalone/',
     'packages/desktop-app/scripts/bundle-node.js',
     'packages/desktop-app/scripts/build-mcp-stdio-server.js',
     'packages/desktop-app/scripts/sync-runtime-scripts.js',
@@ -2779,7 +2780,7 @@ function buildNxRunCommand({ project, target }) {
 
 function runManagedWorkspacePackageBuilds({ projects, env = process.env }) {
   const filters = projects.map(project => `--filter ${quote(`${project}...`)}`).join(' ');
-  run(`pnpm ${filters} --workspace-concurrency=2 run build`, { env, cwd: REPO_ROOT });
+  run(`pnpm ${filters} --workspace-concurrency=1 run build`, { env, cwd: REPO_ROOT });
   if (projects.includes('@aglit-ai/aglit-workspace')) {
     // The package build emits JavaScript, while the packaged runtime consumes the exported
     // defaults tree. UI builds normally perform this export, but runtime-only managed deploys
@@ -6209,21 +6210,9 @@ async function prepareManagedMacFastPayload({
         preferUnpackedRuntimeOnly: false,
       });
     }
-    if (
-      Array.isArray(changedFiles) &&
-      changedFiles.some(filePath => filePath.startsWith('packages/sdk/'))
-    ) {
-      const sdkSourceDir = path.join(REPO_ROOT, 'packages', 'sdk');
-      const sdkTargetDir = path.join(unpackedDir, 'node_modules', '@aglit-ai', 'sdk');
-      fs.mkdirSync(sdkTargetDir, { recursive: true });
-      fs.copyFileSync(
-        path.join(sdkSourceDir, 'package.json'),
-        path.join(sdkTargetDir, 'package.json')
-      );
-      fs.cpSync(path.join(sdkSourceDir, 'dist'), path.join(sdkTargetDir, 'dist'), {
-        recursive: true,
-      });
-    }
+    // SDK transport is part of every runtime candidate, even when the changed-file set
+    // contains only Electron/API/UI code or comes from cached build outputs.
+    stageManagedMacSdkRuntime(unpackedDir);
     // A runtime candidate must be self-describing at the native boundary. Carry unchanged signed
     // helpers from the packaged baseline instead of relying on guest-side inference/merging, then
     // bind build-info.json to the exact bytes in this payload.
@@ -7013,6 +7002,63 @@ function validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
   }
 }
 
+function validateManagedMacSdkPackage(sdkDir) {
+  for (const relative of ['package.json', 'dist/index.js', 'dist/local-http-client.js']) {
+    if (!fs.existsSync(path.join(sdkDir, relative))) {
+      throw new Error(`Managed macOS payload SDK is incomplete: ${path.join(sdkDir, relative)}. Build @aglit-ai/sdk and prepare a fresh runtime delta.`);
+    }
+  }
+  const probe = spawnSync(process.execPath, [
+    '-e',
+    "const sdk=require(process.argv[1]);process.exit(sdk.LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION===1?0:42)",
+    path.join(sdkDir, 'dist', 'index.js'),
+  ], {
+    timeout: 15000,
+    killSignal: 'SIGKILL',
+    stdio: 'pipe',
+    env: {
+      ...process.env,
+      // The SDK entrypoint is an exact file; dependency lookup here uses the build's
+      // installed packages. The candidate's own dependency closure is checked remotely.
+      NODE_PATH: [path.join(REPO_ROOT, 'node_modules'), path.join(DESKTOP_APP_DIR, 'node_modules')].join(path.delimiter),
+    },
+  });
+  if (probe.status !== 0 || probe.error) {
+    throw new Error(`Managed macOS payload SDK lacks pinned HTTP config support: ${sdkDir}. Build @aglit-ai/sdk and prepare a fresh runtime delta.`);
+  }
+  const hash = crypto.createHash('sha256');
+  const visit = (relative) => {
+    const absolute = path.join(sdkDir, relative);
+    if (fs.statSync(absolute).isDirectory()) {
+      for (const name of fs.readdirSync(absolute).sort()) visit(path.join(relative, name));
+    } else {
+      hash.update(relative); hash.update('\0'); hash.update(fs.readFileSync(absolute)); hash.update('\0');
+    }
+  };
+  visit('package.json');
+  visit('dist');
+  return hash.digest('hex');
+}
+
+function stageManagedMacSdkRuntime(unpackedRootDir, sdkSourceDir = path.join(REPO_ROOT, 'packages', 'sdk')) {
+  const sourceFingerprint = validateManagedMacSdkPackage(sdkSourceDir);
+  const target = path.join(unpackedRootDir, 'node_modules', '@aglit-ai', 'sdk');
+  fs.rmSync(target, { recursive: true, force: true });
+  fs.mkdirSync(target, { recursive: true });
+  fs.copyFileSync(path.join(sdkSourceDir, 'package.json'), path.join(target, 'package.json'));
+  fs.cpSync(path.join(sdkSourceDir, 'dist'), path.join(target, 'dist'), { recursive: true });
+  if (validateManagedMacSdkPackage(target) !== sourceFingerprint) {
+    throw new Error('Managed macOS staged SDK changed during packaging; prepare a fresh runtime delta.');
+  }
+}
+
+function validatePreparedManagedMacSdkRuntime(unpackedRootDir, sdkSourceDir = path.join(REPO_ROOT, 'packages', 'sdk')) {
+  const target = path.join(unpackedRootDir, 'node_modules', '@aglit-ai', 'sdk');
+  if (validateManagedMacSdkPackage(target) !== validateManagedMacSdkPackage(sdkSourceDir)) {
+    throw new Error('Prepared managed macOS runtime delta contains a stale SDK. Prepare a fresh runtime delta before retrying.');
+  }
+}
+
 function copyManagedMacUnpackedRootNodeModules(unpackedRootDir) {
   const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
   const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
@@ -7427,6 +7473,9 @@ function reusePreparedManagedFastPayloads({ hosts, preferUnpackedRuntimeOnly = f
         `Prepared managed macOS runtime delta has invalid build metadata: ${buildInfoPath}`
       );
     }
+    validatePreparedManagedMacSdkRuntime(
+      path.join(MANAGED_FAST_MAC_RUNTIME_APP_PATH, 'Contents', 'Resources', 'app.asar.unpacked')
+    );
     log(
       `Reusing prepared managed macOS runtime delta ${buildInfo.fingerprint.slice(0, 12)} for adapter-only retry.`
     );
@@ -8135,11 +8184,9 @@ function buildManagedDeployCommand({
 }
 
 function parseManagedRolloutConcurrency(hostCount) {
-  // Distinct managed hosts have independent staging areas and supervisor promotion gates. Run a
-  // small fleet in parallel by default so one slow full-bundle transfer does not serialize every
-  // other device. Keep the environment override for bandwidth-constrained operators, including
-  // AGLIT_MANAGED_ROLLOUT_CONCURRENCY=1 for the historical serial behavior.
-  const defaultConcurrency = Math.max(1, Math.min(hostCount, 3));
+  // Host staging is independent, but compression, signing, and transport share the
+  // interactive source machine. Keep rollout work serial unless explicitly increased.
+  const defaultConcurrency = 1;
   const configured = (process.env.AGLIT_MANAGED_ROLLOUT_CONCURRENCY || '').trim();
   if (!configured) {
     return defaultConcurrency;
@@ -11466,4 +11513,7 @@ module.exports = {
   materializeCommittedDeploySupport,
   copyManagedMacUnpackedRootNodeModules,
   validateManagedMacUnpackedRootNodeModules,
+  stageManagedMacSdkRuntime,
+  validatePreparedManagedMacSdkRuntime,
+  shouldRunManagedDesktopTarget,
 };
