@@ -120,6 +120,7 @@ const emitTaskProgressNotification = async (
         imageUrl,
         taskRunId: checkpoint.runId,
         taskUpdateInterval: checkpoint.interval,
+        attentionKind: 'speak',
       }
     );
     if (!delivered) {
@@ -1744,7 +1745,8 @@ export class AvatarTool extends BaseTool {
                     resultData.text,
                     '',
                     undefined,
-                    resolvedSpeakProof?.imageAssetUri
+                    resolvedSpeakProof?.imageAssetUri,
+                    'speak'
                   );
                 }
               } catch (notificationError) {

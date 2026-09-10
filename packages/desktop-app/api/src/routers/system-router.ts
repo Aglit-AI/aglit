@@ -21,6 +21,7 @@ import { openNativeTerminalWindow } from '../utils/open-native-terminal';
 import { PathManager } from '../utils/path-manager';
 import { findClaudeCredentialsInKeychain } from '../utils/claude-keychain';
 import { formatShellInvocation } from '../services/core/terminal/terminal-shell-command';
+import { getManagedChromeExtensionPaths, getPreparedChromeExtensionPath, prepareManagedChromeExtensionUnpacked } from '../services/deploy/managed-chrome-extension';
 
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
@@ -351,6 +352,11 @@ const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; pa
   }
 
   try {
+    const managed = process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_DEVICE_ID ||
+      process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID;
+    if (managed && fs.existsSync(getManagedChromeExtensionPaths(PathManager.getUserDataPath()).metadata)) {
+      return prepareManagedChromeExtensionUnpacked({ sourceDirectory: sourcePath, userDataPath: PathManager.getUserDataPath() });
+    }
     const sourceVersion = readExtensionVersion(sourcePath);
     const targetVersion = readExtensionVersion(CHROME_EXTENSION_TARGET_PATH);
     const sourceSignature = computeExtensionBundleSignature(sourcePath);
@@ -379,7 +385,22 @@ const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; pa
       }
     }
 
-    return { success: true, updated: shouldCopy, path: CHROME_EXTENSION_TARGET_PATH };
+    // An unpacked extension may belong to the production runtime. Persist that
+    // explicit backend choice instead of inferring it from Chrome store metadata.
+    const nativeHostProfile = PathManager.getUserDataPath()
+      .replace(/\\/g, '/')
+      .toLowerCase()
+      .includes('aglit ai (dev)')
+      ? 'dev'
+      : 'prod';
+    const profilePath = path.join(CHROME_EXTENSION_TARGET_PATH, 'native-host-profile.js');
+    const profileScript = `globalThis.AGLIT_NATIVE_HOST_PROFILE = ${JSON.stringify(nativeHostProfile)};\n`;
+    const profileChanged =
+      !fs.existsSync(profilePath) || fs.readFileSync(profilePath, 'utf8') !== profileScript;
+    if (profileChanged) {
+      fs.writeFileSync(profilePath, profileScript, 'utf8');
+    }
+    return { success: true, updated: shouldCopy || profileChanged, path: CHROME_EXTENSION_TARGET_PATH };
   } catch (error) {
     console.warn('⚠️ [SystemRouter] Failed to prepare Chrome extension bundle:', error);
     return { success: false, updated: false };
@@ -4814,9 +4835,9 @@ export function createSystemRouter(
 
   // Chrome Extension status check - uses native messaging ping to verify extension is actually connected
   const chromeExtensionStatusHandler = async (_req: Request, res: Response) => {
-    if (process.env.NODE_ENV === 'production') {
-      ensureChromeExtensionBundle();
-    }
+    // Status must not overwrite a bundle prepared by a candidate or recovery operation.
+    // Updating the installed bundle belongs to the explicit ensure action.
+    const preparedPath = getPreparedChromeExtensionPath(PathManager.getUserDataPath());
     const chromeExtensionService = container.resolve(ChromeExtensionService);
     const chromeInstalled =
       process.platform === 'darwin'
@@ -4824,8 +4845,8 @@ export function createSystemRouter(
         : await chromeExtensionService.isChromeInstalled();
 
     if (!chromeInstalled) {
-      const bundleVersion = fs.existsSync(CHROME_EXTENSION_TARGET_PATH)
-        ? readExtensionVersion(CHROME_EXTENSION_TARGET_PATH)
+      const bundleVersion = fs.existsSync(preparedPath)
+        ? readExtensionVersion(preparedPath)
         : null;
       return res.json({
         chromeInstalled: false,
@@ -4842,13 +4863,13 @@ export function createSystemRouter(
     const isAvailable = await chromeExtensionService.isExtensionAvailable();
     const extensionStatus = isAvailable ? await chromeExtensionService.getExtensionStatus() : {};
 
-    const extensionPath = fs.existsSync(CHROME_EXTENSION_TARGET_PATH)
-      ? CHROME_EXTENSION_TARGET_PATH
+    const extensionPath = fs.existsSync(preparedPath)
+      ? preparedPath
       : resolveChromeExtensionPath();
 
     const extensionRecord = findExtensionInChromeProfiles();
-    const bundleVersion = fs.existsSync(CHROME_EXTENSION_TARGET_PATH)
-      ? readExtensionVersion(CHROME_EXTENSION_TARGET_PATH)
+    const bundleVersion = fs.existsSync(preparedPath)
+      ? readExtensionVersion(preparedPath)
       : extensionPath
         ? readExtensionVersion(extensionPath)
         : null;
@@ -4908,7 +4929,8 @@ export function createSystemRouter(
         bundleVersion,
         installedVersion,
         ...extensionStatus,
-        extensionId: extensionRecord?.id,
+        extensionId: extensionStatus.extensionId ?? extensionRecord?.id,
+        liveExtensionId: extensionStatus.extensionId ?? null,
         extensionProfile: extensionRecord?.profile,
         extensionFromWebstore: extensionRecord?.fromWebstore ?? false,
         nativeHostManifestPath: manifestPath,
@@ -4926,7 +4948,8 @@ export function createSystemRouter(
       bundleVersion,
       installedVersion,
       ...extensionStatus,
-      extensionId: extensionRecord?.id,
+      extensionId: extensionStatus.extensionId ?? extensionRecord?.id,
+        liveExtensionId: extensionStatus.extensionId ?? null,
       extensionProfile: extensionRecord?.profile,
       extensionFromWebstore: extensionRecord?.fromWebstore ?? false,
       nativeHostManifestPath: manifestPath,
@@ -4951,8 +4974,10 @@ export function createSystemRouter(
       console.warn('⚠️ [SystemRouter] Failed to connect Chrome extension during ensure:', error);
       return false;
     });
+    const current = connected && await chromeExtensionService.ensureInstalledBundleCurrent();
     return res.json({
-      success: true,
+      success: current,
+      ...(current ? {} : { error: 'The prepared extension bundle is not live. Install it once in the existing Chrome profile; subsequent ensure calls reload and verify it without restarting Chrome.' }),
       updated: result.updated,
       extensionPath: result.path,
       connected,

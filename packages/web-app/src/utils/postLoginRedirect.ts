@@ -87,7 +87,16 @@ export const normalizePostLoginRedirect = (
   }
 
   try {
-    const parsed = unwrapNestedLoginRedirect(new URL(value.trim()));
+    const trimmed = value.trim();
+    // Scoped document redirects are origin-relative so reverse-proxy transport
+    // addresses never become login destinations. Resolve only against this page.
+    const isRelativePath = trimmed.startsWith('/') && !trimmed.startsWith('//');
+    if (isRelativePath && (trimmed.includes('\\\\') || typeof window === 'undefined')) {
+      return null;
+    }
+    const parsed = unwrapNestedLoginRedirect(
+      isRelativePath ? new URL(trimmed, window.location.origin) : new URL(trimmed)
+    );
     if (!parsed) {
       return null;
     }

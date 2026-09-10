@@ -96,7 +96,7 @@ export const BrowserWindowAlbum = memo(
     return (
       <div className="space-y-2 text-foreground">
         <ToolPreviewHeader icon={icon} title={title} />
-        <ul className={`grid ${columns} gap-2.5 rounded-2xl bg-[#ebe4d6] p-2.5`}>
+        <ul className={`grid ${columns} gap-2.5`}>
           {visibleItems.map(item => (
             <AlbumTile key={item.key} item={item} />
           ))}

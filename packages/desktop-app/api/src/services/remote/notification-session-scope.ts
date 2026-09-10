@@ -1,5 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { createPublicKey } from 'node:crypto';
+
+import managedDeviceRegistry from '../../../../../public-api/src/worker/managed-device-registry.json';
 
 import { PathManager } from '../../utils/path-manager';
 import { readSessionConfig } from '../chat/chat-history-service';
@@ -146,7 +149,10 @@ export function resolveNotificationSessionScope(
     readNonEmptyString(asRecord(linkedTaskRecord?.metadata)?.workspaceId) ??
     readNonEmptyString(asRecord(linkedTaskRecord?.taskMetadata)?.workspaceId);
   const requestedByEmail =
-    readRequestedByEmail(configRecord) ?? readRequestedByEmail(linkedTaskRecord);
+    readRequestedByEmail(configRecord) ?? readRequestedByEmail(linkedTaskRecord) ??
+    // Ordinary authenticated chats may not have been converted into tasks yet.
+    // Use their saved authenticated user, never an agent/workspace routing ID.
+    readNonEmptyString(asRecord(configRecord?.remoteAuth)?.userEmail)?.toLowerCase();
   const explicitRecipients = [
     ...readAllowedNotificationRecipients(linkedTaskRecord),
     ...readAllowedNotificationRecipients(configRecord),
@@ -166,4 +172,72 @@ export function resolveNotificationSessionScope(
       ? { allowedNotificationRecipientEmails }
       : {}),
   };
+}
+
+/** Resolve legacy local ownership without treating a routing ID as identity. */
+export async function resolveLocalAttentionOwner(
+  storageManager: FileStorageManager,
+  deviceId: string
+): Promise<string | undefined> {
+  const managedDevice = managedDeviceRegistry.find(device => device.deviceId === deviceId);
+  if (managedDevice) {
+    // Managed ownership is the canonical registry assignment, bound to the
+    // runtime's existing private key. Never generate a key during authorization.
+    const owner = managedDevice.remoteAccess?.ownerEmail?.trim().toLowerCase();
+    const registeredKey = managedDevice.deviceIdentity?.publicKey;
+    if (!managedDevice.remoteAccess?.enabled || !owner || !registeredKey) return undefined;
+    try {
+      const privateKey = await fs.promises.readFile(
+        storageManager.getFullFilePath(['app-rsa-key.pem'], { ensureParent: false })
+      );
+      const actual = createPublicKey(privateKey).export({ type: 'spki', format: 'der' });
+      const expected = createPublicKey(registeredKey).export({ type: 'spki', format: 'der' });
+      return actual.equals(expected) ? owner : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  const oauth = await storageManager.get<{
+    userSessions?: Record<string, { session?: { isActive?: boolean }; user?: { email?: string } }>;
+  }>('oauth', 'sessions');
+  return Object.values(oauth?.userSessions ?? {})
+    .find(session => session.session?.isActive === true)?.user?.email;
+}
+
+/** Canonical per-session audience check used by consolidated remote middleware. */
+export function canReceiveSessionAttention(
+  storageManager: FileStorageManager,
+  input: {
+    agentId: string;
+    sessionId: string;
+    viewerEmail: string;
+    localOwnerEmail?: string;
+    workspaceIds: ReadonlySet<string>;
+    recipientEmails: readonly string[];
+  }
+): boolean {
+  const viewer = input.viewerEmail.trim().toLowerCase();
+  if (!NOTIFICATION_RECIPIENT_EMAIL_PATTERN.test(viewer) ||
+      !/^[a-zA-Z0-9_-]+$/.test(input.agentId) ||
+      !/^[a-zA-Z0-9_-]+$/.test(input.sessionId)) return false;
+  // Authorization never falls back to a different agent's similarly named session.
+  const sessionPath = path.join(PathManager.getUserDataPath(), 'agents', input.agentId,
+    'sessions', input.sessionId);
+  const config = asRecord(readSessionConfig(sessionPath));
+  if (!config || (config.agentId && config.agentId !== input.agentId)) return false;
+  const scope = resolveNotificationSessionScope(storageManager, input.agentId, input.sessionId);
+  if (!scope.workspaceId || !input.workspaceIds.has(scope.workspaceId)) return false;
+
+  const publishedRecipients = normalizeNotificationRecipientEmails(input.recipientEmails);
+  if (input.recipientEmails.length > 0 && !publishedRecipients.includes(viewer)) return false;
+  const currentRecipients = scope.allowedNotificationRecipientEmails ?? [];
+  const remoteAuth = asRecord(config.remoteAuth);
+  const sessionUser = readNonEmptyString(remoteAuth?.userEmail)?.toLowerCase();
+  if (currentRecipients.length > 0) return currentRecipients.includes(viewer);
+  if (sessionUser) return sessionUser === viewer;
+  // Unknown/API-key-only private principals cannot inherit workspace-wide access.
+  if (remoteAuth) return false;
+  // Legacy local chats have no remote principal. Only the authenticated local
+  // owner may receive their attention, never every member of the workspace.
+  return !!input.localOwnerEmail && input.localOwnerEmail.trim().toLowerCase() === viewer;
 }

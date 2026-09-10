@@ -1,3 +1,4 @@
+import { createEmployeeSessionAssetUploadHandler } from './employee-session-asset-upload';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -1144,6 +1145,10 @@ export function createSessionAssetsRouter(
 
   const serveAssetHandler = async (req: Request, res: Response) => {
     try {
+      const captureMode = req.query.captureMode;
+      if (captureMode !== undefined && captureMode !== 'cached' && captureMode !== 'live') {
+        return res.status(400).json({ error: 'Invalid capture mode' });
+      }
       const sessionId = req.params.sessionId;
       const agentId =
         (typeof req.params.agentId === 'string' && req.params.agentId.trim().length > 0
@@ -1192,6 +1197,17 @@ export function createSessionAssetsRouter(
         DEVICE_LATEST_FRAME_RELATIVE_PATH.every(
           (segment, index) => relativeSegments[index] === segment
         );
+
+      if (isDeviceLatestFrameRequest && captureMode === 'cached') {
+        const buffer = await readPersistedLatestDeviceFrame();
+        res.setHeader('Cache-Control', 'no-store, max-age=0');
+        if (!buffer) {
+          return res.status(404).json({ error: 'No persisted desktop preview is available' });
+        }
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('X-Aglit-Device-Latest-Frame', 'persisted');
+        return res.status(200).end(buffer);
+      }
 
       if (isDeviceLatestFrameRequest && deps.captureLatestDeviceFrame) {
         try {
@@ -1538,6 +1554,13 @@ export function createSessionAssetsRouter(
   };
 
   baseRouter.registerRoutes([
+    {
+      path: '/:agentId/:sessionId/*assetPath',
+      method: 'PUT',
+      handler: createEmployeeSessionAssetUploadHandler(deps.storageManager),
+      requireCSRF: false,
+      vmProxy: false,
+    },
     {
       path: '/sessions/:sessionId/*assetPath',
       method: 'GET',

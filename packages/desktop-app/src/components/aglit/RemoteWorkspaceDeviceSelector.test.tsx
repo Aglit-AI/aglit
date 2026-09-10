@@ -9,6 +9,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from './RemoteWorkspaceDeviceSelector';
 
+
 jest.mock('@/config/api', () => ({
   buildRemoteAccessViewPath: jest.fn(
     (deviceId: string, workspaceId: string, options?: { page?: string }) =>
@@ -110,6 +111,8 @@ const createManagedDevice = (
 ): RemoteHeaderDeviceOption => ({
   deviceId: overrides.deviceId,
   deviceName: overrides.deviceName,
+  employeeTeam: overrides.employeeTeam,
+  attachedDevices: overrides.attachedDevices,
   registrationType: overrides.registrationType ?? 'managed',
   shared: overrides.shared ?? true,
   platform: overrides.platform ?? 'mac',
@@ -164,6 +167,36 @@ const renderEmployeeSelector = async ({
   );
 
 describe('RemoteWorkspaceDeviceSelector employee options', () => {
+  it('groups teams with their manager first and explicit role labels', async () => {
+    const workspace = createWorkspace({ id: 'teams', slug: 'teams', companyId: 'aglit.ai', companyName: 'Aglit' });
+    const devices = [
+      ['Agle', 'squad', 'Aglit Squad', 'IC'],
+      ['Mike', 'squad', 'Aglit Squad', 'Manager'],
+      ['Brian', 'demo', 'Demo Team', 'IC'],
+      ['Milly', 'demo', 'Demo Team', 'Manager'],
+    ].map(([name, id, teamName, role]) => createManagedDevice({
+      deviceId: name, deviceName: name,
+      employeeTeam: { id, name: teamName, role: role as 'IC' | 'Manager' },
+      attachedDevices: name === 'Agle' ? [
+        { deviceId: 'iphone', displayName: 'iPhone', platform: 'ios' },
+        { deviceId: 'android', displayName: 'Pixel XL', platform: 'android' },
+      ] : undefined,
+      managedWorkspaces: [{ workspaceId: workspace.id, slug: workspace.slug }],
+    }));
+    const { host, cleanup } = await renderEmployeeSelector({ devices, workspaces: [workspace] });
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]');
+    expect(trigger?.textContent).toContain('Employee');
+    expect(trigger?.textContent).not.toMatch(/\((Manager|IC)\)/);
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click(); });
+    expect(host.textContent).toContain('Aglit Squad');
+    expect(host.textContent).toContain('Demo Team');
+    expect(host.textContent).toContain('Mac · iPhone · Pixel XL');
+    const names = Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href]')).map(row =>
+      row.querySelector<HTMLElement>('.font-semibold')?.textContent?.trim());
+    expect(names).toEqual(['Mike (Manager)', 'Agle (IC)', 'Milly (Manager)', 'Brian (IC)']);
+    cleanup();
+  });
+
   it('lists employees alphabetically by name', async () => {
     const workspace = createWorkspace({
       id: 'alphabetical-workspace',
@@ -257,7 +290,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     await cleanup();
   });
 
-  it('builds a latest-frame preview when a device row has no preview URL', async () => {
+  it('uses the device icon without requesting an invented preview when no URL is provided', async () => {
     const workspace = createWorkspace({
       id: 'eb57420296775912feb0cb28e0d54daf',
       label: 'Thrshld AI',
@@ -296,13 +329,8 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     const preview = host.querySelector<HTMLImageElement>(
       'img[src*="/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png"]'
     );
-    expect(preview).not.toBeNull();
-
-    const url = new URL(preview?.getAttribute('src') ?? '', 'http://localhost');
-    expect(url.searchParams.get('agentId')).toBe('root-agent');
-    expect(url.searchParams.get('deviceId')).toBe(iris.deviceId);
-    expect(url.searchParams.get('workspaceId')).toBe(workspace.id);
-    expect(url.searchParams.has('devicePreviewVersion')).toBe(false);
+    expect(preview).toBeNull();
+    expect(host.textContent).toContain('Iris');
 
     await cleanup();
   });
@@ -424,7 +452,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
     });
 
-    expect(host.textContent).toContain('Employees');
+    expect(host.textContent).toContain('Other');
     expect(host.textContent).toContain('Agle');
     const employeeRow = host.querySelector<HTMLAnchorElement>('a[href]');
     expect(employeeRow?.textContent).not.toContain('Yelly');
@@ -476,7 +504,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
     });
 
-    expect(host.textContent).toContain('Employees');
+    expect(host.textContent).toContain('Other');
     const employeeRow = host.querySelector<HTMLAnchorElement>('a[href]');
     expect(employeeRow?.textContent).toContain('Milly');
     expect(employeeRow?.textContent).not.toContain('Sales Assistant');
@@ -517,7 +545,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
     });
 
-    expect(host.textContent).toContain('Employees');
+    expect(host.textContent).toContain('Other');
     const employeeRow = host.querySelector<HTMLAnchorElement>('a[href]');
     expect(employeeRow?.textContent).toContain('Milly');
     expect(employeeRow?.textContent).not.toContain('Recruiting Assistant');
@@ -575,7 +603,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
     });
 
-    expect(host.textContent).toContain('Employees');
+    expect(host.textContent).toContain('Other');
     expect(host.textContent).toContain('Agle');
     expect(host.textContent).toContain('Iris');
 
@@ -715,7 +743,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
 
     await rerender(selector([agle], [workspace]));
 
-    expect(host.textContent).toContain('Employees');
+    expect(host.textContent).toContain('Other');
     expect(host.textContent).toContain('Agle');
     expect(host.textContent).toContain('Iris');
 
@@ -723,7 +751,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       resolveRefresh?.();
     });
 
-    expect(host.textContent).toContain('Employees');
+    expect(host.textContent).toContain('Other');
     expect(host.textContent).toContain('Agle');
     expect(host.textContent).not.toContain('Iris');
 
@@ -787,7 +815,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     expect(
       host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')
     ).toBe('true');
-    expect(host.textContent).toContain('Employees');
+    expect(host.textContent).toContain('Other');
     expect(host.textContent).toContain('Iris');
 
     await act(async () => {
@@ -853,7 +881,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
     });
 
-    expect(host.textContent).toContain('Employees');
+    expect(host.textContent).toContain('Other');
     expect(host.textContent).toContain('Agle');
     expect(host.textContent).not.toContain('Iris');
 

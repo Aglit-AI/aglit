@@ -44,6 +44,7 @@ jest.mock('../../../../agent/agent-management-service', () => ({
 }));
 
 import { TaskTool } from './task-tool';
+import * as callerChatHistory from '../../../../chat/chat-history-service';
 
 describe('TaskTool', () => {
   beforeEach(() => {
@@ -731,6 +732,35 @@ describe('TaskTool', () => {
     );
   });
 
+  it.each([
+    [{ requestedByEmail: 'Owner@aglit.ai' }, undefined, undefined, 'owner@aglit.ai'],
+    [{ remoteAuth: { userEmail: 'Owner@aglit.ai' } }, undefined, undefined, 'owner@aglit.ai'],
+    [{}, 'Owner@aglit.ai', undefined, 'owner@aglit.ai'],
+    [{ requestedByEmail: 'owner@aglit.ai' }, undefined, 'Other@aglit.ai', 'other@aglit.ai'],
+    [{}, undefined, undefined, undefined],
+  ])('inherits task requester from trusted caller %j', async (config, taskEmail, explicitEmail, expected) => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'workspace', defaultWorkspaceId: 'workspace', workspaceIdSource: 'explicit',
+    });
+    const readConfig = jest.spyOn(callerChatHistory, 'readSessionConfig').mockReturnValue(config as any);
+    const taskService = {
+      listTasks: jest.fn().mockResolvedValue([]),
+      resolveTaskBySessionId: jest.fn().mockResolvedValue({ requestedByEmail: taskEmail }),
+      createTask: jest.fn().mockImplementation(async payload => ({ id: 'child-task', ...payload })),
+    };
+    try {
+      const tool = new TaskTool(taskService as any, {} as any);
+      const result = await tool.execute({
+        action: 'create', name: 'Create requested result', status: 'draft', trigger: [],
+        requestedByEmail: explicitEmail,
+      }, { agentId: 'caller-agent', sessionId: 'caller-session' } as any);
+      expect(result.isError).toBe(false);
+      expect(taskService.createTask).toHaveBeenCalledWith(expect.objectContaining({ requestedByEmail: expected }));
+    } finally {
+      readConfig.mockRestore();
+    }
+  });
+
   it('resolves task ticket ids for task lookups inside workspace scope', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: 'aglit',
@@ -1158,6 +1188,31 @@ describe('TaskTool', () => {
         runId: 'scoped-run',
       },
     });
+  });
+
+  it('returns the run record rather than nesting the service response for status checks', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({ workspaceId: undefined, defaultWorkspaceId: 'default-workspace' });
+    const run = {
+      id: 'existing-run', taskId: 'existing-task', status: 'running',
+      startedAt: '2026-09-09T17:28:19.061Z',
+      actionSnapshot: { workflowContext: { nodes: {} } },
+    };
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return {};
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      if (token?.name === 'DurableTaskRuntimeStore') return { get: jest.fn().mockResolvedValue(null) };
+      throw new Error(`Unexpected container token: ${token?.name}`);
+    });
+    const tool = new TaskTool({
+      getTaskForExecution: jest.fn().mockResolvedValue({ id: 'existing-task', name: 'Review employee work', sequence: {} }),
+      getTask: jest.fn().mockResolvedValue({ id: 'existing-task', name: 'Review employee work', sequence: {} }),
+      getTaskRunDetail: jest.fn().mockResolvedValue({ success: true, taskId: 'existing-task', run }),
+    } as any, {} as any);
+    const result = await tool.execute({ action: 'get_run', taskId: 'existing-task', runId: 'existing-run' },
+      { agentId: 'root-agent', sessionId: 'manager-chat' } as any);
+    expect(result).toMatchObject({ isError: false });
+    expect((result._meta as any)?.result.run).toEqual(run);
+    expect((result._meta as any)?.result.run.run).toBeUndefined();
   });
 
   it('returns the task sequence agent for task runs', async () => {

@@ -147,6 +147,30 @@ describe('web chat dock persistence', () => {
     useWebChatDockStore.setState({ chats: [] });
   });
 
+  it('preserves saved window order when existing chats are reopened in another order', () => {
+    const first = chat('first', 'device-mike', 'workspace-1');
+    const second = chat('second', 'device-agle', 'workspace-1');
+    useWebChatDockStore.getState().openChats([first, second]);
+    useWebChatDockStore.getState().openChat(first);
+    useWebChatDockStore.getState().openChats([second, first]);
+    useWebChatDockStore.getState().openAttentionChat(first, {
+      eventKey: 'existing-chat-progress-order', occurredAt: Date.now(),
+    });
+    expect(useWebChatDockStore.getState().chats.map(item => item.sessionId)).toEqual(['first', 'second']);
+    expect(JSON.parse(readDockStorage()).map((item: { sessionId: string }) => item.sessionId)).toEqual(['first', 'second']);
+  });
+
+  it('keeps employee participants when an attention event only identifies the manager', () => {
+    const descriptor = chat('manager-chat', 'device-mike', 'workspace-1');
+    const participants = [{ id: 'mike', name: 'Mike', imageUrl: null }, { id: 'agle', name: 'Agle', imageUrl: null }];
+    useWebChatDockStore.getState().openChat({ ...descriptor, participants });
+    useWebChatDockStore.getState().openAttentionChat({ ...descriptor, participants: [participants[0]] }, {
+      eventKey: 'manager-only-attention', occurredAt: Date.now(),
+    });
+    useWebChatDockStore.getState().openChat({ ...descriptor, participants: [participants[0]] });
+    expect(useWebChatDockStore.getState().chats[0].participants).toEqual(participants);
+  });
+
   it('persists minimized mini chats so a refresh restores the bar state', () => {
     const descriptor = chat('session-min', 'device-agle', 'workspace-1');
     useWebChatDockStore.getState().openChat(descriptor);
@@ -177,7 +201,7 @@ describe('web chat dock persistence', () => {
           sessionId: 'session-task',
           title: 'Repair customer invoice export',
           taskId: 'task-123',
-          hasExplicitTitle: true,
+          hasExplicitTitle: false,
         }),
       ])
     );
@@ -187,7 +211,7 @@ describe('web chat dock persistence', () => {
           sessionId: 'session-task',
           title: 'Repair customer invoice export',
           taskId: 'task-123',
-          hasExplicitTitle: true,
+          hasExplicitTitle: false,
         }),
       ])
     );

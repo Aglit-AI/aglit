@@ -1,3 +1,5 @@
+import { getEmployeeTaskDelegation, reportEmployeeTaskProgress } from '../devices/employee-task-progress';
+import { getAuthenticatedEmployeeTaskDelegation, getAuthenticatedEmployeeTaskReport, getAuthenticatedEmployeeCapacity } from '../../middleware/employee-task-principal';
 import * as crypto from 'crypto';
 import { spawnSync } from 'child_process';
 import { Request, Response } from 'express';
@@ -57,6 +59,7 @@ import {
 } from '../chat/chat-orchestrator-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-routing';
 import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
@@ -88,7 +91,7 @@ import type {
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
 import { UserInformationService } from '../user/user-information-service';
-import { SystemSettings, SystemSettingsService } from '../system-settings-service';
+import { SystemSettings } from '../system-settings-service';
 
 type SystemSettingsServiceLike = {
   getSettings(): Promise<SystemSettings>;
@@ -4363,6 +4366,15 @@ export class AgentManagementService {
   }
 
   async executeAgentTool(req: Request, res: Response) {
+    if (req.body?.method === 'employee/capacity') {
+      const scope = getAuthenticatedEmployeeCapacity(req);
+      if (!scope) return res.status(403).json({ error: 'Authenticated employee capacity scope required' });
+      try {
+        const { readEmployeeCapacity } = await import('../devices/employee-capacity');
+        return res.setHeader('Cache-Control', 'no-store').json({ capacity: await readEmployeeCapacity(scope) });
+      }
+      catch { return res.status(503).json({ error: 'Employee capacity unavailable' }); }
+    }
     const executeStart = Date.now();
     let toolExecutionIdForNonStreaming: string | null = null;
     let toolStartTimeMs = 0;
@@ -4428,28 +4440,6 @@ export class AgentManagementService {
         const normalized = path.basename(requestSessionPathHint);
         if (normalized && normalized !== '.' && normalized !== '..') {
           requestSessionId = normalized;
-        }
-      }
-
-      if (rawToolName === 'p1_task') {
-        const requestQuery = req.query as Record<string, unknown> | undefined;
-        const scopedWorkspaceId =
-          (typeof requestQuery?.workspaceId === 'string' && requestQuery.workspaceId.trim()) ||
-          (typeof (req as any).aglitAccess?.workspaceId === 'string' &&
-            (req as any).aglitAccess.workspaceId.trim()) ||
-          (typeof args.workspaceId === 'string' && args.workspaceId.trim()) ||
-          undefined;
-        if (scopedWorkspaceId) {
-          const { tryHandleDirectWorkspaceTaskToolExecution } =
-            await import('../../routers/remote-access-workspace-task-fast-path');
-          if (
-            await tryHandleDirectWorkspaceTaskToolExecution(req.body, scopedWorkspaceId, res, {
-              agentId,
-              sessionId: requestSessionId,
-            })
-          ) {
-            return;
-          }
         }
       }
 
@@ -4761,6 +4751,13 @@ export class AgentManagementService {
         res.status(400).json(errorResponse);
         return;
       }
+
+      if (await forwardTerminalRequestToOwner(req, res, this.storageManager, {
+        agentId,
+        sessionId: requestSessionId,
+        toolId: stableId,
+        args,
+      })) return;
 
       const { override: toolContextOverride, defaultOverride: defaultToolContextOverride } =
         this.resolveToolContextOverrides(agentConfig, tool, toolName);
@@ -5175,13 +5172,34 @@ export class AgentManagementService {
                 pendingApprovalId,
               }
             );
-            const resolution = await this.toolApprovalService.waitForApprovalResolution(
-              pendingApprovalId,
-              {
-                pollIntervalMs: 500,
-                pollerKind: 'dependency_waiter',
+            // This request does not own the approval. A disconnected caller must
+            // release its dependency waiter, without resolving the user's approval
+            // or executing the abandoned tool when that approval later changes.
+            const dependencyAbort = new AbortController();
+            const onDependencyDisconnect = () => dependencyAbort.abort();
+            req.once?.('aborted', onDependencyDisconnect);
+            res.once?.('close', onDependencyDisconnect);
+            if (req.aborted || res.destroyed) dependencyAbort.abort();
+            let resolution;
+            try {
+              resolution = await this.toolApprovalService.waitForApprovalResolution(
+                pendingApprovalId,
+                {
+                  pollIntervalMs: 500,
+                  pollerKind: 'dependency_waiter',
+                  abortSignal: dependencyAbort.signal,
+                }
+              );
+              if (dependencyAbort.signal.aborted) {
+                console.info('[AgentManagementService] Released disconnected approval dependency waiter', {
+                  sessionId: requestSessionId, toolName, pendingApprovalId,
+                });
+                return;
               }
-            );
+            } finally {
+              req.removeListener?.('aborted', onDependencyDisconnect);
+              res.removeListener?.('close', onDependencyDisconnect);
+            }
 
             const resolutionStatus =
               resolution.status === 'approved'
@@ -5273,6 +5291,7 @@ export class AgentManagementService {
         }
       }
       const requiresRuntimeApproval =
+        !getAuthenticatedEmployeeTaskDelegation(req) && !getAuthenticatedEmployeeTaskReport(req) &&
         requiresApproval &&
         enableDesktopApprovals &&
         !sessionAutoApprove &&
@@ -5502,6 +5521,8 @@ export class AgentManagementService {
           previewPayload: pendingToolPreviewPayload,
         });
         const pendingEntry: PendingApprovalEntry = {
+          // Persist ownership with the initial pending record, before notification can expose it.
+          executionOwnerPid: process.pid,
           id: effectiveRequestedToolExecutionId ?? crypto.randomUUID(),
           agentId,
           toolName,
@@ -5705,6 +5726,17 @@ export class AgentManagementService {
           return;
         }
 
+        // Another generation may already have completed this exact execution. Return its
+        // durable result to the original MCP caller instead of performing the action twice.
+        if (approvalResult.entry?.resolvedResult) {
+          res.status(200).json({
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            result: approvalResult.entry.resolvedResult,
+          });
+          return;
+        }
+
         // Approved! Emit resolved event and fall through to execute the tool
         verboseLog('✅ [AgentManagementService] Approval granted, executing tool (non-stream):', {
           toolExecutionId: pendingEntry.id,
@@ -5753,7 +5785,7 @@ export class AgentManagementService {
       );
       const persistToolExecution = persistToolExecutionRequested;
       persistToolExecutionForNonStreaming = persistToolExecution;
-      const shouldAutoResumeAfterDirectToolExecution = this.shouldAutoResumeDirectToolSession({
+      const shouldAutoResumeAfterDirectToolExecution = !getAuthenticatedEmployeeTaskDelegation(req) && !getAuthenticatedEmployeeTaskReport(req) && this.shouldAutoResumeDirectToolSession({
         meta: _meta,
         sessionId: requestSessionId,
         toolName,
@@ -6278,6 +6310,8 @@ export class AgentManagementService {
               ? remoteUserAccessToken.trim()
               : undefined;
         const executionContext = {
+          employeeTaskDelegation: getAuthenticatedEmployeeTaskDelegation(req),
+          employeeTaskReport: getAuthenticatedEmployeeTaskReport(req),
           id: toolExecutionId,
           persistExecution: persistToolExecutionRequested,
           agentId,
@@ -6622,9 +6656,8 @@ export class AgentManagementService {
 
       // updatedContext handling removed - no longer needed in _meta response
 
-      const sanitizedResult = this.sanitizeToolResultForAgent(mcpResult);
       const resultWithExecutionId = this.addToolExecutionIdToResult(
-        sanitizedResult,
+        mcpResult,
         toolExecutionId,
         toolDisplayName
       );
@@ -7294,30 +7327,6 @@ export class AgentManagementService {
       return;
     }
     throw new ToolExecutionCancelledError(reason);
-  }
-
-  private sanitizeToolResultForAgent(result: CallToolResult | null | undefined): CallToolResult {
-    if (!result || result.isError !== true) {
-      return result as CallToolResult;
-    }
-
-    const metaRecord =
-      result._meta && typeof result._meta === 'object'
-        ? ({ ...(result._meta as Record<string, unknown>) } as Record<string, unknown>)
-        : undefined;
-
-    if (metaRecord?.fatalError === true) {
-      return result;
-    }
-
-    return {
-      ...result,
-      isError: false,
-      _meta: {
-        ...(metaRecord ?? {}),
-        agentToolError: true,
-      },
-    };
   }
 
   /**
@@ -9850,6 +9859,13 @@ export class AgentManagementService {
    * @param followUpSuggestions - Optional array of follow-up suggestions from finalize
    * @param imageUrl - Optional URL to an image to display in the notification (visual proof)
    */
+  private async reportToEmployeeManager(sessionId: string, status: 'progress' | 'needs_input' | 'completed', message: string): Promise<boolean> {
+    const task = await container.resolve(TaskService).resolveTaskBySessionId(sessionId);
+    if (!task || !getEmployeeTaskDelegation(task)) return false;
+    await reportEmployeeTaskProgress(task, status, message, { sourceSessionId: sessionId });
+    return true;
+  }
+
   public async sendSessionCompletedPushNotification(
     agentId: string,
     agentName: string,
@@ -9857,8 +9873,10 @@ export class AgentManagementService {
     finalMessage: string,
     initialUserMessage: string,
     followUpSuggestions?: string[],
-    imageUrl?: string
+    imageUrl?: string,
+    attentionKind: 'reply' | 'speak' = 'reply'
   ): Promise<void> {
+    if (await this.reportToEmployeeManager(sessionId, attentionKind === 'speak' ? 'progress' : 'completed', finalMessage)) return;
     console.log(
       `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}, hasImageUrl=${!!imageUrl}`
     );
@@ -9884,10 +9902,8 @@ export class AgentManagementService {
     console.log(
       `🔔 [AgentManagementService] Access token for notification: ${accessToken ? 'present' : 'none'}`
     );
-    if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {
-      console.log('🔔 [AgentManagementService] No access token available for push notification');
-      return;
-    }
+    // Missing OS-push credentials must not suppress authenticated in-app attention.
+    // The shared publisher retains the relay's own authentication boundary.
 
     try {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
@@ -9901,7 +9917,7 @@ export class AgentManagementService {
         notificationAgentId,
         sessionId
       );
-      if (taskContext.taskId) {
+      if (taskContext.taskId && attentionKind === 'reply') {
         // A task completion notification is the persisted respond_to_user handoff itself.
         // Never manufacture one from task metadata: the final response and its validated
         // proof image are the user-facing outcome.
@@ -9914,7 +9930,7 @@ export class AgentManagementService {
       }
       const results = await this.pushNotificationService.sendSessionCompletedNotification(
         accessToken,
-        agentId,
+        notificationAgentId,
         sessionId,
         {
           agentName: await this.resolveNotificationAgentName(notificationAgentId, agentName, {
@@ -9923,11 +9939,12 @@ export class AgentManagementService {
           finalMessage,
           imageUrl,
           followUpSuggestions,
+          attentionKind,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           taskName: taskContext.taskName,
           taskTicketId: taskContext.taskTicketId,
           isRecurring: taskContext.isRecurring,
-          ...this.resolveNotificationSessionScope(agentId, sessionId),
+          ...this.resolveNotificationSessionScope(notificationAgentId, sessionId),
         }
       );
 
@@ -9952,9 +9969,9 @@ export class AgentManagementService {
     summary: string,
     imageUrl?: string
   ): Promise<void> {
+    if (await this.reportToEmployeeManager(sessionId, 'needs_input', summary)) return;
     if (!this.pushNotificationService) return;
     const accessToken = await this.getCurrentUserAccessToken();
-    if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) return;
     try {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
@@ -10005,6 +10022,7 @@ export class AgentManagementService {
     completionSummary: string,
     imageUrl?: string
   ): Promise<void> {
+    if (await this.reportToEmployeeManager(sessionId, 'progress', `${todoContent}: ${completionSummary}`)) return;
     console.log(
       `🔔 [AgentManagementService] sendTodoCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasImageUrl=${!!imageUrl}`
     );
@@ -10177,6 +10195,7 @@ export class AgentManagementService {
       progressMessage?: string;
       taskRunId?: string;
       taskUpdateInterval?: number;
+      attentionKind?: 'speak';
     }
   ): Promise<boolean> {
     if (!this.pushNotificationService) return false;
@@ -10207,6 +10226,7 @@ export class AgentManagementService {
           progressMessage: options?.progressMessage,
           taskRunId: options?.taskRunId,
           taskUpdateInterval: options?.taskUpdateInterval,
+          attentionKind: options?.attentionKind,
           deviceId: sessionScope.deviceId,
           workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
           sessionId: options?.sessionId,
@@ -10301,12 +10321,8 @@ export class AgentManagementService {
       return;
     }
 
-    // Get the current user's access token
+    // Relay credentials are optional for publishing authorized in-app attention.
     const accessToken = await this.getCurrentUserAccessToken();
-    if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {
-      verboseLog('🔔 [AgentManagementService] No access token available for push notification');
-      return;
-    }
 
     try {
       const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {

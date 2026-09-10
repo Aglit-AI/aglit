@@ -77,7 +77,18 @@ const fetchLatestNotification = async () => {
 const parsePushNotification = event => {
   try {
     const payload = event.data?.json?.();
-    return payload && typeof payload === 'object' ? payload : null;
+    if (!payload || typeof payload !== 'object') {
+      return null;
+    }
+    return {
+      ...payload,
+      createdAt:
+        typeof payload.data?.createdAt === 'string' && payload.data.createdAt.trim()
+          ? payload.data.createdAt
+          : typeof payload.createdAt === 'string' && payload.createdAt.trim()
+            ? payload.createdAt
+          : new Date().toISOString(),
+    };
   } catch (error) {
     console.warn('[AglitWebPush] Failed to parse push payload', error);
     return null;
@@ -107,7 +118,12 @@ self.addEventListener('push', event => {
       let notification = null;
       const pushedNotification = parsePushNotification(event);
       try {
-        notification = await fetchLatestNotification();
+        const latest = await fetchLatestNotification();
+        const pushedEventId = pushedNotification?.data?.eventId;
+        // The user-global latest record may belong to another concurrent chat.
+        // Never replace a canonical event with an unrelated newer notification.
+        notification = pushedEventId && latest?.data?.eventId !== pushedEventId
+          ? pushedNotification : latest;
       } catch (error) {
         console.warn('[AglitWebPush] Failed to fetch latest notification', error);
       }

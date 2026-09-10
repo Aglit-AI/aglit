@@ -1,5 +1,6 @@
-import { describe, expect, it } from '@jest/globals';
 import { renderToStaticMarkup } from 'react-dom/server.node';
+
+import { describe, expect, it } from '@jest/globals';
 
 import { ComputerMetricsResponse } from './ComputerMetricsResponse';
 
@@ -37,6 +38,44 @@ describe('ComputerMetricsResponse', () => {
     expect(markup).toContain('1.9 GB memory');
     expect(markup).toContain('4 processes');
     expect(markup).not.toContain('capturedAt');
+  });
+
+  it('renders available core and memory capacity when live percentages are unavailable', () => {
+    const markup = renderToStaticMarkup(
+      <ComputerMetricsResponse
+        args={{ action: 'computer_metrics' }}
+        result={{
+          system: {
+            cpuPercent: null,
+            memoryPercent: null,
+            cpuCoreCount: 6,
+            memoryTotalBytes: 12_884_901_888,
+          },
+        }}
+      />
+    );
+    expect(markup).toContain('6 cores');
+    expect(markup).toContain('12 GB total');
+    expect(markup).not.toContain('No metrics were returned');
+  });
+
+  it('renders the persisted native JSON result despite shared-session presentation metadata', () => {
+    const markup = renderToStaticMarkup(
+      <ComputerMetricsResponse
+        args={{ action: 'computer_metrics' }}
+        result={JSON.stringify({ system: { cpuCoreCount: 6, memoryTotalBytes: 12_884_901_888 } })}
+        _meta={{
+          provider: 'mcp',
+          mode: 'one-shot',
+          isExecuting: false,
+          sharedChatSource: { agentId: 'mike', sessionId: 'source-session' },
+          author: { kind: 'agent', id: 'mike', displayName: 'Mike' },
+        }}
+      />
+    );
+    expect(markup).toContain('6 cores');
+    expect(markup).toContain('12 GB total');
+    expect(markup).not.toContain('No metrics were returned');
   });
 
   it('shows an unavailable state when capture fails', () => {

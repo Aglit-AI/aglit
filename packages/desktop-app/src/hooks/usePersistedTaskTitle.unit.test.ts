@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
+  isMissingTaskPresentation,
   readPersistedTaskPresentationMetadata,
   readPersistedTaskTitle,
   resolveTaskPresentationLookupId,
@@ -8,6 +9,12 @@ import {
 } from '../utils/persistedTaskTitle';
 
 describe('persisted task title hydration', () => {
+  it('treats only a missing task record as absent optional presentation', () => {
+    expect(isMissingTaskPresentation('Task not found: deleted-task')).toBe(true);
+    expect(isMissingTaskPresentation('Unauthorized')).toBe(false);
+    expect(isMissingTaskPresentation('Forbidden: Task not found: hidden-task')).toBe(false);
+    expect(isMissingTaskPresentation('Network error')).toBe(false);
+  });
   it('reads the canonical task name before legacy title fields', () => {
     expect(
       readPersistedTaskTitle({
@@ -39,13 +46,23 @@ describe('persisted task title hydration', () => {
     ).toBe('0d983494-8f17-462f-9de9-4449c4cef9c3');
   });
 
-  it('falls back to the chat session id for legacy task presentation lookup', () => {
+  it('does not request task metadata for an ordinary chat without a task binding', () => {
     expect(
       resolveTaskPresentationLookupId({
         taskId: null,
         sessionId: 'legacy-chat-session',
       })
-    ).toBe('legacy-chat-session');
+    ).toBe('');
+    expect(
+      resolveTaskPresentationLookupId({
+        sessionId: '5f41c946-d893-484b-a5c7-3deabe2854f8',
+      })
+    ).toBe('');
+    expect(
+      resolveTaskPresentationLookupId({
+        sessionId: 'task-0d983494-8f17-462f-9de9-4449c4cef9c3-run',
+      })
+    ).toBe('0d983494-8f17-462f-9de9-4449c4cef9c3');
     expect(
       resolveTaskPresentationLookupId({
         taskId: 'task-123',

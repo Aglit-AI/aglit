@@ -117,8 +117,8 @@ export function MiniChatSettingsPopover({
     updateChat(chat.sessionId, {
       participants: participantsFromSession({
         agentId: chat.agentId,
-        agentName: chat.participants[0]?.name,
-        agentImageUrl: chat.participants[0]?.imageUrl,
+        agentName: chat.participants.find(participant => participant.id === chat.agentId)?.name,
+        agentImageUrl: chat.participants.find(participant => participant.id === chat.agentId)?.imageUrl,
         sessionContext: { participantEmails },
         existing: chat.participants,
       }),

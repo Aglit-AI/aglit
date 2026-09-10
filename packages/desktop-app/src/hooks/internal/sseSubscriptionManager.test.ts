@@ -125,6 +125,23 @@ describe('sseSubscriptionManager session lifecycle state', () => {
     resetManager();
   });
 
+  it('keeps the event transport active only during the shared background automation lease', () => {
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    jest.useFakeTimers();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    try {
+      expect(manager.computeIsClientActive()).toBe(false);
+      window.dispatchEvent(new Event('aglitBrowserAutomationActivity'));
+      expect(manager.computeIsClientActive()).toBe(true);
+      jest.advanceTimersByTime(30_001);
+      expect(manager.computeIsClientActive()).toBe(false);
+    } finally {
+      if (originalVisibility) Object.defineProperty(document, 'visibilityState', originalVisibility);
+      else delete (document as any).visibilityState;
+      jest.useRealTimers();
+    }
+  });
+
   it('distinguishes expired auth from a Cloudflare HTML tunnel failure', () => {
     expect(manager.resolveStreamAuthFailureReason(401, null)).toBe('public_session_expired');
     expect(

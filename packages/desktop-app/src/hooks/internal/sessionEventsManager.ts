@@ -15,6 +15,7 @@ import {
   isEncryptedPayload as isSymmetricEncryptedPayload,
 } from '../../utils/symmetricCrypto';
 import { AsyncSubscriptionClaims } from './asyncSubscriptionClaims';
+import { scheduleSessionNotification } from './sessionNotificationThrottle';
 import {
   hasConnectionStateChanged,
   snapshotConnectionStateListeners,
@@ -145,7 +146,10 @@ type SessionEvent = Record<string, unknown>;
 /**
  * SessionEventsStore holds all events for a specific session
  */
+export type SessionEventScope = { deviceId: string; workspaceId: string };
+
 interface SessionEventsStore {
+  scope?: SessionEventScope;
   sessionId: string;
   agentId: string;
   events: SessionEvent[];
@@ -405,6 +409,29 @@ class SessionEventsManager {
     );
   }
 
+  private retainedSessions = new Map<string, { count: number; preexisting: boolean }>();
+
+  /** Shared views own a bounded lease; closing one view must not close another's stream. */
+  retainSession(sessionId: string, agentId: string, scope: SessionEventScope): () => void {
+    const lease = this.retainedSessions.get(sessionId) ?? {
+      count: 0, preexisting: this.isSubscribed(sessionId),
+    };
+    lease.count += 1;
+    this.retainedSessions.set(sessionId, lease);
+    void this.subscribeToSession(sessionId, agentId, scope).catch(error => {
+      sessionEventsDebugWarn('[SessionEventsManager] Participant subscription failed', error);
+    });
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      lease.count -= 1;
+      if (lease.count > 0) return;
+      this.retainedSessions.delete(sessionId);
+      if (!lease.preexisting) this.unsubscribeFromSession(sessionId);
+    };
+  }
+
   /**
    * Force a session stream to reconnect while preserving the buffered event history.
    */
@@ -515,7 +542,12 @@ class SessionEventsManager {
   /**
    * Start tracking events for a session
    */
-  async subscribeToSession(sessionId: string, agentId: string): Promise<void> {
+  async subscribeToSession(sessionId: string, agentId: string, scope?: SessionEventScope): Promise<void> {
+    const previousStore = this.sessions.get(sessionId);
+    const previousScope = previousStore?.scope;
+    if (scope && (previousStore?.agentId !== agentId || previousScope?.deviceId !== scope.deviceId || previousScope?.workspaceId !== scope.workspaceId)) {
+      this.unsubscribeFromSession(sessionId);
+    }
     const isOverlay = typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
     if (isOverlay) {
       sessionEventsDebugLog(
@@ -541,6 +573,7 @@ class SessionEventsManager {
       this.sessions.set(sessionId, {
         sessionId,
         agentId,
+        scope,
         events: [],
         eventCursor: 0,
         lastEventTime: Date.now(),
@@ -609,7 +642,7 @@ class SessionEventsManager {
 
       this.startToolWatchdog(sessionId, agentId);
 
-      if (this.isElectron) {
+      if (this.isElectron && !this.sessions.get(sessionId)?.scope) {
         this.subscribeElectron(sessionId, agentId);
       } else {
         this.subscribeHTTP(sessionId, agentId);
@@ -719,6 +752,7 @@ class SessionEventsManager {
       const eventType = lastEvent.type as string;
       if (
         !store.reconnectAfterTerminalEvent &&
+        !this.retainedSessions.get(sessionId)?.count &&
         (eventType === 'session_stop' ||
           eventType === 'stopped' ||
           eventType === 'session_end' ||
@@ -774,7 +808,7 @@ class SessionEventsManager {
       if (!this.sessions.has(sessionId) || hasSubscription) {
         return;
       }
-      if (this.isElectron) {
+      if (this.isElectron && !this.sessions.get(sessionId)?.scope) {
         this.subscribeElectron(sessionId, agentId);
       } else {
         this.subscribeHTTP(sessionId, agentId);
@@ -809,7 +843,7 @@ class SessionEventsManager {
         })();
 
         // Use RuntimeAPI for consistent URL generation across all contexts
-        let url = runtimeAPI.getSessionEventsStreamUrl(sessionId, resolvedAgentId ?? undefined);
+        let url = runtimeAPI.getSessionEventsStreamUrl(sessionId, resolvedAgentId ?? undefined, store?.scope);
         const isPublicRemoteContext =
           typeof window !== 'undefined' &&
           getRemoteRuntime().enabled &&
@@ -859,6 +893,9 @@ class SessionEventsManager {
         };
 
         const response = await requestStream();
+        if (controller.signal.aborted || this.subscriptions.get(sessionId) !== controller) {
+          return;
+        }
 
         if (ENABLE_SESSION_EVENTS_DEBUG_LOGS || ENABLE_TERMINAL_EVENT_LOGS) {
           console.log(
@@ -891,6 +928,11 @@ class SessionEventsManager {
 
         while (true) {
           const { done, value } = await reader.read();
+          // A replaced scope owns a new stream under the same session id.
+          // Late completion from this reader must not mutate that stream or its events.
+          if (controller.signal.aborted || this.subscriptions.get(sessionId) !== controller) {
+            return;
+          }
           if (done) {
             sessionEventsDebugLog(
               `✅ [SessionEventsManager] Stream ended for session: ${sessionId} (received ${eventCount} events)`
@@ -951,6 +993,9 @@ class SessionEventsManager {
           }
         }
       } catch (error) {
+        if (this.subscriptions.get(sessionId) !== controller) {
+          return;
+        }
         this.subscriptions.delete(sessionId);
 
         if (controller.signal.aborted) {
@@ -1080,8 +1125,12 @@ class SessionEventsManager {
       this.trimEvents(store);
       store.lastEventTime = Date.now();
 
-      // Unsubscribe from SSE stream (but keep the events)
-      this.unsubscribeFromStream(sessionId);
+      // A mounted conversation still observes later tool work and follow-ups.
+      // Ending a provider turn must not end a visible source's subscription.
+      // The last view releases its lease and closes the transport instead.
+      if (!this.retainedSessions.get(sessionId)?.count) {
+        this.unsubscribeFromStream(sessionId);
+      }
 
       // Notify listeners immediately for completion (critical event)
       this.notifyListenersImmediate(sessionId);
@@ -1715,16 +1764,7 @@ class SessionEventsManager {
    * Notify all listeners that a session received events (throttled)
    */
   private notifyListeners(sessionId: string): void {
-    // Clear any pending notification for this session
-    const existingTimer = this.notifyTimers.get(sessionId);
-    if (existingTimer) {
-      clearTimeout(existingTimer);
-    }
-
-    // Schedule a throttled notification
-    const timer = window.setTimeout(() => {
-      this.notifyTimers.delete(sessionId);
-
+    scheduleSessionNotification(this.notifyTimers, sessionId, () => {
       for (const listener of this.listeners) {
         try {
           listener(sessionId);
@@ -1733,8 +1773,6 @@ class SessionEventsManager {
         }
       }
     }, this.NOTIFY_THROTTLE_MS);
-
-    this.notifyTimers.set(sessionId, timer);
   }
 
   /**

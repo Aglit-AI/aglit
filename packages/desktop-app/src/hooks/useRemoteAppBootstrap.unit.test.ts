@@ -4,13 +4,6 @@ import path from 'path';
 const source = fs.readFileSync(path.resolve(__dirname, 'useRemoteAppBootstrap.tsx'), 'utf8');
 
 describe('useRemoteAppBootstrap authorization request lifecycle', () => {
-  it('brands the page title with resolved employee metadata instead of the workspace name', () => {
-    expect(source).toContain('access?.resolvedAgentName');
-    expect(source).toContain('access?.resolvedAgentShortDescription');
-    expect(source).toContain('`${employeeName} | ${shortDescription}`');
-    expect(source).toContain('employeeName || shortDescription || REMOTE_WORKSPACE_DEFAULT_TITLE');
-  });
-
   it('runs the initial auth check for hidden background chat routes', () => {
     const initialAuthEffectIndex = source.indexOf('const runAuthCheckRef = useRef(runAuthCheck);');
     const initialAuthInvocationIndex = source.indexOf(

@@ -82,4 +82,30 @@ describe('useDocumentVisibility', () => {
 
     expect(result.current).toBe(true);
   });
+
+  it('expires a stale indicator lease despite unrelated page rendering', async () => {
+    setVisibilityState('hidden');
+    const { result, unmount } = renderHook(() => useDocumentVisibility());
+    await act(async () => {
+      const indicator = document.createElement('div');
+      indicator.id = '__aglit_action_indicator_root__';
+      indicator.classList.add('aglit-action-indicator-visible');
+      document.body.appendChild(indicator);
+      await Promise.resolve();
+    });
+    expect(result.current).toBe(true);
+    act(() => jest.advanceTimersByTime(BROWSER_AUTOMATION_ACTIVITY_LEASE_MS - 1));
+    await act(async () => {
+      const message = document.createElement('div');
+      message.textContent = 'Employee progress';
+      document.body.appendChild(message);
+      await Promise.resolve();
+      message.remove();
+    });
+    act(() => jest.advanceTimersByTime(1));
+    expect(result.current).toBe(false);
+    act(() => window.dispatchEvent(new Event(BROWSER_AUTOMATION_ACTIVITY_EVENT)));
+    expect(result.current).toBe(true);
+    unmount();
+  });
 });

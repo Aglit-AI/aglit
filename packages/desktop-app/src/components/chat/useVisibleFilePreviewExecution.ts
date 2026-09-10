@@ -1,0 +1,75 @@
+import { useEffect, useRef, useState } from 'react';
+import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
+
+import { useSessionConversationStore } from '../../stores/sessionConversationStore';
+
+/** Fetch omitted file results only for an inline preview entering the viewport. */
+export function useVisibleFilePreviewExecution(
+  execution: ToolExecutionRecord,
+  sessionId: string | undefined,
+  enabled: boolean
+) {
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [hydrated, setHydrated] = useState<{ key: string; execution: ToolExecutionRecord } | null>(null);
+  const agentId = typeof execution.metadata?.agentId === 'string' ? execution.metadata.agentId : '';
+  const id = execution.id;
+  const key = JSON.stringify([agentId, sessionId, id]);
+  const action = execution.arguments?.action;
+  const needsResult = enabled && execution.toolName === 'p1_file' &&
+    (action === 'update' || action === 'patch' || action === 'revert') &&
+    execution.result == null;
+
+  useEffect(() => {
+    if (!needsResult || !agentId || !sessionId || !id || !previewRef.current) return;
+    let disposed = false;
+    let started = false;
+    const hydrate = async () => {
+      if (disposed || started) return;
+      started = true;
+      const tools = useSessionConversationStore.getState().conversations[sessionId]?.toolExecutions;
+      const index = tools?.findIndex(tool => tool.id === id) ?? -1;
+      // Use the existing history window contract; never scan unrelated executions.
+      if (!tools || index < 0) return;
+      try {
+        const { p1_chatTools } = await import('../../generated/tool-client');
+        if (disposed) return;
+        const response = await p1_chatTools.chat({
+          action: 'get',
+          session_id: sessionId,
+          agent_id: agentId,
+          include_messages: false,
+          include_tool_executions: true,
+          include_full_tool_data: true,
+          tool_execution_limit: 1,
+          tool_execution_offset: tools.length - 1 - index,
+        }, 'UI: Hydrate visible file preview', { agentId: 'root-agent', sessionId });
+        const conversation = response.data && typeof response.data === 'object'
+          ? (response.data as { conversation?: SessionConversation }).conversation
+          : undefined;
+        const full = conversation?.toolExecutions?.find(tool => tool.id === id);
+        if (!disposed && response.success && full && full.result != null) {
+          setHydrated({ key, execution: full });
+        }
+      } catch (error) {
+        console.warn('[FilePreview] Failed to hydrate visible result:', error);
+      }
+    };
+    if (typeof IntersectionObserver === 'undefined') {
+      void hydrate();
+      return () => { disposed = true; };
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        void hydrate();
+      }
+    });
+    observer.observe(previewRef.current);
+    return () => { disposed = true; observer.disconnect(); };
+  }, [agentId, execution.timestamp, id, key, needsResult, sessionId]);
+
+  return {
+    previewRef,
+    execution: execution.result == null && hydrated?.key === key ? hydrated.execution : execution,
+  };
+}

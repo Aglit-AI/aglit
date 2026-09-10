@@ -11,6 +11,7 @@ import { isRemoteDeviceOnlySurfaceRoutePath } from '../../config/remote-route-pa
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { agentKeys } from '../useAgents';
+import { readDocumentVisibility, subscribeToDocumentVisibility } from '../useDocumentVisibility';
 import { sessionEventsManager } from './sessionEventsManager';
 
 const isRemoteSessionDebugLoggingEnabled = (() => {
@@ -257,7 +258,9 @@ class SSESubscriptionManager {
         updateClientActivity(false);
       };
 
-      document.addEventListener('visibilitychange', this.visibilityHandler);
+      // Use the same bounded background-automation lease as the rendered chat surface.
+      // Otherwise the dock is active while its only attention transport stays disconnected.
+      subscribeToDocumentVisibility(this.visibilityHandler);
       window.addEventListener('pagehide', this.pageHideHandler);
       window.addEventListener('pageshow', this.pageShowHandler);
       window.addEventListener('focus', this.focusHandler);
@@ -269,7 +272,7 @@ class SSESubscriptionManager {
   }
 
   private computeIsClientActive(): boolean {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    if (!readDocumentVisibility()) {
       return false;
     }
     if (typeof window !== 'undefined') {
@@ -1019,6 +1022,30 @@ class SSESubscriptionManager {
     const eventType = rawEventType === 'tool_started' ? 'tool_start' : rawEventType;
     const normalizedEvent = eventType === rawEventType ? event : { ...event, type: eventType };
     debugLog(`📣 [SSEManager] Global session event: ${eventType} for session ${sessionId}`);
+    if (eventType === 'task_chat_ready' || eventType === 'chat_attention') {
+      const data = event.data;
+      // Preserve the authenticated stream's session/agent identity; never accept a payload
+      // that redirects attention to a different session than the authorized event envelope.
+      if (
+        typeof window !== 'undefined' &&
+        eventAgentId &&
+        data?.sessionId === sessionId &&
+        data?.agentId === eventAgentId
+      ) {
+        window.dispatchEvent(
+          new CustomEvent('aglit:task-notification', {
+            detail: {
+              type: eventType === 'chat_attention' ? data.notificationType : 'task_chat_ready',
+              title: data.title,
+              imageUrl: data.imageAssetUri,
+              body: data.body,
+              createdAt: data.createdAt,
+              data,
+            },
+          })
+        );
+      }
+    }
     if (eventType === 'session_title_updated') {
       // Title/task creation is the first point where a new chat becomes durable and displayable.
       // Refresh the backend projection immediately instead of waiting for a later stop/tool event.

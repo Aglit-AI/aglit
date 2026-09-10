@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
+import { getSharedChatSource, scopeSharedChatAssets, scopeSharedChatConversation, type SharedChatConversation } from '../dialog/sharedChatConversation';
 import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
@@ -71,6 +72,8 @@ import {
   stripAllTTSFormatting,
 } from '../utils/ttsTextUtils';
 import { MessageItem } from './TextMessageItem';
+import { EmployeeTaskReceiptCards, groupEmployeeReceiptsByTimelinePosition } from './PersistentEmployeeTaskCards';
+import { getChatCardKind, groupChatCards, isAgentOutputCard } from './chatCardModel';
 import {
   resolveCompletedTodoProofItem,
   resolveCompletedTodoProofItemFromTodo,
@@ -159,36 +162,6 @@ const isActionableTimelineTool = (tool: ToolExecutionRecord): boolean => {
   );
 };
 
-const isLatestActionTimelineTool = (tool: ToolExecutionRecord): boolean => {
-  if (!isActionableTimelineTool(tool)) {
-    return false;
-  }
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  const toolId =
-    (typeof tool.toolId === 'string' && tool.toolId.trim().length > 0
-      ? tool.toolId
-      : typeof tool.toolName === 'string'
-        ? tool.toolName
-        : typeof metadata?.resolvedToolId === 'string'
-          ? (metadata.resolvedToolId as string)
-          : '') ?? '';
-  const args = (tool.arguments as Record<string, unknown> | undefined) ?? null;
-  return resolveSystemToolAction(toolId, args, metadata) !== 'set_chat_title';
-};
-
-const messageHasActionableTools = (message: { tools?: ToolExecutionRecord[] | unknown }): boolean =>
-  Array.isArray(message.tools) &&
-  (message.tools as ToolExecutionRecord[]).some(tool => isActionableTimelineTool(tool));
-
-const messageHasLatestActionTools = (message: {
-  tools?: ToolExecutionRecord[] | unknown;
-}): boolean =>
-  Array.isArray(message.tools) &&
-  (message.tools as ToolExecutionRecord[]).some(tool => isLatestActionTimelineTool(tool));
-
 const isChatSendMessageExecution = (tool: ToolExecutionRecord | null | undefined): boolean => {
   if (!tool) {
     return false;
@@ -267,58 +240,8 @@ const stripPrependedSystemPrompt = (text: string): { text: string; stripped: boo
   return { text, stripped: false };
 };
 
-const isAssistantFinalMessage = (
-  message: SessionConversation['messages'][number] | null | undefined
-): boolean => {
-  if (!message || message.role !== 'assistant') {
-    return false;
-  }
-  const metadata =
-    message.metadata && typeof message.metadata === 'object'
-      ? (message.metadata as Record<string, unknown>)
-      : undefined;
-  const metadataMessageType =
-    typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
-  const hasAuditedFinalMarker =
-    metadata?.fromRespondToUserTool === true ||
-    metadata?.fromRequestClarificationTool === true ||
-    metadata?.fromSpeakTool === true ||
-    metadata?.fromVoiceSpeech === true ||
-    metadata?.source === 'respond_to_user';
-  if (hasAuditedFinalMarker) {
-    return true;
-  }
-  if (message.messageType === 'thought' || metadataMessageType === 'thought') {
-    return false;
-  }
-  return message.messageType === 'message' || metadataMessageType === 'message';
-};
-
-const isAuditedRespondToUserMessage = (
-  message: SessionConversation['messages'][number] | null | undefined
-): boolean => {
-  if (!message || message.role !== 'assistant') {
-    return false;
-  }
-  const metadata =
-    message.metadata && typeof message.metadata === 'object'
-      ? (message.metadata as Record<string, unknown>)
-      : undefined;
-  return metadata?.source === 'respond_to_user' || metadata?.fromRespondToUserTool === true;
-};
-
-const isAssistantSpeakMessage = (
-  message: SessionConversation['messages'][number] | null | undefined
-): boolean => {
-  if (!message || message.role !== 'assistant') {
-    return false;
-  }
-  const metadata =
-    message.metadata && typeof message.metadata === 'object'
-      ? (message.metadata as Record<string, unknown>)
-      : undefined;
-  return metadata?.fromSpeakTool === true;
-};
+const isAssistantFinalMessage = (message: SessionMessage | null | undefined): boolean =>
+  Boolean(message && isAgentOutputCard(getChatCardKind(message)));
 
 const assistantFinalPreference = (
   message: SessionConversation['messages'][number] | null | undefined
@@ -339,26 +262,8 @@ const assistantFinalPreference = (
   return isAssistantFinalMessage(message) ? 1 : -1;
 };
 
-const isAssistantThoughtMessage = (
-  message: SessionConversation['messages'][number] | null | undefined
-): boolean => {
-  if (!message || message.role !== 'assistant') {
-    return false;
-  }
-  if (isAssistantFinalMessage(message)) {
-    return false;
-  }
-  const metadata =
-    message.metadata && typeof message.metadata === 'object'
-      ? (message.metadata as Record<string, unknown>)
-      : undefined;
-  const metadataMessageType =
-    typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
-  if (message.messageType === 'thought') {
-    return true;
-  }
-  return metadataMessageType === 'thought' || metadata?.isReasoning === true;
-};
+const isAssistantThoughtMessage = (message: SessionMessage | null | undefined): boolean =>
+  Boolean(message && getChatCardKind(message) === 'thought');
 
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_INTERVAL_MS = 4200;
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_DURATION_MS = 1800;
@@ -477,7 +382,10 @@ export function buildTimelineItems(
   const visibleMessages = includeHiddenMessages
     ? allMessages
     : allMessages.filter(
-        message => message.hidden !== true && !isCompletionProofNagMessage(message)
+        message =>
+          message.hidden !== true &&
+          message.metadata?.source !== 'agent_coordination' &&
+          !isCompletionProofNagMessage(message)
       );
   // Causal event sequence is authoritative when persisted; timestamps only order legacy records
   // that predate explicit sequence metadata.
@@ -489,7 +397,10 @@ export function buildTimelineItems(
         ? (session.sessionContext as Record<string, unknown>)
         : null;
     const hiddenUsers = allMessages.filter(
-      message => message.role === 'user' && message.hidden === true
+      message =>
+        message.role === 'user' &&
+        message.hidden === true &&
+        message.metadata?.source !== 'agent_coordination'
     );
     let hiddenUser: SessionMessage | undefined;
     let hiddenContent = '';
@@ -772,6 +683,10 @@ export function buildTimelineItems(
     return fromResult || null;
   };
   const resolveRequestClarificationText = (tool: ToolExecutionRecord): string | null => {
+    if (
+      tool.isError === true || tool.status === 'error' ||
+      tool.toolExecutionContext?.status === 'error' || tool.metadata?.status === 'error'
+    ) return null;
     const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
     const action = resolveToolAction(tool).toLowerCase();
     if (normalizedToolId !== 'p1_system' || action !== 'request_clarification') {
@@ -1029,6 +944,8 @@ export function buildTimelineItems(
         if (stableMessageId) {
           seenUserMessageIds.add(stableMessageId);
         }
+        // Repeated answers in distinct user turns are separate messages.
+        seenAssistantContent.length = 0;
       }
       if (displayMessage.role === 'assistant' && messageText.length === 0) {
         const fallbackMessage = resolveFallbackToolReason(displayMessage);
@@ -1520,7 +1437,7 @@ export function buildTimelineItems(
         if (
           item.type !== 'message' ||
           item.data?.role !== 'assistant' ||
-          !isAuditedRespondToUserMessage(item.data as SessionMessage)
+          !isAgentOutputCard(getChatCardKind(item.data))
         ) {
           return latest;
         }
@@ -1590,7 +1507,7 @@ export function buildTimelineItems(
         items[existingAssistantIndex] = { ...existing, data: nextMessage };
         return true;
       };
-      const appendSyntheticToolThought = (toolsToAttach: ToolExecutionRecord[]): boolean => {
+      const appendSyntheticToolThought = (toolsToAttach: ToolExecutionRecord[], afterOutput = false): boolean => {
         if (toolsToAttach.length === 0) {
           return false;
         }
@@ -1599,7 +1516,7 @@ export function buildTimelineItems(
           const toolTime = resolveToolTimestamp(tool);
           return toolTime > latest ? toolTime : latest;
         }, startMs + 1);
-        let messageMs = Math.max(startMs + 1, maxToolTimestamp, lastFinalMs + 1);
+        let messageMs = Math.max(startMs + 1, maxToolTimestamp, afterOutput ? lastFinalMs + 1 : 0);
         if (messageMs <= lastAssistantMs) {
           messageMs = lastAssistantMs + 1;
         }
@@ -1623,7 +1540,7 @@ export function buildTimelineItems(
       } else if (appendSyntheticToolThought(toolsBeforeFinal)) {
         addedSynthetic = true;
       }
-      if (appendSyntheticToolThought(toolsAfterFinal)) {
+      if (appendSyntheticToolThought(toolsAfterFinal, true)) {
         addedSynthetic = true;
       }
     });
@@ -1803,6 +1720,7 @@ interface TextChatTimelineProps {
 
   // Optional session override (for cases where session is managed by parent)
   sessionProp?: SessionConversation | null;
+  sharedConversations?: SharedChatConversation[];
 
   // Optional agent override (for remote chat where agent is not in store)
   agentOverride?: {
@@ -1825,6 +1743,7 @@ interface TextChatTimelineProps {
   isStreamingTextSyntheticFiller?: boolean;
   pendingToolApprovalOverride?: SessionPausedAction | null;
   showHiddenMessages?: boolean;
+  conversationOnly?: boolean;
   userMessageSentCounter?: number;
   conversationLoading?: boolean;
   isRequestInFlight?: boolean;
@@ -2376,7 +2295,8 @@ const sanitizeAssistantToolAssignments = (
 
 export const collapseAssistantTimelineItems = (
   timelineItems: TextChatTimelineItem[],
-  toolExecutions?: ToolExecutionRecord[]
+  toolExecutions?: ToolExecutionRecord[],
+  defaultAuthorId?: string
 ): TextChatTimelineItem[] => {
   if (!timelineItems || timelineItems.length === 0) {
     return timelineItems;
@@ -2387,244 +2307,13 @@ export const collapseAssistantTimelineItems = (
     sanitizeAssistantToolAssignments(timelineItems, toolExecutions);
   }
 
-  const collapsed: TextChatTimelineItem[] = [];
-  let activeAssistant: {
-    startIndex: number;
-    chainEntries: AssistantChainMessage[];
-    chainItems: TextChatTimelineItem[];
-    lastItem: TextChatTimelineItem;
-  } | null = null;
-  const mergeChainTools = (chainEntries: AssistantChainMessage[]): ToolExecutionRecord[] => {
-    const merged: ToolExecutionRecord[] = [];
-    const seen = new Set<string>();
-    chainEntries.forEach((entry, entryIndex) => {
-      const tools = Array.isArray(entry.tools)
-        ? (entry.tools as ToolExecutionRecord[]).filter((tool): tool is ToolExecutionRecord =>
-            Boolean(tool)
-          )
-        : [];
-      tools.forEach((tool, toolIndex) => {
-        const key = resolveToolExecutionKey(tool, `assistant-chain-${entryIndex}-${toolIndex}`);
-        if (seen.has(key)) {
-          return;
-        }
-        seen.add(key);
-        merged.push(tool);
-      });
-    });
-    return merged;
-  };
-  const mergeChainSubtasks = (chainEntries: AssistantChainMessage[]): SubsessionSummary[] => {
-    const merged: SubsessionSummary[] = [];
-    const seen = new Set<string>();
-    chainEntries.forEach(entry => {
-      const subtasks = Array.isArray(entry.subtasks) ? entry.subtasks : [];
-      subtasks.forEach(subtask => {
-        const key = `${subtask.childAgentId}:${subtask.childSessionId}`;
-        if (seen.has(key)) {
-          return;
-        }
-        seen.add(key);
-        merged.push(subtask);
-      });
-    });
-    return merged;
-  };
-
-  const flushAssistantChain = () => {
-    if (!activeAssistant) {
-      return;
-    }
-    const chainSnapshots = cloneAssistantChainMessages(activeAssistant.chainEntries);
-    const latestSnapshot = chainSnapshots[chainSnapshots.length - 1];
-    let preferredDisplayIndex = chainSnapshots.length - 1;
-    let latestNonThoughtIndex = -1;
-    for (let index = chainSnapshots.length - 1; index >= 0; index -= 1) {
-      const snapshot = chainSnapshots[index] as SessionMessage;
-      if (isAssistantFinalMessage(snapshot)) {
-        preferredDisplayIndex = index;
-        break;
-      }
-      if (latestNonThoughtIndex < 0 && !isAssistantThoughtMessage(snapshot)) {
-        latestNonThoughtIndex = index;
-      }
-    }
-    if (
-      preferredDisplayIndex === chainSnapshots.length - 1 &&
-      latestNonThoughtIndex >= 0 &&
-      isAssistantThoughtMessage(chainSnapshots[preferredDisplayIndex] as SessionMessage)
-    ) {
-      preferredDisplayIndex = latestNonThoughtIndex;
-    }
-    const preferredDisplaySnapshot = chainSnapshots[preferredDisplayIndex] ?? latestSnapshot;
-    const preferredDisplayItem =
-      activeAssistant.chainItems[preferredDisplayIndex] ?? activeAssistant.lastItem;
-    if (preferredDisplaySnapshot) {
-      const mergedTools = mergeChainTools(chainSnapshots);
-      const mergedSubtasks = mergeChainSubtasks(chainSnapshots);
-      const decoratedMessage: AssistantMessageWithChain = {
-        ...preferredDisplaySnapshot,
-        tools: mergedTools,
-        ...(mergedSubtasks.length > 0 ? { subtasks: mergedSubtasks } : {}),
-        __assistantChain: chainSnapshots,
-      };
-      collapsed[activeAssistant.startIndex] = {
-        ...preferredDisplayItem,
-        data: decoratedMessage,
-      };
-    }
-    activeAssistant = null;
-  };
-
-  timelineItems.forEach(item => {
-    // All items from buildTimelineItems are type: 'message', but guard anyway
-    if (item.type !== 'message') {
-      flushAssistantChain();
-      collapsed.push(item);
-      return;
-    }
-
-    const message = item.data as AssistantChainMessage;
-    if (message?.role === 'assistant') {
-      const latestActiveMessage =
-        activeAssistant?.chainEntries[activeAssistant.chainEntries.length - 1] ?? null;
-      if (
-        latestActiveMessage &&
-        getMessageAuthor(latestActiveMessage)?.id !== getMessageAuthor(message)?.id
-      ) {
-        flushAssistantChain();
-      }
-      if (
-        activeAssistant &&
-        activeAssistant.chainEntries.some(entry =>
-          isAssistantSpeakMessage(entry as SessionMessage)
-        ) &&
-        !isSameAssistantMessage(latestActiveMessage, message)
-      ) {
-        // A speak action is a visible progress update, not the end of the active run. Keep later
-        // thoughts and tools in a new card so they can continue appearing live beneath it.
-        flushAssistantChain();
-      }
-      const activeChainHasToolActivity = activeAssistant?.chainEntries.some(entry =>
-        messageHasActionableTools(entry)
-      );
-      if (
-        activeAssistant &&
-        isAssistantFinalMessage(message as SessionMessage) &&
-        (activeChainHasToolActivity ||
-          activeAssistant.chainEntries.some(entry =>
-            isAssistantThoughtMessage(entry as SessionMessage)
-          ))
-      ) {
-        // Thoughts and tool activity own their progress card. Never fold them into the
-        // terminal response card, where response-only rendering hides the proof and pills.
-        flushAssistantChain();
-      }
-      const activeChainHasFinal = Boolean(
-        activeAssistant?.chainEntries.some(entry =>
-          isAssistantFinalMessage(entry as SessionMessage)
-        )
-      );
-      const activeChainHasAuditedReply = Boolean(
-        activeAssistant?.chainEntries.some(entry =>
-          isAuditedRespondToUserMessage(entry as SessionMessage)
-        )
-      );
-      if (
-        activeAssistant &&
-        activeChainHasAuditedReply &&
-        !isAssistantFinalMessage(message as SessionMessage) &&
-        !isSameAssistantMessage(latestActiveMessage, message) &&
-        messageHasLatestActionTools(message)
-      ) {
-        // Resume/continue work after a visible reply stays on its own card so the latest
-        // action pill is not merged into the response-only final.
-        flushAssistantChain();
-      }
-      // A later leftover thought stays folded under the reply. Another final must not merge
-      // into that card or it buries the user-visible reply.
-      if (
-        activeAssistant &&
-        activeChainHasFinal &&
-        isAssistantFinalMessage(message as SessionMessage)
-      ) {
-        flushAssistantChain();
-      }
-      if (!activeAssistant) {
-        activeAssistant = {
-          startIndex: collapsed.length,
-          chainEntries: [],
-          chainItems: [],
-          lastItem: item,
-        };
-        collapsed.push(item);
-      }
-      activeAssistant.chainEntries.push(cloneAssistantMessageForChain(message));
-      activeAssistant.chainItems.push(item);
-      activeAssistant.lastItem = item;
-      return;
-    }
-
-    // User or system message - flush the assistant chain
-    flushAssistantChain();
-    collapsed.push(item);
-  });
-
-  flushAssistantChain();
-
-  return collapsed;
+  return groupChatCards(timelineItems, defaultAuthorId);
 };
 
+/** Compatibility export for callers: output cards never suppress reasoning cards. */
 export const filterThoughtCardsHiddenByLaterFinal = (
   items: TextChatTimelineItem[]
-): TextChatTimelineItem[] => {
-  if (items.length === 0) {
-    return items;
-  }
-  const thoughtIndexesToHide = new Set<number>();
-  let turnStart = 0;
-  const markTurn = (endExclusive: number) => {
-    const lastAuditedFinalByAuthor = new Map<string | undefined, number>();
-    for (let index = turnStart; index < endExclusive; index += 1) {
-      const item = items[index];
-      if (item?.type === 'message' && isAuditedRespondToUserMessage(item.data as SessionMessage)) {
-        lastAuditedFinalByAuthor.set(getMessageAuthor(item.data)?.id, index);
-      }
-    }
-    if (lastAuditedFinalByAuthor.size === 0) {
-      return;
-    }
-    // Hide historical reasoning that led up to the reply. After that reply, keep only
-    // thoughts that still carry the latest user-facing action so resume work can show
-    // its pill without resurrecting leftover title/metadata cards.
-    for (let index = turnStart; index < endExclusive; index += 1) {
-      const item = items[index];
-      if (
-        item?.type !== 'message' ||
-        !isAssistantThoughtMessage(item.data as SessionMessage) ||
-        isAuditedRespondToUserMessage(item.data as SessionMessage)
-      ) {
-        continue;
-      }
-      const lastAuditedFinalIndex = lastAuditedFinalByAuthor.get(getMessageAuthor(item.data)?.id);
-      if (lastAuditedFinalIndex === undefined) continue;
-      if (index < lastAuditedFinalIndex || !messageHasLatestActionTools(item.data)) {
-        thoughtIndexesToHide.add(index);
-      }
-    }
-  };
-  items.forEach((item, index) => {
-    if (item.type === 'message' && item.data?.role === 'user') {
-      markTurn(index);
-      turnStart = index + 1;
-    }
-  });
-  markTurn(items.length);
-  if (thoughtIndexesToHide.size === 0) {
-    return items;
-  }
-  return items.filter((_, index) => !thoughtIndexesToHide.has(index));
-};
+): TextChatTimelineItem[] => items;
 
 const EMPTY_TIMELINE_ITEMS: TextChatTimelineItem[] = [];
 const EMPTY_TOOLS_CACHE_KEY: object = {};
@@ -2801,19 +2490,20 @@ export function getMemoizedBuiltTimelineItems(
 
 export function getMemoizedCollapsedTimelineItems(
   items: TextChatTimelineItem[],
-  toolExecutions?: ToolExecutionRecord[]
+  toolExecutions?: ToolExecutionRecord[],
+  defaultAuthorId?: string
 ): TextChatTimelineItem[] {
   if (!items.length) {
     return items;
   }
   const toolsKey: object = toolExecutions ?? EMPTY_TOOLS_CACHE_KEY;
-  const fingerprint = fingerprintToolList(toolExecutions);
+  const fingerprint = JSON.stringify([defaultAuthorId, fingerprintToolList(toolExecutions)]);
   const existingByTools = collapsedTimelineCache.get(items);
   const cached = existingByTools?.get(toolsKey);
   if (cached && cached.fingerprint === fingerprint) {
     return cached.items;
   }
-  const collapsed = collapseAssistantTimelineItems(items, toolExecutions);
+  const collapsed = collapseAssistantTimelineItems(items, toolExecutions, defaultAuthorId);
   const nextByTools = existingByTools ?? new WeakMap<object, CollapsedTimelineCacheEntry>();
   nextByTools.set(toolsKey, { fingerprint, items: collapsed });
   collapsedTimelineCache.set(items, nextByTools);
@@ -2825,7 +2515,47 @@ export function getMemoizedCollapsedTimelineFromSession(
   options?: TimelineBuildOptions
 ): TextChatTimelineItem[] {
   const items = getMemoizedBuiltTimelineItems(session, options);
-  return getMemoizedCollapsedTimelineItems(items, session?.toolExecutions);
+  return getMemoizedCollapsedTimelineItems(items, session?.toolExecutions, session?.agentId);
+}
+
+/** Build each normal timeline before merging, so tools never attach to another speaker. */
+export function composeSharedChatTimeline(
+  managerItems: TextChatTimelineItem[], shared: SharedChatConversation[], options?: TimelineBuildOptions
+): TextChatTimelineItem[] {
+  if (!shared.length) return managerItems;
+  const employeeItems = shared.flatMap(entry => {
+    const conversation = scopeSharedChatConversation(entry);
+    return getMemoizedCollapsedTimelineFromSession(conversation, options).map(item => ({
+      ...item,
+      data: {
+        ...item.data,
+        metadata: {
+          ...item.data.metadata,
+          sharedChatSource: {
+            sessionId: entry.participant.sessionId, agentId: entry.participant.agentId,
+            deviceId: entry.participant.deviceId, workspaceId: entry.workspaceId,
+          },
+          ...(item.data.role === 'assistant' ? { author: {
+            kind: 'agent', id: entry.participant.agentId, displayName: entry.participant.displayName,
+          } } : {}),
+        },
+      },
+    }));
+  });
+  const nativeMessages = new Set(employeeItems.map(item => JSON.stringify([
+    item.data.metadata?.author?.id,
+    typeof item.data.content === 'string' ? item.data.content.replace(/\s+/g, ' ').trim() : item.data.content,
+  ])));
+  const visibleManagerItems = managerItems.filter(item =>
+    item.data.metadata?.source !== 'employee_task_report' || !nativeMessages.has(JSON.stringify([
+      item.data.metadata?.author?.id,
+      typeof item.data.content === 'string' ? item.data.content.replace(/\s+/g, ' ').trim() : item.data.content,
+    ]))
+  );
+  // Sequence numbers are local to each session. Only compare timestamps across sessions.
+  return [...visibleManagerItems, ...employeeItems].sort((a, b) =>
+    a.timestamp.getTime() - b.timestamp.getTime()
+  );
 }
 
 // Memoized carousel item to prevent re-renders during scroll
@@ -2836,6 +2566,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   agentId,
   todos,
   sessionProp,
+  sharedConversations,
   agentOverride = null,
   filteredExamplePhrases,
   formatTimestamp = (date: Date): string => defaultFormatTimestamp(date),
@@ -2848,6 +2579,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   isStreamingTextSyntheticFiller,
   pendingToolApprovalOverride,
   showHiddenMessages,
+  conversationOnly = false,
   userMessageSentCounter,
   conversationLoading = false,
   isRequestInFlight,
@@ -2914,10 +2646,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const agent = agentOverride ?? agentFromStore;
 
   const agentName = useMemo(() => {
-    if (agent?.name) return agent.name;
+    // The loaded conversation owns its speaker identity. A workspace/agent overlay
+    // can still contain the previously selected employee while auth refreshes.
     if (session.agentName) return session.agentName;
+    if (agent?.id === session.agentId && agent.name) return agent.name;
     return null;
-  }, [agent?.name, session.agentName]);
+  }, [agent?.id, agent?.name, session.agentId, session.agentName]);
 
   // Get user info for variable substitution in streaming text
   const { user } = useAuth();
@@ -3215,16 +2949,22 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const olderHistoryRestoreRef = useRef<{
     previousScrollHeight: number;
     previousScrollTop: number;
+    preserveReceiptPosition: boolean;
     pending: boolean;
   } | null>(null);
   const displayItems = useMemo(() => {
-    if (!items.length) {
-      return items;
-    }
-    return filterThoughtCardsHiddenByLaterFinal(
-      getMemoizedCollapsedTimelineItems(items, stableToolExecutions)
-    );
-  }, [items, stableToolExecutions]);
+    const collapsed = getMemoizedCollapsedTimelineItems(items, stableToolExecutions, session?.agentId);
+    const combined = composeSharedChatTimeline(collapsed, sharedConversations ?? [], {
+      includeHiddenMessages: effectiveShowHiddenMessages, hidePrewarmGreeting,
+    });
+    return conversationOnly && !effectiveShowHiddenMessages
+      ? combined.filter(item => getChatCardKind(item.data) !== 'thought')
+      : combined;
+  }, [items, stableToolExecutions, session?.agentId, sharedConversations, conversationOnly, effectiveShowHiddenMessages, hidePrewarmGreeting]);
+  const employeeReceiptsByPosition = useMemo(
+    () => groupEmployeeReceiptsByTimelinePosition(session.sessionContext?.employeeTaskCards, displayItems),
+    [session.sessionContext?.employeeTaskCards, displayItems]
+  );
   const latestAssistantMessage = useMemo(() => {
     for (let i = displayItems.length - 1; i >= 0; i--) {
       const item = displayItems[i];
@@ -3413,6 +3153,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       hasInProgressToolExecution ||
       shouldShowPendingApprovalBanner ||
       Boolean(effectiveStreamingText.trim().length));
+  const latestActiveThought = useMemo(() => {
+    if (!isAssistantTurnActive) return null;
+    for (let index = displayItems.length - 1; index >= 0; index--) {
+      const item = displayItems[index];
+      if (item.type !== 'message' || item.data.role !== 'assistant') return null;
+      if (getChatCardKind(item.data) === 'thought') return item.data;
+    }
+    return null;
+  }, [displayItems, isAssistantTurnActive]);
+  const latestAssistantCard = latestActiveThought ?? latestAssistantMessage;
   // Show the thinking banner from the same active-turn state used by assistant cards and stop controls.
   const showStreamingBanner =
     isAssistantTurnActive &&
@@ -3872,6 +3622,17 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       };
 
       try {
+        const source = getSharedChatSource(tool);
+        if (source) {
+          const { getRuntimeAPI } = await import('../../../api/runtime-api');
+          const result = await getRuntimeAPI().getChat(source.sessionId, source.agentId, {
+            includeMessages: false, includeToolExecutions: true, includeFullToolData: true,
+          }, source.workspaceId, source.deviceId);
+          const hydrated = extractToolFromConversation((result.conversation ?? result.chat) as SessionConversation | undefined);
+          if (hydrated) setSelectedTool(previous => previous?.id === tool.id
+            ? { ...hydrated, result: scopeSharedChatAssets(hydrated.result, source), metadata: { ...hydrated.metadata, sharedChatSource: { ...source } } } : previous);
+          return;
+        }
         const offset = resolveToolExecutionOffset(tool);
         const targetAgentId = session.agentId || agentId;
         if (!targetAgentId) {
@@ -4092,7 +3853,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
 
     const heightDelta = container.scrollHeight - restoreState.previousScrollHeight;
-    if (heightDelta > 0) {
+    if (restoreState.preserveReceiptPosition) {
+      // Receipts precede paginated messages. Loading older messages adds content below
+      // this anchor, so applying the message-height delta would hide the handoff cards.
+      container.scrollTop = restoreState.previousScrollTop;
+    } else if (heightDelta > 0) {
       container.scrollTop = restoreState.previousScrollTop + heightDelta;
     }
     olderHistoryRestoreRef.current = null;
@@ -4143,66 +3908,37 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     index: number
   ): React.JSX.Element | null => {
     const messageData = item.data as AssistantMessageWithChain;
+    const source = getSharedChatSource(messageData);
+    const sourceConversation = source ? sharedConversations?.find(entry =>
+      entry.participant.sessionId === source.sessionId && entry.participant.deviceId === source.deviceId
+    ) : undefined;
+    const presentationSession = sourceConversation ? scopeSharedChatConversation(sourceConversation) : session;
     const isAssistant = messageData?.role === 'assistant';
     const hasToolActivity = Array.isArray(messageData?.tools) && messageData.tools.length > 0;
     const isLatest = Boolean(
       isAssistant &&
-      latestAssistantMessage &&
+      latestAssistantCard &&
       isSameAssistantMessage(
         messageData as AssistantChainMessage,
-        latestAssistantMessage as AssistantChainMessage
+        latestAssistantCard as AssistantChainMessage
       )
     );
     const isFinalAnswer = isAssistantFinalMessage(messageData as SessionMessage);
     const isActivelyStreaming = isLatest && !isFinalAnswer && isAssistantTurnActive;
-    if (
-      isAssistant &&
-      !isFinalAnswer &&
-      isAssistantThoughtMessage(messageData as SessionMessage) &&
-      !isActivelyStreaming &&
-      !effectiveShowHiddenMessages &&
-      !hasToolActivity
-    ) {
-      let lastUserBefore = -1;
-      for (let scanIndex = index - 1; scanIndex >= 0; scanIndex -= 1) {
-        const candidate = displayItems[scanIndex];
-        if (candidate?.type === 'message' && candidate.data?.role === 'user') {
-          lastUserBefore = scanIndex;
-          break;
-        }
-      }
-      let nextUserAfter = displayItems.length;
-      for (let scanIndex = index + 1; scanIndex < displayItems.length; scanIndex += 1) {
-        const candidate = displayItems[scanIndex];
-        if (candidate?.type === 'message' && candidate.data?.role === 'user') {
-          nextUserAfter = scanIndex;
-          break;
-        }
-      }
-      const turnHasFinal = displayItems
-        .slice(lastUserBefore + 1, nextUserAfter)
-        .some(
-          candidate =>
-            getMessageAuthor(candidate.data)?.id === getMessageAuthor(messageData)?.id &&
-            isAssistantFinalMessage(candidate.data as SessionMessage)
-        );
-      if (turnHasFinal) {
-        return null;
-      }
-    }
     const shouldTruncate =
-      isAssistant &&
-      !isFinalAnswer &&
+      getChatCardKind(messageData) === 'thought' &&
       !isActivelyStreaming &&
       !effectiveShowHiddenMessages &&
       !hasToolActivity;
 
     return (
+      <>
+      <EmployeeTaskReceiptCards cards={employeeReceiptsByPosition.get(index)} />
       <MessageItem
         item={item}
         index={index}
-        session={session}
-        latestAssistantMessage={latestAssistantMessage}
+        session={presentationSession}
+        latestAssistantMessage={latestAssistantCard}
         collapsedMessages={collapsedMessages}
         onToggleMessageCollapsed={onToggleMessageCollapsed}
         formatTimestamp={formatTimestamp}
@@ -4212,11 +3948,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         isSessionActive={isAssistantTurnActive}
         wasSessionManuallyStopped={wasSessionManuallyStopped}
         truncateToOneLine={shouldTruncate}
-        agentName={agentName}
+        agentName={sourceConversation?.participant.displayName ?? agentName}
         pendingToolApproval={pendingToolApproval}
         approvingToolId={approvingToolId}
         compactSpacing={compactSizing}
       />
+      </>
     );
   };
 
@@ -4231,9 +3968,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     const container = scrollContainerRef.current;
     if (container) {
+      const receipts = container.querySelector('[data-employee-task-receipts]');
       olderHistoryRestoreRef.current = {
         previousScrollHeight: container.scrollHeight,
         previousScrollTop: container.scrollTop,
+        preserveReceiptPosition: Boolean(
+          receipts &&
+            receipts.getBoundingClientRect().bottom > container.getBoundingClientRect().top
+        ),
         pending: true,
       };
     }
@@ -4326,7 +4068,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       }
 
       const updateScrollState = (allowOlderHistoryRequest = false) => {
-        scrollUpdateFrameRef.current = null;
         const threshold = 200;
         const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
         const nextIsAtBottom = distanceFromBottom <= threshold;
@@ -4353,10 +4094,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       };
 
       const handleScroll = () => {
+        // Hidden browser tabs can suspend animation frames. Update the follow
+        // position immediately so incoming messages cannot overwrite a scroll
+        // performed by a user or a background browser action.
+        updateScrollState(false);
         if (scrollUpdateFrameRef.current !== null) {
           return;
         }
         scrollUpdateFrameRef.current = requestAnimationFrame(() => {
+          scrollUpdateFrameRef.current = null;
           updateScrollState(true);
         });
       };
@@ -4750,7 +4496,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }
   // Streaming text element - styled to match regular assistant messages
   // Shows at most 3 lines of streaming text, no animated dots
-  const streamingTextElement = streamingPreviewVisible ? (
+  const streamingTextElement = streamingPreviewVisible && (!conversationOnly || effectiveShowHiddenMessages) ? (
     <div className="pb-2 last:pb-0">
       <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
         <div className="chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-all duration-150">
@@ -4838,6 +4584,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ) : (
             renderedItems
           )}
+          <EmployeeTaskReceiptCards cards={employeeReceiptsByPosition.get(displayItems.length)} />
           {streamingTextElement}
           {pendingApprovalBannerElement}
         </div>
@@ -4880,7 +4627,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           onClose={() => {
             setSelectedTool(null);
           }}
-          sessionId={session.id ?? sessionId}
+          sessionId={getSharedChatSource(selectedTool)?.sessionId ?? session.id ?? sessionId}
+          resolveAssetUrl={path => {
+            const source = getSharedChatSource(selectedTool);
+            return source ? scopeSharedChatAssets(path, source) : path;
+          }}
         />
       )}
     </Fragment>

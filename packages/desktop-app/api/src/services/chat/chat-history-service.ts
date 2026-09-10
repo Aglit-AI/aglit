@@ -1,3 +1,4 @@
+import { canProjectHiddenTaskLaunch } from './hidden-user-message-projection';
 import {
   AgentConfig,
   ConversationLogEntry,
@@ -65,7 +66,7 @@ import {
   type SessionTimelineLogEntry,
 } from './session-timeline-log';
 import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-resolver';
-import { isSessionActive, wasSessionFinalized } from './chat-orchestrator-service';
+import { emitEventToSession, isSessionActive, wasSessionFinalized } from './chat-orchestrator-service';
 import { isSuccessfulTerminalSystemToolResult } from './provider-finalization-policy';
 import { getManagedRemoteAccessDeviceOverrides } from '../remote/remote-access-service';
 import { projectToolExecutionsForChat } from './tool-execution-projection';
@@ -2549,23 +2550,26 @@ export class ChatHistoryService {
       toolExecutionOffset: options.toolExecutionOffset,
     };
     const requestedAgentId = agentId?.trim() || null;
-    let sessionPath = resolveSessionPath(this.storageManager, {
-      sessionId,
-      ...(requestedAgentId ? { agentId: requestedAgentId } : {}),
-    });
     const canonicalSessionPath = this.storageManager.getFullFilePath(['sessions', sessionId], {
       ensureParent: false,
     });
     const canonicalAgentId = fs.existsSync(canonicalSessionPath)
       ? readSessionAgentIdFromPath(canonicalSessionPath)
       : null;
+    // A stale workspace default can leave an empty directory under another agent.
+    // That lookup hint must not replace the owner recorded by the canonical session.
+    const ownerAgentId = canonicalAgentId ?? requestedAgentId;
+    let sessionPath = resolveSessionPath(this.storageManager, {
+      sessionId,
+      ...(ownerAgentId ? { agentId: ownerAgentId } : {}),
+    });
     if (!fs.existsSync(sessionPath) && canonicalAgentId) {
       // An agent id is only a lookup hint. Migrated/canonical sessions remain addressable by
       // their stable session id even when a stale caller supplies the wrong agent scope.
       sessionPath = canonicalSessionPath;
     }
     const resolvedAgentId =
-      readSessionAgentIdFromPath(sessionPath) ?? canonicalAgentId ?? requestedAgentId;
+      canonicalAgentId ?? readSessionAgentIdFromPath(sessionPath) ?? requestedAgentId;
 
     logRecentChatHistoryDebug('getConversationById request', {
       sessionId,
@@ -2597,7 +2601,7 @@ export class ChatHistoryService {
       ];
     } else {
       const candidateAgentIds = this.discoverAgentCandidatesForSession(
-        requestedAgentId ?? resolvedAgentId,
+        resolvedAgentId,
         sessionId
       );
       const metadataCandidates = candidateAgentIds.map(candidateAgentId => ({
@@ -2615,7 +2619,7 @@ export class ChatHistoryService {
       // side of the conversation disappears during remote hydration.
       if (
         canonicalSessionPath !== sessionPath &&
-        canonicalAgentId === (requestedAgentId ?? resolvedAgentId) &&
+        canonicalAgentId === resolvedAgentId &&
         hasSessionTimelineEntries(canonicalSessionPath)
       ) {
         metadataCandidates.push({
@@ -2631,11 +2635,22 @@ export class ChatHistoryService {
     }
     const conversation = await this.reconstructConversationGroup(
       metadataGroup,
-      requestedAgentId ?? resolvedAgentId,
+      resolvedAgentId,
       hydrationOptions
     );
 
     if (conversation) {
+      // Project after grouped history is assembled so pagination and canonical/agent
+      // timeline slices cannot erase the originating manager's durable receipts.
+      const { loadEmployeeTaskCards } = await import('./employee-task-card-projection');
+      conversation.sessionContext = {
+        ...conversation.sessionContext,
+        employeeTaskCards: await loadEmployeeTaskCards(
+          this.storageManager.getFullFilePath(['agents', conversation.agentId, 'sessions', sessionId], { ensureParent: false }),
+          this.storageManager,
+          conversation.sessionContext?.workspaceId
+        ),
+      };
       if (!hydrationOptions.includeMessages && !hydrationOptions.includeToolExecutions) {
         if (this.conversationCache.size >= ChatHistoryService.CONVERSATION_CACHE_MAX_SIZE) {
           const firstKey = this.conversationCache.keys().next().value;
@@ -4397,9 +4412,10 @@ ${toolsList}
         recordWithMeta._meta = { ...meta };
         return;
       }
-      if (!recordWithMeta._meta.assetEvent && meta.assetEvent) {
-        recordWithMeta._meta = { ...meta, ...recordWithMeta._meta };
-      }
+      // Timeline metadata may contain only presentation fields. Fill missing
+      // response metadata (including employee handoff receipts) from the audit
+      // payload without replacing values already present in the timeline.
+      recordWithMeta._meta = { ...meta, ...recordWithMeta._meta };
     };
 
     const isUserFacingSystemResponse = (entry: ConversationLogEntry): boolean => {
@@ -4663,6 +4679,8 @@ ${toolsList}
       `📊 [SessionHistoryService] Loaded ${executions.length} tool executions from session timeline`
     );
 
+    const { hydrateEmployeeTaskCards } = await import('./employee-task-card-history');
+    await hydrateEmployeeTaskCards(executions, sessionPath, this.storageManager);
     return executions;
   }
   private async loadLiveStreamSnapshots(
@@ -5000,7 +5018,7 @@ ${toolsList}
     const isDisplayableHiddenUserEntry = (entry: ConversationLogEntry): boolean =>
       entry.role === 'user' &&
       this.isConversationEntryHidden(entry) &&
-      this.resolveDisplayUserRequestText(entry.content ?? '').trim().length > 0;
+      this.resolveDisplayHiddenUserRequestText(entry).trim().length > 0;
 
     const isVisibleProjectedMessageEntry = (entry: ConversationLogEntry): boolean => {
       if (isSyntheticChatHistoryReplay(entry)) {
@@ -5165,10 +5183,7 @@ ${toolsList}
           continue;
         }
         if (this.isConversationEntryHidden(entry) && entry.role === 'user') {
-          if (entry.metadata?.source === 'task_provider_recovery') {
-            continue;
-          }
-          const displayContent = this.resolveDisplayUserRequestText(entry.content ?? '');
+          const displayContent = this.resolveDisplayHiddenUserRequestText(entry);
           if (!displayContent) {
             continue;
           }
@@ -5864,6 +5879,11 @@ ${toolsList}
     return candidate.length > 96 ? `${candidate.slice(0, 93).trim()}...` : candidate;
   }
 
+  private resolveDisplayHiddenUserRequestText(entry: ConversationLogEntry): string {
+    return canProjectHiddenTaskLaunch(entry)
+      ? this.resolveDisplayUserRequestText(entry.content ?? '') : '';
+  }
+
   private resolveDisplayUserRequestText(content: string | null | undefined): string {
     const raw = typeof content === 'string' ? content.trim() : '';
     if (!raw) {
@@ -6092,12 +6112,13 @@ ${toolsList}
             }
           }
           if (entry.role === 'user') {
+            if (entryHidden && !canProjectHiddenTaskLaunch(entry)) continue;
             if (!taskTitle) {
               taskTitle = this.extractTaskTitleFromMessage(entry.content);
             }
             if (entryHidden) {
               if (!firstUserMessage) {
-                const displayText = this.resolveDisplayUserRequestText(entry.content);
+                const displayText = this.resolveDisplayHiddenUserRequestText(entry);
                 if (displayText && this.buildTitleFromUserMessage(displayText)) {
                   firstUserMessage = this.normalizePreviewSnippet(displayText);
                 }
@@ -7141,6 +7162,7 @@ ${toolsList}
     const hiddenFromConversation =
       (baseMetadata as any)?.hidden_from_conversation === true ||
       (baseMetadata as any)?.hiddenFromConversation === true ||
+      baseMetadata.source === 'agent_coordination' ||
       isProviderRecovery;
     delete (baseMetadata as any).hidden_from_conversation;
     delete (baseMetadata as any).hiddenFromConversation;
@@ -7169,10 +7191,24 @@ ${toolsList}
       hiddenFromConversation: hiddenFromConversation ? true : undefined,
     };
 
-    appendSessionTimelineEntry(sessionPath, {
+    const persistedMessage = appendSessionTimelineEntry(sessionPath, {
       ...userMessage,
       timestamp: message.timestamp.toISOString(),
     });
+
+    // Employee reports are persisted outside the manager provider's message
+    // stream. Publish the same record through the existing live-chat channel;
+    // appending it only notified search indexing and left open chats stale.
+    if (!hiddenFromConversation && baseMetadata.source === 'employee_task_report') {
+      emitEventToSession(sessionId, {
+        type: 'message_added',
+        message: {
+          ...userMessage,
+          timestamp: persistedMessage.timestamp,
+          metadata: { ...userMessage.metadata, timelineSequence: persistedMessage.sequence },
+        },
+      });
+    }
 
     verboseLog(
       `✅ [ChatHistoryService] Logged user message for session ${sessionId}: ${message.content.substring(
@@ -7202,6 +7238,9 @@ ${toolsList}
         ? (entry.metadata as Record<string, unknown>)
         : undefined;
     if (metadata) {
+      if (metadata.source === 'agent_coordination') {
+        return true;
+      }
       if ((metadata as any).hidden_from_conversation === true) {
         return true;
       }
@@ -7299,7 +7338,9 @@ ${toolsList}
       metadataMessageType === 'thought' ||
       metadata.isReasoning === true ||
       metadata.fromTodoCompletedTool === true ||
-      metadata.source === 'todo_completed'
+      metadata.source === 'todo_completed' ||
+      metadata.fromSpeakTool === true ||
+      metadata.source === 'speak'
     ) {
       return false;
     }
@@ -7330,6 +7371,16 @@ ${toolsList}
     const collapsed: SessionMessage[] = [];
     for (const message of messages) {
       const previous = collapsed[collapsed.length - 1];
+      if (
+        previous && this.isHydratedAssistantFinal(previous) &&
+        this.assistantFinalPreference(previous) === 2 &&
+        message.role === 'assistant' && message.messageType === 'thought' &&
+        ['agent_message', 'assistant_message'].includes(String(message.metadata?.providerItemType))
+      ) {
+        // Legacy Codex runs persisted their closing paraphrase as an unphased thought.
+        // Keep the authoritative tool delivery in the projection and preserve the raw log.
+        continue;
+      }
       if (
         previous &&
         this.isHydratedAssistantFinal(previous) &&

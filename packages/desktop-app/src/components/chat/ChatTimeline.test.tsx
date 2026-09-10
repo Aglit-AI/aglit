@@ -1,13 +1,14 @@
 import type { ReactElement } from 'react';
-import type { SessionMessage } from '@aglit-ai/types';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
+import type { SessionMessage } from '@aglit-ai/types';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { fireEvent } from '@testing-library/react';
 
 import { ChatTimeline } from './ChatTimeline';
 import {
+  composeSharedChatTimeline,
   TIMELINE_TOOL_CACHE_LIMIT,
   type TextChatTimelineItem,
   boundTimelineToolExecutions,
@@ -289,7 +290,9 @@ describe('ChatTimeline', () => {
       },
     }));
     expect(collapseAssistantTimelineItems(items).map(item => item.data.content)).toEqual([
+      'View reasoning',
       'Reply from agent-a',
+      'View reasoning',
       'Reply from agent-b',
     ]);
   });
@@ -534,12 +537,12 @@ describe('ChatTimeline', () => {
     expect(host.textContent).toContain(
       "Hi! I'm here and ready to help. What would you like to do?"
     );
-    expect(host.textContent).not.toContain("I'll greet you right away.");
+    expect(host.textContent).toContain("I'll greet you right away.");
 
     await cleanup();
   });
 
-  it('prefers an untyped assistant reply over a leftover thought in the same turn', () => {
+  it('keeps an untyped assistant reply beside the thought in the same turn', () => {
     const greetingTimestamp = new Date('2026-08-22T22:49:26.408Z');
     const thoughtTimestamp = new Date('2026-08-22T22:49:30.488Z');
     const collapsed = collapseAssistantTimelineItems([
@@ -573,9 +576,11 @@ describe('ChatTimeline', () => {
       },
     ]);
 
-    expect(collapsed).toHaveLength(2);
-    expect(collapsed[1].data.content).toBe('Hi Allen! What can I help you with today?');
-    expect(collapsed[1].data.messageType).not.toBe('thought');
+    expect(collapsed).toHaveLength(3);
+    expect(
+      collapsed.find(item => item.data.content === 'Hi Allen! What can I help you with today?')
+    ).toBeDefined();
+    expect(collapsed[1].data.messageType).toBe('thought');
   });
 
   it('keeps the collapsed assistant card anchored to the final response before the next user turn', () => {
@@ -719,6 +724,27 @@ describe('ChatTimeline', () => {
     ]);
   });
 
+  it('preserves repeated assistant answers across turns while deduplicating within a turn', () => {
+    const messages = [
+      { id: 'user-1', role: 'user', content: 'What is your name?' },
+      { id: 'answer-1', role: 'assistant', content: 'Agle' },
+      { id: 'user-2', role: 'user', content: 'What is your name?' },
+      { id: 'answer-2', role: 'assistant', content: 'Agle' },
+      { id: 'answer-2-copy', role: 'assistant', content: 'Agle' },
+    ].map((message, index) => ({
+      ...message,
+      timestamp: new Date(Date.UTC(2026, 8, 9, 18, 0, index)),
+    }));
+    const items = buildTimelineItems({
+      id: 'repeated-identity-answer',
+      messages,
+      toolExecutions: [],
+      sessionContext: {},
+    } as any);
+    expect(items.filter(item => item.data.role === 'assistant').map(item => item.data.id))
+      .toEqual(['answer-1', 'answer-2']);
+  });
+
   it('surfaces a sanitized hidden task request when no visible user message exists', () => {
     const session = {
       id: 'agle-1863',
@@ -841,6 +867,7 @@ describe('ChatTimeline', () => {
       'start',
       'Working on it.',
       'interrupt',
+      'View reasoning',
       'Final after interruption.',
     ]);
   });
@@ -928,7 +955,7 @@ describe('ChatTimeline', () => {
     expect(host.textContent).toContain(
       "Hi! I'm here and ready to help. What would you like to do?"
     );
-    expect(host.textContent).not.toContain("I'll greet you right away.");
+    expect(host.textContent).toContain("I'll greet you right away.");
 
     await cleanup();
   });
@@ -968,7 +995,7 @@ describe('ChatTimeline', () => {
       <ChatTimeline {...baseProps()} sessionProp={session as any} />
     );
 
-    const thoughtClamped = host.querySelector('.line-clamp-3');
+    const thoughtClamped = host.querySelector('[data-chat-card-kind="reply"] .line-clamp-3');
     expect(thoughtClamped).toBeNull();
     expect(host.textContent).toContain('Final answer line two.');
 
@@ -1880,7 +1907,10 @@ describe('ChatTimeline', () => {
     expect(onlyCard?.querySelector('.whitespace-pre-wrap')).toBeNull();
     expect(host.querySelector('[data-completed-todo-proof-card]')).not.toBeNull();
     expect(host.textContent).toContain('Validate final checklist rendering');
-    expect(host.textContent).not.toContain('Test Agent');
+    expect(
+      host.querySelector('[data-chat-card-kind="todo-completion"]')?.textContent
+    ).not.toContain('Test Agent');
+    expect(host.querySelector('[data-chat-card-kind="thought"]')).not.toBeNull();
 
     await cleanup();
   });
@@ -2362,7 +2392,7 @@ describe('ChatTimeline', () => {
     expect(items.some(item => item.data?.content === 'Agle here. The work is done.')).toBe(true);
   });
 
-  it('shows the respond_to_user final instead of the Codex thought in mini-chat history', async () => {
+  it('shows the respond_to_user final alongside the thought in mini-chat history', async () => {
     const session = {
       id: 'session-1c44315e',
       agentId: 'aglit-agle-agent',
@@ -2426,7 +2456,7 @@ describe('ChatTimeline', () => {
     );
 
     expect(host.textContent).toContain('Hi Allen! What can I help you with today?');
-    expect(host.textContent).not.toContain('Hi Allen — good to see you.');
+    expect(host.textContent).toContain('Hi Allen — good to see you.');
     expect(host.textContent).not.toContain("Reply to Allen's greeting");
     expect(host.textContent).not.toContain('Set a concise chat title');
 
@@ -2583,10 +2613,12 @@ describe('ChatTimeline', () => {
 
     expect(speakCards).toHaveLength(1);
     expect(
-      speakCards[0]?.data?.__assistantChain?.some(
-        (message: any) =>
-          message.content === 'I should acknowledge the interruption before continuing.'
-      )
+      collapsed
+        .find(item => item.data.messageType === 'thought')
+        ?.data?.__assistantChain?.some(
+          (message: any) =>
+            message.content === 'I should acknowledge the interruption before continuing.'
+        )
     ).toBe(true);
 
     const { host, cleanup } = await renderTimeline(
@@ -2596,7 +2628,7 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
-  it('starts a new progress card for tools that run after a speak update', () => {
+  it('places later tool activity below a speak update', () => {
     const speakTool = {
       id: 'speak-boundary',
       toolName: 'p1_system',
@@ -2645,7 +2677,9 @@ describe('ChatTimeline', () => {
     expect(assistantCards).toHaveLength(2);
     expect(assistantCards[0]?.data?.metadata?.fromSpeakTool).toBe(true);
     expect(assistantCards[0]?.data?.content).toBe('I heard your update.');
+    expect(assistantCards[1]?.data?.messageType).toBe('thought');
     expect(assistantCards[1]?.data?.content).toBe('Inspecting the file');
+    expect(assistantCards[1]?.data?.tools.map((tool: any) => tool.id)).toContain('file-after-speak');
   });
 
   it('does not synthesize a speak card that repeats a respond_to_user reply', () => {
@@ -2697,7 +2731,7 @@ describe('ChatTimeline', () => {
     );
     const visibleText = assistantCards.map(item => item.data?.content).filter(Boolean);
 
-    expect(visibleText).toEqual([fullReply]);
+    expect(visibleText).toEqual(['View reasoning', fullReply]);
     expect(assistantCards.some(item => item.data?.metadata?.fromSpeakTool === true)).toBe(false);
   });
 
@@ -2991,5 +3025,47 @@ describe('timeline memo cache', () => {
       lastActivity: new Date('2026-09-03T12:00:10.000Z'),
     } as any);
     expect(second).toBe(first);
+  });
+});
+
+
+describe('shared participant normal timeline', () => {
+  it('retains native employee tools and authors while removing the matching report copy', () => {
+    const timestamp = new Date('2026-09-09T08:00:00Z');
+    const tool = {
+      id: 'employee-tool', toolName: 'p1_terminal', arguments: { action: 'type', text: 'git status' },
+      result: { output: 'clean' }, timestamp, isError: false,
+      metadata: { displayName: 'Terminal', toolReason: 'Check checkout' },
+    } as any;
+    const participant = { agentId: 'agle', deviceId: 'employee-device', sessionId: 'employee-session', displayName: 'Agle' } as any;
+    const shared = { participant, workspaceId: 'workspace', conversation: {
+      id: participant.sessionId, agentId: participant.agentId, agentName: 'Agle', startTime: timestamp,
+      messages: [
+        { role: 'user', content: 'Check checkout', timestamp: new Date(timestamp.getTime() - 1000) },
+        { role: 'assistant', content: 'The checkout is clean.', timestamp, messageType: 'message' },
+      ], toolExecutions: [tool],
+    } as any };
+    const report = { type: 'message', timestamp, data: {
+      role: 'user', content: 'The checkout is clean.', metadata: {
+        source: 'employee_task_report', author: { kind: 'agent', id: 'agle', displayName: 'Agle' },
+      },
+    } } as any;
+    const result = composeSharedChatTimeline([report], [shared]);
+    const answer = result.find(item => item.data.content === 'The checkout is clean.');
+    expect(result.filter(item => item.data.content === 'The checkout is clean.')).toHaveLength(1);
+    expect(answer?.data.metadata.author.id).toBe('agle');
+    const tools = result.flatMap(item => item.data.tools ?? []);
+    expect(tools.map(tool => tool.id)).toContain('employee-tool');
+    expect(tools.find(tool => tool.id === 'employee-tool').metadata.sharedChatSource).toEqual({
+      sessionId: 'employee-session', agentId: 'agle', deviceId: 'employee-device', workspaceId: 'workspace',
+    });
+    expect(tool.metadata.sharedChatSource).toBeUndefined();
+  });
+
+  it('keeps reports visible until employee history actually arrives', () => {
+    const report = { type: 'message', timestamp: new Date(), data: {
+      content: 'Still checking.', metadata: { source: 'employee_task_report' },
+    } } as any;
+    expect(composeSharedChatTimeline([report], [])).toEqual([report]);
   });
 });

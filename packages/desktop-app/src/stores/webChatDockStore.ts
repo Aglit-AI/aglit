@@ -6,14 +6,18 @@ import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProject
 import { buildRemoteEmployeeSelectionScopeKey } from '../utils/remoteEmployeeSelection';
 
 const STORAGE_KEY = 'aglit:web-chat-dock:v1';
+const ATTENTION_STATE_STORAGE_KEY = 'aglit:web-chat-dock-attention:v1';
+const MAX_ATTENTION_RECEIPTS = 128;
 
 export type MiniChatParticipant = {
   id: string;
   name: string;
   imageUrl?: string | null;
+  isActive?: boolean;
 };
 
 export type MiniChatReturnView = 'tasks' | 'new-chat';
+export type MiniChatAttentionOpenOutcome = 'opened' | 'duplicate' | 'dismissed' | 'invalid';
 
 export type MiniChatDescriptor = {
   sessionId: string;
@@ -76,9 +80,18 @@ type WebChatDockState = {
   chats: MiniChatDescriptor[];
   openChat: (chat: MiniChatDescriptor) => void;
   openChats: (chats: MiniChatDescriptor[]) => void;
+  openAttentionChat: (
+    chat: MiniChatDescriptor,
+    attention: { eventKey: string; occurredAt: number }
+  ) => MiniChatAttentionOpenOutcome;
   updateChat: (sessionId: string, patch: Partial<MiniChatDescriptor>) => void;
   closeChat: (sessionId: string) => void;
   adoptUnscopedChats: (scope: { deviceId?: string | null; workspaceId?: string | null }) => void;
+};
+
+type PersistedAttentionState = {
+  dismissedAtBySessionId: Record<string, number>;
+  handledAtByEventKey: Record<string, number>;
 };
 
 export const buildMiniChatDockScopeKey = (options: {
@@ -122,7 +135,9 @@ export const filterUniversalDockChats = (
 const mergeOpenedDockChat = (
   chats: MiniChatDescriptor[],
   next: MiniChatDescriptor
-): MiniChatDescriptor[] => [...chats.filter(chat => chat.sessionId !== next.sessionId), next];
+): MiniChatDescriptor[] => chats.some(chat => chat.sessionId === next.sessionId)
+  ? chats.map(chat => chat.sessionId === next.sessionId ? next : chat)
+  : [...chats, next];
 
 const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
   if (!value || typeof value !== 'object') {
@@ -151,6 +166,7 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
           id: participant.id.trim(),
           name: participant.name.trim(),
           imageUrl: participant.imageUrl ?? null,
+          ...(typeof participant.isActive === 'boolean' ? { isActive: participant.isActive } : {}),
         }))
     : [];
   return {
@@ -197,6 +213,54 @@ const persistChats = (chats: MiniChatDescriptor[]): void => {
   }
 };
 
+const emptyAttentionState = (): PersistedAttentionState => ({
+  dismissedAtBySessionId: {},
+  handledAtByEventKey: {},
+});
+
+const readAttentionState = (): PersistedAttentionState => {
+  if (typeof window === 'undefined') {
+    return emptyAttentionState();
+  }
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(ATTENTION_STATE_STORAGE_KEY) || '{}') as {
+      dismissedAtBySessionId?: unknown;
+      handledAtByEventKey?: unknown;
+    };
+    const readTimestamps = (value: unknown): Record<string, number> => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+      return Object.fromEntries(
+        Object.entries(value).filter(
+          ([key, timestamp]) =>
+            Boolean(key.trim()) && typeof timestamp === 'number' && Number.isFinite(timestamp)
+        )
+      );
+    };
+    return {
+      dismissedAtBySessionId: readTimestamps(parsed.dismissedAtBySessionId),
+      handledAtByEventKey: readTimestamps(parsed.handledAtByEventKey),
+    };
+  } catch {
+    return emptyAttentionState();
+  }
+};
+
+const persistAttentionState = (state: PersistedAttentionState): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ATTENTION_STATE_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Attention replay protection is best effort when storage is unavailable.
+  }
+};
+
+const pruneTimestampRecord = (value: Record<string, number>): Record<string, number> =>
+  Object.fromEntries(
+    Object.entries(value)
+      .sort((left, right) => right[1] - left[1])
+      .slice(0, MAX_ATTENTION_RECEIPTS)
+  );
+
 export const useWebChatDockStore = create<WebChatDockState>(set => ({
   chats: readPersistedChats(),
   openChat: chat =>
@@ -208,6 +272,9 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
       const existing = state.chats.find(item => item.sessionId === normalized.sessionId);
       const next = {
         ...normalized,
+        // Reopening descriptors may identify only the owner, not the full roster.
+        // Keep the authenticated participant inventory already loaded for this chat.
+        participants: existing?.participants.length ? existing.participants : normalized.participants,
         ...(existing?.hasExplicitTitle === true
           ? { title: existing.title, hasExplicitTitle: true }
           : {}),
@@ -230,14 +297,60 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
       if (normalized.length === 0) {
         return state;
       }
-      const openedIds = new Set(normalized.map(chat => chat.sessionId));
-      const chats = [
-        ...state.chats.filter(chat => !openedIds.has(chat.sessionId)),
-        ...normalized.map(chat => ({ ...chat, minimized: false })),
-      ];
+      const chats = normalized.reduce(
+        (opened, chat) => mergeOpenedDockChat(opened, { ...chat, minimized: false }),
+        state.chats
+      );
       persistChats(chats);
       return { chats };
     }),
+  openAttentionChat: (chat, attention) => {
+    let outcome: MiniChatAttentionOpenOutcome = 'invalid';
+    set(state => {
+      const normalized = normalizeChat(chat);
+      const eventKey = attention.eventKey.trim();
+      if (!normalized || !eventKey || !Number.isFinite(attention.occurredAt)) {
+        return state;
+      }
+      const attentionState = readAttentionState();
+      if (attentionState.handledAtByEventKey[eventKey]) {
+        outcome = 'duplicate';
+        return state;
+      }
+      persistAttentionState({
+        dismissedAtBySessionId: attentionState.dismissedAtBySessionId,
+        handledAtByEventKey: pruneTimestampRecord({
+          ...attentionState.handledAtByEventKey,
+          [eventKey]: Date.now(),
+        }),
+      });
+      const dismissedAt = attentionState.dismissedAtBySessionId[normalized.sessionId] ?? 0;
+      if (dismissedAt >= attention.occurredAt) {
+        outcome = 'dismissed';
+        return state;
+      }
+      const existing = state.chats.find(item => item.sessionId === normalized.sessionId);
+      const next = {
+        ...normalized,
+        // An attention event carries its speaker, not a replacement participant inventory.
+        participants: existing?.participants.length ? existing.participants : normalized.participants,
+        ...(existing?.hasExplicitTitle === true
+          ? { title: existing.title, hasExplicitTitle: true }
+          : {}),
+        returnView: normalized.returnView ?? existing?.returnView,
+        ticketLabel: normalized.ticketLabel || existing?.ticketLabel || null,
+        taskId: normalized.taskId || existing?.taskId || null,
+        deviceId: normalized.deviceId || existing?.deviceId || null,
+        workspaceId: normalized.workspaceId || existing?.workspaceId || null,
+        minimized: false,
+      };
+      const chats = mergeOpenedDockChat(state.chats, next);
+      persistChats(chats);
+      outcome = 'opened';
+      return { chats };
+    });
+    return outcome;
+  },
   updateChat: (sessionId, patch) =>
     set(state => {
       const chats = state.chats.map(chat => {
@@ -253,6 +366,14 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
     set(state => {
       const chats = state.chats.filter(chat => chat.sessionId !== sessionId);
       persistChats(chats);
+      const attentionState = readAttentionState();
+      persistAttentionState({
+        dismissedAtBySessionId: pruneTimestampRecord({
+          ...attentionState.dismissedAtBySessionId,
+          [sessionId]: Date.now(),
+        }),
+        handledAtByEventKey: attentionState.handledAtByEventKey,
+      });
       return { chats };
     }),
   adoptUnscopedChats: scope =>

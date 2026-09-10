@@ -19,18 +19,10 @@ describe('scoped remote chat dock', () => {
     );
   });
 
-  it('filters persisted mini chats to the routed employee scope', () => {
-    expect(appSource).toContain('filterDockChatsForEmployee');
+  it('keeps opened chats visible across employee switches', () => {
+    expect(appSource).not.toContain('filterDockChatsForEmployee');
     expect(appSource).toContain(
-      'return remoteScoped\n      ? filterDockChatsForEmployee(dockChats, {'
-    );
-    expect(appSource).toContain('deviceId: dockEmployeeDeviceId');
-    expect(appSource).toContain('workspaceId: dockEmployeeWorkspaceId');
-  });
-
-  it('keeps universal dock behavior only for unscoped local surfaces', () => {
-    expect(appSource).toContain(
-      ': filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId })'
+      '() => filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId })'
     );
   });
 });

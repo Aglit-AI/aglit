@@ -696,7 +696,7 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     httpServer.on('error', reject);
   });
 
-  // Dev-only: prevent local dev log folders from growing without bound.
+  // Bound runtime CLI diagnostics and, in dev, local helper logs.
   startDevLogJanitor();
 
   // Daily package pointer metadata check + conditional update application.

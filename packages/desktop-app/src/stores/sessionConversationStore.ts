@@ -182,6 +182,7 @@ const readPersistedConversationCache = (): PersistedConversationCache => {
 };
 
 let persistConversationCacheTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingConversationCache: PersistedConversationCache | null = null;
 
 const persistConversationCache = (
   conversations: Record<string, SessionConversation>,
@@ -237,14 +238,32 @@ const schedulePersistConversationCache = (
   if (typeof window === 'undefined') {
     return;
   }
-  if (persistConversationCacheTimer) {
-    clearTimeout(persistConversationCacheTimer);
-  }
+  pendingConversationCache = { conversations, hydratedAtBySessionId };
+  // Continuous token/tool events must not postpone the checkpoint indefinitely.
+  // Coalesce writes while retaining the newest snapshot, rather than resetting
+  // the deadline on every event.
+  if (persistConversationCacheTimer) return;
   persistConversationCacheTimer = setTimeout(() => {
     persistConversationCacheTimer = null;
-    persistConversationCache(conversations, hydratedAtBySessionId);
+    const pending = pendingConversationCache;
+    pendingConversationCache = null;
+    if (pending) {
+      persistConversationCache(pending.conversations, pending.hydratedAtBySessionId);
+    }
   }, 250);
 };
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    if (persistConversationCacheTimer) clearTimeout(persistConversationCacheTimer);
+    persistConversationCacheTimer = null;
+    const pending = pendingConversationCache;
+    pendingConversationCache = null;
+    if (pending) {
+      persistConversationCache(pending.conversations, pending.hydratedAtBySessionId);
+    }
+  });
+}
 
 const pruneHydratedAt = (
   conversations: Record<string, SessionConversation>,

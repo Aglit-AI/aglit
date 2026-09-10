@@ -61,13 +61,14 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
         agentId: stream.agentId ?? agentId,
         sessionId: stream.sessionId ?? sessionId,
         workspaceId,
+        deviceId,
       });
     } catch (error) {
       console.warn('[ActivityStreamDialog] Failed to focus stream target:', error);
     } finally {
       setFocusing(false);
     }
-  }, [agentId, focusing, sessionId, stream, workspaceId]);
+  }, [agentId, deviceId, focusing, sessionId, stream, workspaceId]);
 
   if (!stream) {
     return null;

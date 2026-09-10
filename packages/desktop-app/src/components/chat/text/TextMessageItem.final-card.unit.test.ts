@@ -4,24 +4,6 @@ import path from 'node:path';
 describe('assistant final response card presentation', () => {
   const source = fs.readFileSync(path.join(__dirname, 'TextMessageItem.tsx'), 'utf8');
 
-  it('keeps a terminal completion response in its own card without attached pills or previews', () => {
-    expect(source).toMatch(
-      /const isResponseOnlyCard\s*=\s*\n\s*isFinalMessage\s*\|\|\s*\n\s*hasAttachedResponseOnlyFinalization/
-    );
-    expect(source).toContain(
-      'if (!isAssistantMessage || truncateToOneLine || isResponseOnlyCard) {'
-    );
-    expect(source).toContain('if (isResponseOnlyCard) {');
-    expect(source).toMatch(/if \(isResponseOnlyCard\) \{\s*return null;\s*\}/);
-    expect(source).toMatch(
-      /isToolExecutionHiddenFromPill\(tool\)\s*&&\s*!isDedicatedTerminalPreviewExecution\(tool\)/
-    );
-    expect(source).toMatch(
-      /data-prevent-assistant-dialog\s*\n\s*data-completed-todo-proof-card\s*\n\s*className=\{`\$\{isTodoCompletedOnlyCard \? '' : 'mt-3 '\}rounded-lg border border-emerald-200/
-    );
-    expect(source).toContain('data-todo-completed-only-card');
-    expect(source).toContain('isTodoCompletedOnlyCard');
-  });
 
   it('renders the shared request and response preview on the nicer compact timeline card', () => {
     expect(source).toContain('showRequest={true}');

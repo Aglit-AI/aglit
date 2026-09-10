@@ -21,6 +21,7 @@ import { fetchTeamEnergySummary } from '../provider/team-energy-service';
 import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
 import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
+import { adoptEmployeeTaskSessionTicket } from '../devices/employee-task-session-ticket';
 import { getManagedResourcesSnapshot, isManagedTaskId } from '../workspace/workspace-service';
 import { isTaskAccessibleForWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import {
@@ -188,6 +189,7 @@ type ChatSessionTaskMetadataUpdate = {
   status?: TaskStatus;
   resolution?: Task['resolution'] | null;
   resolutionNote?: string | null;
+  waitingReason?: string | null;
 };
 
 export type ChatSessionTaskLifecycleEvent =
@@ -1443,6 +1445,11 @@ export class TaskService {
     const workspaceId =
       toTrimmedString(options?.workspaceId) ?? getTaskWorkspaceId(task) ?? undefined;
 
+    // An execution replica uses the manager's ticket; never allocate or repair one locally.
+    if (task.delegatedExecution?.role === 'employee') {
+      if (!existingTicketId || !resolvedExistingTicketNumber) throw new Error('Manager ticket is missing');
+      return { ...task, ticketId: existingTicketId, ticketNumber: resolvedExistingTicketNumber };
+    }
     if (existingTicketId && resolvedExistingTicketNumber) {
       if (workspaceId) {
         const expectedPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(workspaceId);
@@ -1908,6 +1915,10 @@ export class TaskService {
         ? requestedByEmail
         : currentRequestedByEmail;
     const nextStatus = updates.status ?? task.status;
+    const nextWaitingReason =
+      nextStatus === 'paused'
+        ? (toTrimmedString(updates.waitingReason) ?? toTrimmedString(task.waitingReason))
+        : undefined;
     const nextResolution =
       nextStatus === 'completed'
         ? (updates.resolution ?? task.resolution ?? 'completed')
@@ -1921,6 +1932,7 @@ export class TaskService {
       nextDescription === task.description &&
       nextRequestedByEmail === currentRequestedByEmail &&
       nextStatus === task.status &&
+      nextWaitingReason === toTrimmedString(task.waitingReason) &&
       nextResolution === task.resolution &&
       nextResolutionNote === toTrimmedString(task.resolutionNote)
     ) {
@@ -1933,6 +1945,7 @@ export class TaskService {
       description: nextDescription,
       ...(nextRequestedByEmail ? { requestedByEmail: nextRequestedByEmail } : {}),
       status: nextStatus,
+      waitingReason: nextWaitingReason,
       resolution: nextResolution,
       resolutionNote: nextResolutionNote,
       updatedAt: new Date().toISOString(),
@@ -1951,10 +1964,10 @@ export class TaskService {
     switch (event) {
       case 'user_message': {
         const currentTask = await this.resolveTaskBySessionId(sessionId);
-        if (currentTask?.status === 'completed') {
+        if (currentTask?.status === 'completed' || currentTask?.status === 'paused') {
           // A chat follow-up is not a task lifecycle transition. Completed work must remain
-          // terminal until p1_task resume/continue explicitly reopens it; otherwise unrelated
-          // continuation probes and ordinary conversation revive quota-bearing task runs.
+          // terminal or paused until explicit continuation reopens it; otherwise queued
+          // coordination messages revive quota-bearing task runs before their dependency clears.
           return this.syncChatSessionTaskMetadata(sessionId, { latestUpdate });
         }
         return this.syncChatSessionTaskMetadata(sessionId, {
@@ -1980,14 +1993,17 @@ export class TaskService {
         });
       case 'session_stopped': {
         const currentTask = await this.resolveTaskBySessionId(sessionId);
-        // Pausing a task also stops its provider. That process teardown must
-        // not turn the persisted pause into terminal cancellation.
-        if (currentTask?.status === 'paused') return currentTask;
+        // Stop suspends unfinished work; cancellation is an explicit task action.
+        // Teardown must preserve both an existing pause and an audited terminal result.
+        if (currentTask?.status === 'paused' || currentTask?.status === 'completed') {
+          return currentTask;
+        }
         return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate,
-          status: 'completed',
-          resolution: 'cancelled',
-          resolutionNote: latestUpdate ?? 'Session stopped by user before completion.',
+          status: 'paused',
+          waitingReason: latestUpdate ?? 'Session stopped by user before completion.',
+          resolution: null,
+          resolutionNote: null,
         });
       }
     }
@@ -2780,6 +2796,10 @@ export class TaskService {
     const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const scopedWorkspaceId = toTrimmedString(options?.workspaceId) ?? undefined;
     const defaultWorkspaceId = toTrimmedString(options?.defaultWorkspaceId) ?? undefined;
+    if (scopedWorkspaceId) {
+      const { migrateCanonicalManagerTaskReceipts } = await import('../devices/canonical-employee-task');
+      await migrateCanonicalManagerTaskReceipts(this, this.storageManager, scopedWorkspaceId);
+    }
     appendTaskServiceDebugLog('list_tasks.compute.start', {
       scopedWorkspaceId: scopedWorkspaceId ?? null,
       includeLatestRuns: options?.includeLatestRuns !== false,
@@ -3270,8 +3290,18 @@ export class TaskService {
     };
   }
 
-  async createTask(payload: CreateTaskRequest): Promise<Task> {
-    const id = randomUUID();
+  async createTask(payload: CreateTaskRequest, trustedIdentity?: {
+    taskId: string;
+    ticketId?: string;
+    ticketNumber?: number;
+    delegatedExecution?: NonNullable<Task['delegatedExecution']>;
+  }): Promise<Task> {
+    // Only authenticated employee-task admission supplies a preallocated identity.
+    // Public task payloads cannot select or overwrite an existing task record.
+    const id = trustedIdentity?.taskId ?? randomUUID();
+    if (trustedIdentity && (!/^et-[a-f0-9]{40}$/.test(id) || await this.getTaskForExecution(id))) {
+      throw new Error('Delegated task identity is invalid or already exists');
+    }
     const now = new Date().toISOString();
     const payloadRecord = payload as Record<string, unknown>;
     const workspaceId = toTrimmedString(payloadRecord.workspaceId);
@@ -3290,6 +3320,8 @@ export class TaskService {
 
     const taskWithoutTicket: Task = {
       id: ensureTaskId(id),
+      ...(trustedIdentity?.delegatedExecution ? { delegatedExecution: trustedIdentity.delegatedExecution } : {}),
+      ...(trustedIdentity?.ticketId ? { ticketId: trustedIdentity.ticketId, ticketNumber: trustedIdentity.ticketNumber } : {}),
       name: payload.name || 'Untitled Task',
       description: payload.description || '',
       categories: normalizeTaskCategories(payload.categories),
@@ -3323,6 +3355,11 @@ export class TaskService {
       lastRunAt: undefined,
       nextRunAt: undefined,
     };
+    if (trustedIdentity?.delegatedExecution?.role === 'employee' &&
+        (!trustedIdentity.ticketId || !Number.isSafeInteger(trustedIdentity.ticketNumber) ||
+          trustedIdentity.ticketNumber! < 1 || !trustedIdentity.ticketId.endsWith(`-${trustedIdentity.ticketNumber}`))) {
+      throw new Error('Employee execution requires a canonical manager ticket');
+    }
     const task = await this.assignTaskTicketFields(taskWithoutTicket, {
       workspaceId,
       now,
@@ -3341,6 +3378,59 @@ export class TaskService {
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), admission.task);
     this.clearTaskListCache();
     return admission.task;
+  }
+
+  /** Internal authenticated delegation path only; public updates cannot change ownership. */
+  async linkDelegatedTaskExecution(
+    taskId: string,
+    execution: NonNullable<Task['delegatedExecution']>,
+    ticket?: { ticketId: string; ticketNumber: number }
+  ): Promise<Task> {
+    const task = await this.getTaskForExecution(taskId);
+    if (!task || task.id !== execution.taskId) throw new Error('Delegated task linkage is missing');
+    const existing = task.delegatedExecution;
+    const ownershipKeys = ['role', 'managerEmployeeId', 'managerDeviceId', 'managerAgentId', 'employeeId',
+      'employeeDeviceId', 'employeeAgentId', 'taskId', 'originSessionId'] as const;
+    if (existing && ownershipKeys.some(key => existing[key] !== execution[key])) {
+      throw new Error('Delegated task ownership cannot change');
+    }
+    if (ticket && (execution.role !== 'employee' || !Number.isSafeInteger(ticket.ticketNumber) ||
+        ticket.ticketNumber < 1 || !/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(ticket.ticketId) ||
+        !ticket.ticketId.endsWith(`-${ticket.ticketNumber}`))) throw new Error('Invalid manager ticket linkage');
+    if (existing?.role === 'employee' && ticket && task.ticketId !== ticket.ticketId) {
+      throw new Error('Canonical manager ticket cannot change');
+    }
+    const linked: Task = {
+      ...task,
+      ...(ticket ?? {}),
+      delegatedExecution: { ...existing, ...execution,
+        ...(ticket && task.ticketId && task.ticketId !== ticket.ticketId ? { legacyTicketId: task.ticketId } : {}) },
+      updatedAt: new Date().toISOString(),
+    };
+    if (JSON.stringify(linked.delegatedExecution) === JSON.stringify(task.delegatedExecution) &&
+        linked.ticketId === task.ticketId && linked.ticketNumber === task.ticketNumber) {
+      if (ticket) await this.adoptDelegatedSessionTicket(task);
+      return task;
+    }
+    const admission = validateTaskDefinition(linked, { persisted: true });
+    if (!admission.accepted) throw new Error('Delegated task linkage failed persisted validation');
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), admission.task);
+    this.clearTaskListCache();
+    if (ticket) await this.adoptDelegatedSessionTicket(admission.task);
+    return admission.task;
+  }
+
+  private async adoptDelegatedSessionTicket(task: Task): Promise<void> {
+    const runs = await this.listTaskRuns(task.id);
+    const changedSessions = await adoptEmployeeTaskSessionTicket(this.storageManager.userDataPath, task, runs);
+    for (const sessionId of changedSessions) {
+      const run = runs.find(entry => entry.chatSessionId === sessionId);
+      if (!run) continue;
+      broadcastSessionEventGlobally(sessionId, task.delegatedExecution!.employeeAgentId, {
+        type: 'task_update', taskId: task.id, task, run, status: run.status,
+        timestamp: new Date().toISOString(),
+      });
+    }
   }
 
   async ensureTaskForChatSession(
@@ -3539,6 +3629,9 @@ export class TaskService {
   }
 
   async updateTask(taskId: string, updates: UpdateTaskRequest): Promise<Task> {
+    if (Object.prototype.hasOwnProperty.call(updates, 'delegatedExecution')) {
+      throw new Error('Delegated execution ownership is read-only');
+    }
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const managedTask = await isManagedTaskId(this.storageManager, canonicalTaskId);
     if (managedTask) {
@@ -3639,7 +3732,7 @@ export class TaskService {
       updateRecord.workspaceId === undefined
         ? toTrimmedString((existing as Record<string, unknown>).workspaceId)
         : toTrimmedString(updateRecord.workspaceId);
-    const chatSessionId =
+    let chatSessionId =
       updateRecord.chatSessionId === undefined
         ? toTrimmedString((existing as Record<string, unknown>).chatSessionId)
         : toTrimmedString(updateRecord.chatSessionId);
@@ -3647,6 +3740,17 @@ export class TaskService {
       updateRecord.parentTaskId === undefined
         ? toOptionalTaskId((existing as Record<string, unknown>).parentTaskId)
         : toOptionalTaskId(updateRecord.parentTaskId);
+    // Parentage does not confer ownership of the parent's native chat. Independent child
+    // tasks receive their session from the scheduler, including previously inherited mappings.
+    if (chatSessionId && parentTaskId) {
+      const parent = await this.getTaskForLifecycle(parentTaskId);
+      if (
+        parent &&
+        toTrimmedString((parent as Record<string, unknown>).chatSessionId) === chatSessionId
+      ) {
+        chatSessionId = null;
+      }
+    }
     const blockedByTaskIds =
       updateRecord.blockedByTaskIds === undefined
         ? toTaskIdList((existing as Record<string, unknown>).blockedByTaskIds)

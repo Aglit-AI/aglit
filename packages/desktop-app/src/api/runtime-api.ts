@@ -3705,17 +3705,21 @@ export class RuntimeAPI {
    * Get the URL for session events SSE stream.
    * Used by sessionEventsManager to subscribe to individual session events.
    */
-  getSessionEventsStreamUrl(sessionId: string, agentId?: string | null): string {
+  getSessionEventsStreamUrl(
+    sessionId: string, agentId?: string | null,
+    scope?: { deviceId: string; workspaceId: string }
+  ): string {
     const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
     const basePath = this.getRoutePath(RuntimeApiEndpoint.SESSION_EVENTS_STREAM, { sessionId });
     const scopedBasePath = targetAgentId
       ? appendQueryParamIfMissing(basePath, 'agentId', targetAgentId)
       : basePath;
-    const path =
-      this.context === 'remote' && hasRemoteAccessContext()
+    const path = scope
+      ? withScopedRemoteWorkspaceContext(scopedBasePath, scope)
+      : this.context === 'remote' && hasRemoteAccessContext()
         ? appendWorkspaceIdIfProvided(scopedBasePath, getScopedAglitReferenceId())
         : scopedBasePath;
-    return buildUrlForContext(this.context, path);
+    return buildUrlForContext(this.context, path, { skipRemoteContext: Boolean(scope) });
   }
 
   /**
@@ -4499,8 +4503,11 @@ export const runtimeAPI = {
     return getRuntimeAPI().getActiveSessionsStreamUrl(agentId ?? null);
   },
 
-  getSessionEventsStreamUrl(sessionId: string, agentId?: string | null): string {
-    return getRuntimeAPI().getSessionEventsStreamUrl(sessionId, agentId);
+  getSessionEventsStreamUrl(
+    sessionId: string, agentId?: string | null,
+    scope?: { deviceId: string; workspaceId: string }
+  ): string {
+    return getRuntimeAPI().getSessionEventsStreamUrl(sessionId, agentId, scope);
   },
 
   getProviderStreamUrl(agentId?: string | null): string {

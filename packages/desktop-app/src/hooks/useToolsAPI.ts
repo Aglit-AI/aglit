@@ -24,6 +24,7 @@ import { getRemoteDeviceId } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { maybeRecoverMacOSPermissionFromToolError } from '../utils/desktopPermissionRecovery';
+import { isMissingTaskPresentation } from '../utils/persistedTaskTitle';
 import { shouldUseRemoteRuntimeForToolExecution } from './useToolsAPITransport';
 
 // =============================================================================
@@ -386,6 +387,14 @@ export async function executeTool<
           `ℹ️ [executeTool] Auto-start desktop stream unavailable for ${toolName}:`,
           errorText
         );
+      } else if (
+        toolName === 'p1_task' &&
+        reason === 'UI: Resolve task chat title' &&
+        isMissingTaskPresentation(errorText)
+      ) {
+        // Optional presentation for an old/deleted task must not report a failed chat.
+        // Keep the failure result for the caller; auth and other errors still surface.
+        console.debug('[executeTool] Optional task title unavailable:', errorText);
       } else if (isRecoverableUiTaskCollision(toolName, reason, errorText)) {
         // The UI recovers by reopening the already-running task session, so
         // this expected collision should not create console noise.

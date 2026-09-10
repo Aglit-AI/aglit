@@ -1,0 +1,130 @@
+import type { CallToolResult, Task, ChatAttentionData } from '@aglit-ai/types';
+import { randomUUID } from 'node:crypto';
+import { container } from 'tsyringe';
+
+import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { resolveNotificationRemoteDeviceId } from '../../../../remote/push-notification-service';
+import {
+  resolveLocalAttentionOwner,
+  resolveNotificationSessionScope,
+} from '../../../../remote/notification-session-scope';
+import { SystemSettingsService } from '../../../../system-settings-service';
+import { getConfiguredTaskAgentId } from '../../../../task/task-scheduler-service';
+import type { ToolExecutionContext } from '../../../tool-provider-types';
+import type { TaskTool } from './task-tool';
+
+/** Navigation only. TaskTool owns task access; consolidated SSE middleware owns viewer access. */
+export async function openWindowedChats(
+  args: Record<string, unknown>,
+  context: ToolExecutionContext | undefined,
+  taskTool: TaskTool
+): Promise<CallToolResult> {
+  const workspaceId = typeof args.workspace_id === 'string' ? args.workspace_id.trim() : '';
+  const ids = args.task_ids;
+  if (
+    !workspaceId ||
+    !Array.isArray(ids) ||
+    ids.length < 1 ||
+    ids.length > 20 ||
+    !ids.every(id => typeof id === 'string' && id.trim())
+  ) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: 'workspace_id and 1–20 nonempty task_ids are required.' }],
+    };
+  }
+  const storage = container.resolve(FileStorageManager);
+  const deviceId =
+    resolveNotificationRemoteDeviceId() ||
+    (await container.resolve(SystemSettingsService).getSetting<string>('remoteAccessDeviceId'));
+  if (!deviceId || !context?.agentId || !context.sessionId) {
+    return {
+      isError: true,
+      content: [
+        { type: 'text', text: 'An existing caller session and registered device are required.' },
+      ],
+    };
+  }
+  const callerScope = resolveNotificationSessionScope(storage, context.agentId, context.sessionId);
+  const owner = await resolveLocalAttentionOwner(storage, deviceId);
+  const recipientEmails = callerScope.allowedNotificationRecipientEmails ?? (owner ? [owner] : []);
+  if (!recipientEmails.length) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: 'The caller has no authenticated attention audience.' }],
+    };
+  }
+  const results: Array<{
+    task_id: string;
+    status: string;
+    session_id?: string;
+    event_id?: string;
+  }> = [];
+  const sessions = new Set<string>();
+  const { broadcastSessionEventGlobally } =
+    await import('../../../../chat/chat-orchestrator-service');
+  for (const taskId of new Set(ids.map(id => id.trim()))) {
+    const resolved = await taskTool.execute({ action: 'get', taskId, workspaceId }, context);
+    const task = (resolved._meta?.result as { task?: Task } | undefined)?.task;
+    if (resolved.isError || !task || task.workspaceId !== workspaceId) {
+      results.push({ task_id: taskId, status: 'unavailable' });
+      continue;
+    }
+    const sessionId = task.chatSessionId;
+    const agentId = getConfiguredTaskAgentId(task);
+    if (
+      !sessionId ||
+      !agentId ||
+      resolveNotificationSessionScope(storage, agentId, sessionId).workspaceId !== workspaceId
+    ) {
+      results.push({ task_id: taskId, status: 'no_chat' });
+      continue;
+    }
+    const key = `${agentId}:${sessionId}`;
+    if (sessions.has(key)) {
+      results.push({ task_id: taskId, status: 'duplicate', session_id: sessionId });
+      continue;
+    }
+    sessions.add(key);
+    const data: ChatAttentionData = {
+      eventId: randomUUID(),
+      createdAt: new Date().toISOString(),
+      notificationType: 'task_updated',
+      attentionKind: 'open_window',
+      agentId,
+      sessionId,
+      deviceId,
+      workspaceId,
+      taskId: task.id,
+      taskName: task.name,
+      title: task.name,
+      body: 'Open existing task chat',
+      ...(task.ticketId ? { ticketId: task.ticketId } : {}),
+    };
+    // Transient navigation request, deliberately not a push, reply, or launch event.
+    // The live stream strips the audience after enforcing current session authorization.
+    broadcastSessionEventGlobally(sessionId, agentId, {
+      type: 'chat_attention',
+      sessionId,
+      data,
+      timestamp: data.createdAt,
+      __attentionAudience: { recipientEmails },
+    });
+    results.push({
+      task_id: taskId,
+      status: 'requested',
+      session_id: sessionId,
+      event_id: data.eventId,
+    });
+  }
+  const result = {
+    action: 'open_windowed_chats',
+    success: results.every(item => item.status === 'requested' || item.status === 'duplicate'),
+    results,
+  };
+  return {
+    isError: !result.success,
+    content: [{ type: 'text', text: JSON.stringify(result) }],
+    _meta: { result },
+  };
+}

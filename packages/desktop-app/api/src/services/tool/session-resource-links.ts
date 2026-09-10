@@ -1,30 +1,48 @@
 import type { CallToolResult } from '@aglit-ai/types';
 
-/** Runs after provider response shaping and stream publication, for every tool. */
+type PublishedResource = { agentId?: string; sessionId?: string; status?: string };
+
+/** Runs after publication; metadata alone must never invent a usable resource. */
 export function attachSessionResourceLink(
   result: CallToolResult,
-  context?: { agentId?: string; sessionId?: string }
+  context?: { agentId?: string; sessionId?: string },
+  publishedResources?: Record<string, PublishedResource>
 ): CallToolResult {
   const streamId = result._meta?.streamId;
+  const resource = typeof streamId === 'string' ? publishedResources?.[streamId] : undefined;
   if (
     result.isError ||
+    result._meta?.agentToolError === true ||
     !context?.agentId ||
     !context.sessionId ||
     typeof streamId !== 'string' ||
-    !streamId.trim()
+    !streamId.trim() ||
+    !resource ||
+    (resource.agentId && resource.agentId !== context.agentId) ||
+    (resource.sessionId && resource.sessionId !== context.sessionId) ||
+    (result._meta?.sessionId && result._meta.sessionId !== context.sessionId) ||
+    resource.status === 'ended' ||
+    resource.status === 'error'
   )
     return result;
   const uri = `/session-resources/${encodeURIComponent(context.agentId)}/${encodeURIComponent(context.sessionId)}/${encodeURIComponent(streamId)}`;
-  const content = result.content ?? [];
+  const markdown = `[Open resource](${uri})`;
+  const content = Array.isArray(result.content) ? result.content : [];
   const alreadyLinked = content.some(
-    item => item.type === 'text' && item.text.includes(`](${uri})`)
+    item => item?.type === 'text' && typeof item.text === 'string' && item.text.includes(`](${uri})`)
   );
   return {
     ...result,
-    _meta: { ...result._meta, sessionResourceUri: uri },
-    structuredContent: { ...result.structuredContent, sessionResourceUri: uri },
+    _meta: { ...result._meta, sessionResourceUri: uri, sessionResourceMarkdown: markdown },
+    structuredContent: {
+      ...(result.structuredContent && typeof result.structuredContent === 'object'
+        ? result.structuredContent
+        : {}),
+      sessionResourceUri: uri,
+      sessionResourceMarkdown: markdown,
+    },
     content: alreadyLinked
       ? content
-      : [...content, { type: 'text', text: `Live resource: [Open resource](${uri})` }],
+      : [...content, { type: 'text', text: `Live resource: ${markdown}` }],
   };
 }

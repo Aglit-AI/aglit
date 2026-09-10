@@ -1,0 +1,44 @@
+import { readableToolSummary } from './readable-tool-summary';
+
+describe('readable tool summaries', () => {
+  it('extracts backend prose from serialized MCP results without internal fields', () => {
+    expect(
+      readableToolSummary({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              result: { message: 'Saved the document.', sessionId: 'private-session' },
+              toolExecutionId: 'internal-execution',
+            }),
+          },
+        ],
+      })
+    ).toBe('Saved the document.');
+  });
+
+  it('does not display metadata-only or truncated JSON payloads', () => {
+    expect(
+      readableToolSummary({
+        status: 'completed',
+        sessionId: 'private',
+        _meta: { message: 'debug' },
+      })
+    ).toBeNull();
+    expect(readableToolSummary('{"toolExecutionId":"internal"')).toBeNull();
+  });
+
+  it('keeps error details ahead of success prose and removes execution annotations', () => {
+    expect(
+      readableToolSummary({ error: { message: 'Document is read-only.' }, summary: 'Saved' })
+    ).toBe('Document is read-only.');
+    expect(readableToolSummary('Saved.\n\n[Tool Execution ID: internal]')).toBe('Saved.');
+  });
+
+  it('preserves plain text and bounds deeply nested payloads', () => {
+    expect(readableToolSummary('[Done] Saved the document.')).toBe('[Done] Saved the document.');
+    const cyclic: { result?: unknown } = {};
+    cyclic.result = cyclic;
+    expect(readableToolSummary(cyclic)).toBeNull();
+  });
+});

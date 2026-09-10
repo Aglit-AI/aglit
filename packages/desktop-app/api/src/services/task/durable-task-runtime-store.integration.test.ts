@@ -123,6 +123,22 @@ afterEach(async () => {
 });
 
 describe('durable task runtime SQLite worker integration', () => {
+  it('reads live employee capacity including queued and paused work without completed runs', async () => {
+    const backend = await createBackend();
+    for (const id of ['queued', 'starting', 'paused', 'finished']) await enqueue(backend, id, 1);
+    for (const id of ['starting', 'paused', 'finished']) await backend.taskRuntime('run.claim-id', {
+      runId: id, ownerId: 'capacity-owner', now: 2000, expiresAt: 5000,
+    });
+    await backend.taskRuntime('run.pause', { runId: 'paused', ownerId: 'capacity-owner', now: 2100 });
+    await backend.taskRuntime('run.finish', { runId: 'finished', ownerId: 'capacity-owner',
+      state: 'succeeded', eventKey: 'finished:succeeded', now: 2100 });
+    const rows = await backend.taskRuntime<RunRow[]>('run.list-capacity', { limit: 500 });
+    expect(rows.map(row => [row.id, row.state])).toEqual([
+      ['paused', 'paused'], ['queued', 'waiting'], ['starting', 'starting'],
+    ]);
+    expect(await backend.taskRuntime<RunRow[]>('run.list-capacity', { limit: 1 })).toHaveLength(1);
+  });
+
   it('migrates the pre-starting schema without losing queued runs', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-durable-legacy-'));
     roots.push(root);

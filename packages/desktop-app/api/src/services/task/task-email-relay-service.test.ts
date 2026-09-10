@@ -76,6 +76,25 @@ describe('TaskEmailRelayService', () => {
     jest.restoreAllMocks();
   });
 
+  it('bounds an oversized email debug log without copying it into another large file', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-debug-'));
+    const logPath = path.join(tempRoot, 'logs', 'email-relay-debug.log');
+    try {
+      fs.mkdirSync(path.dirname(logPath), { recursive: true });
+      fs.writeFileSync(logPath, '');
+      fs.truncateSync(logPath, 33 * 1024 * 1024);
+      const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+      (service as any).appendDebugLog('rotation-check', { recovered: true });
+      expect(fs.statSync(logPath).size).toBeLessThan(1024);
+      expect(fs.existsSync(`${logPath}.1`)).toBe(false);
+      expect(JSON.parse(fs.readFileSync(logPath, 'utf8'))).toEqual(
+        expect.objectContaining({ event: 'rotation-check', recovered: true })
+      );
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it('parses normalized email webhook payloads', () => {
     const service = new TaskEmailRelayService({} as any);
 

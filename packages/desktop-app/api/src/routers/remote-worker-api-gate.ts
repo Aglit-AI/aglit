@@ -31,14 +31,19 @@ export function isPublicRemoteHealthProbe(req: Pick<Request, 'method' | 'path'>)
  * headers can be supplied by a client reaching a public tunnel.
  */
 export function createRemoteWorkerApiGate(
-  verifyRequest: RemoteWorkerIdentityVerifier
+  verifyRequest: RemoteWorkerIdentityVerifier,
+  verifyEmployee?: (req: Request, res: Response) => Promise<boolean>
 ): RequestHandler {
-  return (req: Request, res: Response, next: NextFunction) => {
+  return async (req: Request, res: Response, next: NextFunction) => {
     if (isPublicRemoteHealthProbe(req)) {
       next();
       return;
     }
 
+    if (verifyEmployee && await verifyEmployee(req, res)) {
+      if (!res.headersSent) next();
+      return;
+    }
     const verified = verifyRequest(req, res);
     if (!verified.ok) {
       return;

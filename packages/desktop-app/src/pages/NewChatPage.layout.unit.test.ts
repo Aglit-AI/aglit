@@ -164,7 +164,7 @@ describe('NewChatPage stream and composer layout', () => {
       'readPreferredRemoteChatDesktopSnapshot(publicStreamExpansionSessionKey)'
     );
     expect(chatDialogSource).toContain(
-      'if (hasHandoffSnapshot || props.initialRemoteSurface === \'computer\') {\n      setHasExplicitPublicStreamExpansion(true);'
+      "if (hasHandoffSnapshot || props.initialRemoteSurface === 'computer') {\n      setHasExplicitPublicStreamExpansion(true);"
     );
   });
 
@@ -238,23 +238,17 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).not.toContain("'px-5 pb-0 pt-4 sm:px-7 sm:pb-0'");
   });
 
-  it('keeps the primary desktop live on compact and mobile surfaces', () => {
-    expect(newChatPageSource).toContain('const shouldUseCompactStreamStage = false;');
+  it('uses desktop thumbnails on narrow surfaces until explicitly expanded', () => {
+    expect(newChatPageSource).toContain('window.innerWidth <= 960');
+    expect(newChatPageSource).toContain('width <= COMPACT_STREAM_STAGE_MAX_WIDTH_PX');
     expect(newChatPageSource).toContain(
-      'expandedLiveStream ?? (shouldUseCompactStreamStage ? null : embeddedLiveStream)'
-    );
-    expect(newChatPageSource).toContain(
-      'attachmentSessionId === PENDING_NEW_CHAT_SESSION_KEY && !primaryStream.sessionId'
-    );
-    expect(newChatPageSource).toMatch(
-      /import\s*\{[\s\S]*?\bdetectMobileEmbed\b[\s\S]*?\}\s*from ['"](?:@\/|\.\.\/)utils\/mobileEmbed['"];/
+      'const shouldUseCompactStreamStage = isCompactStreamViewport && !expandedLiveStream;'
     );
     expect(newChatPageSource).toContain(
-      'liveStreams.find(isDesktopLiveStream) ?? liveStreams[0] ?? null'
+      '(shouldUseCompactStreamStage ? null : stableEmbeddedLiveStream)'
     );
-    expect(newChatPageSource).toContain('isRemoteScopedRoute || isMobileEmbeddedNewChat');
-    expect(newChatPageSource).not.toContain('compactThumbnailsOnly');
-    expect(newChatPageSource).not.toContain('new-chat-compact-stream-thumbnails');
+    expect(newChatPageSource).toContain('new-chat-compact-stream-thumbnails');
+    expect(chatDialogSource).toContain('{props.additionalStreamPreview}');
   });
 
   it('persists mobile composer drafts within the active device and workspace scope', () => {
@@ -596,7 +590,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain('if (isCompactStreamViewport) {');
     expect(newChatPageSource).toContain('setFullscreenLiveStreamId(streamId);');
     expect(newChatPageSource).toContain('handleFocusLiveStream(targetSessionId, streamId, {');
-    expect(newChatPageSource).toContain('onOpenStream={handleFocusLiveStream}');
+    expect(newChatPageSource).toContain('onOpenStream={handleOpenStreamFromStage}');
   });
 
   it('suppresses the nested public stream pane inside the outer chat drawer', () => {
@@ -628,10 +622,18 @@ describe('NewChatPage stream and composer layout', () => {
       indexCss.slice(standaloneOpenStageIndex),
       '.aglit-new-chat-stream-stage.is-chat-open {'
     );
-    const fullscreenOpenStageRule = readRule(
-      '.aglit-new-chat-desktop-frame.is-stream-fullscreen.is-chat-open\n  .aglit-new-chat-stream-stage.is-chat-open {'
+    const fullscreenDesktopRules = readBlock(
+      indexCss,
+      '@media (min-width: 961px) {\n  .aglit-new-chat-desktop-frame.is-stream-fullscreen.is-chat-open'
     );
-    const drawerRule = readRule('.aglit-new-chat-drawer {');
+    const fullscreenOpenStageRule = readBlock(
+      fullscreenDesktopRules,
+      '.aglit-new-chat-desktop-frame.is-stream-fullscreen.is-chat-open\n    .aglit-new-chat-stream-stage.is-chat-open {'
+    );
+    const drawerRule = readBlock(
+      indexCss.slice(indexCss.search(/^\.aglit-new-chat-drawer \{/m)),
+      '.aglit-new-chat-drawer {'
+    );
 
     expect(openStageRule).toContain(
       'right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem))'

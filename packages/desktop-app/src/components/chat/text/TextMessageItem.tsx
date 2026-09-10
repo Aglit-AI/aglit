@@ -55,9 +55,12 @@ import {
 } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import { TimelineToolPreviewProvider } from '../tool-previews/TimelineToolPreviewContext';
+import { PersistentEmployeeTaskCards, isEmployeeTaskExecution } from './PersistentEmployeeTaskCards';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
+import { AGENT_INPUT_CARD_CLASS_NAME, ChatCard } from './ChatCard';
 import { WaitPreviewBadge, isWaitPreviewExecution } from './WaitPreviewBadge';
 import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
+import { getChatCardKind, isAgentOutputCard } from './chatCardModel';
 import {
   collectAssistantMessageAttachments,
   resolveCompletedTodoProofItemsFromMetadata,
@@ -233,7 +236,9 @@ const isPersistentFilePreviewExecution = (execution: ToolExecutionRecord): boole
   return (
     FILE_VIEW_TOOL_IDS.has(normalizedToolId) ||
     (normalizedToolId === 'p1_file' &&
-      ['view', 'search', 'search_paths', 'search_content'].includes(fileAction ?? ''))
+      ['view', 'search', 'search_paths', 'search_content', 'update', 'patch', 'revert'].includes(
+        fileAction ?? ''
+      ))
   );
 };
 
@@ -352,73 +357,6 @@ const resolveSubtaskIconPresentation = (subtask: SubsessionSummary) => {
       ? null
       : resolveCoreToolPillGlyph(resolvedToolId, 'h-3 w-3 shrink-0 text-sky-100'),
   };
-};
-
-const isDedicatedTerminalPreviewExecution = (tool: ToolExecutionRecord): boolean => {
-  const metadata = getRecord(tool.metadata);
-  const normalizedToolId = normalizeToolIdentifier(
-    tool.toolId ||
-      tool.toolName ||
-      (typeof metadata?.resolvedToolId === 'string' ? metadata.resolvedToolId : '')
-  );
-  return normalizedToolId === 'p1_terminal' || normalizedToolId.startsWith('p1_terminal_');
-};
-
-const ASSISTANT_CARD_SESSION_TOOL_PREVIEW_LOOKBACK_MS = 10 * 60 * 1000;
-const ASSISTANT_CARD_SESSION_TOOL_PREVIEW_LOOKAHEAD_MS = 2 * 60 * 1000;
-
-const resolveToolExecutionTimestamp = (tool: ToolExecutionRecord): number | null => {
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  return (
-    toTimestampValue(tool.timestamp as Date | string | number | undefined) ??
-    toTimestampValue(tool.startedAt as Date | string | number | undefined) ??
-    toTimestampValue(metadata?.startedAt as Date | string | number | undefined) ??
-    toTimestampValue(metadata?.startTime as Date | string | number | undefined) ??
-    toTimestampValue(metadata?.requestedAt as Date | string | number | undefined) ??
-    toTimestampValue(metadata?.createdAt as Date | string | number | undefined)
-  );
-};
-
-const resolveSessionLevelAssistantPreviewTool = (
-  message: AssistantChainMessage,
-  session: SessionConversation
-): ToolExecutionRecord | null => {
-  const messageTimestamp = toTimestampValue(message.timestamp);
-  if (messageTimestamp === null) {
-    return null;
-  }
-
-  let bestTool: ToolExecutionRecord | null = null;
-  let bestDelta = Number.POSITIVE_INFINITY;
-  for (const tool of session.toolExecutions ?? []) {
-    if (
-      !tool ||
-      !hasFormattedView(tool) ||
-      (isToolExecutionHiddenFromPill(tool) && !isDedicatedTerminalPreviewExecution(tool))
-    ) {
-      continue;
-    }
-    const toolTimestamp = resolveToolExecutionTimestamp(tool);
-    if (toolTimestamp === null) {
-      continue;
-    }
-    const delta = toolTimestamp - messageTimestamp;
-    if (
-      delta < -ASSISTANT_CARD_SESSION_TOOL_PREVIEW_LOOKBACK_MS ||
-      delta > ASSISTANT_CARD_SESSION_TOOL_PREVIEW_LOOKAHEAD_MS
-    ) {
-      continue;
-    }
-    const distance = Math.abs(delta);
-    if (distance < bestDelta) {
-      bestDelta = distance;
-      bestTool = tool;
-    }
-  }
-  return bestTool;
 };
 
 const formatAttachmentUrl = (
@@ -813,6 +751,7 @@ export const MessageItem = memo(function MessageItem({
   compactSpacing = false,
 }: MessageItemProps) {
   const message = item.data;
+  const cardKind = getChatCardKind(message);
   const author = getMessageAuthor(message);
   const isAgentFollowUp = message.role === 'user' && Boolean(author);
   const isReviewerMessage = author?.role === 'reviewer';
@@ -826,7 +765,7 @@ export const MessageItem = memo(function MessageItem({
   const isLatestAssistant = Boolean(
     isAssistantMessage && isSameAssistantMessage(message, latestAssistantMessage)
   );
-  const isCardInteractive = Boolean(isAssistantMessage && onAssistantCardClick);
+  const isCardInteractive = Boolean(cardKind === 'thought' && onAssistantCardClick);
   const assistantMessageKey = useMemo(() => {
     if (!isAssistantMessage) {
       return null;
@@ -845,45 +784,17 @@ export const MessageItem = memo(function MessageItem({
       : compactSpacing
         ? 'flex justify-end px-1'
         : 'flex justify-end px-1 sm:px-3';
-  const baseBubbleClass = isAgentFollowUp || isReviewerMessage
-    ? 'chat-message-font w-full max-w-[640px] rounded-xl border border-violet-200 bg-violet-50/60 px-4 py-3 break-words text-neutral-800'
-    : isAssistantMessage
-      ? isCardInteractive
-        ? 'chat-message-assistant-plain chat-dialog-card-interactive chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden'
-        : 'chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-shadow'
-      : 'chat-message-user-bubble chat-message-font w-full min-w-0 max-w-[640px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden';
+  const baseBubbleClass =
+    isAgentFollowUp || isReviewerMessage
+      ? AGENT_INPUT_CARD_CLASS_NAME
+      : isAssistantMessage
+        ? isCardInteractive
+          ? 'chat-message-assistant-plain chat-dialog-card-interactive chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden'
+          : 'chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-shadow'
+        : 'chat-message-user-bubble chat-message-font w-full min-w-0 max-w-[640px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden';
   const bubbleClass = [baseBubbleClass, isCardInteractive ? 'cursor-pointer' : '']
     .filter(Boolean)
     .join(' ');
-
-  const handleAssistantClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement | null;
-    // Clicking links/buttons inside a message should not open reasoning dialog.
-    const interactiveTarget = target?.closest(
-      'a,button,input,textarea,select,label,[role="button"],[data-prevent-assistant-dialog]'
-    );
-
-    if (interactiveTarget && interactiveTarget !== event.currentTarget) {
-      return;
-    }
-    if (!isCardInteractive || !onAssistantCardClick || !assistantMessageKey) {
-      return;
-    }
-    onAssistantCardClick(assistantMessageKey, message as AssistantChainMessage);
-  };
-
-  const handleAssistantKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!isCardInteractive) {
-      return;
-    }
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      if (!onAssistantCardClick || !assistantMessageKey) {
-        return;
-      }
-      onAssistantCardClick(assistantMessageKey, message as AssistantChainMessage);
-    }
-  };
 
   const iconNode =
     isAssistantMessage || isAgentFollowUp ? (
@@ -897,7 +808,6 @@ export const MessageItem = memo(function MessageItem({
   const labelText =
     author?.displayName || (isAssistantMessage ? agentName || session.agentName : 'You');
 
-  const messageType = (message as any)?.messageType as 'thought' | 'message' | undefined;
   const messageMetadata =
     message?.metadata && typeof message.metadata === 'object'
       ? (message.metadata as Record<string, unknown>)
@@ -906,62 +816,15 @@ export const MessageItem = memo(function MessageItem({
     () => collectAssistantMessageAttachments(message.attachments, messageMetadata),
     [message.attachments, messageMetadata]
   );
-  const metadataMessageType =
-    typeof messageMetadata?.messageType === 'string'
-      ? messageMetadata.messageType.trim().toLowerCase()
-      : '';
-  const hasPendingRespondToUser = useMemo(() => {
-    if (!isAssistantMessage) {
-      return false;
-    }
-    return (message.tools || []).some(tool => {
-      const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
-      if (normalizedToolId !== 'p1_system') {
-        return false;
-      }
-      const toolArgs = tool.arguments as Record<string, unknown> | undefined;
-      const toolAction =
-        typeof toolArgs?.action === 'string'
-          ? toolArgs.action
-          : typeof (tool.metadata as Record<string, unknown> | undefined)?.action === 'string'
-            ? ((tool.metadata as Record<string, unknown>)?.action as string)
-            : '';
-      if (toolAction !== 'respond_to_user') {
-        return false;
-      }
-      const finalMessage =
-        typeof toolArgs?.finalMessage === 'string'
-          ? toolArgs.finalMessage.trim()
-          : typeof (tool.result as Record<string, unknown> | undefined)?.finalMessage === 'string'
-            ? ((tool.result as Record<string, unknown>)?.finalMessage as string).trim()
-            : '';
-      if (finalMessage) {
-        return false;
-      }
-      return isToolExecutionPendingOrExecuting(tool);
-    });
-  }, [isAssistantMessage, message.tools]);
-  const isFinalMessage =
-    isAssistantMessage &&
-    (messageType === 'message' ||
-      metadataMessageType === 'message' ||
-      messageMetadata?.fromRespondToUserTool === true ||
-      messageMetadata?.fromRequestClarificationTool === true ||
-      messageMetadata?.fromSpeakTool === true ||
-      messageMetadata?.fromVoiceSpeech === true);
+  const isFinalMessage = isAgentOutputCard(cardKind);
   const hasAttachedResponseOnlyFinalization =
     isAssistantMessage &&
     (messageMetadata?.fromRespondToUserTool === true ||
       messageMetadata?.fromRequestClarificationTool === true ||
       tools.some(isResponseOnlySystemExecution));
-  const isTodoCompletionCard =
-    isAssistantMessage &&
-    (messageMetadata?.fromTodoCompletedTool === true ||
-      messageMetadata?.source === 'todo_completed');
-  const isRespondToUserReply =
-    isAssistantMessage &&
-    (messageMetadata?.fromRespondToUserTool === true ||
-      messageMetadata?.source === 'respond_to_user');
+  const isTodoCompletionCard = cardKind === 'todo-completion';
+  const isRespondToUserReply = cardKind === 'reply';
+  const isRequestClarificationReply = cardKind === 'clarification';
   const completedTodoProofItems = useMemo(() => {
     // Green completion chrome is reserved for todo cards. A task-complete
     // respond_to_user reply is the final card and must not grow a nested banner.
@@ -970,8 +833,8 @@ export const MessageItem = memo(function MessageItem({
   }, [isRespondToUserReply, isTodoCompletionCard, messageMetadata, truncateToOneLine]);
   const isTodoCompletedOnlyCard =
     isAssistantMessage && completedTodoProofItems.length > 0 && !messageText.trim();
-  const resolvedBubbleClass = isTodoCompletedOnlyCard ? 'w-full break-words relative' : bubbleClass;
-  const isTodoCardInteractive = isCardInteractive && !isTodoCompletedOnlyCard;
+  const resolvedBubbleClass =
+    isTodoCompletedOnlyCard ? 'w-full break-words relative' : bubbleClass;
   const completionProofAssetIdentities = useMemo(
     () =>
       new Set(
@@ -1005,13 +868,7 @@ export const MessageItem = memo(function MessageItem({
       }),
     [attachments, completionProofAssetIdentities, inlineMessageMediaIdentities]
   );
-  const isExplicitThought =
-    isAssistantMessage &&
-    (messageType === 'thought' ||
-      metadataMessageType === 'thought' ||
-      messageMetadata?.isReasoning === true);
-  const suppressThinkingStyle = isAssistantMessage && isLatestAssistant && hasPendingRespondToUser;
-  const isThought = isExplicitThought && !isFinalMessage && !suppressThinkingStyle;
+  const isThought = cardKind === 'thought';
   const isActiveThinkingAssistant = Boolean(
     isThought && isLatestAssistant && isSessionActive && !wasSessionManuallyStopped
   );
@@ -1091,9 +948,10 @@ export const MessageItem = memo(function MessageItem({
     [buildExecutionFromPendingApproval, isLatestAssistant, pendingToolApproval]
   );
   const isResponseOnlyCard =
-    isFinalMessage ||
-    hasAttachedResponseOnlyFinalization ||
-    isResponseOnlySystemExecution(pendingResponseOnlyExecution);
+    cardKind !== 'thought' &&
+    (isFinalMessage ||
+      hasAttachedResponseOnlyFinalization ||
+      isResponseOnlySystemExecution(pendingResponseOnlyExecution));
   const previousToolCountRef = useRef<number>(0);
   const wasToolScrollAtEndRef = useRef(true);
   const lastToolScrollLeftRef = useRef(0);
@@ -1130,35 +988,40 @@ export const MessageItem = memo(function MessageItem({
     () => toolPillEntries.map(entry => entry.pillTool),
     [toolPillEntries]
   );
+  const latestFileEditPreviewTool = useMemo(() => {
+    if (!isAssistantMessage || truncateToOneLine) return null;
+    for (let index = toolPillDisplayTargets.length - 1; index >= 0; index -= 1) {
+      const tool = toolPillDisplayTargets[index];
+      const action = getRecord(tool.arguments)?.action;
+      if (
+        isPersistentFilePreviewExecution(tool) &&
+        (action === 'update' || action === 'patch' || action === 'revert') &&
+        hasMeaningfulInlineFormattedPreview(tool)
+      ) {
+        return tool;
+      }
+    }
+    return null;
+  }, [isAssistantMessage, toolPillDisplayTargets, truncateToOneLine]);
   const rawFormattedPreviewTool = useMemo(() => {
-    if (!isAssistantMessage || truncateToOneLine || isResponseOnlyCard) {
+    if (!isAssistantMessage || truncateToOneLine) {
       return null;
     }
     for (let index = toolPillDisplayTargets.length - 1; index >= 0; index -= 1) {
       const candidate = toolPillDisplayTargets[index];
       if (
         candidate &&
+        !isEmployeeTaskExecution(candidate) &&
         (!isFinalMessage || isPersistentFilePreviewExecution(candidate)) &&
         hasMeaningfulInlineFormattedPreview(candidate)
       ) {
         return candidate;
       }
     }
-    const sessionPreviewTool = resolveSessionLevelAssistantPreviewTool(message, session);
-    return sessionPreviewTool &&
-      (!isFinalMessage || isPersistentFilePreviewExecution(sessionPreviewTool)) &&
-      hasMeaningfulInlineFormattedPreview(sessionPreviewTool)
-      ? sessionPreviewTool
-      : null;
-  }, [
-    isAssistantMessage,
-    isFinalMessage,
-    isResponseOnlyCard,
-    message,
-    session,
-    toolPillDisplayTargets,
-    truncateToOneLine,
-  ]);
+    // Timeline grouping owns tool-to-thought association. A nearby session tool may
+    // belong to another thought or a todo update, so it is not a preview fallback.
+    return null;
+  }, [isAssistantMessage, isFinalMessage, toolPillDisplayTargets, truncateToOneLine]);
   const rawFormattedPreviewToolKey = rawFormattedPreviewTool
     ? resolveToolExecutionKey(rawFormattedPreviewTool, 'formatted-preview')
     : null;
@@ -1177,24 +1040,8 @@ export const MessageItem = memo(function MessageItem({
       const tool = toolPillDisplayTargets[previous];
       if (!isWaitPreviewExecution(tool) && hasMeaningfulInlineFormattedPreview(tool)) return tool;
     }
-    const waitTime = resolveToolExecutionTimestamp(formattedPreviewTool!);
-    if (waitTime === null) return null;
-    return (
-      [...(session.toolExecutions ?? [])]
-        .filter(
-          tool =>
-            !isWaitPreviewExecution(tool) &&
-            !isToolExecutionHiddenFromPill(tool) &&
-            hasMeaningfulInlineFormattedPreview(tool) &&
-            resolveToolExecutionTimestamp(tool) !== null &&
-            resolveToolExecutionTimestamp(tool)! <= waitTime
-        )
-        .sort(
-          (left, right) =>
-            (resolveToolExecutionTimestamp(right) ?? 0) - (resolveToolExecutionTimestamp(left) ?? 0)
-        )[0] ?? null
-    );
-  }, [formattedPreviewTool, toolPillDisplayTargets, session.toolExecutions]);
+    return null;
+  }, [formattedPreviewTool, toolPillDisplayTargets]);
   const formattedPreviewShownAtRef = useRef<number>(rawFormattedPreviewToolKey ? Date.now() : 0);
   const userPinnedPreviewKeyRef = useRef<string | null>(null);
 
@@ -1382,14 +1229,15 @@ export const MessageItem = memo(function MessageItem({
 
   return (
     <div className={containerClass}>
-      <div
+      <ChatCard
+        kind={cardKind}
         className={resolvedBubbleClass}
         data-message-author={author?.id}
         data-agent-follow-up={isAgentFollowUp || undefined}
-        role={isTodoCardInteractive ? 'button' : undefined}
-        tabIndex={isTodoCardInteractive ? 0 : undefined}
-        onClick={isTodoCardInteractive ? handleAssistantClick : undefined}
-        onKeyDown={isTodoCardInteractive ? handleAssistantKeyDown : undefined}
+        data-input-request-card={isRequestClarificationReply || undefined}
+        onOpenReasoning={assistantMessageKey && onAssistantCardClick
+          ? () => onAssistantCardClick(assistantMessageKey, message as AssistantChainMessage)
+          : undefined}
       >
         <div
           className="relative z-10"
@@ -1542,8 +1390,13 @@ export const MessageItem = memo(function MessageItem({
 
           <AttachmentList session={session} attachments={visibleAttachments} />
 
+          {isAssistantMessage ? (
+            <PersistentEmployeeTaskCards tools={toolDisplayList} sessionTools={session.toolExecutions ?? tools}
+              projectedCards={session.sessionContext?.employeeTaskCards} />
+          ) : null}
+
           {(() => {
-            if (isResponseOnlyCard) {
+            if (isResponseOnlyCard && !formattedPreviewTool) {
               return null;
             }
             const hasPendingTool = Boolean(
@@ -1585,10 +1438,9 @@ export const MessageItem = memo(function MessageItem({
                     ];
                   })()
                 : [];
-            const renderedPillEntries = [
-              ...toolPillEntries,
-              ...(isFinalMessage ? [] : syntheticToolPillEntries),
-            ];
+            const renderedPillEntries = isResponseOnlyCard
+              ? []
+              : [...toolPillEntries, ...(isFinalMessage ? [] : syntheticToolPillEntries)];
             const showToolsSection =
               renderedPillEntries.length > 0 || Boolean(formattedPreviewTool);
 
@@ -1639,13 +1491,39 @@ export const MessageItem = memo(function MessageItem({
                     })}
                   </div>
                 ) : null}
+                {latestFileEditPreviewTool &&
+                (!formattedPreviewTool ||
+                  resolveToolExecutionKey(latestFileEditPreviewTool, 'formatted-preview') !==
+                    resolveToolExecutionKey(
+                      retainedWaitPreview ?? formattedPreviewTool,
+                      'formatted-preview'
+                    )) ? (
+                  <div
+                    data-prevent-assistant-dialog
+                    data-timeline-tool-preview-card
+                    data-retained-file-edit-preview
+                    className={`relative mt-3 w-full max-w-[56rem] overflow-hidden rounded-[14px] text-neutral-900 ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
+                  >
+                    <div className="h-full overflow-hidden">
+                      <TimelineToolPreviewProvider>
+                        <FormattedToolRequestAndResponse
+                          execution={latestFileEditPreviewTool}
+                          showRequest={true}
+                          showResponse={true}
+                          sessionId={session.id}
+                        />
+                      </TimelineToolPreviewProvider>
+                    </div>
+                  </div>
+                ) : null}
                 {formattedPreviewTool ? (
                   <div
                     data-prevent-assistant-dialog
                     data-timeline-tool-preview-card
-                    className={`relative mt-3 w-full max-w-[56rem] overflow-hidden rounded-[14px] text-neutral-900 ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
+                    data-wait-preview={isWaitPreviewExecution(formattedPreviewTool) || undefined}
+                    className={`relative mt-3 w-full overflow-hidden rounded-[14px] text-neutral-900 ${isWaitPreviewExecution(formattedPreviewTool) ? 'bg-neutral-50 ring-1 ring-inset ring-neutral-200' : 'max-w-[56rem]'} ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
                   >
-                    <div className="h-full overflow-hidden">
+                    <div className="h-full max-w-[56rem] overflow-hidden">
                       <TimelineToolPreviewProvider>
                         <FormattedToolRequestAndResponse
                           execution={retainedWaitPreview ?? formattedPreviewTool}
@@ -1655,7 +1533,9 @@ export const MessageItem = memo(function MessageItem({
                         />
                       </TimelineToolPreviewProvider>
                     </div>
-                    {retainedWaitPreview && <WaitPreviewBadge execution={formattedPreviewTool} />}
+                    {isWaitPreviewExecution(formattedPreviewTool) && (
+                      <WaitPreviewBadge execution={formattedPreviewTool} />
+                    )}
                   </div>
                 ) : null}
               </>
@@ -1689,7 +1569,7 @@ export const MessageItem = memo(function MessageItem({
             </button>
           ) : null}
         </div>
-      </div>
+      </ChatCard>
     </div>
   );
 });

@@ -38,6 +38,7 @@ import {
   requesterEmailFromSession,
 } from '../../../utils/sessionParticipants';
 import { ChatDialog } from '../dialog/ChatDialog';
+import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
 import { IdentityBoundedQueue } from './identityBoundedQueue';
@@ -134,6 +135,25 @@ const MiniChat = memo(function MiniChat({
     () => typeof window === 'undefined' || typeof window.IntersectionObserver === 'undefined'
   );
   const [keepRuntimeMountedWhileHidden, setKeepRuntimeMountedWhileHidden] = useState(false);
+  const participantInventory = useAssignedStreamDevices({
+    enabled: isDocumentVisible && isRuntimeSurfaceVisible && !minimized,
+    sessionId: chat.sessionId,
+    agentId: chat.agentId,
+    workspaceId: chat.workspaceId,
+    deviceId: chat.deviceId,
+  });
+  useEffect(() => {
+    if (!participantInventory.participants.length) return;
+    const participants = participantInventory.participants.map(participant => ({
+      id: participant.agentId,
+      name: participant.displayName,
+      imageUrl: null,
+      ...(typeof participant.isActive === 'boolean' ? { isActive: participant.isActive } : {}),
+    }));
+    if (JSON.stringify(chat.participants) !== JSON.stringify(participants)) {
+      updateChat(chat.sessionId, { participants });
+    }
+  }, [participantInventory.participants, chat.participants, chat.sessionId, updateChat]);
   const [authoritativeHydrationScopeKey, setAuthoritativeHydrationScopeKey] = useState<
     string | null
   >(null);
@@ -465,6 +485,7 @@ const MiniChat = memo(function MiniChat({
   return (
     <article
       ref={articleRef}
+      data-chat-session-id={chat.sessionId}
       data-chat-runtime-mounted={shouldMountRuntimeSurface ? 'true' : 'false'}
       style={{ viewTransitionName: chatPresentationTransitionName(chat.sessionId) }}
       className={`aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
@@ -478,7 +499,7 @@ const MiniChat = memo(function MiniChat({
         chat={renderedChat}
         density="mini"
         attention={attention}
-        active={isSessionActive}
+        active={isSessionActive || participantInventory.participants.some(participant => participant.isActive)}
         onExpand={minimized ? undefined : () => onExpand(renderedChat)}
         onMinimize={minimized ? undefined : () => onMinimize(renderedChat)}
         onRestore={minimized ? () => onRestore(renderedChat) : undefined}
@@ -534,6 +555,9 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const previousChatIdsRef = useRef(new Set(chats.map(chat => chat.sessionId)));
   const previousLastChatIdRef = useRef(chats.at(-1)?.sessionId ?? null);
+  const previousMinimizedRef = useRef(
+    new Map(chats.map(chat => [chat.sessionId, chat.minimized === true]))
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -560,15 +584,42 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
     const lastChatId = chats.at(-1)?.sessionId ?? null;
     const hasReorderedRightmostChat =
       chats.length === previousChatIds.size && lastChatId !== previousLastChatIdRef.current;
+    const restoredChat = [...chats]
+      .reverse()
+      .find(
+        chat => previousMinimizedRef.current.get(chat.sessionId) === true && chat.minimized !== true
+      );
     previousChatIdsRef.current = new Set(chats.map(chat => chat.sessionId));
     previousLastChatIdRef.current = lastChatId;
+    previousMinimizedRef.current = new Map(
+      chats.map(chat => [chat.sessionId, chat.minimized === true])
+    );
 
-    if (!hasNewChat && !hasReorderedRightmostChat) {
+    if (!hasNewChat && !hasReorderedRightmostChat && !restoredChat) {
       return;
     }
 
     const scrollContainer = scrollContainerRef.current;
-    scrollContainer?.scrollTo({ left: scrollContainer.scrollWidth, behavior: 'smooth' });
+    if (hasNewChat || hasReorderedRightmostChat) {
+      scrollContainer?.scrollTo({ left: scrollContainer.scrollWidth, behavior: 'smooth' });
+      return;
+    }
+    const targetId = restoredChat?.sessionId;
+    const target = Array.from(
+      scrollContainer?.querySelectorAll<HTMLElement>('[data-chat-session-id]') ?? []
+    ).find(element => element.dataset.chatSessionId === targetId);
+    if (scrollContainer && target) {
+      const viewport = scrollContainer.getBoundingClientRect();
+      const card = target.getBoundingClientRect();
+      const delta =
+        card.right > viewport.right
+          ? card.right - viewport.right
+          : card.left < viewport.left
+            ? card.left - viewport.left
+            : 0;
+      if (delta)
+        scrollContainer.scrollTo({ left: scrollContainer.scrollLeft + delta, behavior: 'smooth' });
+    }
   }, [chats]);
 
   if (chats.length === 0 || !floatingChatViewport) {

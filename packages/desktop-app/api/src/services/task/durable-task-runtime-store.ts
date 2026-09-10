@@ -316,7 +316,7 @@ export class DurableTaskRuntimeStore {
 
   pauseUntil(input: {
     runId: string;
-    ownerId: string;
+    ownerId: string | null;
     reason: string;
     condition: Record<string, unknown>;
     resourceKey?: string;
@@ -413,6 +413,12 @@ export class DurableTaskRuntimeStore {
     return rows.map(row => mapRun(row)!);
   }
 
+  /** Bounded live workload read; includes waiting work omitted by listActive. */
+  async listCapacityRuns(limit = 500): Promise<DurableTaskRun[]> {
+    const rows = await this.storage.taskRuntime<RuntimeRunRow[]>('run.list-capacity', { limit });
+    return rows.map(row => mapRun(row)!);
+  }
+
   async listActive(limit = 100): Promise<DurableTaskRun[]> {
     const rows = await this.storage.taskRuntime<RuntimeRunRow[]>('run.list-active', { limit });
     return rows.map(row => mapRun(row)!);
@@ -445,6 +451,21 @@ export class DurableTaskRuntimeStore {
       taskId,
     });
     return mapRun(row);
+  }
+
+  async listRecentEvents(input: {
+    type: string;
+    since: number;
+    afterSequence?: number;
+  }): Promise<DurableTaskRuntimeEvent[]> {
+    const rows = await this.storage.taskRuntime<Array<Parameters<typeof mapEvent>[0]>>(
+      'event.list-recent',
+      input
+    );
+    return rows.flatMap(row => {
+      const event = mapEvent(row);
+      return event ? [event] : [];
+    });
   }
 
   async getEvent(idempotencyKey: string): Promise<DurableTaskRuntimeEvent | null> {

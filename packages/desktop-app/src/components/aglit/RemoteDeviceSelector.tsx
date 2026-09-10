@@ -1,3 +1,4 @@
+import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -6,6 +7,8 @@ import { ChevronDown, Cpu, HardDrive, MemoryStick, MonitorSmartphone } from 'luc
 
 export interface RemoteHeaderDeviceOption {
   deviceId: string;
+  employeeTeam?: components['schemas']['PublicApiRemoteDesktopDevice']['employeeTeam'];
+  attachedDevices?: components['schemas']['PublicApiRemoteDesktopDevice']['attachedDevices'];
   deviceName: string;
   agentEmailBoxes?: Array<{
     agentId?: string;

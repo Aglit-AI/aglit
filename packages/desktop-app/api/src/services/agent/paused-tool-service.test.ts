@@ -390,6 +390,21 @@ describe('PausedToolService pending-approval session sync', () => {
     ]);
   });
 
+  it('does not register a waiter for an already-disconnected caller', async () => {
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+    service.registerPendingApproval(buildEntry());
+    const controller = new AbortController();
+    controller.abort();
+    await expect(service.waitForApprovalResolution('approval-1', {
+      pollerKind: 'dependency_waiter', abortSignal: controller.signal,
+    })).resolves.toEqual({ status: 'aborted' });
+    expect(service.hasActivePoller('approval-1')).toBe(false);
+    expect((service as any).approvalResolvers.size).toBe(0);
+    expect(service.getPendingApproval('approval-1')?.status).toBe('pending');
+  });
+
   it('keeps the execution owner registered when a dependency waiter aborts', async () => {
     const { storage } = createStorageMock();
     const service = new PausedToolService(storage as any);

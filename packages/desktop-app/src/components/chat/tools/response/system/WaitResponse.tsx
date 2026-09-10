@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from 'react';
 
 import { ToolLiveStreamPreview } from '../../../live-stream/ToolLiveStreamPreview';
+import { useIsTimelineToolPreview } from '../../../tool-previews/TimelineToolPreviewContext';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 /** Actual tool output format from wait-tool.ts */
@@ -11,10 +12,13 @@ interface WaitToolOutput {
   effectiveSeconds?: number;
   isExecuting?: boolean;
   timedOut?: boolean;
+  statusLabel?: string;
+  statusDetail?: string;
 }
 
 /** Response preview for p1_system_wait - shows how long the agent waited */
 export const WaitResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
+  const isTimelinePreview = useIsTimelineToolPreview();
   const streamId = typeof args.stream_id === 'string' ? args.stream_id.trim() : '';
   const typedResult = extractTypedOutput<WaitToolOutput>(result, _meta);
   const actualSeconds =
@@ -32,7 +36,26 @@ export const WaitResponse = memo(({ args, result, isError, _meta }: ToolResponse
           ? args.seconds
           : null;
   const stillWaiting = !isError && typedResult?.isExecuting === true;
-  const success = !isError && !stillWaiting && actualSeconds !== null;
+  // Compact history retains the backend's safe opening paragraph, not its metadata.
+  // Never render the instruction/mailbox paragraphs that follow it.
+  const summary =
+    typeof result === 'string' && !/^[\[{]/.test(result.trimStart())
+      ? result.trim().split(/\n\s*\n/, 1)[0]
+      : '';
+  const [summaryTitle, ...summaryLines] = summary.split('\n');
+  const statusLabel =
+    typedResult?.statusLabel ||
+    summaryTitle ||
+    _meta?.actionLabel ||
+    (isError
+      ? 'Wait did not complete'
+      : stillWaiting
+        ? 'Still waiting'
+        : actualSeconds !== null
+          ? `Waited ${actualSeconds.toFixed(1)}s`
+          : `Waiting ${(requestedSeconds ?? 0).toFixed(1)}s`);
+  const statusDetail = typedResult?.statusDetail || summaryLines.join('\n');
+
   const initialRemaining = Math.max(0, Math.ceil((requestedSeconds ?? 0) - (actualSeconds ?? 0)));
   const [remaining, setRemaining] = useState(initialRemaining);
 
@@ -65,38 +88,31 @@ export const WaitResponse = memo(({ args, result, isError, _meta }: ToolResponse
           maxHeight="120px"
           emptyLabel="Waiting for the first live update…"
         />
-        <div
-          className={`pointer-events-none absolute bottom-2 left-2 rounded-full border px-2 py-1 text-[10px] font-medium shadow-sm backdrop-blur-sm ${
-            isError
-              ? 'border-rose-200/30 bg-rose-950/80 text-rose-100'
-              : 'border-white/20 bg-black/75 text-white'
-          }`}
-        >
-          {statusLabel}
-        </div>
+        {!isTimelinePreview && (
+          <div
+            className={`pointer-events-none absolute top-2 right-2 rounded-full border px-2 py-1 text-[10px] font-medium shadow-sm backdrop-blur-sm ${
+              isError
+                ? 'border-rose-200/30 bg-rose-950/80 text-rose-100'
+                : 'border-white/20 bg-black/75 text-white'
+            }`}
+          >
+            {statusLabel}
+          </div>
+        )}
       </div>
     );
   }
 
   return (
-    <div className="flex h-[120px] flex-col items-center justify-center gap-2 text-center text-neutral-900">
-      {stillWaiting ? (
-        <>
-          <div className="text-2xl font-semibold tabular-nums">{remaining}s</div>
-          <div className="text-xs font-medium">Continuing automatically</div>
-          <div className="text-[10px] text-neutral-500">
-            Want a different approach? Send a follow-up.
-          </div>
-        </>
-      ) : (
-        <div className={`text-sm font-medium ${isError ? 'text-rose-600' : ''}`}>
-          {isError
-            ? 'Wait did not complete'
-            : success
-              ? `Continued after ${actualSeconds.toFixed(1)}s`
-              : 'Continuing'}
+    <div data-wait-response className="space-y-1 px-3 py-3 text-left text-neutral-900">
+      {statusLabel ? (
+        <div className={`pr-28 text-xs font-medium ${isError ? 'text-rose-600' : ''}`}>
+          {statusLabel}
         </div>
-      )}
+      ) : null}
+      {statusDetail ? (
+        <div className="text-xs leading-relaxed text-neutral-600">{statusDetail}</div>
+      ) : null}
     </div>
   );
 });

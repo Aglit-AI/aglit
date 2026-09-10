@@ -212,3 +212,16 @@ describe('tool preview focus', () => {
     );
   });
 });
+
+
+it('routes participant focus through the source device and workspace', async () => {
+  await focusToolPreviewTarget({
+    target: { kind: 'browser-tab', tabId: 123 }, agentId: 'employee',
+    sessionId: 'employee-session', workspaceId: 'workspace', deviceId: 'employee-device',
+  });
+  expect(p1_browserTools.browser).toHaveBeenLastCalledWith(
+    expect.objectContaining({ action: 'switch_tab', tabId: 123 }), expect.any(String),
+    expect.objectContaining({ agentId: 'employee', sessionId: 'employee-session',
+      workspaceId: 'workspace', deviceId: 'employee-device' }),
+  );
+});

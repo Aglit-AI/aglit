@@ -6,10 +6,10 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import {
-  isNativeApprovalPausedAction,
   LiveStream,
   SessionPausedAction,
   ToolExecutionRecord,
+  isNativeApprovalPausedAction,
 } from '@aglit-ai/types';
 import { Code2, FileText, Image } from 'lucide-react';
 
@@ -27,6 +27,7 @@ import {
   hasMeaningfulFormattedRequest,
 } from './FormattedToolRequestAndResponse';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
+import { isTerminalTranscriptPath } from './live-stream/terminalAssetPath';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { ToolPillDisplay } from './shared/ToolPillDisplay';
 import { formatToolPresentationCaption } from './shared/ToolTitle';
@@ -640,9 +641,15 @@ function ToolDetailDialogComponent({
     }
   }, [developerModeEnabled, preferredRequestViewMode, viewMode]);
 
+  const preferredResponseViewMode =
+    hasResult &&
+    (!afterFrameSrc || isTerminalTranscriptPath(afterFrameSrc)) &&
+    responseExecution?.metadata?.isExecuting !== true
+      ? 'formatted'
+      : preferredRequestViewMode;
   useEffect(() => {
-    setViewMode(preferredRequestViewMode);
-  }, [dialogId, preferredRequestViewMode]);
+    setViewMode(activeTab === 'response' ? preferredResponseViewMode : preferredRequestViewMode);
+  }, [dialogId, activeTab, preferredRequestViewMode, preferredResponseViewMode]);
 
   useEffect(() => {
     if (!hasRequestTab && activeTab === 'request' && hasResult) {

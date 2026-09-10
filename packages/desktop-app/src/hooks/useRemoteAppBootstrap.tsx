@@ -86,6 +86,7 @@ import {
 } from '../utils/remoteSurfaceAuthApi';
 import { shouldRetryRemoteAuthCheckWithoutSession } from '../utils/remoteSurfaceAuthPayload';
 import { resolveRemoteEmployeeSelectionView } from './remoteDeviceWorkspaceSelection';
+import { resolveRemoteEmployeeDocumentTitle } from './remoteEmployeeDocumentTitle';
 
 const clearStaleRemoteWorkspaceSessionState = (
   options: { clearPublicAuth?: boolean } = {}
@@ -160,6 +161,7 @@ const isAuthenticationRequiredError = (error: unknown): boolean => {
 interface WorkspaceAccessPayload {
   workspaceId: string;
   slug: string;
+  resolvedAgentId?: string;
   resolvedAgentName?: string;
   resolvedAgentShortDescription?: string;
   displayName?: string;
@@ -462,18 +464,7 @@ const applyRemoteWorkspaceDocumentBranding = (
     return;
   }
 
-  const employeeName = firstMeaningfulLabel(
-    access?.resolvedAgentName,
-    access?.primaryAssistantName
-  );
-  const shortDescription = firstMeaningfulLabel(
-    access?.resolvedAgentShortDescription,
-    access?.primaryAssistantShortDescription
-  );
-  document.title =
-    employeeName && shortDescription
-      ? `${employeeName} | ${shortDescription}`
-      : employeeName || shortDescription || REMOTE_WORKSPACE_DEFAULT_TITLE;
+  document.title = resolveRemoteEmployeeDocumentTitle(access, REMOTE_WORKSPACE_DEFAULT_TITLE);
 
   const iconHref =
     resolveRemoteWorkspaceDocumentIconHref({
@@ -878,9 +869,31 @@ const normalizeRemoteHeaderDevices = (
               } => workspace !== null
             )
         : undefined;
+      const rawTeam = (entry as { employeeTeam?: RemoteHeaderDeviceOption['employeeTeam'] })
+        .employeeTeam;
+      const rawAttachedDevices = (
+        entry as { attachedDevices?: RemoteHeaderDeviceOption['attachedDevices'] }
+      ).attachedDevices;
+      const attachedDevices = Array.isArray(rawAttachedDevices)
+        ? rawAttachedDevices.filter(
+            device =>
+              typeof device?.deviceId === 'string' &&
+              typeof device.displayName === 'string' &&
+              typeof device.platform === 'string'
+          )
+        : undefined;
+      const employeeTeam =
+        rawTeam &&
+        typeof rawTeam.id === 'string' &&
+        typeof rawTeam.name === 'string' &&
+        (rawTeam.role === 'Manager' || rawTeam.role === 'IC')
+          ? rawTeam
+          : undefined;
       return {
         deviceId,
         deviceName,
+        ...(employeeTeam ? { employeeTeam } : {}),
+        ...(attachedDevices ? { attachedDevices } : {}),
         ...(platform ? { platform } : {}),
         ...(specs ? { specs } : {}),
         ...(agentEmailBoxes && agentEmailBoxes.length > 0 ? { agentEmailBoxes } : {}),
@@ -1058,6 +1071,8 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
         return {
           deviceId,
           deviceName,
+          ...(device.employeeTeam ? { employeeTeam: device.employeeTeam } : {}),
+          ...(device.attachedDevices ? { attachedDevices: device.attachedDevices } : {}),
           ...(device.shared === true ? { shared: true } : {}),
           ...(Array.isArray(extendedDevice.agentEmailBoxes) &&
           extendedDevice.agentEmailBoxes.length > 0
@@ -1677,7 +1692,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const rootPublicDevicesAuthMissingRef = useRef(false);
   const latestAuthCheckIdRef = useRef(0);
   const authCheckInFlightScopeRef = useRef<string | null>(null);
-  const lastLiveRouteDeviceIdRef = useRef<string | null>(null);
   const transientBootstrapRetryAttemptRef = useRef(0);
 
   const getCurrentRouteDeviceId = useCallback((): string | null => {
@@ -1862,11 +1876,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     });
     const liveRoute = matchRemoteRoute(window.location.pathname ?? '');
     const liveRouteDeviceId = liveRoute.deviceId?.trim() || null;
-    const urlDeviceChanged =
-      Boolean(liveRouteDeviceId) && liveRouteDeviceId !== lastLiveRouteDeviceIdRef.current;
-    if (liveRouteDeviceId) {
-      lastLiveRouteDeviceIdRef.current = liveRouteDeviceId;
-    }
     if (
       liveRoute.matched &&
       liveRouteDeviceId &&
@@ -1875,10 +1884,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       effectiveRouteWorkspaceId &&
       liveRouteDeviceId === effectiveRouteDeviceId &&
       liveRoute.workspaceId === effectiveRouteWorkspaceId &&
-      liveRouteDeviceId !== remoteHeaderSelectedDeviceId &&
-      urlDeviceChanged
+      liveRoute.workspaceId === workspaceReferenceId
     ) {
-      setRemoteHeaderSelectedDeviceId(liveRouteDeviceId);
+      // Device-list refreshes are presentation updates, not navigation. A temporarily
+      // missing device must not replace an explicit route with the first list entry.
+      // User selection navigates through pushRoute and still receives normal auth checks.
+      if (liveRouteDeviceId !== remoteHeaderSelectedDeviceId) {
+        setRemoteHeaderSelectedDeviceId(liveRouteDeviceId);
+      }
       return;
     }
     const nextPath = buildRemoteAccessViewPath(remoteHeaderSelectedDeviceId, workspaceReferenceId, {

@@ -1,3 +1,10 @@
+import { container } from 'tsyringe';
+import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { getManagedWorkspaceDeviceAssignments } from '../../../../workspace/workspace-service';
+import { resolveEmployeeDeviceInventory } from '../../../../devices/registered-device-service';
+import { resolveWorkspaceScope } from './workspace-scope';
+import registeredDeviceCatalog from '../../../../../../../../public-api/src/worker/registered-device-catalog.json';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
 import * as os from 'os';
@@ -164,70 +171,61 @@ const resolveManagedDeviceRegistryPath = (): string | null => {
   return null;
 };
 
-const readManagedIosPasscode = (
-  requestedUsername: string
-): { username: string; password: string; source: string } | null => {
+/** Tool execution authentication is enforced before this adapter. Resolve device
+ * credentials only within the persisted session workspace and code assignment. */
+const readManagedIosPasscode = async (
+  requestedUsername: string,
+  context?: ToolExecutionContext
+): Promise<{ username: string; password: string; source: string } | null> => {
+  if (!context?.agentId || !context.sessionId) return null;
+  const storage = container.resolve(FileStorageManager);
+  const scope = await resolveWorkspaceScope(storage, {}, context);
+  // Default workspace selection is presentation convenience, not secret scope.
+  if (scope.workspaceIdSource !== 'session' || !scope.workspaceId) return null;
+  const hostDeviceId = resolveDeviceId();
+  const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
+  const inventory = resolveEmployeeDeviceInventory(registeredDeviceCatalog, assignments, {
+    workspaceId: scope.workspaceId,
+    agentId: context.agentId,
+    primaryLaptopDeviceId: hostDeviceId,
+  });
+  const catalog = normalizeRegisteredDeviceCatalog(registeredDeviceCatalog);
+  const requested = requestedUsername.toLowerCase();
+  const candidates = inventory.devices.flatMap(device => {
+    if (device.platform !== 'ios') return [];
+    const registration = catalog.runtimeRegistrations.find(entry => entry.deviceId === device.deviceId);
+    const connection = registration?.connection;
+    if (!connection || connection.transport !== 'ios_bridge' || connection.hostDeviceId !== hostDeviceId) return [];
+    if (requested !== DEFAULT_IPHONE_USERNAME &&
+        ![device.deviceId, device.displayName, connection.udid].some(value => value.toLowerCase() === requested)) return [];
+    return [{ device, connection }];
+  });
+  // Generic 'iphone' is safe only when exactly one assigned iPhone is eligible.
+  if (candidates.length !== 1) return null;
+  const { device, connection } = candidates[0];
+  const envUdid = toNonEmptyString(process.env.AGLIT_IOS_DEVICE_UDID);
   const envPasscode = toNonEmptyString(process.env.AGLIT_IOS_DEVICE_PASSCODE);
-  if (envPasscode) {
-    return {
-      username: requestedUsername,
-      password: envPasscode,
-      source: 'environment',
-    };
+  if (envPasscode && envUdid === connection.udid) {
+    return { username: device.displayName, password: envPasscode, source: 'environment' };
   }
-
+  // Legacy registry remains a private credential store during migration. It no
+  // longer supplies device selection, employee assignment, or transport routing.
   const registryPath = resolveManagedDeviceRegistryPath();
-  if (!registryPath || !fs.existsSync(registryPath)) {
-    return null;
-  }
-
-  const payload = JSON.parse(fs.readFileSync(registryPath, 'utf8')) as unknown;
-  const records = Array.isArray(payload) ? (payload as ManagedDeviceCredentialRecord[]) : [];
-  const deviceId =
-    toNonEmptyString(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) ??
-    toNonEmptyString(process.env.AGLIT_MANAGED_DEVICE_ID);
-  const normalizedRequestedUsername = requestedUsername.toLowerCase();
-  const preferredRecords = deviceId
-    ? records.filter(record => toNonEmptyString(record.deviceId) === deviceId)
-    : records;
-  const candidateRecords = preferredRecords.length > 0 ? preferredRecords : records;
-
-  for (const record of candidateRecords) {
-    const iosDevices = Array.isArray(record.iosDevices)
-      ? (record.iosDevices as IosDeviceCredentialRecord[])
-      : [];
-    for (const iosDevice of iosDevices) {
-      const passcode = toNonEmptyString(iosDevice.passcode);
-      if (!passcode) {
-        continue;
-      }
-      const identifiers = [
-        DEFAULT_IPHONE_USERNAME,
-        toNonEmptyString(iosDevice.name),
-        toNonEmptyString(iosDevice.udid),
-        toNonEmptyString(iosDevice.bundleId),
-        toNonEmptyString(record.deviceName),
-      ]
-        .filter((value): value is string => Boolean(value))
-        .map(value => value.toLowerCase());
-      if (
-        normalizedRequestedUsername !== DEFAULT_IPHONE_USERNAME &&
-        !identifiers.includes(normalizedRequestedUsername)
-      ) {
-        continue;
-      }
-      return {
-        username:
-          toNonEmptyString(iosDevice.name) ??
-          toNonEmptyString(iosDevice.udid) ??
-          DEFAULT_IPHONE_USERNAME,
-        password: passcode,
-        source: `managed-device-registry:${toNonEmptyString(record.deviceId) ?? 'unknown'}`,
-      };
-    }
-  }
-
-  return null;
+  if (!registryPath || !fs.existsSync(registryPath)) return null;
+  const payload: unknown = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+  const records = Array.isArray(payload) ? payload as ManagedDeviceCredentialRecord[] : [];
+  const secrets = records.flatMap(record => {
+    if (toNonEmptyString(record.deviceId) !== hostDeviceId) return [];
+    const entries = Array.isArray(record.iosDevices) ? record.iosDevices as IosDeviceCredentialRecord[] : [];
+    return entries.filter(entry => toNonEmptyString(entry.udid) === connection.udid);
+  });
+  if (secrets.length !== 1) return null;
+  const passcode = toNonEmptyString(secrets[0].passcode);
+  return passcode ? {
+    username: device.displayName,
+    password: passcode,
+    source: 'registered-device:' + device.deviceId,
+  } : null;
 };
 
 const readManagedCredential = (
@@ -346,12 +344,12 @@ export class PasswordsTool extends BaseTool {
 
   async execute(
     args: Record<string, any>,
-    _context?: ToolExecutionContext
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const website = normalizeWebsite(args.website);
     if (!website) {
       const username = toNonEmptyString(args.username) ?? DEFAULT_IPHONE_USERNAME;
-      const credential = readManagedIosPasscode(username);
+      const credential = await readManagedIosPasscode(username, context);
       const result = credential
         ? {
             success: true,

@@ -1,6 +1,21 @@
 import { validateGeneratedToolInput } from './tool-input-schema-validation';
 
 describe('generated tool input validation', () => {
+  it('allows explicit global clicks and whole-screen views while requiring a target for app clicks', () => {
+    expect(validateGeneratedToolInput('p1_desktop', {
+      action: 'click', appId: 'desktop', coordinateSystem: 'screen', x: 20, y: 30,
+    })).toEqual({ ok: true });
+    expect(validateGeneratedToolInput('p1_desktop', {
+      action: 'view', display: 1,
+    })).toEqual({ ok: true });
+    expect(validateGeneratedToolInput('p1_desktop', {
+      action: 'click', appId: 'com.google.Chrome', coordinateSystem: 'screen', x: 20, y: 30,
+    }).ok).toBe(false);
+    expect(validateGeneratedToolInput('p1_desktop', {
+      action: 'click', appId: 'desktop', coordinateSystem: 'window', x: 20, y: 30,
+    }).ok).toBe(false);
+  });
+
   it('uses a consolidated generated schema when an older tool has no action map', () => {
     expect(
       validateGeneratedToolInput('p1_memory', {

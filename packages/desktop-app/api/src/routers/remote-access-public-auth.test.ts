@@ -128,6 +128,12 @@ const mockLoadChatResources: any = jest.fn(async () => ({
 const mockSetPublicChatSessionCookie = jest.fn();
 const mockSetRemoteSessionCookie = jest.fn();
 const mockResolveAglitReferenceAccessByReferenceId: any = jest.fn(async () => null);
+const mockGetManagedWorkspaceAgent: any = jest.fn(async () => null);
+
+jest.mock('../services/workspace/workspace-service', () => ({
+  getManagedWorkspaceAgent: mockGetManagedWorkspaceAgent,
+  resolveManagedWorkspacePrimaryAgentId: jest.fn(async () => null),
+}));
 
 jest.mock('../middleware/remote-api-access-security-middleware.js', () => ({
   remoteAccessSecurity: (req: any, _res: any, next: any) => {
@@ -165,6 +171,7 @@ jest.mock('./remote-access-assets-server', () => ({
 }));
 
 jest.mock('./remote-camera-subrouter.js', () => ({ addRemoteCameraRoutes: jest.fn() }));
+jest.mock('./remote-desktop-webrtc-subrouter', () => ({ addRemoteDesktopWebRtcRoutes: jest.fn() }));
 jest.mock('./voice-subrouter.js', () => ({ addVoiceRoutes: jest.fn() }));
 jest.mock('./mimic-subrouter.js', () => ({ addMimicRoutes: jest.fn() }));
 
@@ -213,7 +220,32 @@ jest.mock('tsyringe', () => ({
   delay: (factory: any) => factory,
 }));
 
+jest.mock('./chats-router', () => ({
+  createChatsRouter: () => {
+    const router = require('express').Router();
+    router.get('/active', (req: any, res: any) => {
+      res.json({ scope: req.authorizedSessionEventScope, agentId: req.agentId });
+    });
+    return router;
+  },
+}));
+
 import { createRemoteAccessRouter } from './remote-access-router';
+
+describe('remote active chat routing', () => {
+  it('preserves authorized event scope and resolves active before the session route', async () => {
+    const app = express();
+    const scope = { userEmail: 'owner@example.com', workspaceId: 'workspace-1' };
+    app.use((req: any, _res, next) => {
+      req.authorizedSessionEventScope = scope;
+      next();
+    });
+    app.use('/api', createRemoteAccessRouter().apiRouter);
+    const response = await request(app).get('/api/chats/active');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ scope, agentId: 'agent-email-auth' });
+  });
+});
 
 describe('remote-access-public-auth email login (e2e)', () => {
   beforeEach(() => {
@@ -228,6 +260,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
       fullAgentConfig: null,
     });
     mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue(null);
+    mockGetManagedWorkspaceAgent.mockResolvedValue(null);
     mockRemoteAccessService.validatePublicChatSession.mockReturnValue(null);
     mockRemoteAccessService.consumePublicChatLoginLink.mockReturnValue(null);
     mockRemoteAccessService.resolvePublicChatSessionAgentId.mockReturnValue(null);
@@ -706,6 +739,58 @@ describe('remote-access-public-auth email login (e2e)', () => {
     );
     expect(mockSetPublicChatSessionCookie).toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    'restores selected chat identity without borrowing the manager profile (profile available: %s)',
+    async profileAvailable => {
+      mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
+        workspaceId: 'workspace_1',
+        slug: 'aglit',
+        companyId: 'aglit.ai',
+        remoteAccessAllowedEmailPatterns: ['*@aglit.ai'],
+        primaryAssistantAgentId: 'manager-agent',
+        primaryAssistantName: 'Mike',
+        primaryAssistantShortDescription: 'Manager',
+        primaryAssistantExamplePhrases: ['Manage the team'],
+      });
+      mockGetManagedWorkspaceAgent.mockResolvedValue(
+        profileAvailable
+          ? {
+              id: 'agent-email-auth',
+              name: 'Agle',
+              shortDescription: 'Software engineer',
+              examplePhrases: ['Fix the bug', { phrase: 'Review the code' }, { phrase: '' }],
+            }
+          : null
+      );
+      mockRemoteAccessService.consumePublicChatLoginLink.mockReturnValue({
+        sessionId: 'session-123',
+        authenticatedEmail: 'allen@aglit.ai',
+        expiresAt: Date.now() + 60_000,
+      });
+      const app = express();
+      app.use(express.json());
+      app.use('/api', createRemoteAccessRouter().apiRouter);
+      const response = await request(app)
+        .get('/api/auth?workspaceId=workspace_1&sessionId=session-123&loginToken=valid-token')
+        .set('Host', 'app.aglit.ai');
+
+      expect(response.status).toBe(200);
+      expect(response.body.resolvedAgentId).toBe('agent-email-auth');
+      expect(mockGetManagedWorkspaceAgent).toHaveBeenCalledWith(
+        expect.anything(),
+        'workspace_1',
+        'agent-email-auth'
+      );
+      expect(response.body.resolvedAgentName).toBe(profileAvailable ? 'Agle' : undefined);
+      expect(response.body.resolvedAgentShortDescription).toBe(
+        profileAvailable ? 'Software engineer' : undefined
+      );
+      expect(response.body.resolvedAgentExamplePhrases).toEqual(
+        profileAvailable ? ['Fix the bug', 'Review the code'] : undefined
+      );
+    }
+  );
 
   it('restores workspace email auth from a valid one-time login token when the in-memory session is gone', async () => {
     mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({

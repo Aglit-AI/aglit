@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import {
   useMutation,
   useQueries,
@@ -15,7 +15,6 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { executeTool } from './useToolsAPI';
 import { useDocumentVisibility } from './useDocumentVisibility';
 import { normalizeCreateTaskPayload, type CreateTaskMutationPayload } from './taskMutationPayload';
-import { buildManagedSourceStableKey, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import {
   getTaskRunAgentIdFromRunResponse,
   getTaskRunSessionIdFromRunResponse,
@@ -60,6 +59,27 @@ export type TaskEmployeeScope = {
   agentId?: string | null;
   agentName?: string | null;
 };
+export type TaskActionScope = { deviceId: string; workspaceId: string; agentId?: string };
+
+function useTaskMutationScope(scope: TaskActionScope | undefined, ready: boolean) {
+  const current = useRef({ scope, ready });
+  current.current = { scope, ready };
+  return () => {
+    const latest = current.current;
+    if (!latest.ready || (latest.scope && (!latest.scope.deviceId || !latest.scope.workspaceId))) {
+      throw new Error('Task employees must finish loading before changing tasks.');
+    }
+    // Reject stale dialogs and actions resumed after an authentication prompt.
+    if (
+      latest.scope?.deviceId !== scope?.deviceId ||
+      latest.scope?.workspaceId !== scope?.workspaceId ||
+      latest.scope?.agentId !== scope?.agentId
+    ) {
+      throw new Error('The task workspace changed. Reopen the task before changing it.');
+    }
+    return scope;
+  };
+}
 export type TaskRun = ApiTaskRun;
 export type TaskRunDetail = ApiTaskRunDetail;
 export type TaskStatus = ApiTask['status'];
@@ -94,8 +114,8 @@ const getTaskStableKey = (task: Task): string => {
     typeof record.__remoteDeviceId === 'string' ? record.__remoteDeviceId.trim() : '';
   const workspaceId =
     typeof record.__remoteWorkspaceId === 'string' ? record.__remoteWorkspaceId.trim() : '';
-  const taskKey = buildManagedSourceStableKey(resolveManagedTaskSource(task), task.id) || task.id;
-  return deviceId || workspaceId ? `${deviceId}:${workspaceId}:${taskKey}` : taskKey;
+  // Task.id is canonical; a shared template or ticket must not merge distinct tasks.
+  return JSON.stringify([deviceId, workspaceId, task.id]);
 };
 
 const shouldPreferTask = (candidate: Task, current: Task): boolean => {
@@ -197,7 +217,8 @@ const resolveTaskRunLaunchContext = async (
   initialResult: {
     data?: unknown;
     raw?: unknown;
-  }
+  },
+  scope?: TaskActionScope
 ): Promise<{
   sessionId?: string;
   agentId?: string;
@@ -241,6 +262,7 @@ const resolveTaskRunLaunchContext = async (
         taskId,
         runId,
       },
+      ...scope,
       x_aglit_ai_tool_reason: 'UI: Resolve launched task chat session',
       x_aglit_ai_risk_score: 10,
       hiddenFromConversation: true,
@@ -516,11 +538,13 @@ export function useTasks(options?: {
   return remoteWorkspaceAuthReady ? result : { ...result, data: [] };
 }
 
-export function useCreateTask() {
+export function useCreateTask(scope?: TaskActionScope, ready = true) {
   const queryClient = useQueryClient();
+  const requireMutationScope = useTaskMutationScope(scope, ready);
 
   return useMutation({
     mutationFn: async (payload: CreateTaskMutationPayload): Promise<Task> => {
+      requireMutationScope();
       if (shouldRequireTouchId()) {
         const auth = await requireTouchId('Create task');
         if (!auth.success) {
@@ -531,6 +555,7 @@ export function useCreateTask() {
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'create', ...normalizedPayload },
+        ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'UI: Create task',
         x_aglit_ai_risk_score: 35,
         ...(normalizedPayload.workspaceId ? { workspaceId: normalizedPayload.workspaceId } : {}),
@@ -547,8 +572,9 @@ export function useCreateTask() {
   });
 }
 
-export function useUpdateTask() {
+export function useUpdateTask(scope?: TaskActionScope, ready = true) {
   const queryClient = useQueryClient();
+  const requireMutationScope = useTaskMutationScope(scope, ready);
 
   return useMutation({
     mutationFn: async ({
@@ -562,6 +588,7 @@ export function useUpdateTask() {
       skipTouchId?: boolean;
       deviceId?: string;
     }): Promise<Task> => {
+      requireMutationScope();
       if (!skipTouchId && shouldRequireTouchId()) {
         const auth = await requireTouchId('Save task');
         if (!auth.success) {
@@ -587,6 +614,7 @@ export function useUpdateTask() {
             ? { nextRunAt: nextRunAt === null ? (null as unknown as string) : nextRunAt }
             : {}),
         },
+        ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'UI: Update task',
         x_aglit_ai_risk_score: 40,
         ...(workspaceId ? { workspaceId } : {}),
@@ -628,14 +656,16 @@ export function useDeleteTask() {
   });
 }
 
-export function useCancelTask() {
+export function useCancelTask(scope?: TaskActionScope, ready = true) {
   const queryClient = useQueryClient();
+  const requireMutationScope = useTaskMutationScope(scope, ready);
 
   return useMutation({
     mutationFn: async (taskId: string): Promise<CancelTaskResponse> => {
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'cancel', taskId },
+        ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'UI: Cancel task',
         x_aglit_ai_risk_score: 45,
       });
@@ -656,8 +686,9 @@ export function useCancelTask() {
   });
 }
 
-export function useRunTask() {
+export function useRunTask(scope?: TaskActionScope, ready = true) {
   const queryClient = useQueryClient();
+  const requireMutationScope = useTaskMutationScope(scope, ready);
 
   return useMutation({
     mutationFn: async ({
@@ -690,6 +721,7 @@ export function useRunTask() {
           ...(defaultWorkspaceId ? { default_workspace_id: defaultWorkspaceId } : {}),
           ...(workspaceId ? { strict_workspace_scope: true } : {}),
         },
+        ...requireMutationScope(),
         x_aglit_ai_tool_reason: 'UI: Run task now',
         x_aglit_ai_risk_score: 45,
         hiddenFromConversation: false,
@@ -699,10 +731,15 @@ export function useRunTask() {
       }
 
       const runId = String(result.data.runId);
-      const launchContext = await resolveTaskRunLaunchContext(taskId, runId, {
-        data: result.data,
-        raw: result.raw,
-      });
+      const launchContext = await resolveTaskRunLaunchContext(
+        taskId,
+        runId,
+        {
+          data: result.data,
+          raw: result.raw,
+        },
+        scope
+      );
 
       if (launchContext.sessionId && isPublicWorkspaceLaunchContext()) {
         try {
@@ -759,36 +796,6 @@ export function useTaskRuns(taskId: string | null) {
     },
     enabled: !!taskId,
     staleTime: 30 * 1000,
-  });
-}
-
-export function useRecordTaskRun() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({
-      taskId,
-      run,
-    }: {
-      taskId: string;
-      run: Partial<TaskRunDetail> & { status: TaskRun['status'] };
-    }): Promise<TaskRunDetail> => {
-      const result = await executeTool({
-        toolName: 'p1_task',
-        args: { action: 'record_run', taskId, run },
-        x_aglit_ai_tool_reason: 'UI: Record task run',
-        x_aglit_ai_risk_score: 35,
-      });
-      const data = result.data as { action: 'record_run'; run?: ApiTaskRunDetail } | undefined;
-      if (!result.success || !data?.run) {
-        throw new Error(result.error || 'Failed to record task run');
-      }
-      return normalizeTaskRunDetail(data.run);
-    },
-    onSuccess: (_run, variables) => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.runs(variables.taskId) });
-      queryClient.invalidateQueries({ queryKey: taskKeys.detail(variables.taskId) });
-    },
   });
 }
 

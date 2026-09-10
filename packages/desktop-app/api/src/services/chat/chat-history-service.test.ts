@@ -7,12 +7,14 @@ import * as os from 'os';
 import * as path from 'path';
 import { ReadableStream, TransformStream } from 'stream/web';
 import { MessageChannel, MessagePort } from 'worker_threads';
+import { deserialize, serialize } from 'node:v8';
 
 const testGlobals = globalThis as any;
 testGlobals.ReadableStream ??= ReadableStream;
 testGlobals.TransformStream ??= TransformStream;
 testGlobals.MessageChannel ??= MessageChannel;
 testGlobals.MessagePort ??= MessagePort;
+testGlobals.structuredClone ??= (value: unknown) => deserialize(serialize(value));
 
 const createService = async (
   tmpRoot: string,
@@ -46,7 +48,7 @@ const createService = async (
     ...storageOverride,
   } as any;
   const liveStreamController =
-    liveStreamControllerOverride ?? ({ getStreamState: () => ({}) } as any);
+    liveStreamControllerOverride ?? ({ getStreamState: () => ({}), getStreamStateAsync: async () => ({}) } as any);
   const pausedToolService = {
     getSessionPausedAction: () => null,
   } as any;
@@ -218,8 +220,14 @@ describe('ChatHistoryService', () => {
 
     const bySessionIdOnly = await service.getConversationById(sessionId);
     const byWrongAgentHint = await service.getConversationById(sessionId, 'root-agent');
+    const staleAgentPath = path.join(tmpRoot, 'agents', 'aglit-mike-agent', 'sessions', sessionId);
+    fs.mkdirSync(staleAgentPath, { recursive: true });
+    fs.writeFileSync(path.join(staleAgentPath, 'session-config.json'), JSON.stringify({
+      createdAt: '2026-06-08T16:00:02.000Z',
+    }));
+    const byStaleAgentDirectory = await service.getConversationById(sessionId, 'aglit-mike-agent');
 
-    for (const conversation of [bySessionIdOnly, byWrongAgentHint]) {
+    for (const conversation of [bySessionIdOnly, byWrongAgentHint, byStaleAgentDirectory]) {
       expect(conversation).not.toBeNull();
       expect(conversation?.agentId).toBe(agentId);
       expect(conversation?.messages.map(message => message.content)).toEqual([
@@ -1144,7 +1152,7 @@ describe('ChatHistoryService', () => {
     ]);
   });
 
-  it('surfaces completed hidden respond_to_user tool output as the final assistant message', async () => {
+  it('surfaces completed hidden respond_to_user output without a legacy provider postscript', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'workspace-agent';
     const sessionId = 'session-hidden-respond-to-user';
@@ -1205,6 +1213,12 @@ describe('ChatHistoryService', () => {
       },
     } as any);
 
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'The deployment is finished, phrased differently by the provider.',
+      timestamp: '2026-03-21T02:00:04.000Z',
+      metadata: { messageType: 'thought', providerItemType: 'agent_message' },
+    });
     const service = await createService(tmpRoot);
     const conversation = await service.getConversationById(sessionId, agentId);
     const result = await service.getRecentConversations({ agentId, limit: 10 });
@@ -1223,7 +1237,8 @@ describe('ChatHistoryService', () => {
         toolName: 'p1_system',
       },
     });
-    expect((result.conversations[0] as any)?.messageCount).toBe(3);
+    // The raw timeline count retains the legacy record; only its chat projection is collapsed.
+    expect((result.conversations[0] as any)?.messageCount).toBe(4);
     expect((result.conversations[0] as any)?.preview).toBe(
       'Done. The restart mechanism now resumes correctly.'
     );
@@ -1419,6 +1434,35 @@ describe('ChatHistoryService', () => {
     expect(conversation?.messages.map(message => message.content)).toEqual([
       'Deploy the mobile app.',
     ]);
+  });
+
+  it('publishes persisted employee reports to the open chat without exposing hidden reports', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-employee-live-'));
+    const service = await createService(tmpRoot);
+    const orchestrator = await import('./chat-orchestrator-service');
+    const emit = jest.spyOn(orchestrator, 'emitEventToSession').mockReturnValue(true);
+    try {
+      const author = { kind: 'agent', id: 'employee', displayName: 'Agle' };
+      await service.logUserMessage('manager-chat', 'manager', {
+        content: 'The follow-up is underway.', timestamp: new Date('2026-09-09T07:43:29Z'),
+        metadata: { source: 'employee_task_report', author, clientMessageId: 'report-1' },
+      });
+      expect(emit).toHaveBeenCalledTimes(1);
+      expect(emit).toHaveBeenCalledWith('manager-chat', expect.objectContaining({
+        type: 'message_added', message: expect.objectContaining({
+          role: 'user', content: 'The follow-up is underway.',
+          metadata: expect.objectContaining({ author, clientMessageId: 'report-1', timelineSequence: expect.any(Number) }),
+        }),
+      }));
+      await service.logUserMessage('manager-chat', 'manager', {
+        content: 'Internal coordination.', timestamp: new Date(),
+        metadata: { source: 'employee_task_report', author, hiddenFromConversation: true },
+      });
+      expect(emit).toHaveBeenCalledTimes(1);
+    } finally {
+      emit.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   it('includes resume_user_message in LLM context by default', async () => {

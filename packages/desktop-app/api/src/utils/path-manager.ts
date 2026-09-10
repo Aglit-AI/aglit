@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { execPath } from 'process';
+import { assertIsolatedDevUserDataPath } from '../../../shared/user-data-isolation';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -241,7 +242,6 @@ export class PathManager {
         : override.startsWith('~')
           ? path.join(os.homedir(), override.slice(1))
           : override;
-      basePath = this.rewriteManagedDevUserDataPath(basePath);
     } else {
       // Fallback: construct expected Electron userData path
       // This matches the logic in electron/main.ts getUserDataPathEarly()
@@ -256,6 +256,7 @@ export class PathManager {
       }
     }
 
+    basePath = this.rewriteManagedDevUserDataPath(basePath);
     try {
       if (!fs.existsSync(basePath)) {
         fs.mkdirSync(basePath, { recursive: true });
@@ -544,10 +545,9 @@ export class PathManager {
    * Uses NODE_ENV and path-based detection to separate dev and production logs.
    */
   /**
-   * Local `pnpm run dev` must not open the packaged production store. Sharing that
-   * sqlite with the running packaged app dual-writes task/session state and stalls
-   * every prod run. Opt in only with AGLIT_DEV_USE_PACKAGED_USER_DATA=1, and only
-   * when the packaged app is not already using the database.
+   * Shared development data is routed through the packaged runtime's authenticated
+   * API by dev-user-data.js. The flag never grants a dev process direct access to
+   * production SQLite, provider state, or supervisor discovery files.
    */
   static shouldUsePackagedUserDataInDev(): boolean {
     const explicit = process.env.AGLIT_DEV_USE_PACKAGED_USER_DATA?.trim().toLowerCase();
@@ -558,7 +558,7 @@ export class PathManager {
   }
 
   static resolveUserDataAppName(): string {
-    if (this.isDevMode() && !this.shouldUsePackagedUserDataInDev()) {
+    if (this.isDevMode()) {
       return 'Aglit AI (Dev)';
     }
     return 'Aglit AI';
@@ -580,15 +580,21 @@ export class PathManager {
     return normalized.endsWith(`${path.sep}Aglit AI (Dev)`);
   }
 
+  /** Reject cross-runtime session writes, including symlink escapes, before provider setup. */
+  static assertRuntimeOwnedSessionPath(sessionPath: string): void {
+    const ownerRoot = fs.realpathSync(this.getUserDataPath());
+    const resolvedSession = fs.realpathSync(sessionPath);
+    const relative = path.relative(ownerRoot, resolvedSession);
+    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      throw new Error('Provider session must belong to the current runtime data owner');
+    }
+  }
+
   static rewriteManagedDevUserDataPath(userDataPath: string): string {
-    if (!this.shouldUsePackagedUserDataInDev() || !this.isDevUserDataDirectory(userDataPath)) {
-      return userDataPath;
+    if (this.isDevMode()) {
+      assertIsolatedDevUserDataPath(userDataPath, this.packagedUserDataPath());
     }
-    const packaged = this.packagedUserDataPath();
-    if (!fs.existsSync(path.join(packaged, 'storage-v2.sqlite'))) {
-      return userDataPath;
-    }
-    return packaged;
+    return userDataPath;
   }
 
   static isDevMode(): boolean {

@@ -80,6 +80,7 @@ import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useWorkspace } from '../hooks/useWorkspace';
+import { resolveAuthenticatedConversationAgentId } from '../utils/remoteConversationIdentity';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from '../hooks/useWorkspaceBranding';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore';
@@ -87,7 +88,7 @@ import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextSt
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
-import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import { deriveSessionActivityState, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import {
   type MiniChatDescriptor,
   resolveMiniChatTitle,
@@ -1178,6 +1179,8 @@ interface RemoteChatPageProps {
   initialSessionContext?: string | null;
   publicStreamSessionIdOverride?: string | null;
   embeddedPanel?: boolean;
+  additionalStreamPreview?: React.ReactNode;
+  chatParticipants?: MiniChatDescriptor['participants'];
   employeeName?: string | null;
   onEmbeddedClose?: () => void;
 }
@@ -1187,6 +1190,8 @@ export function RemoteChatPage({
   initialSessionContext = null,
   publicStreamSessionIdOverride = null,
   embeddedPanel = false,
+  additionalStreamPreview,
+  chatParticipants,
   employeeName = null,
   onEmbeddedClose,
 }: RemoteChatPageProps = {}) {
@@ -1288,6 +1293,9 @@ export function RemoteChatPage({
     useState<RemoteChatConfigPayload | null>(() => readInjectedRemoteChatConfig());
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
+  const authenticatedScopeAgentId = resolveAuthenticatedConversationAgentId(
+    remoteResolvedContext, remoteRouteDeviceId, remoteRouteWorkspaceId
+  );
   const remoteRouteAgentId = useRemoteRouteStore(state => state.agentId);
   const remoteRouteSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
   const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
@@ -1378,7 +1386,7 @@ export function RemoteChatPage({
       const resolvedEmployeeName = employeeName?.trim();
       return {
         ...existing,
-        participants: resolvedEmployeeName
+        participants: chatParticipants?.length ? chatParticipants : resolvedEmployeeName
           ? existing.participants.map((participant, index) =>
               index === 0 ? { ...participant, name: resolvedEmployeeName } : participant
             )
@@ -1400,7 +1408,7 @@ export function RemoteChatPage({
       agentId,
       title: title.title,
       hasExplicitTitle: title.hasExplicitTitle,
-      participants: [{ id: agentId, name: participantName }],
+      participants: chatParticipants?.length ? chatParticipants : [{ id: agentId, name: participantName }],
       taskId,
       ticketLabel,
       requestedByEmail,
@@ -1412,6 +1420,7 @@ export function RemoteChatPage({
     agent?.id,
     agent?.name,
     dockChats,
+    chatParticipants,
     employeeName,
     effectiveWorkspaceId,
     remoteRouteAgentId,
@@ -5263,7 +5272,7 @@ export function RemoteChatPage({
     const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
     const sessionAgentId = resolveRemoteConversationAgentId(
       pathname,
-      typeof agentId === 'string' ? agentId : null,
+      authenticatedScopeAgentId ?? (typeof agentId === 'string' ? agentId : null),
       ((typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null) ??
         ((remoteResolvedContext?.resolvedAgentId ?? '').trim() || null) ??
         remoteWorkspacePrimaryAssistantAgentId) ||
@@ -5401,7 +5410,8 @@ export function RemoteChatPage({
               toolExecutionLimit: isAuditMode ? 50 : INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
               toolExecutionOffset: 0,
             },
-            effectiveWorkspaceId
+            effectiveWorkspaceId,
+            remoteRouteDeviceId
           );
           return (
             ((result as any)?.conversation as SessionConversation | undefined) ??
@@ -5509,11 +5519,14 @@ export function RemoteChatPage({
     };
   }, [
     sessionIdParam,
+    remoteRouteDeviceId,
+    effectiveWorkspaceId,
     agentId,
     agent?.id,
     agent?.name,
     isAuthenticated,
     remoteRouteAgentId,
+    authenticatedScopeAgentId,
     remoteResolvedContext?.resolvedAgentId,
     remoteWorkspacePrimaryAssistantAgentId,
     isAuditMode,
@@ -5547,7 +5560,7 @@ export function RemoteChatPage({
         const effectiveId = (
           resolveRemoteConversationAgentId(
             window.location.pathname,
-            derivedPathId || remoteRouteAgentId || agentId || readInjectedAgentId(),
+            derivedPathId || remoteRouteAgentId || authenticatedScopeAgentId || agentId || readInjectedAgentId(),
             workspaceFallbackAgentId
           ) || ''
         ).trim();
@@ -5664,6 +5677,7 @@ export function RemoteChatPage({
     isAuthenticated,
     agent,
     agentId,
+    authenticatedScopeAgentId,
     remoteResolvedContext?.resolvedAgentId,
     remoteResolvedContext?.resolvedAgentName,
     remoteResolvedContext?.resolvedAgentShortDescription,
@@ -5697,6 +5711,7 @@ export function RemoteChatPage({
     });
   }, [
     agent?.id,
+    authenticatedScopeAgentId,
     remoteResolvedContext?.resolvedAgentId,
     remoteRouteSessionInitAgentId,
     remoteWorkspacePrimaryAssistantAgentId,
@@ -5836,8 +5851,17 @@ export function RemoteChatPage({
     sessionIdParam && isRemoteAccessPagePath(currentPathname)
   );
   const resolvedAgentId =
+    // Persisted conversation ownership wins over a cached workspace default.
+    // Otherwise a manager-role change can pair the old chat's device with the
+    // new manager's agent and make participant/tool requests fail authorization.
+    normalizePrimaryAssistantAgentId(
+      sessionConversation?.id === sessionIdParam ? sessionConversation.agentId : null
+    ) ??
+    normalizePrimaryAssistantAgentId(
+      initialSessionSnapshot?.id === sessionIdParam ? initialSessionSnapshot.agentId : null
+    ) ??
+    authenticatedScopeAgentId ??
     normalizePrimaryAssistantAgentId(agentId) ??
-    normalizePrimaryAssistantAgentId(initialSessionSnapshot?.agentId ?? null) ??
     normalizePrimaryAssistantAgentId(remoteRouteSessionInitAgentId) ??
     normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId ?? null) ??
     remoteWorkspacePrimaryAssistantAgentId ??
@@ -5940,6 +5964,7 @@ export function RemoteChatPage({
     isInitialSessionSnapshotReady,
     isProcessingRemoteNewChatLaunch,
     isWaitingForSessionHydration,
+    authenticatedScopeAgentId,
     remoteResolvedContext?.resolvedAgentId,
     remoteRouteAgentId,
     remoteRouteSessionInitAgentId,
@@ -6245,6 +6270,8 @@ export function RemoteChatPage({
               compactDockChat ? (
                 <CompactChatHeader
                   chat={compactDockChat}
+                  active={deriveSessionActivityState(activeSessions[compactDockChat.sessionId] ?? {}).isRunActive ||
+                    compactDockChat.participants.some(participant => participant.isActive)}
                   onMinimize={floatingChatViewport ? handleMinimizeCompactChat : undefined}
                   onClose={floatingChatViewport ? handleCloseCompactChat : undefined}
                 />
@@ -6266,6 +6293,7 @@ export function RemoteChatPage({
             headerVariant="publicChat"
             suppressHeaderBorder={embeddedPanel || isMobileEmbed}
             suppressPublicStreamPane={embeddedPanel}
+            additionalStreamPreview={additionalStreamPreview}
             onBack={embeddedPanel ? onEmbeddedClose : isMobileEmbed ? handleMobileBack : undefined}
             sessionContext={sessionContextParam}
             examplePhraseTagFilter={sessionExampleFilterParam}

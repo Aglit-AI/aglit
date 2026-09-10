@@ -2,7 +2,6 @@ import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
 import { memo, useEffect, useMemo, useState } from 'react';
-import { TimelinePreview } from './tool-previews/TimelinePreview';
 
 import {
   LiveStream,
@@ -55,6 +54,7 @@ import {
   StandardVisualActionPreview,
   isStandardVisualAction,
 } from './tool-previews/StandardVisualActionPreview';
+import { TimelinePreview } from './tool-previews/TimelinePreview';
 import {
   useIsTimelineToolPreview,
   useTimelineToolPreview,
@@ -63,7 +63,9 @@ import {
   ToolPreviewFocusProvider,
   resolveToolPreviewFocusTarget,
 } from './tool-previews/preview-focus';
+import { readableToolSummary } from './tool-previews/readable-tool-summary';
 import { normalizeToolIdentifier } from './toolIdentifiers';
+import { useVisibleFilePreviewExecution } from './useVisibleFilePreviewExecution';
 // New tool components - organized by provider and request/response
 import {
   // System (todos + wait)
@@ -239,11 +241,12 @@ import {
   WaitRequest,
   WaitResponse,
 } from './tools';
-import { KeyValueGrid } from './tools/browserPreviewUtils';
 import { ToolPreviewHeader } from './tools/components/ToolPreviewHeader';
 import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
 import { ComputerMetricsResponse } from './tools/response/system/ComputerMetricsResponse';
+import { PauseUntilTaskPreview } from './tools/response/system/PauseUntilTaskPreview';
+import { EmployeeTaskHandoffPreview } from './tools/response/system/EmployeeTaskHandoffPreview';
 import {
   computeClickOverlay,
   resolveToolPreviewFrame,
@@ -359,64 +362,21 @@ const extractScreenshotUrl = (
   return undefined;
 };
 
-const flattenKeyValues = (
-  value: unknown,
-  prefix = ''
-): Array<{ label: string; value: unknown }> => {
-  if (value === null || value === undefined) return [];
-
-  if (Array.isArray(value)) {
-    const hasObject = value.some(item => item && typeof item === 'object');
-    return [
-      {
-        label: prefix || 'value',
-        value: hasObject ? JSON.stringify(value) : value,
-      },
-    ];
-  }
-
-  if (typeof value !== 'object') {
-    return [{ label: prefix || 'value', value }];
-  }
-
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length === 0) return [];
-
-  return entries.flatMap(([key, val]) => {
-    const nextKey = prefix ? `${prefix}.${key}` : key;
-    if (val && typeof val === 'object' && !Array.isArray(val)) {
-      return flattenKeyValues(val, nextKey);
-    }
-    if (Array.isArray(val)) {
-      const hasObject = val.some(item => item && typeof item === 'object');
-      return [
-        {
-          label: nextKey,
-          value: hasObject ? JSON.stringify(val) : val,
-        },
-      ];
-    }
-    return [{ label: nextKey, value: val }];
-  });
-};
-
-const renderFallbackGrid = (
+const renderFallbackSummary = (
   title: string,
-  payload: unknown,
-  isError = false
-): React.ReactElement => {
-  const rows = flattenKeyValues(payload);
-  return (
-    <div className="space-y-1">
-      <ToolPreviewHeader title={title} tone={isError ? 'error' : 'default'} />
-      <KeyValueGrid rows={rows} />
-    </div>
-  );
-};
-
-const renderFallbackSummary = (title: string, isError = false): React.ReactElement => (
-  <div className="py-1 text-center">
+  isError = false,
+  payload?: unknown
+): React.ReactElement => (
+  <div className="space-y-1 py-1">
     <ToolPreviewHeader title={title} tone={isError ? 'error' : 'default'} />
+    <p
+      className={`whitespace-pre-wrap break-words text-xs ${isError ? 'text-rose-600' : 'text-muted-foreground'}`}
+    >
+      {readableToolSummary(payload) ??
+        (isError
+          ? 'The action could not be completed. Open tool details for more information.'
+          : title)}
+    </p>
   </div>
 );
 
@@ -853,26 +813,21 @@ function FormattedToolRequestAndResponseComponent({
   const fallbackTitle =
     toTrimmedString(previewMeta?.actionLabel) ??
     toTrimmedString(previewMeta?.displayName) ??
-    normalizedToolId ??
-    toolId ??
-    execution.toolName ??
-    'Tool';
-  const fallbackRequest = showApprovalFallback && !developerModeEnabled ? (
-    <ApprovalRequestFallback
-      args={argsRecord}
-      reason={toTrimmedString(previewMeta?.toolReason) ?? toTrimmedString(previewMeta?.reason)}
-    />
-  ) : (
-    renderFallbackGrid(`${fallbackTitle} Request`, argsRecord, execution.isError)
+    'Tool activity';
+  const fallbackRequest =
+    showApprovalFallback && !developerModeEnabled ? (
+      <ApprovalRequestFallback
+        args={argsRecord}
+        reason={toTrimmedString(previewMeta?.toolReason) ?? toTrimmedString(previewMeta?.reason)}
+      />
+    ) : (
+      renderFallbackSummary(fallbackTitle, execution.isError, previewMeta?.toolReason)
+    );
+  const fallbackResponse = renderFallbackSummary(
+    fallbackTitle,
+    execution.isError,
+    previewMeta?.result ?? result
   );
-  const fallbackResponse =
-    developerModeEnabled || isTimelinePreview
-      ? renderFallbackGrid(
-          `${fallbackTitle} Response`,
-          previewMeta?.result ?? result ?? {},
-          execution.isError
-        )
-      : renderFallbackSummary(fallbackTitle, execution.isError);
 
   const legacyFileActionByToolId: Record<string, string> = {
     p1_file_view: 'view',
@@ -2875,6 +2830,28 @@ function FormattedToolRequestAndResponseComponent({
     // System - Task (unified: create, update, delete, clone, list, get)
     case 'p1_task': {
       const taskAction = (args as { action?: string }).action;
+      if ((taskAction === 'create' || taskAction === 'run') && typeof (args as { employee_id?: unknown }).employee_id === 'string') {
+        return <EmployeeTaskHandoffPreview
+          args={args}
+          result={result}
+          isError={execution.isError}
+          _meta={componentPreviewMeta}
+          response={showResponse}
+        />;
+      }
+      if (taskAction === 'pause_until') {
+        return <PauseUntilTaskPreview
+          args={args}
+          result={result}
+          isError={execution.isError}
+          _meta={componentPreviewMeta}
+          response={showResponse}
+          agentId={executionAgentId}
+          sessionId={executionSessionId}
+          workspaceId={typeof execution.metadata?.workspaceId === 'string' ? execution.metadata.workspaceId : undefined}
+          deviceId={typeof execution.metadata?.deviceId === 'string' ? execution.metadata.deviceId : undefined}
+        />;
+      }
       if (taskAction === 'list_runs' || taskAction === 'get_run') {
         if (showResponse) {
           return (
@@ -2996,8 +2973,15 @@ function FormattedToolRequestAndResponseComponent({
 const FormattedToolRequestAndResponseContent = memo(FormattedToolRequestAndResponseComponent);
 
 export const FormattedToolRequestAndResponse = memo(
-  (props: FormattedToolRequestAndResponseProps) => {
+  (inputProps: FormattedToolRequestAndResponseProps) => {
     const isTimelinePreview = useIsTimelineToolPreview();
+    const previewSessionId = inputProps.sessionId ??
+      (typeof inputProps.execution.metadata?.sessionId === 'string'
+        ? inputProps.execution.metadata.sessionId : undefined);
+    const { previewRef, execution } = useVisibleFilePreviewExecution(
+      inputProps.execution, previewSessionId, isTimelinePreview
+    );
+    const props = { ...inputProps, execution };
     const resolvePresentation = useToolPresentationStore(state => state.resolvePresentation);
     const presentation = useMemo(
       () => resolvePresentation({ execution: props.execution }),
@@ -3057,7 +3041,7 @@ export const FormattedToolRequestAndResponse = memo(
         sessionId={executionSessionId ?? undefined}
       >
         <ToolPreviewPresentationProvider presentation={presentation}>
-          {previewContent}
+          <div ref={previewRef} className="min-h-0 w-full">{previewContent}</div>
         </ToolPreviewPresentationProvider>
       </ToolPreviewFocusProvider>
     );

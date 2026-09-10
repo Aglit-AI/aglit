@@ -3,7 +3,15 @@ import { renderToStaticMarkup } from 'react-dom/server.node';
 
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
-import { CreateOrUpdateTaskResponse, ExecuteToolsResponse, InspectTaskRunsResponse } from './index';
+import {
+  CreateOrUpdateTaskResponse,
+  ExecuteToolsResponse,
+  InspectTaskRunsResponse,
+  ViewTaskResponse,
+} from './index';
+
+jest.mock('./CustomToolResponse', () => ({ CustomToolResponse: () => null }));
+jest.mock('@xterm/xterm', () => ({ Terminal: jest.fn() }));
 
 const mockBuildExecuteToolsChildren = jest.fn<() => unknown[]>(() => []);
 
@@ -175,4 +183,41 @@ describe('Task response previews', () => {
     expect(markup).toContain('No Existing Task Matched');
     expect(markup).toContain('No sufficiently similar unfinished task was found.');
   });
+});
+
+it('shows the public task ID in task details without showing the linked session ID', () => {
+  const markup = renderResponse(
+    <ViewTaskResponse
+      args={{ action: 'get' }}
+      result={{
+        success: true,
+        task: {
+          id: 'internal-task',
+          ticketId: 'AGLE-42',
+          name: 'Fix preview',
+          chatSessionId: 'internal-session',
+        },
+      }}
+    />
+  );
+  expect(markup).toContain('>AGLE-42</a>');
+  expect(markup).not.toContain('internal-session');
+});
+
+it('does not invent a public ticket ID or display an internal UUID when metadata is absent', () => {
+  const markup = renderResponse(
+    <ViewTaskResponse
+      args={{ action: 'get' }}
+      result={{
+        success: true,
+        task: {
+          id: 'internal-task',
+          ticketNumber: 42,
+          name: 'Fix preview',
+        },
+      }}
+    />
+  );
+  expect(markup).not.toContain('internal-task');
+  expect(markup).not.toContain('AGLE-42');
 });

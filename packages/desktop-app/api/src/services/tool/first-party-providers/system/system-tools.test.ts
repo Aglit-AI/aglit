@@ -268,6 +268,7 @@ function createProviderWithStubs(options?: {
     syncChatSessionTaskMetadata: jest.fn().mockResolvedValue(null),
     applyChatSessionTaskLifecycleEvent: jest.fn().mockResolvedValue(null),
     resolveTaskBySessionId: jest.fn().mockResolvedValue(null),
+    listTasks: jest.fn().mockResolvedValue([]),
     ...(options?.taskService ?? {}),
   };
 
@@ -500,7 +501,7 @@ describe('SystemToolsProvider voice helpers', () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
-  it('releases the provider turn without resolving session work', async () => {
+  it('rejects removed release_provider without resolving session work', async () => {
     const provider = createProviderWithStubs({
       sessionTodoService: {
         checkCanFinalize: jest.fn().mockResolvedValue({
@@ -516,13 +517,8 @@ describe('SystemToolsProvider voice helpers', () => {
       { id: 'release-exec', sessionId: 'release-session', agentId: 'root-agent' } as any
     );
 
-    expect(result.isError).toBe(false);
-    expect((result._meta as ToolResultMetaWithPayload<any>)?.result).toMatchObject({
-      action: 'release_provider',
-      success: true,
-      sessionId: 'release-session',
-      resumable: true,
-    });
+    expect(result.isError).toBe(true);
+    expect(toolText(result)).toContain('Unknown p1_system action: release_provider');
   });
 
   it('rejects deprecated collapse_live_stream action', async () => {
@@ -749,14 +745,37 @@ describe('SystemToolsProvider voice helpers', () => {
       toolAction: 'search_paths',
     });
     expect(schemaMeta?.availableActions).toEqual(['view', 'search_paths']);
-    expect(schemaMeta?.inputSchema?.oneOf).toHaveLength(1);
-    expect(schemaMeta?.inputSchema?.oneOf?.[0]?.properties?.action?.const).toBe('search_paths');
-    expect(schemaMeta?.inputSchema?.properties).toEqual({
-      action: { type: 'string', enum: ['search_paths'] },
-      file_pattern: { type: 'string' },
-    });
+    expect(schemaMeta?.inputSchema?.oneOf).toBeUndefined();
+    expect(schemaMeta?.inputSchema?.properties).toEqual(expect.objectContaining({
+      action: expect.objectContaining({ const: 'search_paths' }),
+      file_pattern: expect.objectContaining({ type: 'string' }),
+      x_aglit_ai_tool_reason: expect.objectContaining({ type: 'string' }),
+    }));
     expect(firstTextContent(result)?.type).toBe('text');
     expect(toolText(result)).not.toContain('unrelated_flag');
+  });
+
+  it('does not advertise flattened chat fields rejected by the action validator', async () => {
+    const provider = createProviderWithStubs();
+    provider.setToolsProviderService({ getAllProviderTools: jest.fn().mockResolvedValue([{
+      id: 'p1_chat', name: 'p1_chat', inputSchema: {
+        type: 'object', properties: {
+          action: { type: 'string', enum: ['view', 'get'] },
+          session_id: { type: 'string' }, agent_id: { type: 'string' },
+          include_messages: { type: 'boolean' }, message_limit: { type: 'number' },
+        }, required: ['action'],
+      },
+    }]) } as any);
+    const result = await provider.executeTool('p1_system', {
+      action: 'view_action_input_schema', tool_name: 'p1_chat', tool_action: 'view',
+    }, { id: 'schema-chat', sessionId: 'session-1', agentId: 'root-agent' } as any);
+    const schema = toolMetaResult<any>(result).inputSchema;
+    expect(schema.required).toEqual(expect.arrayContaining(['action', 'session_id']));
+    expect(schema.properties.session_id).toBeDefined();
+    expect(schema.properties.agent_id).toBeUndefined();
+    expect(schema.properties.message_limit).toBeUndefined();
+    expect(schema.properties.include_messages).toBeUndefined();
+    expect(schema.additionalProperties).toBe(false);
   });
 
   it('accepts MCP-prefixed tool_name aliases in view_action_input_schema', async () => {
@@ -1655,6 +1674,24 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
+  it('rejects manager completion while a delegated employee is still working', async () => {
+    const applyChatSessionTaskLifecycleEvent = jest.fn();
+    const provider = createProviderWithStubs({ taskService: {
+      resolveTaskBySessionId: jest.fn().mockResolvedValue({ id: 'parent', workspaceId: 'workspace' }),
+      listTasks: jest.fn().mockResolvedValue([{
+        id: 'child', parentTaskId: 'parent', name: 'Fix preview overlay', status: 'active',
+        delegatedExecution: { role: 'manager', originSessionId: 'manager-chat', reportedStatus: 'progress' },
+      }]),
+      applyChatSessionTaskLifecycleEvent,
+    } });
+    const result = await provider.executeTool('p1_system', {
+      action: 'respond_to_user', finalMessage: 'The fix is queued and is not verified yet.',
+    }, { id: 'exec-manager-final', agentId: 'manager', sessionId: 'manager-chat' } as any);
+    expect(result.isError).toBe(true);
+    expect(toolText(result)).toContain('delegated work remains unfinished');
+    expect(applyChatSessionTaskLifecycleEvent).not.toHaveBeenCalled();
+  });
+
   it('allows a simple reply without image proof when the session has no todos', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-no-proof-${Date.now()}-`));
     const agentId = 'root-agent';
@@ -2015,6 +2052,26 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
+  it.each(['draft', 'active'])('blocks manager completion while Eglit work is %s despite resolved local todos', async status => {
+    const applyChatSessionTaskLifecycleEvent = jest.fn();
+    const provider = createProviderWithStubs({ taskService: {
+      resolveTaskBySessionId: jest.fn().mockResolvedValue({ id: 'manager-task', workspaceId: 'workspace' }),
+      listTasks: jest.fn().mockResolvedValue([{
+        id: 'employee-task', parentTaskId: 'manager-task', name: 'Match task preview typography', status,
+        delegatedExecution: { role: 'manager', originSessionId: 'manager-session', reportedStatus: 'progress' },
+      }]),
+      applyChatSessionTaskLifecycleEvent,
+    } });
+    const result = await provider.executeTool('p1_system', {
+      action: 'respond_to_user', finalMessage: 'Eglit is assigned; I will review the results.',
+      proof: attachRespondProof(provider, 'manager-agent', 'manager-session'),
+    }, { id: 'manager-terminal', agentId: 'manager-agent', sessionId: 'manager-session' } as any);
+    expect(result.isError).toBe(true);
+    expect(toolText(result)).toContain('delegated work remains unfinished');
+    expect(toolText(result)).toContain('Use speak for a progress update');
+    expect(applyChatSessionTaskLifecycleEvent).not.toHaveBeenCalled();
+  });
+
   it('blocks respond_to_user when unresolved todos are still active and hints request_clarification', async () => {
     const checkCanFinalize = jest.fn().mockResolvedValue({
       canFinalize: false,
@@ -2232,6 +2289,25 @@ describe('SystemToolsProvider approval gating', () => {
     } finally {
       pendingService.consumeAll(sessionId);
       chatOrchestrator.unregisterProviderInvocation(streamId, { persist: false });
+    }
+  });
+
+  it.each(['respond_to_user', 'request_clarification'])('keeps agent coordination distinct at %s handoff', async action => {
+    const sessionId = `coordination-handoff-${action}-${Date.now()}`;
+    const pendingService = container.resolve(PendingUserMessageService as any) as any;
+    pendingService.consumeAll(sessionId);
+    pendingService.queue(sessionId, 'The verification slot is ready.', { source: 'agent_coordination' });
+    const provider = createProviderWithStubs({});
+    try {
+      const result = await provider.executeTool('p1_system', {
+        action, finalMessage: 'Done', summary: 'Done', inputType: 'external_approval',
+      }, { id: 'coordination-handoff', sessionId, agentId: 'test-agent' } as any);
+      expect(result._meta?.x_aglit_user_msg).toBeUndefined();
+      expect(result._meta?.x_aglit_agent_messages).toEqual(['The verification slot is ready.']);
+      expect(toolText(result)).toContain('[AGENT COORDINATION]');
+      expect(toolText(result)).not.toContain('[USER MESSAGE]');
+    } finally {
+      pendingService.consumeAll(sessionId);
     }
   });
 

@@ -103,6 +103,7 @@ import {
   SKETCH_APP_NAME,
   SKETCH_WINDOW_NAME,
 } from '../sketch/sketchConstants';
+import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
 import { TextChatTimeline } from '../text/TextChatTimeline';
 import { resolvePendingApprovalRequest, resolvePendingToolReason } from '../utils/toolReason';
 import { ActivityStreamDialog } from './ActivityStreamDialog';
@@ -1236,6 +1237,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // The identifier remains routing context only; the normal authenticated, device-scoped stream
   // APIs still authorize every state/frame/viewer request.
   const publicStreamOnlySessionId = normalizeSessionId(publicStreamSessionId);
+  const sharedWorkspaceId = workspaceId ?? remoteRouteWorkspaceId;
+  const { participants: sharedParticipants } = useAssignedStreamDevices({
+    enabled: isOpen && Boolean(effectiveLiveMapSessionId),
+    sessionId: effectiveLiveMapSessionId, agentId,
+    workspaceId: sharedWorkspaceId, deviceId: effectiveRemoteDeviceId,
+  });
   const liveStreamMapRaw = useLiveStreamStore(state =>
     effectiveLiveMapSessionId ? (state.streams[effectiveLiveMapSessionId] ?? null) : null
   );
@@ -2783,6 +2790,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   });
   useSessionEventProcessor({
     sessionId,
+    deviceId: effectiveRemoteDeviceId,
+    workspaceId,
     currentSession,
     storeSessionKey,
     agentId,
@@ -6977,6 +6986,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         sessionProp={sessionForTimeline}
         todos={queuedMessages}
         agentOverride={agent ?? undefined}
+        conversationOnly={props.conversationOnly}
         conversationLoading={
           !props.suppressConversationLoadingState &&
           Boolean(props.conversationLoading) &&
@@ -7063,7 +7073,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ) {
       // Public web/mobile hides the historical WebRTC preview rail, but compact
       // existing chats still need one desktop takeover target plus the files thumbnail.
-      if (isCompactPublicViewport && !isMiniChatDialog) {
+      if (isCompactPublicViewport && !isMiniChatDialog && !props.additionalStreamPreview) {
         return getCompactPublicCollapsedStreams(orderedStreams, fileActivityStreams);
       }
       return fileActivityStreams;
@@ -7075,7 +7085,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       shouldRenderPublicSplitLayout,
       livePublicPaneStream,
       intendedPublicPaneStream: publicPaneStream,
-      includeDesktopStream: isCompactPublicViewport && !isMiniChatDialog,
+      includeDesktopStream:
+        isCompactPublicViewport && !isMiniChatDialog && !props.additionalStreamPreview,
     });
     // The persistent viewer needs a compact destination. Desktop streams are normally filtered
     // from mini-chat thumbnails, so add only the selected stream instead of exposing every
@@ -7091,6 +7102,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     hasVisibleChatMessages,
     isCompactPublicViewport,
+    props.additionalStreamPreview,
     isExistingRouteChatSession,
     isMiniChatDialog,
     isPublicLayout,
@@ -7116,7 +7128,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="relative flex flex-1 min-h-0 flex-col">
         {/* Collapsed stream previews float in voice mode and sit above active public chats. */}
-        {visibleCollapsedStreams.length > 0 ? (
+        {visibleCollapsedStreams.length > 0 || props.additionalStreamPreview ? (
           <div
             className={
               isVoiceMode
@@ -7128,6 +7140,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           >
             <div className="flex min-w-0 max-w-full items-center justify-start gap-2">
               <div className="flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
+                {props.additionalStreamPreview}
                 {visibleCollapsedStreams.map(stream => {
                   const previewSessionId = stream.sessionId ?? sessionIdForStreams ?? null;
                   if (!previewSessionId) return null;
@@ -7737,6 +7750,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ? activityDialogStream
     : null;
   const shouldRenderExpandedStreamDialog = expandedDialogStream !== null;
+  const expandedStreamParticipant = sharedParticipants.find(participant => participant.sessionId === expandedDialogStream?.sessionId);
+  const terminalParticipant = sharedParticipants.find(participant => participant.sessionId === thumbnailTerminalSession?.sessionId);
   const expandedStreamDialog = shouldRenderExpandedStreamDialog ? (
     <ActivityStreamDialog
       isOpen={true}
@@ -7744,10 +7759,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       interactionBlocked={Boolean(
         !isPublicLayout && shouldShowApprovalDialog && effectivePendingApproval
       )}
-      sessionId={resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId)}
-      agentId={agentId ?? null}
-      workspaceId={workspaceId}
-      deviceId={effectiveRemoteDeviceId}
+      sessionId={expandedDialogStream?.sessionId ?? resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId)}
+      agentId={expandedStreamParticipant?.agentId ?? agentId ?? null}
+      workspaceId={sharedWorkspaceId}
+      deviceId={expandedStreamParticipant?.deviceId ?? effectiveRemoteDeviceId}
       onClose={() => {
         setActivityDialogStream(null);
         closeLiveStreamWithTracking();
@@ -7758,13 +7773,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     <TerminalMirroringDialog
       isOpen={true}
       isPublicLayout={isSplitLayoutEnabled}
-      targetSessionId={resolveStreamSessionId(
+      targetSessionId={terminalParticipant?.sessionId ?? resolveStreamSessionId(
         sessionIdForStreams,
         sessionForTimeline.id,
         sessionId
       )}
-      agentId={agentId ?? null}
-      workspaceId={workspaceId}
+      agentId={terminalParticipant?.agentId ?? agentId ?? null}
+      workspaceId={sharedWorkspaceId}
+      deviceId={terminalParticipant?.deviceId ?? effectiveRemoteDeviceId}
       allowSessionActions={allowSessionActions}
       showInfo={showInfo}
       executeTool={executeTool}

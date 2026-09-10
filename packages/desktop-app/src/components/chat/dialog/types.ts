@@ -85,6 +85,8 @@ export type ChatDialogProps = {
   agentConfigOverride?: ApiAgent | Agent | null;
   workspaceBrandingScope?: ChatDialogWorkspaceBrandingScope | null;
   hideToolEvents?: boolean;
+  /** Show conversation and task references while keeping internal thoughts in the audit view. */
+  conversationOnly?: boolean;
   showHiddenMessagesOverride?: boolean;
   useOverlayChrome?: boolean;
   /**
@@ -164,6 +166,8 @@ export type ChatDialogProps = {
    * and terminal pages use this to keep their existing stream host mounted.
    */
   suppressPublicStreamPane?: boolean;
+  /** Preview owned by the surrounding stream stage, sharing the normal thumbnail row. */
+  additionalStreamPreview?: ReactNode;
   /**
    * Expand this chat to the full conversation surface. Mini chats use this when
    * a live-stream thumbnail is opened so the stream does not launch inside the dock.

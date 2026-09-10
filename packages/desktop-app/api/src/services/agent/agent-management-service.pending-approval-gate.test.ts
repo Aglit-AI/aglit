@@ -4,6 +4,7 @@
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import * as fs from 'node:fs';
+import { EventEmitter } from 'node:events';
 
 if (!(globalThis as any).ReadableStream) {
   (globalThis as any).ReadableStream = ReadableStream;
@@ -19,6 +20,20 @@ import 'reflect-metadata';
 
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 import { PausedToolService, type PendingApprovalEntry } from './paused-tool-service';
+
+const harnessRoots: string[] = [];
+const createHarness = async () => {
+  const harness = await createDesktopAppTestHarness();
+  harnessRoots.push(harness.storage.userDataPath);
+  return harness;
+};
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  for (const root of harnessRoots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+
+jest.setTimeout(15_000);
 
 const buildMockResponse = () => {
   const state: { statusCode?: number; payload?: any } = {};
@@ -37,7 +52,7 @@ const buildMockResponse = () => {
 
 describe('AgentManagementService pending-approval dependency gate', () => {
   it('keeps non-persisting read executions out of session state and provider lifecycle', async () => {
-    const harness = await createDesktopAppTestHarness();
+    const harness = await createHarness();
     const service = harness.agentManagementService as any;
     const annotateSpy = jest.spyOn(service, 'annotateLiveStreamToolStart');
     const logStartSpy = jest.spyOn(service, 'logToolExecutionStart');
@@ -122,8 +137,51 @@ describe('AgentManagementService pending-approval dependency gate', () => {
     expect(notificationIndex).toBeGreaterThan(waiterIndex);
   });
 
+  it.each(['response-close', 'request-aborted'])('releases an abandoned dependency waiter on %s without resolving approval', async disconnect => {
+    const harness = await createHarness();
+    const service = harness.agentManagementService as any;
+    const approvals = service.toolApprovalService as PausedToolService;
+    const pending: PendingApprovalEntry = {
+      id: 'disconnect-approval', agentId: 'root-agent', toolName: 'p1_system',
+      presentation: { resolvedToolId: 'p1_system', displayName: 'System' },
+      arguments: {}, sessionId: 'disconnect-session', requestedAt: new Date().toISOString(),
+      status: 'pending',
+    };
+    approvals.registerPendingApproval(pending);
+    jest.spyOn(approvals, 'listPendingApprovalsForSession').mockReturnValue([pending]);
+    const dispatch = jest.spyOn(service.requireToolsProviderService(), 'executeTool');
+    const req: any = Object.assign(new EventEmitter(), {
+      params: { agentId: 'root-agent' }, headers: {}, get: jest.fn(),
+      body: { id: 'disconnect-read', params: { name: 'p1_terminal', arguments: {
+        action: 'type', text: 'must never execute', x_aglit_ai_tool_reason: 'Verify waiter cleanup',
+      } }, _meta: { sessionId: pending.sessionId, persistExecution: false } },
+    });
+    const { res: response, state } = buildMockResponse();
+    const res = Object.assign(new EventEmitter(), response);
+    const running = service.executeAgentTool(req, res);
+    for (let i = 0; i < 100 && !approvals.hasActivePoller(pending.id); i++) {
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    expect(approvals.hasActivePoller(pending.id)).toBe(true);
+    req.emit('close');
+    expect(approvals.hasActivePoller(pending.id)).toBe(true);
+    if (disconnect === 'response-close') res.emit('close');
+    else req.emit('aborted');
+    await running;
+    expect(approvals.hasActivePoller(pending.id)).toBe(false);
+    expect((approvals as any).approvalResolvers.has(pending.id)).toBe(false);
+    expect(approvals.getPendingApproval(pending.id)?.status).toBe('pending');
+    expect(req.listenerCount('aborted')).toBe(0);
+    expect(res.listenerCount('close')).toBe(0);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(state.payload).toBeUndefined();
+    approvals.resolvePendingApproval(pending.id, { status: 'approved' });
+    await Promise.resolve();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it('continues execution after dependency approval resolves as approved', async () => {
-    const harness = await createDesktopAppTestHarness();
+    const harness = await createHarness();
     const service = harness.agentManagementService as any;
     const pausedToolService = service.toolApprovalService as PausedToolService;
 

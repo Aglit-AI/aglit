@@ -168,6 +168,58 @@ export class WaitTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const response = await this.executeWait(args, context);
+    const meta = response._meta ?? {};
+    const output = (meta.result && typeof meta.result === 'object' ? meta.result : {}) as Record<
+      string,
+      unknown
+    >;
+    const receivedMessage = output.interruptedByUserMessage === true;
+    const stillExecuting = output.isExecuting === true;
+    const failed = response.isError === true || output.isError === true;
+    const elapsed =
+      typeof output.actualSeconds === 'number'
+        ? output.actualSeconds
+        : typeof output.waitedSeconds === 'number'
+          ? output.waitedSeconds
+          : null;
+    // Presentation text is intentionally separate from provider instructions and mailbox contents.
+    const statusLabel = failed
+      ? 'Wait interrupted'
+      : receivedMessage
+        ? 'New message received'
+        : stillExecuting
+          ? 'Waiting for the current action'
+          : context?.sessionId && output.mode !== 'tool_execution'
+            ? 'No new messages'
+            : 'Wait finished';
+    const statusDetail = failed
+      ? 'The wait could not complete.'
+      : receivedMessage
+        ? 'The wait ended early so the assistant can respond.'
+        : stillExecuting
+          ? 'The action is still running. Its result will appear when ready.'
+          : output.mode === 'tool_execution'
+            ? 'The action has finished and its result is ready.'
+            : elapsed !== null
+              ? `Paused for ${elapsed.toFixed(1)} seconds. The assistant can continue.`
+              : 'The assistant can continue.';
+    return {
+      ...response,
+      // Compact chat history stores text; keep the same safe summary as its first paragraph.
+      content: response.content.map((item, index) =>
+        index === 0 && item.type === 'text'
+          ? { ...item, text: `${statusLabel}\n${statusDetail}\n\n${item.text}` }
+          : item
+      ),
+      _meta: { ...meta, result: { ...output, statusLabel, statusDetail } },
+    };
+  }
+
+  private async executeWait(
+    args: Record<string, unknown>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const requestedSeconds = Number(args.seconds ?? args.timeout_seconds ?? args.timeoutSeconds);
     const hasExplicitSeconds = Number.isFinite(requestedSeconds);
     let seconds = requestedSeconds;

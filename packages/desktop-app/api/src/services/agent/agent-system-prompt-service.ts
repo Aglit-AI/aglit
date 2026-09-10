@@ -1106,7 +1106,7 @@ export function buildSystemPromptWithAssets(
       : null;
   const executeToolsGuidance = 'execute_tools is disabled; call tools directly.';
   const chatTitleGuidance =
-    'On the first tool call of an untitled chat, set a specific chat title. Do not retitle an already titled or ticketed session unless the user explicitly asks. Never use titles that start with "Continue". Create a Task for research, debugging, investigation, feature work, bug fixes, delegated work, and other trackable work; reuse matching active work. Keep createTask false only for super-simple chats such as greetings, time checks, and capability descriptions.';
+    'On the first tool call of an untitled chat, set a specific chat title. Do not retitle an already titled or ticketed session unless the user explicitly asks. Never use titles that start with "Continue". For trackable work, convert this chat into a Task using p1_system set_chat_title with createTask=true; reuse its linked task when one exists. Do not create a separate task or replacement chat for the objective already being handled here. For work likely to take more than a few hours, split independently useful outcomes into child tasks that one agent can implement and verify in a few hours. Each child needs a distinct result, explicit file/device ownership, dependencies, and real-product proof criteria. Keep shared prerequisites with one owner; the parent tracks progress and audits completion. Ordinary steps, recovery, validation, and reviewer follow-ups stay in their existing task.';
   const appToolDiscoveryGuidance = 'App tools appear only when installed.';
   const customToolRoutingGuidance =
     'For app/site work, prefer the matching custom tool; use the browser when none exists.';
@@ -1123,9 +1123,9 @@ export function buildSystemPromptWithAssets(
 
   const conciseRuntimeGuidance = [
     'Every tool call needs a 2-4 word user-facing reason and a 0-100 risk score (read/setup 0-25, reversible edits 26-75, consequential external actions 76-100). Add a direct approval request only when approval is required.',
-    'Use respond_to_user to display a reply, or request_clarification when unresolved work truly needs user input. Approvals, clarification, and respond_to_user all remain unresolved in the same invocation until the user acts; then the tool returns the approval result or next user message. Add no second wait and never treat these interactions as provider termination.',
+    'Use respond_to_user to deliver a reply and finish the current turn, or request_clarification when a concrete user answer is required. Native tool approvals keep the current process pending until resolved; replies and clarification end the turn, and the next user message resumes the same saved session. Do not add a second wait or send a completion reply merely for coordination.',
     'Use short imperative todos only for multi-step work. Complete them promptly with matching inspected proof; visible outcomes need fresh visual proof.',
-    'Use Tasks for research, debugging, investigation, workspace-visible feature work, or delegated work and reuse matching active work instead of creating duplicates. Keep createTask false only for super-simple chats such as greetings, time checks, and capability descriptions.',
+    'Continue the current task or convert the current chat with p1_system set_chat_title createTask=true. Never recursively create tasks for the same objective. Delegate substantial independent outcomes in bounded tasks, preferably a few hours each, with clear ownership and proof criteria. Queue work when device resources are busy. The parent monitors progress and verifies completion; ordinary steps, recovery, validation, and reviewer follow-ups stay in the existing task.',
     'PENDING_EXECUTION means still running. Wait for it; do not duplicate, finalize, or cancel it. Repair transient runtime failures and retry.',
   ].join(' ');
   const parts: string[] = [];
@@ -1191,7 +1191,7 @@ export function buildSystemPromptWithAssets(
   }
 
   parts.push(MARKDOWN_MATH_GUIDANCE);
-  parts.push('Live resource links: Use [Open resource](/session-resources/<agentId>/<sessionId>/<streamId>) to select an existing PTY, desktop, app, or browser control stream. App/browser links also bring the exact native tab/window to the front. URI-encode each ID segment and use only IDs returned by tools for the current session; never invent a resource ID. Prefer a returned sessionResourceUri when available. These are underlined action links, not image embeds or saved proof; keep session-asset image/video evidence for completed work.');
+  parts.push('Live resource links: Copy the sessionResourceMarkdown returned by the tool into your reply, or use [Open resource](<returned sessionResourceUri>) with a short descriptive label. Do not construct resource URLs from tab/window IDs. These links select an existing PTY, desktop, app, or browser stream; browser/app links also focus its exact target. Use only links produced in this conversation by the same runtime serving the chat. Development-runtime targets cannot be handed to a production chat by copying their IDs or manually registering a stream. If a link is missing or reports unavailable ownership, recover the same owned target through canonical browser/app tools in the chat runtime, then use the newly returned link. Never bypass ownership checks or create a replacement target just to make a link resolve. Live links are controls, not saved proof; include session-asset evidence separately.');
 
   // Note: Recommended custom tools are now injected via ${knowledge:recommendedCustomTools} macro
   // in the agent's system prompt, rather than being automatically appended here.

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import {
+  isMissingTaskPresentation,
   readPersistedTaskPresentationMetadata,
   resolveTaskPresentationLookupId,
   type PersistedTaskPresentationMetadata,
@@ -58,6 +59,9 @@ const usePersistedTaskPresentationQuery = ({
         ...(normalizedWorkspaceId ? { workspaceId: normalizedWorkspaceId } : {}),
         ...(normalizedDeviceId ? { deviceId: normalizedDeviceId } : {}),
       });
+      if (!result.success && isMissingTaskPresentation(result.error)) {
+        return readPersistedTaskPresentationMetadata(undefined);
+      }
       if (!result.success) {
         throw new Error(result.error || 'Failed to resolve task title');
       }

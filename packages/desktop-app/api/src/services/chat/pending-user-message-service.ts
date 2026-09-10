@@ -547,13 +547,18 @@ export class PendingUserMessageService {
    * Get and clear all pending messages for a session (FIFO order).
    */
   consumeAll(sessionId: string): string[] {
+    return this.consumeAllEntries(sessionId).map(entry => entry.message);
+  }
+
+  /** Preserve origin when dispatching human input alongside agent coordination. */
+  consumeAllEntries(sessionId: string): PendingUserMessageEntry[] {
     if (!sessionId) {
       return [];
     }
     if (this.durableStore.enabled) {
       const durableEntries = this.durableStore.consumeAll(sessionId);
       durableEntries.forEach(entry => this.recordDeliveredMeta(sessionId, entry));
-      return durableEntries.map(entry => entry.message);
+      return durableEntries;
     }
     const queued = this.pendingMessages.get(sessionId);
     if (!queued || queued.length === 0) {
@@ -571,7 +576,7 @@ export class PendingUserMessageService {
         });
       }
     }
-    return queued.map(entry => entry.message);
+    return queued;
   }
 
   /**

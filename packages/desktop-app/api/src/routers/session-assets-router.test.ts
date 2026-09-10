@@ -52,6 +52,48 @@ const { createSessionAssetsRouter } = require('./session-assets-router') as {
 };
 
 describe('session-assets-router host-file text serving', () => {
+  it.each([true, false])('never captures cached desktop previews (persisted=%s)', async persisted => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cached-desktop-preview-'));
+    try {
+      const storageManager = {
+        userDataPath: tempRoot,
+        getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
+      } as any;
+      const framePath = path.join(tempRoot, 'agents', 'root-agent', 'sessions',
+        'device-latest-frame', 'desktop', 'latest.png');
+      if (persisted) {
+        fs.mkdirSync(path.dirname(framePath), { recursive: true });
+        fs.writeFileSync(framePath, 'persisted-preview');
+      }
+      const captureLatestDeviceFrame = jest.fn(async () => Buffer.from('unexpected-capture'));
+      const app = express();
+      app.use('/session-assets', createSessionAssetsRouter(
+        { storageManager, captureLatestDeviceFrame },
+        { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
+      ));
+      const response = await request(app)
+        .get('/session-assets/root-agent/device-latest-frame/desktop/latest.png')
+        .set('x-aglit-vm-proxy', '1')
+        .query({ captureMode: 'cached' });
+      expect(response.status).toBe(persisted ? 200 : 404);
+      expect(captureLatestDeviceFrame).not.toHaveBeenCalled();
+      if (persisted) {
+        expect(response.headers['x-aglit-device-latest-frame']).toBe('persisted');
+        expect(fs.readFileSync(framePath, 'utf8')).toBe('persisted-preview');
+      } else {
+        expect(fs.existsSync(framePath)).toBe(false);
+      }
+      const invalid = await request(app)
+        .get('/session-assets/root-agent/device-latest-frame/desktop/latest.png')
+        .set('x-aglit-vm-proxy', '1')
+        .query({ captureMode: 'cachedd' });
+      expect(invalid.status).toBe(400);
+      expect(captureLatestDeviceFrame).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it('serves TypeScript host files as text/plain for iframe previews', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
     const sourceFilePath = path.join(tempRoot, 'impl.ts');

@@ -19,6 +19,10 @@ const TASK_SESSION_ID_PATTERN =
 export const taskIdFromSessionId = (sessionId: unknown): string =>
   readString(sessionId).match(TASK_SESSION_ID_PATTERN)?.[1] ?? '';
 
+/** A stale/deleted optional task title is absent metadata, not a failed chat. */
+export const isMissingTaskPresentation = (error: unknown): boolean =>
+  typeof error === 'string' && /^Task not found: [^\r\n]+(?:\r?\n|$)/.test(error);
+
 export const readPersistedTaskTitle = (task: unknown): string => {
   const record = readRecord(task);
   return readString(record?.name) || readString(record?.title);
@@ -36,7 +40,7 @@ export const resolveTaskPresentationLookupId = ({
 }: {
   taskId?: string | null;
   sessionId?: string | null;
-}): string => readString(taskId) || readString(sessionId);
+}): string => readString(taskId) || taskIdFromSessionId(sessionId);
 
 export const readPersistedTaskPresentationMetadata = (
   task: unknown

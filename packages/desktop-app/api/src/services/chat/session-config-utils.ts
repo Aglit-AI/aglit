@@ -80,59 +80,80 @@ export const parseSessionConfigPayload = <T extends Record<string, unknown>>(
   return { value: null, repaired: false };
 };
 
+const writeSessionConfigFileUnlocked = async (
+  configPath: string,
+  config: Record<string, unknown>
+): Promise<void> => {
+  await fs.promises.mkdir(path.dirname(configPath), { recursive: true });
+  let durableLinkage: Record<string, unknown> = {};
+  let protectedUserTitle: Record<string, unknown> = {};
+  try {
+    const raw = await fs.promises.readFile(configPath, 'utf-8');
+    const { value: currentConfig } = parseSessionConfigPayload<Record<string, unknown>>(raw);
+    if (currentConfig) {
+      durableLinkage = Object.fromEntries(
+        [...DURABLE_SESSION_LINK_FIELDS, ...DURABLE_SESSION_TITLE_FIELDS].flatMap(field =>
+          Object.prototype.hasOwnProperty.call(config, field) ||
+          !Object.prototype.hasOwnProperty.call(currentConfig, field)
+            ? []
+            : [[field, currentConfig[field]]]
+        )
+      );
+      if (
+        currentConfig.titleSource === 'user' &&
+        typeof currentConfig.title === 'string' &&
+        currentConfig.title.trim().length > 0 &&
+        config.titleSource !== 'user'
+      ) {
+        protectedUserTitle = {
+          title: currentConfig.title,
+          titleSource: 'user',
+        };
+      }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      throw error;
+    }
+  }
+  const payload = JSON.stringify({ ...durableLinkage, ...config, ...protectedUserTitle }, null, 2);
+  const tempPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
+  await fs.promises.writeFile(tempPath, payload, 'utf-8');
+  try {
+    await renameWithRetry(tempPath, configPath);
+  } catch (error) {
+    try {
+      await fs.promises.writeFile(configPath, payload, 'utf-8');
+    } finally {
+      fs.promises.unlink(tempPath).catch(() => {});
+    }
+  }
+};
+
 export const writeSessionConfigFile = async (
   configPath: string,
   config: Record<string, unknown>
 ): Promise<void> =>
+  enqueueSessionConfigWrite(configPath, () => writeSessionConfigFileUnlocked(configPath, config));
+
+/** Patch only an existing config, reading its latest contents inside the shared write queue. */
+export const patchSessionConfigFile = async (
+  configPath: string,
+  patch: (current: Record<string, unknown>) => Record<string, unknown> | null
+): Promise<void> =>
   enqueueSessionConfigWrite(configPath, async () => {
-    await fs.promises.mkdir(path.dirname(configPath), { recursive: true });
-    let durableLinkage: Record<string, unknown> = {};
-    let protectedUserTitle: Record<string, unknown> = {};
+    let current: Record<string, unknown>;
     try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      const { value: currentConfig } = parseSessionConfigPayload<Record<string, unknown>>(raw);
-      if (currentConfig) {
-        durableLinkage = Object.fromEntries(
-          [...DURABLE_SESSION_LINK_FIELDS, ...DURABLE_SESSION_TITLE_FIELDS].flatMap(field =>
-            Object.prototype.hasOwnProperty.call(config, field) ||
-            !Object.prototype.hasOwnProperty.call(currentConfig, field)
-              ? []
-              : [[field, currentConfig[field]]]
-          )
-        );
-        if (
-          currentConfig.titleSource === 'user' &&
-          typeof currentConfig.title === 'string' &&
-          currentConfig.title.trim().length > 0 &&
-          config.titleSource !== 'user'
-        ) {
-          protectedUserTitle = {
-            title: currentConfig.title,
-            titleSource: 'user',
-          };
-        }
-      }
+      current = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-        throw error;
-      }
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
     }
-    const payload = JSON.stringify(
-      { ...durableLinkage, ...config, ...protectedUserTitle },
-      null,
-      2
-    );
-    const tempPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
-    await fs.promises.writeFile(tempPath, payload, 'utf-8');
-    try {
-      await renameWithRetry(tempPath, configPath);
-    } catch (error) {
-      try {
-        await fs.promises.writeFile(configPath, payload, 'utf-8');
-      } finally {
-        fs.promises.unlink(tempPath).catch(() => {});
-      }
+    if (!current || typeof current !== 'object' || Array.isArray(current)) {
+      throw new Error('Session config must be an object');
     }
+    const fields = patch(current);
+    if (fields) await writeSessionConfigFileUnlocked(configPath, { ...current, ...fields });
   });
 
 export const repairSessionConfigFileSync = (

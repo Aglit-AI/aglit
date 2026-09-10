@@ -220,12 +220,54 @@ export class SessionTodoService {
     };
   }
 
+  /** Record an observational review and replace accepted proof without changing completion. */
+  async recordCompletionProofReview(
+    agentId: string,
+    sessionId: string,
+    itemId: string,
+    expectedCompletedAt: string,
+    review: Record<string, unknown>,
+    recoveredProof?: SessionTodoProof
+  ): Promise<SessionTodoItem | null> {
+    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoList = await this.loadTodoList(todoPath);
+    const item = todoList.items.find(candidate => candidate.id === itemId);
+    // A delayed reviewer must not overwrite a newer completion or reopen a changed item.
+    if (
+      !item ||
+      item.type !== 'todo' ||
+      item.status !== 'completed' ||
+      item.completedAt !== expectedCompletedAt
+    )
+      return null;
+    const now = new Date().toISOString();
+    const history = Array.isArray(item.metadata?.completionProofReviews)
+      ? item.metadata.completionProofReviews
+      : [];
+    item.metadata = {
+      ...item.metadata,
+      completionProofReviews: [
+        ...history,
+        {
+          ...review,
+          reviewedAt: now,
+          ...(recoveredProof ? { previousProof: item.proof, recoveredProof } : {}),
+        },
+      ].slice(-20),
+    };
+    if (recoveredProof) item.proof = recoveredProof;
+    item.updatedAt = now;
+    await this.saveTodoList(todoPath, todoList);
+    return item;
+  }
+
   /** Reopen a resolved todo while preserving an auditable reason history. */
   async reopenTodo(
     agentId: string,
     sessionId: string,
     itemId: string,
-    reason: string
+    reason: string,
+    expectedCompletedAt?: string
   ): Promise<SessionTodoItem | null> {
     const trimmedReason = stripPastedTags(reason).trim();
     if (!trimmedReason) {
@@ -235,6 +277,11 @@ export class SessionTodoService {
     const todoList = await this.loadTodoList(todoPath);
     const item = todoList.items.find(candidate => candidate.id === itemId);
     if (!item || item.type !== 'todo') return null;
+    if (
+      expectedCompletedAt &&
+      (item.status !== 'completed' || item.completedAt !== expectedCompletedAt)
+    )
+      return null;
     if (item.status !== 'completed' && item.status !== 'cancelled') {
       throw new Error(`Todo '${itemId}' is not resolved`);
     }

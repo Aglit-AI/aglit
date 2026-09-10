@@ -1,4 +1,5 @@
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
 import { memo, useMemo, useState } from 'react';
 
@@ -6,6 +7,8 @@ import { AlertCircle, Box, ChevronDown, ChevronRight, Info, Play, Search } from 
 
 import { AnchoredDialog } from '../../../../AnchoredDialog';
 import { AttachmentPill } from '../../../shared/AttachmentPill';
+import { useIsTimelineToolPreview } from '../../../tool-previews/TimelineToolPreviewContext';
+import { readableToolSummary } from '../../../tool-previews/readable-tool-summary';
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
@@ -285,22 +288,6 @@ const resolveGenericCustomToolPreviewImage = (
   );
 };
 
-const resolveGenericCustomToolSummary = (
-  payload: Record<string, unknown> | null | undefined
-): string | null => {
-  if (!payload) {
-    return null;
-  }
-  return (
-    toNonEmptyString(payload.inspectionSummary) ??
-    toNonEmptyString(payload.response) ??
-    toNonEmptyString(payload.message) ??
-    toNonEmptyString(payload.text) ??
-    toNonEmptyString(payload.error) ??
-    null
-  );
-};
-
 const previewTextClassName = 'text-[10px] text-slate-700 whitespace-pre-wrap break-words';
 const previewImageFrameClassName =
   'rounded overflow-hidden border border-slate-200 bg-white shadow-sm';
@@ -350,6 +337,9 @@ ToolCard.displayName = 'ToolCard';
 
 /** Response preview for p1_custom */
 export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
+  const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
+  const isTimelinePreview = useIsTimelineToolPreview();
+  const showRawDetails = developerModeEnabled && !isTimelinePreview;
   const [selectedAsset, setSelectedAsset] = useState<ResolvedPreviewAsset | null>(null);
   const typedResult = useMemo(() => {
     const customToolOutput =
@@ -562,11 +552,7 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
         sessionId: previewSessionId,
       }
     );
-    const invokeResponseText =
-      toNonEmptyString(invokeDataRecord?.inspectionSummary) ??
-      toNonEmptyString(invokeDataRecord?.response) ??
-      toNonEmptyString(invokeDataRecord?.message) ??
-      toNonEmptyString(invokeDataRecord?.text);
+    const invokeResponseText = readableToolSummary(invokeData);
     const previewImageSrc =
       resolveCustomToolImageSrc(invokeDataRecord?.screenshotSessionAssetUri) ??
       resolveCustomToolImageSrc(invokeDataRecord?.sessionAssetUri) ??
@@ -634,7 +620,8 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
           </div>
         )}
 
-        {!shouldHideTextForInvoke &&
+        {showRawDetails &&
+          !shouldHideTextForInvoke &&
           invokeData !== undefined &&
           invokeData !== null &&
           typeof invokeData === 'object' && (
@@ -653,7 +640,8 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
             </div>
           )}
 
-        {!shouldHideTextForInvoke &&
+        {showRawDetails &&
+          !shouldHideTextForInvoke &&
           invokeData !== undefined &&
           invokeData !== null &&
           typeof invokeData === 'string' && (
@@ -680,7 +668,7 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
 
         {schemaError && <div className="text-[10px] text-rose-400">{schemaError}</div>}
 
-        {schema && (
+        {showRawDetails && schema && (
           <div className={previewJsonFrameClassName}>
             <pre className={previewJsonTextClassName}>
               {JSON.stringify(schema, null, 2).slice(0, 500)}
@@ -708,7 +696,7 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
     }
   );
   const genericPreviewImageSrc = resolveGenericCustomToolPreviewImage(genericResultRecord);
-  const genericSummary = resolveGenericCustomToolSummary(genericResultRecord);
+  const genericSummary = readableToolSummary(genericResultRecord);
   const shouldHideGenericText = Boolean(
     structuredPreview?.assets.some(asset => asset.kind === 'image') || genericPreviewImageSrc
   );

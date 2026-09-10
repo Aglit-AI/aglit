@@ -536,6 +536,34 @@ describe('ToolDetailDialog', () => {
     await cleanup();
   });
 
+  it('shows the completed response when a historic stream has no after frame', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={
+          {
+            id: 'historic-terminal',
+            toolName: 'p1_terminal',
+            arguments: { action: 'type' },
+            metadata: { isExecuting: false, afterFrame: { path: '/session-assets/source/terminal.ansi?deviceId=mike' } },
+            result: { content: [{ type: 'text', text: 'PID PPID COMM' }] },
+          } as any
+        }
+        streamPreview={{
+          frameSrc: null,
+          overlay: null,
+          streamLabel: 'Terminal',
+          streamIcon: null,
+          streamId: 'historic-terminal',
+          terminalSessionId: 'historic-terminal',
+        }}
+        onClose={jest.fn()}
+      />
+    );
+    expect(host.textContent).toContain('PID PPID COMM');
+    expect(host.textContent).not.toContain('ToolLiveStreamPreview');
+    await cleanup();
+  });
+
   it('defaults to the live stream preview when a request frame is available', async () => {
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog

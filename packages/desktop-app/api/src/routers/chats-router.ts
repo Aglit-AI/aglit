@@ -1,8 +1,10 @@
 import managedDeviceRegistrations from '../../../../public-api/src/worker/registered-device-catalog.json';
 import { resolveEmployeeDeviceInventory } from '../services/devices/registered-device-service';
+import { listChatDesktopParticipants } from '../services/devices/chat-desktop-participants';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
+import { createHash } from 'crypto';
 import multer from 'multer';
 import * as os from 'os';
 import * as path from 'path';
@@ -20,6 +22,8 @@ import {
   coldStopPersistedProviderInvocationsForSession,
   emitEventToSession,
   getActiveProviderInvocations,
+  getSessionEventOwnerPorts,
+  getSessionEventOwners,
   GlobalSessionEventSubscriber,
   killProcessBySessionId,
   markSessionAsUserCancelled,
@@ -33,6 +37,7 @@ import {
   waitForSessionCompletion,
   type ActiveSessionsChangeReason,
 } from '../services/chat/chat-orchestrator-service';
+import { isHttpSessionEventRequest, isOwnerSessionEventRelay, relaySessionEventsToOwner, subscribeToOwnerSessionEvents } from './session-events-owner-relay';
 import { coldStopResidentProviderProcessesForSession } from '../services/chat/provider-process-tree-service';
 import { parseExplicitChatStopSource } from '../services/chat/chat-stop-request-policy';
 import { persistSessionTerminalState } from '../services/chat/session-lifecycle-state-service';
@@ -61,6 +66,7 @@ import {
 import { PersonalizationService } from '../services/home/personalization-service';
 import { resolveManagedWorkspacePrimaryAgentId } from '../services/workspace/workspace-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
+import { readRecentChatAttention } from '../services/remote/chat-attention-events';
 import { TaskService } from '../services/task/task-service';
 import { DurableTaskRuntimeStore } from '../services/task/durable-task-runtime-store';
 import {
@@ -648,91 +654,252 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
    * GET /chats/active
    * SSE stream for active session updates
    */
-  const activeSessionsStreamHandler = createTypedHandler<'/chats/active', 'get'>(
-    async (req, res) => {
-      // BaseRouter already applies and flushes SSE headers, so simply start streaming payloads.
-      verboseLog('✅ [ActiveSessionsStream] Client connected');
-      const remoteReq = req as RemoteAccessRequest;
-      applyRemoteSseHeaders(remoteReq, res);
+  const activeSessionsStreamHandler = createTypedHandler<'/chats/active', 'get'>(async (req, res) => {
+    // BaseRouter already applies and flushes SSE headers, so simply start streaming payloads.
+    verboseLog('✅ [ActiveSessionsStream] Client connected');
+    const remoteReq = req as RemoteAccessRequest;
 
-      // Send initial list of active sessions. Do not filter by agent ID here:
-      // remote scoped chats can involve legacy, scoped, and primary assistant
-      // agent IDs while still referring to the same live session surface.
-      const initialSessions = getActiveProviderInvocations();
-      writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions });
+    applyRemoteSseHeaders(remoteReq, res);
 
-      let cleanedUp = false;
-      let subscriber: ((sessions: any[], changeReason: ActiveSessionsChangeReason) => void) | null =
-        null;
-      let globalSub: GlobalSessionEventSubscriber | null = null;
-      const cleanup = () => {
-        if (cleanedUp) {
-          return;
-        }
-        cleanedUp = true;
-        if (subscriber) {
-          activeSessionsStreamSubscribers.delete(subscriber);
-        }
-        if (globalSub) {
-          unsubscribeFromGlobalSessionEvents(globalSub);
-        }
-      };
+    const canDeliverSession = (sessionId: string | undefined, agentId: string | undefined): boolean => {
+      if (!sessionId) return false;
+      const scope = remoteReq.authorizedSessionEventScope;
+      if (!scope) return !remoteReq.remoteUser && !remoteReq.remoteSession;
+      return !!agentId && !!scope.canAccessAttention?.({ agentId, sessionId, recipientEmails: [] });
+    };
 
-      // Create subscriber for updates.
-      subscriber = (sessions: any[], changeReason: ActiveSessionsChangeReason) => {
-        if (res.writableEnded) {
-          cleanup();
-          return;
-        }
-        if (!writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions })) {
-          cleanup();
-          return;
-        }
-        if (changeReason !== 'session-refresh') {
-          if (
-            !writeRemoteSseData(remoteReq, res, {
-              type: 'history_refresh',
-              reason: changeReason,
-            })
-          ) {
-            cleanup();
-          }
-        }
-      };
+    // Send initial list of active sessions. Do not filter by agent ID here:
+    // remote scoped chats can involve legacy, scoped, and primary assistant
+    // agent IDs while still referring to the same live session surface.
+    const initialSessions = getActiveProviderInvocations()
+      .filter(session => canDeliverSession(session.sessionId, session.agentId));
+    writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions });
 
-      activeSessionsStreamSubscribers.add(subscriber);
-      // Global session events (tool approvals, stops, etc.) - makes active stream the SSOT
-      globalSub = (sid, aid, evt) => {
+    let cleanedUp = false;
+    let subscriber: ((sessions: any[], changeReason: ActiveSessionsChangeReason) => void) | null =
+      null;
+    let globalSub: GlobalSessionEventSubscriber | null = null;
+    const ownerSubscriptions = new Map<
+      number,
+      {
+        close: () => void;
+        sessions: Map<string, string>;
+      }
+    >();
+    let synchronizeOwners = async () => {};
+    let synchronizingOwners = false;
+    const deliveredEvents = new Set<string>();
+    const cleanup = () => {
+      if (cleanedUp) {
+        return;
+      }
+      cleanedUp = true;
+      if (subscriber) {
+        activeSessionsStreamSubscribers.delete(subscriber);
+      }
+      if (globalSub) {
+        unsubscribeFromGlobalSessionEvents(globalSub);
+      }
+      for (const subscription of ownerSubscriptions.values()) subscription.close();
+      ownerSubscriptions.clear();
+      deliveredEvents.clear();
+    };
+
+    // Create subscriber for updates.
+    subscriber = (sessions: any[], changeReason: ActiveSessionsChangeReason) => {
+      if (res.writableEnded) {
+        cleanup();
+        return;
+      }
+      void synchronizeOwners();
+      if (!writeRemoteSseData(remoteReq, res, {
+        type: 'sessions',
+        sessions: sessions.filter(session => canDeliverSession(session.sessionId, session.agentId)),
+      })) {
+        cleanup();
+        return;
+      }
+      if (changeReason !== 'session-refresh') {
         if (
           !writeRemoteSseData(remoteReq, res, {
-            type: 'session_event',
-            sessionId: sid,
-            agentId: aid,
-            event: evt,
+            type: 'history_refresh',
+            reason: changeReason,
           })
         ) {
           cleanup();
         }
-      };
-      subscribeToGlobalSessionEvents(globalSub);
-      // Keep-alive (30s) to prevent Cloudflare 100s timeout
-      const keepAlive = setInterval(() => {
-        if (res.writableEnded) {
-          clearInterval(keepAlive);
-          cleanup();
-          return;
+      }
+    };
+
+    activeSessionsStreamSubscribers.add(subscriber);
+    // Global session events (tool approvals, stops, etc.) - makes active stream the SSOT
+    globalSub = (sid, aid, evt) => {
+      if (cleanedUp) return;
+      if (!canDeliverSession(sid, aid)) return;
+      if (evt.type === 'task_chat_ready' || evt.type === 'chat_attention') {
+        const data = evt.data as Record<string, unknown> | undefined;
+        const scope = remoteReq.authorizedSessionEventScope;
+        // Both live and replayed attention inherit only the consolidated middleware's
+        // authenticated scope. Routing inputs and frontend filtering are not authorization.
+        if (!scope || !data || !aid || data.agentId !== aid || data.sessionId !== sid ||
+            data.deviceId !== scope.deviceId || typeof data.workspaceId !== 'string' ||
+            !scope.workspaceIds.has(data.workspaceId)) return;
+        if (evt.type === 'chat_attention') {
+          const audience = evt.__attentionAudience as { recipientEmails?: unknown } | undefined;
+          if (!Array.isArray(audience?.recipientEmails) ||
+              !audience.recipientEmails.every((email: unknown) => typeof email === 'string') ||
+              !scope.canAccessAttention?.({ agentId: aid, sessionId: sid,
+                recipientEmails: audience.recipientEmails })) return;
         }
-        if (!writeRemoteSseComment(remoteReq, res)) {
-          clearInterval(keepAlive);
-          cleanup();
+      }
+      // Dedupe only events with a producer timestamp. Identical unsequenced text
+      // fragments can be legitimate consecutive deltas and must remain intact.
+      const timing = evt.__serverTiming as { emittedAt?: unknown } | undefined;
+      const data = evt.data as { timestamp?: unknown } | undefined;
+      if (timing?.emittedAt || evt.timestamp || data?.timestamp) {
+        const signature = createHash('sha256')
+          .update(JSON.stringify([sid, aid, evt]))
+          .digest('hex');
+        if (deliveredEvents.has(signature)) return;
+        deliveredEvents.add(signature);
+        if (deliveredEvents.size > 512)
+          deliveredEvents.delete(deliveredEvents.values().next().value!);
+      }
+      // Audience constraints are server-only authorization context, not UI metadata.
+      const { __attentionAudience: _attentionAudience, ...clientEvent } = evt;
+      if (
+        !writeRemoteSseData(remoteReq, res, {
+          type: 'session_event',
+          sessionId: sid,
+          agentId: aid,
+          event: isOwnerSessionEventRelay(req) ? evt : clientEvent,
+        })
+      ) {
+        cleanup();
+      }
+    };
+    subscribeToGlobalSessionEvents(globalSub);
+    synchronizeOwners = async () => {
+      if (
+        cleanedUp ||
+        synchronizingOwners ||
+        !isHttpSessionEventRequest(req) ||
+        isOwnerSessionEventRelay(req)
+      ) return;
+      synchronizingOwners = true;
+      try {
+        const owners = await getSessionEventOwners();
+        if (cleanedUp) return;
+        for (const owner of owners) {
+          let subscription = ownerSubscriptions.get(owner.pid);
+          if (!subscription) {
+            const sessions = new Map(
+              owner.sessions.map(session => [session.sessionId, session.agentId])
+            );
+            const port =
+              req.socket.localPort === Number(process.env.SERVER_PORT)
+                ? owner.mainPort
+                : owner.remotePort;
+            const close = subscribeToOwnerSessionEvents(req, res, port, payload => {
+              const decoded = remoteReq.encryptionKey
+                ? container
+                    .resolve(RemoteSessionService)
+                    .decryptPayloadWithKey(
+                      remoteReq.encryptionKey,
+                      payload as Parameters<RemoteSessionService['decryptPayloadWithKey']>[1]
+                    )
+                : payload;
+              if (!decoded || typeof decoded !== 'object') return;
+              const envelope = decoded as Record<string, unknown>;
+              if (envelope.type !== 'session_event' || typeof envelope.sessionId !== 'string') return;
+              const agentId = sessions.get(envelope.sessionId);
+              if (!agentId || (envelope.agentId !== undefined && envelope.agentId !== agentId)) return;
+              if (
+                !envelope.event ||
+                typeof envelope.event !== 'object' ||
+                Array.isArray(envelope.event)
+              )
+                return;
+              globalSub?.(envelope.sessionId, agentId, envelope.event as Record<string, unknown>);
+            });
+            subscription = { close, sessions };
+            ownerSubscriptions.set(owner.pid, subscription);
+          }
+          // Retain known scopes through finalization: durable owner removal can
+          // race the final SSE frame. Only an authenticated owner stream supplies it.
+          for (const session of owner.sessions)
+            subscription.sessions.set(session.sessionId, session.agentId);
         }
-      }, 30000);
-      req.on('close', () => {
+      } catch (error) {
+        console.warn('[ActiveSessionsStream] Retained owner discovery failed:', error);
+        cleanup();
+        res.end();
+      } finally {
+        synchronizingOwners = false;
+      }
+    };
+    void synchronizeOwners();
+    // Keep-alive (30s) to prevent Cloudflare 100s timeout
+    const keepAlive = setInterval(() => {
+      if (res.writableEnded) {
         clearInterval(keepAlive);
         cleanup();
-      });
+        return;
+      }
+      if (!writeRemoteSseComment(remoteReq, res)) {
+        clearInterval(keepAlive);
+        cleanup();
+      }
+    }, 30000);
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      cleanup();
+    });
+    res.once?.('close', () => {
+      clearInterval(keepAlive);
+      cleanup();
+    });
+
+    // Subscribe before reading durable events: a launch racing the snapshot is delivered
+    // live, replayed, or both with the same identity/timestamp. Never manufacture attention
+    // from a session title or run state, including sessions completed during a disconnect.
+    if (remoteReq.authorizedSessionEventScope) {
+      const since = Date.now() - 10 * 60 * 1000;
+      const runtime = container.resolve(DurableTaskRuntimeStore);
+      try {
+        for (const { data, recipientEmails } of await readRecentChatAttention(since)) {
+          if (cleanedUp) break;
+          globalSub(data.sessionId, data.agentId, {
+            type: 'chat_attention', sessionId: data.sessionId, data, timestamp: data.createdAt,
+            __attentionAudience: { recipientEmails },
+          });
+        }
+        let afterSequence = 0;
+        while (!cleanedUp) {
+          const events = await runtime.listRecentEvents({
+            type: 'task_chat_ready', since, afterSequence,
+          });
+          if (events.length === 0) break;
+          for (const event of events) {
+            if (cleanedUp) break;
+            afterSequence = event.sequence;
+            const data = event.payload;
+            if (!data || typeof data.sessionId !== 'string' || typeof data.agentId !== 'string')
+              continue;
+            globalSub(data.sessionId, data.agentId, {
+              type: 'task_chat_ready', sessionId: data.sessionId, data, timestamp: data.createdAt,
+            });
+          }
+        }
+      } catch (error) {
+        console.warn('[ActiveSessionsStream] Durable attention replay failed:', error);
+        // Force the normal reconnect path to retry replay instead of silently losing it.
+        cleanup();
+        clearInterval(keepAlive);
+        res.end();
+      }
     }
-  );
+  });
 
   /**
    * GET /chats/:sessionId/events/stream
@@ -744,6 +911,20 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const explicitAgentId =
         typeof req.query.agentId === 'string' ? req.query.agentId.trim() : undefined;
       const remoteReq = req as RemoteAccessRequest;
+
+      // Consolidated route authentication/scoping has already run. The provider may
+      // still belong to a draining Electron process whose subscriptions are local.
+      // Only this read stream follows that verified owner; new work stays active.
+      if (sessionId && explicitAgentId && isHttpSessionEventRequest(req)) {
+        const owner = await getSessionEventOwnerPorts(explicitAgentId, sessionId);
+        if (owner) {
+          const port = req.socket.localPort === Number(process.env.SERVER_PORT)
+            ? owner.mainPort
+            : owner.remotePort;
+          relaySessionEventsToOwner(req, res, port);
+          return;
+        }
+      }
       applyRemoteSseHeaders(remoteReq, res);
 
       if (!sessionId) {
@@ -1180,6 +1361,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           explicitUserActionSource,
         },
       });
+      // Persist the task pause independently of in-memory provider ownership. Recovered
+      // providers may be stopped below without killProcessBySessionId finding an entry.
+      await taskService.applyChatSessionTaskLifecycleEvent(
+        sessionId,
+        'session_stopped',
+        'Session stopped by user before completion.'
+      );
       const coldStoppedProviders = coldStopPersistedProviderInvocationsForSession(sessionId);
       const coldStoppedResidentTrees = await coldStopResidentProviderProcessesForSession(sessionId);
       const killed = killProcessBySessionId(sessionId, 'SIGTERM');
@@ -2066,9 +2254,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       return res.status(503).json({ error: 'Workspace device registration is unavailable' });
     }
     try {
-      return res.json(resolveEmployeeDeviceInventory(managedDeviceRegistrations, assignments, {
+      const inventory = resolveEmployeeDeviceInventory(managedDeviceRegistrations, assignments, {
         workspaceId, agentId, primaryLaptopDeviceId,
-      }));
+      });
+      const participants = await listChatDesktopParticipants(storageManager, managedDeviceRegistrations, assignments, {
+        workspaceId, agentId, primaryLaptopDeviceId, sessionId: req.params.sessionId,
+      }, assignments.some(assignment => assignment.agentId === agentId && assignment.managerEmployeeId)
+        ? await taskService.resolveTaskBySessionId(req.params.sessionId)
+        : null);
+      return res.json({ ...inventory, participants });
     } catch {
       return res.status(403).json({ error: 'No registered device assignment matches this employee scope' });
     }

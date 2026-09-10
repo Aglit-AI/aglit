@@ -483,9 +483,6 @@ export class TodoTool extends BaseTool {
       await this.emitTodosUpdated(agentId, sessionId);
 
       const proofSummary = proof.proof.description || 'Visual proof';
-      const proofFrameSummary = proof.proof.framePath
-        ? `\nScreenshot: ${proof.proof.framePath}`
-        : '';
       const proofImagePath =
         proof.proof.thumbnailAssetUri ||
         proof.proof.framePath ||
@@ -531,33 +528,35 @@ export class TodoTool extends BaseTool {
         trimmedCompletionSummary!,
         proof.proof
       );
-      const persistedItem =
-        proofVerification && proofVerification.verdict !== 'pass'
-          ? await this.todoService.getItem(agentId, sessionId, updatedItem.id)
-          : updatedItem;
+      const persistedItem = proofVerification
+        ? await this.todoService.getItem(agentId, sessionId, updatedItem.id)
+        : updatedItem;
       const persistedStatus = persistedItem?.status ?? updatedItem.status;
+      const persistedProof = persistedItem?.proof;
       return this.createSuccessResult(
         {
           todoId: updatedItem.id,
           content: updatedItem.content,
           completionSummary: updatedItem.completionSummary,
-          proof: {
-            id: proof.proof.id,
-            toolName: proof.proof.toolName,
-            displayName: proof.proof.displayName,
-            assetUri: proof.proof.assetUri,
-            mimeType: proof.proof.mimeType,
-            thumbnailAssetUri: proof.proof.thumbnailAssetUri,
-            imageAssetUri: proof.proof.framePath,
-            framePath: proof.proof.framePath,
-          },
+          ...(persistedProof
+            ? {
+                proof: {
+                  ...persistedProof,
+                  imageAssetUri: persistedProof.framePath,
+                },
+              }
+            : {}),
           ...(proofVerification ? { proofVerification } : {}),
           status: persistedStatus,
         },
         'system',
         [
-          `Marked todo as completed: "${updatedItem.content}"`,
-          `Proof: ${proofSummary}${proofFrameSummary}`,
+          persistedStatus === 'completed'
+            ? `Marked todo as completed: "${updatedItem.content}"`
+            : `Todo remains ${persistedStatus}: "${updatedItem.content}"`,
+          persistedProof
+            ? `Proof: ${persistedProof.description || proofSummary}\nAsset: ${persistedProof.assetUri}`
+            : undefined,
           proofVerification?.verdict === 'pass'
             ? `Verifier accepted proof: ${proofVerification.reason}`
             : proofVerification

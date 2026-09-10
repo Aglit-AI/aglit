@@ -61,7 +61,6 @@ export function AssistantReasoningDialog({
   quotaNotice,
 }: AssistantReasoningDialogProps) {
   const { t } = useTypedTranslation();
-  const [isTimelineReady, setIsTimelineReady] = useState(false);
   const [timelineRowLimit, setTimelineRowLimit] = useState(INITIAL_TIMELINE_ROW_LIMIT);
   const toolCount = useMemo(
     () =>
@@ -84,28 +83,12 @@ export function AssistantReasoningDialog({
 
   useEffect(() => {
     if (!isOpen) {
-      setIsTimelineReady(false);
       setTimelineRowLimit(INITIAL_TIMELINE_ROW_LIMIT);
-      return;
     }
-
-    let timeoutId: number | null = null;
-    const rafId = requestAnimationFrame(() => {
-      timeoutId = window.setTimeout(() => {
-        setIsTimelineReady(true);
-      }, 0);
-    });
-
-    return () => {
-      cancelAnimationFrame(rafId);
-      if (timeoutId != null) {
-        window.clearTimeout(timeoutId);
-      }
-    };
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen || !isTimelineReady) {
+    if (!isOpen) {
       return;
     }
 
@@ -122,7 +105,7 @@ export function AssistantReasoningDialog({
     }, TIMELINE_ROW_CHUNK_DELAY_MS);
 
     return () => window.clearTimeout(timeoutId);
-  }, [fallbackToolExecutions.length, isOpen, isTimelineReady, messages, timelineRowLimit]);
+  }, [fallbackToolExecutions.length, isOpen, messages, timelineRowLimit]);
 
   return (
     <Dialog
@@ -188,7 +171,7 @@ export function AssistantReasoningDialog({
 
       {/* Timeline content */}
       <div className={compact ? 'px-3 py-3' : 'px-3 py-3'}>
-        {isTimelineReady ? (
+        {isOpen ? (
           <AssistantReasoningTimeline
             messages={messages}
             fallbackToolExecutions={fallbackToolExecutions}
@@ -202,13 +185,7 @@ export function AssistantReasoningDialog({
             pendingToolApproval={pendingToolApproval}
             approvingToolId={approvingToolId}
           />
-        ) : (
-          <div className={`${resolvedTimelineClassName} overflow-y-auto pr-1`}>
-            <div className="rounded-[18px] border border-neutral-200 bg-white px-6 py-4 text-sm text-neutral-700 shadow-sm">
-              Loading reasoning...
-            </div>
-          </div>
-        )}
+        ) : null}
       </div>
     </Dialog>
   );

@@ -59,4 +59,23 @@ describe('CompactChatHeader', () => {
     expect(getByText('TASK-44 • Agle')).toBeTruthy();
     expect(getByText('allen@aglit.ai')).toBeTruthy();
   });
+
+  it('renders every confirmed participant beyond the former three-agent limit', () => {
+    const names = ['Agle', 'Miki', 'Brian', 'Mike'];
+    const { getAllByRole } = render(<CompactChatHeader chat={{
+      sessionId: 'existing-chat', title: 'Manager review',
+      participants: names.map(name => ({ id: name.toLowerCase(), name })),
+    }} />);
+    expect(getAllByRole('img').map(element => element.getAttribute('aria-label'))).toEqual(names);
+  });
+
+  it('keeps the employee identity when the manager is the first participant', () => {
+    const { getByText, queryByText, getAllByRole } = render(<CompactChatHeader chat={{
+      sessionId: 'employee-chat', agentId: 'agle', title: 'Verify capacity', ticketLabel: 'AGLI-17',
+      participants: [{ id: 'mike', name: 'Mike' }, { id: 'agle', name: 'Agle' }],
+    }} />);
+    expect(getByText('AGLI-17 • Agle')).toBeTruthy();
+    expect(queryByText('AGLI-17 • Mike')).toBeNull();
+    expect(getAllByRole('img').map(element => element.getAttribute('aria-label'))).toEqual(['Mike', 'Agle']);
+  });
 });

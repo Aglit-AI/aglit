@@ -232,21 +232,6 @@ const normalizeDevicePreviewSrc = (
   }
 };
 
-const buildDeviceLatestFramePreviewSrc = (options: {
-  deviceId: string;
-  workspaceId: string;
-}): string => {
-  const params = new URLSearchParams({
-    agentId: 'root-agent',
-    deviceId: options.deviceId,
-  });
-  const workspaceId = options.workspaceId.trim();
-  if (workspaceId) {
-    params.set('workspaceId', workspaceId);
-  }
-  return `/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?${params.toString()}`;
-};
-
 const appendDevicePreviewVersionParam = (
   src: string,
   version: string | null | undefined
@@ -933,7 +918,6 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
     ? isDefaultWorkspace(selectedWorkspace)
     : false;
   const shouldRequireDeviceStep = normalizedDevices.length > 1;
-
   const flattenedWorkspaceOptions = useMemo(() => {
     const options: Array<{
       workspace: AglitWorkspace;
@@ -1040,6 +1024,19 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
     lastNonEmptyFlattenedWorkspaceOptionsRef.current.length > 0
       ? lastNonEmptyFlattenedWorkspaceOptionsRef.current
       : flattenedWorkspaceOptions;
+  const employeeSections = Array.from(
+    visibleFlattenedWorkspaceOptions.reduce((sections, option) => {
+      const team = option.device.employeeTeam;
+      const key = team?.id ?? 'other';
+      const section = sections.get(key) ?? { label: team?.name ?? 'Other', options: [] };
+      section.options.push(option);
+      sections.set(key, section);
+      return sections;
+    }, new Map<string, { label: string; options: typeof visibleFlattenedWorkspaceOptions }>() )
+      .values()
+  ).sort((a, b) => a.label.localeCompare(b.label)).map(section => ({ ...section, options: [...section.options].sort((a, b) =>
+    Number(b.device.employeeTeam?.role === 'Manager') - Number(a.device.employeeTeam?.role === 'Manager')
+  ) }));
   const exactFlattenedSelectedOption = visibleFlattenedWorkspaceOptions.find(
     option =>
       option.workspace.id === selectedWorkspace?.id &&
@@ -1161,7 +1158,7 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
           flattenedSelectedOption.email,
           flattenedSelectedOption.description
         )
-      : selectedLabel;
+      : `${selectedLabel}${selectedDevice?.employeeTeam ? ` (${selectedDevice.employeeTeam.role})` : ''}`;
     return (
       <div ref={containerRef} className="relative min-w-0 w-full max-w-[14rem] shrink">
         <button
@@ -1255,235 +1252,236 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
           <div
             className={`absolute left-0 top-[calc(100%+0.6rem)] z-[1000] max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-neutral-200 bg-white p-2 text-neutral-950 shadow-xl max-sm:left-2 max-sm:right-2 max-sm:top-20 max-sm:w-auto max-sm:max-w-none ${isOpen ? 'flex max-sm:fixed' : 'hidden'}`}
           >
-            <div className="flex items-center justify-between gap-3 px-2 py-1.5">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
-                Employees
-              </div>
-            </div>
             <div className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1">
-              <div className="space-y-1">
-                {visibleFlattenedWorkspaceOptions.map(option => {
-                  const workspace = option.workspace;
-                  const device = option.device;
-                  const isSelected =
-                    workspace.id === selectedWorkspace?.id &&
-                    device.deviceId === selectedDevice?.deviceId;
-                  const isPendingSelection =
-                    pendingEmployeeSelection?.workspaceId === workspace.id &&
-                    pendingEmployeeSelection.deviceId === device.deviceId;
-                  const metaLine = option.description.trim();
-                  const deviceWorkspaceId = workspace.id || selectedWorkspaceId;
-                  const rawDevicePreviewSrc =
-                    devicePreviewSrcs?.[device.deviceId] ||
-                    device.lastDesktopFrameUrl ||
-                    buildDeviceLatestFramePreviewSrc({
-                      deviceId: device.deviceId,
-                      workspaceId: deviceWorkspaceId,
-                    });
-                  const normalizedDevicePreviewSrc =
-                    typeof rawDevicePreviewSrc === 'string' && rawDevicePreviewSrc.trim().length > 0
-                      ? normalizeDevicePreviewSrc(rawDevicePreviewSrc, {
-                          deviceId: device.deviceId,
-                          workspaceId: deviceWorkspaceId,
-                        })
-                      : null;
-                  const devicePreviewSrc = normalizedDevicePreviewSrc
-                    ? appendDevicePreviewVersionParam(
-                        normalizedDevicePreviewSrc,
-                        device.lastDesktopFrameUpdatedAt
-                      )
-                    : null;
-                  const devicePreviewFailureKey = `${device.deviceId}:${workspace.id}:${
-                    isDeviceLatestFramePreviewSrc(devicePreviewSrc)
-                      ? 'latest'
-                      : (device.lastDesktopFrameUpdatedAt ?? '')
-                  }:${devicePreviewSrc ?? ''}`;
-                  const devicePreviewFailed =
-                    devicePreviewSrc !== null &&
-                    failedDevicePreviewKeys.has(devicePreviewFailureKey);
-                  const hasDevicePreviewSrc =
-                    typeof devicePreviewSrc === 'string' &&
-                    devicePreviewSrc.trim().length > 0 &&
-                    !devicePreviewFailed;
-                  const visibleDevicePreviewSrc =
-                    typeof devicePreviewSrc === 'string' &&
-                    devicePreviewSrc.trim().length > 0 &&
-                    !devicePreviewFailed
-                      ? devicePreviewSrc
-                      : null;
-                  const deviceTypeLine = formatDeviceTypeLine(device);
-                  const tooltip = getDeviceTooltip(device, option.email, metaLine);
-                  const isDeletable = canDeleteDevice(device);
-                  const href = getEmployeeOptionHref(device.deviceId, workspace.id);
-                  return (
-                    <div key={`${device.deviceId}:${workspace.id}`} className="group relative">
-                      <a
-                        href={href}
-                        title={tooltip}
-                        onClick={event => {
-                          if (!shouldHandleEmployeeOptionClickInApp(event)) {
-                            return;
-                          }
-                          event.preventDefault();
-                          beginPendingEmployeeSelection({
+              {employeeSections.map(section => (
+                <section key={section.label} aria-label={section.label} className="space-y-1">
+                  <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">
+                    {section.label}
+                  </h3>
+                  {section.options.map(option => {
+                    const workspace = option.workspace;
+                    const device = option.device;
+                    const isSelected =
+                      workspace.id === selectedWorkspace?.id &&
+                      device.deviceId === selectedDevice?.deviceId;
+                    const isPendingSelection =
+                      pendingEmployeeSelection?.workspaceId === workspace.id &&
+                      pendingEmployeeSelection.deviceId === device.deviceId;
+                    const metaLine = option.description.trim();
+                    const deviceWorkspaceId = workspace.id || selectedWorkspaceId;
+                    const rawDevicePreviewSrc =
+                      devicePreviewSrcs?.[device.deviceId] ||
+                      device.lastDesktopFrameUrl;
+                    const normalizedDevicePreviewSrc =
+                      typeof rawDevicePreviewSrc === 'string' &&
+                      rawDevicePreviewSrc.trim().length > 0
+                        ? normalizeDevicePreviewSrc(rawDevicePreviewSrc, {
                             deviceId: device.deviceId,
-                            workspaceId: workspace.id,
-                            label: option.label,
-                          });
-                          if (onSelectDeviceWorkspace) {
-                            onSelectDeviceWorkspace(device.deviceId, workspace.id);
-                          } else {
-                            onSelectDevice(device.deviceId);
-                            onSelectWorkspace(workspace.id);
-                          }
-                          setIsOpen(false);
-                        }}
-                        className={`flex w-full min-w-0 items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left transition ${
-                          isSelected
-                            ? 'border-neutral-300 bg-neutral-100'
-                            : isPendingSelection
-                              ? 'border-neutral-300 bg-neutral-50'
-                              : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
-                        } ${
-                          onOpenAgentSettings && onDeleteDevice && isDeletable
-                            ? 'pr-20'
-                            : onOpenAgentSettings || (onDeleteDevice && isDeletable)
-                              ? 'pr-12'
-                              : 'pr-3'
-                        }`}
-                      >
-                        <span className="inline-flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-800">
-                          {hasDevicePreviewSrc && visibleDevicePreviewSrc ? (
-                            <SecureImage
-                              src={visibleDevicePreviewSrc}
-                              alt=""
-                              className="h-full w-full object-cover"
-                              draggable={false}
-                              fallback={
-                                <DevicePlatformBrandIcon
-                                  platform={device.platform}
-                                  className="h-5 w-5 text-neutral-500"
-                                />
-                              }
-                              onError={() => {
-                                setFailedDevicePreviewKeys(current => {
-                                  if (current.has(devicePreviewFailureKey)) {
-                                    return current;
-                                  }
-                                  const next = new Set(current);
-                                  next.add(devicePreviewFailureKey);
-                                  return next;
-                                });
-                              }}
-                            />
-                          ) : (
-                            <DevicePlatformBrandIcon
-                              platform={device.platform}
-                              className="h-5 w-5 text-neutral-500"
-                            />
-                          )}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[13px] font-semibold text-neutral-950">
-                            {isPendingSelection ? `Contacting ${option.label}...` : option.label}
-                          </span>
-                          {metaLine ? (
-                            <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
-                              {metaLine}
-                            </span>
-                          ) : null}
-                          {deviceTypeLine ? (
-                            <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
-                              <DevicePlatformBrandIcon
-                                platform={device.platform}
-                                className="h-3 w-3 shrink-0 text-neutral-500"
-                              />
-                              <span className="truncate">{deviceTypeLine}</span>
-                            </span>
-                          ) : null}
-                          {option.email ? (
-                            <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
-                              <Mail size={12} className="shrink-0" aria-hidden="true" />
-                              <span className="truncate">{option.email}</span>
-                            </span>
-                          ) : null}
-                        </span>
-                      </a>
-                      {onOpenAgentSettings ? (
-                        <button
-                          type="button"
-                          title={`Agent settings for ${option.label}`}
-                          aria-label={`Agent settings for ${option.label}`}
+                            workspaceId: deviceWorkspaceId,
+                          })
+                        : null;
+                    const devicePreviewSrc = normalizedDevicePreviewSrc
+                      ? appendDevicePreviewVersionParam(
+                          normalizedDevicePreviewSrc,
+                          device.lastDesktopFrameUpdatedAt
+                        )
+                      : null;
+                    const devicePreviewFailureKey = `${device.deviceId}:${workspace.id}:${
+                      isDeviceLatestFramePreviewSrc(devicePreviewSrc)
+                        ? 'latest'
+                        : (device.lastDesktopFrameUpdatedAt ?? '')
+                    }:${devicePreviewSrc ?? ''}`;
+                    const devicePreviewFailed =
+                      devicePreviewSrc !== null &&
+                      failedDevicePreviewKeys.has(devicePreviewFailureKey);
+                    const hasDevicePreviewSrc =
+                      typeof devicePreviewSrc === 'string' &&
+                      devicePreviewSrc.trim().length > 0 &&
+                      !devicePreviewFailed;
+                    const visibleDevicePreviewSrc =
+                      typeof devicePreviewSrc === 'string' &&
+                      devicePreviewSrc.trim().length > 0 &&
+                      !devicePreviewFailed
+                        ? devicePreviewSrc
+                        : null;
+                    const deviceTypeLine = [formatDeviceTypeLine(device),
+                      ...(device.attachedDevices ?? []).map(attached => attached.displayName),
+                    ].filter(Boolean).join(' · ');
+                    const tooltip = getDeviceTooltip(device, option.email, metaLine);
+                    const isDeletable = canDeleteDevice(device);
+                    const href = getEmployeeOptionHref(device.deviceId, workspace.id);
+                    return (
+                      <div key={`${device.deviceId}:${workspace.id}`} className="group relative">
+                        <a
+                          href={href}
+                          title={tooltip}
                           onClick={event => {
+                            if (!shouldHandleEmployeeOptionClickInApp(event)) {
+                              return;
+                            }
                             event.preventDefault();
-                            event.stopPropagation();
-                            setIsOpen(false);
-                            onOpenAgentSettings({
-                              agentId: option.agentId,
-                              agentName: option.label,
-                              workspace,
+                            beginPendingEmployeeSelection({
+                              deviceId: device.deviceId,
+                              workspaceId: workspace.id,
+                              label: option.label,
                             });
+                            if (onSelectDeviceWorkspace) {
+                              onSelectDeviceWorkspace(device.deviceId, workspace.id);
+                            } else {
+                              onSelectDevice(device.deviceId);
+                              onSelectWorkspace(workspace.id);
+                            }
+                            setIsOpen(false);
                           }}
-                          className={`absolute top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
-                            onDeleteDevice && isDeletable ? 'right-11' : 'right-2'
+                          className={`flex w-full min-w-0 items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left transition ${
+                            isSelected
+                              ? 'border-neutral-300 bg-neutral-100'
+                              : isPendingSelection
+                                ? 'border-neutral-300 bg-neutral-50'
+                                : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
+                          } ${
+                            onOpenAgentSettings && onDeleteDevice && isDeletable
+                              ? 'pr-20'
+                              : onOpenAgentSettings || (onDeleteDevice && isDeletable)
+                                ? 'pr-12'
+                                : 'pr-3'
                           }`}
                         >
-                          <Settings size={14} aria-hidden="true" />
-                        </button>
-                      ) : null}
-                      {option.workspaceChoices.length > 1 ? (
-                        <div
-                          className="flex flex-wrap gap-1 px-3 pb-2"
-                          aria-label={`${option.label} workspaces`}
-                        >
-                          {option.workspaceChoices.map(choice => (
-                            <button
-                              key={choice.id}
-                              type="button"
-                              className={`rounded-full border px-2 py-1 text-[10px] font-medium transition ${
-                                choice.id === workspace.id
-                                  ? 'border-neutral-400 bg-neutral-100 text-neutral-900'
-                                  : 'border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300 hover:text-neutral-900'
-                              }`}
-                              onClick={() => {
-                                beginPendingEmployeeSelection({
-                                  deviceId: device.deviceId,
-                                  workspaceId: choice.id,
-                                  label: option.label,
-                                });
-                                if (onSelectDeviceWorkspace) {
-                                  onSelectDeviceWorkspace(device.deviceId, choice.id);
-                                } else {
-                                  onSelectDevice(device.deviceId);
-                                  onSelectWorkspace(choice.id);
+                          <span className="inline-flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-800">
+                            {hasDevicePreviewSrc && visibleDevicePreviewSrc ? (
+                              <SecureImage
+                                src={visibleDevicePreviewSrc}
+                                alt=""
+                                className="h-full w-full object-cover"
+                                draggable={false}
+                                fallback={
+                                  <DevicePlatformBrandIcon
+                                    platform={device.platform}
+                                    className="h-5 w-5 text-neutral-500"
+                                  />
                                 }
-                                setIsOpen(false);
-                              }}
-                            >
-                              {toPrimaryWorkspaceName(choice)}
-                            </button>
-                          ))}
-                        </div>
-                      ) : null}
-                      {onDeleteDevice && isDeletable ? (
-                        <button
-                          type="button"
-                          title={`Terminate ${option.label}`}
-                          aria-label={`Terminate ${option.label}`}
-                          onClick={event => {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            void onDeleteDevice(device.deviceId);
-                          }}
-                          className="absolute right-2 top-1/2 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-400 opacity-0 transition hover:bg-red-50 hover:text-red-600 focus:bg-red-50 focus:text-red-600 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/20 group-hover:opacity-100 group-focus-within:opacity-100"
-                        >
-                          <Trash2 size={14} aria-hidden="true" />
-                        </button>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
+                                onError={() => {
+                                  setFailedDevicePreviewKeys(current => {
+                                    if (current.has(devicePreviewFailureKey)) {
+                                      return current;
+                                    }
+                                    const next = new Set(current);
+                                    next.add(devicePreviewFailureKey);
+                                    return next;
+                                  });
+                                }}
+                              />
+                            ) : (
+                              <DevicePlatformBrandIcon
+                                platform={device.platform}
+                                className="h-5 w-5 text-neutral-500"
+                              />
+                            )}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[13px] font-semibold text-neutral-950">
+                              {isPendingSelection ? `Contacting ${option.label}...` : <>
+                                {option.label}{device.employeeTeam ? <span className="text-xs font-normal"> ({device.employeeTeam.role})</span> : null}
+                              </>}
+                            </span>
+                            {metaLine ? (
+                              <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
+                                {metaLine}
+                              </span>
+                            ) : null}
+                            {deviceTypeLine ? (
+                              <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
+                                <DevicePlatformBrandIcon
+                                  platform={device.platform}
+                                  className="h-3 w-3 shrink-0 text-neutral-500"
+                                />
+                                <span className="truncate">{deviceTypeLine}</span>
+                              </span>
+                            ) : null}
+                            {option.email ? (
+                              <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
+                                <Mail size={12} className="shrink-0" aria-hidden="true" />
+                                <span className="truncate">{option.email}</span>
+                              </span>
+                            ) : null}
+                          </span>
+                        </a>
+                        {onOpenAgentSettings ? (
+                          <button
+                            type="button"
+                            title={`Agent settings for ${option.label}`}
+                            aria-label={`Agent settings for ${option.label}`}
+                            onClick={event => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              setIsOpen(false);
+                              onOpenAgentSettings({
+                                agentId: option.agentId,
+                                agentName: option.label,
+                                workspace,
+                              });
+                            }}
+                            className={`absolute top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+                              onDeleteDevice && isDeletable ? 'right-11' : 'right-2'
+                            }`}
+                          >
+                            <Settings size={14} aria-hidden="true" />
+                          </button>
+                        ) : null}
+                        {option.workspaceChoices.length > 1 ? (
+                          <div
+                            className="flex flex-wrap gap-1 px-3 pb-2"
+                            aria-label={`${option.label} workspaces`}
+                          >
+                            {option.workspaceChoices.map(choice => (
+                              <button
+                                key={choice.id}
+                                type="button"
+                                className={`rounded-full border px-2 py-1 text-[10px] font-medium transition ${
+                                  choice.id === workspace.id
+                                    ? 'border-neutral-400 bg-neutral-100 text-neutral-900'
+                                    : 'border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300 hover:text-neutral-900'
+                                }`}
+                                onClick={() => {
+                                  beginPendingEmployeeSelection({
+                                    deviceId: device.deviceId,
+                                    workspaceId: choice.id,
+                                    label: option.label,
+                                  });
+                                  if (onSelectDeviceWorkspace) {
+                                    onSelectDeviceWorkspace(device.deviceId, choice.id);
+                                  } else {
+                                    onSelectDevice(device.deviceId);
+                                    onSelectWorkspace(choice.id);
+                                  }
+                                  setIsOpen(false);
+                                }}
+                              >
+                                {toPrimaryWorkspaceName(choice)}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                        {onDeleteDevice && isDeletable ? (
+                          <button
+                            type="button"
+                            title={`Terminate ${option.label}`}
+                            aria-label={`Terminate ${option.label}`}
+                            onClick={event => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              void onDeleteDevice(device.deviceId);
+                            }}
+                            className="absolute right-2 top-1/2 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-400 opacity-0 transition hover:bg-red-50 hover:text-red-600 focus:bg-red-50 focus:text-red-600 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/20 group-hover:opacity-100 group-focus-within:opacity-100"
+                          >
+                            <Trash2 size={14} aria-hidden="true" />
+                          </button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </section>
+              ))}
             </div>
             <div className="border-t border-neutral-200 px-2 pb-1.5 pt-2">
               <button

@@ -9,6 +9,10 @@ export class InMemoryStorageManager {
   private childMap = new Map<string, Set<string>>();
   private readonly fileRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-test-storage-'));
 
+  get userDataPath(): string {
+    return this.fileRoot;
+  }
+
   getFullFilePath(segments: string[], options: { ensureParent?: boolean } = {}): string {
     const fullPath = path.join(this.fileRoot, ...segments);
     if (options.ensureParent !== false) {

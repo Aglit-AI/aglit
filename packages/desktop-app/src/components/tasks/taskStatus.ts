@@ -182,105 +182,6 @@ const TERMINAL_RESOLUTIONS = new Set([
   'other',
 ]);
 
-const QUOTA_LIMIT_TOKENS = [
-  'provider_quota_exceeded',
-  'quota exceeded',
-  'quota limit',
-  'usage limit',
-  'usage limits',
-  'usage limit reached',
-  'rate limit',
-  'resource exhausted',
-  'too many requests',
-  'http 429',
-  'status 429',
-  'purchase more credits',
-  'limit resets',
-  'limit will reset',
-  'try again at',
-];
-
-const LATEST_FAILURE_TOKENS = [
-  'timed out waiting for final response',
-  'tool execution failed',
-  'provider request failed',
-  'provider failure',
-  'terminal failure',
-  'production gate failed',
-];
-
-const collectQuotaSignalText = (
-  value: unknown,
-  output: string[],
-  depth = 0,
-  seen = new Set<unknown>()
-): void => {
-  if (depth > 3 || value == null) {
-    return;
-  }
-  if (typeof value === 'string') {
-    output.push(value);
-    return;
-  }
-  if (typeof value === 'number' || typeof value === 'boolean') {
-    output.push(String(value));
-    return;
-  }
-  if (typeof value !== 'object' || seen.has(value)) {
-    return;
-  }
-  seen.add(value);
-  if (Array.isArray(value)) {
-    value.slice(0, 12).forEach(item => collectQuotaSignalText(item, output, depth + 1, seen));
-    return;
-  }
-  const record = value as Record<string, unknown>;
-  for (const key of [
-    'status',
-    'type',
-    'kind',
-    'error',
-    'message',
-    'details',
-    'metadata',
-    'providerEventType',
-    'recentPreviewLatestMessage',
-    'lastError',
-    'failureReason',
-    'errorDetails',
-    'cancelledReason',
-    'blockedReason',
-  ]) {
-    collectQuotaSignalText(record[key], output, depth + 1, seen);
-  }
-};
-
-const hasQuotaLimitSignal = (summary: P1ChatConversationSummary): boolean => {
-  const candidates: string[] = [];
-  collectQuotaSignalText(summary, candidates);
-  collectQuotaSignalText(getSummaryContext(summary), candidates);
-  const haystack = candidates.join('\n').toLowerCase();
-  return QUOTA_LIMIT_TOKENS.some(token => haystack.includes(token));
-};
-
-const hasLatestFailureSignal = (summary: P1ChatConversationSummary): boolean => {
-  const context = getSummaryContext(summary);
-  const task = getTaskRecord(summary);
-  const latestEvidence = [
-    context?.recentPreviewLatestMessage,
-    context?.lastError,
-    context?.failureReason,
-    context?.errorDetails,
-    task?.lastError,
-    task?.failureReason,
-    task?.errorDetails,
-  ]
-    .map(normalizeText)
-    .filter(Boolean)
-    .join('\n');
-  return LATEST_FAILURE_TOKENS.some(token => latestEvidence.includes(token));
-};
-
 const hasBlockedTaskEvidence = (summary: P1ChatConversationSummary): boolean => {
   const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
@@ -319,8 +220,6 @@ const hasBlockedTaskEvidence = (summary: P1ChatConversationSummary): boolean => 
 const hasNeedsAttentionEvidence = (summary: P1ChatConversationSummary): boolean =>
   Boolean(summary.hasErrors) ||
   Boolean(summary.hasPendingApproval) ||
-  hasQuotaLimitSignal(summary) ||
-  hasLatestFailureSignal(summary) ||
   hasBlockedTaskEvidence(summary);
 
 const isActiveTaskSummary = (summary: P1ChatConversationSummary): boolean => {
@@ -608,6 +507,10 @@ export const getTaskStatusBucket = (
   if (hasNeedsAttentionEvidence(summary)) {
     return 'paused';
   }
+  // An explicit lifecycle pause remains paused even while its todos are unfinished.
+  if (normalizeText(getTaskRecord(summary)?.status) === 'paused') {
+    return 'paused';
+  }
   if (hasUnresolvedTodos(summary, options?.conversationContext)) {
     return 'active';
   }
@@ -616,9 +519,6 @@ export const getTaskStatusBucket = (
   }
   if (isTaskDefinition) {
     const persistedStatus = normalizeText(getTaskRecord(summary)?.status);
-    if (persistedStatus === 'paused') {
-      return 'paused';
-    }
     if (isOnDemandTaskSummary(summary) && !hasTaskProgressSignal(summary)) {
       return 'draft';
     }

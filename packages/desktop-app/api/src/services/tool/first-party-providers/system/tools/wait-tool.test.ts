@@ -43,9 +43,31 @@ describe('WaitTool', () => {
     expect(Date.now() - start).toBeLessThan(500);
     expect(result.isError).toBe(false);
     expect((result as any)._meta?.x_aglit_user_msg).toBe('hello');
+    expect((result as any)._meta?.result).toMatchObject({
+      statusLabel: 'New message received',
+      statusDetail: 'The wait ended early so the assistant can respond.',
+    });
+    expect((result as any)._meta?.result?.statusDetail).not.toContain('hello');
     const firstText = (result as any).content?.[0]?.text;
     expect(typeof firstText).toBe('string');
     expect(firstText).toContain('[USER MESSAGE] hello');
+  });
+
+  it('describes a completed mailbox wait without exposing internal instructions', async () => {
+    const pending = container.resolve(PendingUserMessageService);
+    const wait = jest.spyOn(pending, 'waitForMessage').mockResolvedValueOnce(null);
+    try {
+      const result = await new WaitTool().execute(
+        { seconds: 1 },
+        { sessionId: 'empty-mailbox', agentId: 'agent-1' } as any
+      );
+      expect(result._meta?.result).toMatchObject({
+        statusLabel: 'No new messages',
+        statusDetail: expect.stringContaining('The assistant can continue.'),
+      });
+    } finally {
+      wait.mockRestore();
+    }
   });
 
   it('waits for tool_execution_id to finish and resolves on completion', async () => {

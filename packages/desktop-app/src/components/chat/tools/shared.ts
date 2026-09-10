@@ -87,6 +87,21 @@ export function extractTypedOutput<T>(
   result: unknown,
   executionMeta?: Record<string, unknown>
 ): T | null {
+  // Persisted tool timelines may store the canonical structured result as JSON
+  // text. Decode it before considering presentation metadata as business output.
+  let parsedStructuredResult = false;
+  if (typeof result === 'string') {
+    try {
+      const parsed = JSON.parse(result);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        result = parsed;
+        parsedStructuredResult = true;
+      }
+    } catch {
+      /* Plain tool text is not typed output. */
+    }
+  }
+  let metadataOutput: Record<string, unknown> | null = null;
   const unwrapRecord = (value: unknown): Record<string, unknown> | null =>
     value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, unknown>)
@@ -127,13 +142,14 @@ export function extractTypedOutput<T>(
           ].includes(key)
       );
       if (dataKeys.length > 0) {
-        return executionMeta as T;
+        if (!parsedStructuredResult) return executionMeta as T;
+        metadataOutput = executionMeta;
       }
     }
   }
 
   if (!result || typeof result !== 'object') {
-    return null;
+    return metadataOutput as T | null;
   }
   const r = result as Record<string, unknown>;
 

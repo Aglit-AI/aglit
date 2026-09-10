@@ -81,23 +81,34 @@ const normalizeRemoteResolvedContext = (payload: unknown): RemoteResolvedContext
     readTrimmedString(record.primaryAssistantAgentId) ??
     readTrimmedString(aglitAccess?.primaryAssistantAgentId);
 
+  const primaryAgentId =
+    readTrimmedString(record.primaryAssistantAgentId) ??
+    readTrimmedString(aglitAccess?.primaryAssistantAgentId);
+  const isPrimaryAssistant = Boolean(resolvedAgentId && resolvedAgentId === primaryAgentId);
+
   const context: RemoteResolvedContext = {
     authenticatedEmail: readTrimmedString(record.authenticatedEmail)?.toLowerCase() ?? undefined,
     workspaceId,
-    deviceId: readTrimmedString(record.deviceId),
+    deviceId: readTrimmedString(record.deviceId) ?? readTrimmedString(record.selectedDeviceId),
     resolvedAgentId,
     resolvedAgentName:
       readTrimmedString(record.resolvedAgentName) ??
-      readTrimmedString(record.primaryAssistantName) ??
-      readTrimmedString(aglitAccess?.primaryAssistantName),
+      (isPrimaryAssistant
+        ? (readTrimmedString(record.primaryAssistantName) ??
+          readTrimmedString(aglitAccess?.primaryAssistantName))
+        : undefined),
     resolvedAgentShortDescription:
       readTrimmedString(record.resolvedAgentShortDescription) ??
-      readTrimmedString(record.primaryAssistantShortDescription) ??
-      readTrimmedString(aglitAccess?.primaryAssistantShortDescription),
+      (isPrimaryAssistant
+        ? (readTrimmedString(record.primaryAssistantShortDescription) ??
+          readTrimmedString(aglitAccess?.primaryAssistantShortDescription))
+        : undefined),
     resolvedAgentExamplePhrases:
       readTrimmedStringArray(record.resolvedAgentExamplePhrases) ??
-      readTrimmedStringArray(record.primaryAssistantExamplePhrases) ??
-      readTrimmedStringArray(aglitAccess?.primaryAssistantExamplePhrases),
+      (isPrimaryAssistant
+        ? (readTrimmedStringArray(record.primaryAssistantExamplePhrases) ??
+          readTrimmedStringArray(aglitAccess?.primaryAssistantExamplePhrases))
+        : undefined),
     slug: readTrimmedString(record.slug) ?? readTrimmedString(aglitAccess?.slug),
     displayName:
       readTrimmedString(record.displayName) ?? readTrimmedString(aglitAccess?.displayName),
@@ -199,14 +210,13 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
       if (current.workspaceId === workspaceId && current.deviceId === deviceId) {
         return current;
       }
-      const nextScope = { workspaceId, deviceId };
       return {
         ...current,
         workspaceId,
         deviceId,
-        activeContext: isContextCompatibleWithScope(current.activeContext, nextScope)
-          ? current.activeContext
-          : null,
+        // A context without scope fields is not portable between employees. Wait for
+        // the new scope's authenticated response instead of retaining its old agent.
+        activeContext: null,
       };
     }),
   setRuntime: runtime =>
@@ -249,7 +259,12 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
       const workspaceId = current.workspaceId || normalizedWorkspaceId;
       const deviceId = current.deviceId || normalizedDeviceId;
       const nextScope = { workspaceId, deviceId };
-      const nextContext = isContextCompatibleWithScope(normalized, nextScope) ? normalized : null;
+      // Participant requests can authenticate another device while this route stays
+      // selected. Their responses must not erase the selected employee's context.
+      if (!isContextCompatibleWithScope(normalized, nextScope)) {
+        return current;
+      }
+      const nextContext = normalized;
       appliedContext = nextContext;
       if (
         current.workspaceId === workspaceId &&

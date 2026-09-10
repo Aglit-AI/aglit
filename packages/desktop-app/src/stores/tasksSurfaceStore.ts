@@ -2,9 +2,48 @@ import { create } from 'zustand';
 
 export type TasksSurfaceView = 'list' | 'board';
 
+type TaskEmployeeSelection = { scopeKey: string; employeeId: string | null };
+const EMPLOYEE_SELECTION_STORAGE_KEY = 'aglit:tasks:employee-selection:v1';
+
+// A tab-local preference only: the directory still resolves and authorizes task scope.
+function readEmployeeSelection(): TaskEmployeeSelection | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const value: unknown = JSON.parse(
+      window.sessionStorage.getItem(EMPLOYEE_SELECTION_STORAGE_KEY) || 'null'
+    );
+    if (!value || typeof value !== 'object') return null;
+    const selection = value as Partial<TaskEmployeeSelection>;
+    if (
+      typeof selection.scopeKey !== 'string' ||
+      !selection.scopeKey ||
+      !(
+        selection.employeeId === null ||
+        (typeof selection.employeeId === 'string' && selection.employeeId.length > 0)
+      )
+    )
+      return null;
+    return { scopeKey: selection.scopeKey, employeeId: selection.employeeId };
+  } catch {
+    return null;
+  }
+}
+
+function persistEmployeeSelection(selection: TaskEmployeeSelection) {
+  try {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(EMPLOYEE_SELECTION_STORAGE_KEY, JSON.stringify(selection));
+    }
+  } catch {
+    // Storage may be unavailable; keep the current tab's in-memory selection usable.
+  }
+}
+
 type TasksSurfaceState = {
   view: TasksSurfaceView;
   focusedTaskId: string | null;
+  employeeSelection: TaskEmployeeSelection | null;
+  setEmployeeSelection: (selection: TaskEmployeeSelection) => void;
   setView: (view: TasksSurfaceView) => void;
   setFocusedTaskId: (taskId: string | null | undefined) => void;
   clearFocusedTaskId: () => void;
@@ -46,6 +85,11 @@ const readFocusedTaskIdFromLocation = (): string | null => {
 export const useTasksSurfaceStore = create<TasksSurfaceState>(set => ({
   view: readViewFromLocation(),
   focusedTaskId: readFocusedTaskIdFromLocation(),
+  employeeSelection: readEmployeeSelection(),
+  setEmployeeSelection: employeeSelection => {
+    persistEmployeeSelection(employeeSelection);
+    set({ employeeSelection });
+  },
   setView: view => set({ view }),
   setFocusedTaskId: taskId => set({ focusedTaskId: normalizeFocusedTaskId(taskId) }),
   clearFocusedTaskId: () => set({ focusedTaskId: null }),

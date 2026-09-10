@@ -1,3 +1,8 @@
+import {
+  getEmployeeReportAuthor,
+  isEmployeeReportContext,
+  shouldWakeForEmployeeReport,
+} from '../../../../chat/employee-report-context';
 import * as fs from 'fs';
 import * as path from 'path';
 import { WebSocket } from 'ws';
@@ -210,6 +215,7 @@ import { AgentManagementService } from '../../../../agent/agent-management-servi
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { SessionManager } from '../../../../core/session-manager';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
+import { getTaskContinuationAuthor } from '../../../../chat/task-continuation-author';
 import {
   ChatOrchestratorService,
   clearClarificationFlag,
@@ -226,7 +232,6 @@ import {
   setSessionAutoApproveTools,
   wasSessionClarificationRequested,
   wasSessionFinalized,
-  wasSessionUserCancelled,
 } from '../../../../chat/chat-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
@@ -268,6 +273,9 @@ import { COMPLETION_REVIEWER_AUTHOR } from '../../../../chat/message-author';
 const getTaskDispatchVisibilityMetadata = (
   context?: ToolExecutionContext
 ): Record<string, unknown> => {
+  // A manager's delegated request is a visible conversation message, even though
+  // the employee provider is launched by the background task scheduler.
+  if (getTaskContinuationAuthor(context)) return {};
   const metadata = context?.metadata;
   const isBackgroundTaskDispatch =
     typeof metadata?.taskId === 'string' && typeof metadata?.taskRunId === 'string';
@@ -332,21 +340,47 @@ export class ChatTool extends ChatInvocationTool {
 
   private async getMessageAuthorMetadata(
     targetAgentId: string,
-    context?: ToolExecutionContext
+    context?: ToolExecutionContext,
+    targetSessionId?: string
   ): Promise<Record<string, unknown>> {
+    const continuationAuthor = getTaskContinuationAuthor(context);
+    if (continuationAuthor) return { author: continuationAuthor };
+    const employeeAuthor = getEmployeeReportAuthor(context);
+    if (employeeAuthor) return { author: employeeAuthor };
     if (context?.metadata?.completionProofFollowUp === true) {
       return { author: context.metadata.reviewerAuthor ?? COMPLETION_REVIEWER_AUTHOR };
     }
     const sourceAgentId = context?.agentId;
     if (
       !sourceAgentId ||
-      sourceAgentId === targetAgentId ||
+      (sourceAgentId === targetAgentId &&
+        (!targetSessionId || !context?.sessionId || context.sessionId === targetSessionId)) ||
       context?.metadata?.userInitiated === true
     ) {
       return {};
     }
     const author = await this.agentService.getAgent(sourceAgentId).catch(() => null);
     return author ? { author: { kind: 'agent', id: author.id, displayName: author.name } } : {};
+  }
+
+  private isPassiveCoordinationMessage(
+    agentId: string,
+    sessionId: string,
+    context?: ToolExecutionContext
+  ): boolean {
+    // Coordination delivers information to the existing owner; only user input or
+    // a scheduler dispatch may turn that delivery into a new task continuation.
+    if (
+      context?.metadata?.userInitiated === true ||
+      (context?.sessionId === sessionId && this.resolveTaskRuntimeIdentity(context))
+    ) {
+      return false;
+    }
+    return (
+      context?.metadata?.completionProofFollowUp === true ||
+      Boolean(context?.sessionId && context.sessionId !== sessionId) ||
+      Boolean(context?.agentId && context.agentId !== agentId)
+    );
   }
 
   async execute(args: P1ChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
@@ -457,17 +491,20 @@ export class ChatTool extends ChatInvocationTool {
       ? this.resolveExistingSession(requestedAgentId, sessionId)
       : null;
     const agentId = resolvedSession?.agentId ?? requestedAgentId;
+    const passiveCoordination = this.isPassiveCoordinationMessage(agentId ?? '', sessionId, context);
+    const continuationAuthor = getTaskContinuationAuthor(context);
     const executionMetadata = context?.metadata as Record<string, unknown> | undefined;
     const userInitiated = executionMetadata?.userInitiated === true;
     // The UI hides the p1_chat transport execution itself, but a user-authored
     // follow-up must remain visible. Keep explicit hidden messages private while
     // separating tool-call presentation from the queued user turn's visibility.
     const hiddenFromConversation =
+      (passiveCoordination && !isEmployeeReportContext(context)) ||
       args.hidden === true ||
       (!userInitiated &&
         (context?.hiddenFromConversation === true ||
           executionMetadata?.hiddenFromConversation === true));
-    const queuedMessageSource = hiddenFromConversation
+    const queuedMessageSource = passiveCoordination || continuationAuthor ? 'agent_coordination' : hiddenFromConversation
       ? executionMetadata?.recoveredProviderRestart === true
         ? 'task_provider_recovery'
         : 'hidden_queued_user_message'
@@ -477,12 +514,14 @@ export class ChatTool extends ChatInvocationTool {
     // the next in-flight tool result. Reset the previous turn before enqueueing
     // so respond_to_user can finalize this turn instead of being rejected and
     // triggering another durable recovery invocation.
-    clearFinalizedFlag(sessionId);
-    clearClarificationFlag(sessionId);
+    if (!passiveCoordination) {
+      clearFinalizedFlag(sessionId);
+      clearClarificationFlag(sessionId);
+    }
 
     try {
       const pendingMessageService = container.resolve(PendingUserMessageService);
-      const authorMetadata = await this.getMessageAuthorMetadata(agentId ?? '', context);
+      const authorMetadata = await this.getMessageAuthorMetadata(agentId ?? '', context, sessionId);
       const author = authorMetadata.author as { displayName?: string } | undefined;
       const deliveryMessage = author?.displayName
         ? `[AGENT FOLLOW-UP: ${author.displayName}]\n${message}`
@@ -507,7 +546,10 @@ export class ChatTool extends ChatInvocationTool {
             content: message,
             timestamp: new Date(),
             metadata: {
-              source: queuedMessageSource,
+              // Employee reports are visible attributed records. Their mailbox
+              // delivery remains passive coordination and must not become a
+              // second, unattributed user message when consumed.
+              source: continuationAuthor ? 'manager_task_follow_up' : isEmployeeReportContext(context) ? 'employee_task_report' : queuedMessageSource,
               ...authorMetadata,
               ...(clientMessageId ? { clientMessageId } : {}),
               ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
@@ -515,7 +557,7 @@ export class ChatTool extends ChatInvocationTool {
           });
       pendingMessageService.queue(sessionId, deliveryMessage, {
         displayMessage: message,
-        hiddenFromConversation,
+        hiddenFromConversation: hiddenFromConversation || isEmployeeReportContext(context) || Boolean(continuationAuthor),
         source: queuedMessageSource,
         ...(clientMessageId ? { idempotencyKey: clientMessageId } : {}),
       });
@@ -524,11 +566,13 @@ export class ChatTool extends ChatInvocationTool {
       let deliveredToWaitingClarification = false;
       let resumeAfterDeadClarification = false;
       try {
-        const waitingReply = await this.agentService.resolvePendingApprovalFromUserMessage?.({
-          sessionId,
-          message,
-          unknownIntentBehavior: 'ignore',
-        });
+        const waitingReply = passiveCoordination
+          ? undefined
+          : await this.agentService.resolvePendingApprovalFromUserMessage?.({
+              sessionId,
+              message,
+              unknownIntentBehavior: 'ignore',
+            });
         if (waitingReply?.action === 'reply' && waitingReply.success) {
           if (waitingReply.handled) {
             deliveredToWaitingClarification = true;
@@ -545,16 +589,16 @@ export class ChatTool extends ChatInvocationTool {
       const sessionPath = agentId
         ? (resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId))
         : null;
-      let taskRunIdentity = this.resolveTaskRuntimeIdentity(context);
+      let taskRunIdentity = passiveCoordination ? null : this.resolveTaskRuntimeIdentity(context);
 
       // Task recovery ownership must be durable before inspecting or starting a provider. A
       // concurrent invocation can become visible between those operations; persisting only in
       // the inactive-session branch leaves that provider with the previous generation's owner.
-      if (sessionPath) {
+      if (sessionPath && !passiveCoordination) {
         await this.persistTaskRuntimeIdentity(sessionPath, context);
       }
 
-      if (agentId && !deliveredToWaitingClarification) {
+      if (agentId && (!passiveCoordination || shouldWakeForEmployeeReport(context)) && !deliveredToWaitingClarification) {
         try {
           const { invokeSession, wasSessionUserCancelled } =
             await import('../../../../chat/chat-orchestrator-service');
@@ -649,7 +693,6 @@ export class ChatTool extends ChatInvocationTool {
                   recordUserMessage: false,
                   // This owns the durable chat turn, not a disposable side invocation.
                   isSubInvocation: false,
-                  isRecoverySession: Boolean(taskRunIdentity),
                   taskRunIdentity: taskRunIdentity ?? undefined,
                   codexResumeSessionId,
                   grokResumeSessionId,
@@ -1237,7 +1280,7 @@ export class ChatTool extends ChatInvocationTool {
         metadata: {
           provider: providerForSession,
           source: this.id,
-          ...(await this.getMessageAuthorMetadata(agentId, context)),
+          ...(await this.getMessageAuthorMetadata(agentId, context, sessionId)),
           ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
           ...getTaskDispatchVisibilityMetadata(context),
           attachments: attachmentMetadata,
@@ -1522,12 +1565,20 @@ export class ChatTool extends ChatInvocationTool {
   ): Promise<CallToolResult> {
     const message = args.message.trim();
     const sessionPath = this.assertSessionExists(agentId, sessionId);
-    const contextTaskRunIdentity = this.resolveTaskRuntimeIdentity(context);
-    const resumedTaskRunIdentity = contextTaskRunIdentity
+    const passiveCoordination = this.isPassiveCoordinationMessage(agentId, sessionId, context);
+    const contextTaskRunIdentity = passiveCoordination
       ? null
-      : await this.resolveOrResumeTaskRuntimeIdentity(sessionId, context);
+      : this.resolveTaskRuntimeIdentity(context);
+    // A live provider already owns this session. Its follow-up goes to the mailbox
+    // below; claiming a continuation here rejects valid messages to running tasks.
+    const resumedTaskRunIdentity =
+      passiveCoordination || contextTaskRunIdentity || hasProviderInvocationOwnerForSession(sessionId)
+        ? null
+        : await this.resolveOrResumeTaskRuntimeIdentity(sessionId, context);
     const taskRunIdentity = contextTaskRunIdentity ?? resumedTaskRunIdentity;
-    await this.persistTaskRuntimeIdentity(sessionPath, context, taskRunIdentity);
+    if (!passiveCoordination) {
+      await this.persistTaskRuntimeIdentity(sessionPath, context, taskRunIdentity);
+    }
     if (this.isAutopilotEnabled(args)) {
       await this.enableAgentMode(sessionId, sessionPath);
       await this.persistSessionProjectPath(sessionPath);
@@ -1536,10 +1587,12 @@ export class ChatTool extends ChatInvocationTool {
       args.attachments as AttachmentArg[],
       sessionPath
     );
-    const completionMode = this.resolveCompletionMode(args, {
-      awaitFinalMessageOverride,
-      awaitResponseOverride,
-    });
+    const completionMode = passiveCoordination
+      ? 'queued'
+      : this.resolveCompletionMode(args, {
+          awaitFinalMessageOverride,
+          awaitResponseOverride,
+        });
     const awaitFinalMessage = completionMode === 'finalized';
     const awaitResponse = completionMode !== 'queued';
     const reasoningEffort = this.resolveReasoningEffort(args, agentConfig, sessionPath);
@@ -1575,13 +1628,14 @@ export class ChatTool extends ChatInvocationTool {
     // here both duplicates user-visible messages and can grow each follow-up exponentially. A
     // missing provider-native session is an invocation error to diagnose, never a reason to inject
     // an internal history transcript into the user's conversation.
-    const authorMetadata = await this.getMessageAuthorMetadata(agentId, context);
+    const authorMetadata = await this.getMessageAuthorMetadata(agentId, context, sessionId);
     const author = authorMetadata.author as { displayName?: string } | undefined;
     const deliveryMessage = author?.displayName
       ? `[AGENT FOLLOW-UP: ${author.displayName}]\n${message}`
       : message;
     const nativeMessage = this.buildNativeFollowUpPrompt(deliveryMessage, attachments);
-    const useDurableMailbox = context?.metadata?.completionProofVerifier !== true;
+    const useDurableMailbox =
+      passiveCoordination || context?.metadata?.completionProofVerifier !== true;
     const prompt = useDurableMailbox
       ? 'Continue this existing native conversation. New follow-ups are waiting in the durable mailbox. Call p1_system wait with seconds=1 to receive them before any other action. Handle every message in arrival order and distinguish agent feedback from human direction.'
       : nativeMessage;
@@ -1623,8 +1677,10 @@ export class ChatTool extends ChatInvocationTool {
         windowTitle: message,
       }
     );
-    clearFinalizedFlag(sessionId);
-    clearClarificationFlag(sessionId);
+    if (!passiveCoordination) {
+      clearFinalizedFlag(sessionId);
+      clearClarificationFlag(sessionId);
+    }
     const focusResult = await this.maybeFocusSession(agentId, sessionId, focusRequested, focusMode);
     const activeProviderOwnsSession = hasProviderInvocationOwnerForSession(sessionId);
     if (activeProviderOwnsSession || useDurableMailbox) {
@@ -1633,7 +1689,7 @@ export class ChatTool extends ChatInvocationTool {
       ).client_message_id?.trim();
       container.resolve(PendingUserMessageService).queue(sessionId, nativeMessage, {
         displayMessage: message,
-        source: 'send_message_follow_up',
+        source: passiveCoordination ? 'agent_coordination' : 'send_message_follow_up',
         idempotencyKey: clientMessageId || undefined,
       });
       console.log(
@@ -1670,7 +1726,6 @@ export class ChatTool extends ChatInvocationTool {
             imageAttachment,
             codexResumeSessionId,
             grokResumeSessionId,
-            isRecoverySession: Boolean(taskRunIdentity),
             taskRunIdentity: taskRunIdentity ?? undefined,
             signal,
           });
@@ -1735,7 +1790,7 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     if (!awaitResponse) {
-      if (!activeProviderOwnsSession) {
+      if (!passiveCoordination && !activeProviderOwnsSession) {
         this.scheduleBackgroundInvocation({
           agentId,
           sessionId,
@@ -1807,7 +1862,6 @@ export class ChatTool extends ChatInvocationTool {
           imageAttachment,
           codexResumeSessionId,
           grokResumeSessionId,
-          isRecoverySession: Boolean(taskRunIdentity),
           taskRunIdentity: taskRunIdentity ?? undefined,
           signal,
         });
@@ -3211,6 +3265,16 @@ export class ChatTool extends ChatInvocationTool {
       if (parentTask) {
         parentTaskId = parentTask.id;
         const parentRecord = parentTask as Record<string, unknown>;
+        // An existing parent task is the normal delegation path. Preserve its
+        // requester just as we do when creating the parent's task below.
+        const parentRequestedByEmail =
+          typeof parentRecord.requestedByEmail === 'string'
+            ? parentRecord.requestedByEmail.trim().toLowerCase()
+            : null;
+        requestedByEmail = requestedByEmail ?? (parentRequestedByEmail ||
+          (parentAgentId
+            ? this.readSessionRequestedByEmail(this.getSessionPath(parentAgentId, parentSessionId))
+            : null));
         if (!workspaceId) {
           workspaceId =
             typeof parentRecord.workspaceId === 'string' && parentRecord.workspaceId.trim()
@@ -3934,7 +3998,7 @@ export class ChatTool extends ChatInvocationTool {
     sessionContext: string | null
   ): string {
     const sections = [
-      'You are being invoked via `p1_system_chat`. Answer the request below using the embedded attachments as context.',
+      'You are being invoked via `p1_chat`. Answer the request below using the embedded attachments as context.',
     ];
     if (sessionContext) {
       sections.push(`Session context:\n${sessionContext}`);
@@ -3974,10 +4038,7 @@ export class ChatTool extends ChatInvocationTool {
 
     lines.push(
       '',
-      'Next steps:',
-      '1. Call `p1_system_wait` for 5-10 seconds to give the provider time to respond.',
-      '2. Call `p1_system_chat` with action: "view" and this session ID to read the conversation.',
-      'Repeat wait + view until the assistant finishes or a follow-up is needed.'
+      'The request is queued. Continue independent work; use p1_chat action="view" with this session_id when you need to inspect progress.'
     );
 
     return lines.join('\n');
@@ -4022,9 +4083,7 @@ export class ChatTool extends ChatInvocationTool {
 
     lines.push(
       '',
-      'Next steps:',
-      '1. Call `p1_system_wait` for 5-10 seconds.',
-      '2. Call `p1_system_chat` with action: "view" and this session ID.'
+      'The follow-up is queued for this session. Continue independent work; use p1_chat action="view" with this session_id when you need to inspect progress.'
     );
 
     return lines.join('\n');
@@ -4060,9 +4119,8 @@ export class ChatTool extends ChatInvocationTool {
           imageAttachment: params.imageAttachment,
           codexResumeSessionId: params.codexResumeSessionId,
           grokResumeSessionId: params.grokResumeSessionId,
-          isRecoverySession: Boolean(
-            params.taskRunIdentity ?? this.resolveTaskRuntimeIdentity(params.context)
-          ),
+          // A dispatched message is new work in the existing native session. Task ownership
+          // does not make it unattended recovery, which must honor prior release markers.
           taskRunIdentity:
             params.taskRunIdentity ?? this.resolveTaskRuntimeIdentity(params.context) ?? undefined,
         });

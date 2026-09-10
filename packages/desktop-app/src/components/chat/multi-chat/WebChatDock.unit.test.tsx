@@ -15,6 +15,10 @@ let mockCachedConversation: Record<string, unknown> | undefined = { messages: [{
 let mockStoredAgentName = 'Agent';
 const mockUpdateConversation = jest.fn();
 const mockMarkConversationHydrated = jest.fn();
+let mockChatParticipants: Array<{ agentId: string; displayName: string; isActive?: boolean }> = [];
+jest.mock('../live-stream/useAssignedStreamDevices', () => ({
+  useAssignedStreamDevices: () => ({ participants: mockChatParticipants }),
+}));
 
 jest.mock('../dialog/ChatDialog', () => ({
   ChatDialog: (props: {
@@ -127,6 +131,7 @@ describe('WebChatDock presentation handoff', () => {
     mockConversation = undefined;
     mockCachedConversation = { messages: [{}] };
     mockStoredAgentName = 'Agent';
+    mockChatParticipants = [];
     window.sessionStorage.clear();
     useRemoteNewChatLaunchStore.setState({ pendingBySessionId: {} });
   });
@@ -141,6 +146,20 @@ describe('WebChatDock presentation handoff', () => {
       'workspace-1',
       'device-1'
     );
+  });
+
+  it('persists manager and employee circles from the authenticated participant inventory', () => {
+    mockChatParticipants = [
+      { agentId: 'agent-1', displayName: 'Mike' },
+      { agentId: 'employee-1', displayName: 'Agle' },
+    ];
+    render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    expect(mockUpdateChat).toHaveBeenCalledWith('session-1', {
+      participants: [
+        { id: 'agent-1', name: 'Mike', imageUrl: null },
+        { id: 'employee-1', name: 'Agle', imageUrl: null },
+      ],
+    });
   });
 
   it('revalidates a populated session cache against the authoritative runtime', async () => {
@@ -373,7 +392,7 @@ describe('WebChatDock presentation handoff', () => {
     );
 
     expect(getAllByText('Milly').length).toBeGreaterThan(0);
-    expect(getByLabelText('Chat participants').textContent).toBe('MI');
+    expect(getByLabelText('Chat participants').textContent).toBe('M');
     expect(mockUpdateChat).toHaveBeenCalledWith(
       'session-1',
       expect.objectContaining({
@@ -409,7 +428,7 @@ describe('WebChatDock presentation handoff', () => {
 
     expect(getAllByText('Agle').length).toBeGreaterThan(0);
     expect(queryByText('Egllt')).toBeNull();
-    expect(getByLabelText('Chat participants').textContent).toBe('AG');
+    expect(getByLabelText('Chat participants').textContent).toBe('A');
     expect(mockUpdateChat).toHaveBeenCalledWith(
       'session-1',
       expect.objectContaining({
@@ -801,6 +820,33 @@ describe('WebChatDock presentation handoff', () => {
     rerender(<WebChatDock chats={[secondChat, chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     expect(scrollTo).toHaveBeenCalledWith({ left: 760, behavior: 'smooth' });
+  });
+
+  it('reveals an offscreen collapsed chat when restored without changing its order', () => {
+    const other = { ...chat, sessionId: 'session-2' };
+    const { container, rerender } = render(
+      <WebChatDock
+        chats={[other, { ...chat, minimized: true }]}
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    const dock = container.querySelector('section')!;
+    const card = container.querySelector('[data-chat-session-id="session-1"]')!;
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+    jest.spyOn(dock, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 800 } as DOMRect);
+    jest
+      .spyOn(card, 'getBoundingClientRect')
+      .mockReturnValue({ left: 900, right: 1260 } as DOMRect);
+    rerender(
+      <WebChatDock
+        chats={[other, { ...chat, minimized: false }]}
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    expect(scrollTo).toHaveBeenCalledWith({ left: 460, behavior: 'smooth' });
   });
 
   it('does not scroll the dock when chats are only updated or removed', () => {

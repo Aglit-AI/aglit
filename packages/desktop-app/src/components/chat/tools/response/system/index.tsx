@@ -222,32 +222,10 @@ const readStringField = (
 ): string | undefined =>
   record && typeof record[key] === 'string' ? (record[key] as string) : undefined;
 
-const readNumberField = (
-  record: Record<string, unknown> | null,
-  key: string
-): number | undefined =>
-  record && typeof record[key] === 'number' && Number.isFinite(record[key])
-    ? (record[key] as number)
-    : undefined;
-
-const resolveTaskDisplayId = (
-  task: Record<string, unknown> | null,
-  taskId?: string
-): string | undefined => {
-  const directTicketId =
-    readStringField(task, 'ticketId') ||
-    readStringField(task, 'issueKey') ||
-    readStringField(task, 'displayId');
-  if (directTicketId) {
-    return directTicketId;
-  }
-  const ticketNumber = readNumberField(task, 'ticketNumber');
-  if (ticketNumber !== undefined && ticketNumber > 0) {
-    const prefix = readStringField(task, 'taskIdPrefix') || 'AGLE';
-    return `${prefix}-${Math.trunc(ticketNumber)}`;
-  }
-  return taskId;
-};
+const resolveTaskDisplayId = (task: Record<string, unknown> | null): string | undefined =>
+  readStringField(task, 'ticketId') ||
+  readStringField(task, 'issueKey') ||
+  readStringField(task, 'displayId');
 
 const TaskIdAnchorLink = ({ taskId, displayId }: { taskId?: string; displayId?: string }) => {
   if (!taskId || !displayId) {
@@ -280,7 +258,7 @@ const TaskCard = ({
     readStringField(task, 'prompt');
   const status = typeof task.status === 'string' ? task.status : undefined;
   const taskId = typeof task.id === 'string' ? task.id : undefined;
-  const taskDisplayId = resolveTaskDisplayId(task, taskId);
+  const taskDisplayId = resolveTaskDisplayId(task);
 
   const accentClasses = {
     slate: 'border-border/70 bg-muted/25',
@@ -3373,7 +3351,7 @@ export const ViewTaskResponse = memo(({ isError, result, _meta }: ToolResponsePr
         title={hasError ? t('toolResponse.viewFailed') : 'View Task'}
         tone={hasError ? 'error' : 'default'}
       />
-      {task && <TaskCard task={task} accent={hasError ? 'rose' : 'blue'} showId={false} />}
+      {task && <TaskCard task={task} accent={hasError ? 'rose' : 'blue'} />}
     </div>
   );
 });

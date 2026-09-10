@@ -501,18 +501,6 @@ const getBlockedReason = (summary: P1ChatConversationSummary): string | null => 
   if (waitingReason) {
     return waitingReason;
   }
-  const preview = getSummaryPreview(summary).toLowerCase();
-  if (
-    preview.includes('provider_quota_exceeded') ||
-    preview.includes('quota exceeded') ||
-    preview.includes('usage limit') ||
-    preview.includes('rate limit') ||
-    preview.includes('resource exhausted') ||
-    preview.includes('too many requests') ||
-    preview.includes('purchase more credits')
-  ) {
-    return 'Stopped by provider quota or rate limits';
-  }
   const pausedAction = (summary as unknown as { pausedAction?: unknown }).pausedAction;
   if (pausedAction && typeof pausedAction === 'object') {
     const record = pausedAction as Record<string, unknown>;
@@ -540,11 +528,23 @@ const getBlockedReason = (summary: P1ChatConversationSummary): string | null => 
   if (summary.hasPendingApproval) {
     return 'Waiting for approval';
   }
+  const context = asRecord(summary.sessionContext);
+  const task = asRecord(context?.task);
+  for (const reason of [
+    context?.blockedReason,
+    task?.blockedReason,
+    context?.failureReason,
+    task?.failureReason,
+  ]) {
+    if (typeof reason === 'string' && reason.trim()) {
+      return reason.trim();
+    }
+  }
   if (summary.hasErrors) {
     return 'Needs attention because of an error';
   }
-  if (summary.status === 'paused') {
-    return 'Paused';
+  if (summary.status === 'paused' || task?.status === 'paused') {
+    return 'Paused — no reason was recorded.';
   }
   return null;
 };
@@ -1340,7 +1340,12 @@ export function TaskBoardPanel({
                       previewParts;
                     const displayTitle = getTaskCardTitle(summary, previewParts);
                     const fallbackPreview = getSummaryPreview(summary);
-                    const blockedReason = column.id === 'paused' ? getBlockedReason(summary) : null;
+                    const blockedReason =
+                      column.id === 'paused'
+                        ? getBlockedReason(summary)
+                        : column.id === 'active'
+                          ? getTaskWaitingReason(summary)
+                          : null;
                     const pendingApprovalId =
                       column.id === 'paused' ? getPendingApprovalId(summary) : null;
                     const previewFrameSrc = getPreviewFrameSrc(summary, conversation);
@@ -1457,9 +1462,19 @@ export function TaskBoardPanel({
                           </div>
                         ) : null}
                         {blockedReason ? (
-                          <div className="mt-2 rounded-md border border-red-100 bg-red-50 px-2 py-1.5 text-xs leading-5 text-red-700">
+                          <div
+                            className={`mt-2 rounded-md border px-2 py-1.5 text-xs leading-5 ${
+                              column.id === 'active'
+                                ? 'border-neutral-200 bg-neutral-50 text-neutral-600'
+                                : 'border-red-100 bg-red-50 text-red-700'
+                            }`}
+                          >
                             <div className="flex items-start gap-1.5">
-                              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                              {column.id === 'active' ? (
+                                <Clock3 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                              ) : (
+                                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                              )}
                               <span className="line-clamp-3">{blockedReason}</span>
                             </div>
                             {pendingApprovalId ? (

@@ -18,6 +18,7 @@ import { getAppBaseUrl, getRemoteInfraConfig } from '../../config/remote-config'
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PathManager } from '../../utils/path-manager';
 import { createDesktopPublicApiClient } from '../../utils/public-api-client';
+import { publishChatAttention } from './chat-attention-events';
 
 const STORAGE_NAMESPACE = 'push-devices';
 const NOTIFICATION_ACTION_NAMESPACE = 'notification-actions';
@@ -258,7 +259,7 @@ function normalizeNotificationRecipientEmails(
   return Array.from(unique);
 }
 
-function resolveNotificationRemoteDeviceId(
+export function resolveNotificationRemoteDeviceId(
   explicitDeviceId?: string | null,
   _workspaceId?: string | null
 ): string | undefined {
@@ -515,6 +516,9 @@ export class PushNotificationService {
   private readonly recentTodoCompletionNotifications = new Map<string, number>();
   private readonly recentSessionCompletionNotifications = new Map<string, number>();
   private notificationAuditWrite: Promise<void> = Promise.resolve();
+  // Preserve the canonical dedupe reservation after durable in-app delivery even
+  // when every OS push is disabled/unavailable. Do not report fake push success.
+  private readonly persistedAttentionDeliveries = new WeakSet<PushNotificationDeliveryResult[]>();
   private readonly notificationActionExecutions = new Map<
     string,
     Promise<{ result: Record<string, unknown>; idempotent: boolean }>
@@ -720,6 +724,12 @@ export class PushNotificationService {
       })),
       error: truncateAuditText(params.error),
     };
+    void this.appendNotificationAuditRecord(record).catch(error => {
+      console.warn('[PushNotificationService] Failed to append notification audit log:', error);
+    });
+  }
+
+  private appendNotificationAuditRecord(record: Record<string, unknown>): Promise<void> {
     this.notificationAuditWrite = this.notificationAuditWrite
       .catch(() => undefined)
       .then(async () => {
@@ -734,10 +744,8 @@ export class PushNotificationService {
           await fs.promises.rename(logPath, `${logPath}.1`).catch(() => undefined);
         }
         await fs.promises.appendFile(logPath, `${JSON.stringify(record)}\n`, 'utf8');
-      })
-      .catch(error => {
-        console.warn('[PushNotificationService] Failed to append notification audit log:', error);
       });
+    return this.notificationAuditWrite;
   }
 
   private notificationDedupeStorageKey(kind: string, value: string): string {
@@ -1248,12 +1256,29 @@ export class PushNotificationService {
     const recipientEmails = normalizeNotificationRecipientEmails(
       options?.recipientEmails ?? sensitiveRecipientEmails ?? payloadRecipientEmails
     );
+    // In-app attention is independent of OS push subscription/preferences. Keep
+    // those policies in the unchanged relay path below, not on the chat stream.
+    const attention = await publishChatAttention(payload, sensitivePayload, data =>
+      this.appendNotificationAuditRecord({
+        timestamp: data.createdAt,
+        mode: 'in_app',
+        chatAttention: data,
+        attentionAudience: { recipientEmails },
+      }), recipientEmails
+    );
+    if (attention) {
+      payload = {
+        ...payload,
+        data: { ...payload.data, eventId: attention.eventId, createdAt: attention.createdAt },
+      };
+    }
     let auditTargets: NotificationAuditTarget[] = [];
     const auditAndReturn = (
       deliveryResults: PushNotificationDeliveryResult[],
       mode: 'simulator' | 'relay' | 'blocked',
       error?: string
     ): PushNotificationDeliveryResult[] => {
+      if (attention) this.persistedAttentionDeliveries.add(deliveryResults);
       this.enqueueNotificationAudit({
         payload,
         sensitivePayload,
@@ -1696,17 +1721,22 @@ export class PushNotificationService {
       autoDismiss: false,
       data: {
         agentId,
+        agentName: agentLabel,
         sessionId,
+        id: toolExecutionId,
+        taskName: options?.taskName,
+        ticketId: options?.taskTicketId,
         deviceId: notificationDeviceId,
         workspaceId: options?.workspaceId,
         deepLink,
+        attentionKind: 'approval',
         preferenceCategory: 'approvals',
       },
       ...notificationProofImagePayload(options?.approvalImage),
     };
 
     const results = await this.sendToUser(accessToken, payload, sensitivePayload);
-    if (!results.some(result => result.success)) {
+    if (!results.some(result => result.success) && !this.persistedAttentionDeliveries.has(results)) {
       await this.releaseNotificationDedupe(
         approvalDedupe.storageKey,
         this.recentApprovalNotifications
@@ -1804,6 +1834,7 @@ export class PushNotificationService {
         autoDismiss: false,
         data: {
           agentId,
+          agentName: agentLabel,
           sessionId,
           taskId: options?.taskId,
           taskName: options?.taskName,
@@ -1811,6 +1842,7 @@ export class PushNotificationService {
           deviceId: notificationDeviceId,
           workspaceId: options?.workspaceId,
           deepLink,
+          attentionKind: 'clarification',
           urgent: true,
           preferenceCategory: 'clarifications',
           ...(options?.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
@@ -1820,7 +1852,7 @@ export class PushNotificationService {
       sensitivePayload,
       { recipientEmails: options?.allowedNotificationRecipientEmails }
     );
-    if (!results.some(result => result.success)) {
+    if (!results.some(result => result.success) && !this.persistedAttentionDeliveries.has(results)) {
       await this.releaseNotificationDedupe(
         clarificationDedupe.storageKey,
         this.recentClarificationNotifications
@@ -1939,7 +1971,7 @@ export class PushNotificationService {
     const results = await this.sendToUser(accessToken, payload, sensitivePayload, {
       recipientEmails: options.allowedNotificationRecipientEmails,
     });
-    if (!results.some(result => result.success)) {
+    if (!results.some(result => result.success) && !this.persistedAttentionDeliveries.has(results)) {
       await this.releaseNotificationDedupe(
         taskCreatedDedupe.storageKey,
         this.recentTaskCreatedNotifications
@@ -1966,6 +1998,7 @@ export class PushNotificationService {
       progressMessage?: string;
       taskRunId?: string;
       taskUpdateInterval?: number;
+      attentionKind?: 'speak';
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
@@ -1989,7 +2022,9 @@ export class PushNotificationService {
     const progressMessage = notificationFallbackBody(options.progressMessage, '');
     const title = isCompleted
       ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskPublicId ? ` (${taskPublicId})` : ''}`
-      : progressMessage
+      : options.attentionKind === 'speak'
+        ? `${agentLabel} says${taskIdentity ? ` (${taskIdentity})` : ''}`
+        : progressMessage
         ? `${agentLabel} task update${taskPublicId ? ` (${taskPublicId})` : ''}: ${taskTitle}`
         : taskLabel;
     const body = isCompleted
@@ -2025,6 +2060,7 @@ export class PushNotificationService {
       title,
       body,
       agentId,
+      agentName: agentLabel,
       taskId,
       taskName: options.taskName,
       ticketId: options.ticketId,
@@ -2036,6 +2072,7 @@ export class PushNotificationService {
       preferenceCategory,
       taskRunId: options.taskRunId,
       taskUpdateInterval: options.taskUpdateInterval,
+      attentionKind: options.attentionKind,
       ...notificationProofImagePayload(options.imageUrl),
     };
     return this.sendToUser(
@@ -2069,6 +2106,7 @@ export class PushNotificationService {
       taskName?: string;
       taskTicketId?: string;
       isRecurring?: boolean;
+      attentionKind?: 'reply' | 'speak';
       deviceId?: string;
       workspaceId?: string;
       imageUrl?: string;
@@ -2078,20 +2116,27 @@ export class PushNotificationService {
   ): Promise<PushNotificationDeliveryResult[]> {
     // Generic title/body for unencrypted envelope (what Apple servers see)
     const agentLabel = notificationFallbackBody(options?.agentName, 'Aglit AI');
+    // Speech is attention, not a completed-task handoff. Keep it out of the
+    // completion proof gate and completion dedupe reservation.
+    const isSpeak = options?.attentionKind === 'speak';
+    const notificationType = isSpeak ? 'task_updated' : 'session_completed';
     const taskIdentity = notificationTaskIdentity(options?.taskTicketId, options?.taskName);
     const taskPublicId = options?.taskTicketId?.trim();
     const taskFinalMessage = notificationFallbackBody(options?.finalMessage, '');
     const taskProofImageUrl = notificationFallbackBody(options?.imageUrl, '');
-    if (taskIdentity && (!taskFinalMessage || !taskProofImageUrl)) {
+    if (!isSpeak && taskIdentity && (!taskFinalMessage || !taskProofImageUrl)) {
       console.warn(
         `[PushNotificationService] Skipping finished-task session notification without respond_to_user message/proof: ${sessionId}`
       );
       return [];
     }
-    const genericTitle = taskIdentity
-      ? `${options?.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskPublicId ? ` (${taskPublicId})` : ''}`
-      : `${agentLabel} replied`;
-    const genericBody = notificationFallbackBody(options?.finalMessage, 'Your task is complete');
+    const genericTitle = `${agentLabel} ${isSpeak ? 'says' : 'replied'}${
+      taskIdentity ? ` (${taskIdentity})` : ''
+    }`;
+    const genericBody = notificationFallbackBody(
+      options?.finalMessage,
+      isSpeak ? 'Open the chat for an update' : 'Your task is complete'
+    );
     const followUpSuggestions = (options?.followUpSuggestions ?? [])
       .map(suggestion => notificationFallbackBody(suggestion, ''))
       .filter(Boolean)
@@ -2099,14 +2144,14 @@ export class PushNotificationService {
     const followUpData = Object.fromEntries(
       followUpSuggestions.map((suggestion, index) => [`followUp${index + 1}`, suggestion])
     ) as { followUp1?: string; followUp2?: string; followUp3?: string };
-    const completionDedupeValue = taskIdentity
+    const completionDedupeValue = !isSpeak && taskIdentity
       ? `task:${sessionId}:${taskPublicId ?? taskIdentity}`
       : `chat:${sessionId}:${crypto
           .createHash('sha256')
           .update(`${genericTitle}\0${genericBody}\0${options?.imageUrl ?? ''}`)
           .digest('hex')}`;
     const completionDedupe = await this.reserveNotificationDedupe(
-      'session-completed',
+      isSpeak ? 'session-speak' : 'session-completed',
       completionDedupeValue,
       SESSION_COMPLETION_NOTIFICATION_DEDUPE_TTL_MS,
       this.recentSessionCompletionNotifications
@@ -2129,10 +2174,11 @@ export class PushNotificationService {
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
     const sensitiveTitle = genericTitle;
-    const sensitiveBody = notificationFallbackBody(options?.finalMessage, 'Your task is complete');
+    const sensitiveBody = genericBody;
 
     const sensitivePayload = {
-      type: 'session_completed',
+      type: notificationType,
+      attentionKind: isSpeak ? 'speak' : 'reply',
       title: sensitiveTitle,
       body: sensitiveBody,
       agentId,
@@ -2150,7 +2196,7 @@ export class PushNotificationService {
     };
 
     const payload: PushNotificationPayload = {
-      type: 'session_completed',
+      type: notificationType,
       title: genericTitle,
       body: genericBody,
       // Suggested follow-ups are dynamic text, while iOS notification category
@@ -2164,11 +2210,17 @@ export class PushNotificationService {
       autoDismiss: false,
       data: {
         agentId,
+        agentName: agentLabel,
         sessionId,
+        taskName: options?.taskName,
+        ticketId: options?.taskTicketId,
         deviceId: notificationDeviceId,
         workspaceId: options?.workspaceId,
         deepLink,
-        preferenceCategory: options?.taskName ? 'taskCompleted' : 'chatReplies',
+        attentionKind: isSpeak ? 'speak' : 'reply',
+        preferenceCategory: isSpeak
+          ? (options?.taskName ? 'taskUpdates' : 'chatReplies')
+          : (options?.taskName ? 'taskCompleted' : 'chatReplies'),
         ...followUpData,
         ...(options?.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
       },
@@ -2178,7 +2230,7 @@ export class PushNotificationService {
     const results = await this.sendToUser(accessToken, payload, sensitivePayload, {
       recipientEmails: options?.allowedNotificationRecipientEmails,
     });
-    if (!results.some(result => result.success)) {
+    if (!results.some(result => result.success) && !this.persistedAttentionDeliveries.has(results)) {
       await this.releaseNotificationDedupe(
         completionDedupe.storageKey,
         this.recentSessionCompletionNotifications

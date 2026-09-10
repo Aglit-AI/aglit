@@ -15,6 +15,9 @@ type SessionPreludeEventData = {
 
 type SessionPreludeEvent = {
   type: string;
+  taskId?: string;
+  ticketId?: string;
+  ticketNumber?: number;
   queuedAt?: number;
   title?: string;
   data?: SessionPreludeEventData;

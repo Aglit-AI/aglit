@@ -1,0 +1,94 @@
+import { useQuery } from '@tanstack/react-query';
+import type {
+  P1TaskListEmployeesOutput,
+  TaskEmployeeDirectoryEntry,
+} from '@aglit-ai/types/generated/tool-schemas';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
+import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
+import { executeTool } from './useToolsAPI';
+
+export type TaskCollectionScope = { deviceId: string; workspaceId: string; agentId: string };
+export type TaskDirectoryEmployee = {
+  employeeId: string;
+  managerEmployeeId?: string;
+  name: string;
+  agentId: string;
+  deviceId: string;
+};
+
+const employeeFromResponse = (entry: TaskEmployeeDirectoryEntry): TaskDirectoryEmployee => ({
+  employeeId: entry.employee_id,
+  managerEmployeeId: entry.manager_employee_id,
+  name: entry.name,
+  agentId: entry.agent_id,
+  deviceId: entry.device_id,
+});
+
+export const taskDirectoryFromResponse = (response: P1TaskListEmployeesOutput) => ({
+  self: response.self ? employeeFromResponse(response.self) : null,
+  manager: response.manager ? employeeFromResponse(response.manager) : null,
+  employees: response.employees.map(employeeFromResponse),
+});
+
+async function loadDirectory(scope: TaskCollectionScope) {
+  const result = await executeTool({
+    toolName: 'p1_task',
+    args: { action: 'list_employees', workspace_id: scope.workspaceId },
+    ...scope,
+    persistExecution: false,
+    x_aglit_ai_tool_reason: 'Load task employees',
+    x_aglit_ai_risk_score: 0,
+  });
+  if (!result.success || !result.data || result.data.action !== 'list_employees') {
+    throw new Error(result.error || 'Could not load task employees');
+  }
+  return taskDirectoryFromResponse(result.data);
+}
+
+/** Directory reads resolve ownership; only the resolved manager lists tasks. */
+export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: boolean) {
+  const remoteAuthReady = useRemoteScopeStore(state => state.authReady);
+  const runtime = getRemoteRuntime();
+  const authReady = !hasRemoteWorkspaceContext(runtime) || remoteAuthReady || runtime.authReady;
+  const ready =
+    enabled && authReady && Boolean(scope.deviceId && scope.workspaceId && scope.agentId);
+  const directoryKey = (target: TaskCollectionScope) => [
+    'task-employees',
+    target.deviceId,
+    target.workspaceId,
+    target.agentId,
+  ];
+  const source = useQuery({
+    queryKey: directoryKey(scope),
+    queryFn: () => loadDirectory(scope),
+    enabled: ready,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const manager = source.data?.manager;
+  const collectionScope = manager
+    ? { deviceId: manager.deviceId, workspaceId: scope.workspaceId, agentId: manager.agentId }
+    : scope;
+  const managerDirectory = useQuery({
+    queryKey: directoryKey(collectionScope),
+    queryFn: () => loadDirectory(collectionScope),
+    enabled: ready && Boolean(manager),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const directory = manager ? managerDirectory.data : source.data;
+  const error = source.error || (manager ? managerDirectory.error : null);
+  const owner = directory?.self;
+  return {
+    collectionScope,
+    owner,
+    employees: directory ? [...(owner ? [owner] : []), ...directory.employees] : [],
+    sourceEmployee: source.data?.self,
+    ready: !enabled || Boolean(ready && directory && !error),
+    error,
+    refetch: async () => {
+      await source.refetch();
+      if (manager) await managerDirectory.refetch();
+    },
+  };
+}

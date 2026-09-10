@@ -56,6 +56,7 @@ import {
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
+import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
 import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspaceBranding';
@@ -84,7 +85,6 @@ import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import {
   type MiniChatDescriptor,
-  filterDockChatsForEmployee,
   filterUniversalDockChats,
   useWebChatDockStore,
 } from './stores/webChatDockStore';
@@ -365,29 +365,27 @@ function RemoteScopedApp() {
     );
   }
 
-  if (shouldRenderShellForUnavailableDevice) {
-    return (
-      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
-        <AppShell remoteScoped={true} />
-        {shouldRenderShellForUnavailableDevice && remote.error ? (
-          <div className="pointer-events-none fixed inset-x-0 top-0 z-[70] flex justify-center p-4">
-            <div className="pointer-events-auto flex max-w-lg items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-950/90 px-4 py-3 text-sm text-amber-100 shadow-lg">
-              <span>{remote.error}</span>
-              <button
-                type="button"
-                className="shrink-0 rounded-md border border-amber-300/40 px-2.5 py-1.5 font-medium hover:bg-amber-100/10"
-                onClick={remote.onRetry}
-              >
-                Retry
-              </button>
-            </div>
+  // Keep the authenticated shell at the same tree position when transport health
+  // changes. Auth/login/2FA gates above still unmount it when access is unavailable.
+  return (
+    <>
+      <AppShell remoteScoped={true} />
+      {shouldRenderShellForUnavailableDevice && remote.error ? (
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-[70] flex justify-center p-4">
+          <div className="pointer-events-auto flex max-w-lg items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-950/90 px-4 py-3 text-sm text-amber-100 shadow-lg">
+            <span>{remote.error}</span>
+            <button
+              type="button"
+              className="shrink-0 rounded-md border border-amber-300/40 px-2.5 py-1.5 font-medium hover:bg-amber-100/10"
+              onClick={remote.onRetry}
+            >
+              Retry
+            </button>
           </div>
-        ) : null}
-      </div>
-    );
-  }
-
-  return <AppShell remoteScoped={true} />;
+        </div>
+      ) : null}
+    </>
+  );
 }
 
 const detectMobileEmbeddedRemote = (): boolean => {
@@ -466,28 +464,17 @@ function AppShell({
     remoteRouteWorkspaceId?.trim() ||
     remoteScopeWorkspaceId?.trim() ||
     null;
-  const suppressDockForConcreteRemoteChat = Boolean(
-    remoteScoped && remoteRouteView === 'chat' && remoteRouteSessionId?.trim()
+  useWebChatAttentionNotifications({
+    enabled: remoteScoped && !isElectronDesktopContext(),
+    deviceId: dockEmployeeDeviceId,
+    workspaceId: dockEmployeeWorkspaceId,
+  });
+  // The dock belongs to the user, not the employee selected in the main view.
+  // Each chat retains its own explicit device/workspace scope for all requests.
+  const visibleDockChats = useMemo(
+    () => filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId }),
+    [dockChats, remoteRouteSessionId]
   );
-  const visibleDockChats = useMemo(() => {
-    if (suppressDockForConcreteRemoteChat) {
-      return [];
-    }
-    return remoteScoped
-      ? filterDockChatsForEmployee(dockChats, {
-          deviceId: dockEmployeeDeviceId,
-          workspaceId: dockEmployeeWorkspaceId,
-          excludeSessionId: remoteRouteSessionId,
-        })
-      : filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId });
-  }, [
-    dockChats,
-    dockEmployeeDeviceId,
-    dockEmployeeWorkspaceId,
-    remoteRouteSessionId,
-    remoteScoped,
-    suppressDockForConcreteRemoteChat,
-  ]);
   useEffect(() => {
     if (!remoteScoped || !dockEmployeeDeviceId || !dockEmployeeWorkspaceId) {
       return;

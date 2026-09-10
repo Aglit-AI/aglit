@@ -19,18 +19,20 @@ function ParticipantStack({
   density: CompactChatHeaderDensity;
   inverted?: boolean;
 }) {
-  const visibleParticipants = participants.slice(0, 3);
   const isMini = density === 'mini';
 
   return (
-    <div className="flex shrink-0 items-center -space-x-2" aria-label="Chat participants">
-      {visibleParticipants.map(participant => (
+    <div className="flex max-w-[45%] shrink-0 items-center -space-x-2 overflow-x-auto py-1" aria-label="Chat participants">
+      {participants.map(participant => (
         <span
           key={participant.id}
-          className={`relative flex items-center justify-center overflow-hidden rounded-full border-2 bg-neutral-900 font-semibold uppercase text-white ${
+          className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border-2 bg-neutral-900 font-semibold uppercase text-white ${
             isMini ? 'h-6 w-6 text-[9px]' : 'h-8 w-8 text-[11px]'
           } ${inverted ? 'border-neutral-700' : 'border-white'}`}
           title={participant.name}
+          aria-label={participant.name}
+          role="img"
+          tabIndex={0}
         >
           {participant.imageUrl ? (
             <img
@@ -39,7 +41,7 @@ function ParticipantStack({
               className="h-full w-full object-cover"
             />
           ) : participant.name.trim() ? (
-            participant.name.trim().slice(0, 2).toUpperCase()
+            participant.name.trim().split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase()
           ) : (
             <User className={isMini ? 'h-3 w-3' : 'h-4 w-4'} aria-hidden="true" />
           )}
@@ -86,7 +88,7 @@ export function CompactChatHeader({
     workspaceId: chat.workspaceId,
     deviceId: chat.deviceId,
   });
-  const employeeName = chat.participants[0]?.name?.trim() || '';
+  const employeeName = chat.participants.find(participant => participant.id === chat.agentId)?.name?.trim() || '';
   const title = chat.title.trim() || employeeName || 'Assistant';
   const ticketLabel =
     persistedTaskMetadata?.ticketLabel || chat.ticketLabel?.trim() || chat.taskId?.trim() || '';

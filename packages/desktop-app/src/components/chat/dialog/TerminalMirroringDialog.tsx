@@ -32,6 +32,7 @@ type TerminalMirroringDialogProps = {
   ensureSessionId?: () => Promise<string | null>;
   agentId: string | null;
   workspaceId?: string | null;
+  deviceId?: string | null;
   allowSessionActions: boolean;
   showInfo: (message: string) => void;
   executeTool: <TToolId extends TypedToolId, TArgs extends ToolInput<TToolId>>(
@@ -245,6 +246,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   ensureSessionId,
   agentId,
   workspaceId,
+  deviceId,
   allowSessionActions,
   showInfo,
   executeTool,
@@ -423,7 +425,8 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
         action: 'open',
         name: dialogTitle,
       },
-      agentId: shouldResolveWorkspaceAgent ? undefined : (agentId ?? undefined),
+      agentId: deviceId ? (agentId ?? undefined) : shouldResolveWorkspaceAgent ? undefined : (agentId ?? undefined),
+      deviceId: deviceId ?? undefined,
       sessionId,
       workspaceId: shouldResolveWorkspaceAgent ? workspaceId.trim() : undefined,
       x_aglit_ai_tool_reason: 'UI: Open terminal stream',
@@ -466,6 +469,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     resolvedSessionId,
     t,
     workspaceId,
+    deviceId,
   ]);
 
   const handleTerminalStatusChange = useCallback((status: TerminalStreamStatus) => {
@@ -517,6 +521,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
             mobileEmbedMode
             metadata={{
               surface: 'remote-device-terminal',
+              deviceId, workspaceId,
               userInitiated: true,
               agentId: agentId ?? undefined,
             }}
@@ -544,6 +549,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
           onStatusChange={handleTerminalStatusChange}
           metadata={{
             surface: 'remote-device-terminal',
+              deviceId, workspaceId,
             userInitiated: true,
             agentId: agentId ?? undefined,
           }}

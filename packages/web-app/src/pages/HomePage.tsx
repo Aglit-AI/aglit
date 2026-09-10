@@ -1435,6 +1435,8 @@ function MarketingHomePage() {
         return false;
       }
 
+      // Hold this guard until the document leaves; the default workspace
+      // redirect must not race the submitted session-sync return navigation.
       setIsCompletingPostLoginRedirect(true);
       try {
         const targetUrl = new URL(redirectTo);
@@ -1458,8 +1460,9 @@ function MarketingHomePage() {
 
         window.location.assign(targetUrl.toString());
         return true;
-      } finally {
+      } catch (error) {
         setIsCompletingPostLoginRedirect(false);
+        throw error;
       }
     },
     [isCompletingPostLoginRedirect, pendingPostLoginRedirect, resolveCurrentSessionTransferPayload]

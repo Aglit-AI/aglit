@@ -97,8 +97,10 @@ export const ComputerMetricsResponse = memo(({ result, isError, _meta }: ToolRes
   const memoryPercent = readPercent(system?.memoryPercent);
   const diskPercent = readPercent(system?.diskPercent);
   const socketsPercent = readPercent(aglit?.socketsPercent);
-  const hasMetrics = [cpuPercent, memoryPercent, diskPercent, socketsPercent].some(
-    value => value !== null
+  const hasMetrics = [system, aglit].some(
+    metrics =>
+      metrics &&
+      Object.values(metrics).some(value => typeof value === 'number' && Number.isFinite(value))
   );
   const underPressure = [cpuPercent, memoryPercent, diskPercent, socketsPercent].some(
     value => value !== null && value >= 90
@@ -132,7 +134,12 @@ export const ComputerMetricsResponse = memo(({ result, isError, _meta }: ToolRes
               percent={cpuPercent}
             />
             <Metric
-              detail={formatBytes(system?.memoryUsedBytes)}
+              detail={
+                formatBytes(system?.memoryUsedBytes) ??
+                (formatBytes(system?.memoryTotalBytes)
+                  ? `${formatBytes(system?.memoryTotalBytes)} total`
+                  : null)
+              }
               icon={<MemoryStick />}
               label="Memory"
               percent={memoryPercent}

@@ -20,10 +20,9 @@ const hasActiveBrowserAutomationIndicator = (): boolean => {
   );
 };
 
-const readDocumentVisibility = (): boolean =>
+export const readDocumentVisibility = (): boolean =>
   typeof document === 'undefined' ||
   document.visibilityState !== 'hidden' ||
-  hasActiveBrowserAutomationIndicator() ||
   Date.now() < automationActivityLeaseExpiresAt;
 
 const visibilitySubscribers = new Set<() => void>();
@@ -45,23 +44,30 @@ const renewAutomationActivityLease = () => {
   notifyVisibilitySubscribers();
 };
 
-const subscribeToDocumentVisibility = (subscriber: () => void): (() => void) => {
+export const subscribeToDocumentVisibility = (subscriber: () => void): (() => void) => {
   visibilitySubscribers.add(subscriber);
   if (typeof document !== 'undefined' && removeVisibilityListeners === null) {
     document.addEventListener('visibilitychange', notifyVisibilitySubscribers);
     window.addEventListener('pageshow', notifyVisibilitySubscribers);
     window.addEventListener(BROWSER_AUTOMATION_ACTIVITY_EVENT, renewAutomationActivityLease);
-    const automationIndicatorObserver = new MutationObserver(() => {
-      if (hasActiveBrowserAutomationIndicator()) {
+    let indicatorWasActive = false;
+    const observeIndicatorActivity = () => {
+      const indicatorIsActive = hasActiveBrowserAutomationIndicator();
+      // A stale indicator and unrelated rendering must not renew a hidden tab's
+      // lease forever. New explicit activity or a new indicator appearance does.
+      if (indicatorIsActive && !indicatorWasActive) {
         renewAutomationActivityLease();
       }
-    });
+      indicatorWasActive = indicatorIsActive;
+    };
+    const automationIndicatorObserver = new MutationObserver(observeIndicatorActivity);
     automationIndicatorObserver.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['class'],
       childList: true,
       subtree: true,
     });
+    observeIndicatorActivity();
     removeVisibilityListeners = () => {
       document.removeEventListener('visibilitychange', notifyVisibilitySubscribers);
       window.removeEventListener('pageshow', notifyVisibilitySubscribers);

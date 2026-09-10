@@ -32,7 +32,7 @@ export const InitializeTaskResponse = memo(
     }>(_meta?.result ?? result, _meta);
     const title = output?.title || (typeof args.title === 'string' ? args.title.trim() : '');
     const taskId = output?.taskId;
-    const displayId = output?.ticketId || taskId;
+    const displayId = output?.ticketId;
 
     return (
       <div className="space-y-1 text-black">

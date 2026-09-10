@@ -33,6 +33,8 @@ type SessionContextEntry = {
 
 export type UseSessionEventProcessorParams = {
   sessionId: string | null;
+  deviceId?: string | null;
+  workspaceId?: string | null;
   currentSession: SessionConversation | null;
   storeSessionKey: string | null;
   agentId: string | null | undefined;
@@ -75,6 +77,8 @@ export type UseSessionEventProcessorParams = {
 export const useSessionEventProcessor = (params: UseSessionEventProcessorParams) => {
   const {
     sessionId,
+    deviceId,
+    workspaceId,
     currentSession,
     storeSessionKey,
     agentId,
@@ -119,6 +123,9 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     }
 
     let unsubscribed = false;
+    const release = deviceId && workspaceId
+      ? sessionEventsManager.retainSession(targetSessionId, targetAgentId, { deviceId, workspaceId })
+      : undefined;
 
     const ensureSubscription = () => {
       if (unsubscribed) {
@@ -126,7 +133,8 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       }
 
       if (!sessionEventsManager.isSubscribed(targetSessionId)) {
-        sessionEventsManager.subscribeToSession(targetSessionId, targetAgentId).catch(error => {
+        sessionEventsManager.subscribeToSession(targetSessionId, targetAgentId,
+          deviceId && workspaceId ? { deviceId, workspaceId } : undefined).catch(error => {
           console.warn('[ChatDialogController] Failed to subscribe to session events', {
             targetSessionId,
             targetAgentId,
@@ -144,10 +152,13 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
 
     return () => {
       unsubscribed = true;
+      release?.();
       window.clearInterval(interval);
     };
   }, [
     sessionId,
+    deviceId,
+    workspaceId,
     currentSession?.id,
     currentSession?.agentId,
     agentId,

@@ -874,7 +874,10 @@ function getAssetCacheKey(url: string | undefined, explicitAssetId?: string): st
     if (sessionIndex >= 0) {
       pathname = pathname.slice(sessionIndex);
     }
-    if (pathname === '/session-assets/sessions/device-latest-frame/desktop/latest.png') {
+    if (
+      pathname === '/session-assets/sessions/device-latest-frame/desktop/latest.png' ||
+      pathname === '/session-assets/root-agent/device-latest-frame/desktop/latest.png'
+    ) {
       const deviceId = parsed.searchParams.get('deviceId')?.trim();
       if (deviceId) {
         const previewVersion =

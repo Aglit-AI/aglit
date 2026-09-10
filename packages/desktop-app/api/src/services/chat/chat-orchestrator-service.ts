@@ -345,7 +345,7 @@ const PRESERVED_PROVIDER_INVOCATIONS = new Set([
   'qwen',
 ]);
 
-const getCurrentManagedGenerationAppPaths = (): Set<string> => {
+const getCurrentManagedGenerationAppPaths = async (): Promise<Set<string>> => {
   const currentDir = path.join(path.sep, 'Applications', '.aglit-deploys', 'current');
   const paths = new Set<string>();
   try {
@@ -362,21 +362,10 @@ const getCurrentManagedGenerationAppPaths = (): Set<string> => {
     // Non-managed/local installs do not have a current generation marker.
   }
   try {
-    const deployStatePath = path.join(PathManager.getUserDataPath(), 'deploy.json');
-    const raw = JSON.parse(fs.readFileSync(deployStatePath, 'utf8')) as {
-      activeGenerationId?: unknown;
-      generations?: unknown;
-      'runtime-generations'?: unknown;
-    };
-    const parsed =
-      raw['runtime-generations'] &&
-      typeof raw['runtime-generations'] === 'object' &&
-      !Array.isArray(raw['runtime-generations'])
-        ? (raw['runtime-generations'] as {
-            activeGenerationId?: unknown;
-            generations?: unknown;
-          })
-        : raw;
+    const parsed = await container
+      .resolve<FileStorageManager>('StorageManager')
+      .get<{ activeGenerationId?: unknown; generations?: unknown }>('deploy', 'runtime-generations');
+    if (!parsed) return paths;
     const activeGenerationId =
       typeof parsed.activeGenerationId === 'string' ? parsed.activeGenerationId.trim() : '';
     const generations =
@@ -396,23 +385,12 @@ const getCurrentManagedGenerationAppPaths = (): Set<string> => {
   return paths;
 };
 
-const isProcessCurrentDeployGeneration = (): boolean => {
+const isProcessCurrentDeployGeneration = async (): Promise<boolean> => {
   try {
-    const deployStatePath = path.join(PathManager.getUserDataPath(), 'deploy.json');
-    const raw = JSON.parse(fs.readFileSync(deployStatePath, 'utf8')) as {
-      activeGenerationId?: unknown;
-      generations?: unknown;
-      'runtime-generations'?: unknown;
-    };
-    const parsed =
-      raw['runtime-generations'] &&
-      typeof raw['runtime-generations'] === 'object' &&
-      !Array.isArray(raw['runtime-generations'])
-        ? (raw['runtime-generations'] as {
-            activeGenerationId?: unknown;
-            generations?: unknown;
-          })
-        : raw;
+    const parsed = await container
+      .resolve<FileStorageManager>('StorageManager')
+      .get<{ activeGenerationId?: unknown; generations?: unknown }>('deploy', 'runtime-generations');
+    if (!parsed) return false;
     const activeGenerationId =
       typeof parsed.activeGenerationId === 'string' ? parsed.activeGenerationId.trim() : '';
     const generations =
@@ -442,15 +420,19 @@ const getCurrentProcessAppPath = (): string | null => {
   return path.resolve(process.execPath.slice(0, markerIndex));
 };
 
-const isCurrentManagedGenerationProcess = (): boolean => {
+const isCurrentManagedGenerationProcess = async (): Promise<boolean> => {
   if (process.env.AGLIT_TEST_BYPASS_CURRENT_GENERATION_GUARD === '1') {
     return true;
   }
-  const currentAppPaths = getCurrentManagedGenerationAppPaths();
+  // Supervised generations may share the same app path; only the promoted PID may recover.
+  if (process.env.AGLIT_SUPERVISED_GENERATION === '1') {
+    return isProcessCurrentDeployGeneration();
+  }
+  const currentAppPaths = await getCurrentManagedGenerationAppPaths();
   if (currentAppPaths.size === 0) {
     return true;
   }
-  if (isProcessCurrentDeployGeneration()) {
+  if (await isProcessCurrentDeployGeneration()) {
     return true;
   }
   const currentProcessAppPath = getCurrentProcessAppPath();
@@ -631,7 +613,7 @@ export interface ResidentProviderInvocation {
 export const isResidentProviderCapacityBlocking = (
   invocation: ResidentProviderInvocation
 ): boolean =>
-  (!invocation.status || invocation.status === 'active' || invocation.status === 'releasing') &&
+  (!invocation.status || invocation.status === 'starting' || invocation.status === 'active' || invocation.status === 'releasing') &&
   invocation.prewarm !== true &&
   invocation.hiddenUntilUserMessage !== true &&
   invocation.awaitingUserMessage !== true &&
@@ -650,7 +632,8 @@ const getActiveAutomaticProviderOwnerships = (
     const sessionIds = [invocation.sessionId, streamId]
       .map(value => (typeof value === 'string' ? value.trim() : ''))
       .filter(Boolean);
-    const taskIds = readAutomaticProviderTaskIds(sessionIds, invocation.sessionPath);
+    const taskIds = [...new Set([...(invocation.taskId ? [invocation.taskId] : []),
+      ...readAutomaticProviderTaskIds(sessionIds, invocation.sessionPath)])];
     ownerships.push({
       sessionIds,
       taskIds,
@@ -660,6 +643,16 @@ const getActiveAutomaticProviderOwnerships = (
   return ownerships;
 };
 
+/** Read the same capacity accounting used for admission without reserving or releasing a slot. */
+export const getAutomaticProviderCapacity = (
+  source: 'task-scheduler' | 'stale-recovery' | 'inactive-recovery' = 'task-scheduler'
+): { activeCount: number; maxConcurrent: number; availableSlots: number } =>
+  automaticProviderAdmissionController.inspectCapacity({
+    activeOwnerships: getActiveAutomaticProviderOwnerships(new Set()),
+    capacityScope: source === 'task-scheduler' ? 'task' : 'all',
+    maxConcurrent: getAutomaticProviderConcurrencyLimit(),
+  });
+
 export const reserveAutomaticProviderStart = (options: {
   source: 'task-scheduler' | 'stale-recovery' | 'inactive-recovery';
   reservationId: string;
@@ -668,12 +661,16 @@ export const reserveAutomaticProviderStart = (options: {
   priority?: 'p0' | 'p1' | 'p2';
   p0TaskIds?: readonly string[];
   suppressRejectionLog?: boolean;
+  reservationTtlMs?: number;
+  releaseWhenActive?: boolean;
 }): AutomaticProviderAdmissionResult => {
   const p0TaskIds = new Set(
     (options.p0TaskIds ?? []).map(taskId => taskId.trim().toLowerCase()).filter(Boolean)
   );
   const result = automaticProviderAdmissionController.reserve({
     reservationId: options.reservationId,
+    reservationTtlMs: options.reservationTtlMs,
+    releaseWhenActive: options.releaseWhenActive,
     ownership: {
       sessionIds: options.sessionIds,
       taskIds: options.taskIds,
@@ -945,6 +942,9 @@ export function broadcastSessionEventGlobally(
     'session_stop',
     'session_finalized',
     'todos_updated',
+    'task_update',
+    'task_chat_ready',
+    'chat_attention',
     'tool_started',
     'tool_start', // Both variants used
     'tool_complete',
@@ -1664,6 +1664,32 @@ export const removePersistedInvocationsForSession = (sessionId: string): number 
   return removed;
 };
 
+export const isSessionProviderExplicitlyReleased = (sessionId: string): boolean => {
+  const records = readPersistedInvocationRecords().filter(record => record.sessionId === sessionId);
+  return (
+    records.some(record => record.status === 'released' || record.status === 'releasing') &&
+    !records.some(record => record.status === 'active' || record.status === 'starting')
+  );
+};
+
+// Only an explicit continuation clears the release boundary. Keep live records and
+// native session files intact; a failed stop must never permit a second provider.
+export const clearReleasedProviderInvocationsForSession = async (
+  sessionId: string
+): Promise<void> => {
+  for (const record of readPersistedInvocationRecords()) {
+    if (
+      record.sessionId === sessionId &&
+      (record.status === 'released' || record.status === 'releasing')
+    ) {
+      if (record.pid && isProviderProcessTreeAlive(record.pid)) {
+        throw new Error(`Cannot resume session ${sessionId}: its released provider is still exiting`);
+      }
+      unregisterProviderInvocation(record.streamId);
+    }
+  }
+};
+
 const resolvePersistedInvocationSessionPath = (record: PersistedInvocationEntry): string | null => {
   if (typeof record.sessionPath === 'string' && record.sessionPath.trim().length > 0) {
     return record.sessionPath.trim();
@@ -1762,7 +1788,35 @@ export const releaseProviderInvocationsForSession = async (
   }
 
   const errors: string[] = [];
-  const releaseReason = options.reason?.trim();
+  const releaseReason = options.reason?.trim() || 'Provider handed off pending work';
+  if (options.pausedByUser !== true) {
+    const { PausedToolService } = await import('../agent/paused-tool-service');
+    const hasPendingApproval =
+      Array.from(recordsByStreamId.values()).some(record => record.hasPendingApproval === true) ||
+      Array.from(activeProviderInvocations.values()).some(
+        entry => entry.sessionId === normalizedSessionId && entry.hasPendingApproval === true
+      ) ||
+      container.resolve(PausedToolService).listPendingApprovalsForSession(normalizedSessionId).length > 0;
+    if (hasPendingApproval) {
+      return {
+        success: false,
+        sessionId: normalizedSessionId,
+        resumable: true,
+        requestedInvocations: recordsByStreamId.size,
+        releasedInvocations: 0,
+        remainingPids: Array.from(recordsByStreamId.values(), record => record.pid).filter(
+          (pid): pid is number => typeof pid === 'number' && isProviderProcessTreeAlive(pid)
+        ),
+        errors: ['Pending tool approval must be resolved before releasing the provider'],
+      };
+    }
+  }
+  // Persist dormancy before the native turn exits, so the scheduler cannot
+  // interpret this intentional handoff as a crashed provider that needs recovery.
+  const { TaskSchedulerService } = await import('../task/task-scheduler-service');
+  await container
+    .resolve(TaskSchedulerService)
+    .pauseTaskRunForProviderRelease(normalizedSessionId, releaseReason);
   const releaseStartedAt = new Date().toISOString();
   for (const [streamId, record] of recordsByStreamId) {
     const liveEntry = activeProviderInvocations.get(streamId);
@@ -1805,6 +1859,21 @@ export const releaseProviderInvocationsForSession = async (
       )
     )
   );
+  if (options.pausedByUser !== true) {
+    // The caller may be this provider's in-flight MCP tool. Killing it here
+    // truncates native tool history and corrupts the next resume. Let the
+    // one-shot native turn record the result and exit; keep its launch claim
+    // and releasing record until that exit is observed.
+    return {
+      success: true,
+      sessionId: normalizedSessionId,
+      resumable: true,
+      requestedInvocations: recordsByStreamId.size,
+      releasedInvocations: 0,
+      remainingPids: pids.filter(isProviderProcessTreeAlive),
+      errors: [],
+    };
+  }
   for (const pid of pids) terminatePersistedInvocationPid(pid, 'SIGTERM');
   const remainingPids = await waitForProviderTreesToExit(
     pids,
@@ -1976,7 +2045,10 @@ export const hasProviderInvocationOwnerForSession = (sessionId: string): boolean
   if (
     Array.from(activeProviderInvocations.values()).some(
       entry =>
-        entry.sessionId === sessionId && entry.status === 'active' && entry.provider !== 'task'
+        entry.sessionId === sessionId &&
+        entry.status === 'active' &&
+        entry.provider !== 'task' &&
+        !entry.syntheticPendingApproval
     )
   ) {
     return true;
@@ -2008,6 +2080,81 @@ export const hasProviderInvocationOwnerForSession = (sessionId: string): boolean
     return isProcessAlive(record.pid);
   });
 };
+
+/** Read subscriptions can follow retained providers after consolidated route authorization.
+ * A supervised ready candidate can validate the same path before promotion. Draining
+ * processes never relay, so an owner subscription cannot recurse through generations.
+ */
+export interface SessionEventOwner {
+  pid: number;
+  mainPort: number;
+  remotePort: number;
+  sessions: Array<{ agentId: string; sessionId: string; providerPid: number }>;
+}
+
+export const getSessionEventOwners = async (): Promise<SessionEventOwner[]> => {
+  // Deploy state is authoritative in StorageManager (SQLite after namespace migration).
+  // Legacy deploy.json may remain on disk and must never select a retained owner.
+  const state = await container
+    .resolve<FileStorageManager>('StorageManager')
+    .get<unknown>('deploy', 'runtime-generations');
+  if (!state || typeof state !== 'object') return [];
+  const generations = (state as { generations?: Record<string, unknown> }).generations;
+  if (!generations || typeof generations !== 'object') return [];
+  type Generation = { pid?: number; status?: string; mainPort?: number; remotePort?: number };
+  const entries = Object.values(generations).filter((value): value is Generation =>
+    Boolean(value && typeof value === 'object')
+  );
+  const current = entries.find(generation => generation.pid === process.pid);
+  if (!current || (current.status !== 'ready' && current.status !== 'starting')) return [];
+  const activeId = (state as { activeGenerationId?: string }).activeGenerationId;
+  const active = activeId ? (generations[activeId] as Generation | undefined) : undefined;
+  const validPort = (port: unknown): port is number =>
+    typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65535;
+  const owners = new Map<number, SessionEventOwner>();
+  for (const record of readPersistedInvocationRecords()) {
+    if (
+      !record.agentId ||
+      !record.sessionId ||
+      record.provider === 'task' ||
+      (record.status && record.status !== 'active' && record.status !== 'releasing') ||
+      !record.ownerProcessPid ||
+      record.ownerProcessPid === process.pid ||
+      !isProcessAlive(record.ownerProcessPid) ||
+      !isProcessAlive(record.pid)
+    )
+      continue;
+    const generation = entries.find(candidate => candidate.pid === record.ownerProcessPid);
+    if (
+      !generation ||
+      (generation.status !== 'draining' &&
+        !(generation.status === 'ready' && generation.pid === active?.pid)) ||
+      !validPort(generation.mainPort) ||
+      !validPort(generation.remotePort)
+    )
+      continue;
+    let owner = owners.get(record.ownerProcessPid);
+    if (!owner) {
+      owner = {
+        pid: record.ownerProcessPid,
+        mainPort: generation.mainPort,
+        remotePort: generation.remotePort,
+        sessions: [],
+      };
+      owners.set(record.ownerProcessPid, owner);
+    }
+    owner.sessions.push({ agentId: record.agentId, sessionId: record.sessionId, providerPid: record.pid! });
+  }
+  return [...owners.values()];
+};
+
+export const getSessionEventOwnerPorts = async (
+  agentId: string,
+  sessionId: string
+): Promise<SessionEventOwner | null> =>
+  (await getSessionEventOwners()).find(owner =>
+    owner.sessions.some(session => session.agentId === agentId && session.sessionId === sessionId)
+  ) ?? null;
 
 const readJsonObjectFile = (filePath: string): Record<string, unknown> | null => {
   try {
@@ -2601,7 +2748,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
   fallbackStarted: number;
   failed: number;
 }> {
-  if (!isCurrentManagedGenerationProcess()) {
+  if (!(await isCurrentManagedGenerationProcess())) {
     return { attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 };
   }
 
@@ -2627,6 +2774,12 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
   const pendingApprovalSessionIds = listPendingNativeApprovalSessionIds();
 
   for (const record of records) {
+    // Explicit release parks a resumable session. Its unfinished todos and native thread are
+    // not permission to restart it; a new user/task dispatch replaces the released owner.
+    if (record.status === 'released' || record.status === 'releasing') {
+      if (record.sessionId) inactiveRecoverySkippedSessionIds.add(record.sessionId);
+      continue;
+    }
     const provider =
       typeof record.provider === 'string' ? record.provider.trim().toLowerCase() : '';
     let codexSessionId =
@@ -2970,11 +3123,14 @@ const runInactiveCodexRecoverySweep = async (): Promise<void> => {
   // During a managed handoff only the promoted generation may recover a live provider after the
   // previous owner exits; otherwise both runtimes can race to resume the same native Codex
   // thread and bind competing MCP stdio transports.
-  if (process.env.AGLIT_SUPERVISED_GENERATION === '1' && !isCurrentManagedGenerationProcess()) {
-    return;
-  }
   hmrState.inactiveCodexRecoveryRunning = true;
   try {
+    if (
+      process.env.AGLIT_SUPERVISED_GENERATION === '1' &&
+      !(await isCurrentManagedGenerationProcess())
+    ) {
+      return;
+    }
     const result = await recoverStaleCodexProviderInvocations();
     if (result.attempted > 0) {
       console.log('[ProviderInvocationRegistry] Periodic Codex recovery result:', result);
@@ -4785,10 +4941,14 @@ export function wasSessionDegradedFinalized(sessionId: string): boolean {
 /**
  * Clear finalization tracking for a session.
  */
-export function clearFinalizedFlag(sessionId: string): void {
+function clearFinalizationState(sessionId: string): void {
   finalizedSessions.delete(sessionId);
   naturallyYieldedSessions.delete(sessionId);
   degradedFinalizationSessions.delete(sessionId);
+}
+
+export function clearFinalizedFlag(sessionId: string): void {
+  clearFinalizationState(sessionId);
   sessionRestartAttempts.delete(sessionId);
 }
 
@@ -4842,9 +5002,7 @@ export function sendDesktopSessionCompletedNotification(
   const taskName = taskContext?.taskName?.trim();
   const taskIdentity =
     taskTicketId && taskName ? `${taskTicketId}: ${taskName}` : taskTicketId || taskName;
-  const title = taskIdentity
-    ? `${taskContext?.isRecurring ? '🔁' : '✨'} ${safeAgentName} finished task (${taskIdentity})`
-    : `${safeAgentName} replied`;
+  const title = `${safeAgentName} replied${taskIdentity ? ` (${taskIdentity})` : ''}`;
   const body = truncateForNotification(finalMessage, 200) || 'All done!';
   showSessionNotification(title, body, true, imageUrl);
 }
@@ -5166,7 +5324,11 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     returnAfterStart = false,
   } = options;
 
-  if (isRecoverySession && isSessionPersistentlyTerminal(sessionId, agentId)) {
+  if (
+    isRecoverySession &&
+    (isSessionPersistentlyTerminal(sessionId, agentId) ||
+      isSessionProviderExplicitlyReleased(sessionId))
+  ) {
     console.log(
       `[ChatOrchestratorService] Skipping recovery dispatch for terminal session ${sessionId}`
     );
@@ -5816,8 +5978,6 @@ export class ChatOrchestratorService {
   private readonly copilotAdapter: CopilotAdapter;
   private readonly mockAdapter: MockAdapter;
   private readonly ollamaAdapter: OllamaAdapter;
-  private cachedMcpStandalonePath: string | null = null;
-  private pendingMcpEnsure: Promise<string> | null = null;
 
   constructor(
     @inject('AgentManagementService')
@@ -5907,6 +6067,7 @@ export class ChatOrchestratorService {
   async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {
     const endTotalTiming = timeStart(`startInvocation (${request.provider})`);
     const { agentId, sessionId, sessionPath, workingDirectory, additionalEnv } = request;
+    PathManager.assertRuntimeOwnedSessionPath(sessionPath);
     appendProviderStartupStage(sessionPath, 'start_invocation_entered', {
       provider: request.provider,
       sessionId,
@@ -6370,13 +6531,19 @@ export class ChatOrchestratorService {
     // Generation ports are private supervisor implementation details and must never be written
     // into provider config or inherited by a long-running native session.
     // Packaged generations must always bind long-running providers to the stable supervisor.
-    // Local dev has no generation supervisor: its real API listener is SERVER_PORT. Letting an
-    // inherited production supervisor value win here sends dev MCP calls to prod with the dev
-    // credential, producing a permanent 401 loop and tasks that run without ever updating todos.
+    // Supervised dev also uses its stable owner endpoint, never a candidate generation port.
+    // Unsupervised dev must not inherit the packaged supervisor's address.
     const stableSupervisorPort =
-      process.env.NODE_ENV === 'development'
-        ? process.env.SERVER_PORT?.trim() || '49217'
-        : process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim() || '49118';
+      process.env.AGLIT_SUPERVISED_GENERATION === '1'
+        ? process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim()
+        : PathManager.isDevMode()
+          ? process.env.SERVER_PORT?.trim() || '49217'
+          : process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim() || '49118';
+    if (!stableSupervisorPort) {
+      throw new Error('Supervised provider invocation requires its stable owner port');
+    }
+    providerEnv.NODE_ENV = PathManager.isDevMode() ? 'development' : 'production';
+    providerEnv.AGLIT_USER_DATA_PATH = PathManager.getUserDataPath();
     providerEnv.AGLIT_RUNTIME_SUPERVISOR_PORT = stableSupervisorPort;
     providerEnv.SERVER_PORT = stableSupervisorPort;
     providerEnv.AGLIT_SDK_TRANSPORT = 'http';
@@ -6689,6 +6856,8 @@ export class ChatOrchestratorService {
       }
       if (exitEntry?.[1]?.suppressStopEvent) {
         const [streamId, entry] = exitEntry;
+        const released = entry.status === 'releasing' || entry.status === 'released';
+        if (released) entry.status = 'released';
         entry.suppressStopEvent = false;
         entry.pausedByUser = false;
         entry.pauseReason = undefined;
@@ -6696,7 +6865,23 @@ export class ChatOrchestratorService {
         persistActiveInvocationRecord(streamId, entry);
         clearPauseTimeout(sessionId);
         // Cleanly unregister without emitting session_stop.
-        unregisterProviderInvocation(streamId);
+        unregisterProviderInvocation(streamId, { persist: !released });
+        return;
+      }
+
+      // The handoff may have run in a newer generation. Its durable paused row
+      // outranks this owner's stale in-memory finalization flags and retry policy.
+      const exitSessionConfig = readSessionConfig(sessionPath);
+      const taskRunId = typeof exitSessionConfig?.taskRunId === 'string'
+        ? exitSessionConfig.taskRunId : null;
+      const durableRun = taskRunId
+        ? await container.resolve(DurableTaskRuntimeStore).get(taskRunId) : null;
+      if (durableRun?.sessionId === sessionId && durableRun.state === 'paused') {
+        if (exitEntry) {
+          exitEntry[1].status = 'released';
+          persistActiveInvocationRecord(exitEntry[0], exitEntry[1]);
+          unregisterProviderInvocation(exitEntry[0], { persist: false });
+        }
         return;
       }
 
@@ -6920,7 +7105,8 @@ export class ChatOrchestratorService {
           );
         }
         if (hasUnresolvedTodos) {
-          clearFinalizedFlag(sessionId);
+          // Clearing handoff state during recovery must not erase the attempt just consumed.
+          clearFinalizationState(sessionId);
         }
 
         const todoReminder = hasUnresolvedTodos
@@ -6977,16 +7163,21 @@ export class ChatOrchestratorService {
         setTimeout(
           async () => {
             try {
+              // A release can arrive after the exit callback scheduled this timer. Preserve its
+              // durable owner record and let explicit new work resume the session instead.
+              if (isSessionProviderExplicitlyReleased(sessionId)) return;
               // Codex can emit turn.completed while its MCP call is still awaiting approval.
               // Keep the durable invocation owner parked until the identified approval resolves;
               // restarting earlier creates an incomplete native tool-call state and consumes the
               // bounded recovery budget before the user can click Approve or Reject.
               while (listPendingNativeApprovalSessionIds().has(sessionId)) {
+                if (isSessionProviderExplicitlyReleased(sessionId)) return;
                 if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
                   return;
                 }
                 await new Promise(resolve => setTimeout(resolve, 250));
               }
+              if (isSessionProviderExplicitlyReleased(sessionId)) return;
               if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
                 return;
               }
@@ -7115,7 +7306,7 @@ export class ChatOrchestratorService {
                 agentId,
                 ...stopContext,
               });
-              clearFinalizedFlag(sessionId);
+              clearFinalizationState(sessionId);
               doUnregister();
             } finally {
               endRecoveryDispatch(sessionId);
@@ -7148,7 +7339,7 @@ export class ChatOrchestratorService {
           ...stopContext,
         });
         if (hasUnresolvedTodos) {
-          clearFinalizedFlag(sessionId);
+          clearFinalizationState(sessionId);
         }
         doUnregister();
       } else if (code === 0 && hasSafeHandoff) {
@@ -7200,7 +7391,7 @@ export class ChatOrchestratorService {
             ...stopContext,
           });
           doUnregister();
-          clearFinalizedFlag(sessionId);
+          clearFinalizationState(sessionId);
         }
       }
     };
@@ -7942,40 +8133,9 @@ export class ChatOrchestratorService {
   }
 
   private async ensureMCPStandalonePath(): Promise<string> {
-    if (this.cachedMcpStandalonePath && fsExistsSync(this.cachedMcpStandalonePath)) {
-      return this.cachedMcpStandalonePath;
-    }
-
-    if (!this.pendingMcpEnsure) {
-      this.pendingMcpEnsure = (async () => {
-        try {
-          const resolved = PathManager.getMCPStandalonePath();
-          this.cachedMcpStandalonePath = resolved;
-          return resolved;
-        } catch (resolveError) {
-          console.warn(
-            '⚠️ [ChatOrchestratorService] MCP standalone missing before provider invocation:',
-            resolveError instanceof Error ? resolveError.message : resolveError
-          );
-        }
-
-        const resolvedAfterInstall = PathManager.getMCPStandalonePath();
-        this.cachedMcpStandalonePath = resolvedAfterInstall;
-        return resolvedAfterInstall;
-      })()
-        .catch(error => {
-          console.error(
-            '❌ [ChatOrchestratorService] Failed to ensure MCP standalone path:',
-            error
-          );
-          throw error;
-        })
-        .finally(() => {
-          this.pendingMcpEnsure = null;
-        });
-    }
-
-    return this.pendingMcpEnsure;
+    // Resolve for this invocation and pin symlinks to the owner's immutable generation.
+    // An existing cached path can still point at a different runtime after handoff.
+    return fs.realpathSync(PathManager.getMCPStandalonePath());
   }
 }
 

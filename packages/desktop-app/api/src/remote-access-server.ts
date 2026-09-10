@@ -1,3 +1,4 @@
+import { authenticateEmployeeTaskDelegation, hasAuthenticatedEmployeeTaskDelegation } from './middleware/employee-task-delegation-auth';
 /**
  * Remote Access Server
  *
@@ -53,6 +54,7 @@ import { AgentManagementService } from './services/agent/agent-management-servic
 import { ChatHistoryService } from './services/chat/chat-history-service';
 import { readSessionAgentIdFromPath } from './services/chat/session-path-resolver';
 import { resumePausedSession } from './services/chat/chat-orchestrator-service';
+import { getCandidateChatEventReadiness } from './services/deploy/candidate-chat-event-readiness';
 import { PendingUserMessageService } from './services/chat/pending-user-message-service';
 import { SessionTodoService } from './services/chat/session-todo-service';
 import { ComputerMetricsService } from './services/core/computer-metrics-service';
@@ -1871,7 +1873,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // probe it. Do not infer that a request is local from Host/x-forwarded-host:
   // both are client-controlled on a public tunnel and would turn `Host: localhost`
   // into an authentication bypass.
-  const requireRemoteWorkerIdentity = createRemoteWorkerApiGate(verifyIncomingRemoteWorkerRequest);
+  const requireRemoteWorkerIdentity = createRemoteWorkerApiGate(verifyIncomingRemoteWorkerRequest, authenticateEmployeeTaskDelegation);
 
   // API Key authentication middleware for published agents
   const requireApiKey = async (req: any, res: Response, next: NextFunction) => {
@@ -1882,7 +1884,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     // resolver as well: that resolver is for unsigned public-agent requests and
     // can block internal control calls (notably publisher orchestration) for tens
     // of seconds before they ever reach the local supervisor.
-    if (getVerifiedRemoteWorkerEmail(req)) {
+    if (getVerifiedRemoteWorkerEmail(req) || hasAuthenticatedEmployeeTaskDelegation(req)) {
       return next();
     }
 
@@ -2726,6 +2728,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   const workspaceRoutePrefixes = ['/workspaces', '/workspaces/'];
 
   const sendRemoteAccessHealth = (req: any, res: any) => {
+    const continuity = getCandidateChatEventReadiness();
+    if (continuity === 'pending' || continuity === 'failed') {
+      res.status(503).json({ status: 'unavailable' });
+      return;
+    }
     const includeDetails =
       req?.query?.details === '1' ||
       req?.query?.details === 'true' ||
@@ -2761,7 +2768,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   app.get(`${REMOTE_ACCESS_API_PREFIX}/health`, sendRemoteAccessHealth);
   app.head(`${REMOTE_ACCESS_API_PREFIX}/health`, (_req, res) => {
-    res.status(200).end();
+    const continuity = getCandidateChatEventReadiness();
+    res.status(continuity === 'pending' || continuity === 'failed' ? 503 : 200).end();
   });
   app.get('/__aglit/runtime/desktop-capture-ready', async (req: any, res: any) => {
     const remoteAddress = String(req.socket?.remoteAddress || '');

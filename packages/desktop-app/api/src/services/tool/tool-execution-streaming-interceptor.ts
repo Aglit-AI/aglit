@@ -22,6 +22,9 @@ const COMPACT_BROWSER_READ_ACTIONS = new Set([
   'view_assets',
 ]);
 
+const closesBrowserTab = (toolId: string, action: unknown): boolean =>
+  toolId === 'p1_browser' && action === 'close_tab';
+
 /**
  * Unified streaming target using appId/windowId model.
  *
@@ -119,12 +122,12 @@ export class ToolExecutionStreamingInterceptor {
   }
 
   private shouldSkipBrowserNavigateStream(toolId: string, meta?: Record<string, unknown>): boolean {
-    if (!meta || !toolId.startsWith('p1_browser_')) {
+    if (!meta || toolId !== 'p1_browser') {
       return false;
     }
 
     const action = typeof meta.action === 'string' ? meta.action.toLowerCase() : '';
-    if (toolId !== 'p1_browser_navigate' && action !== 'navigate') {
+    if (action !== 'navigate') {
       return false;
     }
 
@@ -267,7 +270,13 @@ export class ToolExecutionStreamingInterceptor {
       return;
     }
 
-    if (this.shouldSuppressStreaming(args)) {
+    if (
+      closesBrowserTab(toolId, args.action) ||
+      // Browser actions own their capture. A fire-and-forget before-frame can
+      // hold the tab debugger while navigation or input begins.
+      toolId === 'p1_browser' ||
+      this.shouldSuppressStreaming(args)
+    ) {
       return;
     }
 
@@ -342,6 +351,16 @@ export class ToolExecutionStreamingInterceptor {
 
     const resultMeta =
       (result as { _meta?: Record<string, unknown> | null } | null)?._meta ?? undefined;
+    // Closing a target must not restart its stream or capture the newly active tab.
+    if (
+      closesBrowserTab(toolId, resultMeta?.action) ||
+      (toolId === 'p1_browser' &&
+        (resultMeta?.action === 'view' ||
+          (resultMeta?.action === 'open_tab' && resultMeta?.background === true)))
+    ) {
+      if (context.id) this.pendingBeforeFrames.delete(context.id);
+      return result;
+    }
     if (this.shouldSuppressStreaming(resultMeta)) {
       return result;
     }
@@ -436,8 +455,8 @@ export class ToolExecutionStreamingInterceptor {
   ): StreamingTarget | null {
     // Check for browser tools - only return target if we have explicit browser windowId from args
     // Never use context.windowId or default appId - we must have the actual browser's windowId
-    if (toolId.startsWith('p1_browser_')) {
-      const windowId = (args?.windowId as string) ?? (args?.browserId as string);
+    if (toolId === 'p1_browser') {
+      const windowId = args?.windowId as string;
       const tabIdRaw = args?.tabId;
       const tabId =
         typeof tabIdRaw === 'number' && Number.isFinite(tabIdRaw)
@@ -489,7 +508,7 @@ export class ToolExecutionStreamingInterceptor {
     // Check for terminal tools (headless PTY)
     const terminalId = (args?.terminal_id as string) ?? (args?.terminalId as string);
 
-    if (terminalId || toolId.startsWith('p1_terminal_')) {
+    if (terminalId || toolId === 'p1_terminal') {
       return {
         appId: 'terminal',
         windowId: terminalId ?? context?.windowId ?? undefined,
@@ -714,7 +733,7 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     // Browser tools: require both appId and windowId from metadata - no fallbacks
-    if (toolId.startsWith('p1_browser_')) {
+    if (toolId === 'p1_browser') {
       if (!metaTabId) {
         return null;
       }
@@ -753,7 +772,7 @@ export class ToolExecutionStreamingInterceptor {
     // Terminal tools: use 'terminal' as appId, terminalId as windowId
     const terminalId = (meta?.terminalId as string) ?? (meta?.terminal_id as string);
 
-    if (terminalId || toolId.startsWith('p1_terminal_')) {
+    if (terminalId || toolId === 'p1_terminal') {
       return {
         appId: 'terminal',
         windowId: this.normalizeStreamWindowId(terminalId ?? windowId, 'terminal'),

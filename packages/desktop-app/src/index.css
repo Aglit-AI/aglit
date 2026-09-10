@@ -2465,12 +2465,17 @@ h6 {
 
 /* Keep one chat and live-stream subtree mounted while switching between chat-only and split
    presentation. Hiding the stage preserves its video element and WebRTC viewer client. */
-.aglit-new-chat-desktop-frame.is-chat-only .aglit-new-chat-stream-stage {
+.aglit-new-chat-desktop-frame.is-chat-only.is-chat-open .aglit-new-chat-stream-stage {
+  position: absolute;
+  inset: 0;
   visibility: hidden;
   pointer-events: none;
 }
 
-.aglit-new-chat-desktop-frame.is-chat-only .aglit-new-chat-drawer {
+.aglit-new-chat-desktop-frame.is-chat-only.is-chat-open .aglit-new-chat-drawer {
+  position: absolute;
+  inset: 0;
+  height: 100%;
   width: 100%;
   border-radius: inherit !important;
 }
@@ -2526,11 +2531,13 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   border-radius: 0;
 }
 
-.aglit-new-chat-desktop-frame.is-stream-fullscreen.is-chat-open
-  .aglit-new-chat-stream-stage.is-chat-open {
-  right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
-  width: auto;
-  max-width: none;
+@media (min-width: 961px) {
+  .aglit-new-chat-desktop-frame.is-stream-fullscreen.is-chat-open
+    .aglit-new-chat-stream-stage.is-chat-open {
+    right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
+    width: auto;
+    max-width: none;
+  }
 }
 
 .aglit-new-chat-desktop-frame.is-stream-fullscreen .aglit-new-chat-composer-dock,
@@ -3678,12 +3685,12 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
    approval components still carry slate utility classes, so normalize them
    only inside the light chat surfaces instead of leaking the old ink-blue
    palette back into the product. */
-.aglit-new-chat-embedded-panel [class*='bg-slate-950'],
-.aglit-new-chat-embedded-panel [class*='bg-slate-900'],
-.aglit-new-chat-embedded-panel [class*='bg-slate-800'],
-.aglit-remote-chat-light-theme [class*='bg-slate-950'],
-.aglit-remote-chat-light-theme [class*='bg-slate-900'],
-.aglit-remote-chat-light-theme [class*='bg-slate-800'] {
+.aglit-new-chat-embedded-panel [class*='bg-slate-950']:not([data-code-preview] *),
+.aglit-new-chat-embedded-panel [class*='bg-slate-900']:not([data-code-preview] *),
+.aglit-new-chat-embedded-panel [class*='bg-slate-800']:not([data-code-preview] *),
+.aglit-remote-chat-light-theme [class*='bg-slate-950']:not([data-code-preview] *),
+.aglit-remote-chat-light-theme [class*='bg-slate-900']:not([data-code-preview] *),
+.aglit-remote-chat-light-theme [class*='bg-slate-800']:not([data-code-preview] *) {
   background: #ffffff !important;
 }
 
@@ -3709,26 +3716,26 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   background: #e5e5e5 !important;
 }
 
-.aglit-new-chat-embedded-panel [class*='text-slate-100'],
-.aglit-new-chat-embedded-panel [class*='text-slate-200'],
-.aglit-new-chat-embedded-panel [class*='text-slate-300'],
-.aglit-remote-chat-light-theme [class*='text-slate-100'],
-.aglit-remote-chat-light-theme [class*='text-slate-200'],
-.aglit-remote-chat-light-theme [class*='text-slate-300'],
+.aglit-new-chat-embedded-panel [class*='text-slate-100']:not([data-code-preview] *),
+.aglit-new-chat-embedded-panel [class*='text-slate-200']:not([data-code-preview] *),
+.aglit-new-chat-embedded-panel [class*='text-slate-300']:not([data-code-preview] *),
+.aglit-remote-chat-light-theme [class*='text-slate-100']:not([data-code-preview] *),
+.aglit-remote-chat-light-theme [class*='text-slate-200']:not([data-code-preview] *),
+.aglit-remote-chat-light-theme [class*='text-slate-300']:not([data-code-preview] *),
 .aglit-new-chat-embedded-panel [class*='bg-slate-'][class*='text-white'],
 .aglit-remote-chat-light-theme [class*='bg-slate-'][class*='text-white'] {
   color: #171717 !important;
 }
 
-.aglit-new-chat-embedded-panel [class*='text-slate-400'],
-.aglit-new-chat-embedded-panel [class*='text-slate-500'],
-.aglit-remote-chat-light-theme [class*='text-slate-400'],
-.aglit-remote-chat-light-theme [class*='text-slate-500'] {
+.aglit-new-chat-embedded-panel [class*='text-slate-400']:not([data-code-preview] *),
+.aglit-new-chat-embedded-panel [class*='text-slate-500']:not([data-code-preview] *),
+.aglit-remote-chat-light-theme [class*='text-slate-400']:not([data-code-preview] *),
+.aglit-remote-chat-light-theme [class*='text-slate-500']:not([data-code-preview] *) {
   color: #525252 !important;
 }
 
-.aglit-new-chat-embedded-panel [class*='border-slate-'],
-.aglit-remote-chat-light-theme [class*='border-slate-'] {
+.aglit-new-chat-embedded-panel [class*='border-slate-']:not([data-code-preview] *),
+.aglit-remote-chat-light-theme [class*='border-slate-']:not([data-code-preview] *) {
   border-color: rgb(212 212 212 / 0.9) !important;
 }
 

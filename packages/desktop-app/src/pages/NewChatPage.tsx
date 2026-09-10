@@ -13,6 +13,8 @@ import {
 } from '@/components/aglit/aglitWorkspaceModel';
 import { type AttachmentPayload, ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
+import { CollapsedStreamPreview } from '@/components/chat/live-stream/CollapsedStreamPreview';
+import { useAssignedStreamDevices } from '@/components/chat/live-stream/useAssignedStreamDevices';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import {
   getWebRtcLiveStreamKey,
@@ -53,6 +55,7 @@ import { useWorkspaceBranding, useWorkspaceThemeStyle } from '@/hooks/useWorkspa
 import { useWorkspaceReferenceResources } from '@/hooks/useWorkspaceReferenceResources';
 import { MYRA_PERSONALIZATION_AGENT_ID } from '@/personalization/personalization-tasks';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
+import { resolveTaskChatReturn, useTaskChatReturnStore } from '@/stores/taskChatReturnStore';
 import {
   createReferencesBySlug,
   matchesWorkspace,
@@ -1110,9 +1113,19 @@ const useCompactStreamViewport = (targetRef: React.RefObject<HTMLElement | null>
       return;
     }
     const update = () => {
-      const width = targetRef.current?.getBoundingClientRect().width;
+      const stage = targetRef.current;
+      const frame = stage?.parentElement;
+      // Measure the split allocation even when chat-only styling fills the frame;
+      // otherwise collapsing the stage would make it wide and immediately reopen it.
+      const panelWidth =
+        frame?.classList.contains('is-chat-open') && window.innerWidth > 960
+          ? parseFloat(getComputedStyle(frame).getPropertyValue('--aglit-new-chat-panel-width')) ||
+            380
+          : 0;
+      const width = frame ? frame.getBoundingClientRect().width - panelWidth : undefined;
       setIsCompact(
-        typeof width === 'number' && width > 0 && width <= COMPACT_STREAM_STAGE_MAX_WIDTH_PX
+        window.innerWidth <= 960 ||
+          (typeof width === 'number' && width > 0 && width <= COMPACT_STREAM_STAGE_MAX_WIDTH_PX)
       );
     };
     update();
@@ -2243,13 +2256,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
         ? normalizePrimaryAssistantAgentId(workspaceReferenceResources.agents[0]?.id)
         : null;
     if (!isDefaultSelectedWorkspace) {
-      // Remote code-backed workspaces own their resource contents. A stored workspace
-      // record can lag the package manifest (for example, retaining root-agent after
-      // the workspace primary moved to aglit-agle-agent), so prefer the resolved code
-      // resource before operational metadata from the stored workspace record.
+      // The authenticated runtime resolves the assistant for the selected device.
+      // A workspace's first agent is its default, not the owner of every device.
+      // Code resources still take precedence over stale stored workspace defaults.
       return (
-        resourcePrimaryAssistantId ||
         resolvedRemotePrimaryAssistantId ||
+        resourcePrimaryAssistantId ||
         normalizedPrimaryAssistantId ||
         ROOT_AGENT_ID
       );
@@ -3158,6 +3170,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   >([]);
   const [, setSuggestionRailItems] = React.useState<AglitCardRailItem[]>([]);
   const [focusedLiveStreamId, setFocusedLiveStreamId] = React.useState<string | null>(null);
+  const [participantDesktopOpenScope, setParticipantDesktopOpenScope] = React.useState<string | null>(null);
   const [fullscreenLiveStreamId, setFullscreenLiveStreamId] = React.useState<string | null>(null);
   const [configuredStreamLaunchState, setConfiguredStreamLaunchState] = React.useState<
     Record<string, 'starting' | 'error'>
@@ -3874,6 +3887,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const handleSelectLiveStreamTile = React.useCallback(
     (streamId: string, requestedSessionId?: string | null) => {
+      setParticipantDesktopOpenScope(null);
       const selectedStream = liveStreams.find(stream => stream.streamId === streamId) ?? null;
       const targetSessionId =
         requestedSessionId?.trim() || selectedStream?.sessionId?.trim() || streamSessionId;
@@ -3972,10 +3986,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
         : null,
     [isMobileEmbeddedNewChat, isRemoteScopedRoute]
   );
-  // The new-chat desktop is the primary live surface at every viewport size. Compact/mobile
-  // layouts must not downgrade it to a deferred thumbnail because that prevents WebRTC startup
-  // and hides the active desktop session until the user taps it.
-  const shouldUseCompactStreamStage = false;
+  // Match the stacked chat breakpoint as well as a constrained split-panel width.
+  // A deliberate thumbnail selection still opens the full stream.
+  const shouldUseCompactStreamStage = isCompactStreamViewport && !expandedLiveStream;
   const streamStagePrimaryStream =
     (isAppLikeLiveStream(expandedLiveStream) ? desktopLiveStream : expandedLiveStream) ??
     (shouldUseCompactStreamStage ? null : stableEmbeddedLiveStream);
@@ -4530,14 +4543,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
     url.searchParams.delete('mode');
     return `${url.pathname}${url.search}${url.hash}`;
   }, [embeddedStreamWorkspaceId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]);
+  const taskChatReturn = useTaskChatReturnStore(state => state.context);
+  const activeConversationAgentId = useSessionConversationStore(state =>
+    activeRouteSessionId ? state.conversations[activeRouteSessionId]?.agentId : undefined
+  );
+  const taskReturnScope = resolveTaskChatReturn(taskChatReturn, {
+    deviceId: routeDeviceId,
+    workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+    agentId: normalizeSessionAgentId(activeConversationAgentId) ?? routeRequestedChatAgentId,
+    sessionId: activeRouteSessionId,
+  });
   const tasksHref = React.useMemo(() => {
     if (typeof window === 'undefined') {
       return '#';
     }
     const url = new URL(window.location.href);
-    const deviceId = effectiveRemoteDeviceId || '';
-    if (deviceId && embeddedStreamWorkspaceId) {
-      url.pathname = buildRemoteAccessViewPath(deviceId, embeddedStreamWorkspaceId, {
+    const deviceId = taskReturnScope?.deviceId || effectiveRemoteDeviceId || '';
+    const workspaceId = taskReturnScope?.workspaceId || embeddedStreamWorkspaceId;
+    if (deviceId && workspaceId) {
+      url.pathname = buildRemoteAccessViewPath(deviceId, workspaceId, {
         page: 'tasks',
         sessionId: null,
       });
@@ -4563,7 +4587,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       url.searchParams.delete(key);
     }
     return `${url.pathname}${url.search}${url.hash}`;
-  }, [embeddedStreamWorkspaceId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]);
+  }, [embeddedStreamWorkspaceId, effectiveRemoteDeviceId, taskReturnScope]);
   const canUseWindowedOverlay =
     typeof window !== 'undefined' &&
     !isRemoteScopedLocation() &&
@@ -8195,14 +8219,122 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [showError]
   );
 
+  const compactDesktopStream = React.useMemo(() => {
+    if (stableEmbeddedLiveStream) return stableEmbeddedLiveStream;
+    const configured = configuredDesktopStream ?? initialDesktopPlaceholderStream;
+    if (!configured || !streamOnlySessionId || !agentId) return null;
+    return buildConfiguredStreamPlaceholder(configured, streamOnlySessionId, agentId, {
+      status: desktopStreamStartState === 'error' ? 'error' : 'running',
+    });
+  }, [
+    stableEmbeddedLiveStream,
+    configuredDesktopStream,
+    initialDesktopPlaceholderStream,
+    streamOnlySessionId,
+    agentId,
+    desktopStreamStartState,
+  ]);
+  const defaultCompactDesktopPreview =
+    shouldUseCompactStreamStage && compactDesktopStream?.sessionId ? (
+      <CollapsedStreamPreview
+        sessionId={compactDesktopStream.sessionId}
+        streamId={compactDesktopStream.streamId}
+        stream={compactDesktopStream}
+        workspaceId={embeddedStreamWorkspaceId}
+        deviceId={headerSelectorSelectedDeviceId}
+        emphasized
+        allowLiveWebRtcPreview={false}
+        onExpand={() => {
+          if (stableEmbeddedLiveStream) {
+            handleSelectLiveStreamTile(stableEmbeddedLiveStream.streamId);
+            return;
+          }
+          void handleFocusedDesktopAction({ focusStream: false }).then(result => {
+            if (result) handleFocusLiveStream(result.sessionId, result.streamId);
+          });
+        }}
+      />
+    ) : null;
+
   const canSend = draft.trim().length > 0 || pendingAttachments.length > 0;
   const activeChatSessionId = concreteRouteSessionId;
   const activeChatAgentId = activeChatSessionId
-    ? getCreatedSessionAgentId(activeChatSessionId, routeChatAgentId || sessionLaunchAgentId) ||
+    ? (activeChatSessionId === activeRouteSessionId
+        ? normalizeSessionAgentId(activeConversationAgentId) : null) ||
+      getCreatedSessionAgentId(activeChatSessionId, routeChatAgentId || sessionLaunchAgentId) ||
       routeChatAgentId ||
       sessionLaunchAgentId ||
       agentId
     : agentId;
+  const chatDesktopParticipants = useAssignedStreamDevices({
+    enabled: Boolean(activeChatSessionId),
+    sessionId: activeChatSessionId,
+    agentId: activeChatAgentId,
+    workspaceId: embeddedStreamWorkspaceId,
+    deviceId: headerSelectorSelectedDeviceId,
+  });
+  const selectedDesktopParticipant = chatDesktopParticipants.participants.length > 1
+    ? chatDesktopParticipants.selectedParticipant : null;
+  const participantDesktopScope = JSON.stringify([
+    activeChatSessionId, activeChatAgentId, embeddedStreamWorkspaceId, headerSelectorSelectedDeviceId,
+  ]);
+  const participantDesktopOpen = participantDesktopOpenScope === participantDesktopScope &&
+    Boolean(selectedDesktopParticipant && compactDesktopStream);
+  const participantBaseStream = participantDesktopOpen ? compactDesktopStream : streamStagePrimaryStream;
+  const showConversationTextOnly = Boolean(
+    activeChatSessionId && !participantDesktopOpen &&
+    (shouldUseCompactStreamStage || !focusedLiveStreamId) &&
+    !fullscreenLiveStreamId && !isRemoteLaunchedDesktopView
+  );
+  const selectedEmployeeDesktop = selectedDesktopParticipant &&
+    selectedDesktopParticipant.deviceId !== headerSelectorSelectedDeviceId
+    ? selectedDesktopParticipant : null;
+  // Participant selection changes desktop routing only. Browser and terminal
+  // streams retain the device/session that owns their original stream.
+  const focusedEmployeeDesktop = isDesktopLiveStream(participantBaseStream)
+    ? selectedEmployeeDesktop : null;
+  const participantPrimaryStream = React.useMemo(() => {
+    if (!selectedDesktopParticipant || !isDesktopLiveStream(participantBaseStream)) return participantBaseStream;
+    return {
+      ...participantBaseStream!,
+      agentId: selectedDesktopParticipant.agentId,
+      sessionId: selectedDesktopParticipant.sessionId,
+      appName: selectedDesktopParticipant.desktopLabel,
+      windowName: selectedDesktopParticipant.desktopLabel,
+      ...(selectedEmployeeDesktop ? { frames: [], displayBounds: undefined } : {}),
+      desktopPlatform: selectedDesktopParticipant.platform,
+    } as LiveStream;
+  }, [selectedDesktopParticipant, selectedEmployeeDesktop, participantBaseStream]);
+  const compactDesktopPreview = chatDesktopParticipants.participants.length > 1 ? (
+    <div role="group" aria-label="Participant desktops" className="flex max-w-full gap-2 overflow-x-auto">
+      {chatDesktopParticipants.participants.map(participant => (
+      <CollapsedStreamPreview
+        key={participant.deviceId}
+        sessionId={participant.sessionId}
+        streamId={`participant-desktop:${participant.deviceId}`}
+        workspaceId={embeddedStreamWorkspaceId}
+        deviceId={participant.deviceId}
+        displayName={participant.desktopLabel}
+        previewImageSrc={participant.thumbnailUri}
+        emphasized
+        selected={selectedDesktopParticipant?.deviceId === participant.deviceId}
+        allowLiveWebRtcPreview={false}
+        onExpand={() => {
+        const deviceId = participant.deviceId;
+        chatDesktopParticipants.selectParticipant(deviceId);
+        // A text-only chat may have no registered desktop event yet. Open the
+        // existing desktop placeholder directly; the viewer starts the selected
+        // device's real stream with its explicit session/device scope.
+        setParticipantDesktopOpenScope(participantDesktopScope);
+        if (compactDesktopStream) {
+          setFocusedLiveStreamId(compactDesktopStream.streamId);
+          if (isCompactStreamViewport) setFullscreenLiveStreamId(compactDesktopStream.streamId);
+        }
+      }}
+      />
+      ))}
+    </div>
+  ) : defaultCompactDesktopPreview;
   const rightChatPanelOpen = Boolean(activeChatSessionId);
   const handleChatPanelResizePointerDown = React.useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -8348,7 +8480,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
       view: 'tasks',
       sessionId: null,
       mode: 'text',
-      agentId: routeChatAgentId || agentId,
+      agentId: taskReturnScope?.agentId || routeChatAgentId || agentId,
+      ...(taskReturnScope
+        ? {
+            deviceId: taskReturnScope.deviceId,
+            workspaceId: taskReturnScope.workspaceId,
+            sessionInitAgentId: taskReturnScope.agentId,
+          }
+        : {}),
     });
     setCurrentView('tasks');
   }, [
@@ -8358,6 +8497,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     pushRemoteRoute,
     routeChatAgentId,
     setCurrentView,
+    taskReturnScope,
   ]);
 
   React.useEffect(() => {
@@ -8752,10 +8892,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
             <section
               data-aglit-mobile-stream-surface="true"
               className={`aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
-                rightChatPanelOpen ? 'is-chat-open' : ''
+                rightChatPanelOpen
+                  ? `is-chat-open${showConversationTextOnly ? ' is-chat-only' : ''}`
+                  : ''
               } ${
                 fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''
-              } ${hasPrimaryStreamStageSurface ? 'has-stream-surface has-mobile-stream' : ''} ${
+              } ${(hasPrimaryStreamStageSurface || participantPrimaryStream) && !showConversationTextOnly ? 'has-stream-surface has-mobile-stream' : ''} ${
                 embeddedLiveStreamExpanded ? 'is-mobile-stream-expanded' : ''
               } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
               style={
@@ -8772,15 +8914,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
                 data-stream-count={streamStageStreams.length}
               >
+                {!activeChatSessionId && compactDesktopPreview ? (
+                  <div className="flex gap-2 p-3" data-testid="new-chat-compact-stream-thumbnails">
+                    {compactDesktopPreview}
+                  </div>
+                ) : null}
                 <NewChatFocusedStreamStage
-                  primaryStream={streamStagePrimaryStream}
-                  agentId={agentId}
+                  primaryStream={participantPrimaryStream}
+                  agentId={focusedEmployeeDesktop?.agentId ?? agentId}
                   streamControlSessionId={
-                    isRemoteScopedRoute
+                    focusedEmployeeDesktop?.sessionId ?? (isRemoteScopedRoute
                       ? streamOnlySessionId
                       : (streamStagePrimaryStream?.sessionId ??
                         preservedStreamSessionId ??
-                        streamOnlySessionId)
+                        streamOnlySessionId))
                   }
                   primaryConfiguredStream={streamStagePrimaryConfiguredStream}
                   primaryLaunchState={streamStagePrimaryLaunchState}
@@ -8789,8 +8936,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   attachmentSessionId={attachmentSessionId}
                   fullscreenLiveStreamId={fullscreenLiveStreamId}
                   workspaceId={embeddedStreamWorkspaceId}
-                  deviceId={headerSelectorSelectedDeviceId}
-                  employeeName={selectedAssistant?.name ?? selectedAssistantId}
+                  deviceId={focusedEmployeeDesktop?.deviceId ?? headerSelectorSelectedDeviceId}
+                  employeeName={focusedEmployeeDesktop?.displayName ?? selectedAssistant?.name ?? selectedAssistantId}
                   failureSessionId={
                     concreteRouteSessionId ??
                     draftSessionId ??
@@ -8801,10 +8948,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   }
                   allStreams={streamStageAvailableStreams}
                   onToggleFullscreen={handleToggleLiveStreamFullscreen}
-                  onClose={handleCloseEmbeddedLiveStream}
+                  onClose={() => {
+                    setParticipantDesktopOpenScope(null);
+                    if (participantDesktopOpen) {
+                      setFocusedLiveStreamId(null);
+                      setFullscreenLiveStreamId(null);
+                    } else {
+                      handleCloseEmbeddedLiveStream();
+                    }
+                  }}
                   onOpenStream={handleOpenStreamFromStage}
                   onOpenComputer={handleOpenComputerFromStreamStage}
                   onRetry={() => {
+                    if (participantDesktopOpen && participantPrimaryStream?.sessionId) {
+                      requestWebRtcRetryForStream(getWebRtcLiveStreamKey(
+                        participantPrimaryStream.sessionId, participantPrimaryStream.streamId
+                      ));
+                      return;
+                    }
                     if (!streamStagePrimaryConfiguredStream) {
                       return;
                     }
@@ -8814,12 +8975,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     });
                   }}
                 />
-                {streamStagePrimaryStream ? (
+                {participantPrimaryStream ? (
                   <button
                     type="button"
                     className="aglit-new-chat-mobile-stream-exit absolute left-3 top-3 z-[95] hidden h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/70 text-white shadow-[0_12px_34px_-18px_rgba(0,0,0,0.9)] backdrop-blur transition hover:bg-black/82 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
                     aria-label="Exit live stream"
                     onClick={() => {
+                      setParticipantDesktopOpenScope(null);
                       setFocusedLiveStreamId(null);
                       setFullscreenLiveStreamId(null);
                     }}
@@ -8918,6 +9080,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       streamOnlySessionId
                     }
                     embeddedPanel={true}
+                    additionalStreamPreview={compactDesktopPreview}
+                    chatParticipants={chatDesktopParticipants.participants.map(participant => ({
+                      id: participant.agentId,
+                      name: participant.displayName,
+                      isActive: participant.isActive,
+                    }))}
                     employeeName={selectedEmployeeDisplayName}
                     onEmbeddedClose={closeActiveChatPanel}
                   />

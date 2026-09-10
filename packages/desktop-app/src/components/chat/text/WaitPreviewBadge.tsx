@@ -34,7 +34,7 @@ export function WaitPreviewBadge({ execution }: { execution: ToolExecutionRecord
   return (
     <span
       data-wait-preview-badge
-      className="pointer-events-none absolute bottom-2 right-2 z-10 rounded-full border border-white/20 bg-black/75 px-2 py-1 text-[10px] font-medium tabular-nums text-white shadow-sm backdrop-blur-sm"
+      className="pointer-events-none absolute top-2 right-2 z-10 rounded-full border border-white/20 bg-black/75 px-2 py-1 text-[10px] font-medium tabular-nums text-white shadow-sm backdrop-blur-sm"
     >
       {execution.isError
         ? 'Wait interrupted'

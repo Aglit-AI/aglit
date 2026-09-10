@@ -6,6 +6,7 @@ import { container, inject, singleton } from 'tsyringe';
 import { buildAglitEmailLogoHtml, type EmailTrigger, type ToolPresentation } from '@aglit-ai/types';
 
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
+import { PathManager } from '../../utils/path-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -3992,6 +3993,7 @@ export class TaskEmailRelayService {
       : path.join('/tmp', 'aglit-email-relay-debug.log');
     try {
       fs.mkdirSync(path.dirname(logFilePath), { recursive: true });
+      PathManager.rotateInPlaceLogIfOversized(logFilePath);
       fs.appendFileSync(
         logFilePath,
         `${JSON.stringify({ ts: new Date().toISOString(), event, ...payload })}\n`,

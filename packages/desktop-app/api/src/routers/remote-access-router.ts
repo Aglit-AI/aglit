@@ -987,26 +987,8 @@ const lazyMount = (factory: () => Router) => {
 
 const createSurfaceApiRouter = (): Router => {
   const router = Router();
+  const sharedChatsRouter = lazyMount(() => createChatsRouter());
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
-  const tryHandleWorkspaceTaskFastPath = async (req: Request, res: Response): Promise<boolean> => {
-    const body = req.body;
-    const params =
-      body && typeof body === 'object' && !Array.isArray(body)
-        ? (body as { params?: unknown }).params
-        : null;
-    const toolName =
-      params && typeof params === 'object' && !Array.isArray(params)
-        ? (params as { name?: unknown }).name
-        : null;
-    if (toolName !== 'p1_task') {
-      return false;
-    }
-    const workspaceId = getRemoteWorkspaceIdFromRequest(req) ?? undefined;
-    const { tryHandleDirectWorkspaceTaskToolExecution } =
-      await import('./remote-access-workspace-task-fast-path');
-    return tryHandleDirectWorkspaceTaskToolExecution(req.body, workspaceId, res);
-  };
-
   router.use(remoteAccessSecurity);
   router.use((req, _res, next) => {
     if (req.path === '/chats/init') {
@@ -1091,18 +1073,15 @@ const createSurfaceApiRouter = (): Router => {
     }
     return next();
   });
-  router.get('/chats/active', async (req, res) => {
-    const targetUrl = `${getMainServerUrl()}${req.url}`;
-    const controller = new AbortController();
-    req.on('close', () => {
-      controller.abort();
-    });
-    const upstream = await fetch(targetUrl, {
-      method: 'GET',
-      headers: buildProxyHeaders(req),
-      signal: controller.signal,
-    });
-    await forwardProxyResponse(upstream, res);
+  // Dispatch the static stream before /chats/:sessionId can interpret "active"
+  // as a conversation ID. Preserve the authenticated request and its attention
+  // scope; an HTTP proxy loses that scope. The canonical router already follows
+  // verified provider owners across runtime generations.
+  router.use('/chats', (req, res, next) => {
+    if (req.method === 'GET' && req.path.replace(/\/$/, '') === '/active') {
+      return sharedChatsRouter(req, res, next);
+    }
+    return next();
   });
   router.post('/chats/:sessionId/voice-mode', async (req, res) => {
     const agentId =
@@ -1252,17 +1231,11 @@ const createSurfaceApiRouter = (): Router => {
     return res.json({ success: true, conversation });
   });
   router.post('/agents/:agentId/tools/execute', async (req, res) => {
-    if (await tryHandleWorkspaceTaskFastPath(req, res)) {
-      return;
-    }
     return container
       .resolve<AgentManagementService>('AgentManagementService')
       .executeAgentTool(req, res);
   });
   router.post('/tools/execute', async (req, res) => {
-    if (await tryHandleWorkspaceTaskFastPath(req, res)) {
-      return;
-    }
     req.params = {
       ...(req.params ?? {}),
       agentId: await resolveRemoteToolExecutionAgentId(req),
@@ -1303,10 +1276,7 @@ const createSurfaceApiRouter = (): Router => {
     securityMiddleware: alreadyAuthenticated,
     logPrefix: 'RemoteAccess',
   });
-  router.use(
-    '/chats',
-    lazyMount(() => createChatsRouter())
-  );
+  router.use('/chats', sharedChatsRouter);
   router.use(
     '/desktop-sessions',
     lazyMount(() => {
