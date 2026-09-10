@@ -211,7 +211,7 @@ const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: str
       isDev: Boolean(__DEV__),
       isIos: Platform.OS === 'ios',
       hostUrl: preferDevClientLocalSurfaceHost({
-        isDev: Boolean(__DEV__),
+        isDev: Boolean(__DEV__) && !IS_PRODUCTION_ENVIRONMENT,
         hostUrl: stripTrailingSlashes(
           normalizeDevLoopbackHost(normalizeLocalhostForAndroid(value))
         ),

@@ -21,6 +21,7 @@ const tunneldProtocol = process.env.AGLIT_HOST_IOS_TUNNELD_PROTOCOL || 'tcp';
 const bindHost = process.env.AGLIT_HOST_IOS_BRIDGE_BIND || '192.168.64.1';
 const port = process.env.AGLIT_HOST_IOS_BRIDGE_PORT || '51873';
 const bridgeToken = process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || '';
+const videoCaptureBindings = process.env.AGLIT_IOS_VIDEO_CAPTURE_BINDINGS_JSON || '';
 const watchdogDevicesJson = process.env.AGLIT_HOST_IOS_WATCHDOG_IOS_DEVICES_JSON || '[]';
 const watchdogIntervalMs = process.env.AGLIT_HOST_IOS_WATCHDOG_INTERVAL_MS || '30000';
 const watchdogBundleId = process.env.AGLIT_HOST_IOS_WATCHDOG_BUNDLE_ID || '';
@@ -51,6 +52,13 @@ const watchdogSource = path.join(__dirname, 'host-ios-device-watchdog.js');
 const reliabilitySource = path.join(__dirname, 'iphone-bridge-reliability.js');
 const appiumClientSource = path.join(__dirname, 'appium-mcp-client.js');
 const appiumBackendSource = path.join(__dirname, 'appium-iphone-backend.js');
+const videoSource = path.join(__dirname, 'iphone-video-source.js');
+const videoCaptureSource = path.join(__dirname, 'iphone-video-capture.swift');
+const videoLauncherSource = path.join(__dirname, 'iphone-video-launcher.swift');
+const captureSigningIdentity = argumentValue('--capture-signing-identity') ||
+  process.env.AGLIT_IOS_VIDEO_SIGNING_IDENTITY || '';
+const videoCaptureInfo = path.join(__dirname, 'iphone-video-capture-info.plist');
+const videoContractSource = path.join(__dirname, 'host-ios-bridge-contract.js');
 const bridgeTarget = path.join(supportDir, 'host-ios-device-bridge.js');
 const watchdogTarget = path.join(supportDir, 'host-ios-device-watchdog.js');
 const reliabilityTarget = path.join(supportDir, 'iphone-bridge-reliability.js');
@@ -96,7 +104,8 @@ function launchctl(args, options = {}) {
 }
 
 function requiredRuntimeSources() {
-  return [bridgeSource, watchdogSource, reliabilitySource, appiumClientSource, appiumBackendSource];
+  return [bridgeSource, watchdogSource, reliabilitySource, appiumClientSource,
+    appiumBackendSource, videoSource, videoCaptureSource, videoLauncherSource, videoCaptureInfo, videoContractSource];
 }
 
 function ensureAppiumMcpInstalled() {
@@ -115,13 +124,80 @@ function ensureAppiumMcpInstalled() {
   );
 }
 
-function installRuntimeFiles() {
+function buildVideoRuntime(destination) {
   for (const source of requiredRuntimeSources()) {
     if (!fs.existsSync(source)) {
       throw new Error(`Missing bridge runtime source: ${source}`);
     }
   }
-  fs.mkdirSync(supportDir, { recursive: true });
+  // Ad-hoc compiler identities change per build and cannot preserve a managed
+  // Camera grant. Require an explicitly configured signing identity.
+  if (!captureSigningIdentity || captureSigningIdentity === '-') {
+    throw new Error('Set AGLIT_IOS_VIDEO_SIGNING_IDENTITY to the managed Developer ID signing identity before installing capture.');
+  }
+  fs.mkdirSync(destination, { recursive: true });
+  const videoTarget = path.join(destination, 'iphone-video-capture');
+  const appTarget = path.join(destination, 'Aglit iPhone Video.app');
+  const stage = fs.mkdtempSync(path.join(destination, '.video-candidate-'));
+  const appCandidate = path.join(stage, 'Aglit iPhone Video.app');
+  const contents = path.join(appCandidate, 'Contents');
+  const executable = path.join(contents, 'MacOS', 'iphone-video-capture');
+  const launcherCandidate = path.join(stage, 'iphone-video-capture');
+  try {
+    fs.mkdirSync(path.dirname(executable), { recursive: true });
+    fs.copyFileSync(videoCaptureInfo, path.join(contents, 'Info.plist'));
+    execFileSync('/usr/bin/xcrun', ['swiftc', '-O', videoCaptureSource, '-o', executable],
+      { stdio: 'inherit', timeout: 120_000 });
+    execFileSync('/usr/bin/xcrun', ['swiftc', '-O', videoLauncherSource, '-o', launcherCandidate],
+      { stdio: 'inherit', timeout: 120_000 });
+    for (const [target, identifier] of [
+      [appCandidate, 'ai.aglit.iphone-video-capture'],
+      [launcherCandidate, 'ai.aglit.iphone-video-launcher'],
+    ]) {
+      execFileSync('/usr/bin/codesign', ['--force', '--sign', captureSigningIdentity,
+        '--identifier', identifier, '--timestamp', target], { stdio: 'inherit', timeout: 60_000 });
+      execFileSync('/usr/bin/codesign', ['--verify', '--strict', target], { stdio: 'inherit' });
+    }
+    // Keep the prior app until compilation and signing succeed.
+    const previousApp = path.join(stage, 'previous.app');
+    if (fs.existsSync(appTarget)) fs.renameSync(appTarget, previousApp);
+    try {
+      fs.renameSync(appCandidate, appTarget);
+      fs.renameSync(launcherCandidate, videoTarget);
+    } catch (error) {
+      fs.rmSync(appTarget, { recursive: true, force: true });
+      if (fs.existsSync(previousApp)) fs.renameSync(previousApp, appTarget);
+      throw error;
+    }
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+function assertCompatiblePreservedVideoRuntime(destination, adapterSource = videoSource) {
+  const installedAdapter = path.join(destination, 'iphone-video-source.js');
+  const installedCapture = path.join(destination, 'iphone-video-capture');
+  fs.accessSync(installedCapture, fs.constants.X_OK);
+  // Runtime-only updates retain the complete installed adapter/native pair.
+  // A changed adapter contract requires the normal signed native installation.
+  const executableLines = source => source.split(/\r?\n/)
+    .filter(line => !line.trim().startsWith('//')).map(line => line.trim()).join('\n');
+  if (executableLines(fs.readFileSync(installedAdapter, 'utf8')) !==
+      executableLines(fs.readFileSync(adapterSource, 'utf8'))) {
+    throw new Error('Installed iPhone video adapter differs from the new runtime contract; a full signed capture installation is required.');
+  }
+}
+
+function installRuntimeFiles({ preserveVideoRuntime = false } = {}) {
+  if (preserveVideoRuntime) {
+    assertCompatiblePreservedVideoRuntime(supportDir);
+  } else {
+    buildVideoRuntime(supportDir);
+    fs.copyFileSync(videoSource, path.join(supportDir, 'iphone-video-source.js'));
+  fs.copyFileSync(videoCaptureSource, path.join(supportDir, 'iphone-video-capture.swift'));
+  fs.copyFileSync(videoCaptureInfo, path.join(supportDir, 'iphone-video-capture-info.plist'));
+  }
+  fs.copyFileSync(videoContractSource, path.join(supportDir, 'host-ios-bridge-contract.js'));
   fs.copyFileSync(bridgeSource, bridgeTarget);
   fs.chmodSync(bridgeTarget, 0o755);
   fs.copyFileSync(watchdogSource, watchdogTarget);
@@ -135,17 +211,35 @@ function installRuntimeFiles() {
   ensureAppiumMcpInstalled();
 }
 
+function checkVideoPermission() {
+  const launcher = path.join(supportDir, 'iphone-video-capture');
+  const result = spawnSync(launcher, ['--check-capture-permission'], {
+    encoding: 'utf8', timeout: 20_000,
+  });
+  if (result.status !== 0 || result.stdout?.trim() !== 'USB display capture permission granted') {
+    throw new Error(
+      'Bridge files are installed, but iPhone capture is NOT ready. ' +
+      'Run the installed iphone-video-capture launcher with --authorize-capture ' +
+      'in the host desktop session, then recheck with --check-video-readiness. ' +
+      'The dedicated Aglit iPhone Video app requires Camera approval. ' +
+      (result.error?.message || result.stderr?.trim() || result.stdout?.trim() || '')
+    );
+  }
+  console.log('[host-ios-device-bridge] Capture app permission verified; physical video still requires verification.');
+}
+
 function updateRuntimeOnly() {
   if (!fs.existsSync(plistPath)) {
     throw new Error(`Existing host bridge LaunchAgent is missing: ${plistPath}`);
   }
-  installRuntimeFiles();
+  installRuntimeFiles({ preserveVideoRuntime: true });
   const kickstart = launchctl(['kickstart', '-k', `gui/${process.getuid()}/${label}`], {
     quiet: true,
   });
   if (kickstart.status !== 0) {
     throw new Error(kickstart.stderr || kickstart.stdout || 'host bridge kickstart failed');
   }
+  console.log('[host-ios-device-bridge] Existing compatible capture runtime preserved; capture readiness was not revalidated.');
   console.log(
     `[host-ios-device-bridge] Updated runtime for ${label}; LaunchAgent settings preserved`
   );
@@ -172,7 +266,11 @@ function updateRemoteHost(targetHost) {
       targetHost,
       '/opt/homebrew/bin/node',
       `${remoteDir}/${path.basename(__filename)}`,
-      '--update-runtime-only',
+      ...(argumentValue('--build-video-only')
+        ? ['--build-video-only', "'" + argumentValue('--build-video-only').replaceAll("'", "'\\''") + "'"]
+        : ['--update-runtime-only']),
+      ...(captureSigningIdentity ? ['--capture-signing-identity',
+        "'" + captureSigningIdentity.replaceAll("'", "'\\''") + "'"] : []),
     ]);
   } finally {
     spawnSync('/usr/bin/ssh', [targetHost, '/bin/rm', '-rf', remoteDir], {
@@ -269,6 +367,10 @@ function main() {
   if (process.platform !== 'darwin') {
     throw new Error('install-host-ios-device-bridge.js only supports macOS hosts.');
   }
+  if (process.argv.includes('--check-video-readiness')) {
+    checkVideoPermission();
+    return;
+  }
   if (process.argv.includes('--install-tunneld')) {
     installTunneldLaunchDaemon();
     return;
@@ -276,6 +378,15 @@ function main() {
   const targetHost = argumentValue('--target-host');
   if (targetHost) {
     updateRemoteHost(targetHost);
+    return;
+  }
+  if (process.argv.includes('--build-video-only')) {
+    const destination = argumentValue('--build-video-only');
+    if (!path.isAbsolute(destination) || fs.existsSync(destination)) {
+      throw new Error('--build-video-only requires a new absolute output directory.');
+    }
+    buildVideoRuntime(destination);
+    console.log(`[host-ios-device-bridge] Built capture candidate: ${destination}; serving runtime unchanged`);
     return;
   }
   if (process.argv.includes('--update-runtime-only')) {
@@ -301,6 +412,11 @@ function main() {
     ? `
     <key>AGLIT_HOST_IOS_BRIDGE_TOKEN</key>
     <string>${xmlEscape(bridgeToken)}</string>`
+    : '';
+  const videoBindingsEntry = videoCaptureBindings
+    ? `
+    <key>AGLIT_IOS_VIDEO_CAPTURE_BINDINGS_JSON</key>
+    <string>${xmlEscape(videoCaptureBindings)}</string>`
     : '';
   const passcodeEntry = iosDevicePasscode
     ? `
@@ -356,7 +472,7 @@ function main() {
     <key>AGLIT_IOS_HID_TIMEOUT_MS</key>
     <string>${xmlEscape(iosHidTimeoutMs)}</string>
     <key>AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS</key>
-    <string>${xmlEscape(iosFallbackInstallTimeoutMs)}</string>${tokenEntry}${passcodeEntry}${installFallbackEntry}
+    <string>${xmlEscape(iosFallbackInstallTimeoutMs)}</string>${tokenEntry}${passcodeEntry}${installFallbackEntry}${videoBindingsEntry}
   </dict>
   <key>StandardOutPath</key>
   <string>${xmlEscape(path.join(logsDir, `host-ios-bridge-${port}.log`))}</string>
@@ -437,6 +553,7 @@ function main() {
   }
   launchctl(['kickstart', '-k', `${domain}/${watchdogLabel}`], { quiet: true });
 
+  checkVideoPermission();
   console.log(`[host-ios-device-bridge] Installed ${label}`);
   console.log(`[host-ios-device-bridge] Bridge: ${bridgeTarget}`);
   console.log(`[host-ios-device-bridge] LaunchAgent: ${plistPath}`);
@@ -451,4 +568,5 @@ if (require.main === module) {
 
 module.exports = {
   buildTunneldLaunchDaemonPlist,
+  assertCompatiblePreservedVideoRuntime,
 };

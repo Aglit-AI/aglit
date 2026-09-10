@@ -8,6 +8,9 @@ import { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { rewriteTartGuestBridgeUrl } from '../../common/tart-guest-gateway';
+import registeredDeviceCatalog from '../../../../../../../../public-api/src/worker/registered-device-catalog.json';
+import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
+import { buildHostIphoneVideoUrl, hostIphoneVideoOperation } from '@aglit-ai/types/generated/host-ios-bridge-client';
 
 type BridgeDevice = {
   udid?: string;
@@ -29,12 +32,7 @@ type BridgePayload = {
   [key: string]: unknown;
 };
 
-const DEFAULT_MANAGED_DEVICE_ID = '6274c588cc041450';
-const DEFAULT_AGLE_IOS_DEVICE = {
-  name: 'iPhone',
-  udid: '00000000-0000000000000000',
-  bundleId: 'ai.aglit.mobile',
-};
+const DEFAULT_IOS_BUNDLE_ID = 'ai.aglit.mobile';
 const DEFAULT_STREAM_FPS = 2;
 // Physical-device WDA setup can legitimately spend tens of seconds mounting the
 // developer image and starting XCTest. Keep the HTTP request alive long enough
@@ -118,6 +116,37 @@ export class IphoneTool extends BaseTool {
     );
     if (result.ok === false || result.success === false || result.error) {
       throw new Error('Registered iPhone input was rejected');
+    }
+  }
+
+  /** Continuous native video for an already authorized registration. */
+  async openRegisteredVideo(
+    connection: { udid: string; bridgeUrl: string },
+    signal: AbortSignal
+  ): Promise<ReadableStream<Uint8Array>> {
+    const bridgeUrl = rewriteTartGuestBridgeUrl(normalizeBridgeUrl(connection.bridgeUrl));
+    const url = buildHostIphoneVideoUrl(bridgeUrl, connection.udid);
+    const token = getBridgeToken();
+    const startup = new AbortController();
+    const timeout = setTimeout(() => startup.abort(), STATUS_REQUEST_TIMEOUT_MS);
+    try {
+      const response = await fetch(url, {
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+        signal: AbortSignal.any([signal, startup.signal]),
+      });
+      if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        throw new Error(`Registered iPhone video unavailable (HTTP ${response.status})`);
+      }
+      if (response.headers.get('content-type')?.split(';')[0].trim() !== hostIphoneVideoOperation.contentType) {
+        await response.body.cancel();
+        throw new Error('Registered iPhone video returned an unexpected stream format');
+      }
+      // Body cancellation and the owning signaling lease signal both close the
+      // host reader. No frame polling, cached PNG fallback, or target inference.
+      return response.body;
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
@@ -422,8 +451,8 @@ export class IphoneTool extends BaseTool {
     if (action === 'set_orientation') {
       const udid = await this.resolveUdid(bridgeUrl, args.udid);
       const orientation = this.requiredString(args.orientation, 'orientation').toUpperCase();
-      if (orientation !== 'PORTRAIT' && orientation !== 'LANDSCAPE') {
-        throw new Error('orientation must be PORTRAIT or LANDSCAPE');
+      if (!['PORTRAIT', 'LANDSCAPE', 'LANDSCAPE_RIGHT'].includes(orientation)) {
+        throw new Error('orientation must be PORTRAIT, LANDSCAPE, or LANDSCAPE_RIGHT');
       }
       return await this.request(
         bridgeUrl,
@@ -624,14 +653,12 @@ export class IphoneTool extends BaseTool {
   }
 
   private getConfiguredIosDevices(bridgeUrl: string): BridgeDevice[] {
-    const managedDeviceId = this.getManagedDeviceId();
-    const managedDevice = this.getManagedDevice();
-    const iosDevices = Array.isArray(managedDevice?.iosDevices) ? managedDevice.iosDevices : [];
+    const iosDevices = this.getRegisteredIosDevices();
     const normalizedBridgeUrl = normalizeBridgeUrl(bridgeUrl);
     const configuredIosDevices =
       iosDevices.length > 0
         ? iosDevices
-        : this.getEnvironmentConfiguredIosDevices(managedDeviceId, normalizedBridgeUrl);
+        : this.getEnvironmentConfiguredIosDevices(normalizedBridgeUrl);
     return configuredIosDevices
       .filter(device => device && typeof device === 'object')
       .filter(device => {
@@ -663,36 +690,35 @@ export class IphoneTool extends BaseTool {
         normalizeBridgeUrl(process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL)
       );
     }
-    const configuredBridgeUrl = this.getManagedDevice()?.iosDevices?.find(
-      (device: unknown) =>
-        device &&
-        typeof device === 'object' &&
-        typeof (device as { bridgeUrl?: unknown }).bridgeUrl === 'string' &&
-        (device as { bridgeUrl: string }).bridgeUrl.trim().length > 0
-    )?.bridgeUrl;
-    return rewriteTartGuestBridgeUrl(normalizeBridgeUrl(configuredBridgeUrl));
+    const bridgeUrls = [...new Set(this.getRegisteredIosDevices().map(device => device.bridgeUrl))];
+    if (bridgeUrls.length > 1) {
+      throw new Error('Multiple registered iOS bridges are available; select an explicit bridge URL.');
+    }
+    return rewriteTartGuestBridgeUrl(normalizeBridgeUrl(bridgeUrls[0]));
   }
 
   private getManagedDeviceId(): string {
     return (
       process.env.AGLIT_MANAGED_DEVICE_ID ||
       process.env.AGLIT_DEVICE_ID ||
-      DEFAULT_MANAGED_DEVICE_ID
+      ''
     ).trim();
   }
 
-  private getManagedDevice(): Record<string, any> | null {
-    const registry = this.readManagedDeviceRegistry();
-    const managedDeviceId = this.getManagedDeviceId();
-    return (
-      registry.find(entry => entry?.deviceId === managedDeviceId) ||
-      registry.find(entry => entry?.deviceName === 'Agle') ||
-      null
-    );
+  private getRegisteredIosDevices(): Array<{ udid: string; name: string; bridgeUrl: string; bundleId: string }> {
+    const hostDeviceId = this.getManagedDeviceId();
+    if (!hostDeviceId) return [];
+    const registry = normalizeRegisteredDeviceCatalog(registeredDeviceCatalog);
+    return registry.runtimeRegistrations.flatMap(runtime => {
+      const connection = runtime.connection;
+      if (connection.transport !== 'ios_bridge' || connection.hostDeviceId !== hostDeviceId) return [];
+      const device = registry.devices.find(entry => entry.descriptor.deviceId === runtime.deviceId)!;
+      return [{ udid: connection.udid, name: device.descriptor.displayName,
+        bridgeUrl: connection.bridgeUrl, bundleId: DEFAULT_IOS_BUNDLE_ID }];
+    });
   }
 
   private getEnvironmentConfiguredIosDevices(
-    managedDeviceId: string,
     bridgeUrl: string
   ): Array<Record<string, unknown>> {
     const udid = process.env.AGLIT_IOS_DEVICE_UDID?.trim();
@@ -702,52 +728,9 @@ export class IphoneTool extends BaseTool {
           name: process.env.AGLIT_IOS_DEVICE_NAME?.trim() || 'iPhone',
           udid,
           bridgeUrl: process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL?.trim() || bridgeUrl,
-          bundleId: process.env.AGLIT_IOS_BUNDLE_ID?.trim() || DEFAULT_AGLE_IOS_DEVICE.bundleId,
+          bundleId: process.env.AGLIT_IOS_BUNDLE_ID?.trim() || DEFAULT_IOS_BUNDLE_ID,
         },
       ];
-    }
-    if (managedDeviceId === DEFAULT_MANAGED_DEVICE_ID) {
-      return [DEFAULT_AGLE_IOS_DEVICE];
-    }
-    return [];
-  }
-
-  private readManagedDeviceRegistry(): Array<Record<string, any>> {
-    const configuredRegistryPath = process.env.AGLIT_MANAGED_DEVICE_REGISTRY_FILE?.trim();
-    const candidates = [
-      ...(configuredRegistryPath ? [path.resolve(configuredRegistryPath)] : []),
-      path.resolve(
-        __dirname,
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        'packages',
-        'public-api',
-        'src',
-        'worker',
-        'managed-device-registry.json'
-      ),
-      path.resolve(process.cwd(), 'packages/public-api/src/worker/managed-device-registry.json'),
-      path.resolve(
-        process.cwd(),
-        '../../packages/public-api/src/worker/managed-device-registry.json'
-      ),
-    ];
-    for (const candidate of candidates) {
-      try {
-        if (!fs.existsSync(candidate)) {
-          continue;
-        }
-        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
-        return Array.isArray(parsed) ? parsed : [];
-      } catch {
-        // Optional diagnostics only.
-      }
     }
     return [];
   }
@@ -766,6 +749,12 @@ export class IphoneTool extends BaseTool {
         : DEFAULT_REQUEST_TIMEOUT_MS;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const ambiguousInput = pathname === '/mobile-action' && body?.action !== 'source';
+    const timeoutMessage =
+      `Host iOS bridge ${method} ${pathname} timed out after ${timeoutMs}ms` +
+      (ambiguousInput
+        ? '. Input outcome is unknown and was not replayed. Inspect the physical device before issuing more input.'
+        : '');
     let response: Response;
     try {
       response = await fetch(`${bridgeUrl}${pathname}`, {
@@ -778,8 +767,9 @@ export class IphoneTool extends BaseTool {
         signal: controller.signal,
       });
     } catch (error) {
+      clearTimeout(timeout);
       if (error instanceof Error && error.name === 'AbortError') {
-        throw new Error(`Host iOS bridge ${method} ${pathname} timed out after ${timeoutMs}ms`);
+        throw new Error(timeoutMessage);
       }
       throw error;
     }
@@ -797,7 +787,7 @@ export class IphoneTool extends BaseTool {
       return payload;
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
-        throw new Error(`Host iOS bridge ${method} ${pathname} timed out after ${timeoutMs}ms`);
+        throw new Error(timeoutMessage);
       }
       throw error;
     } finally {
@@ -953,7 +943,7 @@ export class IphoneTool extends BaseTool {
   private interactiveBundleId(value: unknown): string {
     return typeof value === 'string' && value.trim().length > 0
       ? value.trim()
-      : DEFAULT_AGLE_IOS_DEVICE.bundleId;
+      : DEFAULT_IOS_BUNDLE_ID;
   }
 
   private optionalInteractiveBundle(value: unknown): { bundleId?: string } {

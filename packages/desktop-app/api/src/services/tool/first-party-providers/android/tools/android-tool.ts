@@ -8,6 +8,8 @@ import { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { discoverGuestDefaultGateway, isTartVmnetGateway } from '../../common/tart-guest-gateway';
+import { openAndroidVideoStream } from './android-video-source';
+import { Readable } from 'node:stream';
 
 type AdbDevice = {
   serial: string;
@@ -101,6 +103,21 @@ export class AndroidTool extends BaseTool {
     const registered = new AndroidTool();
     registered.hostAdbPrefix = ['-H', connection.host, '-P', String(connection.port)];
     await registered.executeAction(action, { ...args, serial: connection.serial }, context);
+  }
+
+  /** Internal continuous source; authorize the registration before calling. */
+  async openRegisteredVideo(
+    connection: { host: string; port: number; serial: string },
+    signal?: AbortSignal
+  ): Promise<ReadableStream<Uint8Array>> {
+    const serverPath = process.env.AGLIT_ANDROID_SCRCPY_SERVER_PATH?.trim();
+    const serverVersion = process.env.AGLIT_ANDROID_SCRCPY_SERVER_VERSION?.trim();
+    if (!serverPath || !serverVersion || !fs.existsSync(serverPath)) {
+      throw new Error('Continuous Android video requires a configured scrcpy 3.x server artifact and version');
+    }
+    return Readable.toWeb(openAndroidVideoStream({
+      ...connection, signal, adbPath: this.adbPath(), serverPath, serverVersion,
+    })) as ReadableStream<Uint8Array>;
   }
 
   /** Private runtime capture; the registered host and serial are always explicit. */
@@ -264,8 +281,25 @@ export class AndroidTool extends BaseTool {
       return { serial, x: Number(args.x), y: Number(args.y) };
     }
     if (action === 'type') {
-      const text = this.requiredString(args.text, 'text');
-      await this.shellInput(serial, ['text', this.encodeInputText(text)]);
+      // Text is payload, not an identifier: preserve spaces and dispatch control
+      // characters as Android key events (including a standalone Enter or Tab).
+      if (typeof args.text !== 'string' || args.text.length === 0) {
+        throw new Error('text must be a non-empty string');
+      }
+      const text = args.text as string;
+      for (const part of text.split(/(\r\n|[\r\n\t])/)) {
+        if (!part) continue;
+        if (part === '\t') await this.shellInput(serial, ['keyevent', '61']);
+        else if (part === '\n' || part === '\r' || part === '\r\n') {
+          await this.shellInput(serial, ['keyevent', '66']);
+        } else {
+          // Android's input command interprets %s as a space even inside shell
+          // quotes. Send a literal '%' separately when it precedes 's'.
+          for (const literal of part.split(/(%(?=s))/)) {
+            if (literal) await this.shellInput(serial, ['text', this.encodeInputText(literal)]);
+          }
+        }
+      }
       return { serial, typedLength: text.length };
     }
     if (action === 'swipe') {
@@ -594,10 +628,9 @@ export class AndroidTool extends BaseTool {
   }
 
   private encodeInputText(value: string): string {
-    return value
-      .replace(/%/g, '\\%')
-      .replace(/ /g, '%s')
-      .replace(/[&<>|;()$`"']/g, '\\$&');
+    // This argument crosses the Android POSIX shell, regardless of the host OS.
+    // Quote the entire payload so backslashes cannot unescape shell operators.
+    return "'" + value.replace(/ /g, '%s').replace(/'/g, "'\\''") + "'";
   }
 
   private successMessage(action: string, payload: Record<string, unknown>): string {

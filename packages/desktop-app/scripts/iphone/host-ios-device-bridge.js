@@ -27,6 +27,9 @@ const {
   selectSupersededMetroProxyKeys,
 } = require('./iphone-bridge-reliability');
 const { AppiumIphoneBackend } = require('./appium-iphone-backend');
+const { openIphoneVideoStream } = require('./iphone-video-source');
+const { operation: iphoneVideoOperation, validateHostIphoneVideoQuery } =
+  require('./host-ios-bridge-contract');
 
 const DEFAULT_PORT = 51873;
 const configuredBindHost = process.env.AGLIT_HOST_IOS_BRIDGE_BIND || '127.0.0.1';
@@ -1010,13 +1013,24 @@ async function getInputDisplayInfo(udid) {
     inputDisplayInfoByUdid.delete(inputDisplayInfoByUdid.keys().next().value);
   }
   const entry = { at: now, promise: null };
-  entry.promise = getDisplayInfo(udid).then(result => {
+  entry.promise = getDisplayInfo(udid).then(async result => {
     const displays = result.info?.displays;
     const primary = displays?.find(display => display.primary) || displays?.[0];
     const size = primary?.nativeSize || primary?.currentMode?.size;
     if (!result.ok || !size?.every(value => Number.isFinite(value) && value > 0) ||
         size.length !== 2 || !(Number(primary.pointScale) > 0)) {
-      if (inputDisplayInfoByUdid.get(udid) === entry) inputDisplayInfoByUdid.delete(udid);
+      // CoreDevice can be unavailable while the persistent Appium bridge is
+      // healthy. Use its measured point dimensions instead of guessing a scale.
+      try {
+        const window = await appiumIphoneBackend.getWindowSize(udid);
+        return {
+          ok: true,
+          info: { displays: [{ primary: true,
+            nativeSize: [window.width, window.height], pointScale: 1 }] },
+        };
+      } catch {
+        if (inputDisplayInfoByUdid.get(udid) === entry) inputDisplayInfoByUdid.delete(udid);
+      }
     }
     return result;
   }, error => {
@@ -1682,13 +1696,15 @@ async function withWdaRunner(udid, fn, passcode) {
   }
 }
 
-async function toWdaPointCoordinates(udid, x, y, coordinateSpaceWidth, coordinateSpaceHeight) {
+async function toWdaPointCoordinates(
+  udid, x, y, coordinateSpaceWidth, coordinateSpaceHeight, displaySnapshot
+) {
   const numericX = Number.parseFloat(String(x));
   const numericY = Number.parseFloat(String(y));
   if (!Number.isFinite(numericX) || !Number.isFinite(numericY)) {
     throw new Error('tap requires numeric x and y coordinates');
   }
-  const display = await getInputDisplayInfo(udid);
+  const display = displaySnapshot ?? await getInputDisplayInfo(udid);
   const primary =
     display.info?.displays?.find(candidate => candidate.primary) || display.info?.displays?.[0];
   const nativeSize = primary?.nativeSize || primary?.currentMode?.size || [0, 0];
@@ -1713,6 +1729,10 @@ async function toWdaPointCoordinates(udid, x, y, coordinateSpaceWidth, coordinat
     sourceHeight > 0 &&
     orientedPointWidth > 0 &&
     orientedPointHeight > 0;
+  if ((coordinateSpaceWidth !== undefined || coordinateSpaceHeight !== undefined) &&
+      !hasExplicitCoordinateSpace) {
+    throw new Error('Cannot map iPhone screenshot coordinates without valid display dimensions');
+  }
   const fallbackLooksLikeScreenshotPixels =
     pointWidth <= 0 && pointHeight <= 0 && (numericX > 430 || numericY > 932);
   const effectiveScale = fallbackLooksLikeScreenshotPixels ? 3 : pointScale;
@@ -2668,12 +2688,12 @@ async def main():
             await client._request_json("POST", f"/session/{session_id}/url", {"url": url})
         elif action == "setOrientation":
             orientation = str(payload.get("orientation", "")).strip().upper()
-            if orientation not in ("PORTRAIT", "LANDSCAPE"):
-                raise ValueError("setOrientation requires PORTRAIT or LANDSCAPE")
+            if orientation not in ("PORTRAIT", "LANDSCAPE", "LANDSCAPE_RIGHT"):
+                raise ValueError("setOrientation requires PORTRAIT, LANDSCAPE, or LANDSCAPE_RIGHT")
             await client._request_json(
                 "POST",
                 f"/session/{session_id}/orientation",
-                {"orientation": orientation},
+                {"orientation": "UIA_DEVICE_ORIENTATION_LANDSCAPERIGHT" if orientation == "LANDSCAPE_RIGHT" else orientation},
             )
         elif action == "homeScreen":
             # CoreDevice's legacy Home HID command can report success while doing
@@ -3180,6 +3200,40 @@ async function screenshot(payload) {
         error: error instanceof Error ? error.message : String(error),
       };
     }
+  });
+}
+
+function streamNativeIphoneVideo(req, res, url) {
+  let query;
+  try { query = validateHostIphoneVideoQuery(url.searchParams); }
+  catch (error) {
+    sendJson(res, 400, { ok: false, error: error.message });
+    return;
+  }
+  const controller = new AbortController();
+  const source = openIphoneVideoStream({ udid: query.udid, signal: controller.signal });
+  const stop = () => controller.abort();
+  req.once('aborted', stop);
+  res.once('close', stop);
+  source.once('close', () => {
+    req.removeListener('aborted', stop);
+    res.removeListener('close', stop);
+  });
+  source.once('error', error => {
+    if (res.destroyed) return;
+    if (!res.headersSent) sendJson(res, 503, { ok: false, error: error.message });
+    else res.destroy(error);
+  });
+  source.once('data', firstPacket => {
+    if (res.destroyed) { stop(); return; }
+    writeCorsHeaders(res);
+    res.writeHead(200, {
+      'content-type': iphoneVideoOperation.contentType,
+      'cache-control': 'no-store',
+      'x-accel-buffering': 'no',
+    });
+    res.write(firstPacket);
+    source.pipe(res);
   });
 }
 
@@ -3853,19 +3907,25 @@ async function executeAppiumInteractiveAction(payload) {
       });
     }
     if (action === 'swipe' || action === 'drag') {
+      // Bind both endpoints to one display snapshot, including a failed probe.
+      // Failures are intentionally not cached across requests: probing again
+      // within this gesture adds latency and can map its endpoints differently.
+      const display = await getInputDisplayInfo(udid);
       const start = await toWdaPointCoordinates(
         udid,
         payload.startX,
         payload.startY,
         payload.coordinateSpaceWidth,
-        payload.coordinateSpaceHeight
+        payload.coordinateSpaceHeight,
+        display
       );
       const end = await toWdaPointCoordinates(
         udid,
         payload.endX,
         payload.endY,
         payload.coordinateSpaceWidth,
-        payload.coordinateSpaceHeight
+        payload.coordinateSpaceHeight,
+        display
       );
       return await appiumIphoneBackend.execute(udid, {
         action: 'swipe',
@@ -4159,6 +4219,10 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/screenshot') {
       sendJson(res, 200, await screenshot(await readJson(req)));
+      return;
+    }
+    if (req.method === iphoneVideoOperation.method && url.pathname === iphoneVideoOperation.path) {
+      streamNativeIphoneVideo(req, res, url);
       return;
     }
     if (req.method === 'GET' && url.pathname === '/stream.mjpeg') {

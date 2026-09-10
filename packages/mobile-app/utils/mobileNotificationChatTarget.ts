@@ -70,6 +70,23 @@ export const reconcileNotificationChatTargetForUrl = (
     return null;
   }
 
+  // A native session handoff loads its form and sync endpoint before the
+  // requested chat. These document events are not user navigation away.
+  if (url) {
+    try {
+      const parsed = new URL(url);
+      if (
+        parsed.href === 'about:blank' ||
+        parsed.pathname === '/' ||
+        parsed.pathname === '/remote-access/api/session/sync'
+      ) {
+        return target;
+      }
+    } catch {
+      return target;
+    }
+  }
+
   if (!urlReferencesSessionId(url, normalizedSessionId)) {
     return null;
   }

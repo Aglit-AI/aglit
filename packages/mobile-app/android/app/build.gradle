@@ -137,6 +137,16 @@ android {
             crunchPngs enablePngCrunchInRelease.toBoolean()
         }
     }
+    // Explicit standalone QA variant: embedded production JS, existing local debug signer.
+    // The release variant and production signer remain unchanged.
+    buildTypes {
+        qa {
+            initWith release
+            debuggable false
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
+    }
     packagingOptions {
         jniLibs {
             def enableLegacyPackaging = findProperty('expo.useLegacyPackaging') ?: 'false'

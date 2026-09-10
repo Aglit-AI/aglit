@@ -48,6 +48,20 @@ describe('IphoneTool device access', () => {
     jest.restoreAllMocks();
   });
 
+  it('forwards explicit opposite landscape through the existing native action', async () => {
+    global.fetch = jest.fn(async (url: string) => textResponse(String(url).endsWith('/devices')
+      ? { ok: true, devices: [{ udid: 'connected-udid' }] } : { ok: true })) as typeof fetch;
+    const result = await new IphoneTool().execute({
+      action: 'set_orientation', udid: 'connected-udid', orientation: 'LANDSCAPE_RIGHT',
+      bundle_id: 'ai.aglit.mobile', bridge_url: 'http://127.0.0.1:51873',
+    });
+    expect(result.isError).toBe(false);
+    const call = (global.fetch as jest.Mock).mock.calls.find(call => String(call[0]).endsWith('/mobile-action'));
+    expect(JSON.parse(call[1].body)).toMatchObject({
+      action: 'set-orientation', udid: 'connected-udid', orientation: 'LANDSCAPE_RIGHT', bundleId: 'ai.aglit.mobile',
+    });
+  });
+
   it('lists devices through the bridge devices endpoint', async () => {
     global.fetch = jest.fn(async (url: string | URL | Request) => {
       const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;

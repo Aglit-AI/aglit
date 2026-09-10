@@ -716,8 +716,20 @@ function buildAAB() {
   return aabPath;
 }
 
-function buildAPK() {
-  log('Building Android APK...');
+function validateQaBuildArgs(args) {
+  if (!args.includes('--qa-debug-signing')) return false;
+  const required = ['--apk', '--build-only', '--skip-git', '--no-bump'];
+  const forbidden = ['--eas', '--submit-only', '--send-for-review', '--artifact', '--track'];
+  if (required.some(flag => !args.includes(flag)) ||
+      args.some(arg => forbidden.some(flag => arg === flag || arg.startsWith(`${flag}=`))) ||
+      process.env.GOOGLE_PLAY_SEND_FOR_REVIEW === '1') {
+    throw new Error('QA debug signing requires --apk --build-only --skip-git --no-bump and forbids store submission, EAS, artifact overrides, and tracks.');
+  }
+  return true;
+}
+
+function buildAPK({ qaDebugSigning = false } = {}) {
+  log(qaDebugSigning ? 'Building bundled QA APK with the existing debug signer (local install only)...' : 'Building Android APK...');
   log('This may take several minutes...');
 
   const env = {};
@@ -739,7 +751,8 @@ function buildAPK() {
 
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
   const signingArgs = buildGradleSigningArgs();
-  run(`${gradlew} --no-daemon assembleRelease${signingArgs ? ` ${signingArgs}` : ''}`, {
+  const variant = qaDebugSigning ? 'Qa' : 'Release';
+  run(`${gradlew} --no-daemon assemble${variant}${!qaDebugSigning && signingArgs ? ` ${signingArgs}` : ''}`, {
     cwd: ANDROID_PROJECT_PATH,
     env,
     sanitize: true,
@@ -751,8 +764,8 @@ function buildAPK() {
     'build',
     'outputs',
     'apk',
-    'release',
-    'app-release.apk'
+    qaDebugSigning ? 'qa' : 'release',
+    qaDebugSigning ? 'app-qa.apk' : 'app-release.apk'
   );
 
   if (!fs.existsSync(apkPath)) {
@@ -1083,6 +1096,7 @@ Version Types:
 
 Options:
   --dry-run, -n      - Show what would happen without making changes
+  --qa-debug-signing - Bundled local QA APK signed to update an existing debug app; requires --apk --build-only --skip-git --no-bump
   --build-only       - Build without submitting to Google Play
   --submit-only      - Submit latest build without rebuilding
   --apk              - Build APK instead of AAB (for direct install)
@@ -1153,6 +1167,7 @@ async function main() {
     return;
   }
 
+  const qaDebugSigning = validateQaBuildArgs(args);
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
   if (!isDryRun) {
     try {
@@ -1345,11 +1360,11 @@ async function main() {
         buildEAS();
       } else {
         // Ensure release keystore exists for local builds
-        ensureReleaseKeystore();
+        if (!qaDebugSigning) ensureReleaseKeystore();
         if (!skipClean) {
           cleanBuild();
         }
-        artifactPath = buildAPKFlag ? buildAPK() : buildAAB();
+        artifactPath = buildAPKFlag ? buildAPK({ qaDebugSigning }) : buildAAB();
       }
     }
 
@@ -1363,7 +1378,7 @@ async function main() {
       await submitToGooglePlay(artifactPath, track, { consoleAutomation, sendForReview });
     } else {
       success(`Build complete! Artifact: ${artifactPath || '(EAS cloud)'}`);
-      log('To submit later, run with --submit-only');
+      log(qaDebugSigning ? 'QA artifact: local device installation only; never submit this debug-signed APK to a store.' : 'To submit later, run with --submit-only');
     }
 
     // 4. Commit and push (unless submit-only or explicitly skipped)
@@ -1385,4 +1400,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { main, bumpVersion, buildAAB, buildAPK, submitToGooglePlay };
+module.exports = { validateQaBuildArgs, main, bumpVersion, buildAAB, buildAPK, submitToGooglePlay };

@@ -1,0 +1,58 @@
+openapi: 3.0.3
+info:
+  title: Internal host iOS bridge video
+  version: 1.0.0
+  description: >-
+    Private host transport behind the consolidated bridge authentication boundary.
+    The caller must authorize the registered device assignment before resolving its
+    exact UDID. This contract is internal and is not an Anywhere Access route.
+security:
+  - bridgeBearer: []
+x-aglit-trusted-transport-exception: >-
+  Existing consolidated bridge gate also permits its validated loopback/Tart
+  host-only bind when no token is configured. This is a server configuration
+  boundary, never a client header or a device identifier. Non-host-only binds
+  require a token before startup.
+paths:
+  /device-video:
+    get:
+      operationId: openHostIphoneVideo
+      summary: Stream the exact USB iPhone display as native H264
+      description: >-
+        Reader disconnect releases capture. One source per exact UDID; bounded
+        reconnect preserves the downstream stream. No screenshot fallback.
+        Wire v1 packets have a 16-byte big-endian header: uint32 payload length,
+        uint8 kind, uint8 version=1, uint16 reserved=0, uint64 presentation time
+        in microseconds. Maximum payload is 16777216 bytes. Kind 1 is UTF-8 JSON
+        {codec: avc1.PPCCLL, codedWidth, codedHeight}; kind 2 is Annex-B SPS/PPS
+        and IDR; kind 3 is a delta access unit; kind 4 is empty end; kind 5 is a
+        UTF-8 error. Configuration precedes startup and periodic keyframes, and
+        repeats on geometry/codec changes. HTTP responses must not be buffered.
+      parameters:
+        - in: query
+          name: udid
+          required: true
+          schema:
+            type: string
+            pattern: '^(?:[0-9a-fA-F]{8}-?[0-9a-fA-F]{16}|[0-9a-fA-F]{40})$'
+      x-reject-unknown-query: true
+      responses:
+        '200':
+          description: Continuous native H264 packet stream
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Missing, duplicate, unknown, or invalid query parameters
+        '401':
+          description: Unauthorized bridge caller
+        '503':
+          description: Exact native source unavailable
+components:
+  securitySchemes:
+    bridgeBearer:
+      type: http
+      scheme: bearer
+      description: Existing host bridge token, never sent to browser clients.

@@ -80,6 +80,25 @@ test('drops the notification override after navigation leaves the scoped session
   );
 });
 
+test('preserves the requested chat and one-time data through session handoff documents', () => {
+  const target = {
+    agentId: 'agent-1',
+    deviceId: 'device-1',
+    workspaceId: 'workspace-1',
+    sessionId: 'session-1',
+    title: 'Existing chat',
+    pendingLaunchMessage: 'Show proof',
+    loginToken: 'token-1',
+  };
+  for (const url of [
+    'about:blank',
+    'https://app.aglit.ai/',
+    'https://app.aglit.ai/remote-access/api/session/sync',
+  ]) {
+    assert.equal(reconcileNotificationChatTargetForUrl(target, url), target);
+  }
+});
+
 test('reconciles the notification override to the latest scoped session reported by the webview', () => {
   assert.deepEqual(
     reconcileNotificationChatTargetForSession(

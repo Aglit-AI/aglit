@@ -6,8 +6,8 @@ $defs:
       udid: { type: string }
       orientation:
         type: string
-        enum: [PORTRAIT, LANDSCAPE]
-        description: Absolute target orientation. Uses the persistent WebDriverAgent session so the active app and fullscreen state are preserved.
+        enum: [PORTRAIT, LANDSCAPE, LANDSCAPE_RIGHT]
+        description: Absolute target orientation. LANDSCAPE selects left landscape; LANDSCAPE_RIGHT selects the opposite landscape. Uses the persistent WebDriverAgent session so the active app and fullscreen state are preserved.
       bundle_id: { type: string, description: Explicit app bundle to keep active while rotating. }
       bridge_url: { type: string }
     required: [action, orientation]

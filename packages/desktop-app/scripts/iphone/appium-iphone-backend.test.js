@@ -622,3 +622,25 @@ test('WDA readiness deadline aborts a real HTTP request that never responds', as
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test('opposite landscape reuses the owned native session without an MCP enum alias', async () => {
+  const requests = [];
+  const backend = new AppiumIphoneBackend({
+    client: { async callTool() { throw new Error('MCP orientation cannot encode opposite landscape'); } },
+    fetch: async (url, init) => {
+      requests.push({ url, body: JSON.parse(init.body) });
+      return { ok: true, json: async () => ({ value: null }) };
+    },
+  });
+  backend.sessions.set('phone-1', { sessionId: 'appium-1', wdaSessionId: 'wda-1', port: 18123 });
+  try {
+    const result = await backend.execute('phone-1', { action: 'orientation', orientation: 'LANDSCAPE_RIGHT' });
+    assert.equal(result.ok, true);
+    assert.deepEqual(requests, [{
+      url: 'http://127.0.0.1:18123/session/wda-1/orientation',
+      body: { orientation: 'UIA_DEVICE_ORIENTATION_LANDSCAPERIGHT' },
+    }]);
+  } finally {
+    clearInterval(backend.keepAliveTimer);
+  }
+});

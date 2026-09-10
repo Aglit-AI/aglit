@@ -1,6 +1,6 @@
-import { type RefObject, useEffect } from 'react';
+import { type RefObject, useEffect, useState } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Text, View } from 'react-native';
 import WebView, { type WebViewProps } from 'react-native-webview';
 
 import { buildMobileWebViewInstanceKey } from '../../utils/mobileWebViewRuntimeRecovery';
@@ -50,9 +50,23 @@ export function MobileAuthenticatedWebViewPage({
   onError,
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
+  const [nativeKeyboardVisible, setNativeKeyboardVisible] = useState(Keyboard.isVisible());
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const show = Keyboard.addListener('keyboardDidShow', () => setNativeKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setNativeKeyboardVisible(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   const safeTop = Math.max(0, safeAreaInsets?.top ?? 0);
   const safeRight = Math.max(0, safeAreaInsets?.right ?? 0);
-  const safeBottom = Math.max(0, safeAreaInsets?.bottom ?? 0);
+  // Keyboard avoidance already removes the keyboard and navigation-bar region.
+  const safeBottom =
+    Platform.OS === 'android' && nativeKeyboardVisible
+      ? 0
+      : Math.max(0, safeAreaInsets?.bottom ?? 0);
   const safeLeft = Math.max(0, safeAreaInsets?.left ?? 0);
   const nativeCutoutSide = safeLeft > safeRight ? 'left' : safeRight > safeLeft ? 'right' : 'none';
   const safeAreaCss = `
@@ -78,6 +92,12 @@ export function MobileAuthenticatedWebViewPage({
       border-left: 0 !important;
       border-right: 1px solid rgba(255, 255, 255, 0.24) !important;
       box-shadow: 8px 0 24px rgba(0, 0, 0, 0.24) !important;
+    }
+    html[data-aglit-native-platform='android'] [data-aglit-landscape-action-rail-side='right'] {
+      right: var(--aglit-native-safe-area-right) !important;
+    }
+    html[data-aglit-native-platform='android'] [data-aglit-landscape-action-rail-side='left'] {
+      left: var(--aglit-native-safe-area-left) !important;
     }
     .aglit-new-chat-surface {
       box-sizing: border-box !important;
@@ -120,6 +140,7 @@ export function MobileAuthenticatedWebViewPage({
     root.style.setProperty('--aglit-native-safe-area-bottom', '${safeBottom}px');
     root.style.setProperty('--aglit-native-safe-area-left', '${safeLeft}px');
     root.dataset.aglitNativeCutoutSide = '${nativeCutoutSide}';
+    root.dataset.aglitNativePlatform = '${Platform.OS}';
     style.textContent = ${JSON.stringify(safeAreaCss)};
     return true;
   })();`;
@@ -138,7 +159,11 @@ export function MobileAuthenticatedWebViewPage({
   }
 
   return (
-    <View style={styles.mobileWebShellWebView}>
+    <KeyboardAvoidingView
+      style={styles.mobileWebShellWebView}
+      behavior={Platform.OS === 'android' ? 'padding' : undefined}
+      enabled={Platform.OS === 'android' && nativeKeyboardVisible}
+    >
       <WebView
         key={buildMobileWebViewInstanceKey({ reloadKey, inspectable: __DEV__ })}
         ref={webViewRef}
@@ -189,6 +214,6 @@ export function MobileAuthenticatedWebViewPage({
           <Text style={styles.mobileWebShellDebugText}>{debugLabel}</Text>
         </View>
       ) : null}
-    </View>
+    </KeyboardAvoidingView>
   );
 }

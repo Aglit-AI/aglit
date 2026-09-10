@@ -77,9 +77,10 @@ class AppiumIphoneBackend {
     this.keepAliveTimer.unref?.();
   }
 
-  async requestAppium(session, method, pathname, body) {
+  async requestAppium(session, method, pathname, body, timeoutMs = 15_000) {
     const response = await this.fetch(`${APPIUM_SERVER_URL}${pathname}`, {
       method,
+      signal: AbortSignal.timeout(timeoutMs),
       ...(body === undefined
         ? {}
         : {
@@ -103,6 +104,15 @@ class AppiumIphoneBackend {
       );
     }
     return payload?.value ?? payload;
+  }
+
+  async getWindowSize(udid) {
+    const size = await this.execute(udid, { action: 'windowSize' });
+    if (!Number.isFinite(size?.width) || size.width <= 0 ||
+        !Number.isFinite(size?.height) || size.height <= 0) {
+      throw new Error('Appium did not return valid iPhone point dimensions');
+    }
+    return { width: size.width, height: size.height };
   }
 
   async dispatchWebValue(session, selectorStrategy, selector, text) {
@@ -421,7 +431,7 @@ class AppiumIphoneBackend {
       return await this.executeOnce(udid, payload);
     } catch (firstError) {
       if (!isRecoverableSessionError(firstError)) throw firstError;
-      const readOnly = payload.action === 'screenshot' || payload.action === 'source';
+      const readOnly = ['screenshot', 'source', 'windowSize'].includes(payload.action);
       const rejectedSession = /invalid session|session (?:does not exist|not found)/i.test(
         firstError?.message || String(firstError)
       );
@@ -430,7 +440,39 @@ class AppiumIphoneBackend {
           `iPhone ${payload.action} result is unknown after a connection failure; it was not replayed. Inspect the current device before issuing more input. ${firstError?.message || firstError}`
         );
       }
-      const previousBundleId = this.sessions.get(udid)?.bundleId || payload.bundleId;
+      const existingSession = this.sessions.get(udid);
+      // A USB/proxy disconnect does not prove that the on-device session died.
+      // Restore that exact transport first and retry only a read. Never replay
+      // ambiguous input, nor infer a valid session from readiness alone.
+      if (readOnly && !rejectedSession && existingSession) {
+        try {
+          await this.ensureProxy(udid, existingSession.port);
+          let status;
+          try {
+            status = await this.waitForWda(existingSession.port, 1_500);
+          } catch {
+            await this.stopProxy(udid);
+            await this.ensureProxy(udid, existingSession.port);
+            status = await this.waitForWda(existingSession.port, 1_500);
+          }
+          if (status?.sessionId === existingSession.wdaSessionId &&
+              this.sessions.get(udid) === existingSession) {
+            const result = await this.executeOnce(udid, payload);
+            this.lastRecoveries.set(udid, {
+              at: new Date().toISOString(),
+              action: payload.action,
+              sessionPreserved: true,
+              error: firstError?.message || String(firstError),
+            });
+            return result;
+          }
+        } catch (transportError) {
+          if (!isRecoverableSessionError(transportError)) throw transportError;
+          // A rejected session or sustained transport failure uses the bounded
+          // session recovery below. Healthy sessions keep their identity.
+        }
+      }
+      const previousBundleId = existingSession?.bundleId || payload.bundleId;
       this.lastRecoveries.set(udid, {
         at: new Date().toISOString(),
         action: payload.action,
@@ -500,6 +542,12 @@ class AppiumIphoneBackend {
     const session = await this.ensureSession(udid, payload.bundleId);
     let result;
     let contextSummary = '';
+    if (payload.action === 'windowSize') {
+      return await this.requestAppium(
+        session, 'GET', `/session/${encodeURIComponent(session.sessionId)}/window/size`,
+        undefined, 5_000
+      );
+    }
     if (payload.action === 'tap') {
       let elementUUID;
       const selectorStrategy = payload.using || 'accessibility id';
@@ -717,6 +765,23 @@ class AppiumIphoneBackend {
         source: parsePageSource(result),
       };
     } else if (payload.action === 'orientation') {
+      if (payload.orientation === 'LANDSCAPE_RIGHT') {
+        // Appium MCP exposes only portrait/left landscape. Use the same owned
+        // WDA session for the native driver's explicit opposite orientation.
+        const response = await this.fetch(
+          `http://127.0.0.1:${session.port}/session/${encodeURIComponent(session.wdaSessionId)}/orientation`,
+          {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ orientation: 'UIA_DEVICE_ORIENTATION_LANDSCAPERIGHT' }),
+            signal: AbortSignal.timeout(15_000),
+          }
+        );
+        const payload = await response.json();
+        if (!response.ok || payload?.value?.error) {
+          throw new Error(payload?.value?.message || 'Native opposite landscape rotation failed');
+        }
+        return { ok: true, backend: 'appium-wda', sessionId: session.sessionId };
+      }
       result = await this.client.callTool('appium_orientation', {
         action: 'set',
         orientation: payload.orientation,

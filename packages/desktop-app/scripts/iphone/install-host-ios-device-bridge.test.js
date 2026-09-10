@@ -30,3 +30,27 @@ test('escapes launch daemon values before writing XML', () => {
 
   assert.match(plist, /<string>host&amp;name<\/string>/);
 });
+
+test('runtime-only updates require the installed native adapter contract to match', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { assertCompatiblePreservedVideoRuntime } = require('./install-host-ios-device-bridge');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-video-compat-'));
+  try {
+    const adapter = path.join(directory, 'iphone-video-source.js');
+    const candidate = path.join(directory, 'candidate.js');
+    const capture = path.join(directory, 'iphone-video-capture');
+    fs.writeFileSync(capture, 'existing signed native bytes', { mode: 0o755 });
+    fs.writeFileSync(adapter, '// old explanation\nmodule.exports = { protocol: 1 };\n');
+    fs.writeFileSync(candidate, '// revised explanation\nmodule.exports = { protocol: 1 };\n');
+    assert.doesNotThrow(() => assertCompatiblePreservedVideoRuntime(directory, candidate));
+    assert.equal(fs.readFileSync(capture, 'utf8'), 'existing signed native bytes');
+    fs.writeFileSync(candidate, 'module.exports = { protocol: 2 };\n');
+    assert.throws(() => assertCompatiblePreservedVideoRuntime(directory, candidate), /full signed capture installation/);
+    fs.unlinkSync(capture);
+    assert.throws(() => assertCompatiblePreservedVideoRuntime(directory, adapter), /ENOENT/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

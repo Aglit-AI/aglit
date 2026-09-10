@@ -5,6 +5,8 @@ import {
   Platform,
   SafeAreaView,
   ScrollView,
+  StatusBar as NativeStatusBar,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import type WebView from 'react-native-webview';
@@ -33,6 +35,7 @@ import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 
 import { type MobileAnalyticsParams, initMobileAnalytics, trackMobileEvent } from './analytics';
+import { buildWebSessionSyncFormSource } from './auth/webSessionSyncSource';
 import {
   type PendingFacebookBrowserOAuthState,
   type PendingGoogleBrowserOAuthState,
@@ -230,7 +233,7 @@ function buildMobileWebSessionSyncSource(params: {
   accessToken?: string | null;
   refreshToken?: string | null;
   accessTokenExpiresAt?: number | string | null;
-}): { uri: string; method: 'POST'; headers: Record<string, string>; body: string } | null {
+}): ReturnType<typeof buildWebSessionSyncFormSource> | null {
   const sessionId = typeof params.publicSessionId === 'string' ? params.publicSessionId.trim() : '';
   const csrfToken = typeof params.csrfToken === 'string' ? params.csrfToken.trim() : '';
   if (!sessionId || !csrfToken) {
@@ -259,16 +262,10 @@ function buildMobileWebSessionSyncSource(params: {
     body.set('accessTokenExpiresAt', accessTokenExpiresAt);
   }
 
-  return {
-    uri: `${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/remote-access/api/session/sync`,
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      Origin: REMOTE_SURFACE_HOST_URL.replace(/\/+$/, ''),
-      'X-Aglit-Mobile-Client': '1',
-    },
-    body: body.toString(),
-  };
+  return buildWebSessionSyncFormSource(
+    `${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/remote-access/api/session/sync`,
+    body
+  );
 }
 
 function haveSameOrigin(left: string, right: string): boolean {
@@ -312,6 +309,7 @@ async function requestRemoteAuthenticate(
 }
 
 function AppContent(): React.JSX.Element {
+  const nativeWindow = useWindowDimensions();
   const [authenticatedSafeAreaLayout, setAuthenticatedSafeAreaLayout] = useState({
     frameWidth: 0,
     frameHeight: 0,
@@ -321,9 +319,25 @@ function AppContent(): React.JSX.Element {
     contentHeight: 0,
   });
   const authenticatedWebContentInset = useMemo(() => {
-    if (Platform.OS !== 'ios' || authenticatedSafeAreaLayout.frameHeight <= 0) {
+    if (authenticatedSafeAreaLayout.frameHeight <= 0) {
       return undefined;
     }
+    if (Platform.OS === 'android') {
+      // The edge-to-edge root includes system bars, while Android's reported
+      // window excludes navigation controls. Reserve the measured occlusion;
+      // do not assume a fixed navigation-bar size or a landscape bar side.
+      const horizontalOcclusion = Math.max(
+        0,
+        authenticatedSafeAreaLayout.frameWidth - nativeWindow.width
+      );
+      return {
+        top: NativeStatusBar.currentHeight ?? 0,
+        right: horizontalOcclusion,
+        bottom: Math.max(0, authenticatedSafeAreaLayout.frameHeight - nativeWindow.height),
+        left: horizontalOcclusion,
+      };
+    }
+    if (Platform.OS !== 'ios') return undefined;
     return {
       top: authenticatedSafeAreaLayout.contentY,
       right: Math.max(
@@ -340,7 +354,7 @@ function AppContent(): React.JSX.Element {
       ),
       left: authenticatedSafeAreaLayout.contentX,
     };
-  }, [authenticatedSafeAreaLayout]);
+  }, [authenticatedSafeAreaLayout, nativeWindow.height, nativeWindow.width]);
   const handleAuthenticatedSafeAreaFrameLayout = useCallback((event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
     setAuthenticatedSafeAreaLayout(current => ({
