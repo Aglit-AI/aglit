@@ -14,6 +14,7 @@ import { promisify } from 'util';
 import { singleton } from 'tsyringe';
 import { FileStorageManager } from '../file-storage-manager';
 import { PathManager } from '../../../utils/path-manager';
+import { getPreparedChromeExtensionPath } from '../../deploy/managed-chrome-extension';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -1024,6 +1025,7 @@ export class ChromeExtensionService {
     userScriptsRegistered?: number;
     userScriptsConfigured?: boolean;
     userScriptsLastError?: string | null;
+    extensionId?: string | null;
     extensionVersion?: string | null;
     fileSchemeAccessAllowed?: boolean | null;
   }> {
@@ -1033,6 +1035,7 @@ export class ChromeExtensionService {
         return {};
       }
       return {
+        extensionId: response.extensionId ?? null,
         extensionVersion: response.extensionVersion ?? null,
         userScriptsSupported: response.userScriptsSupported,
         userScriptsEnabled: response.userScriptsEnabled,
@@ -1092,6 +1095,68 @@ export class ChromeExtensionService {
       }
     }
     return available;
+  }
+
+  private getPreparedBundleIdentity(): { extensionId: string; version: string } | null {
+    try {
+      const manifest = JSON.parse(
+        fs.readFileSync(path.join(this.getExtensionInstallPath(), 'manifest.json'), 'utf8')
+      ) as { version?: string; key?: string };
+      if (!manifest.version || !manifest.key) return null;
+      const alphabet = 'abcdefghijklmnop';
+      let expectedExtensionId = Array.from(
+        crypto.createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest().subarray(0, 16)
+      ).map(byte => alphabet[byte >> 4] + alphabet[byte & 15]).join('');
+      const managedMetadataPath = path.join(PathManager.getUserDataPath(), MANAGED_EXTENSION_METADATA_RELATIVE_PATH);
+      if ((process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_DEVICE_ID ||
+           process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID) && fs.existsSync(managedMetadataPath)) {
+        const managed = JSON.parse(fs.readFileSync(managedMetadataPath, 'utf8')) as { extensionId?: string; version?: string };
+        if (!managed.extensionId || managed.version !== manifest.version || managed.extensionId !== expectedExtensionId) return null;
+        expectedExtensionId = managed.extensionId;
+      }
+      return { extensionId: expectedExtensionId, version: manifest.version };
+    } catch {
+      return null;
+    }
+  }
+
+  private getExpectedManagedExtensionId(): string | undefined {
+    const managed = process.env.AGLIT_MANAGED_DEVICE === '1' ||
+      process.env.AGLIT_MANAGED_DEVICE_ID || process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID;
+    if (!managed || !fs.existsSync(path.join(this.getExtensionInstallPath(), 'native-host-profile.js'))) {
+      return undefined;
+    }
+    // Empty identity is intentionally invalid, not permission to use a legacy host.
+    return this.getPreparedBundleIdentity()?.extensionId ?? '';
+  }
+
+  async ensureInstalledBundleCurrent(): Promise<boolean> {
+    try {
+      const prepared = this.getPreparedBundleIdentity();
+      if (!prepared) return false;
+      const { extensionId: expectedExtensionId, version: expectedVersion } = prepared;
+      const isCurrent = (status: Awaited<ReturnType<ChromeExtensionService['getExtensionStatus']>>) =>
+        status.extensionId === expectedExtensionId && status.extensionVersion === expectedVersion;
+      const status = await this.getExtensionStatus();
+      if (isCurrent(status)) return true;
+      // A Web Store connection is not ownership of the prepared unpacked bundle.
+      // Bootstrap must install that bundle once in the existing Chrome profile.
+      if (status.extensionId !== expectedExtensionId) return false;
+      const reload = await this.sendNativeMessage({
+        type: 'reloadExtension', expectedExtensionId, expectedVersion,
+      }, 10000);
+      if (!reload.ok || reload.extensionId !== expectedExtensionId) return false;
+      const deadline = Date.now() + 7000;
+      do {
+        await this.sleep(250);
+        this.refreshAvailability();
+        if (isCurrent(await this.getExtensionStatus())) return true;
+      } while (Date.now() < deadline);
+      return false;
+    } catch (error) {
+      console.warn('⚠️ [ChromeExtensionService] Prepared bundle did not become live:', error);
+      return false;
+    }
   }
 
   async ensureExtensionConnected(preferredUrl?: string): Promise<boolean> {
@@ -1183,8 +1248,19 @@ export class ChromeExtensionService {
     const lane = previous.catch(() => undefined).then(() => current);
     this.serializedTabOperations.set(key, lane);
 
+    let queueTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await previous.catch(() => undefined);
+      // Bound queue admission without abandoning an in-flight tab operation:
+      // releasing that operation early could reorder writes on this same tab.
+      await Promise.race([
+        previous.catch(() => undefined),
+        new Promise<never>((_, reject) => {
+          queueTimer = setTimeout(() => {
+            reject(new Error(`Browser tab operation queue timed out (${operation}, ${key})`));
+          }, 8_000);
+        }),
+      ]);
+      clearTimeout(queueTimer);
       return await work();
     } catch (error) {
       console.warn('⚠️ [ChromeExtensionService] Serialized tab operation failed:', {
@@ -1194,10 +1270,15 @@ export class ChromeExtensionService {
       });
       throw error;
     } finally {
+      clearTimeout(queueTimer);
       releaseCurrent();
-      if (this.serializedTabOperations.get(key) === lane) {
-        this.serializedTabOperations.delete(key);
-      }
+      // A timed-out waiter must remain chained behind its predecessor until that
+      // predecessor finishes, or a new write could bypass the still-running one.
+      void lane.then(() => {
+        if (this.serializedTabOperations.get(key) === lane) {
+          this.serializedTabOperations.delete(key);
+        }
+      });
     }
   }
 
@@ -1228,6 +1309,10 @@ export class ChromeExtensionService {
         typeof options?.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
           ? Math.min(Math.max(Math.trunc(options.timeoutMs), 1000), 60000)
           : ChromeExtensionService.DEFAULT_EXECUTE_JAVASCRIPT_TIMEOUT_MS;
+      // The extension owns the execution deadline. Leave time for its terminal
+      // response to cross native messaging instead of racing it with an identical
+      // HTTP deadline and replacing the useful error with a transport timeout.
+      const roundtripTimeoutMs = timeoutMs + 2500;
       const executeMessage = {
         type: 'executeScript',
         code,
@@ -1238,7 +1323,7 @@ export class ChromeExtensionService {
       const response = await this.runSerializedTabOperation(
         options?.tabId,
         'executeJavaScript',
-        () => this.sendNativeMessage(executeMessage, timeoutMs)
+        () => this.sendNativeMessage(executeMessage, roundtripTimeoutMs)
       );
 
       if (response.ok) {
@@ -1260,7 +1345,7 @@ export class ChromeExtensionService {
               ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
               timeoutMs,
             };
-            const runtimeResponse = await this.sendNativeMessage(runtimeMessage, timeoutMs);
+            const runtimeResponse = await this.sendNativeMessage(runtimeMessage, roundtripTimeoutMs);
 
             if (runtimeResponse.ok) {
               const runtimeResult = runtimeResponse.result;
@@ -1602,6 +1687,7 @@ export class ChromeExtensionService {
     let activePort: number = port;
 
     return new Promise((resolve, reject) => {
+      let request: import('http').ClientRequest | undefined;
       let settled = false;
       const finalize = (fn: () => void) => {
         if (settled) {
@@ -1653,7 +1739,8 @@ export class ChromeExtensionService {
 
       const timer = setTimeout(() => {
         finalize(() => {
-          void handleTimeout('Native messaging timeout');
+          request?.destroy();
+          void handleTimeout('Native messaging timeout').catch(reject);
         });
       }, timeoutMs);
 
@@ -1745,14 +1832,15 @@ export class ChromeExtensionService {
               }
               void this.ensureNativeHostInstalled('connection-failed');
               reject(new Error(`Native host connection failed: ${error.message}`));
-            })();
+            })().catch(reject);
           });
         });
 
+        request = req;
         req.on('timeout', () => {
           req.destroy();
           finalize(() => {
-            void handleTimeout('Native host request timeout');
+            void handleTimeout('Native host request timeout').catch(reject);
           });
         });
 
@@ -1898,7 +1986,7 @@ export class ChromeExtensionService {
     const healthyPorts: Array<{ port: number; probe: NativeHostProbeResult }> = [];
     for (let port = startPort; port <= endPort; port += 1) {
       const probe = await this.probeNativeHostPortDetailed(port);
-      if (probe.ok) {
+      if (probe.ok && (this.getExpectedManagedExtensionId() === undefined || await this.isNativeHostPortConnected(port))) {
         healthyPorts.push({ port, probe });
       }
     }
@@ -1927,6 +2015,8 @@ export class ChromeExtensionService {
   }
 
   private async isNativeHostPortConnected(port: number): Promise<boolean> {
+    const expectedExtensionId = this.getExpectedManagedExtensionId();
+    if (expectedExtensionId !== undefined && !expectedExtensionId) return false;
     return await new Promise(resolve => {
       const http = require('http');
       const req = http.request(
@@ -1958,8 +2048,10 @@ export class ChromeExtensionService {
               return;
             }
             try {
-              const parsed = JSON.parse(body) as { ok?: boolean; message?: string };
-              resolve(parsed.ok === true && parsed.message === 'pong');
+              const parsed = JSON.parse(body) as { ok?: boolean; message?: string; extensionId?: string };
+              resolve(parsed.ok === true && (expectedExtensionId !== undefined
+                ? parsed.extensionId === expectedExtensionId
+                : parsed.message === 'pong'));
             } catch {
               resolve(false);
             }
@@ -1974,7 +2066,7 @@ export class ChromeExtensionService {
       });
 
       try {
-        req.write(JSON.stringify({ type: 'ping' }));
+        req.write(JSON.stringify({ type: expectedExtensionId !== undefined ? 'status' : 'ping' }));
       } catch {
         resolve(false);
         return;
@@ -2135,6 +2227,11 @@ export class ChromeExtensionService {
       console.warn('⚠️ [ChromeExtensionService] Native host port file points to unhealthy host:', {
         port,
       });
+      this.clearNativeHostPortFile();
+      return await this.discoverNativeHostPort();
+    }
+
+    if (this.getExpectedManagedExtensionId() !== undefined && !await this.isNativeHostPortConnected(port)) {
       this.clearNativeHostPortFile();
       return await this.discoverNativeHostPort();
     }
@@ -3281,11 +3378,12 @@ export class ChromeExtensionService {
               ...controllerMetadata,
               tabId: options?.tabId,
               allowFocus: options?.allowFocus === true,
-              ...(typeof options?.fromSurface === 'boolean'
-                ? { fromSurface: options.fromSurface }
-                : {}),
+              fromSurface: options?.fromSurface ?? false,
+              timeoutMs: 4000,
             },
-            5000
+            // Capture has one four-second budget plus at most one second to
+            // release its attachment; keep the native request alive through both.
+            6000
           )
       );
       if (response.ok && response.dataUrl) {
@@ -4053,6 +4151,10 @@ export class ChromeExtensionService {
    * Get the path where the extension should be installed
    */
   getExtensionInstallPath(): string {
+    const preparedPath = getPreparedChromeExtensionPath(PathManager.getUserDataPath());
+    if (preparedPath !== path.join(PathManager.getUserDataPath(), 'chrome-extension')) {
+      return preparedPath;
+    }
     return this.storageManager.getFullFilePath(['chrome-extension'], {
       ensureDirectory: true,
     });

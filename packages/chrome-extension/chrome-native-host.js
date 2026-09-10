@@ -1626,6 +1626,16 @@ function handleMessage(message) {
       });
       break;
 
+    case 'reloadExtension':
+      forwardMessage({
+        type: 'reloadExtension',
+        expectedExtensionId: message.expectedExtensionId,
+        expectedVersion: message.expectedVersion,
+        requestId: message.requestId,
+        auth: createMessageAuth('reloadExtension'),
+      });
+      break;
+
     case 'status':
       forwardMessage({
         type: 'status',

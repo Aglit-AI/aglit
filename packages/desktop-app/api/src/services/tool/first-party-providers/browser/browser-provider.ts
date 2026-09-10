@@ -424,11 +424,7 @@ export class BrowserProvider {
   }
 
   private isBrowserActionTool(toolName: string): boolean {
-    return (
-      toolName === 'p1_browser' ||
-      toolName === 'p1_browser_session' ||
-      toolName === 'p1_browser_action'
-    );
+    return toolName === 'p1_browser';
   }
 
   private buildBrowserOperationQueueKey(params: {
@@ -441,19 +437,6 @@ export class BrowserProvider {
   }): string | null {
     if (!this.isBrowserActionTool(params.toolName)) {
       return null;
-    }
-    const browserProfileId =
-      typeof params.browserProfileId === 'string' && params.browserProfileId.trim().length > 0
-        ? params.browserProfileId.trim()
-        : null;
-    if (browserProfileId) {
-      if (typeof params.resolvedTabId === 'number' && Number.isFinite(params.resolvedTabId)) {
-        return `profile:${browserProfileId}:tab:${Math.trunc(params.resolvedTabId)}`;
-      }
-      if (typeof params.windowId === 'string' && params.windowId.trim().length > 0) {
-        return `profile:${browserProfileId}:window:${params.windowId.trim()}`;
-      }
-      return `profile:${browserProfileId}:global`;
     }
     if (typeof params.resolvedTabId === 'number' && Number.isFinite(params.resolvedTabId)) {
       // Chrome debugger ownership is per tab, not per agent/session. A session-scoped key lets
@@ -487,7 +470,28 @@ export class BrowserProvider {
     const queueTail = previous.catch(() => undefined).then(() => current);
     this.browserOperationQueueByKey.set(queueKey, queueTail);
     const queuedAtMs = Date.now();
-    await previous.catch(() => undefined);
+    let admissionTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        previous.catch(() => undefined),
+        new Promise<never>((_, reject) => {
+          admissionTimer = setTimeout(() => reject(new Error(
+            `Browser tab queue admission timed out (${queueKey})`
+          )), 8_000);
+        }),
+      ]);
+    } catch (error) {
+      releaseCurrent();
+      // Do not remove a queued lane until its predecessor has settled.
+      void queueTail.then(() => {
+        if (this.browserOperationQueueByKey.get(queueKey) === queueTail) {
+          this.browserOperationQueueByKey.delete(queueKey);
+        }
+      });
+      throw error;
+    } finally {
+      clearTimeout(admissionTimer);
+    }
     const queueWaitMs = Date.now() - queuedAtMs;
     if (queueWaitMs >= 150) {
       console.warn(
@@ -1095,8 +1099,21 @@ export class BrowserProvider {
         );
       }
 
-      // Validate arguments using tool's validation method
+      // Validate arguments before persisted target recovery or browser side effects.
       tool.validateArgs?.(toolArgs);
+      if (!isElectronAutomationActionRuntime && toolArgs.browserType !== 'safari' &&
+          parsedSuppliedTabId !== null && context.sessionId) {
+        const restored = await this.browserService.restoreOwnedExtensionTarget(
+          context.agentId,
+          explicitToolSessionId ?? context.sessionId,
+          parsedSuppliedTabId,
+          requestedWindowId
+        );
+        if (!restored && !['navigate', 'open_tab', 'list', 'list_tabs', 'list_windows', 'list_history']
+          .includes(normalizedRequestedAction)) {
+          throw new Error('No persisted ownership for the requested browser tab in this session; refusing target adoption');
+        }
+      }
 
       // Determine browser profile before picking windowId so we know whether desktop automation is preferred
       const browserProfileId = await this.getBrowserProfileFromAgent(
@@ -1119,7 +1136,7 @@ export class BrowserProvider {
               })
               .catch(() => false)
           : false;
-      const isBrowserSessionTool = toolName === 'p1_browser' || toolName === 'p1_browser_session';
+      const isBrowserSessionTool = toolName === 'p1_browser';
       const sessionOperation =
         isBrowserSessionTool && typeof toolArgs.action === 'string'
           ? toolArgs.action
@@ -1127,8 +1144,10 @@ export class BrowserProvider {
             ? toolArgs.operation
             : undefined;
       const isAttachDebuggerOperation = sessionOperation === 'attach_debugger';
-      if (isAttachDebuggerOperation) {
-        toolArgs.runtime = 'electron-automation';
+      if (isAttachDebuggerOperation && toolArgs.runtime !== 'electron-automation') {
+        throw new Error(
+          'attach_debugger requires explicit runtime electron-automation and an OS window; Chrome recovery uses normal actions with the owned tabId'
+        );
       }
       const isSessionNavigationOperation =
         sessionOperation === 'navigate' ||
@@ -1213,9 +1232,9 @@ export class BrowserProvider {
 
       // Add agent context, session ID, and browser profile to args
       const sessionLookupTarget =
-        !explicitToolSessionId && resolvedBrowserId
+        !explicitToolSessionId && !hasConcreteConversationSession && resolvedBrowserId
           ? resolvedBrowserId
-          : !explicitToolSessionId
+          : !explicitToolSessionId && !hasConcreteConversationSession
             ? suppliedTabTarget
             : undefined;
       const windowScopedSessionId = sessionLookupTarget
@@ -1228,10 +1247,12 @@ export class BrowserProvider {
       const shouldStartFreshSyntheticBrowserSession =
         isBrowserSessionTool &&
         syntheticWebToolBrowserId &&
+        !hasConcreteConversationSession &&
         !explicitToolSessionId &&
         !windowScopedSessionId;
       const resolvedSessionId =
         explicitToolSessionId ||
+        (hasConcreteConversationSession ? context.sessionId : undefined) ||
         (shouldStartFreshNavigationContext || shouldStartFreshSyntheticBrowserSession
           ? this.browserService.generateSessionId()
           : undefined) ||
@@ -1271,6 +1292,7 @@ export class BrowserProvider {
         const ensured = await this.browserService.ensureSessionForAgent({
           sessionId: resolvedSessionId,
           agentId: context.agentId,
+          createNewTab: normalizedRequestedAction === 'open_tab',
           windowId: resolvedBrowserId,
           tabId: resolvedTabId,
           browserProfileId,
@@ -1330,7 +1352,8 @@ export class BrowserProvider {
       }
 
       const shouldKeepBrowserWindowId = Boolean(
-        resolvedBrowserId && (isElectronAutomationRuntime || suppliedTabId)
+        resolvedBrowserId &&
+          (isElectronAutomationRuntime || suppliedTabId || normalizedRequestedAction === 'open_tab')
       );
       const explicitListingWindowId =
         isBrowserAgnosticListingOperation && explicitWindowTarget && !suppliedTabId
@@ -1371,9 +1394,7 @@ export class BrowserProvider {
         if (resolvedTabId !== undefined) {
           (context as ToolExecutionContext).tabId = resolvedTabId;
         }
-        if (resolvedSessionId) {
-          (context as ToolExecutionContext).sessionId = resolvedSessionId;
-        }
+        // Browser routing must never replace the authenticated caller's session identity.
       }
 
       const browserOperationQueueKey = this.buildBrowserOperationQueueKey({
@@ -1475,7 +1496,7 @@ export class BrowserProvider {
       // This ensures screenshots and network dumps are captured for all browser interactions
       if (!result.isError) {
         const activeSessionId = toolArgsWithContext.sessionId ?? context.sessionId;
-        if (activeSessionId) {
+        if (activeSessionId && requestedAction !== 'close_tab') {
           const session =
             this.browserService.getSessionForAgent(
               context.agentId,
@@ -1605,19 +1626,13 @@ export class BrowserProvider {
     sessionId?: string
   ): Promise<Record<string, any> | null> {
     const normalizedToolName = typeof toolName === 'string' ? toolName.trim().toLowerCase() : '';
-    if (
-      !normalizedToolName ||
-      (normalizedToolName !== 'p1_browser' &&
-        normalizedToolName !== 'p1_browser_session' &&
-        normalizedToolName !== 'p1_browser_action' &&
-        !normalizedToolName.startsWith('p1_browser_'))
-    ) {
+    if (normalizedToolName !== 'p1_browser') {
       return null;
     }
 
     const safeArgs = args && typeof args === 'object' ? args : {};
     const action = this.normalizeRequestedAction(safeArgs.action);
-    if (action === 'attach_debugger' || normalizedToolName === 'p1_browser_attach_debugger') {
+    if (action === 'attach_debugger') {
       const attachPreview = await this.buildAttachDebuggerPreview(safeArgs, sessionId);
       if (attachPreview) {
         return attachPreview;

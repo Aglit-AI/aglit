@@ -37,6 +37,7 @@ import {
   BrowserProviderScrollResult,
   BrowserProviderScreenshotResult,
   BrowserProviderJavaScriptResult,
+  BrowserProviderJavaScriptOptions,
   BrowserProviderPageInfo,
   BrowserProviderConsoleLogEntry,
   BrowserProviderNetworkLogEntry,
@@ -1785,7 +1786,8 @@ for _ in 1...${clickCount} {
 
   async executeJavaScript(
     windowId: string,
-    code: string
+    code: string,
+    options?: BrowserProviderJavaScriptOptions
   ): Promise<BrowserProviderJavaScriptResult> {
     const targetNumericId = this.parseWindowNumericId(windowId);
 
@@ -1807,6 +1809,17 @@ for _ in 1...${clickCount} {
 
     const browserType = session?.browserType || (await this.detectRunningBrowser());
     let osaWindowId = session?.osaWindowId;
+    if (options?.tabId !== undefined) {
+      if (
+        !Number.isSafeInteger(options.tabId) || options.tabId <= 0 ||
+        !/^\d+$/.test(windowId.trim()) || !Number.isSafeInteger(targetNumericId) || targetNumericId! <= 0 ||
+        (browserType !== 'chrome' && browserType !== 'edge') || options.frameUrlIncludes
+      ) {
+        return { success: false, error: 'Native JavaScript requires an exact Chrome/Edge window and tab target; frame targeting is unsupported.' };
+      }
+      // Extension window/tab IDs are native Chrome IDs, not CGWindowNumbers.
+      osaWindowId = targetNumericId!;
+    }
 
     // Normalize the code to ensure it returns a value
     const normalized = ensureFinalExpressionReturns(code);
@@ -1849,7 +1862,7 @@ for _ in 1...${clickCount} {
         }
       })()`;
 
-      const rawResult = await this.runAppleScript(commands.executeJs(wrappedCode, osaWindowId));
+      const rawResult = await this.runAppleScript(commands.executeJs(wrappedCode, osaWindowId, options?.tabId));
 
       // Parse the JSON result
       let parsedResult: unknown = rawResult;

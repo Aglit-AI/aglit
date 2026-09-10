@@ -9013,8 +9013,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
             .join('/')
         : '';
       return encodedRest
-        ? `/session-assets/sessions/${encodedSession}/${encodedRest}`
-        : `/session-assets/sessions/${encodedSession}`;
+        ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}`
+        : `/session-assets/${encodedAgent}/${encodedSession}`;
     }
 
     return `${APP_SCHEME}://session/${relative}`;

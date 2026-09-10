@@ -175,7 +175,7 @@ export class BrowserViewTool extends BaseBrowserTool {
     }
 
     const sharedScreenshotPath =
-      this.browserService.toSharedPath(screenshot.screenshotPath) ?? screenshot.screenshotPath;
+      this.browserService.toSessionAssetUri(screenshot.screenshotPath) ?? screenshot.screenshotPath;
 
     const isExtensionSession = this.browserService.isExtensionSession(
       sessionId,
@@ -210,7 +210,7 @@ export class BrowserViewTool extends BaseBrowserTool {
 
     const streamId = isExtensionSession
       ? extensionStreamWindowId
-        ? this.browserService.getExtensionStreamId(extensionStreamWindowId)
+        ? this.browserService.getExtensionStreamId(resolvedTabId ?? extensionStreamWindowId)
         : undefined
       : resolvedWindowId;
 
@@ -264,6 +264,16 @@ export class BrowserViewTool extends BaseBrowserTool {
       typeof pageInfo?.title === 'string' && pageInfo.title.trim().length > 0
         ? pageInfo.title.trim()
         : undefined;
+
+    await this.browserService.publishBrowserViewFrame({
+      sessionId,
+      agentId,
+      windowId: metadataWindowId,
+      tabId: resolvedTabId,
+      screenshotPath: screenshot.screenshotPath,
+      pageUrl: currentPageUrl,
+      pageTitle: currentPageTitle,
+    });
 
     const guidanceLines: string[] = ['🖼️ Captured browser view.'];
     guidanceLines.push(`Proof imageAssetUri: ${sharedScreenshotPath}`);
@@ -339,6 +349,7 @@ export class BrowserViewTool extends BaseBrowserTool {
       result,
       sessionId,
       captureUrl: undefined,
+      skipAutomaticCapture: true,
     };
   }
 }

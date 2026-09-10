@@ -18,6 +18,8 @@ const COMMON_META_KEYS = [
   'windowId',
   'tabId',
   'targetTabId',
+  'executionId',
+  'toolExecutionId',
   'appId',
   'error',
   'frameError',
@@ -199,12 +201,25 @@ export const shapeBrowserActionResponse = (
   }
 
   const originalMeta = isRecord(result._meta) ? result._meta : {};
+  const structured = isRecord(result.structuredContent) ? result.structuredContent : {};
+  const structuredTarget = isRecord(structured.target) ? structured.target : {};
   const nestedResult = isRecord(originalMeta.result) ? originalMeta.result : {};
-  const source = { ...args, ...nestedResult, ...originalMeta };
+  const source = { ...args, ...structured, ...structuredTarget, ...nestedResult, ...originalMeta };
+  const missingOpenedTarget = action === 'open_tab' &&
+    source.tabId === undefined && source.targetTabId === undefined;
+  const failed = result.isError === true || structured.success === false ||
+    nestedResult.success === false || originalMeta.success === false || missingOpenedTarget;
+  if (missingOpenedTarget && !source.error) {
+    source.error = 'Browser open outcome lacks an exact tab ID; do not retry or select another tab.';
+  }
+  const outcome: CallToolResult = failed && !result.isError
+    ? { ...result, isError: true, content: [{ type: 'text', text:
+        asNonEmptyString(source.error) ?? 'Browser runtime reported that the action failed.' }] }
+    : result;
   const proofUri = findScopedProofUri(result, originalMeta);
   const meta: Record<string, unknown> = {
     action,
-    success: result.isError !== true,
+    success: !failed,
   };
   copyDefined(meta, source, COMMON_META_KEYS);
   copyDefined(meta, source, ACTION_META_KEYS[action] ?? []);
@@ -226,7 +241,7 @@ export const shapeBrowserActionResponse = (
     meta.imageAssetUri = proofUri;
   }
 
-  const summary = buildActionSummary(action, source, result);
+  const summary = buildActionSummary(action, source, outcome);
   const content: any[] = summary ? [{ type: 'text', text: summary }] : [];
   if (proofUri) {
     content.push({
@@ -245,7 +260,7 @@ export const shapeBrowserActionResponse = (
   );
   const structuredContent: Record<string, unknown> = {
     action,
-    success: result.isError !== true,
+    success: !failed,
     ...(Object.keys(target).length > 0 ? { target } : {}),
     ...(proofUri ? { imageAssetUri: proofUri } : {}),
     ...(meta.frameError !== undefined ? { frameError: meta.frameError } : {}),
@@ -253,7 +268,7 @@ export const shapeBrowserActionResponse = (
 
   return {
     content,
-    isError: result.isError === true,
+    isError: failed,
     structuredContent,
     _meta: meta,
   };

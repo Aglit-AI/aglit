@@ -30,7 +30,7 @@ interface BrowserAppleScriptCommands {
   navigateTo: (url: string, windowId?: number) => string;
   getUrl: (windowId?: number) => string;
   getTitle: (windowId?: number) => string;
-  executeJs: (code: string, windowId?: number) => string;
+  executeJs: (code: string, windowId?: number, tabId?: number) => string;
   activate: () => string;
   isLoading: (windowId?: number) => string;
   closeWindow: (windowId: number) => string;
@@ -70,9 +70,19 @@ const BROWSER_COMMANDS: Record<SupportedBrowserType, BrowserAppleScriptCommands>
             return title of active tab of theWindow
           end tell`
         : `tell application "Google Chrome" to get title of active tab of front window`,
-    executeJs: (code: string, windowId?: number) => {
+    executeJs: (code: string, windowId?: number, tabId?: number) => {
       const base64 = Buffer.from(code).toString('base64');
       const evalCode = `eval(atob('${base64}'))`;
+      if (tabId !== undefined) {
+        if (!Number.isSafeInteger(tabId) || tabId <= 0 || !Number.isSafeInteger(windowId) || windowId! <= 0) {
+          throw new Error('Explicit browser tab execution requires positive integer window and tab IDs.');
+        }
+        return `tell application "Google Chrome"
+          set theWindow to first window whose id is ${windowId}
+          set theTab to first tab of theWindow whose id is ${tabId}
+          tell theTab to execute javascript "${evalCode}"
+        end tell`;
+      }
       return windowId
         ? `tell application "Google Chrome"
             set theWindow to first window whose id is ${windowId}
@@ -309,9 +319,19 @@ const BROWSER_COMMANDS: Record<SupportedBrowserType, BrowserAppleScriptCommands>
             return title of active tab of theWindow
           end tell`
         : `tell application "Microsoft Edge" to get title of active tab of front window`,
-    executeJs: (code: string, windowId?: number) => {
+    executeJs: (code: string, windowId?: number, tabId?: number) => {
       const base64 = Buffer.from(code).toString('base64');
       const evalCode = `eval(atob('${base64}'))`;
+      if (tabId !== undefined) {
+        if (!Number.isSafeInteger(tabId) || tabId <= 0 || !Number.isSafeInteger(windowId) || windowId! <= 0) {
+          throw new Error('Explicit browser tab execution requires positive integer window and tab IDs.');
+        }
+        return `tell application "Microsoft Edge"
+          set theWindow to first window whose id is ${windowId}
+          set theTab to first tab of theWindow whose id is ${tabId}
+          tell theTab to execute javascript "${evalCode}"
+        end tell`;
+      }
       return windowId
         ? `tell application "Microsoft Edge"
             set theWindow to first window whose id is ${windowId}

@@ -89,13 +89,9 @@ export class CloseTabTool extends BaseBrowserTool {
       }
 
       const result = await this.browserService.closePage(sessionId, tabIndex, { tabId });
-
-      // Get updated tab list
-      const tabs = await this.browserService.getAllPages(sessionId, { includeAllWindows: true });
-      const activeTab = tabs.find(tab => tab.isActive);
-      const resolvedWindowId =
-        typeof activeTab?.windowId === 'number' ? String(activeTab.windowId) : windowId;
-      const resolvedTabId = typeof activeTab?.tabId === 'number' ? activeTab.tabId : tabId;
+      if (!result.success) {
+        throw new Error('Browser runtime did not confirm that the requested tab was closed');
+      }
 
       const tabLabel = typeof tabId === 'number' ? `tabId ${tabId}` : `tabIndex ${tabIndex}`;
       const summary: CallToolResult = {
@@ -106,23 +102,20 @@ export class CloseTabTool extends BaseBrowserTool {
 
 **Closed Tab**: ${tabLabel}
 **Remaining Tabs**: ${result.remainingPages}
-**Browser ID**: ${resolvedWindowId}
+**Browser ID**: ${windowId}
 
-${result.remainingPages > 0 ? 'Browser session continues with remaining tabs.' : 'All tabs have been closed.'}
-
-**Current Tabs**:
-${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} - ${tab.url}`).join('\n')}`,
+${result.remainingPages > 0 ? 'Browser session continues with remaining tabs.' : 'All tabs have been closed.'}`,
           },
         ],
         isError: false,
         _meta: {
           sessionId,
-          windowId: resolvedWindowId,
+          windowId,
           action: 'close_tab',
           closedTabIndex: tabIndex,
-          tabId: resolvedTabId,
+          tabId,
+          targetTabId: tabId !== undefined ? String(tabId) : undefined,
           result,
-          tabs,
         },
       };
       return {
@@ -130,7 +123,7 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
         sessionId,
         // The tab being closed is gone, so a post-action capture would target a different tab.
         // On macOS that capture can surface the Chrome window even when the closed tab was opened
-        // in the background. The close result already contains the updated tab inventory; avoid a
+        // in the background. The close result already confirms the closed target; avoid a
         // misleading capture and preserve the user's foreground application.
         skipAutomaticCapture: true,
       };

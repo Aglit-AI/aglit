@@ -220,6 +220,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     process.env.AGLIT_BROWSER_CAPTURE_DEBUG === '1' ||
     process.env.AGLIT_BROWSER_CAPTURE_DEBUG === 'true';
   private readonly storageManagerRef: FileStorageManager;
+  private readonly browserSessionManager: SessionManager;
   private readonly desktopProvider: DesktopAutomationBrowserProvider;
   private readonly browserProfileServiceRef: BrowserProfileService;
   private readonly windowManagementServiceRef: WindowManagementService;
@@ -262,6 +263,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       windowManagementService
     );
     this.storageManagerRef = storageManager;
+    this.browserSessionManager = sessionManager;
     this.desktopProvider = desktopProvider;
     this.browserProfileServiceRef = browserProfileService;
     this.windowManagementServiceRef = windowManagementService;
@@ -852,6 +854,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       record.windowId = resolvedWindowId;
     }
     this.extensionSessionsByTabId.set(String(nextTabId), sessionId);
+    this.persistExtensionOwnership(record);
   }
 
   private rehydrateExtensionSessionFromTabs(
@@ -871,18 +874,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return record;
     }
 
-    const scriptableTabs = tabs.filter(tab => !this.isExtensionRestrictedUrl(tab.url));
-    const replacement =
-      scriptableTabs.find(tab => tab.active === true) ??
-      scriptableTabs[0] ??
-      tabs.find(tab => tab.active === true) ??
-      tabs[0];
-    if (!replacement) {
-      return record;
-    }
-
-    this.updateExtensionSessionTab(sessionId, replacement.id, replacement.windowId);
-    return this.getExtensionSession(sessionId);
+    // Live inventory proves existence, not ownership. Never recover a missing
+    // owned target by selecting an active or otherwise unrelated tab.
+    return record;
   }
 
   private invalidateExtensionSessionTarget(sessionId: string): void {
@@ -1656,12 +1650,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return false;
     }
 
+    // Retry only failures that establish the script was not dispatched. A timeout or
+    // closed port leaves mutation outcome unknown; replaying could duplicate side effects.
     return (
-      normalized.includes('native messaging timeout') ||
-      normalized.includes('message port closed') ||
       normalized.includes('receiving end does not exist') ||
-      normalized.includes('chrome extension execution failed') ||
-      normalized.includes('extension context invalidated') ||
       normalized.includes('the extensions gallery cannot be scripted')
     );
   }
@@ -1690,6 +1682,87 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     this.desktopSessionsByWindowId.set(canonicalWindowId, sessionId);
   }
 
+  private extensionOwnershipPath(agentId: string, sessionId: string): string {
+    return path.join(
+      this.browserSessionManager.getSessionPath(agentId, sessionId),
+      'browser-target-ownership.json'
+    );
+  }
+
+  private readExtensionOwnership(agentId: string, sessionId: string): ExtensionSessionRecord[] {
+    const file = this.extensionOwnershipPath(agentId, sessionId);
+    if (!fs.existsSync(file)) return [];
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (saved.version !== 1 || !Array.isArray(saved.targets)) {
+      throw new Error('Invalid persisted browser target ownership');
+    }
+    return saved.targets.filter((record: ExtensionSessionRecord) =>
+      record?.agentId === agentId && record.sessionId === sessionId &&
+      record.browserType === 'chrome' && Number.isSafeInteger(record.tabId) &&
+      Number.isSafeInteger(record.browserWindowId) && typeof record.windowId === 'string'
+    );
+  }
+
+  private persistExtensionOwnership(record: ExtensionSessionRecord): void {
+    if (record.browserType !== 'chrome' || !Number.isSafeInteger(record.tabId) ||
+        !Number.isSafeInteger(record.browserWindowId)) return;
+    const file = this.extensionOwnershipPath(record.agentId, record.sessionId);
+    const targets = this.readExtensionOwnership(record.agentId, record.sessionId)
+      .filter(target => target.tabId !== record.tabId);
+    targets.push(record);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const temporary = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, JSON.stringify({ version: 1, targets }), { mode: 0o600 });
+    fs.renameSync(temporary, file);
+  }
+
+  private forgetExtensionOwnership(sessionId: string, tabId: number): void {
+    const record = this.getExtensionSession(sessionId);
+    if (!record || record.browserType !== 'chrome') return;
+    const file = this.extensionOwnershipPath(record.agentId, sessionId);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const targets = this.readExtensionOwnership(record.agentId, sessionId)
+      .filter(target => target.tabId !== tabId);
+    const temporary = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, JSON.stringify({ version: 1, targets }), { mode: 0o600 });
+    fs.renameSync(temporary, file);
+    if (record.tabId === tabId) this.invalidateExtensionSessionTarget(sessionId);
+  }
+
+  /** Reattach only the exact persisted owner/target; live inventory is not ownership. */
+  async restoreOwnedExtensionTarget(
+    agentId: string,
+    sessionId: string,
+    tabId: number,
+    browserWindowId?: string
+  ): Promise<boolean> {
+    const current = this.getExtensionSession(sessionId);
+    if (current?.agentId === agentId && current.tabId === tabId) {
+      this.persistExtensionOwnership(current);
+      return true;
+    }
+    const saved = this.readExtensionOwnership(agentId, sessionId)
+      .find(record => record.tabId === tabId);
+    if (!saved) return false;
+    if (browserWindowId && browserWindowId !== String(saved.browserWindowId) &&
+        browserWindowId !== saved.windowId && browserWindowId !== String(tabId)) {
+      throw new Error('Requested browser window does not match persisted tab ownership');
+    }
+    const otherOwner = this.extensionSessionsByTabId.get(String(tabId));
+    if (otherOwner && otherOwner !== sessionId) {
+      throw new Error('Requested browser tab belongs to another session');
+    }
+    const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+    const live = tabs.find(tab => tab.id === tabId && tab.windowId === saved.browserWindowId);
+    if (!live) throw new Error('Persisted browser target is no longer present; refusing replacement tab');
+    this.trackExtensionSession(sessionId, agentId, saved.windowId, 'chrome',
+      saved.browserProfileId, tabId, saved.browserWindowId, saved.suppressControlIndicator);
+    console.info('[BrowserAutomationService] Restored owned browser target', {
+      agentId, sessionId, tabId, browserWindowId: saved.browserWindowId,
+    });
+    return true;
+  }
+
   private trackExtensionSession(
     sessionId: string,
     agentId: string,
@@ -1698,14 +1771,16 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     browserProfileId?: string,
     tabId?: number,
     browserWindowId?: number,
-    suppressControlIndicator?: boolean
+    suppressControlIndicator?: boolean,
+    allocateNewTarget = false
   ): void {
     if (!agentId) {
       throw new Error('Agent ID is required for extension automation sessions');
     }
 
     const existing = this.extensionSessions.get(sessionId);
-    const resolvedTabId = typeof tabId === 'number' ? tabId : existing?.tabId;
+    const resolvedTabId = allocateNewTarget ? undefined :
+      typeof tabId === 'number' ? tabId : existing?.tabId;
     const resolvedBrowserWindowId =
       typeof browserWindowId === 'number' ? browserWindowId : existing?.browserWindowId;
     const fallbackWindowId = windowId.trim();
@@ -1736,6 +1811,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     if (typeof resolvedTabId === 'number') {
       this.extensionSessionsByTabId.set(String(resolvedTabId), sessionId);
     }
+    this.persistExtensionOwnership(this.extensionSessions.get(sessionId)!);
   }
 
   private untrackDesktopSession(sessionId: string): void {
@@ -2927,6 +3003,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
                 this.withExtensionAvailability({
                   ...controllerMetadata,
                   active: shouldActivate,
+                  windowId: this.getExtensionSession(sessionId)?.browserWindowId,
                 })
               );
         if (!openResult.success || !openResult.tabId) {
@@ -3084,25 +3161,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
               );
             })()
           : this.chromeExtensionService.closeTab(target.id, this.withExtensionAvailability()));
-        const remainingTabs = tabs.length > 0 ? tabs.length - 1 : 0;
-        if (closeResult.success) {
-          const updatedTabs =
-            extensionBrowserType === 'safari'
-              ? await this.listSafariTabs()
-              : await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
-          const targetBrowserWindowId =
-            typeof target.windowId === 'number'
-              ? target.windowId
-              : this.getExtensionSession(sessionId)?.browserWindowId;
-          const active =
-            (typeof targetBrowserWindowId === 'number'
-              ? (updatedTabs.find(tab => tab.windowId === targetBrowserWindowId && tab.active) ??
-                updatedTabs.find(tab => tab.windowId === targetBrowserWindowId))
-              : undefined) ?? updatedTabs.find(tab => tab.active);
-          if (active?.id) {
-            this.updateExtensionSessionTab(sessionId, active.id, active.windowId);
-          }
-        }
+        const remainingTabs = Math.max(0, tabs.length - (closeResult.success ? 1 : 0));
+        // Closing an owned target must never bind its session to another task's tab.
+        if (closeResult.success) this.forgetExtensionOwnership(sessionId, target.id);
         return { success: closeResult.success, remainingPages: remainingTabs };
       }
       case 'playwright':
@@ -3361,6 +3422,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   async ensureSessionForAgent(options: {
     sessionId?: string;
     agentId: string;
+    createNewTab?: boolean;
     windowId?: string;
     tabId?: number;
     browserProfileId?: string;
@@ -3388,6 +3450,30 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     });
     if (!extensionAllowed) {
       this.untrackExtensionSession(sessionId);
+    }
+    if (extensionAllowed && options.createNewTab === true) {
+      // Creation selects a window, not an existing tab. A stale tracked target
+      // must neither block a new allocation nor cause adoption of an ambient tab.
+      const tracked = this.getExtensionSession(sessionId);
+      const tabs = requestedExtensionBrowserType === 'safari'
+        ? await this.listSafariTabs()
+        : await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+      const requestedWindowNumber = requestedWindowId ? Number(requestedWindowId) : undefined;
+      if (requestedWindowId && (!Number.isSafeInteger(requestedWindowNumber) ||
+          !tabs.some(tab => tab.windowId === requestedWindowNumber))) {
+        throw new Error('Requested creation window is not present in the connected browser profile');
+      }
+      const browserWindowId = requestedWindowNumber ??
+        (tabs.some(tab => tab.windowId === tracked?.browserWindowId)
+          ? tracked?.browserWindowId : tabs[0]?.windowId);
+      if (!Number.isSafeInteger(browserWindowId)) {
+        throw new Error('No existing browser window is available for tab creation');
+      }
+      const windowId = String(browserWindowId);
+      this.trackExtensionSession(sessionId, options.agentId, windowId,
+        requestedExtensionBrowserType, options.browserProfileId, undefined,
+        browserWindowId, options.suppressControlIndicator === true, true);
+      return { sessionId, windowId, runtime: 'extension' };
     }
     if (this.hasSession(sessionId)) {
       const trackedSessionInfo = this.getSessionInfo(sessionId);
@@ -4037,7 +4123,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             console.log(
               '🍎 [BrowserAutomationService] Retrying JavaScript via AppleScript fallback after extension failure'
             );
-            return await this.desktopProvider.executeJavaScript(windowId, code);
+            return await this.desktopProvider.executeJavaScript(windowId, code, options);
           } catch (fallbackError) {
             const fallbackMessage =
               fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
@@ -4218,7 +4304,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             '🍎 [BrowserAutomationService] Falling back to AppleScript (enabled by system setting)'
           );
         }
-        return await this.desktopProvider.executeJavaScript(windowId, code);
+        return await this.desktopProvider.executeJavaScript(windowId, code, options);
       } catch {
         // Fall through to generic fallback below.
         console.warn('⚠️ [BrowserAutomationService] AppleScript fallback failed');
@@ -4857,6 +4943,63 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return;
     }
     await this.capturePlaywrightLiveFrame(sessionId, agentId, windowId, toolName);
+  }
+
+  // Publish the explicit view image without capturing again or changing an
+  // existing user-requested continuous stream's lifecycle or controls.
+  async publishBrowserViewFrame(options: {
+    sessionId: string;
+    agentId: string;
+    windowId: string;
+    tabId?: number;
+    screenshotPath: string;
+    pageUrl?: string;
+    pageTitle?: string;
+  }): Promise<void> {
+    const { sessionId, agentId, windowId, tabId, screenshotPath, pageUrl, pageTitle } = options;
+    const extensionSession = this.getExtensionSession(sessionId);
+    const streamId = extensionSession
+      ? this.getExtensionStreamId(tabId ?? windowId)
+      : windowId;
+    const presentation = await this.resolveBrowserStreamPresentation({
+      browserType: extensionSession?.browserType ?? 'chrome',
+      pageUrl,
+      pageTitle,
+    });
+    const timestamp = Date.now();
+    const frames: VisualFrame[] = [{
+      type: 'visual',
+      path: this.toSharedPath(screenshotPath) ?? screenshotPath,
+      timestamp,
+    }];
+    const controller = container.resolve<LiveStreamControllerService>(LiveStreamControllerService);
+    const existing = controller.getStreamState(agentId, sessionId)?.[streamId];
+    const event = {
+      streamId,
+      sessionId,
+      agentId,
+      ...presentation,
+      windowId,
+      ...(tabId === undefined ? {} : { tabId: String(tabId) }),
+      url: pageUrl,
+      tabUrl: pageUrl,
+      timestamp,
+      frames,
+    };
+    await controller.publishEvent(agentId, sessionId, event, { forceFrameBroadcast: true });
+    await controller.persistStreamSnapshot({
+      agentId,
+      sessionId,
+      streamId,
+      streamType: 'browser',
+      snapshot: {
+        ...existing,
+        ...event,
+        createdAt: existing?.createdAt ?? timestamp,
+        updatedAt: timestamp,
+        status: existing?.status ?? 'running',
+      },
+    });
   }
 
   async captureExtensionLiveFrameNow(

@@ -718,6 +718,14 @@ export abstract class BaseBrowserTool extends BaseTool {
       typeof (resultWithCapture._meta as Record<string, unknown> | undefined)?.action === 'string'
         ? ((resultWithCapture._meta as Record<string, unknown>).action as string).trim()
         : '';
+    // A closed tab has no post-action proof surface. Do not start or sample another tab's stream.
+    if (actionType === 'close_tab') {
+      return shapeBrowserReadResponse(
+        this.stripScreenshotMetadata(resultWithCapture),
+        args,
+        runResult.sessionId
+      );
+    }
     const isHistoryOnlyAction = actionType === 'list_history';
     if (isHistoryOnlyAction) {
       // History listing is profile-scoped read-only metadata; never open/annotate live streams for it.
@@ -741,8 +749,11 @@ export abstract class BaseBrowserTool extends BaseTool {
       );
     }
 
-    // Start browser stream BEFORE annotation so the stream exists when we try to annotate
-    await this.ensureBrowserStreamStarted(resultWithCapture, runResult.sessionId, args, context);
+    // Explicit views already publish their image. Respect capture suppression here
+    // too: starting an annotation stream otherwise takes another screenshot.
+    if (!runResult.skipAutomaticCapture) {
+      await this.ensureBrowserStreamStarted(resultWithCapture, runResult.sessionId, args, context);
+    }
 
     const annotatedResult = await this.annotateBrowserAction(
       resultWithCapture,
@@ -751,13 +762,15 @@ export abstract class BaseBrowserTool extends BaseTool {
       context
     );
 
-    const resultWithFrame = await this.attachLatestFramePreview(
-      annotatedResult,
-      args,
-      context,
-      runResult.sessionId,
-      actionStartedAt
-    );
+    const resultWithFrame = runResult.skipAutomaticCapture
+      ? annotatedResult
+      : await this.attachLatestFramePreview(
+          annotatedResult,
+          args,
+          context,
+          runResult.sessionId,
+          actionStartedAt
+        );
 
     return shapeBrowserReadResponse(
       this.stripScreenshotMetadata(resultWithFrame),
@@ -834,13 +847,10 @@ export abstract class BaseBrowserTool extends BaseTool {
     const agentId = args?.agentId || (runResult.result._meta as any)?.agentId;
     const rawWindowId = args?.windowId ?? (runResult.result._meta as any)?.windowId;
     const windowId = typeof rawWindowId === 'number' ? String(rawWindowId) : rawWindowId;
-    const isExtensionSession =
-      !!agentId &&
-      sessionIds.some(id => id && this.browserService.isExtensionSession(id, agentId, windowId));
     const shouldCapture =
       hasSession &&
       !runResult.result.isError &&
-      (!runResult.skipAutomaticCapture || isExtensionSession);
+      !runResult.skipAutomaticCapture;
 
     if (!shouldCapture) {
       return entriesMap.size > 0
