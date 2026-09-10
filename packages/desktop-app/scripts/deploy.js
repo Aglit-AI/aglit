@@ -1596,10 +1596,30 @@ function assertNoForbiddenManagedMacExecutableDirEntries(appPath) {
   }
 }
 
+function verifyManagedBundleIsolation(appPath, { stripSource = false } = {}) {
+  const script = path.resolve(__dirname, '../../../scripts/deploy/managed-demo-isolation.py');
+  const output = execFileSync(
+    'python3',
+    [script, stripSource ? '--strip-source' : '--bundle-only', appPath],
+    { encoding: 'utf8', timeout: 120_000 }
+  );
+  const result = JSON.parse(output);
+  if (result.bundleIsolationVerified !== true) {
+    throw new Error('Managed payload contains first-party source or could not be audited.');
+  }
+  log(
+    stripSource
+      ? `Removed ${result.removedFiles} first-party source/map files from staged bundle before signing.`
+      : 'Managed payload source isolation verified locally before upload.'
+  );
+  return result;
+}
+
 function signManagedMacBundleForTcc(appPath) {
   if (process.platform !== 'darwin') {
     throw new Error('Managed macOS bundle signing is only supported on macOS.');
   }
+  verifyManagedBundleIsolation(appPath, { stripSource: true });
   removeForbiddenManagedMacExecutableDirEntries(appPath);
   assertNoForbiddenManagedMacExecutableDirEntries(appPath);
   if (hasStableManagedMacTccSignature(appPath)) {
@@ -1679,9 +1699,6 @@ function signManagedMacBundleForTcc(appPath) {
 function ensureManagedMacPayloadSignedForTcc(payloadsByPlatform) {
   const macPayload = payloadsByPlatform?.mac;
   if (macPayload?.patchMode === 'unpacked-runtime-only') {
-    return payloadsByPlatform;
-  }
-  if (macPayload?.signedForStableTcc) {
     return payloadsByPlatform;
   }
   const sourceApp = normalizeOptionalString(macPayload?.sourceApp);
@@ -5253,6 +5270,7 @@ async function prepareManagedMacSecureReleaseArtifact({ appPath, releaseDir, ver
   const manifestPath = path.join(stageDir, manifestName);
   const metadataPath = path.join(stageDir, 'latest.json');
 
+  verifyManagedBundleIsolation(appPath);
   log('Preparing the private managed macOS latest payload for R2 host fan-out...');
   createManagedMacZipArchive({ appPath, archivePath });
   const manifest = await writeManagedMacSecureReleaseManifest({
@@ -8164,6 +8182,7 @@ async function packageManagedMacBundle({
     throw new Error(`Managed rollout bundle missing: ${appPath}`);
   }
 
+  verifyManagedBundleIsolation(appPath, { stripSource: true });
   await validateManagedMacBundle({ releaseDir });
   writeManagedMacBundleMetadata({
     releaseDir,
@@ -11293,6 +11312,10 @@ async function main() {
         return;
       }
 
+      if (payloadsByPlatform.mac?.sourceApp) {
+        verifyManagedBundleIsolation(payloadsByPlatform.mac.sourceApp);
+      }
+
       const shouldPublishManagedMacSecureFeed =
         !managedUnpackedRuntimeOnly ||
         (process.env.AGLIT_MANAGED_FAST_PUBLISH_SECURE_FEED || '').trim() === '1';
@@ -11576,6 +11599,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  verifyManagedBundleIsolation,
   main,
   runChecks,
   bumpVersion,

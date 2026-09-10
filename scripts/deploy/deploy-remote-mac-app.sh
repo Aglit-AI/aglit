@@ -312,6 +312,29 @@ resolved_host_json="$(
   node --experimental-strip-types "$ROOT_DIR/scripts/deploy/managed-device-registry.mts" "${resolve_args[@]}"
 )"
 
+DEMO_CLEAN_REPLACEMENT_VERIFIED=0
+# Reject a leaking demo artifact locally, before host cache/R2 download or guest copy.
+# Remote staged validation remains defense in depth, not the first source boundary.
+if [[ "$(printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const host = JSON.parse(fs.readFileSync(0, "utf8"));
+process.stdout.write(String([...(host.guestTargets || []), ...(host.hostTargets || [])]
+  .some(target => target.sourceAccess === "demo-only")));
+')" == "true" ]]; then
+  python3 "$ROOT_DIR/scripts/deploy/managed-demo-isolation.py" --bundle-only "$SOURCE_APP"
+  if [[ "$DELTA_JS_ONLY" != "0" || "$DELTA_UNPACKED_RUNTIME_ONLY" != "0" || "$SIGN_STAGED_APP" != "0" ]]; then
+    echo "Demo source remediation requires a complete locally signed replacement with --no-sign." >&2
+    exit 1
+  fi
+  /usr/bin/codesign --verify --deep --strict "$SOURCE_APP"
+  demo_signature="$(/usr/bin/codesign -dv --verbose=2 "$SOURCE_APP" 2>&1)"
+  if [[ "$demo_signature" != *"TeamIdentifier=8DVJD3J343"* || "$demo_signature" != *"Authority=Developer ID Application: Aglit AI"* ]]; then
+    echo "Demo replacement must have the Aglit Developer ID signature." >&2
+    exit 1
+  fi
+  DEMO_CLEAN_REPLACEMENT_VERIFIED=1
+fi
+
 TAILSCALE_HOST="$(
   printf '%s' "$resolved_host_json" | node -e '
 const fs = require("fs");
@@ -328,7 +351,7 @@ process.stdout.write(raw.replace(/[^A-Za-z0-9._-]+/g, "-"));
 '
 )"
 GUEST_TARGETS_B64="$(
-  printf '%s' "$resolved_host_json" | ROOT_DIR="$ROOT_DIR" node -e '
+  printf '%s' "$resolved_host_json" | ROOT_DIR="$ROOT_DIR" DEMO_CLEAN_REPLACEMENT_VERIFIED="$DEMO_CLEAN_REPLACEMENT_VERIFIED" node -e '
 const fs = require("fs");
 const path = require("path");
 const data = JSON.parse(fs.readFileSync(0, "utf8"));
@@ -351,6 +374,8 @@ if (signingKeychainPath) {
   signingKeychainBase64 = fs.readFileSync(resolved).toString("base64");
 }
 for (const target of targets) {
+  target.demoCleanReplacementVerified = target.sourceAccess === "demo-only" &&
+    process.env.DEMO_CLEAN_REPLACEMENT_VERIFIED === "1";
   const deviceId = typeof target.deviceId === "string" ? target.deviceId.trim() : "";
   if (!deviceId) continue;
   if (signingKeychainBase64) {
@@ -5784,13 +5809,59 @@ def configure_guest_demo_model_provider(vm_name, guest):
         raise RuntimeError('Demo model-provider setup is missing; refusing rollout')
     tart_python(vm_name, [], base64.b64decode(script_b64), timeout=60)
 
-def verify_guest_demo_isolation(vm_name, guest, app_path=None):
+def verify_guest_demo_isolation(vm_name, guest, app_path=None, replacement_preflight=False):
     if guest.get('sourceAccess') != 'demo-only':
         return
     script_b64 = guest.get('demoIsolationScriptBase64')
     if not script_b64:
         raise RuntimeError('Demo isolation audit is missing; refusing rollout')
-    tart_python(vm_name, [app_path] if app_path else [], base64.b64decode(script_b64), timeout=90)
+    args = [app_path] if app_path else []
+    if replacement_preflight:
+        if guest.get('demoCleanReplacementVerified') is not True:
+            raise RuntimeError('Demo migration requires a locally audited full signed replacement')
+        args.append('--clean-replacement-preflight')
+    result = tart_python(vm_name, args, base64.b64decode(script_b64), timeout=90)
+    if replacement_preflight:
+        guest['demoSourceRemediationRequired'] = json.loads(result.stdout.decode('utf-8')).get('cleanReplacementRequired') is True
+
+def complete_guest_demo_replacement(vm_name, guest, generation_app_path, generation_id, backup_app, canonical_replaced=False):
+    if guest.get('sourceAccess') != 'demo-only':
+        return
+    verify_guest_demo_isolation(vm_name, guest, generation_app_path)
+    if guest.get('demoSourceRemediationRequired') and not canonical_replaced:
+        if not allow_active_webrtc_promotion:
+            raise RuntimeError('Demo source remediation needs the existing explicit supervisor maintenance handoff')
+        port = int(guest.get('supervisorPort') or 49118)
+        handoff = preflight_managed_supervisor_handoff(vm_name, generation_app_path, port, generation_id)
+        fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+        # The replacement generation is already healthy. Move the controller through
+        # the existing verified handoff before refreshing its old canonical bundle.
+        set_managed_supervisor_app_path(vm_name, generation_app_path)
+        restart_supervisor(vm_name, port)
+        verify_managed_supervisor_handoff(vm_name, port, generation_id, fingerprint)
+        refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(
+            vm_name, generation_app_path, target_app, backup_app
+        )
+        verify_guest_demo_isolation(vm_name, guest, target_app)
+        set_managed_supervisor_app_path(vm_name, target_app)
+        restart_supervisor(vm_name, port)
+        verify_managed_supervisor_handoff(vm_name, port, generation_id, fingerprint)
+    verify_guest_demo_isolation(vm_name, guest, target_app)
+
+
+def prune_guest_demo_source_bundles(vm_name, guest):
+    if guest.get('sourceAccess') != 'demo-only':
+        return
+    try:
+        tart_python(vm_name, [
+            '--deploy-root', deploy_root, '--apply', '--keep', '1', '--min-age-seconds', '60',
+            '--demo-source-audit-base64', guest['demoIsolationScriptBase64'],
+        ], base64.b64decode(managed_macos_retention_script_b64), timeout=180)
+        verify_guest_demo_isolation(vm_name, guest, target_app)
+    except Exception as exc:
+        # Keep the newly verified runtime serving. Source cleanup may not delete
+        # bundles still held by a provider, native bridge, or persisted session.
+        raise SystemExit('Demo isolation pending: protected old source bundles remain; clean runtime preserved') from exc
 
 def seed_guest_device_identity(vm_name, guest):
     identity = guest.get('deviceIdentity') or {}
@@ -6446,14 +6517,15 @@ try:
             guest_lock_acquired = True
             active_guest_locks.add((vm_name, slug))
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
-            verify_guest_demo_isolation(vm_name, guest)
+            verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
             configure_guest_demo_model_provider(vm_name, guest)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
             seed_guest_signing_keychain(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
             install_chrome_file_url_policy(vm_name)
-            remove_guest_duplicate_apps(vm_name, target_app)
+            if guest.get('sourceAccess') != 'demo-only':
+                remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)
             if target_exists:
                 supervisor_recovery_required = not ensure_guest_managed_supervisor_preflight(
@@ -6482,7 +6554,8 @@ try:
             else:
                 missing_active_recovery_base = False
                 try:
-                    prune_guest_deploy_cache(vm_name, stage_dir)
+                    if guest.get('sourceAccess') != 'demo-only':
+                        prune_guest_deploy_cache(vm_name, stage_dir)
                 except Exception as exc:
                     print(f'warning: guest deploy cache prune failed; continuing rollout: {exc}')
                 free_kib = guest_free_kib(vm_name)
@@ -6848,13 +6921,18 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                     guest.get('managedWorkspaceIds') or [],
                     preserve_running_supervisor=True,
                 )
+            if guest.get('sourceAccess') == 'demo-only':
+                complete_guest_demo_replacement(vm_name, guest, generation_app_path, generation_id, backup_app,
+                                                canonical_replaced=supervised_canonical_replaced)
             elapsed_ms = int((time.time() - started_at) * 1000)
             print(f'guest deploy succeeded in {elapsed_ms / 1000:.1f}s')
             if guest_lock_acquired:
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
+            prune_guest_demo_source_bundles(vm_name, guest)
             try:
-                schedule_guest_deploy_cache_prune(vm_name)
+                if guest.get('sourceAccess') != 'demo-only':
+                    schedule_guest_deploy_cache_prune(vm_name)
             except Exception as exc:
                 print(f'warning: unable to schedule guest deploy cache prune: {exc}')
             results.append({
@@ -6911,6 +6989,8 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                         ''',
                         timeout=20,
                     )
+                    complete_guest_demo_replacement(vm_name, guest, generation_app_path, requested_generation_id, backup_app,
+                                                    canonical_replaced=supervised_canonical_replaced)
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(
                         'supervised promotion transport failed after commit; recovered exact '
@@ -6919,8 +6999,10 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                     if guest_lock_acquired:
                         release_guest_deploy_lock(vm_name, slug)
                         guest_lock_acquired = False
+                    prune_guest_demo_source_bundles(vm_name, guest)
                     try:
-                        schedule_guest_deploy_cache_prune(vm_name)
+                        if guest.get('sourceAccess') != 'demo-only':
+                            schedule_guest_deploy_cache_prune(vm_name)
                     except Exception as cleanup_exc:
                         print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                     results.append({
@@ -6942,13 +7024,16 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                     target_app,
                     stage_app,
                 ):
+                    complete_guest_demo_replacement(vm_name, guest, target_app, '', backup_app, canonical_replaced=True)
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
                     if guest_lock_acquired:
                         release_guest_deploy_lock(vm_name, slug)
                         guest_lock_acquired = False
+                    prune_guest_demo_source_bundles(vm_name, guest)
                     try:
-                        schedule_guest_deploy_cache_prune(vm_name)
+                        if guest.get('sourceAccess') != 'demo-only':
+                            schedule_guest_deploy_cache_prune(vm_name)
                     except Exception as cleanup_exc:
                         print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                     results.append({
@@ -10505,13 +10590,59 @@ def configure_guest_demo_model_provider(vm_name, guest):
         raise RuntimeError('Demo model-provider setup is missing; refusing rollout')
     tart_python(vm_name, [], base64.b64decode(script_b64), timeout=60)
 
-def verify_guest_demo_isolation(vm_name, guest, app_path=None):
+def verify_guest_demo_isolation(vm_name, guest, app_path=None, replacement_preflight=False):
     if guest.get('sourceAccess') != 'demo-only':
         return
     script_b64 = guest.get('demoIsolationScriptBase64')
     if not script_b64:
         raise RuntimeError('Demo isolation audit is missing; refusing rollout')
-    tart_python(vm_name, [app_path] if app_path else [], base64.b64decode(script_b64), timeout=90)
+    args = [app_path] if app_path else []
+    if replacement_preflight:
+        if guest.get('demoCleanReplacementVerified') is not True:
+            raise RuntimeError('Demo migration requires a locally audited full signed replacement')
+        args.append('--clean-replacement-preflight')
+    result = tart_python(vm_name, args, base64.b64decode(script_b64), timeout=90)
+    if replacement_preflight:
+        guest['demoSourceRemediationRequired'] = json.loads(result.stdout.decode('utf-8')).get('cleanReplacementRequired') is True
+
+def complete_guest_demo_replacement(vm_name, guest, generation_app_path, generation_id, backup_app, canonical_replaced=False):
+    if guest.get('sourceAccess') != 'demo-only':
+        return
+    verify_guest_demo_isolation(vm_name, guest, generation_app_path)
+    if guest.get('demoSourceRemediationRequired') and not canonical_replaced:
+        if not allow_active_webrtc_promotion:
+            raise RuntimeError('Demo source remediation needs the existing explicit supervisor maintenance handoff')
+        port = int(guest.get('supervisorPort') or 49118)
+        handoff = preflight_managed_supervisor_handoff(vm_name, generation_app_path, port, generation_id)
+        fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+        # The replacement generation is already healthy. Move the controller through
+        # the existing verified handoff before refreshing its old canonical bundle.
+        set_managed_supervisor_app_path(vm_name, generation_app_path)
+        restart_supervisor(vm_name, port)
+        verify_managed_supervisor_handoff(vm_name, port, generation_id, fingerprint)
+        refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(
+            vm_name, generation_app_path, target_app, backup_app
+        )
+        verify_guest_demo_isolation(vm_name, guest, target_app)
+        set_managed_supervisor_app_path(vm_name, target_app)
+        restart_supervisor(vm_name, port)
+        verify_managed_supervisor_handoff(vm_name, port, generation_id, fingerprint)
+    verify_guest_demo_isolation(vm_name, guest, target_app)
+
+
+def prune_guest_demo_source_bundles(vm_name, guest):
+    if guest.get('sourceAccess') != 'demo-only':
+        return
+    try:
+        tart_python(vm_name, [
+            '--deploy-root', deploy_root, '--apply', '--keep', '1', '--min-age-seconds', '60',
+            '--demo-source-audit-base64', guest['demoIsolationScriptBase64'],
+        ], base64.b64decode(managed_macos_retention_script_b64), timeout=180)
+        verify_guest_demo_isolation(vm_name, guest, target_app)
+    except Exception as exc:
+        # Keep the newly verified runtime serving. Source cleanup may not delete
+        # bundles still held by a provider, native bridge, or persisted session.
+        raise SystemExit('Demo isolation pending: protected old source bundles remain; clean runtime preserved') from exc
 
 def seed_guest_device_identity(vm_name, guest):
     identity = guest.get('deviceIdentity') or {}
@@ -11164,14 +11295,15 @@ try:
             guest_lock_acquired = True
             active_guest_locks.add((vm_name, slug))
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
-            verify_guest_demo_isolation(vm_name, guest)
+            verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
             configure_guest_demo_model_provider(vm_name, guest)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
             seed_guest_signing_keychain(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
             install_chrome_file_url_policy(vm_name)
-            remove_guest_duplicate_apps(vm_name, target_app)
+            if guest.get('sourceAccess') != 'demo-only':
+                remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)
             if target_exists:
                 supervisor_recovery_required = not ensure_guest_managed_supervisor_preflight(
@@ -11199,7 +11331,8 @@ try:
                 use_asar_patch = False
             else:
                 try:
-                    prune_guest_deploy_cache(vm_name, stage_dir)
+                    if guest.get('sourceAccess') != 'demo-only':
+                        prune_guest_deploy_cache(vm_name, stage_dir)
                 except Exception as exc:
                     print(f'warning: guest deploy cache prune failed; continuing rollout: {exc}')
                 free_kib = guest_free_kib(vm_name)
@@ -11563,13 +11696,18 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                     guest.get('managedWorkspaceIds') or [],
                     preserve_running_supervisor=True,
                 )
+            if guest.get('sourceAccess') == 'demo-only':
+                complete_guest_demo_replacement(vm_name, guest, generation_app_path, generation_id, backup_app,
+                                                canonical_replaced=supervised_canonical_replaced)
             elapsed_ms = int((time.time() - started_at) * 1000)
             print(f'guest deploy succeeded in {elapsed_ms / 1000:.1f}s')
             if guest_lock_acquired:
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
+            prune_guest_demo_source_bundles(vm_name, guest)
             try:
-                schedule_guest_deploy_cache_prune(vm_name)
+                if guest.get('sourceAccess') != 'demo-only':
+                    schedule_guest_deploy_cache_prune(vm_name)
             except Exception as exc:
                 print(f'warning: unable to schedule guest deploy cache prune: {exc}')
             results.append({
@@ -11626,6 +11764,8 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                         ''',
                         timeout=20,
                     )
+                    complete_guest_demo_replacement(vm_name, guest, generation_app_path, requested_generation_id, backup_app,
+                                                    canonical_replaced=supervised_canonical_replaced)
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(
                         'supervised promotion transport failed after commit; recovered exact '
@@ -11634,8 +11774,10 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                     if guest_lock_acquired:
                         release_guest_deploy_lock(vm_name, slug)
                         guest_lock_acquired = False
+                    prune_guest_demo_source_bundles(vm_name, guest)
                     try:
-                        schedule_guest_deploy_cache_prune(vm_name)
+                        if guest.get('sourceAccess') != 'demo-only':
+                            schedule_guest_deploy_cache_prune(vm_name)
                     except Exception as cleanup_exc:
                         print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                     results.append({
@@ -11657,13 +11799,16 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                     target_app,
                     stage_app,
                 ):
+                    complete_guest_demo_replacement(vm_name, guest, target_app, '', backup_app, canonical_replaced=True)
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
                     if guest_lock_acquired:
                         release_guest_deploy_lock(vm_name, slug)
                         guest_lock_acquired = False
+                    prune_guest_demo_source_bundles(vm_name, guest)
                     try:
-                        schedule_guest_deploy_cache_prune(vm_name)
+                        if guest.get('sourceAccess') != 'demo-only':
+                            schedule_guest_deploy_cache_prune(vm_name)
                     except Exception as cleanup_exc:
                         print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                     results.append({
@@ -11778,6 +11923,32 @@ finally:
 print(json.dumps({'results': results}, indent=2))
 PY
   } | ssh "$TAILSCALE_HOST" "$remote_env_cmd"
+fi
+
+# Only after all demo guests completed strict promotion and retained-source checks,
+# remove the exact obsolete transfer archive that R2-based cache replacement leaves behind.
+if [[ "$DEMO_CLEAN_REPLACEMENT_VERIFIED" == "1" ]]; then
+  run_host_shell "
+set -eu
+cache=$(shell_quote "$host_payload_cache_root")
+test ! -L $(shell_quote "$DEPLOY_ROOT")
+test ! -L \"\$cache\"
+archive=\"\$cache/.$host_payload_name.bundle.tar.gz\"
+test ! -L \"\$archive\"
+if [ -f \"\$archive\" ]; then
+  error_file=\$(mktemp \"\$cache/.demo-cache-audit.XXXXXX\")
+  trap 'rm -f \"\$error_file\"' EXIT
+  set +e
+  /usr/sbin/lsof -nP -- \"\$archive\" >/dev/null 2>\"\$error_file\"
+  inventory_status=\$?
+  set -e
+  if [ -s \"\$error_file\" ] || [ \"\$inventory_status\" != 1 ]; then
+    echo 'Demo isolation pending: previous transport archive is open or inventory failed' >&2
+    exit 1
+  fi
+  rm -f \"\$archive\" \"\$archive.sha256\"
+fi
+"
 fi
 
 trap - ERR

@@ -184,7 +184,7 @@ def references_path(references, candidate):
 
 
 def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
-          get_references=runtime_references, now=None):
+          get_references=runtime_references, now=None, source_audit=None):
     root = Path(root).absolute()
     generations = root / "generations"
     if root.is_symlink() or generations.is_symlink() or root.resolve() != root:
@@ -205,10 +205,26 @@ def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
          if not p.is_symlink() and p.is_dir() and GENERATION.fullmatch(p.name)),
         key=lambda p: p.stat().st_mtime, reverse=True,
     )
-    newest = set(candidates[:keep])
+    if source_audit is not None:
+        retained_paths = list(generations.iterdir()) + list((root / 'backups').glob('*')) + list(root.glob('deploy-*.stage'))
+        if any(p.is_symlink() for p in retained_paths):
+            raise RuntimeError('Symlinked retained artifact; refusing demo cleanup')
+        candidates.extend(p for p in (root / 'backups').glob('Aglit AI-deploy-*.app')
+                          if p.is_dir() and not p.is_symlink())
+        candidates.extend(p for p in root.glob('deploy-*.stage')
+                          if p.is_dir() and not p.is_symlink())
+    newest = set(candidates[:keep]) if source_audit is None else set()
     results = []
     for candidate in candidates:
         reason = None
+        direct_app = candidate.parent == root / 'backups'
+        app = candidate if direct_app else candidate / 'Aglit AI.app'
+        if source_audit is not None:
+            findings = set(source_audit(app)['findings'])
+            if findings - {'first_party_source_map', 'first_party_typescript_source'}:
+                raise RuntimeError('Unreadable or unsafe retained bundle; refusing demo cleanup')
+            if not findings:
+                continue
         if candidate in newest:
             reason = "newest-generation"
         elif now - candidate.stat().st_mtime < min_age_seconds:
@@ -219,9 +235,9 @@ def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
             reason = "live-process-or-open-file"
         elif references_path(links, candidate):
             reason = "persistent-session-symlink"
-        elif set(p.name for p in candidate.iterdir()) != {"Aglit AI.app"}:
+        elif not direct_app and set(p.name for p in candidate.iterdir()) != {"Aglit AI.app"}:
             reason = "unexpected-generation-content"
-        elif (candidate / "Aglit AI.app").is_symlink():
+        elif app.is_symlink():
             reason = "symlinked-application"
         elif contains_session_data(candidate):
             reason = "embedded-session-data-needs-migration"
@@ -251,6 +267,7 @@ def main():
     parser.add_argument("--apply", action="store_true", help="Delete eligible bundles; default is dry run")
     parser.add_argument("--keep", type=int, default=1)
     parser.add_argument("--min-age-seconds", type=int, default=3600)
+    parser.add_argument("--demo-source-audit-base64")
     args = parser.parse_args()
     # flock is crash-safe and separate from the scheduler's coalescing lock.
     root = Path(args.deploy_root).absolute()
@@ -258,7 +275,16 @@ def main():
         raise RuntimeError("Deploy root must not be a symlink")
     with (root / ".generation-retention.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        prune(root, apply=args.apply, keep=args.keep, min_age_seconds=args.min_age_seconds)
+        source_audit = None
+        if args.demo_source_audit_base64:
+            import base64
+            namespace = {'__name__': 'managed_demo_isolation'}
+            exec(compile(base64.b64decode(args.demo_source_audit_base64), '<demo-audit>', 'exec'), namespace)
+            source_audit = namespace['audit_bundle']
+        results = prune(root, apply=args.apply, keep=args.keep, min_age_seconds=args.min_age_seconds,
+                        source_audit=source_audit)
+        if source_audit is not None and any(record['action'] != 'removed' for record in results):
+            raise SystemExit('Demo isolation pending: retained source bundle still has protected references or is too recent')
 
 
 if __name__ == "__main__":

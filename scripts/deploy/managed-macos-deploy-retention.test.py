@@ -46,6 +46,32 @@ class RetentionTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return retention.prune(self.root, **options)
 
+    def test_demo_cleanup_removes_only_source_artifacts_and_keeps_live_backup(self):
+        def source_audit(app):
+            return {'findings': ['first_party_typescript_source'] if (app / 'source.ts').exists() else []}
+        (self.old / 'Aglit AI.app/source.ts').write_text('old source')
+        backup = self.root / 'backups/Aglit AI-deploy-20260901-000000-test.app'
+        backup.mkdir(parents=True)
+        (backup / 'source.ts').write_text('old source')
+        os.utime(backup, (1, 1))
+        results = self.run_prune(source_audit=source_audit, get_references=lambda: str(backup) + '/Contents/MacOS/Aglit AI')
+        self.assertFalse(self.old.exists())
+        self.assertTrue(backup.exists())
+        self.assertTrue(self.active.exists())
+        self.assertTrue(any(r.get('reason') == 'live-process-or-open-file' for r in results))
+        self.run_prune(source_audit=source_audit)
+        self.assertFalse(backup.exists())
+        self.assertEqual(self.history.read_text(), 'preserve native resume history\n')
+
+    def test_demo_cleanup_rejects_unreadable_or_symlinked_retained_artifacts(self):
+        with self.assertRaisesRegex(RuntimeError, 'Unreadable'):
+            self.run_prune(source_audit=lambda _: {'findings': ['runtime_archive_inventory_unavailable']})
+        self.assertTrue(self.old.exists())
+        (self.root / 'backups').mkdir()
+        (self.root / 'backups/Aglit AI-deploy-hidden.app').symlink_to(self.old, target_is_directory=True)
+        with self.assertRaisesRegex(RuntimeError, 'Symlinked'):
+            self.run_prune(source_audit=lambda _: {'findings': []})
+
     def test_removes_only_unused_bundle_preserving_history_and_current(self):
         self.run_prune()
         self.assertFalse(self.old.exists())
