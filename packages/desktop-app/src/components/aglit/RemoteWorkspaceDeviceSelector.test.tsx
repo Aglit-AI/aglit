@@ -9,7 +9,6 @@ import { describe, expect, it, jest } from '@jest/globals';
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from './RemoteWorkspaceDeviceSelector';
 
-
 jest.mock('@/config/api', () => ({
   buildRemoteAccessViewPath: jest.fn(
     (deviceId: string, workspaceId: string, options?: { page?: string }) =>
@@ -168,31 +167,46 @@ const renderEmployeeSelector = async ({
 
 describe('RemoteWorkspaceDeviceSelector employee options', () => {
   it('groups teams with their manager first and explicit role labels', async () => {
-    const workspace = createWorkspace({ id: 'teams', slug: 'teams', companyId: 'aglit.ai', companyName: 'Aglit' });
+    const workspace = createWorkspace({
+      id: 'teams',
+      label: 'Teams',
+      slug: 'teams',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit',
+    });
     const devices = [
       ['Agle', 'squad', 'Aglit Squad', 'IC'],
       ['Mike', 'squad', 'Aglit Squad', 'Manager'],
       ['Brian', 'demo', 'Demo Team', 'IC'],
       ['Milly', 'demo', 'Demo Team', 'Manager'],
-    ].map(([name, id, teamName, role]) => createManagedDevice({
-      deviceId: name, deviceName: name,
-      employeeTeam: { id, name: teamName, role: role as 'IC' | 'Manager' },
-      attachedDevices: name === 'Agle' ? [
-        { deviceId: 'iphone', displayName: 'iPhone', platform: 'ios' },
-        { deviceId: 'android', displayName: 'Pixel XL', platform: 'android' },
-      ] : undefined,
-      managedWorkspaces: [{ workspaceId: workspace.id, slug: workspace.slug }],
-    }));
+    ].map(([name, id, teamName, role]) =>
+      createManagedDevice({
+        deviceId: name,
+        deviceName: name,
+        employeeTeam: { id, name: teamName, role: role as 'IC' | 'Manager' },
+        attachedDevices:
+          name === 'Agle'
+            ? [
+                { deviceId: 'iphone', displayName: 'iPhone', platform: 'ios' },
+                { deviceId: 'android', displayName: 'Pixel XL', platform: 'android' },
+              ]
+            : undefined,
+        managedWorkspaces: [{ workspaceId: workspace.id, slug: workspace.slug }],
+      })
+    );
     const { host, cleanup } = await renderEmployeeSelector({ devices, workspaces: [workspace] });
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]');
     expect(trigger?.textContent).toContain('Employee');
     expect(trigger?.textContent).not.toMatch(/\((Manager|IC)\)/);
-    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click(); });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
     expect(host.textContent).toContain('Aglit Squad');
     expect(host.textContent).toContain('Demo Team');
     expect(host.textContent).toContain('Mac · iPhone · Pixel XL');
     const names = Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href]')).map(row =>
-      row.querySelector<HTMLElement>('.font-semibold')?.textContent?.trim());
+      row.querySelector<HTMLElement>('.font-semibold')?.textContent?.trim()
+    );
     expect(names).toEqual(['Mike (Manager)', 'Agle (IC)', 'Milly (Manager)', 'Brian (IC)']);
     cleanup();
   });

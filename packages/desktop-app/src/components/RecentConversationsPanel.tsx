@@ -1389,8 +1389,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         executionStatus,
         hasPendingApproval: summary.hasPendingApproval === true,
         awaitingUserMessage:
-          summary.awaitingUserMessage === true ||
-          summaryContext?.awaitingUserMessage === true,
+          summary.awaitingUserMessage === true || summaryContext?.awaitingUserMessage === true,
       }).isRunActive;
       entries.set(summary.id, {
         summary: normalizedSummary,
@@ -1451,7 +1450,18 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               ?.sessionContext as P1ChatConversationSummary['sessionContext']),
         };
 
-        const mergedSummary = existing
+        const activeExecutionStatus = activeEntry.executionStatus;
+        const executionStatus =
+          activeExecutionStatus === 'running' ||
+          activeExecutionStatus === 'queued' ||
+          activeExecutionStatus === 'resuming' ||
+          activeExecutionStatus === 'interrupted' ||
+          activeExecutionStatus === 'blocked' ||
+          activeExecutionStatus === 'completed'
+            ? activeExecutionStatus
+            : undefined;
+
+        const mergedSummary: P1ChatConversationSummary = existing
           ? {
               ...existing.summary,
               // Keep the persisted history title aligned with the title shown after opening.
@@ -1464,13 +1474,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 : existing.summary.lastActivity,
               hasPendingApproval: pendingFlag,
               pausedAction,
-              executionStatus: activeEntry.executionStatus ?? existing.summary.executionStatus,
+              executionStatus: executionStatus ?? existing.summary.executionStatus,
             }
           : {
               ...syntheticSummary,
               hasPendingApproval: pendingFlag,
               pausedAction,
-              executionStatus: activeEntry.executionStatus,
+              executionStatus,
             };
 
         const mergedMetadata = existing?.metadata ? { ...existing.metadata } : undefined;

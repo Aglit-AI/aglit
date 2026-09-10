@@ -1,6 +1,6 @@
-import type {
-  fetchTextWithSignedHeaders as FetchTextWithSignedHeaders,
-  resolveSessionAssetSrc as ResolveSessionAssetSrc,
+import {
+  fetchTextWithSignedHeaders,
+  resolveSessionAssetSrc,
 } from '@/components/shared/SecureMedia';
 
 import { describe, expect, it, jest } from '@jest/globals';
@@ -8,12 +8,12 @@ import { render, screen, waitFor } from '@testing-library/react';
 
 import { FileViewRequest } from './index';
 
-const mockResolveSessionAssetSrc = jest.fn<typeof ResolveSessionAssetSrc>();
-const mockFetchTextWithSignedHeaders = jest.fn<typeof FetchTextWithSignedHeaders>();
+const mockResolveSessionAssetSrc = jest.mocked(resolveSessionAssetSrc);
+const mockFetchTextWithSignedHeaders = jest.mocked(fetchTextWithSignedHeaders);
 
 jest.mock('@/components/shared/SecureMedia', () => ({
-  resolveSessionAssetSrc: mockResolveSessionAssetSrc,
-  fetchTextWithSignedHeaders: mockFetchTextWithSignedHeaders,
+  resolveSessionAssetSrc: jest.fn(),
+  fetchTextWithSignedHeaders: jest.fn(),
   SecureImage: ({ src, alt, className }: { src?: string; alt?: string; className?: string }) => (
     <img src={src} alt={alt ?? ''} className={className} />
   ),
@@ -32,7 +32,7 @@ describe('FileViewRequest image preview', () => {
   });
 
   it('always shows a light request preview for source files', () => {
-    mockResolveSessionAssetSrc.mockReturnValue(null);
+    mockResolveSessionAssetSrc.mockReturnValue(undefined);
 
     render(
       <FileViewRequest

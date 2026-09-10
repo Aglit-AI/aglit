@@ -1,6 +1,7 @@
+import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { getRuntimeAPI } from '../../../api/runtime-api';
 
+import { getRuntimeAPI } from '../../../api/runtime-api';
 import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
@@ -72,23 +73,35 @@ it.each([
     </SessionResourceLink>
   );
   fireEvent.click(screen.getByRole('link'));
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/not available|no longer available/));
+  await waitFor(() =>
+    expect(screen.getByRole('status')).toHaveTextContent(/not available|no longer available/)
+  );
   expect(focusLiveStreamPreviewTarget).not.toHaveBeenCalled();
   expect(select).not.toHaveBeenCalled();
 });
 it('recovers the exact published target after a chat reload', async () => {
   (useLiveStreamStore.getState as jest.Mock).mockReturnValue({ streams: {}, hydrateStreams });
   getLiveStreamState.mockResolvedValue({ 'browser:42': stream });
-  render(<SessionResourceLink scope={scope} href="/session-resources/agent/session/browser%3A42">Open browser</SessionResourceLink>);
+  render(
+    <SessionResourceLink scope={scope} href="/session-resources/agent/session/browser%3A42">
+      Open browser
+    </SessionResourceLink>
+  );
   fireEvent.click(screen.getByRole('link'));
-  await waitFor(() => expect(focusLiveStreamPreviewTarget).toHaveBeenCalledWith({ stream, ...scope }));
+  await waitFor(() =>
+    expect(focusLiveStreamPreviewTarget).toHaveBeenCalledWith({ stream, ...scope })
+  );
   expect(getLiveStreamState).toHaveBeenCalledWith('session', 'agent', 'workspace');
   expect(hydrateStreams).toHaveBeenCalledWith('session', [stream], 'agent');
 });
 it('does not adopt a foreign target returned during recovery', async () => {
   (useLiveStreamStore.getState as jest.Mock).mockReturnValue({ streams: {}, hydrateStreams });
   getLiveStreamState.mockResolvedValue({ 'browser:42': { ...stream, sessionId: 'other' } });
-  render(<SessionResourceLink scope={scope} href="/session-resources/agent/session/browser%3A42">Open browser</SessionResourceLink>);
+  render(
+    <SessionResourceLink scope={scope} href="/session-resources/agent/session/browser%3A42">
+      Open browser
+    </SessionResourceLink>
+  );
   fireEvent.click(screen.getByRole('link'));
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('no longer available'));
   expect(hydrateStreams).not.toHaveBeenCalled();
@@ -97,7 +110,11 @@ it('does not adopt a foreign target returned during recovery', async () => {
 it('allows retry after a failed lookup without duplicate concurrent requests', async () => {
   (useLiveStreamStore.getState as jest.Mock).mockReturnValue({ streams: {}, hydrateStreams });
   getLiveStreamState.mockRejectedValueOnce(new Error('offline'));
-  render(<SessionResourceLink scope={scope} href="/session-resources/agent/session/browser%3A42">Open browser</SessionResourceLink>);
+  render(
+    <SessionResourceLink scope={scope} href="/session-resources/agent/session/browser%3A42">
+      Open browser
+    </SessionResourceLink>
+  );
   fireEvent.click(screen.getByRole('link'));
   fireEvent.click(screen.getByRole('link'));
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Try the link again'));

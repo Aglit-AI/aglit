@@ -6,17 +6,17 @@ $defs:
       chatProvider:
         type:
           - string
-          - "null"
+          - 'null'
         description: Chat provider.
       chatModel:
         type:
           - string
-          - "null"
+          - 'null'
         description: Chat model.
       reasoningEffort:
         type:
           - string
-          - "null"
+          - 'null'
         enum:
           - low
           - medium
@@ -27,12 +27,12 @@ $defs:
       visionProvider:
         type:
           - string
-          - "null"
+          - 'null'
         description: Vision provider.
       visionModel:
         type:
           - string
-          - "null"
+          - 'null'
         description: Vision model.
   P1ChatSessionContext:
     type: object
@@ -48,7 +48,7 @@ $defs:
           - session_id
         description: Provenance for the displayed conversation title. Only explicit titles were persisted intentionally.
       providerSettings:
-        $ref: "#/$defs/ProviderSettings"
+        $ref: '#/$defs/ProviderSettings'
         description: Provider settings.
       channel:
         type: string
@@ -71,7 +71,7 @@ $defs:
       prewarmGreeting:
         type:
           - string
-          - "null"
+          - 'null'
         description: Optional greeting to show while awaiting first user message.
       prewarmExamplePhrases:
         type: array
@@ -136,7 +136,7 @@ $defs:
         type: string
         description: Session ID.
       tool:
-        $ref: "#/$defs/ToolInfo"
+        $ref: '#/$defs/ToolInfo'
         description: Tool.
       message:
         type: string
@@ -155,6 +155,9 @@ $defs:
       - hasErrors
       - status
     properties:
+      awaitingUserMessage:
+        type: boolean
+        description: Session is waiting for its first user message.
       executionStatus:
         type: string
         enum: [running, queued, resuming, interrupted, blocked, completed]
@@ -187,7 +190,7 @@ $defs:
         type: boolean
         description: Has pending approval.
       pausedAction:
-        $ref: "#/$defs/PausedAction"
+        $ref: '#/$defs/PausedAction'
         description: Paused action.
       preview:
         type: string
@@ -200,7 +203,7 @@ $defs:
           - completed
         description: Status.
       sessionContext:
-        $ref: "#/$defs/P1ChatSessionContext"
+        $ref: '#/$defs/P1ChatSessionContext'
         description: Session context.
   P1ChatMessageAttachment:
     type: object
@@ -256,7 +259,7 @@ $defs:
       attachments:
         type: array
         items:
-          $ref: "#/$defs/P1ChatMessageAttachment"
+          $ref: '#/$defs/P1ChatMessageAttachment'
         description: Attachments.
       metadata:
         type: object
@@ -384,15 +387,15 @@ $defs:
       messages:
         type: array
         items:
-          $ref: "#/$defs/P1ChatMessage"
+          $ref: '#/$defs/P1ChatMessage'
         description: Messages.
       toolExecutions:
         type: array
         items:
-          $ref: "#/$defs/P1ChatToolExecution"
+          $ref: '#/$defs/P1ChatToolExecution'
         description: Tool executions.
       pausedAction:
-        $ref: "#/$defs/PausedAction"
+        $ref: '#/$defs/PausedAction'
         description: Paused action.
       recordings:
         type: array
@@ -401,10 +404,10 @@ $defs:
           additionalProperties: true
         description: Recordings.
       sessionContext:
-        $ref: "#/$defs/P1ChatSessionContext"
+        $ref: '#/$defs/P1ChatSessionContext'
         description: Session context.
       metadata:
-        $ref: "#/$defs/P1ChatSessionContext"
+        $ref: '#/$defs/P1ChatSessionContext'
         description: Metadata.
       liveStreamSnapshots:
         type: object
