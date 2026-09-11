@@ -2930,7 +2930,7 @@ try {
       $launchStderr = "$stderr.$launchLogId"
       Add-Content -Path $log -Value ("stdoutPath=" + $launchStdout)
       Add-Content -Path $log -Value ("stderrPath=" + $launchStderr)
-      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}${webRtcFanoutCmd}`"$exe`" --aglit-runtime-supervisor --enable-logging --v=1 1>`"$launchStdout`" 2>`"$launchStderr`""
+      $cmdLine = "set `"NODE_ENV=production`" && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set `"ELECTRON_ENABLE_LOGGING=1`" && set `"ELECTRON_ENABLE_STACK_DUMPING=1`" && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}${webRtcFanoutCmd}`"$exe`" --aglit-runtime-supervisor --enable-logging --v=1 1>`"$launchStdout`" 2>`"$launchStderr`""
       $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
       Add-Content -Path $log -Value ("pid=" + $p.Id)
       Set-AglitManagedProcessPolicy -Process $p -Label 'cmd'
@@ -3124,11 +3124,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   $browserReadiness = $null
   if ($health) {
     $browserDeadline = (Get-Date).AddSeconds([Math]::Max(30, $guestHealthWaitSeconds))
-    try {
-      $browserSdkConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
-      $browserSdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$browserSdkConfig.token }
-      Invoke-WebRequest -UseBasicParsing -Method POST -Uri 'http://127.0.0.1:49117/system/chrome-extension-ensure' -Headers $browserSdkHeaders -TimeoutSec 90 | Out-Null
-    } catch {}
+    $browserSdkConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
+    $browserSdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$browserSdkConfig.token }
+    $browserEnsure = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49117/system/chrome-extension-ensure' -Headers $browserSdkHeaders -TimeoutSec 110
+    if ($browserEnsure.success -ne $true) {
+      throw "Managed Windows browser installation failed: $($browserEnsure.error)"
+    }
     do {
       try {
         $browserReadiness = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/chrome-extension-status' -Headers $browserSdkHeaders -TimeoutSec 5 |
