@@ -2694,7 +2694,7 @@ function shouldRunManagedDesktopTarget(target, changedFiles) {
   );
 }
 
-function getGitDiffFiles(baseRef, headRef = 'HEAD') {
+function getGitDiffFiles(baseRef, headRef = 'HEAD', { repoRoot = REPO_ROOT } = {}) {
   const normalizedBase = normalizeOptionalString(baseRef);
   const normalizedHead = normalizeOptionalString(headRef) || 'HEAD';
   if (!normalizedBase) {
@@ -2703,9 +2703,9 @@ function getGitDiffFiles(baseRef, headRef = 'HEAD') {
 
   try {
     const output = execSync(
-      `git diff --name-only --diff-filter=ACMR ${quote(normalizedBase)}..${quote(normalizedHead)}`,
+      `git diff --name-only --diff-filter=ACDMRTUXB ${quote(normalizedBase)}..${quote(normalizedHead)}`,
       {
-        cwd: REPO_ROOT,
+        cwd: repoRoot,
         encoding: 'utf8',
       }
     );
@@ -2755,24 +2755,24 @@ function getManagedRolloutChangedFilesOverride() {
   return uniqueFiles;
 }
 
-function getManagedRolloutChangedFiles({ previousCommitSha = null } = {}) {
+function getManagedRolloutChangedFiles({ previousCommitSha = null, repoRoot = REPO_ROOT } = {}) {
   const overrideFiles = getManagedRolloutChangedFilesOverride();
   if (overrideFiles) {
     return overrideFiles;
   }
 
-  const trackedChanges = getTrackedWorkingTreeChanges();
-  if (trackedChanges && trackedChanges.length > 0) {
-    return trackedChanges;
-  }
-
+  // Dirty files supplement the deployed baseline; they must never hide committed changes.
+  // An unknown baseline requires a full build even when unrelated files are dirty.
   const previousSha = normalizeOptionalString(previousCommitSha);
-  const currentSha = getCurrentCommitSha();
-  if (previousSha && previousSha !== currentSha) {
-    return getGitDiffFiles(previousSha, currentSha);
+  if (!previousSha) {
+    return null;
   }
-
-  return null;
+  const trackedChanges = getTrackedWorkingTreeChanges({ repoRoot });
+  const committedChanges = getGitDiffFiles(previousSha, 'HEAD', { repoRoot });
+  if (!trackedChanges || !committedChanges) {
+    return null;
+  }
+  return [...new Set([...committedChanges, ...trackedChanges])].sort();
 }
 
 function isManagedFastRelevantFile(filePath) {
@@ -11617,6 +11617,7 @@ module.exports = {
   uploadR2Object,
   uploadR2ObjectAsync,
   getTrackedWorkingTreeChanges,
+  getManagedRolloutChangedFiles,
   computeManagedFastBuildSignature,
   canDeployOnlyPublicApiMainWorker,
   materializeCommittedDeploySupport,

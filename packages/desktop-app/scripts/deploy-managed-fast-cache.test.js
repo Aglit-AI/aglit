@@ -12,6 +12,7 @@ const {
   validateManagedMacUnpackedRootNodeModules,
   computeManagedFastBuildSignature,
   getTrackedWorkingTreeChanges,
+  getManagedRolloutChangedFiles,
 } = require('./deploy');
 
 test('managed UI and public proxy changes deploy only the main public worker', () => {
@@ -27,15 +28,11 @@ test('managed UI and public proxy changes deploy only the main public worker', (
 
 test('subdomain and notification changes keep the full public worker fanout', () => {
   assert.equal(
-    canDeployOnlyPublicApiMainWorker([
-      'packages/public-api/src/worker/subdomain-proxy-worker.ts',
-    ]),
+    canDeployOnlyPublicApiMainWorker(['packages/public-api/src/worker/subdomain-proxy-worker.ts']),
     false
   );
   assert.equal(
-    canDeployOnlyPublicApiMainWorker([
-      'packages/public-api/wrangler-notification.toml',
-    ]),
+    canDeployOnlyPublicApiMainWorker(['packages/public-api/wrangler-notification.toml']),
     false
   );
 });
@@ -90,7 +87,6 @@ test('managed fast-build signature follows tracked, untracked, and deleted input
   ]);
 });
 
-
 test('pinned tooling includes shell helpers and repairs missing cached helpers', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-deploy-support-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -100,31 +96,52 @@ test('pinned tooling includes shell helpers and repairs missing cached helpers',
   runGit(root, ['config', 'user.name', 'Managed Cache Test']);
   const supportDir = path.join(root, 'scripts/deploy');
   fs.mkdirSync(supportDir, { recursive: true });
-  const names = ['managed-macos-tcc.py', 'managed-macos-deploy-retention.py'];
+  const names = [
+    'managed-macos-tcc.py',
+    'managed-macos-deploy-retention.py',
+    'managed-production-access.cjs',
+    'managed-demo-isolation.py',
+    'managed-demo-model-provider.py',
+  ];
   names.forEach(name => fs.writeFileSync(path.join(supportDir, name), '# pinned helper\n'));
   runGit(root, ['add', '.']);
   runGit(root, ['commit', '--quiet', '-m', 'fixture']);
   names.forEach(name => fs.writeFileSync(path.join(supportDir, name), '# uncommitted change\n'));
   const first = materializeCommittedDeploySupport({ repoRoot: root, revision: 'HEAD', sourceRoot });
-  names.forEach(name => assert.equal(fs.readFileSync(path.join(sourceRoot, 'scripts/deploy', name), 'utf8'), '# pinned helper\n'));
+  names.forEach(name =>
+    assert.equal(
+      fs.readFileSync(path.join(sourceRoot, 'scripts/deploy', name), 'utf8'),
+      '# pinned helper\n'
+    )
+  );
   fs.rmSync(path.join(sourceRoot, 'scripts/deploy', names[1]));
-  assert.deepEqual(materializeCommittedDeploySupport({ repoRoot: root, revision: 'HEAD', sourceRoot }), first);
+  assert.deepEqual(
+    materializeCommittedDeploySupport({ repoRoot: root, revision: 'HEAD', sourceRoot }),
+    first
+  );
   assert.ok(fs.existsSync(path.join(sourceRoot, 'scripts/deploy', names[1])));
 });
 
-
-test('Mac runtime payload contains a runnable matching Codex CLI and rejects stale versions', { skip: process.platform !== 'darwin' }, t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-mac-codex-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  copyManagedMacUnpackedRootNodeModules(root);
-  validateManagedMacUnpackedRootNodeModules(root);
-  const manifestPath = path.join(root, 'node_modules/@openai/codex/package.json');
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  const version = execFileSync(process.execPath, [path.join(root, 'node_modules/@openai/codex/bin/codex.js'), '--version'], { encoding: 'utf8', timeout: 10000 }).trim();
-  assert.equal(version, `codex-cli ${manifest.version}`);
-  fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, version: '0.1.0' }));
-  assert.throws(() => validateManagedMacUnpackedRootNodeModules(root), /does not satisfy/);
-});
+test(
+  'Mac runtime payload contains a runnable matching Codex CLI and rejects stale versions',
+  { skip: process.platform !== 'darwin' },
+  t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-mac-codex-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    copyManagedMacUnpackedRootNodeModules(root);
+    validateManagedMacUnpackedRootNodeModules(root);
+    const manifestPath = path.join(root, 'node_modules/@openai/codex/package.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const version = execFileSync(
+      process.execPath,
+      [path.join(root, 'node_modules/@openai/codex/bin/codex.js'), '--version'],
+      { encoding: 'utf8', timeout: 10000 }
+    ).trim();
+    assert.equal(version, `codex-cli ${manifest.version}`);
+    fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, version: '0.1.0' }));
+    assert.throws(() => validateManagedMacUnpackedRootNodeModules(root), /does not satisfy/);
+  }
+);
 
 test('every managed Mac runtime delta carries the built SDK and rejects stale adapter-only reuse', t => {
   const { stageManagedMacSdkRuntime, validatePreparedManagedMacSdkRuntime } = require('./deploy');
@@ -133,14 +150,23 @@ test('every managed Mac runtime delta carries the built SDK and rejects stale ad
   const source = path.join(root, 'source-sdk');
   const payload = path.join(root, 'payload');
   fs.mkdirSync(path.join(source, 'dist'), { recursive: true });
-  fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify({ name: '@aglit-ai/sdk', version: '0.1.10' }));
-  fs.writeFileSync(path.join(source, 'dist/index.js'), 'exports.LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION=1');
+  fs.writeFileSync(
+    path.join(source, 'package.json'),
+    JSON.stringify({ name: '@aglit-ai/sdk', version: '0.1.10' })
+  );
+  fs.writeFileSync(
+    path.join(source, 'dist/index.js'),
+    'exports.LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION=1'
+  );
   fs.writeFileSync(path.join(source, 'dist/local-http-client.js'), 'exports.revision=1');
   assert.throws(() => validatePreparedManagedMacSdkRuntime(payload, source), /incomplete/);
   stageManagedMacSdkRuntime(payload, source);
   validatePreparedManagedMacSdkRuntime(payload, source);
   const staged = path.join(payload, 'node_modules/@aglit-ai/sdk');
-  assert.equal(fs.readFileSync(path.join(staged, 'dist/local-http-client.js'), 'utf8'), 'exports.revision=1');
+  assert.equal(
+    fs.readFileSync(path.join(staged, 'dist/local-http-client.js'), 'utf8'),
+    'exports.revision=1'
+  );
   fs.writeFileSync(path.join(source, 'dist/local-http-client.js'), 'exports.revision=2');
   assert.throws(() => validatePreparedManagedMacSdkRuntime(payload, source), /stale SDK/);
   stageManagedMacSdkRuntime(payload, source);
@@ -154,7 +180,44 @@ test('every managed Mac runtime delta carries the built SDK and rejects stale ad
 test('managed fast builds refresh bundled MCP when its business output or bridge changes', () => {
   const { shouldRunManagedDesktopTarget } = require('./deploy');
   for (const file of ['mcp-stdio-server.ts', 'mcp-tool-business-output.ts']) {
-    assert.equal(shouldRunManagedDesktopTarget('prepare-runtime', [`packages/desktop-app/api/src/standalone/${file}`]), true);
+    assert.equal(
+      shouldRunManagedDesktopTarget('prepare-runtime', [
+        `packages/desktop-app/api/src/standalone/${file}`,
+      ]),
+      true
+    );
   }
-  assert.equal(shouldRunManagedDesktopTarget('prepare-runtime', ['packages/desktop-app/src/App.tsx']), false);
+  assert.equal(
+    shouldRunManagedDesktopTarget('prepare-runtime', ['packages/desktop-app/src/App.tsx']),
+    false
+  );
+});
+
+test('managed rollout includes committed fixes alongside unrelated dirty assets and deletions', t => {
+  const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-rollout-diff-'));
+  t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+  runGit(repoRoot, ['init', '--quiet']);
+  runGit(repoRoot, ['config', 'user.email', 'managed-cache-test@aglit.invalid']);
+  runGit(repoRoot, ['config', 'user.name', 'Managed Cache Test']);
+  fs.writeFileSync(path.join(repoRoot, 'api.ts'), 'old');
+  fs.writeFileSync(path.join(repoRoot, 'legacy.ts'), 'obsolete');
+  fs.writeFileSync(path.join(repoRoot, 'index.html'), 'old');
+  runGit(repoRoot, ['add', '.']);
+  runGit(repoRoot, ['commit', '--quiet', '-m', 'baseline']);
+  const previousCommitSha = runGit(repoRoot, ['rev-parse', 'HEAD']);
+  fs.writeFileSync(path.join(repoRoot, 'api.ts'), 'fixed');
+  fs.unlinkSync(path.join(repoRoot, 'legacy.ts'));
+  runGit(repoRoot, ['add', '.']);
+  runGit(repoRoot, ['commit', '--quiet', '-m', 'fix']);
+  fs.writeFileSync(path.join(repoRoot, 'index.html'), 'fresh asset');
+  assert.deepEqual(getManagedRolloutChangedFiles({ previousCommitSha, repoRoot }), [
+    'api.ts',
+    'index.html',
+    'legacy.ts',
+  ]);
+  assert.equal(getManagedRolloutChangedFiles({ repoRoot }), null);
+  assert.equal(
+    getManagedRolloutChangedFiles({ previousCommitSha: 'missing-baseline', repoRoot }),
+    null
+  );
 });
