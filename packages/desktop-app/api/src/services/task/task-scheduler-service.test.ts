@@ -1387,32 +1387,6 @@ describe('TaskSchedulerService polling interval', () => {
     delete process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
   });
 
-  it('delivers employee reports without admitting backlog tasks when scheduling is disabled', async () => {
-    jest.useFakeTimers();
-    const progress =
-      require('../devices/employee-task-progress') as typeof import('../devices/employee-task-progress');
-    const delivery = jest.spyOn(progress, 'flushEmployeeTaskProgressReports').mockResolvedValue();
-    const service = createConstructedService() as any;
-    const admission = jest.spyOn(service, 'runTickIfIdle');
-    const cadence = jest.spyOn(service, 'runTaskProgressCadenceIfIdle');
-    try {
-      service.start({ deliveryOnly: true });
-      service.start({ deliveryOnly: true });
-      expect(delivery).toHaveBeenCalledTimes(1);
-      jest.advanceTimersByTime(service.intervalMs);
-      expect(delivery).toHaveBeenCalledTimes(2);
-      expect(admission).not.toHaveBeenCalled();
-      expect(cadence).not.toHaveBeenCalled();
-      service.stop();
-      jest.advanceTimersByTime(service.intervalMs);
-      expect(delivery).toHaveBeenCalledTimes(2);
-    } finally {
-      service.stop();
-      delivery.mockRestore();
-      jest.useRealTimers();
-    }
-  });
-
   it('does not overlap ticks when a previous poll is still running', async () => {
     jest.useFakeTimers();
     delete process.env.AGLIT_TASK_POLL_INTERVAL_MS;

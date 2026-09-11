@@ -6445,28 +6445,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   });
                   if (attached) {
                     attachedProviderPidForThisInvocation = providerPid;
-                    // A queued chat receipt precedes provider startup. Publish the
-                    // actual admission transition through the durable report outbox.
-                    void (async () => {
-                      const { TaskService } = await import('../task/task-service');
-                      const { reportEmployeeTaskProgress } =
-                        await import('../devices/employee-task-progress');
-                      const task = await container
-                        .resolve(TaskService)
-                        .resolveTaskBySessionId(actualSessionId);
-                      if (task)
-                        await reportEmployeeTaskProgress(
-                          task,
-                          'progress',
-                          `I've started ${task.name}. I'll share an estimate after checking the work.`,
-                          { sourceSessionId: actualSessionId }
-                        );
-                    })().catch(error =>
-                      console.warn(
-                        '[Provider] Employee start report remains unavailable:',
-                        error instanceof Error ? error.message : 'report failed'
-                      )
-                    );
                   }
                   appendSessionProviderDebugLog(sessionPath, 'provider_durable_owner_attached', {
                     taskId: sessionConfigTaskId,

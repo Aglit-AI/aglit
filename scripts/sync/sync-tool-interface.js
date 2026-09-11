@@ -39,7 +39,7 @@ const buildType = (schema, schemas) => {
     return schema.enum.map(v => JSON.stringify(v)).join(' | ');
   }
   if (schema.type === 'array') {
-    return `${buildType(schema.items || { type: 'unknown' }, schemas)}[]`;
+    return `Array<${buildType(schema.items || { type: 'unknown' }, schemas)}>`;
   }
   if (schema.type === 'object') {
     if (schema.properties) {
@@ -449,7 +449,7 @@ const jsonSchemaToTs = (schema, defs = {}, indent = 0, toolId = null) => {
   // Handle arrays
   if (schema.type === 'array') {
     const itemType = jsonSchemaToTs(schema.items || {}, defs, indent, toolId);
-    return `${itemType}[]`;
+    return `Array<${itemType}>`;
   }
 
   // Handle objects
@@ -911,12 +911,16 @@ const generateToolSchemas = () => {
 
   // First pass: collect all definitions (top-level and inline)
   // Local variant types (like CreateInput, ListOutput) get prefixed with tool name
+  const schemaDocuments = new Map();
+  const collectExternalComponents = require('./tool-schema-components').createComponentCollector(allDefs);
   for (const filePath of schemaFiles) {
     const content = fs.readFileSync(filePath, 'utf-8');
     const parsed = yaml.parse(content);
 
     // Skip empty or comment-only files
     if (!parsed || typeof parsed !== 'object') continue;
+
+    schemaDocuments.set(filePath, parsed);
 
     // Collect top-level $defs (shared types, no tool prefix)
     if (parsed.$defs) {
@@ -935,6 +939,9 @@ const generateToolSchemas = () => {
       }
     }
   }
+
+  // Resolve imports after every local definition is known, so name collisions fail closed.
+  for (const [filePath, parsed] of schemaDocuments) collectExternalComponents(parsed, filePath);
 
   // Second pass: collect all tools
   for (const filePath of schemaFiles) {

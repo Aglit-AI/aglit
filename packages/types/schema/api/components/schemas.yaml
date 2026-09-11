@@ -2010,14 +2010,6 @@ components:
         reportedStatus:
           type: string
           enum: [progress, needs_input, completed]
-        reportMessage:
-          type: string
-        reportId:
-          type: string
-        reportedAt:
-          type: string
-          format: date-time
-
     Task:
       type: object
       additionalProperties: true

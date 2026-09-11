@@ -20,8 +20,7 @@ test('retained and reloaded handlers share authenticated request identity, never
   reloaded.authenticatedEmployeeRequests.add(newerRequest);
   assert.equal(retained.getAuthenticatedEmployeeTaskDelegation(newerRequest), delegation);
 
-  const forged = { employeeTaskDelegation: delegation, employeeTaskReport: delegation };
+  const forged = { employeeTaskDelegation: delegation };
   assert.equal(reloaded.hasAuthenticatedEmployeeTaskDelegation(forged), false);
   assert.equal(reloaded.getAuthenticatedEmployeeTaskDelegation(forged), undefined);
-  assert.equal(retained.getAuthenticatedEmployeeTaskReport(forged), undefined);
 });

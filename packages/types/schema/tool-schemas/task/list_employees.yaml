@@ -30,6 +30,11 @@ $defs:
       device_id:
         type: string
         description: Code-owned primary laptop routing identity; does not grant access.
+      registered_devices:
+        type: array
+        description: Explicit code-assigned hardware in this workspace. Availability is last observed or unknown, never proof of current connection or functioning video/input. Private connection details are excluded.
+        items:
+          $ref: ../../runtime-api.openapi.yaml#/components/schemas/RegisteredDeviceDescriptor
       manager_employee_id:
         type: string
         description: Code-owned direct manager identity. Omitted for employees without a manager.

@@ -1,7 +1,3 @@
-import {
-  flushEmployeeTaskProgressReports,
-  reportEmployeeTaskProgress,
-} from '../devices/employee-task-progress';
 import { createHash, randomUUID } from 'crypto';
 import { execFile } from 'child_process';
 import { isDeepStrictEqual, promisify } from 'util';
@@ -1739,27 +1735,12 @@ export class TaskSchedulerService {
     this.leaseStaleMs = Math.max(this.intervalMs * 2, 120_000);
   }
 
-  start(options: { deliveryOnly?: boolean } = {}): void {
+  start(): void {
     if (this.timer || this.taskTruthMaintenanceTimer || this.disposed) {
       appendTaskSchedulerDebugLog('start.skipped', {
         hasTimer: Boolean(this.timer),
         disposed: this.disposed,
       });
-      return;
-    }
-    if (options.deliveryOnly) {
-      // Disabling admission must not strand results from explicitly launched work.
-      // Reuse the scheduler's bounded delivery cadence without starting backlog tasks.
-      const deliver = () =>
-        void flushEmployeeTaskProgressReports().catch(error =>
-          console.warn(
-            '[TaskScheduler] Employee reports remain queued:',
-            error instanceof Error ? error.message : 'delivery failed'
-          )
-        );
-      deliver();
-      this.taskTruthMaintenanceTimer = setInterval(deliver, this.intervalMs);
-      this.taskTruthMaintenanceTimer.unref?.();
       return;
     }
     appendTaskSchedulerDebugLog('start', {
@@ -3522,12 +3503,6 @@ export class TaskSchedulerService {
   }
 
   private runTaskTruthMaintenanceIfIdle(): void {
-    void flushEmployeeTaskProgressReports().catch(error =>
-      console.warn(
-        '[TaskScheduler] Employee reports remain queued:',
-        error instanceof Error ? error.message : 'delivery failed'
-      )
-    );
     if (
       this.disposed ||
       this.taskTruthMaintenanceInFlight ||
@@ -6475,26 +6450,13 @@ export class TaskSchedulerService {
         if ((await this.durableRuntime.get(runId))?.state === 'paused') return;
         if (state === 'pending') {
           // The provider can attach before the asynchronous queue receipt settles.
-          // Do not overwrite its newer started report with a stale queue notice.
+          // Do not overwrite its durable admission state with a stale queue event.
           if ((await this.durableRuntime.get(runId))?.providerPid) return;
           await this.durableRuntime.appendEvent({
             runId,
             type: 'run.chat_queued',
             idempotencyKey: `${runId}:chat-queued`,
           });
-          await reportEmployeeTaskProgress(
-            task,
-            'progress',
-            `Queued for assistant execution: ${task.name}.`,
-            {
-              sourceSessionId: taskSessionId,
-            }
-          ).catch(error =>
-            console.warn(
-              '[TaskScheduler] Could not persist employee queue report:',
-              error instanceof Error ? error.message : 'report failed'
-            )
-          );
           return;
         }
         if (state === 'running') {
@@ -6509,21 +6471,6 @@ export class TaskSchedulerService {
               type: 'run.provider_active',
               idempotencyKey: `${runId}:provider-active`,
             });
-          await reportEmployeeTaskProgress(
-            task,
-            'progress',
-            providerAttached
-              ? `Work is running on ${task.name}.`
-              : `The request for ${task.name} is queued; execution is not yet confirmed.`,
-            {
-              sourceSessionId: taskSessionId,
-            }
-          ).catch(error =>
-            console.warn(
-              '[TaskScheduler] Could not persist employee start report:',
-              error instanceof Error ? error.message : 'report failed'
-            )
-          );
           return;
         }
         const finished = await this.durableRuntime.finish({

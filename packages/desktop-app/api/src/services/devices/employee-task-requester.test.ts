@@ -19,6 +19,26 @@ const scope = {
   requestedByEmail: 'requester@example.com',
 };
 
+test('removed progress reports are rejected at the signed delegation boundary', () => {
+  assert.throws(
+    () =>
+      parseEmployeeTaskRequest({
+        method: 'tools/call',
+        delegation: scope,
+        params: {
+          name: 'p1_task',
+          arguments: {
+            action: 'report_progress',
+            task_id: scope.employeeTaskId,
+            status: 'progress',
+            message: 'This must not be delivered.',
+          },
+        },
+      }),
+    /not delegatable/
+  );
+});
+
 test('signed requester survives parsing while model-supplied recipient overrides are rejected', () => {
   assert.equal(parseEmployeeTaskDelegation(scope).requestedByEmail, 'requester@example.com');
   assert.throws(
@@ -35,46 +55,6 @@ test('signed requester survives parsing while model-supplied recipient overrides
           arguments: { action: 'create', name: 'Test', requestedByEmail: 'other@example.com' },
         },
       }),
-    /Unsupported delegated task arguments/
-  );
-});
-
-test('runtime reports accept canonical run state and reject unknown state or scope aliases', () => {
-  const report = {
-    action: 'report_progress',
-    task_id: scope.employeeTaskId,
-    report_id: 'report-1',
-    source_session_id: 'employee-session',
-    run_id: 'employee-run',
-    status: 'completed',
-    message: 'Review evidence is ready.',
-  };
-  const request = (args: Record<string, unknown>) => ({
-    method: 'tools/call',
-    delegation: scope,
-    params: { name: 'p1_task', arguments: args },
-  });
-  for (const execution_status of [
-    'waiting',
-    'starting',
-    'running',
-    'paused',
-    'succeeded',
-    'failed',
-    'cancelled',
-  ]) {
-    assert.equal(
-      parseEmployeeTaskRequest(request({ ...report, execution_status })).params.arguments
-        .execution_status,
-      execution_status
-    );
-  }
-  assert.throws(
-    () => parseEmployeeTaskRequest(request({ ...report, execution_status: 'complete' })),
-    /Invalid employee report/
-  );
-  assert.throws(
-    () => parseEmployeeTaskRequest(request({ ...report, executionStatus: 'succeeded' })),
     /Unsupported delegated task arguments/
   );
 });

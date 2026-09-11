@@ -1,11 +1,6 @@
 import { projectTaskAssignmentPresentation } from '../chat/task-assignment-presentation';
 import {
-  getEmployeeTaskDelegation,
-  reportEmployeeTaskProgress,
-} from '../devices/employee-task-progress';
-import {
   getAuthenticatedEmployeeTaskDelegation,
-  getAuthenticatedEmployeeTaskReport,
   getAuthenticatedEmployeeCapacity,
 } from '../../middleware/employee-task-principal';
 import * as crypto from 'crypto';
@@ -5312,7 +5307,6 @@ export class AgentManagementService {
       }
       const requiresRuntimeApproval =
         !getAuthenticatedEmployeeTaskDelegation(req) &&
-        !getAuthenticatedEmployeeTaskReport(req) &&
         requiresApproval &&
         enableDesktopApprovals &&
         !sessionAutoApprove &&
@@ -5808,7 +5802,6 @@ export class AgentManagementService {
       persistToolExecutionForNonStreaming = persistToolExecution;
       const shouldAutoResumeAfterDirectToolExecution =
         !getAuthenticatedEmployeeTaskDelegation(req) &&
-        !getAuthenticatedEmployeeTaskReport(req) &&
         this.shouldAutoResumeDirectToolSession({
           meta: _meta,
           sessionId: requestSessionId,
@@ -6335,7 +6328,6 @@ export class AgentManagementService {
               : undefined;
         const executionContext = {
           employeeTaskDelegation: getAuthenticatedEmployeeTaskDelegation(req),
-          employeeTaskReport: getAuthenticatedEmployeeTaskReport(req),
           id: toolExecutionId,
           persistExecution: persistToolExecutionRequested,
           agentId,
@@ -9884,17 +9876,6 @@ export class AgentManagementService {
    * @param followUpSuggestions - Optional array of follow-up suggestions from finalize
    * @param imageUrl - Optional URL to an image to display in the notification (visual proof)
    */
-  private async reportToEmployeeManager(
-    sessionId: string,
-    status: 'progress' | 'needs_input' | 'completed',
-    message: string
-  ): Promise<boolean> {
-    const task = await container.resolve(TaskService).resolveTaskBySessionId(sessionId);
-    if (!task || !getEmployeeTaskDelegation(task)) return false;
-    await reportEmployeeTaskProgress(task, status, message, { sourceSessionId: sessionId });
-    return true;
-  }
-
   public async sendSessionCompletedPushNotification(
     agentId: string,
     agentName: string,
@@ -9905,14 +9886,6 @@ export class AgentManagementService {
     imageUrl?: string,
     attentionKind: 'reply' | 'speak' = 'reply'
   ): Promise<void> {
-    if (
-      await this.reportToEmployeeManager(
-        sessionId,
-        attentionKind === 'speak' ? 'progress' : 'completed',
-        finalMessage
-      )
-    )
-      return;
     console.log(
       `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}, hasImageUrl=${!!imageUrl}`
     );
@@ -10005,7 +9978,6 @@ export class AgentManagementService {
     summary: string,
     imageUrl?: string
   ): Promise<void> {
-    if (await this.reportToEmployeeManager(sessionId, 'needs_input', summary)) return;
     if (!this.pushNotificationService) return;
     const accessToken = await this.getCurrentUserAccessToken();
     try {
@@ -10058,14 +10030,6 @@ export class AgentManagementService {
     completionSummary: string,
     imageUrl?: string
   ): Promise<void> {
-    if (
-      await this.reportToEmployeeManager(
-        sessionId,
-        'progress',
-        `${todoContent}: ${completionSummary}`
-      )
-    )
-      return;
     console.log(
       `🔔 [AgentManagementService] sendTodoCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasImageUrl=${!!imageUrl}`
     );

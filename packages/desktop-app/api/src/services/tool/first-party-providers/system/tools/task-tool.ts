@@ -61,10 +61,6 @@ import {
 import { scopeEmployeeTaskResult } from '../../../../devices/employee-task-result';
 import { delegatedTaskExecution } from '../../../../devices/canonical-employee-task';
 import { assertEmployeeTaskBinding } from '../../../../devices/employee-task-binding';
-import {
-  reportEmployeeTaskProgress,
-  receiveEmployeeTaskProgress,
-} from '../../../../devices/employee-task-progress';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import {
   buildTaskWorkspaceSource,
@@ -700,26 +696,13 @@ export class TaskTool extends BaseTool {
     }
 
     try {
-      if (context?.employeeTaskReport) {
-        return await receiveEmployeeTaskProgress(
-          args,
-          context.employeeTaskReport,
-          context.agentId!
-        );
-      }
       if (
         !context?.employeeTaskDelegation &&
         context?.agentId &&
         context.sessionId &&
-        ![
-          'get',
-          'get_run',
-          'list',
-          'list_runs',
-          'list_employees',
-          'get_active_count',
-          'report_progress',
-        ].includes(action)
+        !['get', 'get_run', 'list', 'list_runs', 'list_employees', 'get_active_count'].includes(
+          action
+        )
       ) {
         const storage = container.resolve(FileStorageManager);
         const workspace = await resolveWorkspaceScope(storage, {}, context);
@@ -927,38 +910,6 @@ export class TaskTool extends BaseTool {
 
       // Exhaustive switch ensures all actions are handled
       switch (typedAction) {
-        case 'report_progress': {
-          if (!context?.sessionId)
-            return this.createErrorResult('Employee reports require the current task session');
-          const task = await this.taskService.resolveTaskBySessionId(context.sessionId);
-          if (
-            !task ||
-            task.id !== args.task_id ||
-            (args.source_session_id !== undefined && args.source_session_id !== context.sessionId)
-          ) {
-            return this.createErrorResult('Workers may report only their current delegated task');
-          }
-          const report = await reportEmployeeTaskProgress(
-            task,
-            args.status as 'progress' | 'needs_input' | 'completed',
-            String(args.message),
-            {
-              sourceSessionId: context.sessionId,
-              ...(typeof args.estimated_duration_minutes === 'number'
-                ? { estimatedDurationMinutes: args.estimated_duration_minutes }
-                : {}),
-            }
-          );
-          if (!report.delegated)
-            return this.createErrorResult('This task has no delegated manager relationship');
-          return this.createSuccessResult({
-            success: true,
-            action: 'report_progress',
-            task_id: task.id,
-            delivered: report.delivered,
-            ...(report.queued_for_retry ? { queued_for_retry: true } : {}),
-          });
-        }
         case 'list_employees':
           return this.createSuccessResult(
             await listManagedEmployees(

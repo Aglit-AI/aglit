@@ -269,7 +269,7 @@ components:
               type: object
               properties: {}
               additionalProperties: true
-              description: Only canonical create, run, get, get_run, list_runs, update, resume, pause_until, continue, and report_progress inputs are accepted; target validates the generated p1_task schema before side effects.
+              description: Only canonical create, run, get, get_run, list_runs, update, resume, pause_until, and continue inputs are accepted; target validates the generated p1_task schema before side effects.
         delegation:
           $ref: '#/components/schemas/EmployeeTaskDelegation'
     EmployeeFileTransferManifest:

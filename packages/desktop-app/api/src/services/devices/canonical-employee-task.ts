@@ -130,18 +130,6 @@ export async function ensureCanonicalManagerTask(
     const execution = {
       ...delegatedTaskExecution(scope, managerAgentId, 'manager'),
       ...employeeOutcomeRunScope(scope.employeeTaskId, reference.latestResult ?? {}),
-      ...(reference.latestReport
-        ? {
-            sessionId: reference.latestReport.sourceSessionId,
-            reportedStatus: reference.latestReport.status as
-              | 'progress'
-              | 'needs_input'
-              | 'completed',
-            reportMessage: reference.latestReport.message,
-            reportId: reference.latestReport.reportId,
-            reportedAt: reference.latestReport.receivedAt,
-          }
-        : {}),
     };
     let task = await tasks.getTaskForExecution(scope.employeeTaskId);
     if (task) {
@@ -163,10 +151,7 @@ export async function ensureCanonicalManagerTask(
         ...task.delegatedExecution,
         ...delegatedTaskExecution(scope, managerAgentId, 'manager'),
       });
-      if (
-        task.status === 'draft' &&
-        (reference.lastKnownStatus?.status === 'active' || reference.latestReport)
-      ) {
+      if (task.status === 'draft' && reference.lastKnownStatus?.status === 'active') {
         task = await tasks.updateTask(task.id, { status: 'active' });
       }
     } else {
@@ -189,9 +174,7 @@ export async function ensureCanonicalManagerTask(
           snapshot?.status === 'completed'
             ? 'active'
             : (snapshot?.status ??
-              (reference.lastKnownStatus?.status === 'active' || reference.latestReport
-                ? 'active'
-                : 'draft')),
+              (reference.lastKnownStatus?.status === 'active' ? 'active' : 'draft')),
         trigger: [],
         sequence: {
           tool: {

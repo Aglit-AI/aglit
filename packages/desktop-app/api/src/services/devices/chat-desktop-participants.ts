@@ -2,19 +2,31 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { RuntimeApi, Task } from '@aglit-ai/types';
 import { getDelegatedTaskAuthor } from '../chat/delegated-task-author';
-import type { EmployeeDeviceAssignment, RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
+import type {
+  EmployeeDeviceAssignment,
+  RegisteredDeviceDescriptor,
+} from '@aglit-ai/types/device-registration';
 import { parseEmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { readEmployeeTaskReference } from './employee-task-dispatch';
-import { resolveEmployeeDeviceInventory, type RegisteredDeviceScope } from './registered-device-service';
+import {
+  resolveEmployeeDeviceInventory,
+  type RegisteredDeviceScope,
+} from './registered-device-service';
 import { getManagedWorkspaceAgent } from '../workspace/workspace-service';
 
 const safeId = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(value);
 const record = (value: unknown): Record<string, unknown> | undefined =>
-  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 const deviceTypes: Record<string, string> = {
-  mac: 'Mac', win: 'Windows PC', linux: 'Linux PC', ios: 'iPhone', android: 'Android device',
+  mac: 'Mac',
+  win: 'Windows PC',
+  linux: 'Linux PC',
+  ios: 'iPhone',
+  android: 'Android device',
 };
 
 /** Metadata only. Called after consolidated chat authorization; media retains its own
@@ -26,94 +38,133 @@ export async function listChatDesktopParticipants(
   scope: RegisteredDeviceScope & { sessionId: string },
   sessionTask?: Task | null
 ): Promise<RuntimeApi.ChatDesktopParticipant[]> {
-  if (!safeId(scope.agentId) || !safeId(scope.sessionId)) throw new Error('Invalid chat participant scope');
+  if (!safeId(scope.agentId) || !safeId(scope.sessionId))
+    throw new Error('Invalid chat participant scope');
   const own = resolveEmployeeDeviceInventory(registry, assignments, scope);
-  const participant = async (assignment: EmployeeDeviceAssignment, device: RegisteredDeviceDescriptor, sessionId: string): Promise<RuntimeApi.ChatDesktopParticipant> => {
+  const participant = async (
+    assignment: EmployeeDeviceAssignment,
+    device: RegisteredDeviceDescriptor,
+    sessionId: string
+  ): Promise<RuntimeApi.ChatDesktopParticipant> => {
     const profile = await getManagedWorkspaceAgent(storage, scope.workspaceId, assignment.agentId);
     if (!profile?.name) throw new Error('The code-owned participant profile is unavailable');
     return {
-    agentId: assignment.agentId,
-    deviceId: device.deviceId,
-    sessionId,
-    displayName: profile.name,
-    desktopLabel: `${profile.name}’s ${deviceTypes[device.platform ?? ''] ?? 'computer'}`,
-    // Read the already cached asset. Listing participants must never capture a screen.
-    thumbnailUri: `/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png?${new URLSearchParams({
-      deviceId: device.deviceId, workspaceId: scope.workspaceId,
-      captureMode: 'cached',
-      devicePreviewVersion: String(Math.floor(Date.now() / 120_000)),
-    })}`,
-    ...(device.platform ? { platform: device.platform } : {}),
-    ...(device.icon ? { icon: device.icon } : {}),
+      agentId: assignment.agentId,
+      deviceId: device.deviceId,
+      sessionId,
+      displayName: profile.name,
+      desktopLabel: `${profile.name}’s ${deviceTypes[device.platform ?? ''] ?? 'computer'}`,
+      // Read the already cached asset. Listing participants must never capture a screen.
+      thumbnailUri: `/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png?${new URLSearchParams(
+        {
+          deviceId: device.deviceId,
+          workspaceId: scope.workspaceId,
+          captureMode: 'cached',
+          devicePreviewVersion: String(Math.floor(Date.now() / 120_000)),
+        }
+      )}`,
+      ...(device.platform ? { platform: device.platform } : {}),
+      ...(device.icon ? { icon: device.icon } : {}),
     };
   };
   const primary = own.devices.find(device => device.deviceId === scope.primaryLaptopDeviceId)!;
-  const participants = new Map([[primary.deviceId, await participant(own.assignment, primary, scope.sessionId)]]);
+  const participants = new Map([
+    [primary.deviceId, await participant(own.assignment, primary, scope.sessionId)],
+  ]);
   // An employee's own task chat has an inbound manager, not an outbound receipt.
   // Reuse the persisted task binding; a reporting line alone does not add a participant.
-  if (sessionTask?.delegatedExecution?.role === 'employee' &&
-      sessionTask.workspaceId === scope.workspaceId && sessionTask.chatSessionId === scope.sessionId &&
-      sessionTask.delegatedExecution.employeeAgentId === scope.agentId &&
-      sessionTask.delegatedExecution.employeeDeviceId === scope.primaryLaptopDeviceId) {
+  if (
+    sessionTask?.delegatedExecution?.role === 'employee' &&
+    sessionTask.workspaceId === scope.workspaceId &&
+    sessionTask.chatSessionId === scope.sessionId &&
+    sessionTask.delegatedExecution.employeeAgentId === scope.agentId &&
+    sessionTask.delegatedExecution.employeeDeviceId === scope.primaryLaptopDeviceId
+  ) {
     const author = await getDelegatedTaskAuthor(sessionTask, storage);
     const manager = assignments.find(entry => entry.agentId === author?.id);
     if (manager) {
       const inventory = resolveEmployeeDeviceInventory(registry, assignments, {
-        workspaceId: scope.workspaceId, agentId: manager.agentId,
+        workspaceId: scope.workspaceId,
+        agentId: manager.agentId,
         primaryLaptopDeviceId: manager.primaryLaptopDeviceId,
       });
-      const device = inventory.devices.find(entry => entry.deviceId === manager.primaryLaptopDeviceId)!;
+      const device = inventory.devices.find(
+        entry => entry.deviceId === manager.primaryLaptopDeviceId
+      )!;
       const employeeParticipant = participants.get(primary.deviceId)!;
       participants.clear();
-      participants.set(device.deviceId, await participant(manager, device, sessionTask.delegatedExecution.originSessionId));
+      participants.set(
+        device.deviceId,
+        await participant(manager, device, sessionTask.delegatedExecution.originSessionId)
+      );
       participants.set(primary.deviceId, employeeParticipant);
     }
   }
-  const directory = path.join(storage.userDataPath, 'employee-task-delegation', 'outbound', scope.agentId);
+  const directory = path.join(
+    storage.userDataPath,
+    'employee-task-delegation',
+    'outbound',
+    scope.agentId
+  );
   let filenames: string[];
-  try { filenames = await fs.readdir(directory); }
-  catch (error) {
+  try {
+    filenames = await fs.readdir(directory);
+  } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [...participants.values()];
     throw error;
   }
-  const references = await Promise.all(filenames.filter(name => /^et-[a-f0-9]{40}\.json$/.test(name))
-    .map(name => readEmployeeTaskReference(storage, scope.agentId, name.slice(0, -5))));
+  const references = await Promise.all(
+    filenames
+      .filter(name => /^et-[a-f0-9]{40}\.json$/.test(name))
+      .map(name => readEmployeeTaskReference(storage, scope.agentId, name.slice(0, -5)))
+  );
   // Progress reports must not reorder thumbnails or silently switch the default
   // selected desktop. Order by confirmed delegation, not the latest report.
-  references.sort((a, b) =>
-    (a.creationIntent?.confirmedAt ?? a.updatedAt).localeCompare(
-      b.creationIntent?.confirmedAt ?? b.updatedAt
-    ) || a.delegation.employeeTaskId.localeCompare(b.delegation.employeeTaskId));
+  references.sort(
+    (a, b) =>
+      (a.creationIntent?.confirmedAt ?? a.updatedAt).localeCompare(
+        b.creationIntent?.confirmedAt ?? b.updatedAt
+      ) || a.delegation.employeeTaskId.localeCompare(b.delegation.employeeTaskId)
+  );
   for (const reference of references) {
     const delegation = parseEmployeeTaskDelegation(reference.delegation);
-    if (delegation.originSessionId !== scope.sessionId || delegation.workspaceId !== scope.workspaceId ||
-        delegation.sourceDeviceId !== scope.primaryLaptopDeviceId || delegation.managerEmployeeId !== own.assignment.employeeId) continue;
+    if (
+      delegation.originSessionId !== scope.sessionId ||
+      delegation.workspaceId !== scope.workspaceId ||
+      delegation.sourceDeviceId !== scope.primaryLaptopDeviceId ||
+      delegation.managerEmployeeId !== own.assignment.employeeId
+    )
+      continue;
     // Confirmed history remains part of this conversation after a reporting-line
     // change. This discovers source metadata only; every history/media/input read
     // still requires its normal current device/workspace authorization.
-    const assignment = assignments.find(entry => entry.employeeId === delegation.employeeId &&
-      entry.agentId === delegation.agentId &&
-      entry.primaryLaptopDeviceId === delegation.targetDeviceId);
+    const assignment = assignments.find(
+      entry =>
+        entry.employeeId === delegation.employeeId &&
+        entry.agentId === delegation.agentId &&
+        entry.primaryLaptopDeviceId === delegation.targetDeviceId
+    );
     if (!assignment || !reference.creationIntent?.confirmedAt) continue;
     const result = reference.latestResult;
     const run = record(result?.run);
     const nestedRun = record(run?.run);
-    const sessionId = result?.sessionId ?? result?.selectedChatSessionId ?? nestedRun?.chatSessionId ?? run?.chatSessionId ??
-      record(result?.task)?.chatSessionId ?? reference.latestReport?.sourceSessionId;
+    const sessionId =
+      result?.sessionId ??
+      result?.selectedChatSessionId ??
+      nestedRun?.chatSessionId ??
+      run?.chatSessionId ??
+      record(result?.task)?.chatSessionId;
     if (!safeId(sessionId)) continue;
     const employee = resolveEmployeeDeviceInventory(registry, assignments, {
-      workspaceId: scope.workspaceId, agentId: assignment.agentId,
+      workspaceId: scope.workspaceId,
+      agentId: assignment.agentId,
       primaryLaptopDeviceId: assignment.primaryLaptopDeviceId,
     });
-    const device = employee.devices.find(entry => entry.deviceId === assignment.primaryLaptopDeviceId)!;
+    const device = employee.devices.find(
+      entry => entry.deviceId === assignment.primaryLaptopDeviceId
+    )!;
     const employeeParticipant = await participant(assignment, device, sessionId);
-    const report = reference.latestReport;
-    employeeParticipant.isActive = report?.status === 'completed' || report?.status === 'needs_input' ||
-      ['paused', 'completed', 'failed', 'cancelled', 'waiting'].includes(reference.handoff?.admission_status ?? '')
-      ? false
-      : report?.executionStatus
-        ? report.executionStatus === 'running' || report.executionStatus === 'starting'
-        : reference.handoff?.admission_status === 'running';
+    employeeParticipant.isActive = reference.handoff?.admission_status === 'running';
     // Retain every confirmed employee; a later delegation on the same device
     // replaces its session and moves it last for the default desktop choice.
     participants.delete(device.deviceId);

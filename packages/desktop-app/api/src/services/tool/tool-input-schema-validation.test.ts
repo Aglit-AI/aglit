@@ -1,6 +1,16 @@
 import { validateGeneratedToolInput } from './tool-input-schema-validation';
 
 describe('generated tool input validation', () => {
+  it('rejects the removed progress action before tool execution', () => {
+    expect(
+      validateGeneratedToolInput('p1_task', {
+        action: 'report_progress',
+        task_id: 'existing-task',
+        status: 'progress',
+        message: 'This must not be delivered.',
+      }).ok
+    ).toBe(false);
+  });
   it.each(['low', 'medium', 'high'])('accepts %s complexity on task creation', complexity => {
     expect(
       validateGeneratedToolInput('p1_task', {

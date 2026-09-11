@@ -1458,7 +1458,7 @@ paths:
       summary: Execute an employee task operation or an ordinary authenticated agent tool
       description: >-
         Requests containing delegation require a signed manager-device principal and
-        accept p1_task create, run, get, get_run, list_runs, update, resume, pause_until, continue, or report_progress only. Reports reverse the signing source and destination while retaining the immutable manager/report scope. The employee must
+        accept p1_task create, run, get, get_run, list_runs, update, resume, pause_until, or continue only. The employee must
         report directly to the signed manager in the code-owned workspace. Exact route
         agent and persisted task scope are required; query parameters are forbidden for
         delegated requests. The strict employee/capacity envelope reads a bounded fresh direct-report

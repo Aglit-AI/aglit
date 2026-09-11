@@ -137,16 +137,6 @@ export function assertEmployeeTaskArguments(
       'delegation_message',
       'estimated_duration_minutes',
     ],
-    report_progress: [
-      'task_id',
-      'report_id',
-      'status',
-      'message',
-      'source_session_id',
-      'run_id',
-      'execution_status',
-      'estimated_duration_minutes',
-    ],
     run: ['taskId', 'focus', 'message'],
     get: ['taskId'],
     get_run: ['taskId', 'runId'],
@@ -165,11 +155,11 @@ export function assertEmployeeTaskArguments(
     ],
   };
   if (!fields[action]) throw new Error('This task operation is not delegatable');
-  const snakeScope = ['resume', 'pause_until', 'continue', 'report_progress'].includes(action);
+  const snakeScope = ['resume', 'pause_until', 'continue'].includes(action);
   const workspaceField = snakeScope ? 'workspace_id' : 'workspaceId';
   const allowed = [
     'action',
-    ...(['pause_until', 'report_progress'].includes(action) ? [] : [workspaceField]),
+    ...(action === 'pause_until' ? [] : [workspaceField]),
     'x_aglit_ai_tool_reason',
     ...fields[action],
   ];
@@ -179,22 +169,6 @@ export function assertEmployeeTaskArguments(
     throw new Error('Delegated workspace mismatch');
   if (action !== 'create' && args[snakeScope ? 'task_id' : 'taskId'] !== scope.employeeTaskId)
     throw new Error('Delegated task mismatch');
-  if (
-    action === 'report_progress' &&
-    (!isEmployeeDelegationId(args.report_id) ||
-      !isEmployeeDelegationId(args.source_session_id) ||
-      (args.run_id !== undefined && !isEmployeeDelegationId(args.run_id)) ||
-      (args.execution_status !== undefined &&
-        !['waiting', 'starting', 'running', 'paused', 'succeeded', 'failed', 'cancelled'].includes(
-          String(args.execution_status)
-        )) ||
-      !['completed', 'needs_input', 'progress'].includes(String(args.status)) ||
-      typeof args.message !== 'string' ||
-      !args.message.trim() ||
-      args.message.length > 32000)
-  ) {
-    throw new Error('Invalid employee report');
-  }
   if (
     args.complexity !== undefined &&
     !['low', 'medium', 'high'].includes(String(args.complexity))

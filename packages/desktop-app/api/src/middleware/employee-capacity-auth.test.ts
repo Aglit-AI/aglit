@@ -11,73 +11,153 @@ import * as contract from '../../../../types/src/employee-task-delegation';
 
 const require = createRequire(import.meta.url);
 const owner = 'google_100000000000000000001';
-const scope = { version: 1 as const, managerEmployeeId: 'manager', employeeId: 'employee', sourceDeviceId: 'source',
-  targetDeviceId: 'target', workspaceId: 'workspace', agentId: 'ic-agent', requestId: 'request' };
+const scope = {
+  version: 1 as const,
+  managerEmployeeId: 'manager',
+  employeeId: 'employee',
+  sourceDeviceId: 'source',
+  targetDeviceId: 'target',
+  workspaceId: 'workspace',
+  agentId: 'ic-agent',
+  requestId: 'request',
+};
 const assignments = [
   { employeeId: 'manager', agentId: 'manager-agent', primaryLaptopDeviceId: 'source' },
-  { employeeId: 'employee', agentId: 'ic-agent', primaryLaptopDeviceId: 'target', managerEmployeeId: 'manager' },
+  {
+    employeeId: 'employee',
+    agentId: 'ic-agent',
+    primaryLaptopDeviceId: 'target',
+    managerEmployeeId: 'manager',
+  },
 ];
-const catalog = { devices: ['source', 'target'].map(deviceId => ({ descriptor: { deviceId, kind: 'laptop' }, workspaceIds: ['workspace'] })) };
+const catalog = {
+  devices: ['source', 'target'].map(deviceId => ({
+    descriptor: { deviceId, kind: 'laptop' },
+    workspaceIds: ['workspace'],
+  })),
+};
 const body = { method: 'employee/capacity', delegation: scope };
 const route = '/remote-access/api/agents/ic-agent/tools/execute';
 
 function load(filename: string, mocks: Record<string, unknown>) {
-  const code = ts.transpileModule(readFileSync(filename, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true,
-  } }).outputText;
+  const code = ts.transpileModule(readFileSync(filename, 'utf8'), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+  }).outputText;
   const module = { exports: {} as any };
-  vm.runInNewContext(code, { module, exports: module.exports, require: (name: string) => {
-    if (Object.hasOwn(mocks, name)) return mocks[name];
-    if (name.startsWith('node:')) return require(name);
-    throw new Error(`Unexpected test dependency: ${name}`);
-  }, Request, Response, Headers, URL, globalThis, console, Buffer });
+  vm.runInNewContext(code, {
+    module,
+    exports: module.exports,
+    require: (name: string) => {
+      if (Object.hasOwn(mocks, name)) return mocks[name];
+      if (name.startsWith('node:')) return require(name);
+      throw new Error(`Unexpected test dependency: ${name}`);
+    },
+    Request,
+    Response,
+    Headers,
+    URL,
+    globalThis,
+    console,
+    Buffer,
+  });
   return module.exports;
 }
 
 function sharedMocks(publicKey: string, signedDeviceId = 'source') {
-  const registry = ['source', 'target'].map(deviceId => ({ deviceId, deviceIdentity: { publicKey },
-    remoteAccess: { ownerUserId: owner, enabled: true } }));
-  return { registry, signed: { verifyThirdPartyDeviceRequest: async () => ({ ok: true, deviceId: signedDeviceId, ownerUserId: owner }) },
-    contract, catalog: { normalizeRegisteredDeviceCatalog: () => catalog }, normalize: { normalizeManagedDeviceRegistry: () => registry } };
+  const registry = ['source', 'target'].map(deviceId => ({
+    deviceId,
+    deviceIdentity: { publicKey },
+    remoteAccess: { ownerUserId: owner, enabled: true },
+  }));
+  return {
+    registry,
+    signed: {
+      verifyThirdPartyDeviceRequest: async () => ({
+        ok: true,
+        deviceId: signedDeviceId,
+        ownerUserId: owner,
+      }),
+    },
+    contract,
+    catalog: { normalizeRegisteredDeviceCatalog: () => catalog },
+    normalize: { normalizeManagedDeviceRegistry: () => registry },
+  };
 }
 
 test('capacity contract rejects task/tool injection, unknown aliases and indirect reports', () => {
   assert.equal(contract.parseEmployeeCapacityRequest(body).delegation.agentId, 'ic-agent');
-  for (const invalid of [{ ...body, params: { name: 'p1_system' } }, { ...body, method: 'tools/call' },
+  for (const invalid of [
+    { ...body, params: { name: 'p1_system' } },
+    { ...body, method: 'tools/call' },
     { ...body, delegation: { ...scope, employeeTaskId: 'et-' + 'a'.repeat(40) } },
-    { ...body, delegation: { ...scope, workspace_id: 'workspace' } }]) {
+    { ...body, delegation: { ...scope, workspace_id: 'workspace' } },
+  ]) {
     assert.throws(() => contract.parseEmployeeCapacityRequest(invalid));
   }
   assert.ok(contract.isEmployeeTaskDelegationAuthorized(scope, assignments as any, catalog as any));
-  for (const invalid of [{ ...scope, employeeId: 'manager' }, { ...scope, sourceDeviceId: 'target' },
-    { ...scope, workspaceId: 'other' }, { ...scope, agentId: 'another-agent' }]) {
-    assert.equal(contract.isEmployeeTaskDelegationAuthorized(invalid, assignments as any, catalog as any), false);
+  for (const invalid of [
+    { ...scope, employeeId: 'manager' },
+    { ...scope, sourceDeviceId: 'target' },
+    { ...scope, workspaceId: 'other' },
+    { ...scope, agentId: 'another-agent' },
+  ]) {
+    assert.equal(
+      contract.isEmployeeTaskDelegationAuthorized(invalid, assignments as any, catalog as any),
+      false
+    );
   }
 });
 
 test('public boundary permits only signed direct-report snapshot and claims replay before dispatch', async () => {
   const common = sharedMocks('public-key');
   let claims = 0;
-  const filename = path.resolve('packages/public-api/src/worker/remote-access/employee-task-delegation-auth.ts');
+  const filename = path.resolve(
+    'packages/public-api/src/worker/remote-access/employee-task-delegation-auth.ts'
+  );
   const mocks = {
-    '@aglit-ai/types/employee-task-delegation': contract, '@aglit-ai/types/device-registration': common.catalog,
-    '../generated-enterprise-workspaces.json': { workspaces: [{ workspaceId: 'workspace', deviceAssignments: assignments }] },
-    '../registered-device-catalog.json': {}, '../managed-device-registry.json': {}, '../managed-device-registry-types': common.normalize,
+    '@aglit-ai/types/employee-task-delegation': contract,
+    '@aglit-ai/types/device-registration': common.catalog,
+    '../generated-enterprise-workspaces.json': {
+      workspaces: [{ workspaceId: 'workspace', deviceAssignments: assignments }],
+    },
+    '../registered-device-catalog.json': {},
+    '../managed-device-registry.json': {},
+    '../managed-device-registry-types': common.normalize,
     '../third-party-api/device-signature-auth': common.signed,
   };
   const auth = load(filename, mocks).authenticateEmployeeRequest;
-  const request = (payload: unknown, target = route) => new Request(`https://app.aglit.ai${target}`, {
-    method: 'POST', headers: { 'x-aglit-device-id': 'source', 'x-aglit-request-nonce': 'nonce' }, body: JSON.stringify(payload),
-  });
-  const env = { AGLIT_ARTIFACTS: { put: async () => { claims++; return claims === 1 ? {} : null; } } };
+  const request = (payload: unknown, target = route) =>
+    new Request(`https://app.aglit.ai${target}`, {
+      method: 'POST',
+      headers: { 'x-aglit-device-id': 'source', 'x-aglit-request-nonce': 'nonce' },
+      body: JSON.stringify(payload),
+    });
+  const env = {
+    AGLIT_ARTIFACTS: {
+      put: async () => {
+        claims++;
+        return claims === 1 ? {} : null;
+      },
+    },
+  };
   const accepted = await auth(request(body), env);
   assert.equal(accepted.kind, 'capacity');
   assert.equal(accepted.targetDeviceId, 'target');
   assert.equal((await auth(request(body), env)).status, 409);
   assert.equal((await auth(request({ ...body, params: {} }), env)).status, 400);
   assert.equal((await auth(request(body, route + '?deviceId=target'), env)).status, 400);
-  assert.equal((await auth(request({ ...body, delegation: { ...scope, agentId: 'other' } }), env)).status, 403);
-  const badSigner = load(filename, { ...mocks, '../third-party-api/device-signature-auth': sharedMocks('key', 'other').signed }).authenticateEmployeeRequest;
+  assert.equal(
+    (await auth(request({ ...body, delegation: { ...scope, agentId: 'other' } }), env)).status,
+    403
+  );
+  const badSigner = load(filename, {
+    ...mocks,
+    '../third-party-api/device-signature-auth': sharedMocks('key', 'other').signed,
+  }).authenticateEmployeeRequest;
   assert.equal((await badSigner(request(body), env)).status, 403);
   assert.equal(claims, 2, 'denied scope never reaches nonce storage or dispatch');
 });
@@ -85,52 +165,93 @@ test('public boundary permits only signed direct-report snapshot and claims repl
 test('desktop snapshot principal needs both proofs and destination key; creates no task or session', async () => {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'aglit-capacity-auth-'));
   try {
-    const keys = generateKeyPairSync('rsa', { modulusLength: 2048,
-      publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
+    const keys = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
     await fs.writeFile(path.join(directory, 'app-rsa-key.pem'), keys.privateKey);
     const common = sharedMocks(keys.publicKey);
     const authenticated = new WeakSet();
     let workerValid = true;
     const mocks = {
-      '@aglit-ai/types/employee-task-delegation': contract, '@aglit-ai/types/device-registration': common.catalog,
-      '../../../../public-api/src/worker/managed-device-registry.json': {}, '../../../../public-api/src/worker/registered-device-catalog.json': {},
+      '@aglit-ai/types/employee-task-delegation': contract,
+      '@aglit-ai/types/device-registration': common.catalog,
+      '../../../../public-api/src/worker/managed-device-registry.json': {},
+      '../../../../public-api/src/worker/registered-device-catalog.json': {},
       '../../../../public-api/src/worker/managed-device-registry-types': common.normalize,
       '../../../../public-api/src/worker/third-party-api/device-signature-auth': common.signed,
       tsyringe: { container: { resolve: () => ({ userDataPath: directory }) } },
-      '../services/core/file-storage-manager': {}, '../services/task/task-service': {},
-      '../services/task/task-definition-contract': {}, '../services/devices/employee-task-binding': {},
-      '../services/asset/employee-file-transfer-scope': {}, '../services/tool/tool-input-schema-validation': {},
-      '../services/workspace/workspace-service': { getManagedWorkspaceDeviceAssignments: async () => assignments },
-      '../utils/remote-worker-identity': { verifyRemoteWorkerIdentity: () => ({ ok: workerValid }) },
+      '../services/core/file-storage-manager': {},
+      '../services/task/task-service': {},
+      '../services/task/task-definition-contract': {},
+      '../services/devices/employee-task-binding': {},
+      '../services/asset/employee-file-transfer-scope': {},
+      '../services/tool/tool-input-schema-validation': {},
+      '../services/workspace/workspace-service': {
+        getManagedWorkspaceDeviceAssignments: async () => assignments,
+      },
+      '../utils/remote-worker-identity': {
+        verifyRemoteWorkerIdentity: () => ({ ok: workerValid }),
+      },
       './employee-task-principal': { authenticatedEmployeeRequests: authenticated },
     };
-    const auth = load(path.resolve('packages/desktop-app/api/src/middleware/employee-task-delegation-auth.ts'), mocks).authenticateEmployeeTaskDelegation;
-    const response = () => ({ code: 200, status(value: number) { this.code = value; return this; }, json() { return this; } });
-    const request = () => ({ method: 'POST', originalUrl: route, headers: { 'x-aglit-device-id': 'source' }, body });
+    const auth = load(
+      path.resolve('packages/desktop-app/api/src/middleware/employee-task-delegation-auth.ts'),
+      mocks
+    ).authenticateEmployeeTaskDelegation;
+    const response = () => ({
+      code: 200,
+      status(value: number) {
+        this.code = value;
+        return this;
+      },
+      json() {
+        return this;
+      },
+    });
+    const request = () => ({
+      method: 'POST',
+      originalUrl: route,
+      headers: { 'x-aglit-device-id': 'source' },
+      body,
+    });
     const req = request();
     const res = response();
     assert.equal(await auth(req, res), true);
     assert.equal(res.code, 200);
     assert.equal(authenticated.has(req), true);
     assert.deepEqual((req as any).employeeCapacity, scope);
-    assert.deepEqual((await fs.readdir(directory)).sort(), ['app-rsa-key.pem', 'employee-delegation']);
-    const repeated = request(), replay = response();
+    assert.deepEqual((await fs.readdir(directory)).sort(), [
+      'app-rsa-key.pem',
+      'employee-delegation',
+    ]);
+    const repeated = request(),
+      replay = response();
     await auth(repeated, replay);
     assert.equal(replay.code, 409);
     assert.equal(authenticated.has(repeated), false);
     workerValid = false;
-    const unsigned = request(), denied = response();
+    const unsigned = request(),
+      denied = response();
     await auth(unsigned, denied);
     assert.equal(denied.code, 401);
     assert.equal(authenticated.has(unsigned), false);
     workerValid = true;
-    const otherKeys = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+    const otherKeys = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
     await fs.writeFile(path.join(directory, 'app-rsa-key.pem'), otherKeys.privateKey);
-    const mismatched = request(), mismatchResponse = response();
+    const mismatched = request(),
+      mismatchResponse = response();
     await auth(mismatched, mismatchResponse);
     assert.equal(mismatchResponse.code, 403);
     assert.equal(authenticated.has(mismatched), false);
-  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('snapshot exposes only the assigned employee workspace tasks and retains unknown device measurements', async () => {
@@ -142,23 +263,48 @@ test('snapshot exposes only the assigned employee workspace tasks and retains un
   ];
   const services: Record<string, unknown> = {
     runs: { listCapacityRuns: async () => runs },
-    tasks: { getTaskForExecution: async (id: string) => ({ id, name: id,
-      workspaceId: id === 'other-workspace' ? 'secret-workspace' : scope.workspaceId,
-      agentId: id === 'other-agent' ? 'secret-agent' : scope.agentId }) },
-    metrics: { getMetrics: () => ({ capturedAt: '2026-09-09T00:00:00.000Z', system: {
-      cpuPercent: 96, memoryPercent: null, diskPercent: null, diskTotalBytes: null, diskUsedBytes: null,
-    } }) },
+    tasks: {
+      getTaskForExecution: async (id: string) => ({
+        id,
+        name: id,
+        workspaceId: id === 'other-workspace' ? 'secret-workspace' : scope.workspaceId,
+        agentId: id === 'other-agent' ? 'secret-agent' : scope.agentId,
+      }),
+    },
+    metrics: {
+      getFreshMetrics: async () => ({
+        capturedAt: '2026-09-09T00:00:00.000Z',
+        system: {
+          cpuPercent: 96,
+          memoryPercent: null,
+          diskPercent: null,
+          diskTotalBytes: null,
+          diskUsedBytes: null,
+        },
+      }),
+    },
   };
-  const helper = load(path.resolve('packages/desktop-app/api/src/services/devices/employee-capacity.ts'), {
-    tsyringe: { container: { resolve: (key: string) => services[key] } },
-    '@aglit-ai/crypto/managed-device-request': {}, '../../config/remote-config': {},
-    '../core/file-storage-manager': {}, '../core/computer-metrics-service': { ComputerMetricsService: 'metrics' },
-    '../task/durable-task-runtime-store': { DurableTaskRuntimeStore: 'runs' },
-    '../task/task-service': { TaskService: 'tasks' },
-    '../task/task-definition-contract': { getTaskDefinitionAgentId: (task: any) => task.agentId },
-    '../chat/chat-orchestrator-service': { getAutomaticProviderCapacity: () => ({ activeCount: 3, maxConcurrent: 3, availableSlots: 0 }) },
-    '../workspace/workspace-service': {},
-  });
+  const helper = load(
+    path.resolve('packages/desktop-app/api/src/services/devices/employee-capacity.ts'),
+    {
+      tsyringe: { container: { resolve: (key: string) => services[key] } },
+      '@aglit-ai/crypto/managed-device-request': {},
+      '../../config/remote-config': {},
+      '../core/file-storage-manager': {},
+      '../core/computer-metrics-service': { ComputerMetricsService: 'metrics' },
+      '../task/durable-task-runtime-store': { DurableTaskRuntimeStore: 'runs' },
+      '../task/task-service': { TaskService: 'tasks' },
+      '../task/task-definition-contract': { getTaskDefinitionAgentId: (task: any) => task.agentId },
+      '../chat/chat-orchestrator-service': {
+        getAutomaticProviderCapacity: () => ({
+          activeCount: 3,
+          maxConcurrent: 3,
+          availableSlots: 0,
+        }),
+      },
+      '../workspace/workspace-service': {},
+    }
+  );
   const snapshot = await helper.readEmployeeCapacity(scope);
   assert.equal(snapshot.active_count, 1);
   assert.equal(snapshot.queued_count, 1);

@@ -1,4 +1,5 @@
 import { fetchEmployeeCapacity } from './employee-capacity';
+import { resolveEmployeeDeviceInventory } from './registered-device-service';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolveEmployeeHandoffState } from './employee-task-handoff-state';
 import {
@@ -49,14 +50,6 @@ export interface EmployeeTaskReference {
   };
   latestResult?: Record<string, unknown>;
   lastKnownStatus?: { status: string; observedAt: string };
-  latestReport?: {
-    status: string;
-    message: string;
-    reportId: string;
-    sourceSessionId: string;
-    receivedAt: string;
-    executionStatus?: string;
-  };
   handoff?: EmployeeTaskHandoffMetadata;
   updatedAt: string;
 }
@@ -210,17 +203,6 @@ export async function saveEmployeeTaskReference(
     if (current.creationIntent?.confirmedAt && !reference.creationIntent?.confirmedAt) {
       reference.creationIntent = current.creationIntent;
     }
-    if (
-      current.latestReport &&
-      (!reference.latestReport ||
-        current.latestReport.receivedAt > reference.latestReport.receivedAt)
-    ) {
-      reference.latestReport = current.latestReport;
-      if (reference.handoff && current.handoff?.estimate_source === 'employee') {
-        reference.handoff.estimated_duration_minutes = current.handoff.estimated_duration_minutes;
-        reference.handoff.estimate_source = 'employee';
-      }
-    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     reference.createdAt =
@@ -274,6 +256,11 @@ export async function listManagedEmployees(
       description: profile.description ?? profile.shortDescription ?? '',
       agent_id: employee.agentId,
       device_id: employee.primaryLaptopDeviceId,
+      registered_devices: resolveEmployeeDeviceInventory(registeredDevices, assignments, {
+        workspaceId: workspace.workspaceId!,
+        agentId: employee.agentId,
+        primaryLaptopDeviceId: employee.primaryLaptopDeviceId,
+      }).devices,
       ...(employee.managerEmployeeId ? { manager_employee_id: employee.managerEmployeeId } : {}),
     };
   };
@@ -356,12 +343,6 @@ export async function listManagedEmployees(
               'unknown',
             ...(reference.lastKnownStatus
               ? { status_updated_at: reference.lastKnownStatus.observedAt }
-              : {}),
-            ...(reference.latestReport
-              ? {
-                  reported_status: reference.latestReport.status,
-                  latest_report: reference.latestReport.message,
-                }
               : {}),
             updated_at: reference.updatedAt,
           };
