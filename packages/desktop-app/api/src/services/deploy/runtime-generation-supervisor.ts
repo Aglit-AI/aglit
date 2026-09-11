@@ -19,6 +19,7 @@ import { pipeline } from 'stream';
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
 import { isRetiredGenerationProfile } from './generation-profile-retention';
 import { waitForManagedChromeExtensionReadiness } from './managed-chrome-extension-readiness';
+import { bootstrapManagedChromeExtensionWorker } from './managed-chrome-extension-bootstrap';
 import { createCandidateDesktopClient } from './candidate-desktop-client';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
@@ -4178,25 +4179,35 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const client = createCandidateDesktopClient(config.configPath, generation.mainPort);
       // Both existing endpoints prepare the serving runtime's extension bundle. Keep them
       // pinned to the candidate so the active baseline cannot overwrite the new source.
-      const ensured = await client.POST('/system/chrome-extension-ensure', {
-        signal: AbortSignal.timeout(15000),
-      });
-      if (ensured.data?.success !== true) {
-        throw new Error(
-          ensured.data?.error || 'Candidate extension ensure did not verify the live bundle'
-        );
+      const verifyLiveExtension = () =>
+        waitForManagedChromeExtensionReadiness({
+          expected: metadata,
+          timeoutMs: 120000,
+          readStatus: async () => {
+            const result = await client.GET('/system/chrome-extension-status', {
+              signal: AbortSignal.timeout(15000),
+            });
+            if (!result.data) throw new Error('Candidate extension status endpoint failed');
+            return result.data;
+          },
+        });
+      const ensured = await client
+        .POST('/system/chrome-extension-ensure', {
+          signal: AbortSignal.timeout(15000),
+        })
+        .catch(() => null);
+      if (ensured?.data?.success === true) {
+        await verifyLiveExtension();
+      } else {
+        // An installed older worker may not implement native reload or report its ID.
+        // Its private page runs from the prepared files, then the same live gate applies.
+        const bootstrapped = await bootstrapManagedChromeExtensionWorker(metadata, async () => {
+          await verifyLiveExtension();
+          return true;
+        });
+        if (!bootstrapped)
+          throw new Error('Managed extension automatic bootstrap did not verify the live bundle');
       }
-      await waitForManagedChromeExtensionReadiness({
-        expected: metadata,
-        timeoutMs: 120000,
-        readStatus: async () => {
-          const result = await client.GET('/system/chrome-extension-status', {
-            signal: AbortSignal.timeout(15000),
-          });
-          if (!result.data) throw new Error('Candidate extension status endpoint failed');
-          return result.data;
-        },
-      });
       console.log(
         `[DeploySupervisor] Managed Chrome extension ${metadata.extensionId} v${metadata.version} verified before promotion of ${id}`
       );
