@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { AGLIT_AGLIT_PACKAGE, AGLIT_BASE_SYSTEM_PROMPT } from '../src/index.ts';
 import {
   AGLIT_ENGINEER_SYSTEM_PROMPT,
-  MIKE_RELIABILITY_GUIDANCE,
+  MANAGER_RELIABILITY_GUIDANCE,
 } from '../src/agents/aglit-agle-agent.ts';
 
 function run(): void {
@@ -61,8 +61,16 @@ function run(): void {
   assert.equal(resources.employeeTeams?.length, 2);
   assert.equal(
     agent?.extendedSystemPrompt,
-    `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MIKE_RELIABILITY_GUIDANCE}`
+    `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MANAGER_RELIABILITY_GUIDANCE}`
   );
+  for (const managerId of ['aglit-mike-agent', 'aglit-milly-agent']) {
+    assert.ok(
+      resources.agents
+        .find(candidate => candidate.id === managerId)
+        ?.extendedSystemPrompt?.includes(MANAGER_RELIABILITY_GUIDANCE),
+      `${managerId} must retain shared continuity, recovery, and delivery standards.`
+    );
+  }
   assert.equal(resources.tasks.length, 0);
   assert.equal(resources.customTools.length, 0);
   assert.equal(resources.widgets?.length, 0);
