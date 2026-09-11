@@ -192,6 +192,8 @@ async function main() {
     console.log('Released the local heavy-deploy lease before Cloudflare uploads.');
   }
   loadProductionEnv();
+  process.env.CLOUDFLARE_API_TOKEN =
+    require('../../../../scripts/deploy/cloudflare-deploy-auth.cjs').resolveCloudflareDeployToken();
 
   console.log('='.repeat(60));
   console.log('DEPLOYMENT: Wrangler');
@@ -218,8 +220,7 @@ async function main() {
 
   try {
     await runWrangler(['deploy', '--config', 'wrangler-notification.toml']);
-    const notificationWorkerIdentity =
-      process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
+    const notificationWorkerIdentity = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
     if (notificationWorkerIdentity) {
       await uploadSecret(
         'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY',
@@ -227,7 +228,9 @@ async function main() {
         'wrangler-notification.toml'
       );
     } else {
-      console.log('Notification worker identity secret already managed by Cloudflare; preserving it');
+      console.log(
+        'Notification worker identity secret already managed by Cloudflare; preserving it'
+      );
     }
     console.log('Notification capability worker deployed');
   } catch (error) {

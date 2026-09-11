@@ -298,9 +298,6 @@ const DEFAULT_RUNTIME_MODELS_ARCHIVE_NAME = 'dist-models.tar.gz';
 const DEFAULT_DESKTOP_RELEASE_R2_BUCKET = 'aglit-package-artifacts';
 const DEFAULT_DESKTOP_RELEASE_R2_PREFIX = 'desktop/releases';
 const DEFAULT_DESKTOP_RELEASE_R2_ACCOUNT_ID = '8ccd8a0c0c37fbe50594937c55680004';
-const DEFAULT_CLOUDFLARE_TOKEN_SECRET_PROJECT = 'peak-tide-473203-f4';
-const DEFAULT_CLOUDFLARE_TOKEN_SECRET_NAME =
-  'cloudflare-api-token-aglit-managed-device-orchestrator-prod';
 const MAX_WRANGLER_R2_OBJECT_UPLOAD_BYTES = 290 * 1024 * 1024;
 const DEFAULT_DESKTOP_RELEASE_R2_PART_BYTES = 256 * 1024 * 1024;
 const RUNTIME_TOOL_EXTRA_ENTRY_PACKAGES = [
@@ -4965,33 +4962,7 @@ function resolveDesktopReleaseR2AccountId() {
 }
 
 function resolveCloudflareApiToken() {
-  const configured = normalizeOptionalString(process.env.CLOUDFLARE_API_TOKEN);
-  if (configured) {
-    return configured;
-  }
-  const secretName =
-    normalizeOptionalString(process.env.AGLIT_CLOUDFLARE_TOKEN_SECRET_NAME) ||
-    DEFAULT_CLOUDFLARE_TOKEN_SECRET_NAME;
-  const projectId =
-    normalizeOptionalString(process.env.AGLIT_CLOUDFLARE_TOKEN_SECRET_PROJECT) ||
-    normalizeOptionalString(process.env.GCP_PROJECT_ID) ||
-    DEFAULT_CLOUDFLARE_TOKEN_SECRET_PROJECT;
-  const token = execFileSync(
-    normalizeOptionalString(process.env.GCLOUD_BIN) || 'gcloud',
-    ['secrets', 'versions', 'access', 'latest', `--secret=${secretName}`, `--project=${projectId}`],
-    {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        CLOUDSDK_CORE_DISABLE_PROMPTS: '1',
-      },
-    }
-  ).trim();
-  if (!token) {
-    throw new Error(`Cloudflare API token secret ${secretName} was empty.`);
-  }
-  return token;
+  return require('../../../scripts/deploy/cloudflare-deploy-auth.cjs').resolveCloudflareDeployToken();
 }
 
 function resolveDesktopReleaseR2Prefix(platform) {
@@ -5436,6 +5407,7 @@ function isManagedGuestBuildHost() {
 }
 
 function deployPublicApiRemoteAccessBundle({ isDryRun = false, changedFiles = null } = {}) {
+  if (!isDryRun) process.env.CLOUDFLARE_API_TOKEN = resolveCloudflareApiToken();
   const mainWorkerOnly = canDeployOnlyPublicApiMainWorker(changedFiles);
   if (isDryRun) {
     log(
@@ -8915,6 +8887,7 @@ async function deployManagedHosts({
 }
 
 function syncManagedDeviceRegistryToKv({ isDryRun = false } = {}) {
+  if (!isDryRun) process.env.CLOUDFLARE_API_TOKEN = resolveCloudflareApiToken();
   if (!fs.existsSync(MANAGED_DEVICE_REGISTRY_SYNC_SCRIPT_PATH)) {
     throw new Error(
       `Managed device registry sync script not found: ${MANAGED_DEVICE_REGISTRY_SYNC_SCRIPT_PATH}`
@@ -8936,6 +8909,7 @@ function syncManagedDeviceRegistryToKv({ isDryRun = false } = {}) {
 }
 
 function syncModelCompanyAllowlistToKv({ isDryRun = false } = {}) {
+  if (!isDryRun) process.env.CLOUDFLARE_API_TOKEN = resolveCloudflareApiToken();
   if (!fs.existsSync(MODEL_COMPANY_ALLOWLIST_SYNC_SCRIPT_PATH)) {
     throw new Error(
       `Model company allowlist sync script not found: ${MODEL_COMPANY_ALLOWLIST_SYNC_SCRIPT_PATH}`
@@ -10402,6 +10376,7 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
     'scripts/deploy/managed-macos-tcc.py',
     'scripts/deploy/managed-macos-deploy-retention.py',
     'scripts/deploy/managed-production-access.cjs',
+    'scripts/deploy/cloudflare-deploy-auth.cjs',
     'scripts/deploy/managed-demo-isolation.py',
     'scripts/deploy/managed-demo-model-provider.py',
   ].map(repoPath => {

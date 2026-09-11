@@ -100,6 +100,7 @@ test('pinned tooling includes shell helpers and repairs missing cached helpers',
     'managed-macos-tcc.py',
     'managed-macos-deploy-retention.py',
     'managed-production-access.cjs',
+    'cloudflare-deploy-auth.cjs',
     'managed-demo-isolation.py',
     'managed-demo-model-provider.py',
   ];
