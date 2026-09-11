@@ -1,4 +1,5 @@
 import re
+import os
 import io
 import json
 import tempfile
@@ -10,6 +11,62 @@ from pathlib import Path
 
 
 class SupervisorAdoptionTest(unittest.TestCase):
+    def test_legacy_upgrade_requires_explicit_maintenance_without_new_drain_endpoint(self):
+        source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
+        blocks = re.findall(
+            r'                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch:.*?'
+            r'                    supervisor_bootstrap_verified = True', source, re.DOTALL,
+        )
+        self.assertEqual(len(blocks), 2)
+        for block in blocks:
+            for maintenance in (False, True):
+                install, restart, verify = Mock(), Mock(), Mock(return_value={})
+                namespace = dict(
+                    os=os, supervisor_lacks_safe_promotion=True, supervisor_bundle_mismatch=False,
+                    allow_active_webrtc_promotion=maintenance, supervisor_fingerprint_changed=True,
+                    pre_promotion_handoff={'currentAppPath': 'canonical', 'currentBuild': {}, 'candidateBuild': {}},
+                    candidate_app_path='stage', target_app='canonical', backup_app='backup',
+                    vm_name='existing-vm', supervisor_port=49118, active_before_handoff='original',
+                    install_staged_app_for_supervised_promotion=install,
+                    set_managed_supervisor_app_path=Mock(), restart_supervisor=restart,
+                    verify_managed_supervisor_handoff=verify,
+                    supervisor_supports_safe_promotion=Mock(return_value=True),
+                    supervisor_safe_for_managed_cutover=Mock(side_effect=AssertionError('legacy endpoint absent')),
+                )
+                with redirect_stdout(io.StringIO()):
+                    if maintenance:
+                        exec(textwrap.dedent(block), namespace)
+                        restart.assert_called_once()
+                        verify.assert_called_once_with('existing-vm', 49118, 'original', None)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, 'refusing to interrupt'):
+                            exec(textwrap.dedent(block), namespace)
+                        install.assert_not_called()
+                        restart.assert_not_called()
+
+    def test_reload_accepts_watchdog_bootstrap_race_but_rejects_missing_job(self):
+        source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
+        scripts = re.findall(
+            r"def reload_managed_supervisor_launch_agent\(.*?script = r'''(.*?)'''\.encode",
+            source, re.DOTALL,
+        )
+        self.assertEqual(len(scripts), 2)
+        for script in scripts:
+            for loaded in (True, False):
+                calls = []
+                def run(args, **kwargs):
+                    calls.append(args[1])
+                    failed = args[1] == 'bootstrap' or (args[1] == 'print' and not loaded)
+                    return Mock(returncode=5 if failed else 0, stderr='bootstrap race')
+                with patch('subprocess.run', side_effect=run):
+                    if loaded:
+                        exec(script, {})
+                        self.assertEqual(calls[-1], 'kickstart')
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, 'bootstrap failed'):
+                            exec(script, {})
+                        self.assertNotIn('kickstart', calls)
+
     def setUp(self):
         source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
         functions = re.findall(

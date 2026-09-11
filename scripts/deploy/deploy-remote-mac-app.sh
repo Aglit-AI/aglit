@@ -4997,20 +4997,11 @@ with urllib.request.urlopen(req, timeout=30) as response:
 
 def restart_supervisor(vm_name, remote_port):
     script = r'''
-import json
-import os
-import subprocess
 import sys
 import time
 import urllib.request
 
 remote_port = int(sys.argv[1])
-uid = str(os.getuid())
-label = 'ai.aglit.desktop.managed'
-domain = f'gui/{uid}'
-service = f'{domain}/{label}'
-plist_path = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
-subprocess.run(['launchctl', 'disable', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 req = urllib.request.Request(
     f"http://127.0.0.1:{remote_port}/__aglit/deploy/restart-supervisor",
     data=b"{}",
@@ -5022,36 +5013,12 @@ with urllib.request.urlopen(req, timeout=10) as response:
     if response.status != 200:
         raise RuntimeError(f"status={response.status} body={text[:400]!r}")
     print(text)
+# The endpoint persists generation state before acknowledging the restart.
 time.sleep(0.5)
-subprocess.run(['launchctl', 'bootout', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-subprocess.run(['launchctl', 'enable', service], check=True)
-bootstrap = subprocess.run(
-    ['launchctl', 'bootstrap', domain, plist_path],
-    check=False,
-    capture_output=True,
-    text=True,
-)
-if bootstrap.returncode != 0:
-    fallback = subprocess.run(
-        ['launchctl', 'load', '-w', plist_path],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if fallback.returncode != 0:
-        raise RuntimeError(
-            f'launchctl bootstrap failed: {bootstrap.stderr.strip()}; '
-            f'load fallback failed: {fallback.stderr.strip()}'
-        )
-subprocess.run(['launchctl', 'kickstart', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-time.sleep(2)
 '''.encode('utf-8')
     result = supervisor_python(vm_name, [str(remote_port)], script, timeout=20)
     parsed = json.loads(result.stdout.decode('utf-8'))
-    # Managed guests can need more than 45s to restore the active generation,
-    # provider reservations, and remote registration before the supervisor status
-    # endpoint binds. A short deadline causes a false rollback even though launchd
-    # brings the candidate up moments later.
+    reload_managed_supervisor_launch_agent(vm_name)
     if not supervisor_available(vm_name, remote_port, wait_seconds=120):
         raise RuntimeError(f'supervisor did not restart on port {remote_port}')
     return parsed
@@ -5229,7 +5196,10 @@ subprocess.run(['launchctl', 'bootout', service], check=False, stdout=subprocess
 subprocess.run(['launchctl', 'enable', service], check=True)
 result = subprocess.run(['launchctl', 'bootstrap', domain, plist_path], capture_output=True, text=True)
 if result.returncode != 0:
-    raise RuntimeError(f'launchctl bootstrap failed: {result.stderr.strip()}')
+    # The managed watchdog can load the same job between bootout and bootstrap.
+    loaded = subprocess.run(['launchctl', 'print', service], capture_output=True, text=True)
+    if loaded.returncode != 0:
+        raise RuntimeError(f'launchctl bootstrap failed: {result.stderr.strip()}')
 subprocess.run(['launchctl', 'kickstart', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 '''.encode('utf-8')
     supervisor_python(vm_name, [], script, timeout=20)
@@ -6888,14 +6858,9 @@ done''',
                     promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
-                        cutover_safe, cutover_evidence = supervisor_safe_for_managed_cutover(
-                            vm_name, supervisor_port
-                        )
-                        if not cutover_safe:
-                            raise RuntimeError(
-                                'refusing supervisor bootstrap while active work is attached: '
-                                + json.dumps(cutover_evidence, sort_keys=True)
-                            )
+                        # This branch requires the explicit disruptive-maintenance flag.
+                        # Legacy runtimes can predate drain-status entirely; requiring that
+                        # new endpoint here makes upgrading those runtimes impossible.
                         restart_supervisor(vm_name, supervisor_port)
                         handoff_status = verify_managed_supervisor_handoff(
                             vm_name,
@@ -6904,6 +6869,7 @@ done''',
                             candidate_fingerprint,
                         )
                     except Exception as handoff_error:
+                        print(f'supervisor bootstrap failed before rollback: {handoff_error}', file=sys.stderr)
                         restore_supervised_canonical_app(vm_name, target_app, backup_app)
                         set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
                         reload_managed_supervisor_launch_agent(vm_name)
@@ -9886,20 +9852,11 @@ with urllib.request.urlopen(req, timeout=5) as response:
 
 def restart_supervisor(vm_name, remote_port):
     script = r'''
-import json
-import os
-import subprocess
 import sys
 import time
 import urllib.request
 
 remote_port = int(sys.argv[1])
-uid = str(os.getuid())
-label = 'ai.aglit.desktop.managed'
-domain = f'gui/{uid}'
-service = f'{domain}/{label}'
-plist_path = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
-subprocess.run(['launchctl', 'disable', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 req = urllib.request.Request(
     f"http://127.0.0.1:{remote_port}/__aglit/deploy/restart-supervisor",
     data=b"{}",
@@ -9911,36 +9868,12 @@ with urllib.request.urlopen(req, timeout=10) as response:
     if response.status != 200:
         raise RuntimeError(f"status={response.status} body={text[:400]!r}")
     print(text)
+# The endpoint persists generation state before acknowledging the restart.
 time.sleep(0.5)
-subprocess.run(['launchctl', 'bootout', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-subprocess.run(['launchctl', 'enable', service], check=True)
-bootstrap = subprocess.run(
-    ['launchctl', 'bootstrap', domain, plist_path],
-    check=False,
-    capture_output=True,
-    text=True,
-)
-if bootstrap.returncode != 0:
-    fallback = subprocess.run(
-        ['launchctl', 'load', '-w', plist_path],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if fallback.returncode != 0:
-        raise RuntimeError(
-            f'launchctl bootstrap failed: {bootstrap.stderr.strip()}; '
-            f'load fallback failed: {fallback.stderr.strip()}'
-        )
-subprocess.run(['launchctl', 'kickstart', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-time.sleep(2)
 '''.encode('utf-8')
     result = supervisor_python(vm_name, [str(remote_port)], script, timeout=20)
     parsed = json.loads(result.stdout.decode('utf-8'))
-    # Managed guests can need more than 45s to restore the active generation,
-    # provider reservations, and remote registration before the supervisor status
-    # endpoint binds. A short deadline causes a false rollback even though launchd
-    # brings the candidate up moments later.
+    reload_managed_supervisor_launch_agent(vm_name)
     if not supervisor_available(vm_name, remote_port, wait_seconds=120):
         raise RuntimeError(f'supervisor did not restart on port {remote_port}')
     return parsed
@@ -10118,7 +10051,10 @@ subprocess.run(['launchctl', 'bootout', service], check=False, stdout=subprocess
 subprocess.run(['launchctl', 'enable', service], check=True)
 result = subprocess.run(['launchctl', 'bootstrap', domain, plist_path], capture_output=True, text=True)
 if result.returncode != 0:
-    raise RuntimeError(f'launchctl bootstrap failed: {result.stderr.strip()}')
+    # The managed watchdog can load the same job between bootout and bootstrap.
+    loaded = subprocess.run(['launchctl', 'print', service], capture_output=True, text=True)
+    if loaded.returncode != 0:
+        raise RuntimeError(f'launchctl bootstrap failed: {result.stderr.strip()}')
 subprocess.run(['launchctl', 'kickstart', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 '''.encode('utf-8')
     supervisor_python(vm_name, [], script, timeout=20)
@@ -11762,14 +11698,9 @@ done''',
                     promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
-                        cutover_safe, cutover_evidence = supervisor_safe_for_managed_cutover(
-                            vm_name, supervisor_port
-                        )
-                        if not cutover_safe:
-                            raise RuntimeError(
-                                'refusing supervisor bootstrap while active work is attached: '
-                                + json.dumps(cutover_evidence, sort_keys=True)
-                            )
+                        # This branch requires the explicit disruptive-maintenance flag.
+                        # Legacy runtimes can predate drain-status entirely; requiring that
+                        # new endpoint here makes upgrading those runtimes impossible.
                         restart_supervisor(vm_name, supervisor_port)
                         handoff_status = verify_managed_supervisor_handoff(
                             vm_name,
@@ -11778,6 +11709,7 @@ done''',
                             candidate_fingerprint,
                         )
                     except Exception as handoff_error:
+                        print(f'supervisor bootstrap failed before rollback: {handoff_error}', file=sys.stderr)
                         restore_supervised_canonical_app(vm_name, target_app, backup_app)
                         set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
                         reload_managed_supervisor_launch_agent(vm_name)
