@@ -194,10 +194,6 @@ LAUNCHD_LABEL="$5"
 HTTP_PORT="$6"
 HTTP2_PORT="$7"
 
-bytes_available() {
-  df -Pk "$HOME" | awk 'NR==2 {print $4 * 1024}'
-}
-
 truncate_if_large() {
   path="$1"
   max_bytes="$2"
@@ -219,8 +215,6 @@ cleanup_host_pressure() {
 
   truncate_if_large "$SERVICE_DIR/logs/service.log" 52428800
   truncate_if_large "$SERVICE_DIR/logs/service.err.log" 10485760
-  truncate_if_large "$HOME/router-watch/router-logread-stream.log" 52428800
-  truncate_if_large "$HOME/router-watch/snapshots.log" 52428800
 
   find "$SERVICE_DIR/uploads" -type f -name '*.tar.gz' -mtime +2 -delete 2>/dev/null || true
   if [ -d "$SERVICE_DIR/releases" ]; then
@@ -238,36 +232,7 @@ cleanup_host_pressure() {
     rm -f "$keep_releases"
   fi
 
-  free_bytes="$(bytes_available || echo 0)"
-  case "$free_bytes" in
-    ''|*[!0-9]*) free_bytes=0 ;;
-  esac
-  # Mike is a model-proxy host. A giant local Linux qcow2 is a generated artifact
-  # that can prevent auth token refresh from persisting. Remove it only under
-  # critical pressure, and only for the known generated Linux VM disk path.
-  if [ "$free_bytes" -lt 5368709120 ]; then
-    for disk_path in "$HOME/Projects/aglit-linux/artifacts/aglit-linux.qcow2"; do
-      [ -f "$disk_path" ] || continue
-      size="$(stat -f %z "$disk_path" 2>/dev/null || echo 0)"
-      case "$size" in
-        ''|*[!0-9]*) size=0 ;;
-      esac
-      [ "$size" -gt 10737418240 ] || continue
-      pids="$(lsof -t "$disk_path" 2>/dev/null | tr '\n' ' ' || true)"
-      if [ -n "$pids" ]; then
-        echo "[model-proxy deploy] stopping generated Linux VM artifact users before cleanup: $pids" >&2
-        kill $pids 2>/dev/null || true
-        sleep 8
-        pids="$(lsof -t "$disk_path" 2>/dev/null | tr '\n' ' ' || true)"
-        [ -z "$pids" ] || kill -KILL $pids 2>/dev/null || true
-        sleep 2
-      fi
-      if ! lsof "$disk_path" >/dev/null 2>&1; then
-        rm -f "$disk_path"
-        echo "[model-proxy deploy] removed oversized generated VM artifact: $disk_path ($size bytes)" >&2
-      fi
-    done
-  fi
+
 }
 
 mkdir -p "$SERVICE_DIR/releases" "$SERVICE_DIR/runtimes" "$SERVICE_DIR/runtime/responses-transport-cache" "$HOME/Library/LaunchAgents"

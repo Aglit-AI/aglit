@@ -98,6 +98,8 @@ If `MODEL_PROXY_CODEX_HOMES`, `MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON`, `MODEL_PRO
 
 The first migration from a process without graceful shutdown support must leave that process running. Use the existing deploy script with a separate `MODEL_PROXY_MIKE_SERVICE_DIR`, `MODEL_PROXY_MIKE_LAUNCHD_LABEL`, `MODEL_PROXY_PORT`, and `MODEL_PROXY_HTTP2_PORT`, plus `--new-instance-only`. The flag checks that the directory/label are unused and both listeners are free before uploading. Supply the existing trusted worker public key and account-pool settings explicitly because a new label has no prior plist to inherit. Normal in-place deployment still replaces the selected process and is unsuitable for this migration.
 
+Deployment cleanup is limited to the selected service directory. It must never stop virtual machines, remove VM disks, or truncate unrelated host logs to make room for a release. Insufficient disk space is a deployment failure requiring recovery, not permission to interrupt another workload.
+
 Validate a signed streaming request and an unsigned rejection on the candidate before switching the remotely managed Cloudflare tunnel ingress to its HTTP listener. Keep the connector and previous proxy alive. Direct HTTP/2 callers bypass that tunnel: point new clients at the candidate HTTP/2 listener and retain old clients until their existing streams/sessions naturally finish. An ingress switch alone does not migrate those direct clients. Do not stop the old process until both public and direct callers have retired it; a timeout is a rollout blocker, never permission to terminate a stream.
 
 ```mermaid
