@@ -438,6 +438,13 @@ const data = JSON.parse(fs.readFileSync(0, "utf8"));
 process.stdout.write(String((data.hostTargets || []).length));
 '
 )"
+# Physical-host installation still stops the app and connector. Broad fleet
+# selection must not silently authorize that maintenance path.
+if [[ "$HOST_TARGET_COUNT" != "0" && "$ALLOW_ACTIVE_WEBRTC_PROMOTION" != "1" ]]; then
+  echo "Physical Mac host deployment requires an interrupting app/tunnel replacement; refusing normal rollout before host mutations." >&2
+  echo "Use --allow-active-work-promotion only for explicitly authorized maintenance." >&2
+  exit 1
+fi
 GUEST_IOS_DEVICE_TARGET_COUNT="$(
   printf '%s' "$resolved_host_json" | node -e '
 const fs = require("fs");

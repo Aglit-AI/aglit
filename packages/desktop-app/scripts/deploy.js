@@ -8457,7 +8457,7 @@ async function watchManagedDeviceHealth({
   throw new Error(`Managed health watch failed for ${failed.length} device(s):\n${details}`);
 }
 
-function startManagedDeviceHealthSampler({
+async function startManagedDeviceHealthSampler({
   hosts,
   label = 'managed devices',
   intervalMs = Number.parseInt(
@@ -8554,7 +8554,12 @@ function startManagedDeviceHealthSampler({
   log(
     `Continuously sampling ${targets.length} ${label} stable health endpoint(s) every ${waitMs}ms; evidence: ${sampleLogPath}`
   );
-  inFlight = sample().finally(schedule);
+  // Capture the baseline before synchronous packaging can block the event loop.
+  // Otherwise every initial request times out and an interrupted device can be
+  // misclassified as never having been healthy before this deployment.
+  inFlight = sample();
+  await inFlight;
+  schedule();
   return {
     outputPath: sampleLogPath,
     async stop({ failOnOutage = true } = {}) {
@@ -11134,7 +11139,7 @@ async function main() {
         preflightManagedRolloutTransports({ hosts: rolloutHosts });
       }
       const continuousHealthSampler = watchCanaryHealth
-        ? startManagedDeviceHealthSampler({
+        ? await startManagedDeviceHealthSampler({
             hosts: rolloutHosts,
             label: managedTags.includes('canary') ? 'canary managed device' : 'managed device',
           })
@@ -11620,4 +11625,5 @@ module.exports = {
   stageManagedMacSdkRuntime,
   validatePreparedManagedMacSdkRuntime,
   shouldRunManagedDesktopTarget,
+  startManagedDeviceHealthSampler,
 };
