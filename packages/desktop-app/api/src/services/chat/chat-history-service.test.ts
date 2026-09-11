@@ -1101,6 +1101,51 @@ describe('ChatHistoryService', () => {
     expect(conversation?.messages?.some(message => message.role === 'assistant')).toBe(true);
   });
 
+  it('keeps a long paused task discoverable after its original request leaves the recent tail', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const sessionId = 'long-paused-task';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({
+        agentId,
+        hiddenUntilUserMessage: true,
+        awaitingUserMessage: true,
+        terminalReason: 'cancelled',
+      })
+    );
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Fix desktop stream flicker',
+      timestamp: '2026-09-07T12:00:00.000Z',
+      metadata: {
+        source: 'p1_chat',
+        sourceDetail: 'background_task_execution',
+        hiddenFromConversation: true,
+      },
+    });
+    for (let i = 0; i < 300; i += 1) {
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'tool',
+        content: 'Internal bookkeeping',
+        timestamp: '2026-09-07T12:01:00.000Z',
+        metadata: { hiddenFromConversation: true },
+      });
+    }
+    const service = await createService(tmpRoot);
+    const result = await service.getRecentConversations({ agentId, limit: 10 });
+    const conversation = result.conversations.find(item => item.id === sessionId);
+    expect(conversation?.sessionContext?.firstUserMessage).toBe('Fix desktop stream flicker');
+    expect(conversation?.sessionContext?.hiddenUntilUserMessage).not.toBe(true);
+    expect(conversation?.sessionContext?.awaitingUserMessage).toBe(true);
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
   it('shows the plain original background task request after paging back without exposing recovery input', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'workspace-agent';
@@ -2016,7 +2061,7 @@ describe('ChatHistoryService', () => {
     expect(conversation!.title).toBe('Fix recents titles and agent names');
   });
 
-  it('keeps the delegated agent as primary when a shared session is requested through root-agent', async () => {
+  it('keeps reused session ids isolated to the explicitly requested owner', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const delegatedAgentId = 'gizmo-agent';
     const sessionId = 'session-root-should-not-steal-primary';
@@ -2084,12 +2129,12 @@ describe('ChatHistoryService', () => {
     expect(conversation!.agentName).toBe('Gizmo');
     expect(conversation!.messages.map(message => message.content)).toEqual([
       'Debug the remote workspace approvals.',
+    ]);
+    const root = await service.getConversationById(sessionId, 'root-agent');
+    expect(root?.messages.map(message => message.content)).toEqual([
       'continue',
       'Hello Allen! How can I help you today?',
     ]);
-    expect(conversation!.sessionContext?.participantAgentIds).toEqual(
-      expect.arrayContaining([delegatedAgentId, 'root-agent'])
-    );
   });
 
   it('lists recents from the requested agent session without scanning other agent archives', async () => {
@@ -2137,7 +2182,7 @@ describe('ChatHistoryService', () => {
     fs.writeFileSync(previewFilePath, 'preview', 'utf-8');
 
     const service = await createService(tmpRoot, {
-      getStreamState: (currentAgentId: string, currentSessionId: string) => {
+      getStreamStateAsync: async (currentAgentId: string, currentSessionId: string) => {
         if (currentAgentId !== agentId || currentSessionId !== sessionId) {
           return {};
         }
@@ -2628,6 +2673,47 @@ describe('ChatHistoryService', () => {
         url: undefined,
       },
     ]);
+  });
+
+  it('lists registered agent-owned histories without requiring a legacy global copy', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-owned-recents-'));
+    const service = await createService(tmpRoot);
+    const { DefaultAgentService } = await import('../agent/default-agent-service');
+    jest
+      .spyOn(DefaultAgentService, 'getAllAgents')
+      .mockReturnValue([{ id: 'registered-agent' }] as any);
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    for (const agentId of ['root-agent', 'registered-agent', 'retired-agent']) {
+      const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', 'same-legacy-id');
+      fs.mkdirSync(sessionPath, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionPath, 'session-config.json'),
+        JSON.stringify({
+          agentId,
+          workspaceId: 'workspace',
+          agentName: agentId,
+          hiddenUntilUserMessage: false,
+        })
+      );
+      ensureSessionTimeline(sessionPath);
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'user',
+        content: `Original ${agentId} request`,
+        timestamp: '2026-09-11T12:00:00.000Z',
+      });
+    }
+    const read = jest.spyOn(fs.promises, 'readdir');
+    try {
+      const result = await service.getRecentConversations({ workspaceId: 'workspace', limit: 10 });
+      expect(result.conversations.map(chat => chat.agentId).sort()).toEqual([
+        'registered-agent',
+        'root-agent',
+      ]);
+      expect(read.mock.calls.some(call => String(call[0]).includes('retired-agent'))).toBe(false);
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('does not walk leftover agents/*/sessions archives when listing recents', async () => {

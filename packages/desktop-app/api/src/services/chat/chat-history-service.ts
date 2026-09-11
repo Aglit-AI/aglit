@@ -37,7 +37,7 @@ import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
 import { DefaultAgentService } from '../agent/default-agent-service';
 import {
@@ -1416,7 +1416,7 @@ export class ChatHistoryService {
     const hasRemoteAuthFilter =
       normalizedRemoteAuthApiKey.length > 0 || normalizedRemoteAuthUserEmail.length > 0;
 
-    // Scan all sessions and group same-session records across participating agents.
+    // List each owner’s sessions independently. Legacy reused ids do not combine chats.
     const startScan = Date.now();
     const recentCandidateLimit = Math.min(
       1_000,
@@ -1624,14 +1624,15 @@ export class ChatHistoryService {
     const metadataGroups = new Map<string, RecentSessionMetadata[]>();
 
     const addMetadata = (metadata: RecentSessionMetadata) => {
-      const existing = metadataGroups.get(metadata.sessionId) ?? [];
+      const identity = buildScopedSessionKey(metadata.agentId, metadata.sessionId);
+      const existing = metadataGroups.get(identity) ?? [];
       const existingIndex = existing.findIndex(item => item.agentId === metadata.agentId);
       if (existingIndex >= 0) {
         existing[existingIndex] = metadata;
       } else {
         existing.push(metadata);
       }
-      metadataGroups.set(metadata.sessionId, existing);
+      metadataGroups.set(identity, existing);
     };
 
     baseMetadata.forEach(addMetadata);
@@ -1943,33 +1944,6 @@ export class ChatHistoryService {
     return sessionPath.includes(hiddenToken) || sessionPath.endsWith(`${path.sep}hidden`);
   }
 
-  private discoverAgentCandidatesForSession(requestedAgentId: string, sessionId: string): string[] {
-    const normalizedRequestedAgentId = requestedAgentId.trim();
-    const candidates: string[] = [];
-    const pushCandidate = (agentId: string) => {
-      const normalized = agentId.trim();
-      if (!normalized || candidates.includes(normalized)) {
-        return;
-      }
-      const sessionPath = this.storageManager.getFullFilePath([
-        'agents',
-        normalized,
-        'sessions',
-        sessionId,
-      ]);
-      if (fs.existsSync(sessionPath)) {
-        candidates.push(normalized);
-      }
-    };
-
-    pushCandidate(normalizedRequestedAgentId);
-    if (normalizedRequestedAgentId !== ROOT_AGENT_ID) {
-      pushCandidate(ROOT_AGENT_ID);
-    }
-
-    return candidates;
-  }
-
   private pinOriginalUserAskIfMissing(
     messages: SessionMessage[],
     originalUserAsk: SessionMessage | null | undefined
@@ -2099,51 +2073,8 @@ export class ChatHistoryService {
       return null;
     }
 
-    const canonicalSessionsPath = this.storageManager.getFullFilePath(['sessions'], {
-      ensureParent: false,
-    });
-    const isCanonicalSession = path.dirname(sessionPath) === canonicalSessionsPath;
-    let metadataGroup: SessionMetadata[];
-    if (isCanonicalSession) {
-      metadataGroup = [
-        await this.parseSessionMetadataAsync(sessionPath, resolvedAgentId, sessionId),
-      ];
-    } else {
-      const candidateAgentIds = this.discoverAgentCandidatesForSession(resolvedAgentId, sessionId);
-      const metadataCandidates = candidateAgentIds.map(candidateAgentId => ({
-        agentId: candidateAgentId,
-        sessionPath: this.storageManager.getFullFilePath([
-          'agents',
-          candidateAgentId,
-          'sessions',
-          sessionId,
-        ]),
-      }));
-      // Some active task sessions still persist audited user/assistant handoffs in the canonical
-      // session tree while provider/tool activity remains in the agent-owned tree. When the
-      // canonical record proves the same owner, merge it as another timeline slice so neither
-      // side of the conversation disappears during remote hydration.
-      if (
-        canonicalSessionPath !== sessionPath &&
-        canonicalAgentId === resolvedAgentId &&
-        hasSessionTimelineEntries(canonicalSessionPath)
-      ) {
-        metadataCandidates.push({
-          agentId: canonicalAgentId,
-          sessionPath: canonicalSessionPath,
-        });
-      }
-      metadataGroup = await Promise.all(
-        metadataCandidates.map(candidate =>
-          this.parseSessionMetadataAsync(candidate.sessionPath, candidate.agentId, sessionId)
-        )
-      );
-    }
-    const conversation = await this.reconstructConversationGroup(
-      metadataGroup,
-      resolvedAgentId,
-      hydrationOptions
-    );
+    const metadata = await this.parseSessionMetadataAsync(sessionPath, resolvedAgentId, sessionId);
+    const conversation = await this.reconstructConversation(metadata, hydrationOptions);
 
     if (conversation) {
       if (!hydrationOptions.includeMessages && !hydrationOptions.includeToolExecutions) {
@@ -2281,10 +2212,25 @@ export class ChatHistoryService {
     };
     const sessionResults = await parseDirectories(sessionsPath, sessionDirs);
 
-    let ownedSessionResults: Array<SessionMetadata | null> = [];
-    if (agentId) {
+    const ownedSessionResults: Array<SessionMetadata | null> = [];
+    // Enumerate registered owners, not arbitrary agents/* archive directories. An
+    // unfiltered history request must include canonical agent-owned sessions too.
+    const registeredAgents =
+      !agentId && container.isRegistered('AgentManagementService')
+        ? await container
+            .resolve<{
+              getAllAgents(includeHidden: boolean): Promise<AgentConfig[]>;
+            }>('AgentManagementService')
+            .getAllAgents(includeHidden)
+        : DefaultAgentService.getAllAgents();
+    const ownerIds = agentId
+      ? [agentId]
+      : [...new Set([ROOT_AGENT_ID, ...registeredAgents.map(agent => agent.id)])];
+    for (const ownerId of ownerIds) {
+      if (!includeHidden && (isHiddenAgentId(ownerId) || isCompletionProofVerifierAgentId(ownerId)))
+        continue;
       const ownedSessionsPath = this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions'],
+        ['agents', ownerId, 'sessions'],
         { ensureParent: false }
       );
       try {
@@ -2300,9 +2246,11 @@ export class ChatHistoryService {
           ),
           candidateLimit
         );
-        ownedSessionResults = await parseDirectories(ownedSessionsPath, ownedDirs, agentId);
+        ownedSessionResults.push(
+          ...(await parseDirectories(ownedSessionsPath, ownedDirs, ownerId))
+        );
       } catch {
-        ownedSessionResults = [];
+        // A registered agent may not have started a session yet.
       }
     }
 
@@ -2786,7 +2734,8 @@ export class ChatHistoryService {
       const agentName = await this.loadAgentName(sessionPath, agentId);
       const awaitingUserMessage = extractedInfo.awaitingUserMessage === true;
       const hiddenUntilUserMessage =
-        extractedInfo.hiddenUntilUserMessage === true || awaitingUserMessage;
+        !logScan.firstUserMessage &&
+        (extractedInfo.hiddenUntilUserMessage === true || awaitingUserMessage);
       const liveStreamSnapshots = await this.loadLiveStreamSnapshots(
         sessionPath,
         agentId,
@@ -5551,6 +5500,19 @@ ${toolsList}
         entry.role === 'system' ||
         entry.role === 'tool',
     });
+    // Preserve the original request even after it ages out of the bounded tail.
+    // Manifest role counts skip tool-only chunks; never hydrate the full transcript.
+    const firstUserEntries = await readFirstSessionTimelineMatchesAsync(sessionPath, {
+      limit: 1,
+      roles: ['user'],
+    });
+    const firstUserEntry = firstUserEntries[0];
+    if (
+      firstUserEntry &&
+      !recentEntries.some(entry => entry.sequence === firstUserEntry.sequence)
+    ) {
+      return [firstUserEntry, ...recentEntries];
+    }
     if (recentEntries.length > 0) {
       return recentEntries;
     }
