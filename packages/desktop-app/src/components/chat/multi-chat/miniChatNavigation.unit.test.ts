@@ -7,6 +7,7 @@ import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStor
 import {
   navigateToRemoteScopedChatSession,
   setPreferredRemoteChatDesktopSnapshot,
+  setPreferredRemoteChatSurface,
 } from '../../../utils/remoteScopedNavigation';
 import { requestCloudflareRealtimeViewerHandoff } from '../live-stream/cloudflareRealtimeViewerHandoff';
 import { buildRemoteDesktopStreamSessionId } from '../remoteDesktopSessionIds';
@@ -95,4 +96,10 @@ test('expansion preserves the selected desktop from the exact device owner', () 
     chat.sessionId,
     expect.objectContaining({ deviceId: chat.deviceId, agentId: chat.agentId })
   );
+});
+
+test('expansion opens the device pane before the first desktop frame arrives', () => {
+  expandMiniChat(chat);
+  expect(setPreferredRemoteChatSurface).toHaveBeenCalledWith(chat.sessionId, 'desktop');
+  expect(setPreferredRemoteChatDesktopSnapshot).not.toHaveBeenCalled();
 });

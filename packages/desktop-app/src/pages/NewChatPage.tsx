@@ -171,6 +171,7 @@ import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import {
   isRemoteScopedLocation,
   navigateToRemoteScopedChatSession,
+  readPreferredRemoteChatSurface,
   setPreferredRemoteChatDesktopSnapshot,
   setPreferredRemoteChatSurface,
 } from '../utils/remoteScopedNavigation';
@@ -8318,6 +8319,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeChatAgentId,
     embeddedStreamWorkspaceId,
     headerSelectorSelectedDeviceId,
+  ]);
+  React.useEffect(() => {
+    if (
+      !activeChatSessionId ||
+      readPreferredRemoteChatSurface(activeChatSessionId) !== 'desktop' ||
+      !compactDesktopStream
+    )
+      return;
+    // Reuse the same presentation state as clicking the desktop preview. A mini-chat
+    // handoff may arrive before any frame; the scoped desktop placeholder can attach it.
+    setParticipantDesktopOpenScope(participantDesktopScope);
+    setFocusedLiveStreamId(compactDesktopStream.streamId);
+    if (isCompactStreamViewport) setFullscreenLiveStreamId(compactDesktopStream.streamId);
+  }, [
+    activeChatSessionId,
+    participantDesktopScope,
+    compactDesktopStream?.streamId,
+    isCompactStreamViewport,
   ]);
   const participantDesktopOpen =
     participantDesktopOpenScope === participantDesktopScope &&

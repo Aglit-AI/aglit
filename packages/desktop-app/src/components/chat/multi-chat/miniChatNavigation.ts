@@ -55,8 +55,10 @@ export function expandMiniChat(chat: MiniChatDescriptor): void {
   });
   const desktopStream =
     selected ?? candidates.find(stream => stream.status === 'running') ?? candidates[0];
-  if (desktopStream) {
+  if (chat.deviceId) {
     setPreferredRemoteChatSurface(chat.sessionId, 'desktop');
+  }
+  if (desktopStream) {
     setPreferredRemoteChatDesktopSnapshot(chat.sessionId, desktopStream);
     useFocusedLiveStreamStore.getState().setSelectedStream({
       sessionId: chat.sessionId,
