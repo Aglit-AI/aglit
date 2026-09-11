@@ -5281,14 +5281,16 @@ export function RemoteChatPage({
 
   useEffect(() => {
     const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
-    const sessionAgentId = resolveRemoteConversationAgentId(
-      pathname,
-      authenticatedScopeAgentId ?? (typeof agentId === 'string' ? agentId : null),
-      ((typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null) ??
-        ((remoteResolvedContext?.resolvedAgentId ?? '').trim() || null) ??
-        remoteWorkspacePrimaryAssistantAgentId) ||
-        null
-    );
+    const sessionAgentId = remoteRouteDeviceId
+      ? authenticatedScopeAgentId
+      : resolveRemoteConversationAgentId(
+          pathname,
+          authenticatedScopeAgentId ?? (typeof agentId === 'string' ? agentId : null),
+          ((typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null) ??
+            ((remoteResolvedContext?.resolvedAgentId ?? '').trim() || null) ??
+            remoteWorkspacePrimaryAssistantAgentId) ||
+            null
+        );
     if (!sessionIdParam) {
       console.log('[RemoteChatPage] preload skipped', {
         reason: 'missing_session_id',
@@ -5301,6 +5303,13 @@ export function RemoteChatPage({
       setInitialSessionSnapshot(null);
       setIsInitialSessionSnapshotLoading(false);
       setIsInitialSessionSnapshotReady(true);
+      return;
+    }
+    // A device route must wait for its own authenticated agent resolution. Workspace
+    // defaults and previous employee state cannot identify a chat on another device.
+    if (remoteRouteDeviceId && !sessionAgentId) {
+      setIsInitialSessionSnapshotLoading(true);
+      setIsInitialSessionSnapshotReady(false);
       return;
     }
     const placeholderAgentId = sessionAgentId ?? 'root-agent';
@@ -5575,15 +5584,17 @@ export function RemoteChatPage({
             null
         );
         const effectiveId = (
-          resolveRemoteConversationAgentId(
-            window.location.pathname,
-            derivedPathId ||
-              remoteRouteAgentId ||
-              authenticatedScopeAgentId ||
-              agentId ||
-              readInjectedAgentId(),
-            workspaceFallbackAgentId
-          ) || ''
+          (remoteRouteDeviceId
+            ? authenticatedScopeAgentId
+            : resolveRemoteConversationAgentId(
+                window.location.pathname,
+                derivedPathId ||
+                  remoteRouteAgentId ||
+                  authenticatedScopeAgentId ||
+                  agentId ||
+                  readInjectedAgentId(),
+                workspaceFallbackAgentId
+              )) || ''
         ).trim();
         attemptedAgentId = effectiveId;
 
@@ -5705,10 +5716,12 @@ export function RemoteChatPage({
     remoteWorkspacePrimaryAssistantAgentId,
     remoteRouteAgentId,
     remoteRouteSessionInitAgentId,
+    remoteRouteDeviceId,
   ]);
 
   useEffect(() => {
     const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
+    if (remoteRouteDeviceId) return;
     const fallbackAgentId = resolveRemoteConversationAgentId(
       pathname,
       remoteRouteSessionInitAgentId ||
@@ -5735,6 +5748,7 @@ export function RemoteChatPage({
     authenticatedScopeAgentId,
     remoteResolvedContext?.resolvedAgentId,
     remoteRouteSessionInitAgentId,
+    remoteRouteDeviceId,
     remoteWorkspacePrimaryAssistantAgentId,
   ]);
 
@@ -5881,17 +5895,28 @@ export function RemoteChatPage({
     normalizePrimaryAssistantAgentId(
       initialSessionSnapshot?.id === sessionIdParam ? initialSessionSnapshot.agentId : null
     ) ??
-    authenticatedScopeAgentId ??
-    normalizePrimaryAssistantAgentId(agentId) ??
-    normalizePrimaryAssistantAgentId(remoteRouteSessionInitAgentId) ??
-    normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId ?? null) ??
-    remoteWorkspacePrimaryAssistantAgentId ??
-    (sessionIdParam || hasHostedExistingChatRoute ? 'root-agent' : null) ??
-    null;
+    (remoteRouteDeviceId
+      ? authenticatedScopeAgentId
+      : (normalizePrimaryAssistantAgentId(agentId) ??
+        normalizePrimaryAssistantAgentId(remoteRouteSessionInitAgentId) ??
+        normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId ?? null) ??
+        remoteWorkspacePrimaryAssistantAgentId ??
+        (sessionIdParam || hasHostedExistingChatRoute ? 'root-agent' : null) ??
+        null));
   // Once a concrete chat has resolved its agent, keep that identity stable across
   // non-destructive auth/bootstrap transitions. Letting a transient refresh clear the
   // agent remounts ChatDialog, which drops the draft, attachments, and input focus.
   const stableResolvedAgentIdRef = useRef<string | null>(null);
+  const identityScope = JSON.stringify([
+    remoteRouteDeviceId,
+    remoteRouteWorkspaceId,
+    sessionIdParam,
+  ]);
+  const stableIdentityScopeRef = useRef(identityScope);
+  if (stableIdentityScopeRef.current !== identityScope) {
+    stableIdentityScopeRef.current = identityScope;
+    stableResolvedAgentIdRef.current = null;
+  }
   if (resolvedAgentId) {
     stableResolvedAgentIdRef.current = resolvedAgentId;
   }
@@ -5989,6 +6014,7 @@ export function RemoteChatPage({
     remoteResolvedContext?.resolvedAgentId,
     remoteRouteAgentId,
     remoteRouteSessionInitAgentId,
+    remoteRouteDeviceId,
     remoteWorkspacePrimaryAssistantAgentId,
     requiresTwoFactor,
     resolvedAgentId,
