@@ -20,6 +20,9 @@ test('missing machine identity and personal accounts fail before execution', () 
       () =>
         resolveCloudflareDeployToken({
           env: { AGLIT_CLOUDFLARE_TOKEN_SERVICE_ACCOUNT: account },
+          readFile: () => {
+            throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+          },
           execute: () => {
             assert.fail('must not invoke gcloud');
           },
@@ -69,4 +72,29 @@ test('failed machine authentication never leaks output or retries personal auth'
       /no personal OAuth fallback/.test(error.message)
   );
   assert.equal(calls, 1);
+});
+
+test('local account token does not invoke OAuth or gcloud', () => {
+  assert.equal(
+    resolveCloudflareDeployToken({
+      env: {},
+      readFile: file => {
+        assert.ok(file.endsWith('/deployment/cloudflare-api-token'));
+        return 'account-token\n';
+      },
+      execute: () => assert.fail('must not invoke gcloud'),
+    }),
+    'account-token'
+  );
+});
+test('invalid explicit token file fails without exposing contents', () => {
+  assert.throws(
+    () =>
+      resolveCloudflareDeployToken({
+        env: { AGLIT_CLOUDFLARE_TOKEN_FILE: '/configured/token' },
+        readFile: () => 'sensitive invalid content',
+        execute: () => assert.fail('must not invoke gcloud'),
+      }),
+    error => /unreadable or invalid/.test(error.message) && !error.message.includes('sensitive')
+  );
 });
