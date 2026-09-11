@@ -495,7 +495,7 @@ const MiniChat = memo(function MiniChat({
         onExpand={minimized ? undefined : () => onExpand(renderedChat)}
         onMinimize={minimized ? undefined : () => onMinimize(renderedChat)}
         onRestore={minimized ? () => onRestore(renderedChat) : undefined}
-        onClose={viewedUpdate?.canClose === true ? () => onClose(renderedChat) : undefined}
+        onClose={() => onClose(renderedChat)}
       />
       <div
         className={`min-h-0 flex-1 bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
@@ -505,7 +505,7 @@ const MiniChat = memo(function MiniChat({
           <ChatDialog
             isOpen={true}
             onClose={() => {
-              if (viewedUpdate?.canClose === true) onClose(renderedChat);
+              onClose(renderedChat);
             }}
             agentId={renderedChat.agentId}
             workspaceId={chat.workspaceId}

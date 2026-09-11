@@ -28,7 +28,7 @@ describe('participant viewed updates', () => {
     storage.put.mockClear();
     expect(await service.read(scope, 'a@example.com')).toMatchObject({
       viewed: false,
-      canClose: false,
+      canClose: true,
     });
     expect(await service.read(scope, 'a@example.com')).toMatchObject({ viewed: false });
     expect(storage.put).not.toHaveBeenCalled();
@@ -36,24 +36,24 @@ describe('participant viewed updates', () => {
     expect(await service.read(scope, 'a@example.com')).toMatchObject({ viewed: false });
   });
 
-  it('requires explicit viewing before close and isolates participants', async () => {
-    const service = new ParticipantViewedUpdates(makeStorage());
+  it('acknowledges an unread update on close without sharing receipts between participants', async () => {
+    const storage = makeStorage();
+    const service = new ParticipantViewedUpdates(storage);
     const revision = await service.recordUpdate(scope, update);
-    await expect(
-      service.interact(scope, 'a@example.com', 'close', revision)
-    ).rejects.toBeInstanceOf(ViewedUpdateConflict);
-    await service.interact(scope, 'a@example.com', 'view', revision);
+    storage.put.mockClear();
     expect(await service.interact(scope, 'a@example.com', 'close', revision)).toMatchObject({
       viewed: true,
       closed: true,
     });
+    expect(storage.put).toHaveBeenCalledTimes(1);
     expect(await service.read(scope, 'b@example.com')).toMatchObject({
       viewed: false,
       closed: false,
     });
-    await expect(
-      service.interact(scope, 'b@example.com', 'close', revision)
-    ).rejects.toBeInstanceOf(ViewedUpdateConflict);
+    expect(await service.interact(scope, 'b@example.com', 'close', revision)).toMatchObject({
+      viewed: true,
+      closed: true,
+    });
   });
 
   it('reopens a closed revision only on explicit view', async () => {
@@ -138,7 +138,7 @@ describe('participant viewed updates', () => {
     });
     expect(await service.interact(scope, 'a@example.com', 'view', revision)).toMatchObject({
       viewed: false,
-      canClose: false,
+      canClose: true,
     });
   });
 });

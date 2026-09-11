@@ -6335,11 +6335,7 @@ export function RemoteChatPage({
                     compactDockChat.participants.some(participant => participant.isActive)
                   }
                   onMinimize={floatingChatViewport ? handleMinimizeCompactChat : undefined}
-                  onClose={
-                    floatingChatViewport && compactViewedUpdate?.canClose === true
-                      ? handleCloseCompactChat
-                      : undefined
-                  }
+                  onClose={floatingChatViewport ? handleCloseCompactChat : undefined}
                 />
               ) : undefined
             }

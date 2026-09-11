@@ -67,10 +67,12 @@ export class ParticipantViewedUpdates {
     const participantKey = participantReceiptKey(participantEmail);
     const latestRevision = await this.latestRevision(database);
     const suffix = `${participantKey}:${latestRevision ?? 'empty'}`;
+    const closed = (await this.storage.get(database, `close:${suffix}`)) === true;
     const viewed =
-      latestRevision === '' || (await this.storage.get(database, `view:${suffix}`)) === true;
-    const closed = viewed && (await this.storage.get(database, `close:${suffix}`)) === true;
-    return { participantKey, latestRevision, viewed, closed, canClose: viewed };
+      latestRevision === '' ||
+      closed ||
+      (await this.storage.get(database, `view:${suffix}`)) === true;
+    return { participantKey, latestRevision, viewed, closed, canClose: true };
   }
 
   async interact(
@@ -82,10 +84,7 @@ export class ParticipantViewedUpdates {
     if (action !== 'view' && action !== 'close') throw new Error('Explicit interaction required');
     const before = await this.read(scope, participantEmail);
     if (before.latestRevision !== revision) {
-      throw new ViewedUpdateConflict('A newer update must be opened first');
-    }
-    if (action === 'close' && !before.canClose) {
-      throw new ViewedUpdateConflict('Open this update before closing it');
+      throw new ViewedUpdateConflict('A newer update arrived');
     }
     if (action === 'view') {
       await this.storage.put(namespace(scope), `close:${before.participantKey}:${revision}`, false);

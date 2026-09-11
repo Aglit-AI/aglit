@@ -982,11 +982,11 @@ paths:
         '403':
           description: Participant cannot access this session scope
         '409':
-          description: Revision changed or an unread revision cannot be closed
+          description: Revision or authenticated participant changed
     post:
       operationId: updateChatViewedUpdate
       summary: Explicitly view or close the current meaningful update
-      description: Only direct participant interaction may acknowledge. Prefetch, hydration, background delivery and route mounting must use GET. Close preserves all chat and task history.
+      description: Only direct participant interaction may acknowledge. Prefetch, hydration, background delivery and route mounting must use GET. Pressing close acknowledges the supplied update revision and closes the card in one interaction, preserving all chat and task history.
       tags: [Session]
       security:
         - oauth: []
@@ -1023,7 +1023,7 @@ paths:
         '403':
           description: Participant cannot access this session scope
         '409':
-          description: Revision changed or an unread revision cannot be closed
+          description: Revision or authenticated participant changed
 
   /system/deploy/drain-status:
     get:

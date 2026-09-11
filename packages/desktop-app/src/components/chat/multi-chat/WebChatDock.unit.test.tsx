@@ -6,6 +6,7 @@ import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunch
 import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
 import { WebChatDock } from './WebChatDock';
 
+let mockViewedUpdate: { viewed: boolean; canClose: boolean; closed: boolean } | undefined;
 let mockDialogMountCount = 0;
 let mockDialogUnmountCount = 0;
 let mockAutoLaunchCount = 0;
@@ -59,7 +60,7 @@ jest.mock('./MiniChatSettingsPopover', () => ({
 }));
 
 jest.mock('../../../hooks/useChatViewedUpdate', () => ({
-  useChatViewedUpdate: () => ({ viewed: true, canClose: true, closed: false }),
+  useChatViewedUpdate: () => mockViewedUpdate,
 }));
 
 jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
@@ -125,6 +126,7 @@ const chat: MiniChatDescriptor = {
 
 describe('WebChatDock presentation handoff', () => {
   beforeEach(() => {
+    mockViewedUpdate = { viewed: true, canClose: true, closed: false };
     mockDialogMountCount = 0;
     mockDialogUnmountCount = 0;
     mockAutoLaunchCount = 0;
@@ -139,6 +141,21 @@ describe('WebChatDock presentation handoff', () => {
     window.sessionStorage.clear();
     useRemoteNewChatLaunchStore.setState({ pendingBySessionId: {} });
   });
+
+  it.each([undefined, { viewed: false, canClose: false, closed: false }])(
+    'keeps the X usable when receipt state is %p',
+    state => {
+      mockViewedUpdate = state;
+      const onClose = jest.fn();
+      const { getByRole } = render(
+        <WebChatDock chats={[chat]} onClose={onClose} onExpand={jest.fn()} />
+      );
+      const button = getByRole('button', { name: 'Close Persistent stream chat' });
+      expect(button).not.toBeDisabled();
+      fireEvent.click(button);
+      expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ sessionId: chat.sessionId }));
+    }
+  );
 
   it('hydrates an optimistic conversation when its agent name is missing', () => {
     render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);

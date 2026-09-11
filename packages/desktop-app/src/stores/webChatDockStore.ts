@@ -440,27 +440,48 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
     }),
   closeChat: async (sessionId, descriptor) => {
     const epoch = get().viewedUpdateEpoch;
-    const chat = get().chats.find(candidate => candidate.sessionId === sessionId) ?? descriptor;
+    const chat = descriptor ?? get().chats.find(candidate => candidate.sessionId === sessionId);
     if (!chat) return false;
-    try {
-      const state = await get().refreshViewedUpdate(chat);
-      if (!state.canClose || get().viewedUpdateEpoch !== epoch) return false;
-      const { getRuntimeAPI } = await import('../api/runtime-api');
-      const result = await getRuntimeAPI().updateChatViewedUpdate(requireViewedUpdateScope(chat), {
-        action: 'close',
-        revision: state.latestRevision,
-        expectedParticipantKey: state.participantKey,
+    const key = viewedUpdateScopeKey(chat);
+    const observed = get().viewedUpdates[key];
+    // Closing is an explicit acknowledgment, never a permission-dependent UI control.
+    // Restore the original local dismissal immediately and retain the conversation history.
+    set(current => {
+      const chats = current.chats.filter(candidate => viewedUpdateScopeKey(candidate) !== key);
+      persistChats(chats);
+      const attentionState = readAttentionState();
+      persistAttentionState({
+        dismissedAtBySessionId: pruneTimestampRecord({
+          ...attentionState.dismissedAtBySessionId,
+          [sessionId]: Date.now(),
+        }),
+        handledAtByEventKey: attentionState.handledAtByEventKey,
       });
-      if (get().viewedUpdateEpoch !== epoch) return false;
-      set(current => ({
-        viewedUpdates: { ...current.viewedUpdates, [viewedUpdateScopeKey(chat)]: result },
-      }));
-      // Keep the descriptor and every history record. Only this participant's
-      // receipt hides the card; another participant or new revision restores it.
-      return result.closed;
-    } catch {
-      return false;
+      return { chats };
+    });
+    // Acknowledge only the revision captured at click time, for this participant.
+    // An unavailable receipt endpoint cannot trap the card or acknowledge a newer reply.
+    if (observed) {
+      void (async () => {
+        try {
+          const { getRuntimeAPI } = await import('../api/runtime-api');
+          if (get().viewedUpdateEpoch !== epoch) return;
+          const result = await getRuntimeAPI().updateChatViewedUpdate(
+            requireViewedUpdateScope(chat),
+            {
+              action: 'close',
+              revision: observed.latestRevision,
+              expectedParticipantKey: observed.participantKey,
+            }
+          );
+          if (get().viewedUpdateEpoch !== epoch) return;
+          set(current => ({ viewedUpdates: { ...current.viewedUpdates, [key]: result } }));
+        } catch {
+          // Preserve the authoritative unread state if persistence fails.
+        }
+      })();
     }
+    return true;
   },
   adoptUnscopedChats: scope =>
     set(state => {

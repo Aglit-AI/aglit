@@ -6,10 +6,16 @@ import {
   filterUniversalDockChats,
   resolveMiniChatTitle,
   useWebChatDockStore,
+  viewedUpdateScopeKey,
 } from './webChatDockStore';
 
 jest.mock('../config/api-auth-storage', () => ({
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT: 'aglit:test-credentials-changed',
+}));
+
+const mockUpdateChatViewedUpdate = jest.fn();
+jest.mock('../api/runtime-api', () => ({
+  getRuntimeAPI: () => ({ updateChatViewedUpdate: mockUpdateChatViewedUpdate }),
 }));
 
 const DOCK_STORAGE_KEY = 'aglit:web-chat-dock:v1';
@@ -148,7 +154,47 @@ describe('web chat dock persistence', () => {
     } else {
       window.localStorage.removeItem(DOCK_STORAGE_KEY);
     }
-    useWebChatDockStore.setState({ chats: [] });
+    useWebChatDockStore.setState({ chats: [], viewedUpdates: {}, viewedUpdateEpoch: 0 });
+    mockUpdateChatViewedUpdate.mockReset();
+  });
+
+  it('closes locally even when receipt hydration is unavailable', async () => {
+    const target = chat('missing-receipt', 'device-agle', 'workspace-1');
+    useWebChatDockStore.getState().openChat(target);
+    expect(await useWebChatDockStore.getState().closeChat(target.sessionId, target)).toBe(true);
+    expect(useWebChatDockStore.getState().chats).toEqual([]);
+    expect(JSON.parse(readDockStorage())).toEqual([]);
+    expect(useWebChatDockStore.getState().viewedUpdates).toEqual({});
+    expect(mockUpdateChatViewedUpdate).not.toHaveBeenCalled();
+  });
+
+  it('closes an unread card immediately and acknowledges the clicked revision', async () => {
+    const target = chat('unread-receipt', 'device-agle', 'workspace-1');
+    const state = {
+      participantKey: 'participant-a',
+      latestRevision: 'revision-1',
+      viewed: false,
+      closed: false,
+      canClose: false,
+    };
+    useWebChatDockStore.getState().openChat(target);
+    useWebChatDockStore.setState({ viewedUpdates: { [viewedUpdateScopeKey(target)]: state } });
+    mockUpdateChatViewedUpdate.mockRejectedValue(new Error('Receipt endpoint unavailable'));
+    expect(await useWebChatDockStore.getState().closeChat(target.sessionId, target)).toBe(true);
+    expect(useWebChatDockStore.getState().chats).toEqual([]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mockUpdateChatViewedUpdate).toHaveBeenCalledWith(
+      {
+        sessionId: target.sessionId,
+        agentId: target.agentId,
+        deviceId: target.deviceId,
+        workspaceId: target.workspaceId,
+      },
+      { action: 'close', revision: 'revision-1', expectedParticipantKey: 'participant-a' }
+    );
+    expect(useWebChatDockStore.getState().viewedUpdates[viewedUpdateScopeKey(target)]).toEqual(
+      state
+    );
   });
 
   it('preserves saved window order when existing chats are reopened in another order', () => {
