@@ -314,6 +314,11 @@ export class DurableTaskRuntimeStore {
     return this.storage.taskRuntime<boolean>('run.pause', { runId, ownerId });
   }
 
+  /** Explicit task pause applies across runtime owners, including queued runs. */
+  pauseTask(taskId: string): Promise<number> {
+    return this.storage.taskRuntime<number>('run.pause-task', { taskId });
+  }
+
   pauseUntil(input: {
     runId: string;
     ownerId: string | null;

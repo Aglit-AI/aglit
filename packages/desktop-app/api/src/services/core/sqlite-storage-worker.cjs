@@ -929,6 +929,16 @@ function executeTaskRuntime(action, payload) {
       .run(now, String(payload.runId), String(payload.ownerId));
     return Number(result.changes) > 0;
   }
+  if (action === 'run.pause-task') {
+    return database
+      .prepare(
+        `UPDATE task_runtime_runs
+       SET state = 'paused', owner_id = NULL, lease_expires_at = NULL,
+           wait_reason = 'Paused by user', wait_condition = NULL, updated_at = ?
+       WHERE task_id = ? AND state IN ('waiting', 'starting', 'running')`
+      )
+      .run(now, String(payload.taskId)).changes;
+  }
   if (action === 'run.pause') {
     const result = database
       .prepare(

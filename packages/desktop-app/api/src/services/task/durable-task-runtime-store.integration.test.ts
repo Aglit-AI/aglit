@@ -123,18 +123,80 @@ afterEach(async () => {
 });
 
 describe('durable task runtime SQLite worker integration', () => {
+  it('pauses only the requested task across queued and owned runs without rewriting completed history', async () => {
+    const backend = await createBackend();
+    for (const id of ['queued', 'owned', 'finished', 'unrelated']) {
+      await backend.taskRuntime('run.enqueue', {
+        id,
+        taskId: `task:${id}`,
+        sessionId: `session:${id}`,
+        triggerKind: 'scenario',
+        triggerKey: id,
+        priority: 1,
+        now: 1000,
+        availableAt: 1000,
+      });
+    }
+    for (const id of ['owned', 'finished'])
+      await backend.taskRuntime('run.claim-id', {
+        runId: id,
+        ownerId: 'older-runtime',
+        now: 2000,
+        expiresAt: 5000,
+      });
+    await backend.taskRuntime('run.finish', {
+      runId: 'finished',
+      ownerId: 'older-runtime',
+      state: 'succeeded',
+      now: 2100,
+    });
+    for (const id of ['queued', 'owned']) {
+      expect(await backend.taskRuntime('run.pause-task', { taskId: `task:${id}`, now: 2200 })).toBe(
+        1
+      );
+      expect(await backend.taskRuntime('run.pause-task', { taskId: `task:${id}`, now: 2300 })).toBe(
+        0
+      );
+    }
+    expect(
+      await backend.taskRuntime('run.pause-task', { taskId: 'task:finished', now: 2300 })
+    ).toBe(0);
+    const rows = await backend.taskRuntime<RunRow[]>('run.list', { limit: 20 });
+    const byId = Object.fromEntries(rows.map(row => [row.id, row]));
+    for (const id of ['queued', 'owned']) {
+      expect(byId[id]).toMatchObject({ state: 'paused', owner_id: null, wait_condition: null });
+    }
+    expect(byId.finished.state).toBe('succeeded');
+    expect(byId.unrelated.state).toBe('waiting');
+  });
+
   it('reads live employee capacity including queued and paused work without completed runs', async () => {
     const backend = await createBackend();
     for (const id of ['queued', 'starting', 'paused', 'finished']) await enqueue(backend, id, 1);
-    for (const id of ['starting', 'paused', 'finished']) await backend.taskRuntime('run.claim-id', {
-      runId: id, ownerId: 'capacity-owner', now: 2000, expiresAt: 5000,
+    for (const id of ['starting', 'paused', 'finished'])
+      await backend.taskRuntime('run.claim-id', {
+        runId: id,
+        ownerId: 'capacity-owner',
+        now: 2000,
+        expiresAt: 5000,
+      });
+    await backend.taskRuntime('run.pause', {
+      runId: 'paused',
+      ownerId: 'capacity-owner',
+      now: 2100,
     });
-    await backend.taskRuntime('run.pause', { runId: 'paused', ownerId: 'capacity-owner', now: 2100 });
-    await backend.taskRuntime('run.finish', { runId: 'finished', ownerId: 'capacity-owner',
-      state: 'succeeded', eventKey: 'finished:succeeded', now: 2100 });
+    await backend.taskRuntime('run.finish', {
+      runId: 'finished',
+      ownerId: 'capacity-owner',
+      state: 'succeeded',
+      eventKey: 'finished:succeeded',
+      now: 2100,
+    });
     const rows = await backend.taskRuntime<RunRow[]>('run.list-capacity', { limit: 500 });
     expect(rows.map(row => [row.id, row.state])).toEqual([
-      ['paused', 'paused'], ['queued', 'waiting'], ['starting', 'starting'],
+      ['paused', 'paused'],
+      ['queued', 'waiting'],
+      ['starting', 'starting'],
     ]);
     expect(await backend.taskRuntime<RunRow[]>('run.list-capacity', { limit: 1 })).toHaveLength(1);
   });

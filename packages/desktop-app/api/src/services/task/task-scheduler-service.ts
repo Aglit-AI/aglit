@@ -4611,7 +4611,7 @@ export class TaskSchedulerService {
     runReconciled: boolean;
   }> {
     const callerSessionId = options.callerSessionId?.trim();
-    if (callerSessionId) {
+    if (callerSessionId && task.status === 'completed') {
       const taskKeys = this.getTaskIdentityKeys(task);
       const callerTaskKeys = await this.readActiveTaskSessionIdentityKeys(callerSessionId);
       if ([...callerTaskKeys].some(key => taskKeys.has(key))) {
@@ -4620,6 +4620,12 @@ export class TaskSchedulerService {
         // own p1_task call. External task updates still stop detached/cross-generation owners.
         return { cancelRequested: false, providerTerminated: false, runReconciled: false };
       }
+    }
+    // Manager operations execute in the employee's original session. That routing must
+    // not turn an explicit pause into the self-completion exception above. Persist the
+    // entire task's queue pause before stopping providers, even without a legacy run row.
+    if (task.status === 'paused') {
+      await this.durableRuntime.pauseTask(task.id);
     }
     const latestRun = (await this.taskService.listTaskRuns(task.id))[0] as
       | TaskRunDetail
@@ -4690,11 +4696,12 @@ export class TaskSchedulerService {
       cancelledToolExecutions,
       providerTerminated,
     });
-    if (!latestRun || latestRun.status !== 'running') {
+    if (!latestRun || (latestRun.status !== 'running' && latestRun.status !== 'pending')) {
       return { cancelRequested, providerTerminated, runReconciled: false };
     }
     const finishedAt = new Date().toISOString();
-    const runStatus = task.resolution === 'completed' ? 'succeeded' : 'cancelled';
+    const runStatus =
+      task.status === 'completed' && task.resolution === 'completed' ? 'succeeded' : 'cancelled';
     await this.taskService.recordTaskRun(task.id, {
       ...latestRun,
       status: runStatus,

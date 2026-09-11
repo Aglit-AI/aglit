@@ -871,6 +871,7 @@ const createService = (): PrivateTaskSchedulerService => {
   (service as any).inspectedOneTimeTaskRunFingerprints = new Map<string, string>();
   (service as any).durableRuntime = {
     list: jest.fn(async () => []),
+    pauseTask: jest.fn(async () => 0),
     getActiveByTaskId: jest.fn(async () => null),
   };
   (service as any).inactiveGenerationLogAt = 0;
@@ -2921,6 +2922,34 @@ describe('TaskSchedulerService polling interval', () => {
     expect(durableStop).toHaveBeenCalledWith(sessionId, { markSessionCancelled: true });
     expect(residentStop).toHaveBeenCalledWith(sessionId);
     expect(service.taskService.updateTask).not.toHaveBeenCalled();
+  });
+
+  it('pauses queued work when a manager request uses the employee owning session', async () => {
+    const service = createService() as any;
+    const task = {
+      id: 'delegated-pause',
+      name: 'Paused work',
+      status: 'paused',
+      resolution: 'completed',
+      trigger: [],
+    };
+    service.taskService.listTaskRuns.mockResolvedValue([
+      { id: 'queued-run', taskId: task.id, status: 'pending' },
+    ]);
+    const identity = jest
+      .spyOn(service, 'readActiveTaskSessionIdentityKeys')
+      .mockResolvedValue(new Set([task.id]));
+    await expect(
+      service.stopTaskForTerminalStatus(task, {
+        callerSessionId: 'employee-owning-session',
+      })
+    ).resolves.toMatchObject({ runReconciled: true });
+    expect(identity).not.toHaveBeenCalled();
+    expect(service.durableRuntime.pauseTask).toHaveBeenCalledWith(task.id);
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ id: 'queued-run', status: 'cancelled' })
+    );
   });
 
   it('lets a task owner emit its terminal reply after persisting completion', async () => {
