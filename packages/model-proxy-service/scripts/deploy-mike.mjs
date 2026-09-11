@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import {
+  constants,
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  randomUUID,
+  sign,
+} from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -114,6 +121,177 @@ const run = (command, commandArgs, options = {}) => {
 const ssh = (remoteCommand, options) =>
   run(sshBaseCommand[0], [...sshBaseCommand.slice(1), remote, remoteCommand], options);
 const scp = (...scpArgs) => run(scpBaseCommand[0], [...scpBaseCommand.slice(1), ...scpArgs]);
+
+// Promotion changes the existing connector's origin, never its process or an old model process.
+if (args.includes('--promote-existing')) {
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const tunnelId = process.env.MODEL_PROXY_CLOUDFLARE_TUNNEL_ID;
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  const privateKeyValue = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY;
+  const hostname = process.env.MODEL_PROXY_PUBLIC_HOSTNAME || 'models.aglit.ai';
+  if (!accountId || !tunnelId || !token || !privateKeyValue) {
+    throw new Error(
+      'Promotion requires the account, tunnel, deployment token, and existing worker signer.'
+    );
+  }
+  const decoded = Buffer.from(privateKeyValue, 'base64');
+  const privateKey = createPrivateKey(
+    decoded.toString().includes('BEGIN') ? decoded : { key: decoded, format: 'der', type: 'pkcs8' }
+  );
+  const fingerprint = createHash('sha256')
+    .update(createPublicKey(privateKey).export({ format: 'der', type: 'spki' }))
+    .digest('hex');
+  const candidate = `http://${host}:${httpPort}`;
+  const health = await fetch(`${candidate}/health`, { signal: AbortSignal.timeout(10_000) }).then(
+    r => r.json()
+  );
+  if (
+    !health.ok ||
+    health.trustedWorkerPublicKeyFingerprint !== fingerprint ||
+    health.codexDisableFastPriorityServiceTier !== true ||
+    health.codexForceReasoningEffort !== null
+  ) {
+    throw new Error('Candidate health, signer, or normal-speed/task-reasoning policy failed.');
+  }
+  const verifyResponse = async baseUrl => {
+    const requestPath = '/v1/responses';
+    const body = JSON.stringify({
+      model: 'gpt-5.5',
+      instructions: 'Reply exactly OK.',
+      input: [
+        { role: 'user', content: [{ type: 'input_text', text: 'Connectivity check. Reply OK.' }] },
+      ],
+      stream: true,
+      store: false,
+    });
+    const timestamp = new Date().toISOString();
+    const nonce = randomUUID();
+    const hash = createHash('sha256').update(body).digest('hex');
+    const canonical = [
+      `method=POST`,
+      `path=${requestPath}`,
+      `timestamp=${timestamp}`,
+      `nonce=${nonce}`,
+      'workerId=mike',
+      `bodySha256=${hash}`,
+    ].join('\n');
+    const response = await fetch(`${baseUrl}${requestPath}`, {
+      method: 'POST',
+      body,
+      signal: AbortSignal.timeout(90_000),
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        'x-aglit-worker-id': 'mike',
+        'x-aglit-dispatch-id': randomUUID(),
+        'x-aglit-request-timestamp': timestamp,
+        'x-aglit-request-nonce': nonce,
+        'x-aglit-body-sha256': hash,
+        'x-aglit-signature-version': 'v1',
+        'x-aglit-signature-algorithm': 'RSA-SHA256',
+        'x-aglit-request-signature': sign('RSA-SHA256', Buffer.from(canonical), {
+          key: privateKey,
+          padding: constants.RSA_PKCS1_PADDING,
+        }).toString('base64url'),
+      },
+    });
+    if (!response.ok) throw new Error(`Signed model response failed (${response.status}).`);
+    let pending = '',
+      output = '',
+      completed = false;
+    for await (const chunk of response.body) {
+      pending += Buffer.from(chunk).toString();
+      let end;
+      while ((end = pending.indexOf('\n')) >= 0) {
+        const line = pending.slice(0, end);
+        pending = pending.slice(end + 1);
+        if (!line.startsWith('data: ') || line.slice(6).trim() === '[DONE]') continue;
+        const event = JSON.parse(line.slice(6));
+        if (event.type === 'response.output_text.delta') output += event.delta || '';
+        if (['error', 'response.failed', 'response.incomplete'].includes(event.type))
+          throw new Error(`Model stream failed (${event.type}).`);
+        if (event.type === 'response.completed') completed = event.response?.status === 'completed';
+      }
+    }
+    if (!completed || output.trim() !== 'OK')
+      throw new Error('Model response did not complete correctly.');
+  };
+  const unsigned = await fetch(`${candidate}/v1/responses`, {
+    method: 'POST',
+    body: '{}',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (![401, 403].includes(unsigned.status))
+    throw new Error('Candidate accepted an unsigned model request.');
+  await verifyResponse(candidate);
+  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`;
+  const tunnelRequest = async config => {
+    const response = await fetch(endpoint, {
+      method: config ? 'PUT' : 'GET',
+      signal: AbortSignal.timeout(30_000),
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      ...(config ? { body: JSON.stringify({ config }) } : {}),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success)
+      throw new Error(`Tunnel configuration request failed (${response.status}).`);
+    return data.result.config;
+  };
+  const before = await tunnelRequest();
+  const next = structuredClone(before);
+  const routes = next.ingress.filter(route => route.hostname === hostname);
+  if (routes.length !== 1) throw new Error('Expected exactly one model tunnel route.');
+  const origin = `http://127.0.0.1:${httpPort}`;
+  routes[0].service = origin;
+  await tunnelRequest(next);
+  try {
+    const after = await tunnelRequest();
+    if (after.ingress.find(route => route.hostname === hostname)?.service !== origin)
+      throw new Error('Tunnel did not retain the candidate origin.');
+    let publicReady = false;
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const response = await fetch(`https://${hostname}/health`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      const status = response.ok ? await response.json() : null;
+      if (
+        status?.ok &&
+        status.codexDisableFastPriorityServiceTier === true &&
+        status.codexForceReasoningEffort === null &&
+        status.trustedWorkerPublicKeyFingerprint === fingerprint
+      ) {
+        publicReady = true;
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    if (!publicReady)
+      throw new Error('Public model origin did not converge to the verified candidate policy.');
+    await verifyResponse(`https://${hostname}`);
+  } catch (error) {
+    // Restore routing only. Both model processes and the connector remain alive.
+    await tunnelRequest(before);
+    throw error;
+  }
+  console.log(
+    JSON.stringify({
+      promoted: true,
+      hostname,
+      origin,
+      signedResponseVerified: true,
+      previousProcessesPreserved: true,
+      directHttp2ClientsUnchanged: true,
+    })
+  );
+  process.exit(0);
+}
+
+if (!newInstanceOnly && !args.includes('--allow-disruptive-cutover')) {
+  throw new Error(
+    'Use --new-instance-only and promote the verified candidate. In-place replacement requires --allow-disruptive-cutover.'
+  );
+}
 
 const tempRoot = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-deploy-'));
 const bundleRoot = join(tempRoot, releaseId);
