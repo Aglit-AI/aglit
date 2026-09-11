@@ -21,4 +21,46 @@ describe('authenticated conversation agent identity', () => {
     ).toBeNull();
     expect(resolveAuthenticatedConversationAgentId(null, null, null)).toBeNull();
   });
+
+  it('preserves the explicit original chat owner when the device assistant has changed', () => {
+    expect(
+      resolveAuthenticatedConversationAgentId(mike, 'mike-device', 'workspace', {
+        sessionId: 'original-chat',
+        descriptor: {
+          sessionId: 'original-chat',
+          agentId: 'root-agent',
+          deviceId: 'mike-device',
+          workspaceId: 'workspace',
+        },
+      })
+    ).toBe('root-agent');
+  });
+
+  it.each([
+    { sessionId: 'another-chat', deviceId: 'mike-device', workspaceId: 'workspace' },
+    { sessionId: 'original-chat', deviceId: 'agle-device', workspaceId: 'workspace' },
+    { sessionId: 'original-chat', deviceId: 'mike-device', workspaceId: 'another-workspace' },
+    { sessionId: 'original-chat' },
+  ])('ignores a saved owner outside the exact chat scope: %j', descriptor => {
+    expect(
+      resolveAuthenticatedConversationAgentId(mike, 'mike-device', 'workspace', {
+        sessionId: 'original-chat',
+        descriptor: { ...descriptor, agentId: 'root-agent' },
+      })
+    ).toBe('mike-agent');
+  });
+
+  it('waits for the matching authenticated context even with an explicit saved owner', () => {
+    expect(
+      resolveAuthenticatedConversationAgentId(null, 'mike-device', 'workspace', {
+        sessionId: 'original-chat',
+        descriptor: {
+          sessionId: 'original-chat',
+          agentId: 'root-agent',
+          deviceId: 'mike-device',
+          workspaceId: 'workspace',
+        },
+      })
+    ).toBeNull();
+  });
 });

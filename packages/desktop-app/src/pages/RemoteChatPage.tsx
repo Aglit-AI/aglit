@@ -1297,10 +1297,15 @@ export function RemoteChatPage({
     useState<RemoteChatConfigPayload | null>(() => readInjectedRemoteChatConfig());
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
+  const dockChats = useWebChatDockStore(state => state.chats);
   const authenticatedScopeAgentId = resolveAuthenticatedConversationAgentId(
     remoteResolvedContext,
     remoteRouteDeviceId,
-    remoteRouteWorkspaceId
+    remoteRouteWorkspaceId,
+    {
+      sessionId: remoteRouteSessionId,
+      descriptor: dockChats.find(chat => chat.sessionId === remoteRouteSessionId),
+    }
   );
   const remoteRouteAgentId = useRemoteRouteStore(state => state.agentId);
   const remoteRouteSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
@@ -1360,7 +1365,6 @@ export function RemoteChatPage({
     });
   })();
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(initialRouteSessionId);
-  const dockChats = useWebChatDockStore(state => state.chats);
   const sessionConversation = useSessionConversationStore(state =>
     sessionIdParam ? state.conversations[sessionIdParam] : undefined
   );
