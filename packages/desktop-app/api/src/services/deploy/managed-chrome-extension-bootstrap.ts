@@ -1,19 +1,40 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import * as path from 'path';
 
 const execFileAsync = promisify(execFile);
 
-/** Loads only the prepared extension's private update page; never restarts Chrome. */
+/** Adopts the prepared managed extension in an owned browser surface without restarting Chrome. */
 export async function bootstrapManagedChromeExtensionWorker(
   expected: { extensionId: string; version: string },
-  verify: () => Promise<boolean>
+  verify: () => Promise<boolean>,
+  installed?: { extensionPath: string; profileDirectory: string }
 ): Promise<boolean> {
-  if (
-    process.platform !== 'darwin' ||
-    !/^[a-p]{32}$/.test(expected.extensionId) ||
-    !/^\d+(?:\.\d+){0,3}$/.test(expected.version)
-  )
+  if (!/^[a-p]{32}$/.test(expected.extensionId) || !/^\d+(?:\.\d+){0,3}$/.test(expected.version))
     return false;
+  if (process.platform === 'win32') {
+    if (!installed) return false;
+    await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        path.join(__dirname, 'managed-chrome-extension-bootstrap.ps1'),
+        '-ExtensionPath',
+        installed.extensionPath,
+        '-ProfileDirectory',
+        installed.profileDirectory,
+        '-ExtensionId',
+        expected.extensionId,
+      ],
+      { timeout: 60000, windowsHide: true }
+    );
+    return verify();
+  }
+  if (process.platform !== 'darwin') return false;
   const url = `chrome-extension://${expected.extensionId}/managed-update.html?id=${expected.extensionId}&version=${expected.version}`;
   const { stdout } = await execFileAsync(
     '/usr/bin/osascript',

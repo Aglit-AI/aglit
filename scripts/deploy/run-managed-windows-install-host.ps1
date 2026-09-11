@@ -18,12 +18,14 @@ param(
   [string]$ExitCodePath = '',
   [int]$InstallTimeoutSeconds = 0,
   [int]$GuestHealthWaitSeconds = 0,
-  [switch]$UnpackedRuntimeOnly
+  [switch]$UnpackedRuntimeOnly,
+  [switch]$AllowDisruptiveCutover
 )
 
 $ErrorActionPreference = 'Stop'
 
 $useUnpackedRuntimeOnly = [bool]$UnpackedRuntimeOnly
+$useDisruptiveCutover = [bool]$AllowDisruptiveCutover
 if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
   $InstallScriptPath = [string]$config.installScriptPath
@@ -45,6 +47,7 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $InstallTimeoutSeconds = [int]$config.installTimeoutSeconds
   $GuestHealthWaitSeconds = [int]$config.guestHealthWaitSeconds
   $useUnpackedRuntimeOnly = [bool]$config.unpackedRuntimeOnly
+  $useDisruptiveCutover = [bool]$config.allowDisruptiveCutover
 }
 
 $requiredValues = @{
@@ -216,6 +219,7 @@ if (
     $argList += @('-CodexSignedProxyJsBase64', $CodexSignedProxyJsBase64)
   }
 }
+if ($useDisruptiveCutover) { $argList += '-AllowDisruptiveCutover' }
 if ($useUnpackedRuntimeOnly) {
   $argList += '-UnpackedRuntimeOnly'
 }

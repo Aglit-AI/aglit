@@ -15,6 +15,7 @@ import { singleton } from 'tsyringe';
 import { FileStorageManager } from '../file-storage-manager';
 import { PathManager } from '../../../utils/path-manager';
 import { getPreparedChromeExtensionPath } from '../../deploy/managed-chrome-extension';
+import { bootstrapManagedChromeExtensionWorker } from '../../deploy/managed-chrome-extension-bootstrap';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -1105,13 +1106,34 @@ export class ChromeExtensionService {
       if (!manifest.version || !manifest.key) return null;
       const alphabet = 'abcdefghijklmnop';
       let expectedExtensionId = Array.from(
-        crypto.createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest().subarray(0, 16)
-      ).map(byte => alphabet[byte >> 4] + alphabet[byte & 15]).join('');
-      const managedMetadataPath = path.join(PathManager.getUserDataPath(), MANAGED_EXTENSION_METADATA_RELATIVE_PATH);
-      if ((process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_DEVICE_ID ||
-           process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID) && fs.existsSync(managedMetadataPath)) {
-        const managed = JSON.parse(fs.readFileSync(managedMetadataPath, 'utf8')) as { extensionId?: string; version?: string };
-        if (!managed.extensionId || managed.version !== manifest.version || managed.extensionId !== expectedExtensionId) return null;
+        crypto
+          .createHash('sha256')
+          .update(Buffer.from(manifest.key, 'base64'))
+          .digest()
+          .subarray(0, 16)
+      )
+        .map(byte => alphabet[byte >> 4] + alphabet[byte & 15])
+        .join('');
+      const managedMetadataPath = path.join(
+        PathManager.getUserDataPath(),
+        MANAGED_EXTENSION_METADATA_RELATIVE_PATH
+      );
+      if (
+        (process.env.AGLIT_MANAGED_DEVICE === '1' ||
+          process.env.AGLIT_MANAGED_DEVICE_ID ||
+          process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID) &&
+        fs.existsSync(managedMetadataPath)
+      ) {
+        const managed = JSON.parse(fs.readFileSync(managedMetadataPath, 'utf8')) as {
+          extensionId?: string;
+          version?: string;
+        };
+        if (
+          !managed.extensionId ||
+          managed.version !== manifest.version ||
+          managed.extensionId !== expectedExtensionId
+        )
+          return null;
         expectedExtensionId = managed.extensionId;
       }
       return { extensionId: expectedExtensionId, version: manifest.version };
@@ -1121,9 +1143,14 @@ export class ChromeExtensionService {
   }
 
   private getExpectedManagedExtensionId(): string | undefined {
-    const managed = process.env.AGLIT_MANAGED_DEVICE === '1' ||
-      process.env.AGLIT_MANAGED_DEVICE_ID || process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID;
-    if (!managed || !fs.existsSync(path.join(this.getExtensionInstallPath(), 'native-host-profile.js'))) {
+    const managed =
+      process.env.AGLIT_MANAGED_DEVICE === '1' ||
+      process.env.AGLIT_MANAGED_DEVICE_ID ||
+      process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID;
+    if (
+      !managed ||
+      !fs.existsSync(path.join(this.getExtensionInstallPath(), 'native-host-profile.js'))
+    ) {
       return undefined;
     }
     // Empty identity is intentionally invalid, not permission to use a legacy host.
@@ -1135,24 +1162,44 @@ export class ChromeExtensionService {
       const prepared = this.getPreparedBundleIdentity();
       if (!prepared) return false;
       const { extensionId: expectedExtensionId, version: expectedVersion } = prepared;
-      const isCurrent = (status: Awaited<ReturnType<ChromeExtensionService['getExtensionStatus']>>) =>
+      const isCurrent = (
+        status: Awaited<ReturnType<ChromeExtensionService['getExtensionStatus']>>
+      ) =>
         status.extensionId === expectedExtensionId && status.extensionVersion === expectedVersion;
       const status = await this.getExtensionStatus();
       if (isCurrent(status)) return true;
-      // A Web Store connection is not ownership of the prepared unpacked bundle.
-      // Bootstrap must install that bundle once in the existing Chrome profile.
-      if (status.extensionId !== expectedExtensionId) return false;
-      const reload = await this.sendNativeMessage({
-        type: 'reloadExtension', expectedExtensionId, expectedVersion,
-      }, 10000);
-      if (!reload.ok || reload.extensionId !== expectedExtensionId) return false;
-      const deadline = Date.now() + 7000;
-      do {
-        await this.sleep(250);
-        this.refreshAvailability();
-        if (isCurrent(await this.getExtensionStatus())) return true;
-      } while (Date.now() < deadline);
-      return false;
+      const verify = async () => {
+        const deadline = Date.now() + 15000;
+        do {
+          await this.sleep(250);
+          this.refreshAvailability();
+          if (isCurrent(await this.getExtensionStatus())) return true;
+        } while (Date.now() < deadline);
+        return false;
+      };
+      if (status.extensionId === expectedExtensionId) {
+        const reload = await this.sendNativeMessage(
+          {
+            type: 'reloadExtension',
+            expectedExtensionId,
+            expectedVersion,
+          },
+          10000
+        ).catch(() => null);
+        if (reload?.ok && reload.extensionId === expectedExtensionId && (await verify()))
+          return true;
+      }
+      // Only managed deployment may bootstrap the exact prepared bundle. Native
+      // routing still rejects other extensions; final success requires live identity.
+      if (!this.getExpectedManagedExtensionId()) return false;
+      const profileDirectory = this.resolvePreferredProfileDirectoryForExtension();
+      return await bootstrapManagedChromeExtensionWorker(
+        prepared,
+        verify,
+        profileDirectory
+          ? { extensionPath: this.getExtensionInstallPath(), profileDirectory }
+          : undefined
+      );
     } catch (error) {
       console.warn('⚠️ [ChromeExtensionService] Prepared bundle did not become live:', error);
       return false;
@@ -1345,7 +1392,10 @@ export class ChromeExtensionService {
               ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
               timeoutMs,
             };
-            const runtimeResponse = await this.sendNativeMessage(runtimeMessage, roundtripTimeoutMs);
+            const runtimeResponse = await this.sendNativeMessage(
+              runtimeMessage,
+              roundtripTimeoutMs
+            );
 
             if (runtimeResponse.ok) {
               const runtimeResult = runtimeResponse.result;
@@ -1986,7 +2036,11 @@ export class ChromeExtensionService {
     const healthyPorts: Array<{ port: number; probe: NativeHostProbeResult }> = [];
     for (let port = startPort; port <= endPort; port += 1) {
       const probe = await this.probeNativeHostPortDetailed(port);
-      if (probe.ok && (this.getExpectedManagedExtensionId() === undefined || await this.isNativeHostPortConnected(port))) {
+      if (
+        probe.ok &&
+        (this.getExpectedManagedExtensionId() === undefined ||
+          (await this.isNativeHostPortConnected(port)))
+      ) {
         healthyPorts.push({ port, probe });
       }
     }
@@ -2048,10 +2102,17 @@ export class ChromeExtensionService {
               return;
             }
             try {
-              const parsed = JSON.parse(body) as { ok?: boolean; message?: string; extensionId?: string };
-              resolve(parsed.ok === true && (expectedExtensionId !== undefined
-                ? parsed.extensionId === expectedExtensionId
-                : parsed.message === 'pong'));
+              const parsed = JSON.parse(body) as {
+                ok?: boolean;
+                message?: string;
+                extensionId?: string;
+              };
+              resolve(
+                parsed.ok === true &&
+                  (expectedExtensionId !== undefined
+                    ? parsed.extensionId === expectedExtensionId
+                    : parsed.message === 'pong')
+              );
             } catch {
               resolve(false);
             }
@@ -2231,7 +2292,10 @@ export class ChromeExtensionService {
       return await this.discoverNativeHostPort();
     }
 
-    if (this.getExpectedManagedExtensionId() !== undefined && !await this.isNativeHostPortConnected(port)) {
+    if (
+      this.getExpectedManagedExtensionId() !== undefined &&
+      !(await this.isNativeHostPortConnected(port))
+    ) {
       this.clearNativeHostPortFile();
       return await this.discoverNativeHostPort();
     }

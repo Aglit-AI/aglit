@@ -5009,18 +5009,18 @@ export function createSystemRouter(
       console.warn('⚠️ [SystemRouter] Failed to connect Chrome extension during ensure:', error);
       return false;
     });
-    const current = connected && (await chromeExtensionService.ensureInstalledBundleCurrent());
+    const current = await chromeExtensionService.ensureInstalledBundleCurrent();
     return res.json({
       success: current,
       ...(current
         ? {}
         : {
             error:
-              'The prepared extension bundle is not live. Install it once in the existing Chrome profile; subsequent ensure calls reload and verify it without restarting Chrome.',
+              'The prepared extension bundle did not pass automatic installation and live identity/version verification. Existing Chrome processes were preserved.',
           }),
       updated: result.updated,
       extensionPath: result.path,
-      connected,
+      connected: current || connected,
     });
   };
 

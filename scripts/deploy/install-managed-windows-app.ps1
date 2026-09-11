@@ -16,6 +16,7 @@ param(
   [string]$CodexSignedProxyJsBase64 = '',
   [string]$CodexSetupConfigPath = '',
   [switch]$UnpackedRuntimeOnly,
+  [switch]$AllowDisruptiveCutover,
   [int]$LaunchWaitSeconds = 45,
   [ValidateRange(5, 900)]
   [int]$GuestHealthWaitSeconds = 60
@@ -824,6 +825,7 @@ $guestInstallPayloadJson = [ordered]@{
   repairCopyMethod = $repairCopyMethod
   hostSourceIsDirectory = $hostSourceIsDirectory
   unpackedRuntimeOnly = [bool]$UnpackedRuntimeOnly
+  allowDisruptiveCutover = [bool]$AllowDisruptiveCutover
   resultPath = $guestInstallResultTemp
 } | ConvertTo-Json -Compress
 
@@ -867,6 +869,7 @@ try {
   }
   $hostSourceIsDirectory = [bool]$payload.hostSourceIsDirectory
   $unpackedRuntimeOnly = [bool]$payload.unpackedRuntimeOnly
+  $allowDisruptiveCutover = [bool]$payload.allowDisruptiveCutover
   $managedDeviceId = [string]$payload.managedDeviceId
   $managedDeviceName = [string]$payload.managedDeviceName
   $managedWorkspaceIds = [string]$payload.managedWorkspaceIds
@@ -952,6 +955,34 @@ try {
   $runtimeUserDataRoot = Join-Path $runtimeProfileRoot 'AppData\Roaming\Aglit AI'
   if (-not (Test-Path -LiteralPath $runtimeUserDataRoot)) {
     New-Item -ItemType Directory -Path $runtimeUserDataRoot -Force | Out-Null
+  }
+  $supervisorStatus = $null
+  $sdkHeaders = $null
+  $sdkConfigPath = Join-Path $runtimeUserDataRoot 'ipc\sdk-ipc.json'
+  if (Test-Path -LiteralPath $sdkConfigPath) {
+    $sdkConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
+    if (-not [string]::IsNullOrWhiteSpace([string]$sdkConfig.token)) {
+      $sdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$sdkConfig.token }
+      try {
+        $supervisorStatus = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -Headers $sdkHeaders -TimeoutSec 10
+      } catch {
+        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -in @(401, 403)) { throw }
+        if (-not $allowDisruptiveCutover) { throw 'The stable Windows supervisor is unavailable; serving processes were preserved. Bootstrap requires the explicit maintenance flag.' }
+      }
+    }
+  }
+  $useGenerationPromotion = $supervisorStatus.success -eq $true -and
+    $supervisorStatus.supervisor.capabilities.activeWorkCutoverContinuityVersion -ge 1
+  if (-not $useGenerationPromotion -and -not $allowDisruptiveCutover) {
+    throw 'Windows requires its one-time supervisor bootstrap before noninterrupting updates. Serving processes were preserved.'
+  }
+  $generationBaselineRoot = $appRoot
+  if ($useGenerationPromotion) {
+    $activeGeneration = $supervisorStatus.supervisor.generations.($supervisorStatus.supervisor.activeGenerationId)
+    if (-not $activeGeneration -or -not (Test-Path -LiteralPath $activeGeneration.appPath -PathType Leaf)) {
+      throw 'Active Windows generation executable is unavailable; serving runtime preserved.'
+    }
+    $generationBaselineRoot = Split-Path -Parent $activeGeneration.appPath
   }
   $systemSettingsPath = Join-Path $runtimeUserDataRoot 'system-settings.json'
   $guestStepStartedAt = Get-Date
@@ -2437,8 +2468,9 @@ const path = require('path');
       Remove-Item -LiteralPath $stagedResourcesDir -Recurse -Force -ErrorAction Stop
     }
     New-Item -ItemType Directory -Path $stagedResourcesDir -ErrorAction Stop | Out-Null
-    if (Test-Path -LiteralPath $liveResourcesDir) {
-      & robocopy.exe $liveResourcesDir $stagedResourcesDir /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+    $baselineResourcesDir = Join-Path $generationBaselineRoot 'resources'
+    if (Test-Path -LiteralPath $baselineResourcesDir) {
+      & robocopy.exe $baselineResourcesDir $stagedResourcesDir /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NC /NS | Out-Null
       if ($LASTEXITCODE -gt 7) {
         throw "Failed to stage existing Windows resources (robocopy $LASTEXITCODE); live installation unchanged. stage=$stagedResourcesDir"
       }
@@ -2657,6 +2689,31 @@ const path = require('path');
   Assert-ManagedWindowsNativePtyReadiness -RuntimeRoot (Join-Path $destUnpackedDistElectron 'runtime') -NodeModulesRoot $installedRootNodeModules
   Add-GuestTiming -Name 'validate-installed-runtime' -StartedAt $guestStepStartedAt
 
+    if ($useGenerationPromotion) {
+      $generationId = 'deploy-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $transactionId.Substring(0, 8)
+      $generationStage = Join-Path $appRoot ('.aglit-deploys\' + $generationId + '.stage')
+      New-Item -ItemType Directory -Path $generationStage -ErrorAction Stop | Out-Null
+      $excludedResources = @((Join-Path $generationBaselineRoot 'resources'), $liveResourcesDir, $stagedResourcesDir, (Join-Path $appRoot '.aglit-deploys')) + @($previousResourcesToRetire)
+      & robocopy.exe $generationBaselineRoot $generationStage /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NC /NS /XD $excludedResources /XF "$liveResourcesDir.managed-install.lock" | Out-Null
+      if ($LASTEXITCODE -gt 7) { throw "Failed to stage the Windows executable and DLLs (robocopy $LASTEXITCODE); serving runtime preserved." }
+      [System.IO.Directory]::Move($stagedResourcesDir, (Join-Path $generationStage 'resources'))
+      $candidateExe = Join-Path $generationStage (Split-Path -Leaf $exePath)
+      $promotion = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $sdkHeaders -ContentType 'application/json' -Body (@{appPath=$candidateExe;generationId=$generationId} | ConvertTo-Json -Compress) -TimeoutSec 600
+      $after = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -Headers $sdkHeaders -TimeoutSec 10
+      if ($promotion.success -ne $true -or $after.supervisor.activeGenerationId -ne $generationId -or
+          $after.supervisor.process.pid -ne $supervisorStatus.supervisor.process.pid) {
+        throw 'Windows promotion did not retain the stable supervisor and activate the exact candidate.'
+      }
+      $installResultJson = [ordered]@{
+        status='ok'; healthReady=$true; generationId=$generationId
+        supervisorPid=$after.supervisor.process.pid; appExe=$promotion.activeGeneration.appPath
+        runtimeUserName=$runtimeUserName; runtimeProfileRoot=$runtimeProfileRoot
+      } | ConvertTo-Json -Depth 6 -Compress
+      Set-Content -LiteralPath $resultPath -Value $installResultJson -Encoding UTF8
+      'managed-install-result-written'
+      return
+    }
+
     # Validation above must finish before the first live-path mutation. Keep the
     # complete previous resources for recovery; never recursively remove them here.
     $previousResourcesMoved = $false
@@ -2850,7 +2907,7 @@ try {
       if (-not [string]::IsNullOrWhiteSpace($env:AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL)) {
         $webRtcFanoutCmd += "set `"AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=$env:AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL`" && "
       }
-      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}${webRtcFanoutCmd}`"$exe`" --enable-logging --v=1 1>`"$stdout`" 2>`"$stderr`""
+      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}${webRtcFanoutCmd}`"$exe`" --aglit-runtime-supervisor --enable-logging --v=1 1>`"$stdout`" 2>`"$stderr`""
       $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
       Add-Content -Path $log -Value ("pid=" + $p.Id)
       Set-AglitManagedProcessPolicy -Process $p -Label 'cmd'
@@ -3029,11 +3086,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   if ($health) {
     $browserDeadline = (Get-Date).AddSeconds([Math]::Max(30, $guestHealthWaitSeconds))
     try {
-      Invoke-WebRequest -UseBasicParsing -Method POST -Uri 'http://127.0.0.1:49117/system/chrome-extension-ensure' -TimeoutSec 20 | Out-Null
+      $browserSdkConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
+      $browserSdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$browserSdkConfig.token }
+      Invoke-WebRequest -UseBasicParsing -Method POST -Uri 'http://127.0.0.1:49117/system/chrome-extension-ensure' -Headers $browserSdkHeaders -TimeoutSec 90 | Out-Null
     } catch {}
     do {
       try {
-        $browserReadiness = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/chrome-extension-status' -TimeoutSec 5 |
+        $browserReadiness = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/chrome-extension-status' -Headers $browserSdkHeaders -TimeoutSec 5 |
           Select-Object -ExpandProperty Content |
           ConvertFrom-Json
         if (

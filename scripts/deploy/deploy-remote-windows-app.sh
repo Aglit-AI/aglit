@@ -516,20 +516,6 @@ MANAGED_ACCOUNT_PATH="$ROOT_DIR/packages/managed-devices/secrets/accounts/$MANAG
 if [[ -f "$MANAGED_ACCOUNT_PATH" ]]; then
   MANAGED_DEVICE_ACCOUNTS_BASE64="$(base64 < "$MANAGED_ACCOUNT_PATH" | tr -d '\n')"
 fi
-if [[ "$RUNTIME_TARGET" != "host" && "$ALLOW_DISRUPTIVE_CUTOVER" != "1" ]]; then
-  alias_state="not ready"
-  if [[ -n "$MANAGED_DEVICE_ID" ]] && public_remote_access_health_ready "$MANAGED_DEVICE_ID"; then
-    alias_state="healthy"
-  fi
-  cat >&2 <<EOF
-Managed Windows public alias is currently ${alias_state} for ${MANAGED_DEVICE_ID:-unknown}.
-Windows deployment requires a brief Aglit AI stop to switch validated resources.
-Chrome and shared tunnel processes are preserved; app availability may briefly pause.
-Use --allow-disruptive-cutover or AGLIT_MANAGED_WINDOWS_ALLOW_DISRUPTIVE_CUTOVER=1
-only for an intentional bootstrap/maintenance window.
-EOF
-  exit 1
-fi
 
 CODEX_PROXY_WRAPPER_PS1_BASE64="$(base64 < "$ROOT_DIR/scripts/tools/codex-proxy-wrapper.ps1" | tr -d '\n')"
 CODEX_SIGNED_PROXY_JS_BASE64="$(base64 < "$ROOT_DIR/scripts/tools/aglit-codex-signed-proxy.js" | tr -d '\n')"
@@ -759,6 +745,7 @@ const [
   unpackedRuntimeOnly,
   installTimeoutSeconds,
   guestHealthWaitSeconds,
+  allowDisruptiveCutover,
 ] = process.argv.slice(1);
 fs.writeFileSync(outputPath, JSON.stringify({
   installScriptPath,
@@ -778,10 +765,11 @@ fs.writeFileSync(outputPath, JSON.stringify({
   stderrPath,
   exitCodePath,
   unpackedRuntimeOnly: unpackedRuntimeOnly === "1",
+  allowDisruptiveCutover: allowDisruptiveCutover === "1",
   installTimeoutSeconds: Number.parseInt(installTimeoutSeconds, 10) || 0,
   guestHealthWaitSeconds: Number.parseInt(guestHealthWaitSeconds, 10) || 0,
 }, null, 2));
-' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_WORKSPACE_IDS" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$MANAGED_DEVICE_ACCOUNTS_BASE64" "$CODEX_PROXY_WRAPPER_PS1_BASE64" "$CODEX_SIGNED_PROXY_JS_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS"
+' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_WORKSPACE_IDS" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$MANAGED_DEVICE_ACCOUNTS_BASE64" "$CODEX_PROXY_WRAPPER_PS1_BASE64" "$CODEX_SIGNED_PROXY_JS_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS" "$ALLOW_DISRUPTIVE_CUTOVER"
 
 echo "Resetting host staging paths on ${SSH_HOST}"
 if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then

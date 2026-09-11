@@ -389,11 +389,15 @@ function resolveUserDataAppNameEarly(): string {
 }
 
 function rewriteManagedDevUserDataPathEarly(userDataPath: string): string {
-  const packaged = process.platform === 'darwin'
-    ? path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI')
-    : process.platform === 'win32'
-      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Aglit AI')
-      : path.join(os.homedir(), '.config', 'Aglit AI');
+  const packaged =
+    process.platform === 'darwin'
+      ? path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI')
+      : process.platform === 'win32'
+        ? path.join(
+            process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+            'Aglit AI'
+          )
+        : path.join(os.homedir(), '.config', 'Aglit AI');
   if (isDevModeEarly()) {
     assertIsolatedDevUserDataPath(userDataPath, packaged);
   }
@@ -414,7 +418,9 @@ function getUserDataPathEarly(): string {
   // Linux: ~/.config/{app.name}
   const appName = resolveUserDataAppNameEarly();
   if (process.platform === 'darwin') {
-    return rewriteManagedDevUserDataPathEarly(path.join(os.homedir(), 'Library', 'Application Support', appName));
+    return rewriteManagedDevUserDataPathEarly(
+      path.join(os.homedir(), 'Library', 'Application Support', appName)
+    );
   } else if (process.platform === 'win32') {
     const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
     return rewriteManagedDevUserDataPathEarly(path.join(appData, appName));
@@ -11113,6 +11119,9 @@ if (shouldRunRuntimeSupervisor) {
         });
       }
       const supervisor = await startRuntimeGenerationSupervisor({
+        ...(process.platform === 'win32'
+          ? { stableMainPort: Number(process.env.SERVER_PORT || 49117) }
+          : {}),
         ...(persistentPublisherLifecycle ? { persistentPublisherLifecycle } : {}),
       });
       app.on('activate', () => {

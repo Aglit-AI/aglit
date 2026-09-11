@@ -19,7 +19,6 @@ import { pipeline } from 'stream';
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
 import { isRetiredGenerationProfile } from './generation-profile-retention';
 import { waitForManagedChromeExtensionReadiness } from './managed-chrome-extension-readiness';
-import { bootstrapManagedChromeExtensionWorker } from './managed-chrome-extension-bootstrap';
 import { createCandidateDesktopClient } from './candidate-desktop-client';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
@@ -540,6 +539,9 @@ const getCommandForPid = (pid: number): string => {
   if (!Number.isFinite(pid) || pid <= 0) {
     return '';
   }
+  if (process.platform === 'win32') {
+    return parseProcessList().find(entry => entry.pid === pid)?.command ?? '';
+  }
   const result = spawnSync('/bin/ps', ['-p', String(pid), '-o', 'command='], {
     encoding: 'utf8',
   });
@@ -547,6 +549,25 @@ const getCommandForPid = (pid: number): string => {
 };
 
 const listListeningPidsForPort = (port: number): number[] => {
+  if (process.platform === 'win32') {
+    const result = spawnSync('netstat.exe', ['-ano', '-p', 'tcp'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5000,
+    });
+    if (result.status !== 0)
+      throw new Error('Cannot inspect Windows listening ports; refusing generation admission');
+    return String(result.stdout)
+      .split(/\r?\n/)
+      .flatMap(line => {
+        const columns = line.trim().split(/\s+/);
+        return columns[0] === 'TCP' &&
+          columns[1]?.endsWith(`:${port}`) &&
+          columns[3] === 'LISTENING'
+          ? [Number(columns[4])].filter(pid => Number.isInteger(pid) && pid > 0)
+          : [];
+      });
+  }
   const lsofPath = fs.existsSync('/usr/sbin/lsof') ? '/usr/sbin/lsof' : 'lsof';
   const result = spawnSync(lsofPath, ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN'], {
     encoding: 'utf8',
@@ -666,7 +687,7 @@ const buildManagedGenerationLaunchCommand = (
   niceValue: number | null
 ): { command: string; args: string[] } => {
   const executableArgs = args.slice(1);
-  if (niceValue === null || niceValue <= 0) {
+  if (process.platform === 'win32' || niceValue === null || niceValue <= 0) {
     return { command: executablePath, args: executableArgs };
   }
   if (hasTaskPolicy()) {
@@ -682,6 +703,27 @@ const buildManagedGenerationLaunchCommand = (
 };
 
 const parseProcessList = (): Array<{ pid: number; ppid: number; command: string }> => {
+  if (process.platform === 'win32') {
+    const result = spawnSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '$ErrorActionPreference="Stop"; @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine) | ConvertTo-Json -Compress',
+      ],
+      { encoding: 'utf8', windowsHide: true, timeout: 10000 }
+    );
+    if (result.status !== 0)
+      throw new Error('Cannot inspect Windows process ownership; preserving running generations');
+    const records = JSON.parse(String(result.stdout).trim());
+    if (!Array.isArray(records)) throw new Error('Windows process inventory is invalid');
+    return records.map(record => ({
+      pid: Number(record.ProcessId),
+      ppid: Number(record.ParentProcessId),
+      command: String(record.CommandLine || ''),
+    }));
+  }
   const psPath = fs.existsSync('/bin/ps') ? '/bin/ps' : 'ps';
   const result = spawnSync(psPath, ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' });
   if (result.status !== 0) {
@@ -991,28 +1033,11 @@ const listCloudflaredConnectorPidsForToken = (token: string): number[] => {
   if (!trimmedToken) {
     return [];
   }
-  const psPath = fs.existsSync('/bin/ps') ? '/bin/ps' : 'ps';
-  const result = spawnSync(psPath, ['-axo', 'pid=,command='], { encoding: 'utf8' });
-  if (result.status !== 0) {
-    return [];
-  }
-  return String(result.stdout || '')
-    .split(/\r?\n/)
-    .map(line => {
-      const match = line.match(/^\s*(\d+)\s+(.*)$/);
-      if (!match) {
-        return null;
-      }
-      const pid = Number.parseInt(match[1]!, 10);
-      const command = match[2] || '';
-      return Number.isFinite(pid) &&
-        pid > 0 &&
-        command.includes(trimmedToken) &&
-        isCloudflaredTunnelRunCommand(command)
-        ? pid
-        : null;
-    })
-    .filter((pid): pid is number => Boolean(pid));
+  return parseProcessList()
+    .filter(
+      entry => entry.command.includes(trimmedToken) && isCloudflaredTunnelRunCommand(entry.command)
+    )
+    .map(entry => entry.pid);
 };
 
 const terminateCloudflaredConnectorPids = async (pids: number[]): Promise<void> => {
@@ -1366,6 +1391,8 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
           await runProcess('/usr/bin/ditto', [sourcePath, tempPath], { timeoutMs: 300_000 });
         }
       }
+    } else if (process.platform === 'win32') {
+      await fs.promises.cp(sourcePath, tempPath, { recursive: true, dereference: false });
     } else {
       await runProcess(cpPath, ['-R', sourcePath, tempPath], { timeoutMs: 300_000 });
     }
@@ -1544,6 +1571,7 @@ const resolveRuntimeRootForAppPath = (appPath: string): string => {
         path.join(appPath, 'Contents', 'Resources', 'app'),
       ]
     : [
+        path.join(path.dirname(executablePath), 'resources', 'app.asar.unpacked'),
         path.join(path.dirname(executablePath), 'resources', 'app'),
         path.join(path.dirname(executablePath), 'Resources', 'app'),
         path.join(path.dirname(executablePath), '..', 'resources', 'app'),
@@ -2270,7 +2298,8 @@ export class RuntimeGenerationSupervisor {
   }
 
   private async startManagedChromeExtensionUpdater(): Promise<void> {
-    if (!this.isManagedChromeExtensionEnabled() || this.isStandby) return;
+    if (process.platform !== 'darwin' || !this.isManagedChromeExtensionEnabled() || this.isStandby)
+      return;
     const port =
       this.options.managedChromeExtensionUpdatePort ??
       readIntEnv(
@@ -2306,7 +2335,8 @@ export class RuntimeGenerationSupervisor {
         'chrome-extension'
       )
   ): Promise<ManagedChromeExtensionMetadata | null> {
-    if (!this.isManagedChromeExtensionEnabled() || this.isStandby) return null;
+    if (process.platform !== 'darwin' || !this.isManagedChromeExtensionEnabled() || this.isStandby)
+      return null;
     if (this.managedChromeExtensionRefreshPromise) {
       // A promotion may request a newer source while startup is packaging the
       // previous one. Wait for that write, then process this request's source.
@@ -3569,6 +3599,22 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
     }
 
+    if (!requestedAppPath.endsWith('.app')) {
+      // Windows/Linux appPath is an executable, not a macOS bundle directory.
+      // Keep its DLLs, resources, and native runtime together in the immutable generation.
+      const sourceRoot = path.dirname(requestedAppPath);
+      const targetRoot = path.dirname(immutableGenerationPath);
+      if (!path.relative(sourceRoot, targetRoot).startsWith('..')) {
+        throw new Error('A generation source must not contain its deployment destination');
+      }
+      await copyPathRecursive(sourceRoot, targetRoot);
+      return {
+        appPath: path.join(targetRoot, path.basename(requestedAppPath)),
+        commit: async () => {},
+        rollback: async () => {},
+      };
+    }
+
     const isCanonicalManagedApp = shouldInstallManagedAppViaCanonicalPath(
       requestedAppPath,
       this.appPath
@@ -4163,7 +4209,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const generation = this.state.generations[id];
     if (!generation) throw new Error(`Generation not found: ${id}`);
     if (
-      process.platform !== 'darwin' ||
       !this.isManagedChromeExtensionEnabled() ||
       this.options.developmentEntryPath ||
       generation.developmentEntryPath
@@ -4172,9 +4217,38 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const baseline = this.getActiveGeneration();
     const config = createMcpCanarySdkConfig(resolveLocalSdkConfigPath(), generation.mainPort);
     try {
-      const metadata = await this.refreshManagedChromeExtension(
-        path.join(generation.appPath, 'Contents', 'Resources', 'chrome-extension')
-      );
+      const metadata =
+        process.platform === 'darwin'
+          ? await this.refreshManagedChromeExtension(
+              path.join(generation.appPath, 'Contents', 'Resources', 'chrome-extension')
+            )
+          : (() => {
+              const manifest = JSON.parse(
+                fs.readFileSync(
+                  path.join(
+                    path.dirname(resolveAppExecutable(generation.appPath)),
+                    'resources',
+                    'chrome-extension',
+                    'manifest.json'
+                  ),
+                  'utf8'
+                )
+              );
+              if (typeof manifest.key !== 'string' || typeof manifest.version !== 'string') {
+                throw new Error('Candidate browser bundle identity/version is missing');
+              }
+              const alphabet = 'abcdefghijklmnop';
+              const extensionId = Array.from(
+                crypto
+                  .createHash('sha256')
+                  .update(Buffer.from(manifest.key, 'base64'))
+                  .digest()
+                  .subarray(0, 16)
+              )
+                .map(byte => alphabet[byte >> 4] + alphabet[byte & 15])
+                .join('');
+              return { extensionId, version: manifest.version as string };
+            })();
       if (!metadata) throw new Error('Candidate managed extension metadata is unavailable');
       const client = createCandidateDesktopClient(config.configPath, generation.mainPort);
       // Both existing endpoints prepare the serving runtime's extension bundle. Keep them
@@ -4191,23 +4265,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             return result.data;
           },
         });
-      const ensured = await client
-        .POST('/system/chrome-extension-ensure', {
-          signal: AbortSignal.timeout(15000),
-        })
-        .catch(() => null);
-      if (ensured?.data?.success === true) {
-        await verifyLiveExtension();
-      } else {
-        // An installed older worker may not implement native reload or report its ID.
-        // Its private page runs from the prepared files, then the same live gate applies.
-        const bootstrapped = await bootstrapManagedChromeExtensionWorker(metadata, async () => {
-          await verifyLiveExtension();
-          return true;
-        });
-        if (!bootstrapped)
-          throw new Error('Managed extension automatic bootstrap did not verify the live bundle');
+      const ensured = await client.POST('/system/chrome-extension-ensure', {
+        signal: AbortSignal.timeout(90000),
+      });
+      if (ensured.data?.success !== true) {
+        throw new Error(
+          ensured.data?.error || 'Candidate extension installation did not verify the live bundle'
+        );
       }
+      await verifyLiveExtension();
       console.log(
         `[DeploySupervisor] Managed Chrome extension ${metadata.extensionId} v${metadata.version} verified before promotion of ${id}`
       );
@@ -4248,7 +4314,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (!generation) {
       throw new Error(`Generation not found: ${id}`);
     }
-    const resourcesDirectory = path.join(generation.appPath, 'Contents', 'Resources');
+    const resourcesDirectory = generation.appPath.endsWith('.app')
+      ? path.join(generation.appPath, 'Contents', 'Resources')
+      : path.join(path.dirname(resolveAppExecutable(generation.appPath)), 'resources');
     const developmentDist = generation.developmentEntryPath
       ? path.resolve(path.dirname(generation.developmentEntryPath), '../..')
       : null;
@@ -4272,7 +4340,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             const resourcesRoot = path.join(resourcesDirectory, resourceName);
             return {
               resourcesRoot,
-              nodePath: path.join(resourcesRoot, 'dist-electron', 'runtime', 'node'),
+              nodePath: path.join(
+                resourcesRoot,
+                'dist-electron',
+                'runtime',
+                process.platform === 'win32' ? 'node.exe' : 'node'
+              ),
               mcpServerPath: path.join(
                 resourcesRoot,
                 'dist-electron',
