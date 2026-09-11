@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { execFileSync, execSync } from 'child_process';
+import { execSync } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -346,7 +346,7 @@ function runTokenCommand(command) {
   return output || null;
 }
 
-function resolveAccessToken({ envTokenNames, envCommandNames, useGcloudFallback = false }) {
+function resolveAccessToken({ envTokenNames, envCommandNames }) {
   const envToken = envTokenNames.map(name => process.env[name]).find(value => value?.trim());
   if (envToken?.trim()) {
     return { token: envToken.trim(), source: 'env' };
@@ -360,29 +360,6 @@ function resolveAccessToken({ envTokenNames, envCommandNames, useGcloudFallback 
     }
   }
 
-  if (!useGcloudFallback) {
-    return null;
-  }
-
-  const gcloudCandidates = [
-    ['gcloud', ['auth', 'application-default', 'print-access-token']],
-    ['gcloud', ['auth', 'print-access-token']],
-  ];
-  for (const [command, commandArgs] of gcloudCandidates) {
-    try {
-      const token = execFileSync(command, commandArgs, {
-        cwd: REPO_ROOT,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim();
-      if (token) {
-        return { token, source: `${command} ${commandArgs.join(' ')}` };
-      }
-    } catch {
-      // Try the next token source.
-    }
-  }
-
   return null;
 }
 
@@ -390,7 +367,6 @@ function resolveAdminAccessToken() {
   return resolveAccessToken({
     envTokenNames: ['AGLIT_GOOGLE_ADMIN_ACCESS_TOKEN', 'GOOGLE_ADMIN_ACCESS_TOKEN'],
     envCommandNames: ['AGLIT_GOOGLE_ADMIN_TOKEN_COMMAND', 'GOOGLE_ADMIN_TOKEN_COMMAND'],
-    useGcloudFallback: true,
   });
 }
 
