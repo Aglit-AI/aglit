@@ -7,6 +7,7 @@
 
 const { execFileSync, execSync, spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
+const { Worker } = require('worker_threads');
 const https = require('https');
 const asar = require('@electron/asar');
 const fs = require('fs');
@@ -8437,7 +8438,59 @@ async function startManagedDeviceHealthSampler({
     10
   ),
   outputPath = normalizeOptionalString(process.env.AGLIT_MANAGED_HEALTH_SAMPLE_LOG),
+  runInWorker = true,
 } = {}) {
+  if (runInWorker) {
+    const worker = new Worker(path.join(__dirname, 'managed-health-sampler-worker.cjs'), {
+      workerData: { hosts, label, intervalMs, outputPath },
+    });
+    const nextMessage = () =>
+      new Promise((resolve, reject) => {
+        const cleanup = () => {
+          worker.off('message', onMessage);
+          worker.off('error', onError);
+          worker.off('exit', onExit);
+        };
+        const onMessage = value => {
+          cleanup();
+          value.error ? reject(new Error(value.error)) : resolve(value);
+        };
+        const onError = error => {
+          cleanup();
+          reject(error);
+        };
+        const onExit = code => {
+          cleanup();
+          reject(new Error(`Health monitor exited before returning evidence (${code})`));
+        };
+        worker.once('message', onMessage);
+        worker.once('error', onError);
+        worker.once('exit', onExit);
+      });
+    let ready;
+    try {
+      ready = await nextMessage();
+    } catch (error) {
+      await worker.terminate();
+      throw error;
+    }
+    if (ready.skipped) {
+      await worker.terminate();
+      return null;
+    }
+    return {
+      outputPath: ready.outputPath,
+      async stop(options = {}) {
+        const response = nextMessage();
+        worker.postMessage(options);
+        try {
+          return (await response).result;
+        } finally {
+          await worker.terminate();
+        }
+      },
+    };
+  }
   const targets = getManagedHealthWatchTargets(hosts);
   if (targets.length === 0) {
     log(`Skipping continuous ${label} health sampling; no device IDs were resolved.`);
@@ -8455,7 +8508,6 @@ async function startManagedDeviceHealthSampler({
   const samples = [];
   const failures = [];
   const baselineHealthyDeviceIds = new Set();
-  const consecutiveFailureCounts = new Map();
   let stopped = false;
   let timer = null;
   let inFlight = Promise.resolve();
@@ -8469,16 +8521,10 @@ async function startManagedDeviceHealthSampler({
       }))
     );
     for (const { target, result } of results) {
-      // The stable supervisor can intentionally report HTTP 200 + status=degraded while a live
-      // generation misses a transient probe. That is controller availability, not an outage;
-      // strict candidate/build validation is handled by the dedicated managed health watches.
-      // Also establish a healthy baseline before attributing failures to this deploy so a
-      // pre-existing network blip at sampler startup is not reported as deploy-caused downtime.
-      const controllerAvailable = result.statusCode === 200;
+      const controllerAvailable = result.statusCode === 200 && result.body?.status === 'ok';
       const baselineWasHealthy = baselineHealthyDeviceIds.has(target.deviceId);
       if (controllerAvailable) {
         baselineHealthyDeviceIds.add(target.deviceId);
-        consecutiveFailureCounts.delete(target.deviceId);
       }
       const record = {
         timestamp,
@@ -8493,12 +8539,7 @@ async function startManagedDeviceHealthSampler({
       };
       samples.push(record);
       if (!record.ok && baselineWasHealthy) {
-        const consecutiveFailures = (consecutiveFailureCounts.get(target.deviceId) || 0) + 1;
-        consecutiveFailureCounts.set(target.deviceId, consecutiveFailures);
-        // A single transport timeout does not prove that the stable controller was unavailable.
-        // Confirm it with the next sample before reporting deploy-caused downtime. The raw failed
-        // probe is still retained in the NDJSON audit log for diagnosis.
-        if (consecutiveFailures >= 2) failures.push(record);
+        failures.push(record);
       }
       fs.appendFileSync(sampleLogPath, `${JSON.stringify(record)}\n`, 'utf8');
     }
@@ -8534,33 +8575,23 @@ async function startManagedDeviceHealthSampler({
   schedule();
   return {
     outputPath: sampleLogPath,
-    async stop({ failOnOutage = true } = {}) {
+    async stop({ failOnOutage = true, maintenancePlatforms = [] } = {}) {
       stopped = true;
       if (timer) clearTimeout(timer);
       await inFlight;
       log(
         `Continuous ${label} health sampling captured ${samples.length} sample(s) with ${failures.length} failure(s): ${sampleLogPath}`
       );
-      if (failOnOutage && failures.length > 0) {
-        const lastByDevice = new Map();
-        for (const record of samples) {
-          lastByDevice.set(record.deviceId || 'unknown', record);
-        }
-        const stillDown = [...lastByDevice.values()].filter(record => record.ok !== true);
-        if (stillDown.length === 0) {
-          // Planned supervisor recycle (fingerprint change) RSTs 49118 for tens of seconds.
-          // That is not leftover origin downtime if the controller is healthy at stop.
-          log(
-            `Ignoring ${failures.length} recovered ${label} outage sample(s); controller is healthy after promotion.`
-          );
-        } else {
-          const first = stillDown[0];
-          throw new Error(
-            `Continuous managed health sampling observed ${failures.length} unapproved outage sample(s); ` +
-              `first=${first.timestamp} device=${first.deviceId || 'unknown'} status=${first.statusCode || 'error'} ` +
-              `details=${first.error || 'unhealthy response'} evidence=${sampleLogPath}`
-          );
-        }
+      const unapprovedFailures = failures.filter(
+        record => !maintenancePlatforms.includes(record.platform)
+      );
+      if (failOnOutage && unapprovedFailures.length > 0) {
+        const first = unapprovedFailures[0];
+        throw new Error(
+          `Continuous managed health sampling observed ${failures.length} outage sample(s); ` +
+            `first=${first.timestamp} device=${first.deviceId || 'unknown'} status=${first.statusCode || 'error'} ` +
+            `details=${first.error || 'unhealthy response'} evidence=${sampleLogPath}`
+        );
       }
       return { samples, failures, outputPath: sampleLogPath };
     },
@@ -11288,7 +11319,13 @@ async function main() {
           .map(([platform, payload]) => `${platform}: ${payload.sourceApp}`)
           .join(', ');
         success(`Managed build-only complete! Payloads: ${buildPaths}`);
-        await continuousHealthSampler?.stop({ failOnOutage: true });
+        await continuousHealthSampler?.stop({
+          maintenancePlatforms: [
+            ...(allowManagedMacActiveWorkPromotion ? ['mac'] : []),
+            ...(allowManagedWindowsDisruptiveCutover ? ['win'] : []),
+            ...(allowManagedLinuxDisruptiveCutover ? ['linux'] : []),
+          ],
+        });
         return;
       }
 
@@ -11408,7 +11445,13 @@ async function main() {
           'Skipping public API remote-access bundle deploy; frontend bundle inputs did not change.'
         );
       }
-      await continuousHealthSampler?.stop({ failOnOutage: true });
+      await continuousHealthSampler?.stop({
+        maintenancePlatforms: [
+          ...(allowManagedMacActiveWorkPromotion ? ['mac'] : []),
+          ...(allowManagedWindowsDisruptiveCutover ? ['win'] : []),
+          ...(allowManagedLinuxDisruptiveCutover ? ['linux'] : []),
+        ],
+      });
       if (watchCanaryHealth) {
         await watchManagedDeviceHealth({
           hosts: rolloutHosts,
