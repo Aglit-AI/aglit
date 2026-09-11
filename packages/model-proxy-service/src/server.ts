@@ -1071,11 +1071,9 @@ export const maybeRewriteCodexReasoningEffort = (
   body: Buffer,
   config: ServiceConfig
 ): { body: Buffer; rewrite: ReasoningEffortRewrite } => {
-  const targetEffort = stringField(config.codexForceReasoningEffort);
+  const forcedEffort = stringField(config.codexForceReasoningEffort);
+  const targetEffort = forcedEffort ?? 'low';
   const rewrite = defaultReasoningEffortRewrite(targetEffort);
-  if (!targetEffort) {
-    return { body, rewrite };
-  }
 
   const parsed = safeJsonParse(body);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -1093,6 +1091,11 @@ export const maybeRewriteCodexReasoningEffort = (
     stringField(record.model_reasoning_effort) ??
     stringField(reasoning?.effort);
   rewrite.originalReasoningEffort = originalReasoningEffort;
+  if (!forcedEffort && originalReasoningEffort) {
+    rewrite.forwardedReasoningEffort = originalReasoningEffort;
+    rewrite.reason = 'requested_reasoning_effort_preserved';
+    return { body, rewrite };
+  }
 
   if (
     originalReasoningEffort === targetEffort &&
@@ -4381,8 +4384,9 @@ const handleCodexResponsesRequest = async (
     '-c',
     'tools.view_image=false',
     '-c',
-    'model_reasoning_effort=medium',
-    '-c', 'service_tier=default',
+    `model_reasoning_effort=${JSON.stringify(summarizeModelRequestBody(body).reasoningEffort ?? 'low')}`,
+    '-c',
+    'service_tier=default',
     ...codexCliModelArgument(model),
     prompt,
   ];
@@ -5091,7 +5095,7 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
     10
   );
   const fastPriorityDisableFlag =
-    env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER?.trim().toLowerCase();
+    env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER?.trim().toLowerCase() ?? 'true';
   const responsesStatefulRewriteFlag =
     env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE?.trim().toLowerCase();
   const codexForceReasoningEffortFlag =
@@ -5181,7 +5185,7 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       codexForceReasoningEffortFlag === 'no' ||
       codexForceReasoningEffortFlag === 'none'
         ? null
-        : codexForceReasoningEffortFlag || 'medium',
+        : codexForceReasoningEffortFlag || null,
     responsesStatefulRewriteEnabled:
       responsesStatefulRewriteFlag === '1' || responsesStatefulRewriteFlag === 'true',
     codexResponsesCompactThresholdTokens:

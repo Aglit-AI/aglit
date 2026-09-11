@@ -9,13 +9,13 @@ import {
   updateResponsesContinuationState,
 } from '../src/server.ts';
 
-test('model proxy allows fast and priority service tiers by default', () => {
+test('model proxy disables fast and priority service tiers by default', () => {
   const config = loadConfigFromEnv({
     HOME: '/tmp',
     MODEL_PROXY_BACKEND: 'codex',
   } as NodeJS.ProcessEnv);
 
-  assert.equal(config.codexDisableFastPriorityServiceTier, false);
+  assert.equal(config.codexDisableFastPriorityServiceTier, true);
 });
 
 test('model proxy allows explicit opt-in to fast and priority service tiers', () => {
@@ -67,13 +67,13 @@ test('model proxy keeps normal service_tier values unchanged', () => {
   assert.equal(JSON.parse(result.body.toString('utf8')).service_tier, 'default');
 });
 
-test('model proxy forces Codex reasoning effort to medium by default', () => {
+test('model proxy preserves task reasoning by default', () => {
   const config = loadConfigFromEnv({
     HOME: '/tmp',
     MODEL_PROXY_BACKEND: 'codex',
   } as NodeJS.ProcessEnv);
 
-  assert.equal(config.codexForceReasoningEffort, 'medium');
+  assert.equal(config.codexForceReasoningEffort, null);
 });
 
 test('model proxy can opt out of forced Codex reasoning effort', () => {
@@ -248,4 +248,21 @@ test('model proxy ignores obsolete Codex responses body byte caps', () => {
   } as NodeJS.ProcessEnv);
 
   assert.equal('codexMaxResponsesBodyBytes' in config, false);
+});
+
+test('default reasoning is low while explicit task complexity is preserved', () => {
+  const config = loadConfigFromEnv({ MODEL_PROXY_BACKEND: 'codex' } as NodeJS.ProcessEnv);
+  for (const effort of [undefined, 'low', 'medium', 'high']) {
+    const payload = {
+      model: 'gpt-5.6-sol',
+      input: 'ping',
+      reasoning: { summary: 'auto', ...(effort ? { effort } : {}) },
+    };
+    const body = Buffer.from(JSON.stringify(payload));
+    const result = maybeRewriteCodexReasoningEffort(body, config);
+    const forwarded = JSON.parse(result.body.toString('utf8'));
+    assert.equal(forwarded.reasoning.effort, effort ?? 'low');
+    assert.equal(forwarded.reasoning.summary, 'auto');
+    if (effort) assert.equal(result.body, body);
+  }
 });

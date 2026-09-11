@@ -24,7 +24,10 @@ const releaseId =
 
 const httpPort = Number(process.env.MODEL_PROXY_PORT || 49280);
 const http2Port = Number(process.env.MODEL_PROXY_HTTP2_PORT || 49282);
-if (![httpPort, http2Port].every(port => Number.isInteger(port) && port > 0 && port <= 65535) || httpPort === http2Port) {
+if (
+  ![httpPort, http2Port].every(port => Number.isInteger(port) && port > 0 && port <= 65535) ||
+  httpPort === http2Port
+) {
   throw new Error('Model proxy listener ports must be distinct valid TCP ports.');
 }
 const args = process.argv.slice(2);
@@ -324,10 +327,9 @@ configured_retry_after_quota_rotation=${JSON.stringify(retryAfterQuotaRotation |
 if [ -z "$configured_retry_after_quota_rotation" ] && [ -f "$plist" ]; then
   configured_retry_after_quota_rotation="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION' "$plist" 2>/dev/null || true)"
 fi
-# Fast-priority disable is an emergency mitigation. Normal deploys enable the
-# fast tier unless the operator explicitly passes a disabling override.
+# Normal deployments use standard speed and preserve explicit task reasoning.
 configured_disable_fast_priority_service_tier=${JSON.stringify(
-    disableFastPriorityServiceTier === null ? '0' : disableFastPriorityServiceTier
+    disableFastPriorityServiceTier === null ? '1' : disableFastPriorityServiceTier
   )}
 configured_responses_stateful_rewrite=${JSON.stringify(
     responsesStatefulRewrite === null ? '0' : responsesStatefulRewrite
@@ -335,7 +337,7 @@ configured_responses_stateful_rewrite=${JSON.stringify(
 configured_responses_compact_threshold_tokens=${JSON.stringify(
     responsesCompactThresholdTokens || ''
   )}
-configured_force_reasoning_effort=${JSON.stringify(forceReasoningEffort || 'medium')}
+configured_force_reasoning_effort=${JSON.stringify(forceReasoningEffort || 'none')}
 configured_trusted_worker_public_key=""
 if [ -f "$release_dir/trusted-worker-public-key.b64" ]; then
   configured_trusted_worker_public_key="$(cat "$release_dir/trusted-worker-public-key.b64")"
