@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
+import { type RuntimeApi, RuntimeApiEndpoint } from '@aglit-ai/types';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
@@ -24,10 +24,14 @@ export function useAssignedStreamDevices(scope: {
   // employee's metadata during that interval.
   const devices = enabled && inventory.scopeKey === scopeKey ? inventory.devices : [];
   const participants = enabled && inventory.scopeKey === scopeKey ? inventory.participants : [];
-  const participantSelection = useParticipantDesktopSelectionStore(state => state.selections[scopeKey]);
+  const participantSelection = useParticipantDesktopSelectionStore(
+    state => state.selections[scopeKey]
+  );
   const setParticipantSelection = useParticipantDesktopSelectionStore(state => state.select);
-  const selectedParticipant = participants.find(participant => participant.deviceId === participantSelection)
-    ?? participants.at(-1) ?? null;
+  const selectedParticipant =
+    participants.find(participant => participant.deviceId === participantSelection) ??
+    participants.find(participant => participant.deviceId === deviceId) ??
+    null;
   const selectParticipant = (deviceId: string) => {
     setParticipantSelection(scopeKey, deviceId);
     setSelection({ scopeKey, deviceId: null });
@@ -57,7 +61,11 @@ export function useAssignedStreamDevices(scope: {
           }
         );
         if (controller.signal.aborted) return;
-        setInventory({ scopeKey, devices: result.devices, participants: result.participants ?? [] });
+        setInventory({
+          scopeKey,
+          devices: result.devices,
+          participants: result.participants ?? [],
+        });
         setError(null);
       } catch {
         if (!controller.signal.aborted) setError('Assigned devices are unavailable');
@@ -74,7 +82,16 @@ export function useAssignedStreamDevices(scope: {
   }, [enabled, sessionId, agentId, workspaceId, deviceId, scopeKey]);
 
   const selected = devices.find(device => device.deviceId === (selectedId ?? deviceId)) ?? null;
-  return { devices, selected, selectedId, setSelectedId, error, participants, selectedParticipant, selectParticipant };
+  return {
+    devices,
+    selected,
+    selectedId,
+    setSelectedId,
+    error,
+    participants,
+    selectedParticipant,
+    selectParticipant,
+  };
 }
 
 export function AssignedStreamDeviceSelector({
