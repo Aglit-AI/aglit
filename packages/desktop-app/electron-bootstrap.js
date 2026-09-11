@@ -76,19 +76,11 @@ const supervisorCandidates = [
     'electron',
     'runtime-supervisor.js'
   ),
-  path.join(
-    __dirname,
-    'dist-electron',
-    'desktop-app',
-    'electron',
-    'runtime-supervisor.js'
-  ),
+  path.join(__dirname, 'dist-electron', 'desktop-app', 'electron', 'runtime-supervisor.js'),
 ].filter(candidate => candidate && path.resolve(candidate) !== path.resolve(__filename));
 
 const wantsRuntimeSupervisor = process.argv.includes('--aglit-runtime-supervisor');
-const targetCandidates = wantsRuntimeSupervisor
-  ? [...supervisorCandidates, ...mainCandidates]
-  : mainCandidates;
+const targetCandidates = wantsRuntimeSupervisor ? supervisorCandidates : mainCandidates;
 const target = targetCandidates.find(candidate => fs.existsSync(candidate));
 
 writeBootstrapLog(
@@ -117,7 +109,9 @@ try {
     path.join(__dirname, '..', 'app.asar.unpacked', 'node_modules'),
     path.join(__dirname, '..', 'app.asar.unpacked', 'dist-electron', 'runtime', 'node_modules'),
   ];
-  const unpackedNodeModules = unpackedNodeModulesCandidates.find(candidate => fs.existsSync(candidate));
+  const unpackedNodeModules = unpackedNodeModulesCandidates.find(candidate =>
+    fs.existsSync(candidate)
+  );
   const packagedNodeModulesCandidates = [
     path.join(process.resourcesPath || '', 'app.asar', 'node_modules'),
     path.join(__dirname, 'node_modules'),
@@ -175,7 +169,9 @@ try {
     }
 
     if (isBareRequest && parentFile.includes('.asar.unpacked')) {
-      const packagedParent = withParentLookupPaths(parentFile.replace(/\.asar\.unpacked/g, '.asar'));
+      const packagedParent = withParentLookupPaths(
+        parentFile.replace(/\.asar\.unpacked/g, '.asar')
+      );
       try {
         return originalResolveFilename.call(this, request, packagedParent, isMain, options);
       } catch (error) {

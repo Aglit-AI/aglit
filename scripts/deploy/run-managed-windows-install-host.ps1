@@ -137,6 +137,13 @@ function Test-ManagedInstallResultSucceeded {
   } elseif ($null -ne $healthReadyValue -and [string]$healthReadyValue -ieq 'true') {
     $healthReady = $true
   }
+  if ($Result.mode -eq 'generation-promotion') {
+    # The guest installer verifies exact active generation and unchanged supervisor PID.
+    return ($status -eq 'ok' -and $healthReady -eq $true -and
+      -not [string]::IsNullOrWhiteSpace($appExe) -and
+      -not [string]::IsNullOrWhiteSpace([string]$Result.generationId) -and
+      [int]$Result.supervisorPid -gt 0)
+  }
   $startupGates = $Result.startupGates
   $interactiveSessionReady = $false
   $runtimePortsReady = $false
@@ -270,7 +277,7 @@ try {
       }
     }
     if (-not $hasSuccessfulResult) {
-      Add-Content -LiteralPath $StderrPath -Value '[host-runner] install process exited 0 but did not emit explicit successful install result JSON with status=ok, healthReady=true, startupGates.interactiveSessionReady=true, startupGates.runtimePortsReady=true, startupGates.temporaryRecoveryTaskAbsent=true, and startupGates.durableStartupTaskRunning=true'
+      Add-Content -LiteralPath $StderrPath -Value '[host-runner] install process exited 0 without verified generation promotion or complete bootstrap readiness evidence'
       $exitCode = 1
     } elseif ($stderrRaw -match '(?im)(^|\\b)(NativeCommandError|Error opening archive|Failed to extract managed runtime archive|Guest file copy verification failed)') {
       Add-Content -LiteralPath $StderrPath -Value '[host-runner] install process exited 0 but stderr contains a fatal install error'

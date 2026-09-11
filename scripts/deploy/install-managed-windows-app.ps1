@@ -908,7 +908,26 @@ try {
 	  try {
 	  function Stop-ManagedAglitRuntime {
 	    foreach ($taskName in @('Aglit AI Prod Startup', 'Aglit AI Prod Interactive Recovery')) {
+	      try { Disable-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Out-Null } catch {}
 	      try { Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue } catch {}
+	    }
+	    # Scheduled-task stop does not necessarily reap a detached startup loop.
+	    # Terminate only launchers for this installation before stopping its app processes.
+	    $ownedStartupPaths = @(
+	      (Join-Path $startupDir 'Start Aglit AI Prod.ps1'),
+	      (Join-Path $startupDir 'Start Aglit AI Prod.cmd')
+	    )
+	    foreach ($launcher in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
+	      if ($launcher.ProcessId -eq $PID -or $launcher.Name -notin @('powershell.exe', 'pwsh.exe', 'cmd.exe')) { continue }
+	      $ownedLauncher = $false
+	      foreach ($ownedStartupPath in $ownedStartupPaths) {
+	        if ([string]$launcher.CommandLine -and ([string]$launcher.CommandLine).IndexOf($ownedStartupPath, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+	          $ownedLauncher = $true
+	        }
+	      }
+	      if ($ownedLauncher) {
+	        & taskkill.exe /PID $launcher.ProcessId /T /F 2>$null | Out-Null
+	      }
 	    }
 	    for ($stopAttempt = 1; $stopAttempt -le 16; $stopAttempt++) {
 	      $managedProcesses = @(
@@ -2322,7 +2341,8 @@ const path = require('path');
     # If this fails, leave both directories intact for recovery, with the candidate
     # stopped. Do not put known-bad resources back into service as a fallback.
     [System.IO.Directory]::Move($PreviousResourcesDir, $LiveResourcesDir)
-    Start-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction Stop
+    Enable-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction Stop | Out-Null
+          Start-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction Stop
     Publish-ManagedWindowsLegacySdkEndpoint -RuntimeRoot (Join-Path $LiveResourcesDir 'app.asar.unpacked\dist-electron\runtime') -NodeModulesRoot (Join-Path $LiveResourcesDir 'app.asar.unpacked\node_modules') -UserDataRoot $runtimeUserDataRoot
     return [ordered]@{
       status = 'baseline-restored-sdk-ready'
@@ -2705,7 +2725,7 @@ const path = require('path');
         throw 'Windows promotion did not retain the stable supervisor and activate the exact candidate.'
       }
       $installResultJson = [ordered]@{
-        status='ok'; healthReady=$true; generationId=$generationId
+        status='ok'; healthReady=$true; mode='generation-promotion'; generationId=$generationId
         supervisorPid=$after.supervisor.process.pid; appExe=$promotion.activeGeneration.appPath
         runtimeUserName=$runtimeUserName; runtimeProfileRoot=$runtimeProfileRoot
       } | ConvertTo-Json -Depth 6 -Compress
@@ -2738,6 +2758,7 @@ const path = require('path');
       }
       if ($runtimeStoppedForPublish) {
         try {
+          Enable-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction Stop | Out-Null
           Start-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction Stop
           Publish-ManagedWindowsLegacySdkEndpoint -RuntimeRoot (Join-Path $liveResourcesDir 'app.asar.unpacked\dist-electron\runtime') -NodeModulesRoot (Join-Path $liveResourcesDir 'app.asar.unpacked\node_modules') -UserDataRoot $runtimeUserDataRoot
         } catch {
@@ -3023,6 +3044,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   Add-GuestTiming -Name 'write-startup-configuration' -StartedAt $guestStepStartedAt
 
   $guestStepStartedAt = Get-Date
+  Enable-ScheduledTask -TaskName $scheduledTaskName -ErrorAction Stop | Out-Null
   Start-ScheduledTask -TaskName $scheduledTaskName
   $launchProcess = $null
   $launchDeadline = (Get-Date).AddSeconds([Math]::Max(10, $launchWaitSeconds))
@@ -3082,6 +3104,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   } while ((Get-Date) -lt $healthDeadline)
   Add-GuestTiming -Name 'wait-health-endpoint' -StartedAt $guestStepStartedAt -Details "ready=$([bool]$health),timeoutSeconds=$guestHealthWaitSeconds"
 
+  $bootstrapSupervisorStatus = $null
+  if ($health) {
+    $bootstrapSdkConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
+    $bootstrapHeaders = @{ 'x-aglit-sdk-authorization' = [string]$bootstrapSdkConfig.token }
+    $bootstrapSupervisorStatus = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -Headers $bootstrapHeaders -TimeoutSec 10
+    if ($bootstrapSupervisorStatus.success -ne $true -or
+        $bootstrapSupervisorStatus.supervisor.capabilities.activeWorkCutoverContinuityVersion -lt 1 -or
+        -not $bootstrapSupervisorStatus.supervisor.activeGenerationId) {
+      throw 'Windows bootstrap did not start a capable supervisor with an active generation.'
+    }
+  }
   $browserReadiness = $null
   if ($health) {
     $browserDeadline = (Get-Date).AddSeconds([Math]::Max(30, $guestHealthWaitSeconds))
@@ -3143,7 +3176,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   }
 
   $guestStepStartedAt = Get-Date
-  Publish-ManagedWindowsLegacySdkEndpoint -RuntimeRoot (Join-Path $destUnpackedDistElectron 'runtime') -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules') -UserDataRoot $runtimeUserDataRoot
   Assert-ManagedWindowsSdkDiscoveryReadiness -RuntimeRoot (Join-Path $destUnpackedDistElectron 'runtime') -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules') -UserDataRoot $runtimeUserDataRoot
   Add-GuestTiming -Name 'validate-authenticated-sdk-tool-discovery' -StartedAt $guestStepStartedAt
 
@@ -3300,7 +3332,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   $runtimePortOwners = @()
   $runtimePortDiagnosticsError = $null
   try {
-    foreach ($port in @(49117, 49118, 49119)) {
+    foreach ($port in @(49117, 49118)) {
       $connections = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
       foreach ($connection in $connections) {
         $ownerProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $($connection.OwningProcess)" -ErrorAction SilentlyContinue
@@ -3344,14 +3376,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   $runtimePortSet = @($runtimePortOwners | ForEach-Object { $_.port } | Sort-Object -Unique)
   $runtimePortsReady = (
     $runtimePortDiagnosticsError -eq $null -and
-    $runtimePortOwners.Count -eq 3 -and
-    $runtimePortSet.Count -eq 3 -and
+    $runtimePortOwners.Count -eq 2 -and
+    $runtimePortSet.Count -eq 2 -and
     $runtimePortOwnerPids.Count -eq 1 -and
     (@($runtimePortOwners | Where-Object {
       $_.processName -eq 'Aglit AI.exe' -and
       $_.sessionId -eq 1 -and
-      $_.path -eq $exePath
-    }).Count -eq 3)
+      $_.path -eq $exePath -and
+      $_.pid -eq $bootstrapSupervisorStatus.supervisor.process.pid
+    }).Count -eq 2)
   )
   $displayModes = @()
   $displayDiagnosticsError = $null
@@ -3396,7 +3429,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     temporaryRecoveryTaskState = $recoveryTaskState
   }
   if (-not $startupGates.runtimePortsReady) {
-    throw "Aglit AI runtime port verification failed: expected ports 49117/49118/49119 owned by one Aglit AI.exe in session 1 at $exePath. owners=$($runtimePortOwners | ConvertTo-Json -Depth 5 -Compress) error=$runtimePortDiagnosticsError"
+    throw "Aglit AI runtime port verification failed: expected stable ports 49117/49118 owned by the verified supervisor Aglit AI.exe in session 1 at $exePath. owners=$($runtimePortOwners | ConvertTo-Json -Depth 5 -Compress) error=$runtimePortDiagnosticsError"
   }
   if (-not $startupGates.displayReady) {
     throw "Managed Windows display verification failed: required 1440x900. modes=$($displayModes | ConvertTo-Json -Depth 4 -Compress) error=$displayDiagnosticsError"
