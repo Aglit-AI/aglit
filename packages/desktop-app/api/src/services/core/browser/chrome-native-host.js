@@ -758,10 +758,9 @@ async function fetchDesktopApiCsrfToken(baseUrl) {
 }
 
 async function initializeFocusedCreateWebToolSessionViaDesktopApi(baseUrl, csrfToken) {
-  const initResponse = await httpJsonRequest(baseUrl, '/sessions/init', {
+  const initResponse = await httpJsonRequest(baseUrl, '/agents/root-agent/sessions/init', {
     method: 'POST',
     body: {
-      agentId: 'root-agent',
       focus: true,
       userInitiated: true,
     },
@@ -1624,6 +1623,16 @@ function handleMessage(message) {
         type: 'stopActionRecording',
         requestId: message.requestId,
         auth: createMessageAuth('stopActionRecording'),
+      });
+      break;
+
+    case 'reloadExtension':
+      forwardMessage({
+        type: 'reloadExtension',
+        expectedExtensionId: message.expectedExtensionId,
+        expectedVersion: message.expectedVersion,
+        requestId: message.requestId,
+        auth: createMessageAuth('reloadExtension'),
       });
       break;
 
