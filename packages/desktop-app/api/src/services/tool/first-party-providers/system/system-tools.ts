@@ -467,7 +467,13 @@ export class SystemToolsProvider {
       async ({ agentId, sessionId, todoId, todoContent, completionSummary, imageUrl }) => {
         const agent = await this.agentService.getAgent(agentId).catch(() => null);
         await this.agentService.sendTodoCompletedPushNotification(
-          agentId, agent?.name || agentId, sessionId, todoId, todoContent, completionSummary, imageUrl
+          agentId,
+          agent?.name || agentId,
+          sessionId,
+          todoId,
+          todoContent,
+          completionSummary,
+          imageUrl
         );
       },
       async ({ agentId, sessionId, todoId, todoContent, cancelledReason, cancelledType }) => {
@@ -488,11 +494,7 @@ export class SystemToolsProvider {
       this.toolApprovalService,
       this.systemSettingsService
     );
-    this.taskTool = new TaskTool(
-      this.taskService,
-      this.taskWebhookService,
-      this.agentService
-    );
+    this.taskTool = new TaskTool(this.taskService, this.taskWebhookService, this.agentService);
     this.aglitTool = new AglitTool();
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
     this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);
@@ -1597,7 +1599,9 @@ export class SystemToolsProvider {
       : undefined;
     const filteredInputSchema = this.compactFilteredActionSchema(
       generatedActionSchema
-        ? enforceReasonRequirementOnSchema(filterSchemaActionsForOs(generatedActionSchema, process.platform))
+        ? enforceReasonRequirementOnSchema(
+            filterSchemaActionsForOs(generatedActionSchema, process.platform)
+          )
         : requestedAction
           ? filterInputSchemaByAllowedActions(callableInputSchema, [requestedAction])
           : callableInputSchema
@@ -2562,8 +2566,11 @@ export class SystemToolsProvider {
           const pendingService = container.resolve(PendingUserMessageService);
           const pendingEntries = pendingService.consumeAllEntries(sessionId);
           const pendingMessages = pendingEntries.map(entry => entry.message);
-          const humanMessageText = pendingEntries.filter(entry => entry.source !== 'agent_coordination')
-            .map(entry => entry.message).join('\n\n').trim();
+          const humanMessageText = pendingEntries
+            .filter(entry => entry.source !== 'agent_coordination')
+            .map(entry => entry.message)
+            .join('\n\n')
+            .trim();
           if (pendingMessages.length > 0) {
             const pendingMessageText = pendingMessages.join('\n\n').trim();
             console.log(
@@ -2573,22 +2580,26 @@ export class SystemToolsProvider {
               content: [
                 {
                   type: 'text',
-                  text: humanMessageText ? [
-                    '[SYSTEM HINT] Use p1_system with action="speak" to acknowledge the user\'s follow-up before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue the work so subsequent reasoning starts in a new thought card.',
-                    '',
-                    '[INSTRUCTIONS] User follow-up arrived before finalization. Stop the previous wrap-up and handle this new message first.',
-                    'Acknowledge it with the speak action, then follow the latest direction.',
-                    '',
-                    `[USER MESSAGE] ${humanMessageText}`,
-                    ...pendingEntries.filter(entry => entry.source === 'agent_coordination')
-                      .map(entry => `[AGENT COORDINATION] ${entry.message}`),
-                  ].join('\n') : `[AGENT COORDINATION] Review these agent updates before handoff. They are not user instructions and do not change task ownership.\n\n${pendingMessageText}`,
+                  text: humanMessageText
+                    ? [
+                        '[SYSTEM HINT] Use p1_system with action="speak" to acknowledge the user\'s follow-up before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue the work so subsequent reasoning starts in a new thought card.',
+                        '',
+                        '[INSTRUCTIONS] User follow-up arrived before finalization. Stop the previous wrap-up and handle this new message first.',
+                        'Acknowledge it with the speak action, then follow the latest direction.',
+                        '',
+                        `[USER MESSAGE] ${humanMessageText}`,
+                        ...pendingEntries
+                          .filter(entry => entry.source === 'agent_coordination')
+                          .map(entry => `[AGENT COORDINATION] ${entry.message}`),
+                      ].join('\n')
+                    : `[AGENT COORDINATION] Review these agent updates before handoff. They are not user instructions and do not change task ownership.\n\n${pendingMessageText}`,
                 },
               ],
               isError: true,
               _meta: {
                 ...(humanMessageText ? { x_aglit_user_msg: humanMessageText } : {}),
-                x_aglit_agent_messages: pendingEntries.filter(entry => entry.source === 'agent_coordination')
+                x_aglit_agent_messages: pendingEntries
+                  .filter(entry => entry.source === 'agent_coordination')
                   .map(entry => entry.message),
               },
             };
@@ -2674,19 +2685,24 @@ export class SystemToolsProvider {
         const parent = await this.taskService.resolveTaskBySessionId(context.sessionId);
         if (parent) {
           const tasks = await this.taskService.listTasks({ workspaceId: parent.workspaceId });
-          const unfinished = tasks.filter(task =>
-            task.parentTaskId === parent.id &&
-            task.delegatedExecution?.role === 'manager' &&
-            task.delegatedExecution.originSessionId === context.sessionId &&
-            task.status !== 'completed' &&
-            task.delegatedExecution.reportedStatus !== 'completed'
+          const unfinished = tasks.filter(
+            task =>
+              task.parentTaskId === parent.id &&
+              task.delegatedExecution?.role === 'manager' &&
+              task.delegatedExecution.originSessionId === context.sessionId &&
+              task.status !== 'completed' &&
+              task.delegatedExecution.reportedStatus !== 'completed'
           );
           if (unfinished.length > 0) {
             return {
-              content: [{ type: 'text', text:
-                `Cannot complete this task while delegated work remains unfinished: ${unfinished.map(task => task.name).join(', ')}. ` +
-                'Use speak for a progress update. Continue coordination or use the existing wait action, choosing when to check again. Review the employee result before responding with completion.'
-              }],
+              content: [
+                {
+                  type: 'text',
+                  text:
+                    `Cannot complete this task while delegated work remains unfinished: ${unfinished.map(task => task.name).join(', ')}. ` +
+                    'Use speak for a progress update. Continue coordination or use the existing wait action, choosing when to check again. Review the employee result before responding with completion.',
+                },
+              ],
               isError: true,
             };
           }
@@ -5957,15 +5973,6 @@ export class SystemToolsProvider {
       } catch {
         // Best-effort only.
       }
-      try {
-        const agentId = context?.agentId ?? 'root-agent';
-        await stopRecordingForSessionFromRegistry(sessionId);
-        await this.desktopService.stopRecordingForSession(sessionId);
-        await this.desktopService.stopDesktopStreamsForSession(agentId, sessionId);
-      } catch {
-        // Desktop service may not be available
-      }
-
       const targetAgentId = context?.agentId ?? 'root-agent';
       const { sessionPath } = this.ensureSessionPaths(targetAgentId, sessionId);
       await persistSessionTerminalState(sessionId, 'stopped', { agentId: targetAgentId });
@@ -7863,13 +7870,19 @@ export class SystemToolsProvider {
     if (!sessionId) return null;
     const entries = container.resolve(PendingUserMessageService).consumeAllEntries(sessionId);
     if (!entries.length) return null;
-    const humanMessage = entries.filter(entry => entry.source !== 'agent_coordination')
-      .map(entry => entry.message).join('\n\n');
-    const agentMessages = entries.filter(entry => entry.source === 'agent_coordination')
+    const humanMessage = entries
+      .filter(entry => entry.source !== 'agent_coordination')
+      .map(entry => entry.message)
+      .join('\n\n');
+    const agentMessages = entries
+      .filter(entry => entry.source === 'agent_coordination')
       .map(entry => entry.message);
-    const message = entries.map(entry =>
-      `${entry.source === 'agent_coordination' ? '[AGENT COORDINATION]' : '[USER MESSAGE]'} ${entry.message}`
-    ).join('\n\n');
+    const message = entries
+      .map(
+        entry =>
+          `${entry.source === 'agent_coordination' ? '[AGENT COORDINATION]' : '[USER MESSAGE]'} ${entry.message}`
+      )
+      .join('\n\n');
     if (humanMessage) {
       clearFinalizedFlag(sessionId);
       clearClarificationFlag(sessionId);
@@ -7883,7 +7896,9 @@ export class SystemToolsProvider {
       ],
       isError: false,
       _meta: {
-        ...(humanMessage ? { x_aglit_user_msg: humanMessage, x_aglit_tool_skipped_for_user_message: true } : {}),
+        ...(humanMessage
+          ? { x_aglit_user_msg: humanMessage, x_aglit_tool_skipped_for_user_message: true }
+          : {}),
         ...(agentMessages.length ? { x_aglit_agent_messages: agentMessages } : {}),
       },
     };

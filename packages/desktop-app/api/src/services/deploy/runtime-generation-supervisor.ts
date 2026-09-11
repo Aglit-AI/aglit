@@ -28,6 +28,7 @@ import { configureRemoteAccessServerTimeouts } from '../../utils/remote-access-s
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
+import { hasValidLocalSdkHttpAuthorization } from '../sdk/local-sdk-authorization';
 import { getDesktopBuildInfo } from '../../build-info';
 import {
   DEFAULT_SUPERVISOR_MAX_CONNECTIONS,
@@ -134,38 +135,6 @@ const isRemoteDesktopInputRequest = (req: http.IncomingMessage): boolean => {
   return /\/chats\/[^/]+\/remote-desktop\/webrtc\/input\/?$/.test(pathname);
 };
 
-const readLocalSdkAuthorizationToken = (): string | null => {
-  try {
-    const ipcDir =
-      process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(PathManager.getUserDataPath(), 'ipc');
-    const raw = fs.readFileSync(path.join(ipcDir, 'sdk-token.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { token?: string };
-    const token = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
-    return token || null;
-  } catch {
-    return null;
-  }
-};
-
-const hasValidLocalSdkAuthorization = (req: http.IncomingMessage): boolean => {
-  const providedHeader = req.headers[SDK_HTTP_AUTH_HEADER];
-  const provided = Array.isArray(providedHeader)
-    ? (providedHeader[0] || '').trim()
-    : typeof providedHeader === 'string'
-      ? providedHeader.trim()
-      : '';
-  const expected = readLocalSdkAuthorizationToken();
-  if (!provided || !expected) {
-    return false;
-  }
-  const providedBuffer = Buffer.from(provided, 'utf8');
-  const expectedBuffer = Buffer.from(expected, 'utf8');
-  return (
-    providedBuffer.length === expectedBuffer.length &&
-    crypto.timingSafeEqual(providedBuffer, expectedBuffer)
-  );
-};
-
 type SupervisorState = {
   activeGenerationId: string | null;
   generations: Record<string, RuntimeGeneration>;
@@ -233,7 +202,6 @@ type PrepareGenerationAppPathOptions = {
 };
 
 const CONTROL_PREFIX = '/__aglit/deploy';
-const SDK_HTTP_AUTH_HEADER = 'x-aglit-sdk-authorization';
 const DEFAULT_MAIN_PORT = 49217;
 const DEFAULT_REMOTE_PORT = 49218;
 const GENERATION_PORT_STRIDE = 20;
@@ -831,7 +799,8 @@ export const countLiveProviderSessionsOwnedByGeneration = (
   let ownedSessionCandidates = sessionIds;
   if (!ownedSessionCandidates) {
     try {
-      ownedSessionCandidates = fs.readdirSync(invocationDir)
+      ownedSessionCandidates = fs
+        .readdirSync(invocationDir)
         .filter(filename => filename.endsWith('.json'))
         .map(filename => filename.slice(0, -5));
     } catch (error) {
@@ -875,6 +844,17 @@ export const countLiveProviderSessionsOwnedByGeneration = (
   }
   return matchedStreams.size;
 };
+
+export const shouldRetainGenerationForWebRtcReplacement = (
+  generation: Pick<
+    RuntimeGeneration,
+    'requiresReplacementWebRtcPeer' | 'connectedWebRtcPeerSessionIds'
+  >,
+  force = false
+): boolean =>
+  !force &&
+  generation.requiresReplacementWebRtcPeer === true &&
+  (generation.connectedWebRtcPeerSessionIds?.length ?? 0) > 0;
 
 const isGenerationProcessAlive = (generation: RuntimeGeneration | undefined): boolean => {
   if (!generation) {
@@ -1937,7 +1917,8 @@ export class RuntimeGenerationSupervisor {
       this.latestQueuedVolatileInputs.set(volatileInputKey, {
         request: { ...request },
         packet: coalescePublisherInput(
-          this.latestQueuedVolatileInputs.get(volatileInputKey)?.packet, packet
+          this.latestQueuedVolatileInputs.get(volatileInputKey)?.packet,
+          packet
         ),
       });
       return;
@@ -2173,7 +2154,8 @@ export class RuntimeGenerationSupervisor {
         throw new Error('Development generation failed initial readiness');
       }
     }
-    if (!this.options.developmentEntryPath) await this.reapUntrackedAglitAppRoots('post-startup-active-generation');
+    if (!this.options.developmentEntryPath)
+      await this.reapUntrackedAglitAppRoots('post-startup-active-generation');
 
     // After supervisor (re)start, if we loaded/re-attached an "active" generation (pid alive from state),
     // proactively verify its remote health. The child pid being alive does NOT guarantee its
@@ -2893,17 +2875,20 @@ export class RuntimeGenerationSupervisor {
     assertLaunchableAppPath(appPath);
     const executablePath = resolveAppExecutable(appPath);
     const runtimeRoot = this.options.developmentEntryPath
-      ? (process.env.AGLIT_RUNTIME_ROOT || resolveRuntimeRootForAppPath(appPath))
+      ? process.env.AGLIT_RUNTIME_ROOT || resolveRuntimeRootForAppPath(appPath)
       : resolveRuntimeRootForAppPath(appPath);
     const bundledPackageResourcesRoot = resolveBundledPackageResourcesRootForAppPath(
       appPath,
       runtimeRoot
     );
     const developmentEntryPath = options.developmentEntryPath ?? this.options.developmentEntryPath;
-    const args = developmentEntryPath ? [executablePath, developmentEntryPath] : process.argv.filter(
-      arg =>
-        arg !== '--aglit-runtime-supervisor' && !arg.startsWith('--js-flags=--max-old-space-size=')
-    );
+    const args = developmentEntryPath
+      ? [executablePath, developmentEntryPath]
+      : process.argv.filter(
+          arg =>
+            arg !== '--aglit-runtime-supervisor' &&
+            !arg.startsWith('--js-flags=--max-old-space-size=')
+        );
     // Packaged Electron defaults to roughly 2 GB of V8 old space even with no explicit flag.
     // Keep candidate parity with the currently stable managed generation until the heavy
     // application bootstrap is split from the stream host.
@@ -2935,10 +2920,12 @@ export class RuntimeGenerationSupervisor {
       cwd: path.dirname(executablePath),
       env: {
         ...process.env,
-        ...(developmentEntryPath ? {
-          NODE_ENV: 'development',
-          AGLIT_ELECTRON_DIST_DIR: path.resolve(path.dirname(developmentEntryPath), '../..'),
-        } : {}),
+        ...(developmentEntryPath
+          ? {
+              NODE_ENV: 'development',
+              AGLIT_ELECTRON_DIST_DIR: path.resolve(path.dirname(developmentEntryPath), '../..'),
+            }
+          : {}),
         AGLIT_SUPERVISED_GENERATION: '1',
         ...(managedRuntime
           ? {
@@ -3188,9 +3175,8 @@ export class RuntimeGenerationSupervisor {
         (await this.spawnGeneration({
           id: `gen-${Date.now().toString(36)}-recovery`,
           appPath: recoveryAppPath,
-          developmentEntryPath: reason === 'startup'
-            ? this.options.developmentEntryPath
-            : seed?.developmentEntryPath,
+          developmentEntryPath:
+            reason === 'startup' ? this.options.developmentEntryPath : seed?.developmentEntryPath,
           mainPort:
             seed?.mainPort ??
             this.options.firstGenerationMainPort ??
@@ -3849,7 +3835,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const buildRoot = path.resolve(path.dirname(this.options.developmentEntryPath), '../../..');
     const resolvedEntry = await fs.promises.realpath(entryPath);
     const relative = path.relative(await fs.promises.realpath(buildRoot), resolvedEntry);
-    if (relative.startsWith('..') || path.isAbsolute(relative) || path.basename(resolvedEntry) !== 'main.js') {
+    if (
+      relative.startsWith('..') ||
+      path.isAbsolute(relative) ||
+      path.basename(resolvedEntry) !== 'main.js'
+    ) {
       throw new Error('Development entry must belong to the existing build root');
     }
     if (this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.isClosing) {
@@ -3859,17 +3849,26 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const id = `dev-${now().toString(36)}`;
     this.promotionInFlightGenerationId = id;
     try {
-      await this.spawnGeneration({ id, appPath: this.appPath, developmentEntryPath: resolvedEntry });
+      await this.spawnGeneration({
+        id,
+        appPath: this.appPath,
+        developmentEntryPath: resolvedEntry,
+      });
       await this.waitForGenerationReady(id, PROMOTE_TIMEOUT_MS);
       await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
       await this.verifyCandidateMcp(id, undefined, 'candidate');
       await this.verifyDesktopCaptureReadyBeforePromotion(id, previous?.id ?? null);
       await this.promoteGeneration(id);
-      console.info(`[DeploySupervisor] ${new Date().toISOString()} Local build ready and selected: ${id}`);
+      console.info(
+        `[DeploySupervisor] ${new Date().toISOString()} Local build ready and selected: ${id}`
+      );
     } catch (error) {
       if (this.state.activeGenerationId === id && previous && isGenerationProcessAlive(previous)) {
         await this.promoteGeneration(previous.id).catch(rollbackError => {
-          console.error('[DeploySupervisor] Local handoff rollback persistence failed', rollbackError);
+          console.error(
+            '[DeploySupervisor] Local handoff rollback persistence failed',
+            rollbackError
+          );
         });
       }
       if (this.state.activeGenerationId !== id) {
@@ -3983,15 +3982,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     this.publishActiveGenerationSdkConfig(next, 'promotion');
     // Explicit managed rollouts already passed the awaited live-extension gate. Recovery and
     // initial-startup promotions keep this auxiliary refresh non-blocking for core availability.
-    if (!this.options.developmentEntryPath) void this.refreshManagedChromeExtension(
-      path.join(next.appPath, 'Contents', 'Resources', 'chrome-extension')
-    ).catch(error => {
-      console.warn(
-        `[DeploySupervisor] Failed to refresh the managed Chrome extension for generation ${next.id}:`,
-        error
-      );
-    });
-
+    if (!this.options.developmentEntryPath)
+      void this.refreshManagedChromeExtension(
+        path.join(next.appPath, 'Contents', 'Resources', 'chrome-extension')
+      ).catch(error => {
+        console.warn(
+          `[DeploySupervisor] Failed to refresh the managed Chrome extension for generation ${next.id}:`,
+          error
+        );
+      });
 
     if (previous && previous.id !== id) {
       setTimeout(() => {
@@ -4162,8 +4161,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   private async verifyManagedChromeExtensionBeforePromotion(id: string): Promise<void> {
     const generation = this.state.generations[id];
     if (!generation) throw new Error(`Generation not found: ${id}`);
-    if (process.platform !== 'darwin' || !this.isManagedChromeExtensionEnabled() ||
-        this.options.developmentEntryPath || generation.developmentEntryPath) return;
+    if (
+      process.platform !== 'darwin' ||
+      !this.isManagedChromeExtensionEnabled() ||
+      this.options.developmentEntryPath ||
+      generation.developmentEntryPath
+    )
+      return;
     const baseline = this.getActiveGeneration();
     const config = createMcpCanarySdkConfig(resolveLocalSdkConfigPath(), generation.mainPort);
     try {
@@ -4174,27 +4178,40 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const client = createCandidateDesktopClient(config.configPath, generation.mainPort);
       // Both existing endpoints prepare the serving runtime's extension bundle. Keep them
       // pinned to the candidate so the active baseline cannot overwrite the new source.
-      const ensured = await client.POST('/system/chrome-extension-ensure', { signal: AbortSignal.timeout(15000) });
+      const ensured = await client.POST('/system/chrome-extension-ensure', {
+        signal: AbortSignal.timeout(15000),
+      });
       if (ensured.data?.success !== true) {
-        throw new Error(ensured.data?.error || 'Candidate extension ensure did not verify the live bundle');
+        throw new Error(
+          ensured.data?.error || 'Candidate extension ensure did not verify the live bundle'
+        );
       }
       await waitForManagedChromeExtensionReadiness({
         expected: metadata,
         timeoutMs: 120000,
         readStatus: async () => {
-          const result = await client.GET('/system/chrome-extension-status', { signal: AbortSignal.timeout(15000) });
+          const result = await client.GET('/system/chrome-extension-status', {
+            signal: AbortSignal.timeout(15000),
+          });
           if (!result.data) throw new Error('Candidate extension status endpoint failed');
           return result.data;
         },
       });
-      console.log(`[DeploySupervisor] Managed Chrome extension ${metadata.extensionId} v${metadata.version} verified before promotion of ${id}`);
+      console.log(
+        `[DeploySupervisor] Managed Chrome extension ${metadata.extensionId} v${metadata.version} verified before promotion of ${id}`
+      );
     } catch (error) {
       // The baseline remains active throughout this gate. Restore its update source when
       // possible, without replacing its process, Chrome profile, or tunnel on failure.
       if (baseline && baseline.id !== id && this.state.activeGenerationId === baseline.id) {
         await this.refreshManagedChromeExtension(
           path.join(baseline.appPath, 'Contents', 'Resources', 'chrome-extension')
-        ).catch(restoreError => console.warn('[DeploySupervisor] Failed to restore baseline extension update source:', restoreError));
+        ).catch(restoreError =>
+          console.warn(
+            '[DeploySupervisor] Failed to restore baseline extension update source:',
+            restoreError
+          )
+        );
       }
       throw error;
     } finally {
@@ -4224,29 +4241,44 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const developmentDist = generation.developmentEntryPath
       ? path.resolve(path.dirname(generation.developmentEntryPath), '../..')
       : null;
-    const packagedRuntime = developmentDist ? {
-      resourcesRoot: process.env.AGLIT_RUNTIME_ROOT || developmentDist,
-      nodePath: path.join(developmentDist, 'runtime', process.platform === 'win32' ? 'node.exe' : 'node'),
-      mcpServerPath: path.join(developmentDist, 'desktop-app', 'standalone', 'mcp-stdio-server.js'),
-    } : ['app.asar.unpacked', 'app']
-      .map(resourceName => {
-        const resourcesRoot = path.join(resourcesDirectory, resourceName);
-        return {
-          resourcesRoot,
-          nodePath: path.join(resourcesRoot, 'dist-electron', 'runtime', 'node'),
+    const packagedRuntime = developmentDist
+      ? {
+          resourcesRoot: process.env.AGLIT_RUNTIME_ROOT || developmentDist,
+          nodePath: path.join(
+            developmentDist,
+            'runtime',
+            process.platform === 'win32' ? 'node.exe' : 'node'
+          ),
           mcpServerPath: path.join(
-            resourcesRoot,
-            'dist-electron',
+            developmentDist,
             'desktop-app',
             'standalone',
             'mcp-stdio-server.js'
           ),
-        };
-      })
-      .find(
-        candidate => fs.existsSync(candidate.nodePath) && fs.existsSync(candidate.mcpServerPath)
-      );
-    if (!packagedRuntime || !fs.existsSync(packagedRuntime.nodePath) || !fs.existsSync(packagedRuntime.mcpServerPath)) {
+        }
+      : ['app.asar.unpacked', 'app']
+          .map(resourceName => {
+            const resourcesRoot = path.join(resourcesDirectory, resourceName);
+            return {
+              resourcesRoot,
+              nodePath: path.join(resourcesRoot, 'dist-electron', 'runtime', 'node'),
+              mcpServerPath: path.join(
+                resourcesRoot,
+                'dist-electron',
+                'desktop-app',
+                'standalone',
+                'mcp-stdio-server.js'
+              ),
+            };
+          })
+          .find(
+            candidate => fs.existsSync(candidate.nodePath) && fs.existsSync(candidate.mcpServerPath)
+          );
+    if (
+      !packagedRuntime ||
+      !fs.existsSync(packagedRuntime.nodePath) ||
+      !fs.existsSync(packagedRuntime.mcpServerPath)
+    ) {
       throw new Error(`Generation ${id} is missing its packaged MCP runtime`);
     }
     const { resourcesRoot, nodePath, mcpServerPath } = packagedRuntime;
@@ -4351,7 +4383,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         const requestId = nextId++;
         return new Promise<Record<string, unknown>>((resolve, reject) => {
           pending.set(requestId, { resolve, reject });
-          child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params })}\n`);
+          child.stdin.write(
+            `${JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params })}\n`
+          );
         });
       };
       const withMcpTimeout = <T>(promise: Promise<T>, label: string): Promise<T> =>
@@ -4722,7 +4756,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const tunnelProcess = provider.spawnTunnel({
         localPort: this.stableRemotePort,
         targetHost: `http://127.0.0.1:${this.stableRemotePort}`,
-        persistentLogPath: path.join(PathManager.getUserDataPath(), 'logs', 'cloudflare-connector.log'),
+        persistentLogPath: path.join(
+          PathManager.getUserDataPath(),
+          'logs',
+          'cloudflare-connector.log'
+        ),
         metadata: {
           purpose: 'user-remote-access',
           deviceId,
@@ -5209,6 +5247,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             stableSdkHttpPublicationVersion: 2,
             retiredGenerationProfileRetentionVersion: 1,
             managedChromeExtensionReadinessVersion: 2,
+            activeWorkCutoverContinuityVersion: 1,
           },
           process: {
             pid: process.pid,
@@ -5704,7 +5743,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return;
     }
 
-    if (requiresLocalSdkAuthorization(url.pathname) && !hasValidLocalSdkAuthorization(req)) {
+    if (
+      requiresLocalSdkAuthorization(url.pathname) &&
+      !hasValidLocalSdkHttpAuthorization(req.headers)
+    ) {
       jsonResponse(res, 401, {
         error: 'local_sdk_unauthorized',
         message: 'Missing or invalid local SDK authorization header',
@@ -5730,14 +5772,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   ): void {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     const isLongLivedRequest = isLongLivedRemoteProxyRequest(req.url || '', req.headers.accept);
-    const targetPort = req.socket.localPort === this.options.stableMainPort || requiresLocalSdkAuthorization(url.pathname)
-      ? generation.mainPort
-      : generation.remotePort;
+    const targetPort =
+      req.socket.localPort === this.options.stableMainPort ||
+      requiresLocalSdkAuthorization(url.pathname)
+        ? generation.mainPort
+        : generation.remotePort;
     const headers: http.OutgoingHttpHeaders = {
       ...req.headers,
       host: `127.0.0.1:${targetPort}`,
     };
-    delete headers[SDK_HTTP_AUTH_HEADER];
+    delete headers['x-aglit-sdk-authorization'];
     const upstream = http.request(
       {
         host: '127.0.0.1',
@@ -5848,9 +5892,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       socket.destroy?.();
       return;
     }
-    const targetPort = req.socket.localPort === this.options.stableMainPort
-      ? generation.mainPort
-      : generation.remotePort;
+    const targetPort =
+      req.socket.localPort === this.options.stableMainPort
+        ? generation.mainPort
+        : generation.remotePort;
     const upstream = http.request({
       host: '127.0.0.1',
       port: targetPort,
@@ -5987,7 +6032,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async reapUntrackedAglitAppRoots(reason: string): Promise<number> {
-    if (this.options.developmentEntryPath || process.platform !== 'darwin' || !isManagedRuntimeSupervisor()) {
+    if (
+      this.options.developmentEntryPath ||
+      process.platform !== 'darwin' ||
+      !isManagedRuntimeSupervisor()
+    ) {
       return 0;
     }
 
@@ -6097,9 +6146,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (!force && countLiveProviderSessionsOwnedByGeneration(generation) > 0) {
         continue;
       }
-      if (!force && this.options.developmentEntryPath &&
-          generation.requiresReplacementWebRtcPeer &&
-          (generation.connectedWebRtcPeerSessionIds?.length ?? 0) > 0) {
+      if (shouldRetainGenerationForWebRtcReplacement(generation, force)) {
         continue;
       }
 
@@ -6117,10 +6164,19 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         generation.status = 'stopped';
         generation.stoppedAt = now();
         generation.requiresReplacementWebRtcPeer = false;
-        if (generation.developmentEntryPath && this.options.developmentEntryPath &&
-            generation.developmentEntryPath !== this.options.developmentEntryPath) {
-          const buildRoot = path.resolve(path.dirname(this.options.developmentEntryPath), '../../..');
-          const generationRoot = path.resolve(path.dirname(generation.developmentEntryPath), '../..');
+        if (
+          generation.developmentEntryPath &&
+          this.options.developmentEntryPath &&
+          generation.developmentEntryPath !== this.options.developmentEntryPath
+        ) {
+          const buildRoot = path.resolve(
+            path.dirname(this.options.developmentEntryPath),
+            '../../..'
+          );
+          const generationRoot = path.resolve(
+            path.dirname(generation.developmentEntryPath),
+            '../..'
+          );
           const relativeRoot = path.relative(buildRoot, generationRoot);
           if (relativeRoot && !relativeRoot.startsWith('..') && !path.isAbsolute(relativeRoot)) {
             await removePathRecursive(generationRoot);

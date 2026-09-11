@@ -3,6 +3,8 @@ import {
   resolveCompletionProofVideoPath,
   createCompletionProofVideoContactSheet,
   inferProofMimeType,
+  isPathWithin,
+  resolveExistingSessionFile,
 } from './completion-proof-assets';
 export {
   resolveCompletionProofImagePath,

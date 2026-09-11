@@ -25,6 +25,7 @@ import {
 import {
   clearUserCancelledFlag,
   clearReleasedProviderInvocationsForSession,
+  coldStopPersistedProviderInvocationsForSession,
   broadcastSessionEventGlobally,
   extractLatestCodexSessionIdFromLog,
   getResidentProviderInvocations,
@@ -38,6 +39,7 @@ import {
   resumePausedSession,
   setSessionAutoApproveTools,
 } from '../chat/chat-orchestrator-service';
+import { coldStopResidentProviderProcessesForSession } from '../chat/provider-process-tree-service';
 import { getAutomaticProviderConcurrencyLimit } from '../chat/automatic-provider-admission';
 import { updateSessionAgentMode } from '../chat/chat-history-service';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
@@ -4653,10 +4655,13 @@ export class TaskSchedulerService {
     };
     const linkedSessionIds = new Set(
       [
-        coerceNativeSessionId(taskRecord.chatSessionId),
-        coerceNativeSessionId(taskRecord.latestRunChatSessionId),
+        // Legacy task-prefixed sessions can still own real provider processes.
+        // Launch routing excludes synthetic IDs, but stopping existing linked
+        // work must retain its exact persisted identity.
+        coerceOptionalString(taskRecord.chatSessionId),
+        coerceOptionalString(taskRecord.latestRunChatSessionId),
         ...(latestRun ? this.getTaskRunProviderSessionIds(latestRun) : []),
-      ].filter((value): value is string => Boolean(value))
+      ].filter((value): value is string => Boolean(value) && value !== 'hidden')
     );
     const configuredAgentId = getConfiguredTaskAgentId(task);
     const terminalReason = task.status === 'completed' ? 'completed' : 'cancelled';
@@ -4691,6 +4696,15 @@ export class TaskSchedulerService {
         killProcessBySessionId(sessionId, 'SIGTERM', {
           markUserCancelled: task.status !== 'completed',
         }) || providerTerminated;
+      // The stable supervisor can route this update to a newer generation than
+      // the provider owner. Use the same durable/session-scoped stop path as
+      // the chat stop action; the current process's registry is insufficient.
+      const coldStoppedProviders = coldStopPersistedProviderInvocationsForSession(sessionId, {
+        markSessionCancelled: task.status !== 'completed',
+      });
+      const coldStoppedResidentTrees = await coldStopResidentProviderProcessesForSession(sessionId);
+      providerTerminated =
+        coldStoppedProviders > 0 || coldStoppedResidentTrees > 0 || providerTerminated;
     }
     appendTaskSchedulerDebugLog('task.terminal_status.sessions_finalized', {
       taskId: task.id,

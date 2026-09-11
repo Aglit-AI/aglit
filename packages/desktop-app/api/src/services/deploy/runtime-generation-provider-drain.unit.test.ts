@@ -1,8 +1,21 @@
 /// <reference types="jest" />
+import 'reflect-metadata';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { countLiveProviderSessionsOwnedByGeneration } from './runtime-generation-supervisor';
+import { ReadableStream, TransformStream, WritableStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
+
+Object.assign(globalThis, {
+  MessageChannel,
+  MessagePort,
+  ReadableStream,
+  TransformStream,
+  WritableStream,
+});
+
+const { countLiveProviderSessionsOwnedByGeneration, shouldRetainGenerationForWebRtcReplacement } =
+  require('./runtime-generation-supervisor') as typeof import('./runtime-generation-supervisor');
 
 describe('native provider generation drain', () => {
   let registry: string;
@@ -52,5 +65,34 @@ describe('native provider generation drain', () => {
     fs.writeFileSync(invalidDirectory, '');
     process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR = invalidDirectory;
     expect(countLiveProviderSessionsOwnedByGeneration({ pid: 1234 })).toBeGreaterThan(0);
+  });
+});
+
+describe('WebRTC generation drain', () => {
+  it('retains packaged and development generations until the same peer is replaced', () => {
+    expect(
+      shouldRetainGenerationForWebRtcReplacement({
+        requiresReplacementWebRtcPeer: true,
+        connectedWebRtcPeerSessionIds: ['webrtc-session'],
+      })
+    ).toBe(true);
+  });
+
+  it('allows retirement after replacement or an explicit force reap', () => {
+    expect(
+      shouldRetainGenerationForWebRtcReplacement({
+        requiresReplacementWebRtcPeer: false,
+        connectedWebRtcPeerSessionIds: ['webrtc-session'],
+      })
+    ).toBe(false);
+    expect(
+      shouldRetainGenerationForWebRtcReplacement(
+        {
+          requiresReplacementWebRtcPeer: true,
+          connectedWebRtcPeerSessionIds: ['webrtc-session'],
+        },
+        true
+      )
+    ).toBe(false);
   });
 });

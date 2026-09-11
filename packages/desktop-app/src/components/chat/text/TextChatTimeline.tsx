@@ -79,7 +79,6 @@ import {
   resolveCompletedTodoProofItemFromTodo,
   resolveCompletedTodoProofItemsFromMetadata,
 } from './completedTodoProofItems';
-import { isLegacyEmployeeProjection } from './coordinationHistory';
 import { getMessageAuthor } from './messageAuthor';
 import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
@@ -825,7 +824,7 @@ export function buildTimelineItems(
   };
 
   // Track assistant message content for deduplication
-  const seenAssistantContent: string[] = [];
+  const seenAssistantContent: { text: string; isThought: boolean }[] = [];
   const seenUserMessageIds = new Set<string>();
   const completedTodoProofItemsById = new Map(
     (session.toolExecutions ?? []).flatMap(tool => {
@@ -998,10 +997,13 @@ export function buildTimelineItems(
         }
       }
 
-      // Deduplicate assistant messages with overlapping content
+      // A provider thought cannot stand in for an audited user-facing output card.
+      // Keep its reasoning/tools, but let the later output retain its own full-size card.
       if (displayMessage.role === 'assistant' && messageText.length > 0) {
-        const isDuplicate = seenAssistantContent.some(existing =>
-          hasOverlappingContent(existing, messageText)
+        const isThought = isAssistantThoughtMessage(displayMessage);
+        const isDuplicate = seenAssistantContent.some(
+          existing =>
+            (!existing.isThought || isThought) && hasOverlappingContent(existing.text, messageText)
         );
         if (isDuplicate) {
           // Skip this message as it overlaps with an existing one
@@ -1023,16 +1025,18 @@ export function buildTimelineItems(
             lastItem.data = displayMessage;
             lastItem.timestamp = new Date(displayMessage.timestamp);
             if (existingText) {
-              const existingIndex = seenAssistantContent.indexOf(existingText);
+              const existingIndex = seenAssistantContent.findIndex(
+                entry => entry.text === existingText
+              );
               if (existingIndex >= 0) {
                 seenAssistantContent.splice(existingIndex, 1);
               }
             }
-            seenAssistantContent.push(messageText);
+            seenAssistantContent.push({ text: messageText, isThought });
           }
           return;
         }
-        seenAssistantContent.push(messageText);
+        seenAssistantContent.push({ text: messageText, isThought });
       }
 
       const rawTimestamp = new Date(message.timestamp);
@@ -1721,6 +1725,7 @@ export interface TextChatTimelineItem {
  * - onToggleMessageCollapsed (handler in hook)
  */
 interface TextChatTimelineProps {
+  deviceId?: string | null;
   // Primary identifiers - component fetches data from stores
   sessionId: string;
   agentId: string;
@@ -2368,6 +2373,7 @@ const fingerprintTimelineContent = (
       message.clientMessageId,
       message.role,
       message.messageType,
+      getChatCardKind(message),
       message.content,
       message.timestamp,
       message.status,
@@ -2506,6 +2512,7 @@ export function getMemoizedCollapsedTimelineFromSession(
 // Memoized carousel item to prevent re-renders during scroll
 
 export const TextChatTimeline = memo(function TextChatTimeline({
+  deviceId,
   // Primary identifiers
   sessionId,
   agentId,
@@ -2902,13 +2909,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       stableToolExecutions,
       session?.agentId
     );
-    const combined = effectiveShowHiddenMessages
-      ? collapsed
-      : collapsed.filter(item => !isLegacyEmployeeProjection(item.data));
     const visible =
       conversationOnly && !effectiveShowHiddenMessages
-        ? combined.filter(item => getChatCardKind(item.data) !== 'thought')
-        : combined;
+        ? collapsed.filter(item => getChatCardKind(item.data) !== 'thought')
+        : collapsed;
     return addTaskAssignmentEntries(visible, stableToolExecutions);
   }, [
     items,
@@ -3886,6 +3890,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return (
       <>
         <MessageItem
+          deviceId={deviceId}
           item={item}
           index={index}
           session={session}

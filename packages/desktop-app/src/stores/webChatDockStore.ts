@@ -1,4 +1,9 @@
-import { normalizeExamplePhraseList, type SessionConversation } from '@aglit-ai/types';
+import { REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT } from '../config/api-auth-storage';
+import {
+  normalizeExamplePhraseList,
+  type SessionConversation,
+  type RuntimeApi,
+} from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTitle';
@@ -76,8 +81,30 @@ export const resolveMiniChatTitle = (
 const resolveReturnView = (value: unknown): MiniChatReturnView | undefined =>
   value === 'tasks' || value === 'new-chat' ? value : undefined;
 
+export const viewedUpdateScopeKey = (chat: MiniChatDescriptor): string =>
+  JSON.stringify([chat.deviceId, chat.workspaceId, chat.agentId, chat.sessionId]);
+
+const requireViewedUpdateScope = (chat: MiniChatDescriptor) => {
+  if (!chat.deviceId?.trim() || !chat.workspaceId?.trim()) {
+    throw new Error('Explicit device and workspace required');
+  }
+  return {
+    sessionId: chat.sessionId,
+    agentId: chat.agentId,
+    deviceId: chat.deviceId,
+    workspaceId: chat.workspaceId,
+  };
+};
+
 type WebChatDockState = {
   chats: MiniChatDescriptor[];
+  // Presentation cache only. Device receipt persistence is authoritative.
+  viewedUpdates: Record<string, RuntimeApi.ChatViewedUpdateState>;
+  viewedUpdateEpoch: number;
+  invalidateViewedUpdates: () => void;
+  refreshViewedUpdate: (chat: MiniChatDescriptor) => Promise<RuntimeApi.ChatViewedUpdateState>;
+  viewChatUpdate: (chat: MiniChatDescriptor) => Promise<boolean>;
+
   openChat: (chat: MiniChatDescriptor) => void;
   openChats: (chats: MiniChatDescriptor[]) => void;
   openAttentionChat: (
@@ -85,7 +112,7 @@ type WebChatDockState = {
     attention: { eventKey: string; occurredAt: number }
   ) => MiniChatAttentionOpenOutcome;
   updateChat: (sessionId: string, patch: Partial<MiniChatDescriptor>) => void;
-  closeChat: (sessionId: string) => void;
+  closeChat: (sessionId: string, descriptor?: MiniChatDescriptor) => Promise<boolean>;
   adoptUnscopedChats: (scope: { deviceId?: string | null; workspaceId?: string | null }) => void;
 };
 
@@ -135,9 +162,10 @@ export const filterUniversalDockChats = (
 const mergeOpenedDockChat = (
   chats: MiniChatDescriptor[],
   next: MiniChatDescriptor
-): MiniChatDescriptor[] => chats.some(chat => chat.sessionId === next.sessionId)
-  ? chats.map(chat => chat.sessionId === next.sessionId ? next : chat)
-  : [...chats, next];
+): MiniChatDescriptor[] =>
+  chats.some(chat => chat.sessionId === next.sessionId)
+    ? chats.map(chat => (chat.sessionId === next.sessionId ? next : chat))
+    : [...chats, next];
 
 const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
   if (!value || typeof value !== 'object') {
@@ -261,9 +289,52 @@ const pruneTimestampRecord = (value: Record<string, number>): Record<string, num
       .slice(0, MAX_ATTENTION_RECEIPTS)
   );
 
-export const useWebChatDockStore = create<WebChatDockState>(set => ({
+export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
   chats: readPersistedChats(),
-  openChat: chat =>
+  viewedUpdates: {},
+  viewedUpdateEpoch: 0,
+  invalidateViewedUpdates: () =>
+    set(state => ({ viewedUpdates: {}, viewedUpdateEpoch: state.viewedUpdateEpoch + 1 })),
+  refreshViewedUpdate: async chat => {
+    const epoch = get().viewedUpdateEpoch;
+    const { getRuntimeAPI } = await import('../api/runtime-api');
+    const result = await getRuntimeAPI().getChatViewedUpdate(requireViewedUpdateScope(chat));
+    if (get().viewedUpdateEpoch !== epoch) throw new Error('Participant changed');
+    set(state => ({
+      viewedUpdates: { ...state.viewedUpdates, [viewedUpdateScopeKey(chat)]: result },
+    }));
+    return result;
+  },
+  viewChatUpdate: async chat => {
+    // Capture the rendered revision at click time. Never fetch a new revision and
+    // acknowledge it on behalf of a click made before that update was displayed.
+    const epoch = get().viewedUpdateEpoch;
+    const observed = get().viewedUpdates[viewedUpdateScopeKey(chat)];
+    if (!observed) return false;
+    if (observed.viewed && !observed.closed) return true;
+    try {
+      const { getRuntimeAPI } = await import('../api/runtime-api');
+      const result = await getRuntimeAPI().updateChatViewedUpdate(requireViewedUpdateScope(chat), {
+        action: 'view',
+        revision: observed.latestRevision,
+        expectedParticipantKey: observed.participantKey,
+      });
+      if (get().viewedUpdateEpoch !== epoch) return false;
+      set(state => ({
+        viewedUpdates: { ...state.viewedUpdates, [viewedUpdateScopeKey(chat)]: result },
+      }));
+      return result.viewed;
+    } catch {
+      await get()
+        .refreshViewedUpdate(chat)
+        .catch(() => undefined);
+      return false;
+    }
+  },
+  openChat: chat => {
+    if (get().viewedUpdates[viewedUpdateScopeKey(chat)]?.closed) {
+      void get().viewChatUpdate(chat);
+    }
     set(state => {
       const normalized = normalizeChat(chat);
       if (!normalized) {
@@ -274,7 +345,9 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
         ...normalized,
         // Reopening descriptors may identify only the owner, not the full roster.
         // Keep the authenticated participant inventory already loaded for this chat.
-        participants: existing?.participants.length ? existing.participants : normalized.participants,
+        participants: existing?.participants.length
+          ? existing.participants
+          : normalized.participants,
         ...(existing?.hasExplicitTitle === true
           ? { title: existing.title, hasExplicitTitle: true }
           : {}),
@@ -288,7 +361,8 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
       const chats = mergeOpenedDockChat(state.chats, next);
       persistChats(chats);
       return { chats };
-    }),
+    });
+  },
   openChats: candidates =>
     set(state => {
       const normalized = candidates
@@ -333,7 +407,9 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
       const next = {
         ...normalized,
         // An attention event carries its speaker, not a replacement participant inventory.
-        participants: existing?.participants.length ? existing.participants : normalized.participants,
+        participants: existing?.participants.length
+          ? existing.participants
+          : normalized.participants,
         ...(existing?.hasExplicitTitle === true
           ? { title: existing.title, hasExplicitTitle: true }
           : {}),
@@ -342,7 +418,7 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
         taskId: normalized.taskId || existing?.taskId || null,
         deviceId: normalized.deviceId || existing?.deviceId || null,
         workspaceId: normalized.workspaceId || existing?.workspaceId || null,
-        minimized: false,
+        minimized: existing?.minimized ?? normalized.minimized,
       };
       const chats = mergeOpenedDockChat(state.chats, next);
       persistChats(chats);
@@ -362,20 +438,30 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
       persistChats(chats);
       return { chats };
     }),
-  closeChat: sessionId =>
-    set(state => {
-      const chats = state.chats.filter(chat => chat.sessionId !== sessionId);
-      persistChats(chats);
-      const attentionState = readAttentionState();
-      persistAttentionState({
-        dismissedAtBySessionId: pruneTimestampRecord({
-          ...attentionState.dismissedAtBySessionId,
-          [sessionId]: Date.now(),
-        }),
-        handledAtByEventKey: attentionState.handledAtByEventKey,
+  closeChat: async (sessionId, descriptor) => {
+    const epoch = get().viewedUpdateEpoch;
+    const chat = get().chats.find(candidate => candidate.sessionId === sessionId) ?? descriptor;
+    if (!chat) return false;
+    try {
+      const state = await get().refreshViewedUpdate(chat);
+      if (!state.canClose || get().viewedUpdateEpoch !== epoch) return false;
+      const { getRuntimeAPI } = await import('../api/runtime-api');
+      const result = await getRuntimeAPI().updateChatViewedUpdate(requireViewedUpdateScope(chat), {
+        action: 'close',
+        revision: state.latestRevision,
+        expectedParticipantKey: state.participantKey,
       });
-      return { chats };
-    }),
+      if (get().viewedUpdateEpoch !== epoch) return false;
+      set(current => ({
+        viewedUpdates: { ...current.viewedUpdates, [viewedUpdateScopeKey(chat)]: result },
+      }));
+      // Keep the descriptor and every history record. Only this participant's
+      // receipt hides the card; another participant or new revision restores it.
+      return result.closed;
+    } catch {
+      return false;
+    }
+  },
   adoptUnscopedChats: scope =>
     set(state => {
       const deviceId = scope.deviceId?.trim() || null;
@@ -404,3 +490,9 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
       return { chats };
     }),
 }));
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, () =>
+    useWebChatDockStore.getState().invalidateViewedUpdates()
+  );
+}

@@ -274,7 +274,8 @@ import { extractLatestGrokSessionId } from '../../../../provider/adapters/grok-a
 import { COMPLETION_REVIEWER_AUTHOR } from '../../../../chat/message-author';
 
 const getTaskDispatchVisibilityMetadata = (
-  context?: ToolExecutionContext
+  context?: ToolExecutionContext,
+  initialRequest = false
 ): Record<string, unknown> => {
   // A manager's delegated request is a visible conversation message, even though
   // the employee provider is launched by the background task scheduler.
@@ -284,7 +285,7 @@ const getTaskDispatchVisibilityMetadata = (
     typeof metadata?.taskId === 'string' && typeof metadata?.taskRunId === 'string';
   return isBackgroundTaskDispatch
     ? {
-        hiddenFromConversation: true,
+        ...(!initialRequest ? { hiddenFromConversation: true } : {}),
         sourceDetail: 'background_task_execution',
       }
     : {};
@@ -583,14 +584,7 @@ export class ChatTool extends ChatInvocationTool {
             content: message,
             timestamp: new Date(),
             metadata: {
-              // Employee reports are visible attributed records. Their mailbox
-              // delivery remains passive coordination and must not become a
-              // second, unattributed user message when consumed.
-              source: continuationAuthor
-                ? 'manager_task_follow_up'
-                : isEmployeeReportContext(context)
-                  ? 'employee_task_report'
-                  : queuedMessageSource,
+              source: continuationAuthor ? 'manager_task_follow_up' : queuedMessageSource,
               ...authorMetadata,
               ...(clientMessageId ? { clientMessageId } : {}),
               ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
@@ -1351,7 +1345,7 @@ export class ChatTool extends ChatInvocationTool {
           source: this.id,
           ...(await this.getMessageAuthorMetadata(agentId, context, sessionId)),
           ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
-          ...getTaskDispatchVisibilityMetadata(context),
+          ...getTaskDispatchVisibilityMetadata(context, true),
           attachments: attachmentMetadata,
           imageAttachment: imageAttachment
             ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }

@@ -22,7 +22,6 @@ import {
   getManagedWorkspaceAgent,
 } from '../workspace/workspace-service';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
-import { employeeReportContext } from '../chat/employee-report-context';
 import {
   assertEmployeeManagerTaskBinding,
   assertEmployeeTaskBinding,
@@ -238,7 +237,7 @@ async function flushProgressReports(): Promise<void> {
   let preferFresh = true;
   while (freshReports.size || retryIndex < batch.length) {
     const fresh = freshReports.values().next().value as string | undefined;
-    const takeFresh = Boolean(fresh && (preferFresh || retryIndex >= batch.length));
+    const takeFresh: boolean = Boolean(fresh && (preferFresh || retryIndex >= batch.length));
     const filename = takeFresh ? fresh! : batch[retryIndex++].filename;
     freshReports.delete(filename);
     preferFresh = !takeFresh;
@@ -307,7 +306,7 @@ async function receiveEmployeeTaskProgressOnce(
       .digest('hex') + '.json'
   );
   const acknowledged = (): CallToolResult => ({
-    content: [{ type: 'text', text: 'Report delivered to the manager’s existing task session.' }],
+    content: [{ type: 'text', text: 'Task progress saved for manager review.' }],
     isError: false,
     _meta: {
       result: {
@@ -324,38 +323,6 @@ async function receiveEmployeeTaskProgressOnce(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  const { ToolsProviderService } = await import('../tool/tools-provider-service');
-  const reportContext = {
-    id: `employee-report-${args.report_id}`,
-    agentId: scope.agentId,
-    sessionId: args.source_session_id,
-    metadata: { userInitiated: false },
-  };
-  const queueResult = await container.resolve(ToolsProviderService).executeTool(
-    'p1_chat',
-    {
-      action: 'queue_message',
-      agent_id: managerAgentId,
-      session_id: scope.originSessionId,
-      // Authenticated author metadata supplies the employee label. Preserve the
-      // employee's words instead of adding a repetitive generated speaker prefix.
-      message: args.message,
-      client_message_id: args.report_id,
-      focus: false,
-      resume_inactive_session: args.status === 'completed' || args.status === 'needs_input',
-    },
-    employeeReportContext(reportContext, {
-      wake: args.status === 'completed' || args.status === 'needs_input',
-      author: { kind: 'agent', id: scope.agentId, displayName: employee.name },
-      report: {
-        taskId: scope.employeeTaskId,
-        workspaceId: scope.workspaceId,
-        sourceSessionId: args.source_session_id,
-        status: String(args.status),
-      },
-    })
-  );
-  if (queueResult.isError) return queueResult;
   reference.latestReport = {
     status: String(args.status),
     message: args.message,

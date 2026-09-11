@@ -218,6 +218,41 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     expect(invalidCsrf.status).toBe(403);
   });
 
+  it('authorizes Allen for Brian through the managed registry fallback', async () => {
+    authState.session = {
+      sessionId: 'session-auth',
+      userId: 'google_100000000000000000001',
+      email: 'allen@aglit.ai',
+      csrfToken: 'csrf-token',
+    };
+    const env = await createEnv();
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'brian-publisher',
+      participantId: 'brian-publisher-participant',
+      participantRole: 'publisher',
+      participantSubject: '591197d57223499c',
+      deviceId: '591197d57223499c',
+      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      chatSessionId: 'publisher-chat',
+      agentId: 'aglit-brian-agent',
+      streamId: 'display-1',
+      createdAt: new Date().toISOString(),
+      publisherLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      tracks: [{ location: 'local', kind: 'video', trackName: 'desktop-video', mid: '0' }],
+    });
+    const response = await createApp().request(
+      'https://app.aglit.ai/remote-access/api/devices/591197d57223499c/workspaces/5c380cb04542b8c3a1d56ae108cd7c7d/chats/viewer-chat/remote-desktop/realtime/agents/aglit-brian-agent/viewer-source?streamId=display-1',
+      viewerGetRequest(),
+      env
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      status: 'ready',
+      publisherSessionId: 'brian-publisher',
+    });
+  });
+
   it('does not accept browser user authentication for publisher session creation', async () => {
     const env = await createEnv();
     const response = await createApp().request(

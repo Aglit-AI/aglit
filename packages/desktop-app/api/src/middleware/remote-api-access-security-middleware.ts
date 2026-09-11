@@ -22,7 +22,10 @@ import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
-import { canReceiveSessionAttention, resolveLocalAttentionOwner } from '../services/remote/notification-session-scope';
+import {
+  canReceiveSessionAttention,
+  resolveLocalAttentionOwner,
+} from '../services/remote/notification-session-scope';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
@@ -85,6 +88,15 @@ export type RemoteAccessSecurityMode = 'mcp' | 'remote';
  * Extended request with agent information
  */
 export interface RemoteAccessRequest extends SubdomainRequest {
+  /** Minted only by this consolidated middleware for participant receipt routes. */
+  authorizedViewedUpdate?: {
+    deviceId: string;
+    workspaceId: string;
+    agentId: string;
+    sessionId: string;
+    participantEmail: string;
+  };
+
   /** Set only after consolidated remote authorization completes; never read routing input as proof. */
   authorizedSessionEventScope?: {
     deviceId: string;
@@ -145,10 +157,7 @@ interface TokenVerificationCacheEntry {
 }
 
 const tokenVerificationCache = new Map<string, TokenVerificationCacheEntry>();
-const tokenVerificationInFlight = new Map<
-  string,
-  Promise<{ email: string; id?: string } | null>
->();
+const tokenVerificationInFlight = new Map<string, Promise<{ email: string; id?: string } | null>>();
 const TOKEN_CACHE_TTL_MS = 60 * 1000; // 1 minute cache to limit Google tokeninfo usage
 
 const timingMs = (startedAt: number): number => Date.now() - startedAt;
@@ -1095,45 +1104,69 @@ export function clearAllAgentConfigCache(): void {
  * This middleware must run after decryption and before any capture or input handler.
  */
 export async function registeredDeviceScopeMiddleware(
-  req: RemoteAccessRequest, res: Response, next: NextFunction
+  req: RemoteAccessRequest,
+  res: Response,
+  next: NextFunction
 ): Promise<void> {
-  if (req.body?.registeredDeviceId === undefined && req.query?.registeredDeviceId === undefined &&
-      req.body?.target?.registeredDeviceId === undefined) {
+  if (
+    req.body?.registeredDeviceId === undefined &&
+    req.query?.registeredDeviceId === undefined &&
+    req.body?.target?.registeredDeviceId === undefined
+  ) {
     next();
     return;
   }
   const requestedWorkspaceId = extractRequestedWorkspaceId(req);
   const requestedDeviceId = extractRequestedDeviceId(req);
-  const agentIds = [req.agentId, req.body?.agentId, req.query?.agentId]
-    .filter(value => value !== undefined && value !== null);
-  if (agentIds.some(value => typeof value !== 'string' || !value.trim()) ||
-      new Set(agentIds).size > 1) {
+  const agentIds = [req.agentId, req.body?.agentId, req.query?.agentId].filter(
+    value => value !== undefined && value !== null
+  );
+  if (
+    agentIds.some(value => typeof value !== 'string' || !value.trim()) ||
+    new Set(agentIds).size > 1
+  ) {
     res.status(400).json({ error: 'Conflicting or invalid employee agent scope' });
     return;
   }
   const agentId = typeof agentIds[0] === 'string' ? agentIds[0] : null;
-  const selectedDeviceIds = [req.body?.registeredDeviceId, req.query?.registeredDeviceId,
-    req.body?.target?.registeredDeviceId].filter(value => value !== undefined);
-  if (selectedDeviceIds.some(value => typeof value !== 'string' || !value.trim()) ||
-      new Set(selectedDeviceIds).size > 1) {
+  const selectedDeviceIds = [
+    req.body?.registeredDeviceId,
+    req.query?.registeredDeviceId,
+    req.body?.target?.registeredDeviceId,
+  ].filter(value => value !== undefined);
+  if (
+    selectedDeviceIds.some(value => typeof value !== 'string' || !value.trim()) ||
+    new Set(selectedDeviceIds).size > 1
+  ) {
     res.status(400).json({ error: 'Conflicting or invalid registered device scope' });
     return;
   }
   const selectedDeviceId = selectedDeviceIds[0];
   if (selectedDeviceId !== undefined) {
-    if (typeof selectedDeviceId !== 'string' || !selectedDeviceId.trim() ||
-        !requestedDeviceId || !requestedWorkspaceId || !agentId) {
-      res.status(400).json({ error: 'Explicit registered device, workspace, laptop, and agent scope are required' });
+    if (
+      typeof selectedDeviceId !== 'string' ||
+      !selectedDeviceId.trim() ||
+      !requestedDeviceId ||
+      !requestedWorkspaceId ||
+      !agentId
+    ) {
+      res.status(400).json({
+        error: 'Explicit registered device, workspace, laptop, and agent scope are required',
+      });
       return;
     }
     try {
       const assignments = await getManagedWorkspaceDeviceAssignments(
-        container.resolve(FileStorageManager), requestedWorkspaceId
+        container.resolve(FileStorageManager),
+        requestedWorkspaceId
       );
       const connection = resolveAssignedDeviceConnection(
-        registeredDeviceCatalogSource, assignments,
+        registeredDeviceCatalogSource,
+        assignments,
         { workspaceId: requestedWorkspaceId, agentId, primaryLaptopDeviceId: requestedDeviceId },
-        selectedDeviceId, 'screen_view', requestedDeviceId
+        selectedDeviceId,
+        'screen_view',
+        requestedDeviceId
       );
       req.agentId = agentId;
       req.registeredDeviceTarget = {
@@ -2182,8 +2215,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       // is an implementation detail under this consolidated entry point.
       const nextWithRegisteredDeviceScope: NextFunction = async error => {
         if (error) return next(error);
-        const chatScopeMatch = req.method === 'GET'
-          ? /^\/chats\/([^/]+)(?:\/|$)/.exec(normalizedSecurityPath) : null;
+        const chatScopeMatch =
+          req.method === 'GET' ? /^\/chats\/([^/]+)(?:\/|$)/.exec(normalizedSecurityPath) : null;
         if (mode === 'remote' && chatScopeMatch && agentId) {
           try {
             assertCanonicalChatScope({
@@ -2199,8 +2232,11 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             return;
           }
         }
-        if (mode === 'remote' && normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' &&
-            (!requestedDeviceId || !requestedWorkspaceId)) {
+        if (
+          mode === 'remote' &&
+          normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' &&
+          (!requestedDeviceId || !requestedWorkspaceId)
+        ) {
           res.status(403).json({ error: 'Authorized device/workspace scope is required.' });
           return;
         }
@@ -2224,11 +2260,15 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           return;
         }
         try {
-          const registeredDevice = normalizeRegisteredDeviceCatalog(registeredDeviceCatalogSource)
-            .devices.find(device => device.descriptor.deviceId === requestedDeviceId);
+          const registeredDevice = normalizeRegisteredDeviceCatalog(
+            registeredDeviceCatalogSource
+          ).devices.find(device => device.descriptor.deviceId === requestedDeviceId);
           const workspaceAliases = getWorkspaceReferenceIdAliases(requestedWorkspaceId);
-          if (registeredDevice && workspaceAliases.size > 0 &&
-              !registeredDevice.workspaceIds.some(id => workspaceAliases.has(id))) {
+          if (
+            registeredDevice &&
+            workspaceAliases.size > 0 &&
+            !registeredDevice.workspaceIds.some(id => workspaceAliases.has(id))
+          ) {
             res.status(403).json({
               error: 'Forbidden',
               code: 'REGISTERED_DEVICE_WORKSPACE_MISMATCH',
@@ -2243,12 +2283,82 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         // Resolve local ownership from authenticated OAuth or key-bound managed assignment.
         // A request's routing IDs or workspace membership never establish ownership.
         const attentionStorage = container.resolve(FileStorageManager);
+        const viewedUpdateMatch = normalizedSecurityPath.match(
+          /^\/chats\/([^/]+)\/viewed-update\/?$/
+        );
         let localOwnerEmail: string | undefined;
         try {
-          if (mode === 'remote' && normalizedSecurityPath.replace(/\/$/, '') === '/chats/active') {
-            localOwnerEmail = await resolveLocalAttentionOwner(attentionStorage, requestedDeviceId ?? '');
+          if (
+            mode === 'remote' &&
+            (viewedUpdateMatch || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active')
+          ) {
+            localOwnerEmail = await resolveLocalAttentionOwner(
+              attentionStorage,
+              requestedDeviceId ?? ''
+            );
           }
-        } catch { /* Missing owner identity is deny-by-default for legacy chats. */ }
+        } catch {
+          /* Missing owner identity is deny-by-default for legacy chats. */
+        }
+        if (viewedUpdateMatch) {
+          const participantEmail = req.remoteUser?.email?.trim().toLowerCase();
+          const agentId = typeof req.query.agentId === 'string' ? req.query.agentId.trim() : '';
+          const sessionId = decodeURIComponent(viewedUpdateMatch[1]);
+          if (!participantEmail) {
+            res.status(401).json({ error: 'Authenticated participant required' });
+            return;
+          }
+          const safeIdentifier = /^[a-zA-Z0-9_.:-]+$/;
+          if (
+            !requestedDeviceId ||
+            !requestedWorkspaceId ||
+            !agentId ||
+            ![requestedDeviceId, requestedWorkspaceId, agentId, sessionId].every(id =>
+              safeIdentifier.test(id)
+            )
+          ) {
+            res.status(403).json({ error: 'Explicit authorized chat scope required' });
+            return;
+          }
+          const body = req.body;
+          if (
+            req.method === 'POST' &&
+            (!body ||
+              typeof body !== 'object' ||
+              Array.isArray(body) ||
+              Object.keys(body).some(
+                key => !['action', 'revision', 'expectedParticipantKey'].includes(key)
+              ) ||
+              !['view', 'close'].includes(body.action) ||
+              typeof body.revision !== 'string' ||
+              typeof body.expectedParticipantKey !== 'string')
+          ) {
+            res
+              .status(400)
+              .json({ error: 'Explicit view or close interaction and revision required' });
+            return;
+          }
+          if (
+            !canReceiveSessionAttention(attentionStorage, {
+              agentId,
+              sessionId,
+              viewerEmail: participantEmail,
+              localOwnerEmail,
+              recipientEmails: [],
+              workspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
+            })
+          ) {
+            res.status(403).json({ error: 'Session access denied' });
+            return;
+          }
+          req.authorizedViewedUpdate = Object.freeze({
+            deviceId: requestedDeviceId,
+            workspaceId: requestedWorkspaceId,
+            agentId,
+            sessionId,
+            participantEmail,
+          });
+        }
         await registeredDeviceScopeMiddleware(req, res, scopeError => {
           if (scopeError) return next(scopeError);
           if (

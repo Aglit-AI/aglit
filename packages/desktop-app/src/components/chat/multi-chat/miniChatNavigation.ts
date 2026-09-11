@@ -21,6 +21,7 @@ const requestDesktopStreamHandoff = (chat: Pick<MiniChatDescriptor, 'deviceId'>)
 };
 
 export function expandMiniChat(chat: MiniChatDescriptor): void {
+  void useWebChatDockStore.getState().viewChatUpdate(chat);
   requestDesktopStreamHandoff(chat);
   runChatPresentationTransition(() => {
     navigateToRemoteScopedChatSession(chat.sessionId, {
@@ -37,12 +38,12 @@ export function requestMiniChatStreamHandoff(chat: MiniChatDescriptor): void {
   requestDesktopStreamHandoff(chat);
 }
 
-export function leaveMiniChatSession(
-  chat: Pick<MiniChatDescriptor, 'sessionId' | 'agentId' | 'returnView'>,
+export async function leaveMiniChatSession(
+  chat: MiniChatDescriptor,
   options?: { close?: boolean }
-): void {
+): Promise<void> {
   if (options?.close) {
-    useWebChatDockStore.getState().closeChat(chat.sessionId);
+    if (!(await useWebChatDockStore.getState().closeChat(chat.sessionId, chat))) return;
   }
   const returnView = resolveReturnView(chat);
   useRemoteRouteStore.getState().pushRoute({
@@ -61,9 +62,9 @@ export function minimizeMiniChatSession(chat: MiniChatDescriptor): void {
   });
 }
 
-export function closeMiniChat(chat: MiniChatDescriptor): void {
+export async function closeMiniChat(chat: MiniChatDescriptor): Promise<void> {
   const currentSessionId = useRemoteRouteStore.getState().sessionId?.trim() || '';
-  useWebChatDockStore.getState().closeChat(chat.sessionId);
+  if (!(await useWebChatDockStore.getState().closeChat(chat.sessionId, chat))) return;
   if (currentSessionId && currentSessionId === chat.sessionId) {
     leaveMiniChatSession(chat);
   }

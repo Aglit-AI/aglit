@@ -21,6 +21,7 @@ import { getAllowedLocalAppOrigins } from '@aglit-ai/types';
 
 import { bootstrapServices, type BootstrapResult } from './bootstrap';
 import { setupCSRFMiddleware } from './middleware/csrf-middleware';
+import { runtimeApiAuthorization } from './middleware/local-sdk-http-authorization';
 import { BaseRouter } from './utils/base-router';
 import { RouteRegistry } from './utils/route-registry';
 
@@ -581,6 +582,9 @@ export async function createApp(
 
   app.use(express.json({ limit: '50mb', verify: captureRawBody }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+  // OpenAPI security declarations are enforced globally before any runtime router.
+  app.use(runtimeApiAuthorization);
 
   // CSRF middleware
   setupCSRFMiddleware(app);

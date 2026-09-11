@@ -3254,6 +3254,28 @@ export class RuntimeAPI {
     return { chats: filtered.slice(offset, offset + limit) };
   }
 
+  async getChatViewedUpdate(
+    scope: RuntimeApiInput<typeof RuntimeApiEndpoint.GET_CHAT_VIEWED_UPDATE>
+  ) {
+    return this.requestEndpoint(RuntimeApiEndpoint.GET_CHAT_VIEWED_UPDATE, {
+      input: scope,
+      transport: 'http',
+    });
+  }
+
+  async updateChatViewedUpdate(
+    scope: RuntimeApiInput<typeof RuntimeApiEndpoint.GET_CHAT_VIEWED_UPDATE>,
+    input: Pick<
+      RuntimeApiInput<typeof RuntimeApiEndpoint.UPDATE_CHAT_VIEWED_UPDATE>,
+      'action' | 'revision' | 'expectedParticipantKey'
+    >
+  ) {
+    return this.requestEndpoint(RuntimeApiEndpoint.UPDATE_CHAT_VIEWED_UPDATE, {
+      input: { ...scope, ...input },
+      transport: 'http',
+    });
+  }
+
   /**
    * Delete a chat.
    */
@@ -3415,7 +3437,8 @@ export class RuntimeAPI {
   async getLiveStreamState(
     sessionId: string,
     agentId: string,
-    workspaceId?: string | null
+    workspaceId?: string | null,
+    deviceId?: string | null
   ): Promise<Record<string, any> | null> {
     const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
     const targetWorkspaceId = workspaceId ?? getScopedAglitReferenceId();
@@ -3433,7 +3456,7 @@ export class RuntimeAPI {
     });
     const cacheKey = [
       this.context,
-      getRemoteDeviceId() ?? '',
+      deviceId ?? getRemoteDeviceId() ?? '',
       targetWorkspaceId ?? '',
       targetAgentId,
       sessionId,
@@ -3457,7 +3480,10 @@ export class RuntimeAPI {
         return await makeRequest<Record<string, any>>(
           this.context,
           'GET',
-          appendWorkspaceIdIfProvided(scopedStatePath, targetWorkspaceId),
+          appendDeviceIdIfProvided(
+            appendWorkspaceIdIfProvided(scopedStatePath, targetWorkspaceId),
+            deviceId
+          ),
           undefined,
           {
             sessionId,
@@ -3478,10 +3504,16 @@ export class RuntimeAPI {
           const fallbackResponse = await makeRequest<{
             snapshots?: Record<string, any>;
             events?: any[];
-          }>(this.context, 'GET', fallbackRequestPath, undefined, {
-            sessionId,
-            transport: 'http',
-          });
+          }>(
+            this.context,
+            'GET',
+            appendDeviceIdIfProvided(fallbackRequestPath, deviceId),
+            undefined,
+            {
+              sessionId,
+              transport: 'http',
+            }
+          );
           return fallbackResponse?.snapshots ?? null;
         } catch {
           return null;
@@ -3706,7 +3738,8 @@ export class RuntimeAPI {
    * Used by sessionEventsManager to subscribe to individual session events.
    */
   getSessionEventsStreamUrl(
-    sessionId: string, agentId?: string | null,
+    sessionId: string,
+    agentId?: string | null,
     scope?: { deviceId: string; workspaceId: string }
   ): string {
     const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
@@ -4504,7 +4537,8 @@ export const runtimeAPI = {
   },
 
   getSessionEventsStreamUrl(
-    sessionId: string, agentId?: string | null,
+    sessionId: string,
+    agentId?: string | null,
     scope?: { deviceId: string; workspaceId: string }
   ): string {
     return getRuntimeAPI().getSessionEventsStreamUrl(sessionId, agentId, scope);

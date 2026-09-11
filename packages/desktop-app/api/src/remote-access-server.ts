@@ -1,4 +1,7 @@
-import { authenticateEmployeeTaskDelegation, hasAuthenticatedEmployeeTaskDelegation } from './middleware/employee-task-delegation-auth';
+import {
+  authenticateEmployeeTaskDelegation,
+  hasAuthenticatedEmployeeTaskDelegation,
+} from './middleware/employee-task-delegation-auth';
 /**
  * Remote Access Server
  *
@@ -28,6 +31,7 @@ import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './config/app-s
 import { PathManager } from './utils/path-manager';
 import { copyLoopbackAuthorizationHeaders } from './utils/loopback-authorization-headers';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware';
+import { runtimeApiAuthorization } from './middleware/local-sdk-http-authorization';
 import type { RemoteAccessRequest } from './middleware/remote-api-access-security-middleware';
 import {
   isRemoteAccessAuthPath,
@@ -1097,6 +1101,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     next();
   });
 
+  // Deny schema-protected runtime routes before remote routing, tunnels, or fallbacks.
+  app.use(runtimeApiAuthorization);
+
   const applyBrowserCorsHeaders = (req: any, res: any) => {
     const originHeader = req?.headers?.origin;
     if (typeof originHeader === 'string' && originHeader.trim().length > 0) {
@@ -1873,7 +1880,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // probe it. Do not infer that a request is local from Host/x-forwarded-host:
   // both are client-controlled on a public tunnel and would turn `Host: localhost`
   // into an authentication bypass.
-  const requireRemoteWorkerIdentity = createRemoteWorkerApiGate(verifyIncomingRemoteWorkerRequest, authenticateEmployeeTaskDelegation);
+  const requireRemoteWorkerIdentity = createRemoteWorkerApiGate(
+    verifyIncomingRemoteWorkerRequest,
+    authenticateEmployeeTaskDelegation
+  );
 
   // API Key authentication middleware for published agents
   const requireApiKey = async (req: any, res: Response, next: NextFunction) => {
@@ -2813,14 +2823,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // during the swap grace. The new gen continues live remote-access E2E sessions.
   const isLocalRequest = (r: any) => {
     const ra = String(r.socket?.remoteAddress || '');
-    const ff = String(r.headers?.['x-forwarded-for'] || '');
-    return (
-      ra === '127.0.0.1' ||
-      ra === '::1' ||
-      ra === '::ffff:127.0.0.1' ||
-      ff === '127.0.0.1' ||
-      ff === '::1'
-    );
+    const localSocket = ra === '127.0.0.1' || ra === '::1' || ra === '::ffff:127.0.0.1';
+    // Never trust client-controlled forwarding headers as proof of locality. Requiring both the
+    // transport peer and the client-visible host to be loopback keeps these metadata-bearing
+    // generation-control routes unreachable through the public tunnel.
+    return localSocket && isLoopbackRequestHost(r.headers);
   };
 
   app.get('/__aglit/runtime/export-active-remote-sessions', (req: any, res: any) => {

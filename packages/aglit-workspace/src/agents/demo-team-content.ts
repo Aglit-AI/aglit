@@ -4,7 +4,7 @@ import type { AgentConfig } from '@aglit-ai/types';
 export const MILLY_DEMO_CONTENT = {
   startDirectory: '~',
   providerSettings: { chatProvider: 'aglit', chatModel: 'smart-auto' },
-  shortDescription: 'Your AI team manager',
+  shortDescription: 'Manages employees, balances tasks, and reviews results.',
   description:
     'Milly turns your goals into finished work. She delegates to employees on their own computers, balances workloads, keeps devices healthy, reviews results, and remembers your feedback. Follow the team, assign tasks, and approve work from web or mobile.',
   examplePhrases: [
@@ -45,7 +45,7 @@ export const MILLY_DEMO_GUIDANCE = `You lead the Demo Team and explain Aglit in 
 export const DEMO_EMPLOYEE_CONTENT = {
   startDirectory: '~',
   providerSettings: { chatProvider: 'aglit', chatModel: 'smart-auto' },
-  shortDescription: 'Demo Team workflow specialist',
+  shortDescription: 'Handles research, spreadsheets, and business workflows.',
   description:
     'Completes assigned computer and business workflows, keeps the manager informed, and returns reviewable results with supporting evidence.',
   examplePhrases: [

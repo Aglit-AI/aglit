@@ -9,7 +9,7 @@ import type { CompletionProofVerificationRequest } from './completion-proof-veri
 
 const execFileAsync = promisify(execFile);
 
-const isPathWithin = (rootPath: string, candidatePath: string): boolean => {
+export const isPathWithin = (rootPath: string, candidatePath: string): boolean => {
   const relative = path.relative(rootPath, candidatePath);
   return (
     relative === '' ||
@@ -17,7 +17,7 @@ const isPathWithin = (rootPath: string, candidatePath: string): boolean => {
   );
 };
 
-const resolveExistingSessionFile = (
+export const resolveExistingSessionFile = (
   rootPath: string,
   candidatePath: string
 ): string | undefined => {

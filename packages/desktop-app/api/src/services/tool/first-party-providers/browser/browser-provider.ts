@@ -475,9 +475,10 @@ export class BrowserProvider {
       await Promise.race([
         previous.catch(() => undefined),
         new Promise<never>((_, reject) => {
-          admissionTimer = setTimeout(() => reject(new Error(
-            `Browser tab queue admission timed out (${queueKey})`
-          )), 8_000);
+          admissionTimer = setTimeout(
+            () => reject(new Error(`Browser tab queue admission timed out (${queueKey})`)),
+            8_000
+          );
         }),
       ]);
     } catch (error) {
@@ -1101,17 +1102,27 @@ export class BrowserProvider {
 
       // Validate arguments before persisted target recovery or browser side effects.
       tool.validateArgs?.(toolArgs);
-      if (!isElectronAutomationActionRuntime && toolArgs.browserType !== 'safari' &&
-          parsedSuppliedTabId !== null && context.sessionId) {
+      if (
+        !isElectronAutomationActionRuntime &&
+        toolArgs.browserType !== 'safari' &&
+        parsedSuppliedTabId !== null &&
+        context.sessionId
+      ) {
         const restored = await this.browserService.restoreOwnedExtensionTarget(
           context.agentId,
           explicitToolSessionId ?? context.sessionId,
           parsedSuppliedTabId,
           requestedWindowId
         );
-        if (!restored && !['navigate', 'open_tab', 'list', 'list_tabs', 'list_windows', 'list_history']
-          .includes(normalizedRequestedAction)) {
-          throw new Error('No persisted ownership for the requested browser tab in this session; refusing target adoption');
+        if (
+          !restored &&
+          !['navigate', 'open_tab', 'list', 'list_tabs', 'list_windows', 'list_history'].includes(
+            normalizedRequestedAction ?? ''
+          )
+        ) {
+          throw new Error(
+            'No persisted ownership for the requested browser tab in this session; refusing target adoption'
+          );
         }
       }
 
@@ -1353,7 +1364,7 @@ export class BrowserProvider {
 
       const shouldKeepBrowserWindowId = Boolean(
         resolvedBrowserId &&
-          (isElectronAutomationRuntime || suppliedTabId || normalizedRequestedAction === 'open_tab')
+        (isElectronAutomationRuntime || suppliedTabId || normalizedRequestedAction === 'open_tab')
       );
       const explicitListingWindowId =
         isBrowserAgnosticListingOperation && explicitWindowTarget && !suppliedTabId

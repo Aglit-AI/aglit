@@ -5,6 +5,11 @@ import { container } from 'tsyringe';
 import { buildRuntimeApiUrl, RuntimeApiEndpoint } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { TaskService } from '../task/task-service';
+import {
+  hasLinkedTaskRunContinuity,
+  type LinkedTaskRunContinuitySnapshot,
+} from './deployment-continuity';
 import {
   getActiveProviderInvocations,
   getSessionEventOwners,
@@ -16,10 +21,66 @@ const DEADLINE_MS = 90_000;
 let readiness: Readiness | undefined;
 let discoveryStartedAt: number | undefined;
 let discoveryInFlight = false;
-let generationState: {
-  activeGenerationId?: string | null;
-  generations?: Record<string, { pid?: number }>;
-} | undefined;
+let generationState:
+  | {
+      activeGenerationId?: string | null;
+      generations?: Record<string, { pid?: number }>;
+    }
+  | undefined;
+
+const readLinkedTaskRunSnapshot = async (
+  agentId: string,
+  sessionId: string
+): Promise<LinkedTaskRunContinuitySnapshot | null> => {
+  const configPath = path.join(
+    PathManager.getUserDataPath(),
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    'session-config.json'
+  );
+  let config: Record<string, unknown>;
+  try {
+    config = JSON.parse(await fs.promises.readFile(configPath, 'utf8')) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const taskId =
+    typeof config.taskId === 'string' && config.taskId.trim()
+      ? config.taskId.trim()
+      : typeof config.ticketId === 'string' && config.ticketId.trim()
+        ? config.ticketId.trim()
+        : '';
+  if (!taskId) return null;
+  const configuredRunId =
+    typeof config.taskRunId === 'string' && config.taskRunId.trim()
+      ? config.taskRunId.trim()
+      : null;
+  const taskService = container.resolve(TaskService);
+  const [task, runs] = await Promise.all([
+    taskService.getTask(taskId),
+    taskService.listTaskRuns(taskId),
+  ]);
+  if (!task) throw new Error('candidate_linked_task_missing');
+  const run = runs.find(candidate =>
+    configuredRunId ? candidate.id === configuredRunId : candidate.chatSessionId === sessionId
+  );
+  if (!run) throw new Error('candidate_linked_run_missing');
+  const runRecord = run as Record<string, unknown>;
+  return {
+    taskId: task.id,
+    taskStatus: String(task.status ?? 'unknown'),
+    runId: run.id,
+    runStatus: String(
+      runRecord.executionStatus ?? runRecord.state ?? runRecord.status ?? 'unknown'
+    ),
+    chatSessionId:
+      typeof run.chatSessionId === 'string' && run.chatSessionId.trim()
+        ? run.chatSessionId.trim()
+        : null,
+  };
+};
 
 const alive = (pid: number): boolean => {
   try {
@@ -143,6 +204,7 @@ async function verifyOwner(
   })[0];
   if (!session || !alive(session.providerPid) || !alive(owner.pid))
     throw new Error('candidate_provider_owner_exited');
+  const linkedTaskRunBefore = await readLinkedTaskRunSnapshot(session.agentId, session.sessionId);
   const denied = await fetch(
     buildRuntimeApiUrl(
       RuntimeApiEndpoint.SESSION_EVENTS_STREAM,
@@ -199,6 +261,12 @@ async function verifyOwner(
       );
       if (!stillOwned || !alive(session.providerPid) || !alive(owner.pid))
         throw new Error('candidate_provider_owner_changed');
+      const linkedTaskRunAfter = await readLinkedTaskRunSnapshot(
+        session.agentId,
+        session.sessionId
+      );
+      if (!hasLinkedTaskRunContinuity(linkedTaskRunBefore, linkedTaskRunAfter, session.sessionId))
+        throw new Error('candidate_linked_task_run_changed');
       resolveMatch({
         agentId: session.agentId,
         sessionId: session.sessionId,
@@ -208,6 +276,7 @@ async function verifyOwner(
         eventType: match.type,
         eventDigest: fingerprint.digest,
         streams: [...match.streams],
+        linkedTaskRun: linkedTaskRunAfter,
       });
     }
   };
@@ -258,12 +327,21 @@ export function getCandidateChatEventReadiness(): Readiness {
     }
     if (!discoveryInFlight) {
       discoveryInFlight = true;
-      void Promise.resolve().then(() => container
-        .resolve<FileStorageManager>('StorageManager')
-        .get<NonNullable<typeof generationState>>('deploy', 'runtime-generations'))
-        .then(state => { generationState = state ?? undefined; })
-        .catch(() => { /* Keep discovery pending within its bounded deadline. */ })
-        .finally(() => { discoveryInFlight = false; });
+      void Promise.resolve()
+        .then(() =>
+          container
+            .resolve<FileStorageManager>('StorageManager')
+            .get<NonNullable<typeof generationState>>('deploy', 'runtime-generations')
+        )
+        .then(state => {
+          generationState = state ?? undefined;
+        })
+        .catch(() => {
+          /* Keep discovery pending within its bounded deadline. */
+        })
+        .finally(() => {
+          discoveryInFlight = false;
+        });
     }
     return 'pending';
   }
@@ -319,19 +397,19 @@ async function validateCandidateEventOwners(generationId: string): Promise<void>
       })
       .catch((error: unknown) => {
         readiness = 'failed';
-        const reason = error instanceof Error && /^candidate_[a-z_]+$/.test(error.message)
-          ? error.message
-          : control.signal.aborted ? 'candidate_event_continuity_timed_out'
-          : 'candidate_event_transport_failed';
+        const reason =
+          error instanceof Error && /^candidate_[a-z_]+$/.test(error.message)
+            ? error.message
+            : control.signal.aborted
+              ? 'candidate_event_continuity_timed_out'
+              : 'candidate_event_transport_failed';
         try {
           recordProof(generationId, {
             status: 'failed',
             error: reason,
           });
         } catch {}
-        console.error(
-          `[CandidateChatEventReadiness] ${reason}; candidate stays unhealthy`
-        );
+        console.error(`[CandidateChatEventReadiness] ${reason}; candidate stays unhealthy`);
       })
       .finally(() => {
         clearTimeout(timer);

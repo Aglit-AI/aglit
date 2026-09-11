@@ -114,7 +114,12 @@ const buildType = (schema, schemas, allSpecs = {}) => {
     return schema.allOf.map(entry => buildType(entry, schemas, allSpecs)).join(' & ');
   }
 
-  if (schema.const) {
+  if (Array.isArray(schema.type)) {
+    return schema.type.map(type => buildType({ ...schema, type }, schemas, allSpecs)).join(' | ');
+  }
+  if (schema.type === 'null') return 'null';
+
+  if (Object.prototype.hasOwnProperty.call(schema, 'const')) {
     return JSON.stringify(schema.const);
   }
 
@@ -230,6 +235,9 @@ const extractOperations = (paths, allSpecs, context) => {
             context,
             remoteEnabled:
               resolvedOperation['x-remote-access'] === true || methods['x-remote-access'] === true,
+            security: (resolvedOperation.security || methods.security || []).flatMap(requirement =>
+              Object.keys(requirement || {})
+            ),
             parameters: resolvedOperation.parameters || [],
             requestBody: resolvedOperation.requestBody,
             responses: resolvedOperation.responses,
@@ -255,6 +263,9 @@ const extractOperations = (paths, allSpecs, context) => {
         summary: op.summary,
         context,
         remoteEnabled: op['x-remote-access'] === true || methods['x-remote-access'] === true,
+        security: (op.security || methods.security || []).flatMap(requirement =>
+          Object.keys(requirement || {})
+        ),
         parameters: op.parameters || [],
         requestBody: op.requestBody,
         responses: op.responses,
@@ -417,12 +428,14 @@ const buildEndpointEnum = (allOperations) => {
   lines.push('export const RUNTIME_API_ENDPOINTS: Record<RuntimeApiEndpointType, {');
   lines.push('  method: string;');
   lines.push('  path: string;');
+  lines.push('  security: readonly string[];');
   lines.push('}> = {');
 
   for (const [, op] of uniqueOps) {
     lines.push(`  ${op.operationId}: {`);
     lines.push(`    method: '${op.method}',`);
     lines.push(`    path: '${op.path}',`);
+    lines.push(`    security: [${op.security.map(value => `'${value}'`).join(', ')}] as const,`);
     lines.push('  },');
   }
 
@@ -681,6 +694,8 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('  params: readonly string[];');
   lines.push('  /** Query parameter names */');
   lines.push('  queryParams: readonly string[];');
+  lines.push('  /** OpenAPI security scheme names required by this operation */');
+  lines.push('  security: readonly string[];');
   lines.push('  /** Full path for browser remote access */');
   lines.push('  remotePath: string | null;');
   lines.push('}');
@@ -701,6 +716,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
     lines.push(`    expressPath: '${expressPath}',`);
     lines.push(`    params: [${params.map(p => `'${p}'`).join(', ')}] as const,`);
     lines.push(`    queryParams: [${queryParams.map(p => `'${p}'`).join(', ')}] as const,`);
+    lines.push(`    security: [${op.security.map(value => `'${value}'`).join(', ')}] as const,`);
     lines.push(`    remotePath: ${inRemote ? `REMOTE_ACCESS_API_PREFIX + '${expressPath}'` : 'null'},`);
     lines.push('  },');
   }

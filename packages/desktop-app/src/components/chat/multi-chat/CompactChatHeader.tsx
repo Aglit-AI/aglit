@@ -1,12 +1,13 @@
 import type { KeyboardEvent } from 'react';
 
-import { Maximize2, Minimize2, User, X } from 'lucide-react';
+import { Maximize2, Minimize2, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import {
   type MiniChatDescriptor,
   type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
+import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
 import { MiniChatSettingsPopover } from './MiniChatSettingsPopover';
 
@@ -22,30 +23,18 @@ function ParticipantStack({
   const isMini = density === 'mini';
 
   return (
-    <div className="flex max-w-[45%] shrink-0 items-center -space-x-2 overflow-x-auto py-1" aria-label="Chat participants">
+    <div
+      className="flex max-w-[45%] shrink-0 items-center -space-x-2 overflow-x-auto py-1"
+      aria-label="Chat participants"
+    >
       {participants.map(participant => (
-        <span
+        <ChatParticipantAvatar
           key={participant.id}
-          className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border-2 bg-neutral-900 font-semibold uppercase text-white ${
-            isMini ? 'h-6 w-6 text-[9px]' : 'h-8 w-8 text-[11px]'
-          } ${inverted ? 'border-neutral-700' : 'border-white'}`}
-          title={participant.name}
-          aria-label={participant.name}
-          role="img"
-          tabIndex={0}
-        >
-          {participant.imageUrl ? (
-            <img
-              src={participant.imageUrl}
-              alt={participant.name}
-              className="h-full w-full object-cover"
-            />
-          ) : participant.name.trim() ? (
-            participant.name.trim().split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase()
-          ) : (
-            <User className={isMini ? 'h-3 w-3' : 'h-4 w-4'} aria-hidden="true" />
-          )}
-        </span>
+          name={participant.name}
+          imageUrl={participant.imageUrl}
+          compact={isMini}
+          inverted={inverted}
+        />
       ))}
     </div>
   );
@@ -88,7 +77,8 @@ export function CompactChatHeader({
     workspaceId: chat.workspaceId,
     deviceId: chat.deviceId,
   });
-  const employeeName = chat.participants.find(participant => participant.id === chat.agentId)?.name?.trim() || '';
+  const employeeName =
+    chat.participants.find(participant => participant.id === chat.agentId)?.name?.trim() || '';
   const title = chat.title.trim() || employeeName || 'Assistant';
   const ticketLabel =
     persistedTaskMetadata?.ticketLabel || chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
@@ -98,15 +88,13 @@ export function CompactChatHeader({
   const hasMetaLabel = Boolean(fixedMetaLabel || requesterEmail);
   const isMini = density === 'mini';
   const isMinimizedBar = Boolean(onRestore) && !onExpand && !onMinimize;
-  const showAttention = isMinimizedBar && attention !== null;
+  const showAttention = attention !== null;
   const showActivity = active && !showAttention;
-  const buttonClassName = isMini
-    ? `inline-flex h-6 w-6 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 ${
-        showAttention
-          ? 'text-neutral-300 hover:bg-white/10 hover:text-white focus-visible:ring-white/40'
-          : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-neutral-900/20'
-      }`
-    : 'inline-flex h-8 w-8 items-center justify-center rounded-full text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20';
+  const buttonClassName = `inline-flex ${isMini ? 'h-6 w-6' : 'h-8 w-8'} items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 ${
+    showAttention
+      ? 'text-neutral-300 hover:bg-white/10 hover:text-white focus-visible:ring-white/40'
+      : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-neutral-900/20'
+  }`;
   const iconClassName = isMini ? 'h-3.5 w-3.5' : 'h-4 w-4';
 
   return (
@@ -162,7 +150,7 @@ export function CompactChatHeader({
         )}
         {hasMetaLabel && !isMinimizedBar ? (
           <span
-            className={`flex min-w-0 items-center font-medium text-neutral-500 ${
+            className={`flex min-w-0 items-center font-medium ${showAttention ? 'text-neutral-300' : 'text-neutral-500'} ${
               isMini ? 'text-[11px] leading-tight' : 'text-[11px]'
             }`}
           >

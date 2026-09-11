@@ -24,14 +24,12 @@ describe('codex-config', () => {
     expect(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS).toContain(
       'never run find against ~/Library/Application Support/Aglit AI'
     );
-    expect(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS).toContain(
-      'run only one proof recording at a time'
-    );
+    expect(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS).toContain('run only one proof recording at a time');
   });
 
-  it('defaults to medium reasoning and normal service tier', () => {
+  it('defaults to low reasoning and normal service tier', () => {
     expect(resolveCodexDefaultSettings({})).toEqual({
-      reasoningEffort: 'medium',
+      reasoningEffort: 'low',
       serviceTier: 'default',
     });
   });
@@ -52,6 +50,6 @@ describe('codex-config', () => {
   });
 
   it('falls back on invalid inputs', () => {
-    expect(normalizeCodexReasoningEffort('turbo')).toBe('medium');
+    expect(normalizeCodexReasoningEffort('turbo')).toBe('low');
   });
 });

@@ -51,12 +51,12 @@ describe('WebRTC viewer visibility lifecycle', () => {
   });
 
   it('runs reconnect work in a hidden tab with an explicit automation activity lease', () => {
-    expect(
-      shouldRunWebRtcViewerReconnect({ visibilityState: 'hidden', clientActive: true })
-    ).toBe(true);
-    expect(
-      shouldRunWebRtcViewerReconnect({ visibilityState: 'hidden', clientActive: false })
-    ).toBe(false);
+    expect(shouldRunWebRtcViewerReconnect({ visibilityState: 'hidden', clientActive: true })).toBe(
+      true
+    );
+    expect(shouldRunWebRtcViewerReconnect({ visibilityState: 'hidden', clientActive: false })).toBe(
+      false
+    );
   });
 
   it('allows the foreground lifecycle to recover only when needed', () => {
@@ -281,6 +281,22 @@ describe('remote viewer auth priming', () => {
 });
 
 describe('buildWebRtcViewerTargetKey', () => {
+  it.each(['workspaceId', 'agentId'] as const)('changes when only %s changes', field => {
+    const scope = {
+      shouldUseDedicatedWebRtc: true,
+      workspaceId: 'workspace_a',
+      agentId: 'agent_a',
+      deviceId: 'device_a',
+      sessionId: 'session_a',
+      streamId: 'display-1',
+      streamType: 'desktop' as const,
+    };
+    const first = buildWebRtcViewerTargetKey(scope);
+    const switched = buildWebRtcViewerTargetKey({ ...scope, [field]: 'other_owner' });
+    expect(switched).not.toBe(first);
+    expect(buildWebRtcViewerTargetKey({ ...scope })).toBe(first);
+  });
+
   it('ignores presentation-only fields that can change during stream hydration', () => {
     const stableKey = buildWebRtcViewerTargetKey({
       shouldUseDedicatedWebRtc: true,

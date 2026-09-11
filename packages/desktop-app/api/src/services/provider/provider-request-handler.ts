@@ -2855,10 +2855,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         try {
           deliveredToWaiter = pendingUserMessageService.tryDeliverToWaiter(
             targetSessionId,
-            attributeHumanMessage(trimmedQuery), { displayMessage: trimmedQuery }
+            attributeHumanMessage(trimmedQuery),
+            { displayMessage: trimmedQuery }
           );
           if (!deliveredToWaiter) {
-            pendingUserMessageService.queue(targetSessionId, attributeHumanMessage(trimmedQuery), { displayMessage: trimmedQuery });
+            pendingUserMessageService.queue(targetSessionId, attributeHumanMessage(trimmedQuery), {
+              displayMessage: trimmedQuery,
+            });
           }
         } catch (error) {
           console.warn(
@@ -3150,10 +3153,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 try {
                   const hasPendingMessage = pendingUserMessageService.hasPending(sessionId);
                   if (!hasPendingMessage) {
-                    pendingUserMessageService.queue(sessionId, attributeHumanMessage(trimmedQuery), {
-                      displayMessage: trimmedQuery,
-                      source: 'tool_rejection_reason',
-                    });
+                    pendingUserMessageService.queue(
+                      sessionId,
+                      attributeHumanMessage(trimmedQuery),
+                      {
+                        displayMessage: trimmedQuery,
+                        source: 'tool_rejection_reason',
+                      }
+                    );
                   }
                   if (DEBUG_REJECTION_REASON) {
                     console.log(
@@ -6442,13 +6449,24 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     // actual admission transition through the durable report outbox.
                     void (async () => {
                       const { TaskService } = await import('../task/task-service');
-                      const { reportEmployeeTaskProgress } = await import('../devices/employee-task-progress');
-                      const task = await container.resolve(TaskService).resolveTaskBySessionId(actualSessionId);
-                      if (task) await reportEmployeeTaskProgress(task, 'progress',
-                        `I've started ${task.name}. I'll share an estimate after checking the work.`,
-                        { sourceSessionId: actualSessionId });
-                    })().catch(error => console.warn('[Provider] Employee start report remains unavailable:',
-                      error instanceof Error ? error.message : 'report failed'));
+                      const { reportEmployeeTaskProgress } =
+                        await import('../devices/employee-task-progress');
+                      const task = await container
+                        .resolve(TaskService)
+                        .resolveTaskBySessionId(actualSessionId);
+                      if (task)
+                        await reportEmployeeTaskProgress(
+                          task,
+                          'progress',
+                          `I've started ${task.name}. I'll share an estimate after checking the work.`,
+                          { sourceSessionId: actualSessionId }
+                        );
+                    })().catch(error =>
+                      console.warn(
+                        '[Provider] Employee start report remains unavailable:',
+                        error instanceof Error ? error.message : 'report failed'
+                      )
+                    );
                   }
                   appendSessionProviderDebugLog(sessionPath, 'provider_durable_owner_attached', {
                     taskId: sessionConfigTaskId,
@@ -6878,7 +6896,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 cleanupResources();
 
                 const duration = Date.now() - startTime;
-                const success = !code || code === 0;
                 flushStderrDetailHints();
 
                 // Set exit signal on context so adapter can distinguish user-initiated stops
@@ -6897,6 +6914,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     adapterError
                   );
                 }
+
+                // Native exit status alone cannot turn a failed provider turn into success.
+                const success =
+                  code === 0 &&
+                  signal == null &&
+                  !providerEventPayload &&
+                  !aglitDeferredProviderEvent;
 
                 const providerAlreadyHandedOff =
                   observedProviderSessionFinalized ||
@@ -7256,7 +7280,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 // approval/input, or existing durable reply. The promoted timeline entry becomes
                 // the single explicit terminal event consumed by history, refresh, and recovery.
                 const shouldPromoteFinalMessage = shouldPromoteCompletedProviderMessage({
-                  providerTurnCompleted: code === 0 && signal == null,
+                  providerTurnCompleted: success,
                   finalMessage: trimmedAssistantResponse,
                   hasUnresolvedTodos,
                   hasCompletedTerminalHandoff:
@@ -7268,7 +7292,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
                 if (!shouldPromoteFinalMessage && !observedProviderSessionFinalized) {
                   const finalizationBlockers = [
-                    code !== 0 || signal != null ? 'provider_turn_incomplete' : null,
+                    !success ? 'provider_turn_incomplete' : null,
                     !trimmedAssistantResponse ? 'missing_final_message' : null,
                     hasUnresolvedTodos ? 'unresolved_todos' : null,
                     hasDurableVisibleAssistantReply ? 'durable_reply_already_exists' : null,

@@ -48,7 +48,8 @@ const createService = async (
     ...storageOverride,
   } as any;
   const liveStreamController =
-    liveStreamControllerOverride ?? ({ getStreamState: () => ({}), getStreamStateAsync: async () => ({}) } as any);
+    liveStreamControllerOverride ??
+    ({ getStreamState: () => ({}), getStreamStateAsync: async () => ({}) } as any);
   const pausedToolService = {
     getSessionPausedAction: () => null,
   } as any;
@@ -222,9 +223,12 @@ describe('ChatHistoryService', () => {
     const byWrongAgentHint = await service.getConversationById(sessionId, 'root-agent');
     const staleAgentPath = path.join(tmpRoot, 'agents', 'aglit-mike-agent', 'sessions', sessionId);
     fs.mkdirSync(staleAgentPath, { recursive: true });
-    fs.writeFileSync(path.join(staleAgentPath, 'session-config.json'), JSON.stringify({
-      createdAt: '2026-06-08T16:00:02.000Z',
-    }));
+    fs.writeFileSync(
+      path.join(staleAgentPath, 'session-config.json'),
+      JSON.stringify({
+        createdAt: '2026-06-08T16:00:02.000Z',
+      })
+    );
     const byStaleAgentDirectory = await service.getConversationById(sessionId, 'aglit-mike-agent');
 
     for (const conversation of [bySessionIdOnly, byWrongAgentHint, byStaleAgentDirectory]) {
@@ -1097,6 +1101,64 @@ describe('ChatHistoryService', () => {
     expect(conversation?.messages?.some(message => message.role === 'assistant')).toBe(true);
   });
 
+  it('shows the plain original background task request after paging back without exposing recovery input', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'workspace-agent';
+    const sessionId = 'task-original-request';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(path.join(sessionPath, 'session-config.json'), JSON.stringify({ agentId }));
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    const original =
+      'Preserve active chats during deployment\n\nRecover interrupted work in its original conversation.';
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: original,
+      timestamp: '2026-09-10T23:19:01.993Z',
+      metadata: {
+        source: 'p1_chat',
+        sourceDetail: 'background_task_execution',
+        hiddenFromConversation: true,
+      },
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Internal recovery details',
+      timestamp: '2026-09-10T23:19:02.000Z',
+      metadata: {
+        source: 'p1_chat',
+        sourceDetail: 'background_task_execution',
+        hiddenFromConversation: true,
+      },
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'Investigating continuity.',
+      timestamp: '2026-09-10T23:19:03.000Z',
+      metadata: { messageType: 'message' },
+    });
+    const service = await createService(tmpRoot);
+    const newest = await service.getConversationById(sessionId, agentId, {
+      includeMessages: true,
+      includeToolExecutions: false,
+      messageLimit: 1,
+      messageOffset: 0,
+    });
+    expect(newest?.sessionContext?.hasOlderMessages).toBe(true);
+    const older = await service.getConversationById(sessionId, agentId, {
+      includeMessages: true,
+      includeToolExecutions: false,
+      messageLimit: 1,
+      messageOffset: 1,
+    });
+    expect(older?.messages).toHaveLength(1);
+    expect(older?.messages[0]).toMatchObject({ role: 'user', content: original, hidden: false });
+    expect(older?.sessionContext?.hasOlderMessages).toBe(false);
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
   it('persists invited participant emails on a chat session', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'workspace-agent';
@@ -1444,18 +1506,29 @@ describe('ChatHistoryService', () => {
     try {
       const author = { kind: 'agent', id: 'employee', displayName: 'Agle' };
       await service.logUserMessage('manager-chat', 'manager', {
-        content: 'The follow-up is underway.', timestamp: new Date('2026-09-09T07:43:29Z'),
+        content: 'The follow-up is underway.',
+        timestamp: new Date('2026-09-09T07:43:29Z'),
         metadata: { source: 'employee_task_report', author, clientMessageId: 'report-1' },
       });
       expect(emit).toHaveBeenCalledTimes(1);
-      expect(emit).toHaveBeenCalledWith('manager-chat', expect.objectContaining({
-        type: 'message_added', message: expect.objectContaining({
-          role: 'user', content: 'The follow-up is underway.',
-          metadata: expect.objectContaining({ author, clientMessageId: 'report-1', timelineSequence: expect.any(Number) }),
-        }),
-      }));
+      expect(emit).toHaveBeenCalledWith(
+        'manager-chat',
+        expect.objectContaining({
+          type: 'message_added',
+          message: expect.objectContaining({
+            role: 'user',
+            content: 'The follow-up is underway.',
+            metadata: expect.objectContaining({
+              author,
+              clientMessageId: 'report-1',
+              timelineSequence: expect.any(Number),
+            }),
+          }),
+        })
+      );
       await service.logUserMessage('manager-chat', 'manager', {
-        content: 'Internal coordination.', timestamp: new Date(),
+        content: 'Internal coordination.',
+        timestamp: new Date(),
         metadata: { source: 'employee_task_report', author, hiddenFromConversation: true },
       });
       expect(emit).toHaveBeenCalledTimes(1);
@@ -1788,7 +1861,7 @@ describe('ChatHistoryService', () => {
     ]);
   });
 
-  it('merges session history across the requested agent and root-agent for the same sessionId', async () => {
+  it('reads only the primary agent history even when another agent has the same sessionId', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'delegated-agent';
     const sessionId = 'session-cross-agent-merge';
@@ -1855,12 +1928,9 @@ describe('ChatHistoryService', () => {
       'Implement LinkedIn API support.',
       'Inspecting LinkedIn OAuth and tool wiring now.',
     ]);
-    expect(conversation!.toolExecutions.map(tool => tool.id)).toEqual([
-      'root-dispatch',
-      'delegated-search',
-    ]);
+    expect(conversation!.toolExecutions.map(tool => tool.id)).toEqual(['delegated-search']);
     expect(conversation!.sessionContext?.totalMessages).toBe(2);
-    expect(conversation!.sessionContext?.totalToolCalls).toBe(2);
+    expect(conversation!.sessionContext?.totalToolCalls).toBe(1);
   });
 
   it('preserves requested-agent title and first message when a root follow-up is visible', async () => {

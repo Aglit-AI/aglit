@@ -256,6 +256,74 @@ const baseProps = () => ({
 });
 
 describe('ChatTimeline', () => {
+  it.each(['respond_to_user', 'request_clarification'])(
+    'keeps %s expanded when an earlier thought repeats its text',
+    async action => {
+      const content = 'The work needs your attention.\nThis second line must remain fully visible.';
+      const session = {
+        id: 'session-1',
+        agentId: 'test-agent',
+        agentName: 'Test Agent',
+        startTime: new Date(1000),
+        lastActivity: new Date(4000),
+        sessionContext: {},
+        toolExecutions: [],
+        messages: [
+          { role: 'user', content: 'Please help', timestamp: new Date(1000) },
+          { role: 'assistant', content, messageType: 'thought', timestamp: new Date(2000) },
+          {
+            role: 'assistant',
+            content,
+            messageType: 'thought',
+            timestamp: new Date(3000),
+            metadata: { source: action, messageType: 'thought' },
+          },
+          { role: 'assistant', content, messageType: 'thought', timestamp: new Date(4000) },
+        ],
+      };
+      const { host, cleanup } = await renderTimeline(
+        <ChatTimeline {...baseProps()} sessionProp={session as any} />
+      );
+      try {
+        const kind = action === 'respond_to_user' ? 'reply' : 'clarification';
+        const cards = host.querySelectorAll(`[data-chat-card-kind="${kind}"]`);
+        expect(cards).toHaveLength(1);
+        expect(cards[0].textContent).toContain('This second line must remain fully visible.');
+        expect(cards[0].querySelector('.line-clamp-3, .text-ellipsis')).toBeNull();
+        expect(host.querySelectorAll('[data-chat-card-kind="thought"]')).toHaveLength(1);
+      } finally {
+        await cleanup();
+      }
+    }
+  );
+
+  it.each(['respond_to_user', 'request_clarification'])(
+    'refreshes cached thought semantics when hydration adds %s metadata',
+    action => {
+      const session = {
+        id: `hydrate-${action}`,
+        agentId: 'test-agent',
+        sessionContext: {},
+        toolExecutions: [],
+        messages: [
+          { role: 'user', content: 'Please help', timestamp: new Date(1000) },
+          {
+            role: 'assistant',
+            content: 'The complete answer',
+            messageType: 'thought',
+            timestamp: new Date(2000),
+            metadata: {} as Record<string, unknown>,
+          },
+        ],
+      };
+      const first = getMemoizedBuiltTimelineItems(session as any);
+      session.messages[1].metadata = { source: action };
+      const second = getMemoizedBuiltTimelineItems(session as any);
+      expect(second).not.toBe(first);
+      expect(second.at(-1)?.data.metadata?.source).toBe(action);
+    }
+  );
+
   it('keeps queued follow-ups with identical text and distinct client identities', () => {
     const session = {
       id: 'repeat-session',
@@ -740,8 +808,10 @@ describe('ChatTimeline', () => {
       toolExecutions: [],
       sessionContext: {},
     } as any);
-    expect(items.filter(item => item.data.role === 'assistant').map(item => item.data.id))
-      .toEqual(['answer-1', 'answer-2']);
+    expect(items.filter(item => item.data.role === 'assistant').map(item => item.data.id)).toEqual([
+      'answer-1',
+      'answer-2',
+    ]);
   });
 
   it('surfaces a sanitized hidden task request when no visible user message exists', () => {
@@ -2678,7 +2748,9 @@ describe('ChatTimeline', () => {
     expect(assistantCards[0]?.data?.content).toBe('I heard your update.');
     expect(assistantCards[1]?.data?.messageType).toBe('thought');
     expect(assistantCards[1]?.data?.content).toBe('Inspecting the file');
-    expect(assistantCards[1]?.data?.tools.map((tool: any) => tool.id)).toContain('file-after-speak');
+    expect(assistantCards[1]?.data?.tools.map((tool: any) => tool.id)).toContain(
+      'file-after-speak'
+    );
   });
 
   it('does not synthesize a speak card that repeats a respond_to_user reply', () => {

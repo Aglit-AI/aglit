@@ -8,6 +8,10 @@ import {
   useWebChatDockStore,
 } from './webChatDockStore';
 
+jest.mock('../config/api-auth-storage', () => ({
+  REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT: 'aglit:test-credentials-changed',
+}));
+
 const DOCK_STORAGE_KEY = 'aglit:web-chat-dock:v1';
 const CHAT_COUNT_ABOVE_FORMER_LIMIT = 7;
 
@@ -154,21 +158,62 @@ describe('web chat dock persistence', () => {
     useWebChatDockStore.getState().openChat(first);
     useWebChatDockStore.getState().openChats([second, first]);
     useWebChatDockStore.getState().openAttentionChat(first, {
-      eventKey: 'existing-chat-progress-order', occurredAt: Date.now(),
+      eventKey: 'existing-chat-progress-order',
+      occurredAt: Date.now(),
     });
-    expect(useWebChatDockStore.getState().chats.map(item => item.sessionId)).toEqual(['first', 'second']);
-    expect(JSON.parse(readDockStorage()).map((item: { sessionId: string }) => item.sessionId)).toEqual(['first', 'second']);
+    expect(useWebChatDockStore.getState().chats.map(item => item.sessionId)).toEqual([
+      'first',
+      'second',
+    ]);
+    expect(
+      JSON.parse(readDockStorage()).map((item: { sessionId: string }) => item.sessionId)
+    ).toEqual(['first', 'second']);
   });
 
   it('keeps employee participants when an attention event only identifies the manager', () => {
     const descriptor = chat('manager-chat', 'device-mike', 'workspace-1');
-    const participants = [{ id: 'mike', name: 'Mike', imageUrl: null }, { id: 'agle', name: 'Agle', imageUrl: null }];
+    const participants = [
+      { id: 'mike', name: 'Mike', imageUrl: null },
+      { id: 'agle', name: 'Agle', imageUrl: null },
+    ];
     useWebChatDockStore.getState().openChat({ ...descriptor, participants });
-    useWebChatDockStore.getState().openAttentionChat({ ...descriptor, participants: [participants[0]] }, {
-      eventKey: 'manager-only-attention', occurredAt: Date.now(),
-    });
+    useWebChatDockStore.getState().openAttentionChat(
+      { ...descriptor, participants: [participants[0]] },
+      {
+        eventKey: 'manager-only-attention',
+        occurredAt: Date.now(),
+      }
+    );
     useWebChatDockStore.getState().openChat({ ...descriptor, participants: [participants[0]] });
     expect(useWebChatDockStore.getState().chats[0].participants).toEqual(participants);
+  });
+
+  it('defaults a newly delegated task to minimized without minimizing other chats', () => {
+    const store = useWebChatDockStore.getState();
+    store.openChat(chat('already-open', 'device-a', 'workspace-a'));
+    store.openAttentionChat(
+      { ...chat('delegated', 'device-b', 'workspace-a'), minimized: true },
+      {
+        eventKey: 'new-delegation',
+        occurredAt: Date.now(),
+      }
+    );
+    expect(
+      useWebChatDockStore.getState().chats.find(item => item.sessionId === 'already-open')
+        ?.minimized
+    ).toBe(false);
+    expect(
+      useWebChatDockStore.getState().chats.find(item => item.sessionId === 'delegated')?.minimized
+    ).toBe(true);
+    store.openChat(chat('delegated', 'device-b', 'workspace-a'));
+    store.openAttentionChat(
+      { ...chat('delegated', 'device-b', 'workspace-a'), minimized: true },
+      {
+        eventKey: 'later-delegation-update',
+        occurredAt: Date.now() + 1,
+      }
+    );
+    expect(useWebChatDockStore.getState().chats.every(item => item.minimized === false)).toBe(true);
   });
 
   it('persists minimized mini chats so a refresh restores the bar state', () => {

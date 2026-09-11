@@ -538,6 +538,20 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('service_tier="default"');
   });
 
+  it('overrides inherited fast mode when launching a task', () => {
+    const adapter = new CodexAdapter();
+    const { cliArgs } = adapter.sanitizeArgs(
+      ['-c', 'service_tier="fast"', '-c', 'features.fast_mode=true'],
+      'continue'
+    );
+    expect(cliArgs.lastIndexOf('service_tier="default"')).toBeGreaterThan(
+      cliArgs.indexOf('service_tier="fast"')
+    );
+    expect(cliArgs.lastIndexOf('features.fast_mode=false')).toBeGreaterThan(
+      cliArgs.indexOf('features.fast_mode=true')
+    );
+  });
+
   it('disables Codex subagents in launch overrides', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'hello');
@@ -1588,33 +1602,67 @@ describe('CodexAdapter prepareSession', () => {
     );
   });
 
-  it.each([false, true])('only suppresses a provider postscript after successful terminal delivery (failed=%s)', failed => {
-    const adapter = new CodexAdapter();
-    const context = {
-      agentId: 'agent-test', sessionId: 'session-test', sessionPath: tempRoot,
-      toolUseDir: path.join(tempRoot, 'tool-use'), runtimeState: {},
-      safeWrite: jest.fn(), logAssistantMessage: jest.fn(), appendAssistantOutput: jest.fn(),
-      getAssistantOutput: () => '', requestAbortDueToToolError: jest.fn(), verboseLog: jest.fn(),
-    } as any;
-    adapter.handleInvocationEvent({
-      type: 'item.completed', item: {
-        type: 'mcp_tool_call', server: 'aglit-agent-test', tool: 'p1_system', status: 'completed',
-        arguments: { action: 'respond_to_user', finalMessage: 'Verified result.' },
-        result: { isError: failed, _meta: { toolName: 'p1_system', action: 'respond_to_user' }, content: [{ type: 'text', text: failed ? 'Delivery failed' : 'Response delivered to the user.' }] },
-      },
-    }, context);
-    adapter.handleInvocationEvent({
-      type: 'item.completed', item: { type: 'agent_message', text: 'A differently worded result.' },
-    }, context);
-    expect(context.logAssistantMessage).toHaveBeenCalledTimes(failed ? 1 : 0);
-    if (!failed) expect(adapter.handleProcessExit(context)).toBeUndefined();
-    context.logAssistantMessage.mockClear();
-    adapter.handleInvocationEvent({ type: 'turn.started' }, context);
-    adapter.handleInvocationEvent({
-      type: 'item.completed', item: { type: 'agent_message', text: 'Working on the next request.' },
-    }, context);
-    expect(context.logAssistantMessage).toHaveBeenCalledTimes(1);
-  });
+  it.each([false, true])(
+    'only suppresses a provider postscript after successful terminal delivery (failed=%s)',
+    failed => {
+      const adapter = new CodexAdapter();
+      const context = {
+        agentId: 'agent-test',
+        sessionId: 'session-test',
+        sessionPath: tempRoot,
+        toolUseDir: path.join(tempRoot, 'tool-use'),
+        runtimeState: {},
+        safeWrite: jest.fn(),
+        logAssistantMessage: jest.fn(),
+        appendAssistantOutput: jest.fn(),
+        getAssistantOutput: () => '',
+        requestAbortDueToToolError: jest.fn(),
+        verboseLog: jest.fn(),
+      } as any;
+      adapter.handleInvocationEvent(
+        {
+          type: 'item.completed',
+          item: {
+            type: 'mcp_tool_call',
+            server: 'aglit-agent-test',
+            tool: 'p1_system',
+            status: 'completed',
+            arguments: { action: 'respond_to_user', finalMessage: 'Verified result.' },
+            result: {
+              isError: failed,
+              _meta: { toolName: 'p1_system', action: 'respond_to_user' },
+              content: [
+                {
+                  type: 'text',
+                  text: failed ? 'Delivery failed' : 'Response delivered to the user.',
+                },
+              ],
+            },
+          },
+        },
+        context
+      );
+      adapter.handleInvocationEvent(
+        {
+          type: 'item.completed',
+          item: { type: 'agent_message', text: 'A differently worded result.' },
+        },
+        context
+      );
+      expect(context.logAssistantMessage).toHaveBeenCalledTimes(failed ? 1 : 0);
+      if (!failed) expect(adapter.handleProcessExit(context)).toBeUndefined();
+      context.logAssistantMessage.mockClear();
+      adapter.handleInvocationEvent({ type: 'turn.started' }, context);
+      adapter.handleInvocationEvent(
+        {
+          type: 'item.completed',
+          item: { type: 'agent_message', text: 'Working on the next request.' },
+        },
+        context
+      );
+      expect(context.logAssistantMessage).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it('streams assistant messages without a phase as thoughts and uses them as clean-exit fallback', () => {
     const adapter = new CodexAdapter();

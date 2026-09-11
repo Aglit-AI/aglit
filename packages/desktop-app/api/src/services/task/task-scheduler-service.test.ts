@@ -2912,6 +2912,43 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
+  it('stops a paused task provider owned by an older runtime generation', async () => {
+    const service = createService();
+    const sessionId = 'task-old-generation-invoice-run';
+    const task = {
+      id: 'old-generation-invoice',
+      name: 'Review invoices',
+      status: 'paused',
+      chatSessionId: sessionId,
+      latestRunChatSessionId: sessionId,
+      trigger: [],
+    } as any;
+    service.taskService.listTaskRuns.mockResolvedValue([]);
+    const lifecycleState = await import('../chat/session-lifecycle-state-service');
+    jest.spyOn(lifecycleState, 'persistSessionTerminalState').mockResolvedValue(true);
+    const localStop = jest
+      .spyOn(chatOrchestratorModule, 'killProcessBySessionId')
+      .mockReturnValue(false);
+    const durableStop = jest
+      .spyOn(chatOrchestratorModule, 'coldStopPersistedProviderInvocationsForSession')
+      .mockReturnValue(1);
+    const processTree = await import('../chat/provider-process-tree-service');
+    const residentStop = jest
+      .spyOn(processTree, 'coldStopResidentProviderProcessesForSession')
+      .mockResolvedValue(0);
+
+    await expect(service.stopTaskForTerminalStatus(task)).resolves.toEqual({
+      cancelRequested: false,
+      providerTerminated: true,
+      runReconciled: false,
+    });
+    expect(localStop).toHaveBeenCalledWith(sessionId, 'SIGTERM', { markUserCancelled: true });
+    expect(durableStop).toHaveBeenCalledTimes(1);
+    expect(durableStop).toHaveBeenCalledWith(sessionId, { markSessionCancelled: true });
+    expect(residentStop).toHaveBeenCalledWith(sessionId);
+    expect(service.taskService.updateTask).not.toHaveBeenCalled();
+  });
+
   it('lets a task owner emit its terminal reply after persisting completion', async () => {
     const service = createService();
     const task = {

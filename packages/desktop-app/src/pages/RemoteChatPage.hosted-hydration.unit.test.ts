@@ -10,6 +10,8 @@ describe('RemoteChatPage hosted conversation hydration', () => {
 
     expect(preloadStart).toBeGreaterThan(-1);
     expect(preloadSource).toContain('runtimeApi.getChat(');
+    expect(preloadSource).toContain('conversation_identity_mismatch');
+    expect(preloadSource).toContain('loadedSessionId !== sessionIdParam.trim()');
     expect(preloadSource).toContain('setInitialSessionSnapshot(normalizedConversation)');
     expect(preloadSource).not.toContain('if (isHostedRemoteRoute)');
   });

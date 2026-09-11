@@ -17,6 +17,7 @@ import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
 } from '../../../constants/sessionHistoryPagination';
+import { useChatViewedUpdate } from '../../../hooks/useChatViewedUpdate';
 import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useAgentStore } from '../../../stores/agentStore';
@@ -128,7 +129,8 @@ const MiniChat = memo(function MiniChat({
     workspaceId: chat.workspaceId,
     deviceId: chat.deviceId,
   });
-  const [hasUnreadReply, setHasUnreadReply] = useState(false);
+  const viewedUpdate = useChatViewedUpdate(chat);
+  const hasUnreadReply = viewedUpdate ? !viewedUpdate.viewed : false;
   const articleRef = useRef<HTMLElement | null>(null);
   const isDocumentVisible = useDocumentVisibility();
   const [isRuntimeSurfaceVisible, setIsRuntimeSurfaceVisible] = useState(
@@ -158,7 +160,6 @@ const MiniChat = memo(function MiniChat({
     string | null
   >(null);
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
-  const lastObservedMessageCountRef = useRef<number | null>(null);
   const pendingLaunch = useRemoteNewChatLaunchStore(
     state => state.pendingBySessionId[chat.sessionId] ?? state.peekLaunch(chat.sessionId)
   );
@@ -228,7 +229,6 @@ const MiniChat = memo(function MiniChat({
   }, [isDocumentVisible, isRuntimeSurfaceVisible, minimized]);
 
   const attention = useMemo<MiniChatAttention>(() => {
-    if (!minimized) return null;
     if (activeSession?.hasPendingApproval === true) {
       return 'approval';
     }
@@ -250,29 +250,7 @@ const MiniChat = memo(function MiniChat({
     ) {
       useRemoteNewChatLaunchStore.getState().clearLaunch(chat.sessionId);
     }
-
-    const messageCount = conversation.messages?.length ?? 0;
-    const previousMessageCount = lastObservedMessageCountRef.current;
-    const latestMessage = messageCount > 0 ? conversation.messages?.[messageCount - 1] : null;
-
-    if (
-      minimized &&
-      previousMessageCount !== null &&
-      messageCount > previousMessageCount &&
-      latestMessage?.role === 'assistant'
-    ) {
-      setHasUnreadReply(true);
-    }
-
-    lastObservedMessageCountRef.current = messageCount;
-  }, [chat.sessionId, conversation, minimized, pendingLaunch?.clientMessageId]);
-
-  useEffect(() => {
-    if (!minimized) {
-      setHasUnreadReply(false);
-      lastObservedMessageCountRef.current = conversation?.messages?.length ?? null;
-    }
-  }, [conversation?.messages?.length, minimized]);
+  }, [chat.sessionId, conversation, pendingLaunch?.clientMessageId]);
 
   useEffect(() => {
     if (!isDocumentVisible) {
@@ -482,9 +460,16 @@ const MiniChat = memo(function MiniChat({
   const shouldMountRuntimeSurface =
     !minimized && (isDocumentVisible ? isRuntimeSurfaceVisible : keepRuntimeMountedWhileHidden);
 
+  if (viewedUpdate?.closed) return null;
+
   return (
     <article
       ref={articleRef}
+      onClickCapture={event => {
+        const target = event.target as HTMLElement;
+        if (target.closest('button')) return;
+        void useWebChatDockStore.getState().viewChatUpdate(chat);
+      }}
       data-chat-session-id={chat.sessionId}
       data-chat-runtime-mounted={shouldMountRuntimeSurface ? 'true' : 'false'}
       style={{ viewTransitionName: chatPresentationTransitionName(chat.sessionId) }}
@@ -499,11 +484,14 @@ const MiniChat = memo(function MiniChat({
         chat={renderedChat}
         density="mini"
         attention={attention}
-        active={isSessionActive || participantInventory.participants.some(participant => participant.isActive)}
+        active={
+          isSessionActive ||
+          participantInventory.participants.some(participant => participant.isActive)
+        }
         onExpand={minimized ? undefined : () => onExpand(renderedChat)}
         onMinimize={minimized ? undefined : () => onMinimize(renderedChat)}
         onRestore={minimized ? () => onRestore(renderedChat) : undefined}
-        onClose={() => onClose(renderedChat)}
+        onClose={viewedUpdate?.canClose === true ? () => onClose(renderedChat) : undefined}
       />
       <div
         className={`min-h-0 flex-1 bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
@@ -512,7 +500,9 @@ const MiniChat = memo(function MiniChat({
         {shouldMountRuntimeSurface && hasRenderableConversation ? (
           <ChatDialog
             isOpen={true}
-            onClose={() => onClose(renderedChat)}
+            onClose={() => {
+              if (viewedUpdate?.canClose === true) onClose(renderedChat);
+            }}
             agentId={renderedChat.agentId}
             workspaceId={chat.workspaceId}
             deviceId={chat.deviceId}
@@ -574,7 +564,10 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
     [updateChat]
   );
   const handleRestore = useCallback(
-    (chat: MiniChatDescriptor) => updateChat(chat.sessionId, { minimized: false }),
+    (chat: MiniChatDescriptor) => {
+      void useWebChatDockStore.getState().viewChatUpdate(chat);
+      updateChat(chat.sessionId, { minimized: false });
+    },
     [updateChat]
   );
 

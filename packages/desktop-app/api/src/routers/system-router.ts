@@ -1,3 +1,4 @@
+import type { RuntimeApi } from '@aglit-ai/types';
 import {
   AnywhereAccessSharePlatform,
   DEFAULT_TERMINAL_PROFILE_IDS,
@@ -21,7 +22,11 @@ import { openNativeTerminalWindow } from '../utils/open-native-terminal';
 import { PathManager } from '../utils/path-manager';
 import { findClaudeCredentialsInKeychain } from '../utils/claude-keychain';
 import { formatShellInvocation } from '../services/core/terminal/terminal-shell-command';
-import { getManagedChromeExtensionPaths, getPreparedChromeExtensionPath, prepareManagedChromeExtensionUnpacked } from '../services/deploy/managed-chrome-extension';
+import {
+  getManagedChromeExtensionPaths,
+  getPreparedChromeExtensionPath,
+  prepareManagedChromeExtensionUnpacked,
+} from '../services/deploy/managed-chrome-extension';
 
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
@@ -62,6 +67,7 @@ import { UserInformationService } from '../services/user/user-information-servic
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { RouteRegistry } from '../utils/route-registry';
 import { createTypedHandler } from '../utils/typed-handler';
+import { getRuntimeDrainStatus } from '../services/deploy/deployment-continuity';
 
 type DeveloperAwareUserSettingsRequest = UpdateUserSettingsRequest & {
   developerModeEnabled?: boolean;
@@ -352,10 +358,18 @@ const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; pa
   }
 
   try {
-    const managed = process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_DEVICE_ID ||
+    const managed =
+      process.env.AGLIT_MANAGED_DEVICE === '1' ||
+      process.env.AGLIT_MANAGED_DEVICE_ID ||
       process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID;
-    if (managed && fs.existsSync(getManagedChromeExtensionPaths(PathManager.getUserDataPath()).metadata)) {
-      return prepareManagedChromeExtensionUnpacked({ sourceDirectory: sourcePath, userDataPath: PathManager.getUserDataPath() });
+    if (
+      managed &&
+      fs.existsSync(getManagedChromeExtensionPaths(PathManager.getUserDataPath()).metadata)
+    ) {
+      return prepareManagedChromeExtensionUnpacked({
+        sourceDirectory: sourcePath,
+        userDataPath: PathManager.getUserDataPath(),
+      });
     }
     const sourceVersion = readExtensionVersion(sourcePath);
     const targetVersion = readExtensionVersion(CHROME_EXTENSION_TARGET_PATH);
@@ -400,7 +414,11 @@ const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; pa
     if (profileChanged) {
       fs.writeFileSync(profilePath, profileScript, 'utf8');
     }
-    return { success: true, updated: shouldCopy || profileChanged, path: CHROME_EXTENSION_TARGET_PATH };
+    return {
+      success: true,
+      updated: shouldCopy || profileChanged,
+      path: CHROME_EXTENSION_TARGET_PATH,
+    };
   } catch (error) {
     console.warn('⚠️ [SystemRouter] Failed to prepare Chrome extension bundle:', error);
     return { success: false, updated: false };
@@ -1577,6 +1595,27 @@ export function createSystemRouter(
     path: '/health',
     method: 'GET',
     handler: healthHandler,
+  });
+
+  const runtimeDrainStatusHandler = async (
+    _req: Request,
+    res: Response<RuntimeApi.GetRuntimeDrainStatusOutput | { success: false; error: string }>
+  ) => {
+    try {
+      res.json(await getRuntimeDrainStatus());
+    } catch {
+      res.status(503).json({
+        success: false,
+        error: 'runtime_drain_status_unavailable',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/deploy/drain-status',
+    method: 'GET',
+    handler: runtimeDrainStatusHandler,
+    vmProxy: false,
   });
 
   const computerMetricsHandler = async (_req: Request, res: Response) => {
@@ -4845,9 +4884,7 @@ export function createSystemRouter(
         : await chromeExtensionService.isChromeInstalled();
 
     if (!chromeInstalled) {
-      const bundleVersion = fs.existsSync(preparedPath)
-        ? readExtensionVersion(preparedPath)
-        : null;
+      const bundleVersion = fs.existsSync(preparedPath) ? readExtensionVersion(preparedPath) : null;
       return res.json({
         chromeInstalled: false,
         extensionInstalled: false,
@@ -4863,9 +4900,7 @@ export function createSystemRouter(
     const isAvailable = await chromeExtensionService.isExtensionAvailable();
     const extensionStatus = isAvailable ? await chromeExtensionService.getExtensionStatus() : {};
 
-    const extensionPath = fs.existsSync(preparedPath)
-      ? preparedPath
-      : resolveChromeExtensionPath();
+    const extensionPath = fs.existsSync(preparedPath) ? preparedPath : resolveChromeExtensionPath();
 
     const extensionRecord = findExtensionInChromeProfiles();
     const bundleVersion = fs.existsSync(preparedPath)
@@ -4949,7 +4984,7 @@ export function createSystemRouter(
       installedVersion,
       ...extensionStatus,
       extensionId: extensionStatus.extensionId ?? extensionRecord?.id,
-        liveExtensionId: extensionStatus.extensionId ?? null,
+      liveExtensionId: extensionStatus.extensionId ?? null,
       extensionProfile: extensionRecord?.profile,
       extensionFromWebstore: extensionRecord?.fromWebstore ?? false,
       nativeHostManifestPath: manifestPath,
@@ -4974,10 +5009,15 @@ export function createSystemRouter(
       console.warn('⚠️ [SystemRouter] Failed to connect Chrome extension during ensure:', error);
       return false;
     });
-    const current = connected && await chromeExtensionService.ensureInstalledBundleCurrent();
+    const current = connected && (await chromeExtensionService.ensureInstalledBundleCurrent());
     return res.json({
       success: current,
-      ...(current ? {} : { error: 'The prepared extension bundle is not live. Install it once in the existing Chrome profile; subsequent ensure calls reload and verify it without restarting Chrome.' }),
+      ...(current
+        ? {}
+        : {
+            error:
+              'The prepared extension bundle is not live. Install it once in the existing Chrome profile; subsequent ensure calls reload and verify it without restarting Chrome.',
+          }),
       updated: result.updated,
       extensionPath: result.path,
       connected,

@@ -29,6 +29,18 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function Assert-DurableModelGateway {
+  param([string]$GatewayUrl)
+  $gateway = $null
+  if (-not [Uri]::TryCreate($GatewayUrl, [UriKind]::Absolute, [ref]$gateway) -or
+      $gateway.Scheme -ne 'https' -or $gateway.HostNameType -ne [UriHostNameType]::Dns -or
+      $gateway.Host -notmatch '\.' -or $gateway.Host.TrimEnd('.') -match '\.(localhost|local|internal|test|invalid|dev|trycloudflare\.com)$' -or
+      $gateway.Port -ne 443 -or $gateway.UserInfo -or $gateway.AbsolutePath -ne '/' -or
+      $gateway.Query -or $gateway.Fragment) {
+    throw 'Managed model signer requires an explicit durable HTTPS gateway; temporary candidate tunnels cannot serve existing chats.'
+  }
+}
+
 function New-GuestCredential {
   param(
     [string]$User,
@@ -205,6 +217,7 @@ if (($InstallCandidateDependencies -or $StartCandidateApi -or $VerifyCandidateAp
   throw 'Candidate dependency setup requires DevelopmentToolchainOnly.'
 }
 if ($StartCandidateModelProxy -and -not $StartCandidateApi) { throw 'Candidate model proxy setup requires StartCandidateApi.' }
+if ($StartCandidateModelProxy) { Assert-DurableModelGateway -GatewayUrl $CandidatePublicApiUrl }
 if ($GitHubPrivateKeyPath -or $GitHubKnownHostsPath) {
   if (-not $DevelopmentToolchainOnly -or -not (Test-Path -LiteralPath $GitHubPrivateKeyPath -PathType Leaf) -or -not (Test-Path -LiteralPath $GitHubKnownHostsPath -PathType Leaf)) {
     throw 'GitHub access setup requires development mode, an explicit private key file, and verified GitHub known-host entries.'
@@ -609,10 +622,17 @@ if ($DevelopmentToolchainOnly) {
           if ($LASTEXITCODE -ne 0 -or $signerFingerprint -ne $installedFingerprint) { throw 'Managed signer identity differs from the installed device identity.' }
           $signerListener = Get-NetTCPConnection -State Listen -LocalPort 49281 -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($signerListener) { throw 'A model proxy already owns port 49281; preserve it and verify before changing its configuration.' }
+          # Keep the route in the watched durable config. A process-env URL overrides reloads
+          # forever and can strand production chats on a vanished candidate reverse tunnel.
+          $signerConfig = Join-Path $runtimeHome '.aglit-ai\codex-proxy.env'
+          $configLines = if (Test-Path -LiteralPath $signerConfig) { @(Get-Content -LiteralPath $signerConfig | Where-Object { $_ -notmatch '^MODEL_WORKER_BASE_URL=' }) } else { @() }
+          $configStage = $signerConfig + '.stage-' + [Guid]::NewGuid().ToString('N')
+          [IO.File]::WriteAllLines($configStage, @($configLines) + @('MODEL_WORKER_BASE_URL=' + $candidatePublicApiUrl), [Text.UTF8Encoding]::new($false))
+          if (Test-Path -LiteralPath $signerConfig) { [IO.File]::Replace($configStage, $signerConfig, ($signerConfig + '.previous-' + [Guid]::NewGuid().ToString('N'))) } else { [IO.File]::Move($configStage, $signerConfig) }
           $signerLaunch = Join-Path $toolsRoot 'candidate-model-proxy.ps1'
           @(
             ('$env:AGLIT_CODEX_SIGNED_PROXY_ENV_FILE = ' + (Quote-CandidatePowerShell $signerSecrets)),
-            ('$env:MODEL_WORKER_BASE_URL = ' + (Quote-CandidatePowerShell $candidatePublicApiUrl)),
+            '$env:MODEL_WORKER_BASE_URL = $null',
             '$env:AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE = ''managed-device''',
             ('$env:AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID = ' + (Quote-CandidatePowerShell $candidateDeviceId)),
             ('& ' + (Quote-CandidatePowerShell $node) + ' ' + (Quote-CandidatePowerShell $signer) + ' >> ' + (Quote-CandidatePowerShell (Join-Path $toolsRoot 'candidate-model-proxy.log')) + ' 2>&1')

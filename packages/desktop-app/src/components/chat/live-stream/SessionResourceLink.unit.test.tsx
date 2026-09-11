@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
 import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { SessionResourceLink } from './SessionResourceLink';
 import { parseSessionResourceUri } from './sessionResourceUri';
@@ -91,7 +92,7 @@ it('recovers the exact published target after a chat reload', async () => {
   await waitFor(() =>
     expect(focusLiveStreamPreviewTarget).toHaveBeenCalledWith({ stream, ...scope })
   );
-  expect(getLiveStreamState).toHaveBeenCalledWith('session', 'agent', 'workspace');
+  expect(getLiveStreamState).toHaveBeenCalledWith('session', 'agent', 'workspace', undefined);
   expect(hydrateStreams).toHaveBeenCalledWith('session', [stream], 'agent');
 });
 it('does not adopt a foreign target returned during recovery', async () => {
@@ -155,3 +156,34 @@ it.each(['terminal', 'desktop'])(
     expect(screen.queryByRole('status')).toBeNull();
   }
 );
+
+it('selects the authorized employee device before focusing its exact tab', async () => {
+  const origin = { ...scope, deviceId: 'manager-device' };
+  const employee = { agentId: 'employee', sessionId: 'employee-chat', deviceId: 'employee-device' };
+  const employeeStream = { ...stream, ...employee };
+  (getRuntimeAPI as jest.Mock).mockReturnValue({
+    requestEndpoint: jest.fn().mockResolvedValue({ participants: [employee] }),
+    getLiveStreamState: jest.fn().mockResolvedValue({ 'browser:42': employeeStream }),
+  });
+  render(
+    <SessionResourceLink
+      scope={origin}
+      href="/session-resources/employee/employee-chat/browser%3A42"
+    >
+      Open employee tab
+    </SessionResourceLink>
+  );
+  fireEvent.click(screen.getByRole('link'));
+  await waitFor(() =>
+    expect(focusLiveStreamPreviewTarget).toHaveBeenCalledWith({
+      stream: employeeStream,
+      ...origin,
+      ...employee,
+    })
+  );
+  expect(
+    useParticipantDesktopSelectionStore.getState().selections[
+      JSON.stringify([origin.sessionId, origin.agentId, origin.workspaceId, origin.deviceId])
+    ]
+  ).toBe('employee-device');
+});

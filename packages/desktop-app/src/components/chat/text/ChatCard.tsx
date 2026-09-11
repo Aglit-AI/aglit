@@ -3,8 +3,14 @@ import type { HTMLAttributes } from 'react';
 import type { ChatCardKind } from './chatCardModel';
 
 type CardProps = HTMLAttributes<HTMLDivElement> & { onOpenReasoning?: () => void };
-export const AGENT_INPUT_CARD_CLASS_NAME =
-  'chat-message-font w-full max-w-[640px] rounded-xl border border-violet-200 bg-violet-50/60 px-4 py-3 break-words text-neutral-800';
+/** The primary agent is plain; every incoming participant uses the same user card. */
+export function getChatCardBubbleClass(kind: ChatCardKind, interactive = false): string {
+  if (kind === 'user' || kind === 'agent-input')
+    return 'chat-message-user-bubble chat-message-font w-full min-w-0 max-w-[640px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden';
+  return interactive && kind === 'thought'
+    ? 'chat-message-assistant-plain chat-dialog-card-interactive chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden'
+    : 'chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-shadow';
+}
 
 export const ThoughtCard = ({ onOpenReasoning, ...props }: CardProps) => (
   <div

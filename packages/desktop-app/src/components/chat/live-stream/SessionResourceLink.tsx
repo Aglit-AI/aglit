@@ -1,13 +1,16 @@
 import { type ReactNode, useRef, useState } from 'react';
 
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
+
 import { getRuntimeAPI } from '../../../api/runtime-api';
-import { snapshotToLiveStreamEvent } from '../dialog/chatDialogStateLiveStreams';
 import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStore';
 import {
   isDesktopStream,
   isTerminalStream,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
+import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
+import { snapshotToLiveStreamEvent } from '../dialog/chatDialogStateLiveStreams';
 import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { parseSessionResourceUri } from './sessionResourceUri';
 
@@ -15,6 +18,7 @@ export interface SessionResourceScope {
   agentId: string;
   sessionId: string;
   workspaceId?: string;
+  deviceId?: string;
 }
 
 export function SessionResourceLink({
@@ -31,30 +35,75 @@ export function SessionResourceLink({
   const activate = async () => {
     if (busy.current) return;
     const reference = parseSessionResourceUri(href);
-    if (
-      !scope ||
-      !reference ||
-      reference.agentId !== scope.agentId ||
-      reference.sessionId !== scope.sessionId
-    ) {
+    if (!scope || !reference) {
       setStatus('This resource is not available in this conversation.');
       return;
     }
     busy.current = true;
     setStatus('Opening resource…');
-    let stream = useLiveStreamStore.getState().streams[scope.sessionId]?.[reference.streamId];
+    let targetScope = scope;
+    if (reference.agentId !== scope.agentId || reference.sessionId !== scope.sessionId) {
+      if (!scope.deviceId || !scope.workspaceId) {
+        busy.current = false;
+        setStatus('This resource is not available without the chat device scope.');
+        return;
+      }
+      try {
+        const inventory = await getRuntimeAPI().requestEndpoint(
+          RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES,
+          {
+            input: {
+              sessionId: scope.sessionId,
+              agentId: scope.agentId,
+              workspaceId: scope.workspaceId,
+              deviceId: scope.deviceId,
+            },
+            transport: 'http',
+          }
+        );
+        const participant = inventory.participants?.find(
+          candidate =>
+            candidate.agentId === reference.agentId && candidate.sessionId === reference.sessionId
+        );
+        if (!participant)
+          throw new Error('Resource is outside this chat’s authorized participants');
+        targetScope = {
+          ...scope,
+          agentId: participant.agentId,
+          sessionId: participant.sessionId,
+          deviceId: participant.deviceId,
+        };
+      } catch {
+        busy.current = false;
+        setStatus('This resource is not available to this chat.');
+        return;
+      }
+    }
+    let stream = useLiveStreamStore.getState().streams[targetScope.sessionId]?.[reference.streamId];
     if (!stream) {
       try {
         const snapshots = await getRuntimeAPI().getLiveStreamState(
-          scope.sessionId, scope.agentId, scope.workspaceId
+          targetScope.sessionId,
+          targetScope.agentId,
+          targetScope.workspaceId,
+          targetScope.deviceId
         );
         const snapshot = snapshots?.[reference.streamId];
-        if (snapshot && snapshot.streamId === reference.streamId &&
-            (!snapshot.agentId || snapshot.agentId === scope.agentId) &&
-            (!snapshot.sessionId || snapshot.sessionId === scope.sessionId)) {
-          const restored = snapshotToLiveStreamEvent(snapshot, scope.sessionId, scope.agentId);
+        if (
+          snapshot &&
+          snapshot.streamId === reference.streamId &&
+          (!snapshot.agentId || snapshot.agentId === targetScope.agentId) &&
+          (!snapshot.sessionId || snapshot.sessionId === targetScope.sessionId)
+        ) {
+          const restored = snapshotToLiveStreamEvent(
+            snapshot,
+            targetScope.sessionId,
+            targetScope.agentId
+          );
           if (restored) {
-            useLiveStreamStore.getState().hydrateStreams(scope.sessionId, [restored], scope.agentId);
+            useLiveStreamStore
+              .getState()
+              .hydrateStreams(targetScope.sessionId, [restored], targetScope.agentId);
             stream = restored;
           }
         }
@@ -66,12 +115,22 @@ export function SessionResourceLink({
     }
     if (
       !stream ||
-      stream.agentId !== scope.agentId ||
-      (stream.sessionId && stream.sessionId !== scope.sessionId)
+      stream.agentId !== targetScope.agentId ||
+      (stream.sessionId && stream.sessionId !== targetScope.sessionId)
     ) {
       busy.current = false;
-      setStatus('This live resource is no longer available. Ask the agent to reopen it in this conversation.');
+      setStatus(
+        'This live resource is no longer available. Ask the agent to reopen it in this conversation.'
+      );
       return;
+    }
+    if (scope.deviceId && scope.workspaceId && targetScope.deviceId) {
+      useParticipantDesktopSelectionStore
+        .getState()
+        .select(
+          JSON.stringify([scope.sessionId, scope.agentId, scope.workspaceId, scope.deviceId]),
+          targetScope.deviceId
+        );
     }
     setStatus('');
     useFocusedLiveStreamStore.getState().focusStream({
@@ -88,10 +147,12 @@ export function SessionResourceLink({
       // PTYs and displays are controlled in the selected surface; neither needs
       // a replacement terminal, a new capture, or an OS window raise.
       if (isTerminalStream(stream) || isDesktopStream(stream)) return;
-      const focused = await focusLiveStreamPreviewTarget({ stream, ...scope });
+      const focused = await focusLiveStreamPreviewTarget({ stream, ...targetScope });
       if (!focused) setStatus('Stream selected; its window is not available to focus.');
     } catch {
-      setStatus('Stream selected, but its window could not be brought to the front. Ask the agent to restore this target in this conversation.');
+      setStatus(
+        'Stream selected, but its window could not be brought to the front. Ask the agent to restore this target in this conversation.'
+      );
     } finally {
       busy.current = false;
     }

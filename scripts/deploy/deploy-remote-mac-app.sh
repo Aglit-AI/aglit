@@ -4501,7 +4501,10 @@ print(json.dumps({'matches': actual == expected}))
         return
     if not allow_active_webrtc_promotion:
         raise RuntimeError('Managed workspace assignment changed; rerun with --allow-active-work-promotion for a controlled supervisor handoff')
-    print('Activating corrected managed workspace assignment through generation-preserving supervisor restart')
+    print('Checking active work before activating the corrected managed workspace assignment')
+    require_supervisor_safe_for_managed_cutover(
+        vm_name, remote_port, 'managed workspace supervisor restart'
+    )
     restart_supervisor(vm_name, remote_port)
     result = supervisor_python(vm_name, [str(remote_port), json.dumps(managed_workspace_ids)], script.encode('utf-8'), timeout=20)
     if json.loads(result.stdout.decode('utf-8').strip()).get('matches') is not True:
@@ -5332,6 +5335,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
         and int(capabilities.get('stableSdkHttpPublicationVersion') or 0) >= 2
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
+        and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
     )
 
 def reap_supervisor(vm_name, remote_port, force=False):
@@ -5362,43 +5366,19 @@ def supervisor_safe_for_managed_cutover(vm_name, remote_port):
     script = r'''
 import json
 import os
-import glob
 import sys
 import time
 import urllib.error
 import urllib.request
 
-def session_config_paths(session_id):
-    home = os.path.expanduser("~")
-    user_data = os.path.join(home, "Library", "Application Support", "Aglit AI")
-    return [
-        os.path.join(user_data, "sessions", session_id, "session-config.json"),
-        *glob.glob(os.path.join(user_data, "agents", "*", "sessions", session_id, "session-config.json")),
-    ]
-
-def is_awaiting_user_session(session_id):
-    if not isinstance(session_id, str) or not session_id.strip():
-        return False
-    for path in session_config_paths(session_id.strip()):
-        try:
-            with open(path, "r", encoding="utf-8") as handle:
-                config = json.load(handle)
-            if config.get("awaitingUserMessage") is True:
-                return True
-        except FileNotFoundError:
-            continue
-        except Exception:
-            continue
-    return False
-
 remote_port = int(sys.argv[1])
 
-def read_json_with_retry(url, timeout=5, wait_seconds=45):
+def read_json_with_retry(url, timeout=5, wait_seconds=45, headers=None):
     deadline = time.time() + wait_seconds
     last_error = None
     while True:
         try:
-            req = urllib.request.Request(url)
+            req = urllib.request.Request(url, headers=headers or {})
             with urllib.request.urlopen(req, timeout=timeout) as response:
                 return json.loads(response.read().decode())
         except (OSError, urllib.error.URLError, TimeoutError) as error:
@@ -5410,41 +5390,80 @@ def read_json_with_retry(url, timeout=5, wait_seconds=45):
 status = read_json_with_retry(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
 supervisor = status.get("supervisor") or {}
 active_id = supervisor.get("activeGenerationId")
-generation = (supervisor.get("generations") or {}).get(active_id) or {}
-active_remote_port = int(generation.get("remotePort") or 0)
-if not active_remote_port:
+if not active_id:
     print(json.dumps({"safe": True, "reason": "no-active-generation"}))
     raise SystemExit(0)
+generation = (supervisor.get("generations") or {}).get(active_id) or {}
+active_main_port = int(generation.get("mainPort") or 0)
+if not active_main_port:
+    print(json.dumps({
+        "safe": False,
+        "activeGenerationId": active_id,
+        "reason": "active-generation-main-port-unknown",
+    }))
+    raise SystemExit(0)
+config_path = (
+    os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH")
+    or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH")
+    or os.path.join(
+        os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser(
+            "~/Library/Application Support/Aglit AI/ipc"
+        ),
+        "sdk-ipc.json",
+    )
+)
+try:
+    with open(config_path, "r", encoding="utf-8") as handle:
+        sdk_token = str((json.load(handle) or {}).get("token") or "").strip()
+except (OSError, ValueError, TypeError) as error:
+    raise RuntimeError("active generation SDK credential unavailable; refusing cutover") from error
+if not sdk_token:
+    raise RuntimeError("active generation SDK credential unavailable; refusing cutover")
 drain = read_json_with_retry(
-    f"http://127.0.0.1:{active_remote_port}/__aglit/runtime/drain-status",
+    f"http://127.0.0.1:{active_main_port}/system/deploy/drain-status",
     wait_seconds=15,
+    headers={"x-aglit-sdk-authorization": sdk_token},
 )
 active_provider_invocations = int(drain.get("activeProviderInvocations") or 0)
 active_webrtc_sessions = int(drain.get("activeWebRtcSessions") or 0)
-active_provider_session_ids = [
-    str(session_id)
-    for session_id in (drain.get("activeProviderSessionIds") or drain.get("activeSessionIds") or [])
-    if isinstance(session_id, str) and session_id.strip()
-]
-awaiting_provider_session_ids = sorted(
-    {session_id for session_id in active_provider_session_ids if is_awaiting_user_session(session_id)}
-)
-provider_sessions_are_nonblocking = (
-    active_provider_invocations > 0
-    and len(active_provider_session_ids) > 0
-    and set(active_provider_session_ids).issubset(set(awaiting_provider_session_ids))
+active_task_runs = drain.get("activeTaskRuns") or []
+unknown_provider_linkages = int(drain.get("unknownProviderLinkages") or 0)
+safe = (
+    drain.get("success") is True
+    and active_provider_invocations == 0
+    and active_webrtc_sessions == 0
+    and len(active_task_runs) == 0
+    and unknown_provider_linkages == 0
 )
 print(json.dumps({
-    "safe": active_provider_invocations == 0 or provider_sessions_are_nonblocking,
+    "safe": safe,
     "activeGenerationId": active_id,
-    "activeRemotePort": active_remote_port,
+    "activeMainPort": active_main_port,
     "drain": drain,
-    "nonBlockingAwaitingSessionIds": awaiting_provider_session_ids,
+    "blockingReasons": [
+        reason
+        for reason, blocked in (
+            ("active-provider-invocations", active_provider_invocations > 0),
+            ("active-webrtc-sessions", active_webrtc_sessions > 0),
+            ("active-task-runs", len(active_task_runs) > 0),
+            ("unknown-provider-linkages", unknown_provider_linkages > 0),
+        )
+        if blocked
+    ],
 }))
 '''.encode('utf-8')
     result = supervisor_python(vm_name, [str(remote_port)], script, timeout=15)
     data = json.loads(result.stdout.decode('utf-8'))
     return bool(data.get('safe')), data
+
+def require_supervisor_safe_for_managed_cutover(vm_name, remote_port, action):
+    safe, evidence = supervisor_safe_for_managed_cutover(vm_name, remote_port)
+    if not safe:
+        raise RuntimeError(
+            f'refusing {action} while active work is attached: '
+            + json.dumps(evidence, sort_keys=True)
+        )
+    return evidence
 
 def stop_guest_managed_runtime_for_cutover(vm_name, app_path):
     tart_shell(
@@ -5814,6 +5833,63 @@ rm -f "$tmp_script"
         timeout=20,
     )
 
+def verify_guest_model_gateway(vm_name):
+    # Run before touching serving runtime/configuration. Liveness is not readiness:
+    # candidate reverse tunnels must never become production model dependencies.
+    script = b'''
+import ipaddress
+import json
+import os
+import urllib.parse
+import urllib.request
+
+config = os.path.expanduser('~/.aglit-ai/codex-proxy.env')
+if not os.path.isfile(config):
+    # Demo runtimes use the authenticated Aglit provider directly, without this signer.
+    # Their runtime readiness gates still apply; do not invent a second proxy dependency.
+    print(json.dumps({'signerGateApplicable': False, 'reason': 'no_standalone_signer'}))
+    raise SystemExit(0)
+with urllib.request.urlopen('http://127.0.0.1:49281/health', timeout=10) as response:
+    health = json.load(response)
+target = urllib.parse.urlsplit(health.get('targetBaseUrl') or '')
+host = (target.hostname or '').lower().rstrip('.')
+try:
+    ipaddress.ip_address(host)
+    numeric_host = True
+except ValueError:
+    numeric_host = False
+if (target.scheme != 'https' or not host or numeric_host or target.username or target.password
+        or target.port not in (None, 443) or target.path not in ('', '/') or target.query or target.fragment
+        or '.' not in host or host.endswith(('.localhost', '.local', '.internal', '.test', '.invalid', '.dev', '.trycloudflare.com'))):
+    raise RuntimeError('Production model gateway must be durable HTTPS DNS, not a candidate/local tunnel; refusing rollout')
+# Check the effective loaded route rather than a config file that the signer may not have loaded.
+request = urllib.request.Request('http://127.0.0.1:49281/backend-api/codex/responses',
+    data=json.dumps({'model': 'gpt-5.5', 'instructions': 'Reply with OK only.',
+        'input': [{'role': 'user', 'content': [{'type': 'input_text', 'text': 'Connectivity check. Reply OK.'}]}],
+        'stream': True, 'store': False}).encode(), headers={'Content-Type': 'application/json',
+        'User-Agent': 'aglit-managed-readiness/1.0'})
+completed = False
+with urllib.request.urlopen(request, timeout=45) as response:
+    if response.status != 200:
+        raise RuntimeError('Model response readiness failed; refusing rollout')
+    for line in response:
+        if not line.startswith(b'data: '):
+            continue
+        payload = line[6:].strip()
+        if payload == b'[DONE]':
+            break
+        event = json.loads(payload)
+        if event.get('type') in ('response.failed', 'response.incomplete', 'error'):
+            raise RuntimeError('Model stream failed; refusing rollout')
+        if event.get('type') == 'response.completed':
+            completed = event.get('response', {}).get('status') == 'completed'
+            break
+if not completed:
+    raise RuntimeError('Model stream ended without completed response; refusing rollout')
+print(json.dumps({'modelGatewayReady': True, 'gatewayHost': host, 'streamCompleted': True}))
+'''
+    tart_python(vm_name, [], script, timeout=75)
+
 def configure_guest_demo_model_provider(vm_name, guest):
     if guest.get('sourceAccess') != 'demo-only':
         return
@@ -5850,6 +5926,9 @@ def complete_guest_demo_replacement(vm_name, guest, generation_app_path, generat
         # The replacement generation is already healthy. Move the controller through
         # the existing verified handoff before refreshing its old canonical bundle.
         set_managed_supervisor_app_path(vm_name, generation_app_path)
+        require_supervisor_safe_for_managed_cutover(
+            vm_name, port, 'demo replacement supervisor restart'
+        )
         restart_supervisor(vm_name, port)
         verify_managed_supervisor_handoff(vm_name, port, generation_id, fingerprint)
         refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(
@@ -5857,6 +5936,9 @@ def complete_guest_demo_replacement(vm_name, guest, generation_app_path, generat
         )
         verify_guest_demo_isolation(vm_name, guest, target_app)
         set_managed_supervisor_app_path(vm_name, target_app)
+        require_supervisor_safe_for_managed_cutover(
+            vm_name, port, 'canonical supervisor restart'
+        )
         restart_supervisor(vm_name, port)
         verify_managed_supervisor_handoff(vm_name, port, generation_id, fingerprint)
     verify_guest_demo_isolation(vm_name, guest, target_app)
@@ -6529,6 +6611,7 @@ try:
             acquire_guest_deploy_lock(vm_name, slug, device_name)
             guest_lock_acquired = True
             active_guest_locks.add((vm_name, slug))
+            verify_guest_model_gateway(vm_name)
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
             verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
             configure_guest_demo_model_provider(vm_name, guest)
@@ -6798,6 +6881,14 @@ done''',
                     promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
+                        cutover_safe, cutover_evidence = supervisor_safe_for_managed_cutover(
+                            vm_name, supervisor_port
+                        )
+                        if not cutover_safe:
+                            raise RuntimeError(
+                                'refusing supervisor bootstrap while active work is attached: '
+                                + json.dumps(cutover_evidence, sort_keys=True)
+                            )
                         restart_supervisor(vm_name, supervisor_port)
                         handoff_status = verify_managed_supervisor_handoff(
                             vm_name,
@@ -6881,9 +6972,17 @@ done''',
                     # disruptive maintenance mode may recycle this stable listener.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
                     print(
-                        'supervisor code changed; restarting the LaunchAgent so the promoted '
-                        f'controller is live ({candidate_fingerprint})'
+                        'supervisor code changed; checking active work before replacing the '
+                        f'controller ({candidate_fingerprint})'
                     )
+                    cutover_safe, cutover_evidence = supervisor_safe_for_managed_cutover(
+                        vm_name, supervisor_port
+                    )
+                    if not cutover_safe:
+                        raise RuntimeError(
+                            'runtime generation is promoted, but controller restart is blocked by '
+                            'active work: ' + json.dumps(cutover_evidence, sort_keys=True)
+                        )
                     restart_supervisor(vm_name, supervisor_port)
                     verify_managed_supervisor_handoff(
                         vm_name,
@@ -9292,7 +9391,10 @@ print(json.dumps({'matches': actual == expected}))
         return
     if not allow_active_webrtc_promotion:
         raise RuntimeError('Managed workspace assignment changed; rerun with --allow-active-work-promotion for a controlled supervisor handoff')
-    print('Activating corrected managed workspace assignment through generation-preserving supervisor restart')
+    print('Checking active work before activating the corrected managed workspace assignment')
+    require_supervisor_safe_for_managed_cutover(
+        vm_name, remote_port, 'managed workspace supervisor restart'
+    )
     restart_supervisor(vm_name, remote_port)
     result = supervisor_python(vm_name, [str(remote_port), json.dumps(managed_workspace_ids)], script.encode('utf-8'), timeout=20)
     if json.loads(result.stdout.decode('utf-8').strip()).get('matches') is not True:
@@ -10122,6 +10224,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
         and int(capabilities.get('stableSdkHttpPublicationVersion') or 0) >= 2
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
+        and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
     )
 
 def reap_supervisor(vm_name, remote_port, force=False):
@@ -10152,43 +10255,19 @@ def supervisor_safe_for_managed_cutover(vm_name, remote_port):
     script = r'''
 import json
 import os
-import glob
 import sys
 import time
 import urllib.error
 import urllib.request
 
-def session_config_paths(session_id):
-    home = os.path.expanduser("~")
-    user_data = os.path.join(home, "Library", "Application Support", "Aglit AI")
-    return [
-        os.path.join(user_data, "sessions", session_id, "session-config.json"),
-        *glob.glob(os.path.join(user_data, "agents", "*", "sessions", session_id, "session-config.json")),
-    ]
-
-def is_awaiting_user_session(session_id):
-    if not isinstance(session_id, str) or not session_id.strip():
-        return False
-    for path in session_config_paths(session_id.strip()):
-        try:
-            with open(path, "r", encoding="utf-8") as handle:
-                config = json.load(handle)
-            if config.get("awaitingUserMessage") is True:
-                return True
-        except FileNotFoundError:
-            continue
-        except Exception:
-            continue
-    return False
-
 remote_port = int(sys.argv[1])
 
-def read_json_with_retry(url, timeout=5, wait_seconds=45):
+def read_json_with_retry(url, timeout=5, wait_seconds=45, headers=None):
     deadline = time.time() + wait_seconds
     last_error = None
     while True:
         try:
-            req = urllib.request.Request(url)
+            req = urllib.request.Request(url, headers=headers or {})
             with urllib.request.urlopen(req, timeout=timeout) as response:
                 return json.loads(response.read().decode())
         except (OSError, urllib.error.URLError, TimeoutError) as error:
@@ -10200,41 +10279,80 @@ def read_json_with_retry(url, timeout=5, wait_seconds=45):
 status = read_json_with_retry(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
 supervisor = status.get("supervisor") or {}
 active_id = supervisor.get("activeGenerationId")
-generation = (supervisor.get("generations") or {}).get(active_id) or {}
-active_remote_port = int(generation.get("remotePort") or 0)
-if not active_remote_port:
+if not active_id:
     print(json.dumps({"safe": True, "reason": "no-active-generation"}))
     raise SystemExit(0)
+generation = (supervisor.get("generations") or {}).get(active_id) or {}
+active_main_port = int(generation.get("mainPort") or 0)
+if not active_main_port:
+    print(json.dumps({
+        "safe": False,
+        "activeGenerationId": active_id,
+        "reason": "active-generation-main-port-unknown",
+    }))
+    raise SystemExit(0)
+config_path = (
+    os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH")
+    or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH")
+    or os.path.join(
+        os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser(
+            "~/Library/Application Support/Aglit AI/ipc"
+        ),
+        "sdk-ipc.json",
+    )
+)
+try:
+    with open(config_path, "r", encoding="utf-8") as handle:
+        sdk_token = str((json.load(handle) or {}).get("token") or "").strip()
+except (OSError, ValueError, TypeError) as error:
+    raise RuntimeError("active generation SDK credential unavailable; refusing cutover") from error
+if not sdk_token:
+    raise RuntimeError("active generation SDK credential unavailable; refusing cutover")
 drain = read_json_with_retry(
-    f"http://127.0.0.1:{active_remote_port}/__aglit/runtime/drain-status",
+    f"http://127.0.0.1:{active_main_port}/system/deploy/drain-status",
     wait_seconds=15,
+    headers={"x-aglit-sdk-authorization": sdk_token},
 )
 active_provider_invocations = int(drain.get("activeProviderInvocations") or 0)
 active_webrtc_sessions = int(drain.get("activeWebRtcSessions") or 0)
-active_provider_session_ids = [
-    str(session_id)
-    for session_id in (drain.get("activeProviderSessionIds") or drain.get("activeSessionIds") or [])
-    if isinstance(session_id, str) and session_id.strip()
-]
-awaiting_provider_session_ids = sorted(
-    {session_id for session_id in active_provider_session_ids if is_awaiting_user_session(session_id)}
-)
-provider_sessions_are_nonblocking = (
-    active_provider_invocations > 0
-    and len(active_provider_session_ids) > 0
-    and set(active_provider_session_ids).issubset(set(awaiting_provider_session_ids))
+active_task_runs = drain.get("activeTaskRuns") or []
+unknown_provider_linkages = int(drain.get("unknownProviderLinkages") or 0)
+safe = (
+    drain.get("success") is True
+    and active_provider_invocations == 0
+    and active_webrtc_sessions == 0
+    and len(active_task_runs) == 0
+    and unknown_provider_linkages == 0
 )
 print(json.dumps({
-    "safe": active_provider_invocations == 0 or provider_sessions_are_nonblocking,
+    "safe": safe,
     "activeGenerationId": active_id,
-    "activeRemotePort": active_remote_port,
+    "activeMainPort": active_main_port,
     "drain": drain,
-    "nonBlockingAwaitingSessionIds": awaiting_provider_session_ids,
+    "blockingReasons": [
+        reason
+        for reason, blocked in (
+            ("active-provider-invocations", active_provider_invocations > 0),
+            ("active-webrtc-sessions", active_webrtc_sessions > 0),
+            ("active-task-runs", len(active_task_runs) > 0),
+            ("unknown-provider-linkages", unknown_provider_linkages > 0),
+        )
+        if blocked
+    ],
 }))
 '''.encode('utf-8')
     result = supervisor_python(vm_name, [str(remote_port)], script, timeout=15)
     data = json.loads(result.stdout.decode('utf-8'))
     return bool(data.get('safe')), data
+
+def require_supervisor_safe_for_managed_cutover(vm_name, remote_port, action):
+    safe, evidence = supervisor_safe_for_managed_cutover(vm_name, remote_port)
+    if not safe:
+        raise RuntimeError(
+            f'refusing {action} while active work is attached: '
+            + json.dumps(evidence, sort_keys=True)
+        )
+    return evidence
 
 def stop_guest_managed_runtime_for_cutover(vm_name, app_path):
     tart_shell(
@@ -10595,6 +10713,63 @@ rm -f "$tmp_script"
         timeout=20,
     )
 
+def verify_guest_model_gateway(vm_name):
+    # Run before touching serving runtime/configuration. Liveness is not readiness:
+    # candidate reverse tunnels must never become production model dependencies.
+    script = b'''
+import ipaddress
+import json
+import os
+import urllib.parse
+import urllib.request
+
+config = os.path.expanduser('~/.aglit-ai/codex-proxy.env')
+if not os.path.isfile(config):
+    # Demo runtimes use the authenticated Aglit provider directly, without this signer.
+    # Their runtime readiness gates still apply; do not invent a second proxy dependency.
+    print(json.dumps({'signerGateApplicable': False, 'reason': 'no_standalone_signer'}))
+    raise SystemExit(0)
+with urllib.request.urlopen('http://127.0.0.1:49281/health', timeout=10) as response:
+    health = json.load(response)
+target = urllib.parse.urlsplit(health.get('targetBaseUrl') or '')
+host = (target.hostname or '').lower().rstrip('.')
+try:
+    ipaddress.ip_address(host)
+    numeric_host = True
+except ValueError:
+    numeric_host = False
+if (target.scheme != 'https' or not host or numeric_host or target.username or target.password
+        or target.port not in (None, 443) or target.path not in ('', '/') or target.query or target.fragment
+        or '.' not in host or host.endswith(('.localhost', '.local', '.internal', '.test', '.invalid', '.dev', '.trycloudflare.com'))):
+    raise RuntimeError('Production model gateway must be durable HTTPS DNS, not a candidate/local tunnel; refusing rollout')
+# Check the effective loaded route rather than a config file that the signer may not have loaded.
+request = urllib.request.Request('http://127.0.0.1:49281/backend-api/codex/responses',
+    data=json.dumps({'model': 'gpt-5.5', 'instructions': 'Reply with OK only.',
+        'input': [{'role': 'user', 'content': [{'type': 'input_text', 'text': 'Connectivity check. Reply OK.'}]}],
+        'stream': True, 'store': False}).encode(), headers={'Content-Type': 'application/json',
+        'User-Agent': 'aglit-managed-readiness/1.0'})
+completed = False
+with urllib.request.urlopen(request, timeout=45) as response:
+    if response.status != 200:
+        raise RuntimeError('Model response readiness failed; refusing rollout')
+    for line in response:
+        if not line.startswith(b'data: '):
+            continue
+        payload = line[6:].strip()
+        if payload == b'[DONE]':
+            break
+        event = json.loads(payload)
+        if event.get('type') in ('response.failed', 'response.incomplete', 'error'):
+            raise RuntimeError('Model stream failed; refusing rollout')
+        if event.get('type') == 'response.completed':
+            completed = event.get('response', {}).get('status') == 'completed'
+            break
+if not completed:
+    raise RuntimeError('Model stream ended without completed response; refusing rollout')
+print(json.dumps({'modelGatewayReady': True, 'gatewayHost': host, 'streamCompleted': True}))
+'''
+    tart_python(vm_name, [], script, timeout=75)
+
 def configure_guest_demo_model_provider(vm_name, guest):
     if guest.get('sourceAccess') != 'demo-only':
         return
@@ -10631,6 +10806,9 @@ def complete_guest_demo_replacement(vm_name, guest, generation_app_path, generat
         # The replacement generation is already healthy. Move the controller through
         # the existing verified handoff before refreshing its old canonical bundle.
         set_managed_supervisor_app_path(vm_name, generation_app_path)
+        require_supervisor_safe_for_managed_cutover(
+            vm_name, port, 'demo replacement supervisor restart'
+        )
         restart_supervisor(vm_name, port)
         verify_managed_supervisor_handoff(vm_name, port, generation_id, fingerprint)
         refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(
@@ -10638,6 +10816,9 @@ def complete_guest_demo_replacement(vm_name, guest, generation_app_path, generat
         )
         verify_guest_demo_isolation(vm_name, guest, target_app)
         set_managed_supervisor_app_path(vm_name, target_app)
+        require_supervisor_safe_for_managed_cutover(
+            vm_name, port, 'canonical supervisor restart'
+        )
         restart_supervisor(vm_name, port)
         verify_managed_supervisor_handoff(vm_name, port, generation_id, fingerprint)
     verify_guest_demo_isolation(vm_name, guest, target_app)
@@ -11307,6 +11488,7 @@ try:
             acquire_guest_deploy_lock(vm_name, slug, device_name)
             guest_lock_acquired = True
             active_guest_locks.add((vm_name, slug))
+            verify_guest_model_gateway(vm_name)
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
             verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
             configure_guest_demo_model_provider(vm_name, guest)
@@ -11573,6 +11755,14 @@ done''',
                     promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
+                        cutover_safe, cutover_evidence = supervisor_safe_for_managed_cutover(
+                            vm_name, supervisor_port
+                        )
+                        if not cutover_safe:
+                            raise RuntimeError(
+                                'refusing supervisor bootstrap while active work is attached: '
+                                + json.dumps(cutover_evidence, sort_keys=True)
+                            )
                         restart_supervisor(vm_name, supervisor_port)
                         handoff_status = verify_managed_supervisor_handoff(
                             vm_name,
@@ -11656,9 +11846,17 @@ done''',
                     # disruptive maintenance mode may recycle this stable listener.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
                     print(
-                        'supervisor code changed; restarting the LaunchAgent so the promoted '
-                        f'controller is live ({candidate_fingerprint})'
+                        'supervisor code changed; checking active work before replacing the '
+                        f'controller ({candidate_fingerprint})'
                     )
+                    cutover_safe, cutover_evidence = supervisor_safe_for_managed_cutover(
+                        vm_name, supervisor_port
+                    )
+                    if not cutover_safe:
+                        raise RuntimeError(
+                            'runtime generation is promoted, but controller restart is blocked by '
+                            'active work: ' + json.dumps(cutover_evidence, sort_keys=True)
+                        )
                     restart_supervisor(vm_name, supervisor_port)
                     verify_managed_supervisor_handoff(
                         vm_name,

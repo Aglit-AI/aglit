@@ -979,6 +979,41 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
+    it('keeps the initial scheduler task objective visible without exposing follow-up scaffolding', async () => {
+      const schedule = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+      const append = jest
+        .spyOn(chatTool, 'appendConversationEntry')
+        .mockImplementation(() => undefined);
+      try {
+        const result = await chatTool.execute(
+          {
+            action: 'send_message',
+            agent_id: 'test-agent',
+            create_session_id: 'scheduled-task-session',
+            message: 'Preserve active chats during deployment.',
+            completion_mode: 'queued',
+          } as any,
+          { sessionId: 'hidden', metadata: { taskId: 'original-task', taskRunId: 'original-run' } }
+        );
+        expect(result.isError).toBe(false);
+        expect(append).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            role: 'user',
+            content: 'Preserve active chats during deployment.',
+            metadata: expect.objectContaining({ sourceDetail: 'background_task_execution' }),
+          }),
+          expect.objectContaining({ sessionId: 'scheduled-task-session' })
+        );
+        expect(append.mock.calls[0][1].metadata?.hiddenFromConversation).not.toBe(true);
+      } finally {
+        schedule.mockRestore();
+        append.mockRestore();
+      }
+    });
+
     it('persists the manager author on the initial employee task message', async () => {
       const { withTaskContinuationAuthor } =
         await import('../../../../chat/task-continuation-author');

@@ -222,6 +222,8 @@ export const shouldPrimeRemoteSessionAuth = ({
 }): boolean => isScopedRemoteChat && primedSessionId !== sessionId;
 
 export const buildWebRtcViewerTargetKey = ({
+  agentId,
+  workspaceId,
   browserInteractionWindowId,
   browserTabId,
   deviceId,
@@ -235,6 +237,8 @@ export const buildWebRtcViewerTargetKey = ({
   streamType,
   windowId,
 }: {
+  agentId?: string | null;
+  workspaceId?: string | null;
   browserInteractionWindowId?: string | null;
   browserTabId?: string | number | null;
   deviceId?: string | null;
@@ -260,6 +264,8 @@ export const buildWebRtcViewerTargetKey = ({
   void speakerAudioEnabled;
   void windowId;
   return [
+    workspaceId ?? '',
+    agentId ?? '',
     deviceId ?? '',
     registeredDeviceId ?? '',
     sessionId,

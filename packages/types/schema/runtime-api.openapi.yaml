@@ -76,7 +76,55 @@ components:
       scheme: bearer
       description: Short-lived, single-action capability issued with a mobile notification
 
+    localSdk:
+      type: apiKey
+      in: header
+      name: x-aglit-sdk-authorization
+      description: Private localhost SDK credential. Routing identifiers and loopback headers do not grant access.
+
   schemas:
+    ChatViewedUpdateState:
+      type: object
+      additionalProperties: false
+      required: [participantKey, latestRevision, viewed, closed, canClose]
+      properties:
+        participantKey:
+          type: string
+          description: Opaque cache partition derived from the authenticated participant; never an authorization credential.
+        latestRevision:
+          type: string
+        viewed:
+          type: boolean
+        closed:
+          type: boolean
+        canClose:
+          type: boolean
+
+    LinkedTaskRunContinuitySnapshot:
+      type: object
+      additionalProperties: false
+      required: [taskId, taskStatus, runId, runStatus, chatSessionId]
+      properties:
+        taskId: { type: string }
+        taskStatus: { type: string }
+        runId: { type: [string, 'null'] }
+        runStatus: { type: string }
+        chatSessionId: { type: [string, 'null'] }
+
+    ProviderTaskLinkage:
+      type: object
+      additionalProperties: false
+      required: [agentId, sessionId, status]
+      properties:
+        agentId: { type: [string, 'null'] }
+        sessionId: { type: [string, 'null'] }
+        status: { type: string, enum: [linked, unlinked, unknown] }
+        reason:
+          type: string
+          enum: [provider_scope_missing, session_config_unavailable, task_missing, task_run_missing, task_lookup_unavailable]
+        taskRun:
+          $ref: '#/components/schemas/LinkedTaskRunContinuitySnapshot'
+
     EmployeeFileTransferReceipt:
       type: object
       additionalProperties: false
@@ -907,6 +955,135 @@ components:
 # =============================================================================
 
 paths:
+  /chats/{sessionId}/viewed-update:
+    get:
+      operationId: getChatViewedUpdate
+      summary: Read participant viewed state without acknowledging updates
+      description: Consolidated middleware authorizes the exact session and derives the participant. Identifiers never establish access.
+      tags: [Session]
+      security:
+        - oauth: []
+          twoFactor: []
+          requestSigning: []
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: agentId, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: deviceId, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: workspaceId, in: query, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        '200':
+          description: Current participant's durable viewed update state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatViewedUpdateState'
+        '401':
+          description: Authenticated participant required
+        '403':
+          description: Participant cannot access this session scope
+        '409':
+          description: Revision changed or an unread revision cannot be closed
+    post:
+      operationId: updateChatViewedUpdate
+      summary: Explicitly view or close the current meaningful update
+      description: Only direct participant interaction may acknowledge. Prefetch, hydration, background delivery and route mounting must use GET. Close preserves all chat and task history.
+      tags: [Session]
+      security:
+        - oauth: []
+          twoFactor: []
+          requestSigning: []
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: agentId, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: deviceId, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: workspaceId, in: query, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, revision, expectedParticipantKey]
+              properties:
+                action: { type: string, enum: [view, close] }
+                revision: { type: string }
+                expectedParticipantKey:
+                  type: string
+                  description: Concurrency precondition from GET; must match the authenticated participant and never selects an identity.
+      responses:
+        '200':
+          description: Current participant's durable viewed update state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatViewedUpdateState'
+        '401':
+          description: Authenticated participant required
+        '403':
+          description: Participant cannot access this session scope
+        '409':
+          description: Revision changed or an unread revision cannot be closed
+
+  /system/deploy/drain-status:
+    get:
+      operationId: getRuntimeDrainStatus
+      summary: Inspect authenticated active-work continuity before a managed runtime cutover
+      tags: [Session]
+      security:
+        - localSdk: []
+      responses:
+        '200':
+          description: Authenticated active-work continuity snapshot.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, generationId, activeProviderInvocations, activeProviderSessionIds, activeWebRtcSessions, activeWebRtcSessionIds, activeTaskRuns, providerTaskLinkages, unknownProviderLinkages, timestamp]
+                properties:
+                  success: { type: boolean, const: true }
+                  generationId: { type: [string, 'null'] }
+                  activeProviderInvocations: { type: integer, minimum: 0 }
+                  activeProviderSessionIds:
+                    type: array
+                    items: { type: string }
+                  activeWebRtcSessions: { type: integer, minimum: 0 }
+                  activeWebRtcSessionIds:
+                    type: array
+                    items: { type: string }
+                  activeTaskRuns:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LinkedTaskRunContinuitySnapshot'
+                  providerTaskLinkages:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProviderTaskLinkage'
+                  unknownProviderLinkages: { type: integer, minimum: 0 }
+                  timestamp: { type: string, format: date-time }
+        '401':
+          description: Missing or invalid local SDK credential. The response contains no runtime metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [error]
+                properties:
+                  error: { type: string, const: local_sdk_unauthorized }
+        '503':
+          description: Continuity state is unavailable and cutover must fail closed.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, error]
+                properties:
+                  success: { type: boolean, const: false }
+                  error: { type: string, const: runtime_drain_status_unavailable }
+
   /system/remote-desktop/realtime/publisher/orchestrate:
     post:
       operationId: orchestratePersistentRemoteDesktopPublisher

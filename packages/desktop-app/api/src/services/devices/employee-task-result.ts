@@ -61,7 +61,7 @@ export function scopeEmployeeTaskResult(
     ...(chatPath
       ? {
           content: [
-            ...result.content,
+            ...(Array.isArray(result.content) ? result.content : []),
             {
               type: 'text' as const,
               text: `Employee task conversation: [Open task chat](${chatPath}). Keep progress and follow-ups in this existing conversation.`,

@@ -95,6 +95,7 @@ import {
   ensurePersistentMiniStreamDestination,
   resolvePersistentLiveStreamSelection,
 } from '../live-stream/persistentLiveStreamSelection';
+import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
 import { desktopStreamTransitionName } from '../multi-chat/chatPresentationTransition';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
@@ -103,7 +104,6 @@ import {
   SKETCH_APP_NAME,
   SKETCH_WINDOW_NAME,
 } from '../sketch/sketchConstants';
-import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
 import { TextChatTimeline } from '../text/TextChatTimeline';
 import { resolvePendingApprovalRequest, resolvePendingToolReason } from '../utils/toolReason';
 import { ActivityStreamDialog } from './ActivityStreamDialog';
@@ -1240,8 +1240,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const sharedWorkspaceId = workspaceId ?? remoteRouteWorkspaceId;
   const { participants: sharedParticipants } = useAssignedStreamDevices({
     enabled: isOpen && Boolean(effectiveLiveMapSessionId),
-    sessionId: effectiveLiveMapSessionId, agentId,
-    workspaceId: sharedWorkspaceId, deviceId: effectiveRemoteDeviceId,
+    sessionId: effectiveLiveMapSessionId,
+    agentId,
+    workspaceId: sharedWorkspaceId,
+    deviceId: effectiveRemoteDeviceId,
   });
   const liveStreamMapRaw = useLiveStreamStore(state =>
     effectiveLiveMapSessionId ? (state.streams[effectiveLiveMapSessionId] ?? null) : null
@@ -3396,8 +3398,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (
           prev.some(
             entry =>
-              entry.sessionId === sessionId &&
-              entry.message.clientMessageId === clientMessageId
+              entry.sessionId === sessionId && entry.message.clientMessageId === clientMessageId
           )
         ) {
           return prev;
@@ -6981,6 +6982,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const timelinePane = (
     <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full overflow-hidden">
       <TextChatTimeline
+        deviceId={effectiveRemoteDeviceId}
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
         agentId={agentId}
         sessionProp={sessionForTimeline}
@@ -7750,8 +7752,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ? activityDialogStream
     : null;
   const shouldRenderExpandedStreamDialog = expandedDialogStream !== null;
-  const expandedStreamParticipant = sharedParticipants.find(participant => participant.sessionId === expandedDialogStream?.sessionId);
-  const terminalParticipant = sharedParticipants.find(participant => participant.sessionId === thumbnailTerminalSession?.sessionId);
+  const expandedStreamParticipant = sharedParticipants.find(
+    participant => participant.sessionId === expandedDialogStream?.sessionId
+  );
+  const terminalParticipant = sharedParticipants.find(
+    participant => participant.sessionId === thumbnailTerminalSession?.sessionId
+  );
   const expandedStreamDialog = shouldRenderExpandedStreamDialog ? (
     <ActivityStreamDialog
       isOpen={true}
@@ -7759,7 +7765,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       interactionBlocked={Boolean(
         !isPublicLayout && shouldShowApprovalDialog && effectivePendingApproval
       )}
-      sessionId={expandedDialogStream?.sessionId ?? resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId)}
+      sessionId={
+        expandedDialogStream?.sessionId ??
+        resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId)
+      }
       agentId={expandedStreamParticipant?.agentId ?? agentId ?? null}
       workspaceId={sharedWorkspaceId}
       deviceId={expandedStreamParticipant?.deviceId ?? effectiveRemoteDeviceId}
@@ -7773,11 +7782,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     <TerminalMirroringDialog
       isOpen={true}
       isPublicLayout={isSplitLayoutEnabled}
-      targetSessionId={terminalParticipant?.sessionId ?? resolveStreamSessionId(
-        sessionIdForStreams,
-        sessionForTimeline.id,
-        sessionId
-      )}
+      targetSessionId={
+        terminalParticipant?.sessionId ??
+        resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId)
+      }
       agentId={terminalParticipant?.agentId ?? agentId ?? null}
       workspaceId={sharedWorkspaceId}
       deviceId={terminalParticipant?.deviceId ?? effectiveRemoteDeviceId}

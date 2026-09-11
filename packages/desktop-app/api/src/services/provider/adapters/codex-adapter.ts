@@ -22,6 +22,7 @@ import type {
   InvocationStartPayload,
   PrepareSessionContext,
   ProcessExitResult,
+  ProviderEventPayload,
   ProviderAdapter,
   SanitizeArgsOptions,
   SanitizedArgs,
@@ -870,10 +871,9 @@ export class CodexAdapter implements ProviderAdapter {
         `model_reasoning_effort="${defaultSettings.reasoningEffort}"`
       );
     }
-    const hasServiceTierOverride = sanitizedProviderArgs.some(arg => /service_tier\s*=/i.test(arg));
-    if (!hasServiceTierOverride && defaultSettings.serviceTier) {
-      sanitizedProviderArgs.push('-c', `service_tier="${defaultSettings.serviceTier}"`);
-    }
+    // Enforce the workspace quota policy after inherited CLI/profile overrides.
+    sanitizedProviderArgs.push('-c', `service_tier="${defaultSettings.serviceTier}"`);
+    sanitizedProviderArgs.push('-c', 'features.fast_mode=false');
     if (bypassApprovals) {
       sanitizedProviderArgs.push(bypassFlag);
     }
@@ -1647,7 +1647,7 @@ class CodexInvocationRuntime {
   private codexPendingTool: CodexToolExecutionState | null = null;
   private readonly diagnosticFilter = createCodexDiagnosticFilter();
   private hasEmittedAssistantMessage = false;
-  private hasSpecificTurnFailureMessage = false;
+  private terminalTurnFailure: ProviderEventPayload | null = null;
   private terminalResponseDelivered = false;
   private lastAssistantMessageText: string | null = null;
   private finalAssistantMessageText: string | null = null;
@@ -1664,7 +1664,7 @@ class CodexInvocationRuntime {
 
     this.invocationStartedAtMs = Date.now();
     this.hasEmittedAssistantMessage = false;
-    this.hasSpecificTurnFailureMessage = false;
+    this.terminalTurnFailure = null;
     this.lastAssistantMessageText = null;
     this.finalAssistantMessageText = null;
     this.lastCodexThoughtText = null;
@@ -1959,6 +1959,15 @@ class CodexInvocationRuntime {
       });
     }
 
+    // Failed invocations cannot finalize the chat through a late final-answer event.
+    if (
+      this.terminalTurnFailure &&
+      (event.type === 'response_item' ||
+        (event.type === 'event_msg' && event.payload?.type === 'task_complete'))
+    ) {
+      return { handled: true };
+    }
+
     if (event.type === 'response_item' && event.payload && typeof event.payload === 'object') {
       const payload = event.payload as Record<string, unknown>;
       const phase = typeof payload.phase === 'string' ? payload.phase.trim().toLowerCase() : '';
@@ -2015,13 +2024,13 @@ class CodexInvocationRuntime {
     }
 
     // Handle turn.failed - this includes usage limit errors
-    if (event.type === 'turn.failed' && event.error) {
+    if (event.type === 'turn.failed') {
       const errorMessage =
         typeof event.error === 'string'
           ? event.error
-          : typeof event.error.message === 'string'
+          : typeof event.error?.message === 'string'
             ? event.error.message
-            : JSON.stringify(event.error);
+            : JSON.stringify(event.error) || 'Codex turn failed without error details.';
 
       verboseLog('❌ [Codex] Turn failed:', errorMessage);
 
@@ -2053,14 +2062,12 @@ class CodexInvocationRuntime {
       if (isUsageLimitError) {
         recordDelegatedRepairQuotaFailure(sessionId, 'codex');
       }
-      this.hasSpecificTurnFailureMessage = true;
-      safeWrite({
+      // The request handler owns bounded retries and final error delivery.
+      this.terminalTurnFailure = {
         type: isUsageLimitError ? 'provider_quota_exceeded' : 'provider_error',
-        provider: 'codex',
         message: userMessage,
         details: { error: errorMessage, metadata: quotaMetadata },
-        sessionId,
-      });
+      };
 
       return { handled: true };
     }
@@ -2105,16 +2112,18 @@ class CodexInvocationRuntime {
           content: Array.isArray(item.result?.content)
             ? item.result.content
                 .filter((block: { type?: string }) => block.type === 'text')
-                .map((block: { text?: string }) => block.text).join('\n')
+                .map((block: { text?: string }) => block.text)
+                .join('\n')
             : undefined,
           isError: item.result?.isError,
-        }) || (
-          item.result?._meta?.toolName === 'p1_system' &&
-          item.result?._meta?.action === 'respond_to_user' &&
-          item.result?.content?.some((block: { type?: string; text?: string }) =>
-            block.type === 'text' && block.text?.split('\n')[0] === 'Response delivered to the user.'
-          )
-        ))
+        }) ||
+          (item.result?._meta?.toolName === 'p1_system' &&
+            item.result?._meta?.action === 'respond_to_user' &&
+            item.result?.content?.some(
+              (block: { type?: string; text?: string }) =>
+                block.type === 'text' &&
+                block.text?.split('\n')[0] === 'Response delivered to the user.'
+            )))
       ) {
         this.terminalResponseDelivered = true;
         return { handled: true };
@@ -2248,13 +2257,7 @@ class CodexInvocationRuntime {
         }
         const itemPhase = typeof item.phase === 'string' ? item.phase.trim().toLowerCase() : '';
         const isFinalAnswer = itemPhase === 'final_answer';
-        if (
-          this.hasSpecificTurnFailureMessage &&
-          item.text.trim().toLowerCase() === 'sorry, something went wrong. please try again later.'
-        ) {
-          this.context.verboseLog(
-            'ℹ️ [CodexAdapter] Suppressed generic assistant error after specific turn.failed message.'
-          );
+        if (this.terminalTurnFailure) {
           return { handled: true };
         }
         if (!isFinalAnswer) {
@@ -2346,7 +2349,10 @@ class CodexInvocationRuntime {
       this.codexPendingTool = null;
     }
 
-    if (this.hasSpecificTurnFailureMessage || this.terminalResponseDelivered) {
+    if (this.terminalTurnFailure) {
+      return { providerEvent: this.terminalTurnFailure };
+    }
+    if (this.terminalResponseDelivered) {
       return undefined;
     }
 

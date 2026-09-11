@@ -1,6 +1,4 @@
-import fs from 'fs';
-import path from 'path';
-import { PathManager } from '../../utils/path-manager';
+import { readLocalSdkAuthorizationToken } from '../sdk/local-sdk-authorization';
 
 export type PersistentPublisherOrchestrationRequest = {
   agentId: string;
@@ -95,19 +93,6 @@ export const orchestrateLocalPersistentPublisher = async (
   return true;
 };
 
-const readLocalSdkToken = (): string | null => {
-  const configPath =
-    process.env.AGLIT_API_SDK_IPC_CONFIG_PATH?.trim() ||
-    process.env.AGLIT_SDK_IPC_CONFIG_PATH?.trim() ||
-    path.join(PathManager.getUserDataPath(), 'ipc', 'sdk-ipc.json');
-  try {
-    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { token?: unknown };
-    return typeof parsed.token === 'string' && parsed.token.trim() ? parsed.token.trim() : null;
-  } catch {
-    return null;
-  }
-};
-
 /**
  * Standalone dev API and Electron main are separate processes. Forward publisher lifecycle work
  * over the authenticated localhost bridge instead of relying on a process-local singleton.
@@ -119,7 +104,7 @@ export const orchestrateElectronBridgePersistentPublisher = async (
   if (process.env.NODE_ENV === 'production' || process.env.AGLIT_SUPERVISED_GENERATION === '1') {
     return false;
   }
-  const token = readLocalSdkToken();
+  const token = readLocalSdkAuthorizationToken();
   const port = Number.parseInt(process.env.ELECTRON_BRIDGE_PORT || '', 10);
   if (!token || !Number.isFinite(port) || port <= 0) {
     return false;

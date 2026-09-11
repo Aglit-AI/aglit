@@ -77,10 +77,10 @@ import {
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import { INITIAL_LATEST_TOOL_EXECUTION_LIMIT } from '../constants/sessionHistoryPagination';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
+import { useChatViewedUpdate } from '../hooks/useChatViewedUpdate';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useWorkspace } from '../hooks/useWorkspace';
-import { resolveAuthenticatedConversationAgentId } from '../utils/remoteConversationIdentity';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from '../hooks/useWorkspaceBranding';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore';
@@ -88,7 +88,10 @@ import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextSt
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
-import { deriveSessionActivityState, useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import {
+  deriveSessionActivityState,
+  useSessionStreamingStore,
+} from '../stores/sessionStreamingStore';
 import {
   type MiniChatDescriptor,
   resolveMiniChatTitle,
@@ -101,6 +104,7 @@ import {
   conflictsWithConcreteRemoteChatSession,
   resolveRemoteChatSessionId,
 } from '../utils/remoteChatRouteSession';
+import { resolveAuthenticatedConversationAgentId } from '../utils/remoteConversationIdentity';
 import { getRemoteNewChatLaunchRetryDelay } from '../utils/remoteNewChatLaunchRetry';
 import {
   notifyRemoteChatSessionChanged,
@@ -1294,7 +1298,9 @@ export function RemoteChatPage({
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const authenticatedScopeAgentId = resolveAuthenticatedConversationAgentId(
-    remoteResolvedContext, remoteRouteDeviceId, remoteRouteWorkspaceId
+    remoteResolvedContext,
+    remoteRouteDeviceId,
+    remoteRouteWorkspaceId
   );
   const remoteRouteAgentId = useRemoteRouteStore(state => state.agentId);
   const remoteRouteSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
@@ -1386,11 +1392,13 @@ export function RemoteChatPage({
       const resolvedEmployeeName = employeeName?.trim();
       return {
         ...existing,
-        participants: chatParticipants?.length ? chatParticipants : resolvedEmployeeName
-          ? existing.participants.map((participant, index) =>
-              index === 0 ? { ...participant, name: resolvedEmployeeName } : participant
-            )
-          : existing.participants,
+        participants: chatParticipants?.length
+          ? chatParticipants
+          : resolvedEmployeeName
+            ? existing.participants.map((participant, index) =>
+                index === 0 ? { ...participant, name: resolvedEmployeeName } : participant
+              )
+            : existing.participants,
         taskId: existing.taskId?.trim() || taskId,
         ticketLabel: existing.ticketLabel?.trim() || ticketLabel,
         requestedByEmail: existing.requestedByEmail?.trim() || requestedByEmail,
@@ -1408,7 +1416,9 @@ export function RemoteChatPage({
       agentId,
       title: title.title,
       hasExplicitTitle: title.hasExplicitTitle,
-      participants: chatParticipants?.length ? chatParticipants : [{ id: agentId, name: participantName }],
+      participants: chatParticipants?.length
+        ? chatParticipants
+        : [{ id: agentId, name: participantName }],
       taskId,
       ticketLabel,
       requestedByEmail,
@@ -1429,6 +1439,7 @@ export function RemoteChatPage({
     sessionIdParam,
     floatingChatViewport,
   ]);
+  const compactViewedUpdate = useChatViewedUpdate(compactDockChat);
   const handleMinimizeCompactChat = useCallback((chat: MiniChatDescriptor) => {
     minimizeMiniChatSession(chat);
   }, []);
@@ -5459,6 +5470,12 @@ export function RemoteChatPage({
           return;
         }
         if (conversation) {
+          const loadedSessionId = typeof conversation.id === 'string' ? conversation.id.trim() : '';
+          if (loadedSessionId !== sessionIdParam.trim()) {
+            throw new Error(
+              `conversation_identity_mismatch: requested ${sessionIdParam}, received ${loadedSessionId || 'missing'}`
+            );
+          }
           const normalizedConversation = {
             ...conversation,
             agentName:
@@ -5560,7 +5577,11 @@ export function RemoteChatPage({
         const effectiveId = (
           resolveRemoteConversationAgentId(
             window.location.pathname,
-            derivedPathId || remoteRouteAgentId || authenticatedScopeAgentId || agentId || readInjectedAgentId(),
+            derivedPathId ||
+              remoteRouteAgentId ||
+              authenticatedScopeAgentId ||
+              agentId ||
+              readInjectedAgentId(),
             workspaceFallbackAgentId
           ) || ''
         ).trim();
@@ -6221,7 +6242,14 @@ export function RemoteChatPage({
         onSuccess={handleLoginSuccess}
       />
       {hasMainContent ? (
-        <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
+        <main
+          className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden"
+          onClickCapture={event => {
+            if (compactDockChat && !(event.target as HTMLElement).closest('button')) {
+              void useWebChatDockStore.getState().viewChatUpdate(compactDockChat);
+            }
+          }}
+        >
           <ChatDialog
             key={remoteChatDialogKey}
             isOpen={true}
@@ -6270,10 +6298,18 @@ export function RemoteChatPage({
               compactDockChat ? (
                 <CompactChatHeader
                   chat={compactDockChat}
-                  active={deriveSessionActivityState(activeSessions[compactDockChat.sessionId] ?? {}).isRunActive ||
-                    compactDockChat.participants.some(participant => participant.isActive)}
+                  attention={compactViewedUpdate && !compactViewedUpdate.viewed ? 'reply' : null}
+                  active={
+                    deriveSessionActivityState(activeSessions[compactDockChat.sessionId] ?? {})
+                      .isRunActive ||
+                    compactDockChat.participants.some(participant => participant.isActive)
+                  }
                   onMinimize={floatingChatViewport ? handleMinimizeCompactChat : undefined}
-                  onClose={floatingChatViewport ? handleCloseCompactChat : undefined}
+                  onClose={
+                    floatingChatViewport && compactViewedUpdate?.canClose === true
+                      ? handleCloseCompactChat
+                      : undefined
+                  }
                 />
               ) : undefined
             }

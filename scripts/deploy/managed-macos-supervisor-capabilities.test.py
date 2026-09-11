@@ -4,7 +4,7 @@ import json
 import tempfile
 import textwrap
 from contextlib import redirect_stdout
-from unittest.mock import patch, Mock
+from unittest.mock import patch, Mock, mock_open
 import unittest
 from pathlib import Path
 
@@ -33,6 +33,7 @@ class SupervisorAdoptionTest(unittest.TestCase):
             'stableSdkHttpPublicationVersion': 2,
             'managedChromeExtensionReadinessVersion': 2,
             'retiredGenerationProfileRetentionVersion': 1,
+            'activeWorkCutoverContinuityVersion': 1,
         }
 
     def accepted(self, gate, capabilities):
@@ -115,6 +116,91 @@ class SupervisorAdoptionTest(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     exec(textwrap.dedent(block), namespace)
                 self.assertEqual(restore.call_count, 0 if verified else 1)
+
+    def test_cutover_gate_blocks_every_active_continuity_surface(self):
+        source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
+        scripts = re.findall(
+            r"def supervisor_safe_for_managed_cutover\(.*?script = r'''(.*?)'''\.encode",
+            source,
+            re.DOTALL,
+        )
+        self.assertEqual(len(scripts), 2)
+
+        status = {
+            'supervisor': {
+                'activeGenerationId': 'baseline',
+                'generations': {'baseline': {'mainPort': 49117}},
+            }
+        }
+
+        def response(payload):
+            value = Mock()
+            value.__enter__ = Mock(return_value=value)
+            value.__exit__ = Mock(return_value=False)
+            value.read.return_value = json.dumps(payload).encode()
+            return value
+
+        cases = (
+            {'success': True, 'activeProviderInvocations': 1,
+             'activeProviderSessionIds': ['waiting-session']},
+            {'success': True, 'activeWebRtcSessions': 1,
+             'activeWebRtcSessionIds': ['desktop-session']},
+            {'success': True, 'activeTaskRuns': [{'taskId': 'task', 'runId': 'run'}]},
+            {'success': True, 'unknownProviderLinkages': 1,
+             'providerTaskLinkages': [{'status': 'unknown'}]},
+            {'success': False},
+        )
+        for script in scripts:
+            for drain in cases:
+                output = io.StringIO()
+                with patch('sys.argv', ['cutover', '49118']), patch(
+                    'urllib.request.urlopen',
+                    side_effect=[response(status), response(drain)],
+                ), patch('builtins.open', mock_open(read_data=json.dumps({
+                    'token': 'private-fixture',
+                }))), redirect_stdout(output):
+                    exec(script, {})
+                self.assertFalse(json.loads(output.getvalue())['safe'], drain)
+
+    def test_cutover_gate_allows_only_a_fully_drained_runtime(self):
+        source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
+        scripts = re.findall(
+            r"def supervisor_safe_for_managed_cutover\(.*?script = r'''(.*?)'''\.encode",
+            source,
+            re.DOTALL,
+        )
+        status = {
+            'supervisor': {
+                'activeGenerationId': 'baseline',
+                'generations': {'baseline': {'mainPort': 49117}},
+            }
+        }
+        drain = {
+            'success': True,
+            'activeProviderInvocations': 0,
+            'activeWebRtcSessions': 0,
+            'activeTaskRuns': [],
+        }
+        for script in scripts:
+            responses = []
+            for payload in (status, drain):
+                value = Mock()
+                value.__enter__ = Mock(return_value=value)
+                value.__exit__ = Mock(return_value=False)
+                value.read.return_value = json.dumps(payload).encode()
+                responses.append(value)
+            output = io.StringIO()
+            urlopen = Mock(side_effect=responses)
+            with patch('sys.argv', ['cutover', '49118']), patch(
+                'urllib.request.urlopen', urlopen
+            ), patch('builtins.open', mock_open(read_data=json.dumps({
+                'token': 'private-fixture',
+            }))), redirect_stdout(output):
+                exec(script, {})
+            self.assertTrue(json.loads(output.getvalue())['safe'])
+            drain_request = urlopen.call_args_list[1].args[0]
+            self.assertEqual(drain_request.full_url, 'http://127.0.0.1:49117/system/deploy/drain-status')
+            self.assertEqual(drain_request.get_header('X-aglit-sdk-authorization'), 'private-fixture')
 
 
 if __name__ == '__main__':

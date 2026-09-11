@@ -32,8 +32,7 @@ type AttentionNotification = {
   data?: unknown;
 };
 
-const readString = (value: unknown): string =>
-  typeof value === 'string' ? value.trim() : '';
+const readString = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
 const resolveAttentionKind = (
   notificationType: string,
@@ -119,9 +118,7 @@ export function useWebChatAttentionNotifications(options: {
         });
         return;
       }
-      if (
-        (expectedWorkspaceId && workspaceId !== expectedWorkspaceId)
-      ) {
+      if (expectedWorkspaceId && workspaceId !== expectedWorkspaceId) {
         console.info('[WebChatAttention] Ignored notification outside the active scope', {
           notificationType,
           sessionId,
@@ -172,7 +169,7 @@ export function useWebChatAttentionNotifications(options: {
           deviceId: deviceId || null,
           hasExplicitTitle: false,
           returnView: taskId ? 'tasks' : 'new-chat',
-          minimized: false,
+          minimized: attentionKind === 'task',
         },
         {
           eventKey: buildEventKey(notification, data, occurredAt),
