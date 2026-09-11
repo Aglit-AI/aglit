@@ -2023,6 +2023,10 @@ components:
       additionalProperties: true
       required: [id, name, status, trigger, sequence, createdAt, updatedAt]
       properties:
+        complexity:
+          type: string
+          enum: [low, medium, high]
+          description: "Reasoning complexity, independent of urgency or task size. Low (default): straightforward feature work or summarizing multiple websites. Medium: complicated debugging or a difficult PhD-level proof. High: frontier research, a novel concept or an original PhD-level contribution. Split large work into bounded outcomes at every level."
         schemaVersion:
           type: integer
           enum: [1]
@@ -2201,6 +2205,10 @@ components:
       additionalProperties: true
       required: [name, trigger, sequence]
       properties:
+        complexity:
+          type: string
+          enum: [low, medium, high]
+          description: "Reasoning complexity, independent of urgency or task size. Low (default): straightforward feature work or summarizing multiple websites. Medium: complicated debugging or a difficult PhD-level proof. High: frontier research, a novel concept or an original PhD-level contribution. Split large work into bounded outcomes at every level."
         name:
           type: string
         description:
@@ -2269,6 +2277,10 @@ components:
       type: object
       additionalProperties: true
       properties:
+        complexity:
+          type: string
+          enum: [low, medium, high]
+          description: "Reasoning complexity, independent of urgency or task size. Low (default): straightforward feature work or summarizing multiple websites. Medium: complicated debugging or a difficult PhD-level proof. High: frontier research, a novel concept or an original PhD-level contribution. Split large work into bounded outcomes at every level."
         name:
           type: string
         description:

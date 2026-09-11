@@ -78,3 +78,27 @@ test('runtime reports accept canonical run state and reject unknown state or sco
     /Unsupported delegated task arguments/
   );
 });
+
+test('delegated complexity is explicit and rejects unsupported levels', () => {
+  const request = (action: string, complexity: unknown) => ({
+    method: 'tools/call',
+    delegation: scope,
+    params: {
+      name: 'p1_task',
+      arguments: {
+        action,
+        ...(action === 'create' ? { name: 'Bound an outcome' } : { taskId: scope.employeeTaskId }),
+        complexity,
+      },
+    },
+  });
+  for (const action of ['create', 'update']) {
+    for (const complexity of ['low', 'medium', 'high']) {
+      assert.equal(
+        parseEmployeeTaskRequest(request(action, complexity)).params.arguments.complexity,
+        complexity
+      );
+    }
+    assert.throws(() => parseEmployeeTaskRequest(request(action, 'extreme')), /complexity/);
+  }
+});

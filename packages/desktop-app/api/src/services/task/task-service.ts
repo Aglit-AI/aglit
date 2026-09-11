@@ -149,6 +149,7 @@ type ManagedTaskRuntimeState = {
   latestRunChatSessionId?: string;
   status?: TaskStatus;
   priority?: Task['priority'];
+  complexity?: Task['complexity'];
   resolution?: Task['resolution'];
   resolutionNote?: string;
   updatedAt: string;
@@ -799,6 +800,12 @@ function toOptionalSystemTaskKey(value: unknown): string | undefined {
   return normalized ?? undefined;
 }
 
+function taskComplexity(value: unknown): NonNullable<Task['complexity']> {
+  if (value === undefined) return 'low';
+  if (value === 'low' || value === 'medium' || value === 'high') return value;
+  throw new Error('Task complexity must be low, medium, or high');
+}
+
 function toOptionalTaskPriority(value: unknown): Task['priority'] | undefined {
   const normalized =
     typeof value === 'number' && Number.isInteger(value) ? `p${value}` : toTrimmedString(value);
@@ -1204,22 +1211,23 @@ export class TaskService {
       this.taskListComputations.set(cacheKey, computation);
     }
 
-    let promise: Promise<Task[]>;
-    promise = this.withTaskListTimeout(computation, cacheKey).catch(error => {
-      const current = this.taskListCache.get(cacheKey);
-      if (current && current.promise === promise) {
-        if (current.tasks.length > 0) {
-          this.setTaskListCacheEntry(cacheKey, {
-            tasks: current.tasks,
-            expiresAt: Date.now() + Math.min(TASK_LIST_CACHE_TTL_MS, 2_000),
-          });
-          return current.tasks;
-        } else {
-          this.taskListCache.delete(cacheKey);
+    const promise: Promise<Task[]> = this.withTaskListTimeout(computation, cacheKey).catch(
+      error => {
+        const current = this.taskListCache.get(cacheKey);
+        if (current && current.promise === promise) {
+          if (current.tasks.length > 0) {
+            this.setTaskListCacheEntry(cacheKey, {
+              tasks: current.tasks,
+              expiresAt: Date.now() + Math.min(TASK_LIST_CACHE_TTL_MS, 2_000),
+            });
+            return current.tasks;
+          } else {
+            this.taskListCache.delete(cacheKey);
+          }
         }
+        throw error;
       }
-      throw error;
-    });
+    );
 
     this.setTaskListCacheEntry(cacheKey, {
       tasks: cached?.tasks ?? [],
@@ -1447,7 +1455,8 @@ export class TaskService {
 
     // An execution replica uses the manager's ticket; never allocate or repair one locally.
     if (task.delegatedExecution?.role === 'employee') {
-      if (!existingTicketId || !resolvedExistingTicketNumber) throw new Error('Manager ticket is missing');
+      if (!existingTicketId || !resolvedExistingTicketNumber)
+        throw new Error('Manager ticket is missing');
       return { ...task, ticketId: existingTicketId, ticketNumber: resolvedExistingTicketNumber };
     }
     if (existingTicketId && resolvedExistingTicketNumber) {
@@ -2081,6 +2090,9 @@ export class TaskService {
       ...task,
       ...(runtime.status !== undefined ? { status: runtime.status } : {}),
       ...(runtime.priority !== undefined ? { priority: runtime.priority } : {}),
+      ...(runtime.complexity !== undefined
+        ? { complexity: taskComplexity(runtime.complexity) }
+        : {}),
       ...(runtime.resolution !== undefined ? { resolution: runtime.resolution } : {}),
       ...(runtime.resolutionNote !== undefined ? { resolutionNote: runtime.resolutionNote } : {}),
       ...(runtime.nextRunAt !== undefined ? { nextRunAt: runtime.nextRunAt } : {}),
@@ -2797,7 +2809,8 @@ export class TaskService {
     const scopedWorkspaceId = toTrimmedString(options?.workspaceId) ?? undefined;
     const defaultWorkspaceId = toTrimmedString(options?.defaultWorkspaceId) ?? undefined;
     if (scopedWorkspaceId) {
-      const { migrateCanonicalManagerTaskReceipts } = await import('../devices/canonical-employee-task');
+      const { migrateCanonicalManagerTaskReceipts } =
+        await import('../devices/canonical-employee-task');
       await migrateCanonicalManagerTaskReceipts(this, this.storageManager, scopedWorkspaceId);
     }
     appendTaskServiceDebugLog('list_tasks.compute.start', {
@@ -3290,16 +3303,22 @@ export class TaskService {
     };
   }
 
-  async createTask(payload: CreateTaskRequest, trustedIdentity?: {
-    taskId: string;
-    ticketId?: string;
-    ticketNumber?: number;
-    delegatedExecution?: NonNullable<Task['delegatedExecution']>;
-  }): Promise<Task> {
+  async createTask(
+    payload: CreateTaskRequest,
+    trustedIdentity?: {
+      taskId: string;
+      ticketId?: string;
+      ticketNumber?: number;
+      delegatedExecution?: NonNullable<Task['delegatedExecution']>;
+    }
+  ): Promise<Task> {
     // Only authenticated employee-task admission supplies a preallocated identity.
     // Public task payloads cannot select or overwrite an existing task record.
     const id = trustedIdentity?.taskId ?? randomUUID();
-    if (trustedIdentity && (!/^et-[a-f0-9]{40}$/.test(id) || await this.getTaskForExecution(id))) {
+    if (
+      trustedIdentity &&
+      (!/^et-[a-f0-9]{40}$/.test(id) || (await this.getTaskForExecution(id)))
+    ) {
       throw new Error('Delegated task identity is invalid or already exists');
     }
     const now = new Date().toISOString();
@@ -3320,8 +3339,12 @@ export class TaskService {
 
     const taskWithoutTicket: Task = {
       id: ensureTaskId(id),
-      ...(trustedIdentity?.delegatedExecution ? { delegatedExecution: trustedIdentity.delegatedExecution } : {}),
-      ...(trustedIdentity?.ticketId ? { ticketId: trustedIdentity.ticketId, ticketNumber: trustedIdentity.ticketNumber } : {}),
+      ...(trustedIdentity?.delegatedExecution
+        ? { delegatedExecution: trustedIdentity.delegatedExecution }
+        : {}),
+      ...(trustedIdentity?.ticketId
+        ? { ticketId: trustedIdentity.ticketId, ticketNumber: trustedIdentity.ticketNumber }
+        : {}),
       name: payload.name || 'Untitled Task',
       description: payload.description || '',
       categories: normalizeTaskCategories(payload.categories),
@@ -3344,6 +3367,7 @@ export class TaskService {
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
       ...(priority ? { priority } : {}),
+      complexity: taskComplexity(payload.complexity),
       ...(resolution ? { resolution } : {}),
       ...(resolutionNote ? { resolutionNote } : {}),
       trigger: normalizeTaskTriggers(payload.trigger ?? this.createDefaultTrigger()),
@@ -3355,9 +3379,13 @@ export class TaskService {
       lastRunAt: undefined,
       nextRunAt: undefined,
     };
-    if (trustedIdentity?.delegatedExecution?.role === 'employee' &&
-        (!trustedIdentity.ticketId || !Number.isSafeInteger(trustedIdentity.ticketNumber) ||
-          trustedIdentity.ticketNumber! < 1 || !trustedIdentity.ticketId.endsWith(`-${trustedIdentity.ticketNumber}`))) {
+    if (
+      trustedIdentity?.delegatedExecution?.role === 'employee' &&
+      (!trustedIdentity.ticketId ||
+        !Number.isSafeInteger(trustedIdentity.ticketNumber) ||
+        trustedIdentity.ticketNumber! < 1 ||
+        !trustedIdentity.ticketId.endsWith(`-${trustedIdentity.ticketNumber}`))
+    ) {
       throw new Error('Employee execution requires a canonical manager ticket');
     }
     const task = await this.assignTaskTicketFields(taskWithoutTicket, {
@@ -3389,26 +3417,49 @@ export class TaskService {
     const task = await this.getTaskForExecution(taskId);
     if (!task || task.id !== execution.taskId) throw new Error('Delegated task linkage is missing');
     const existing = task.delegatedExecution;
-    const ownershipKeys = ['role', 'managerEmployeeId', 'managerDeviceId', 'managerAgentId', 'employeeId',
-      'employeeDeviceId', 'employeeAgentId', 'taskId', 'originSessionId'] as const;
+    const ownershipKeys = [
+      'role',
+      'managerEmployeeId',
+      'managerDeviceId',
+      'managerAgentId',
+      'employeeId',
+      'employeeDeviceId',
+      'employeeAgentId',
+      'taskId',
+      'originSessionId',
+    ] as const;
     if (existing && ownershipKeys.some(key => existing[key] !== execution[key])) {
       throw new Error('Delegated task ownership cannot change');
     }
-    if (ticket && (execution.role !== 'employee' || !Number.isSafeInteger(ticket.ticketNumber) ||
-        ticket.ticketNumber < 1 || !/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(ticket.ticketId) ||
-        !ticket.ticketId.endsWith(`-${ticket.ticketNumber}`))) throw new Error('Invalid manager ticket linkage');
+    if (
+      ticket &&
+      (execution.role !== 'employee' ||
+        !Number.isSafeInteger(ticket.ticketNumber) ||
+        ticket.ticketNumber < 1 ||
+        !/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(ticket.ticketId) ||
+        !ticket.ticketId.endsWith(`-${ticket.ticketNumber}`))
+    )
+      throw new Error('Invalid manager ticket linkage');
     if (existing?.role === 'employee' && ticket && task.ticketId !== ticket.ticketId) {
       throw new Error('Canonical manager ticket cannot change');
     }
     const linked: Task = {
       ...task,
       ...(ticket ?? {}),
-      delegatedExecution: { ...existing, ...execution,
-        ...(ticket && task.ticketId && task.ticketId !== ticket.ticketId ? { legacyTicketId: task.ticketId } : {}) },
+      delegatedExecution: {
+        ...existing,
+        ...execution,
+        ...(ticket && task.ticketId && task.ticketId !== ticket.ticketId
+          ? { legacyTicketId: task.ticketId }
+          : {}),
+      },
       updatedAt: new Date().toISOString(),
     };
-    if (JSON.stringify(linked.delegatedExecution) === JSON.stringify(task.delegatedExecution) &&
-        linked.ticketId === task.ticketId && linked.ticketNumber === task.ticketNumber) {
+    if (
+      JSON.stringify(linked.delegatedExecution) === JSON.stringify(task.delegatedExecution) &&
+      linked.ticketId === task.ticketId &&
+      linked.ticketNumber === task.ticketNumber
+    ) {
       if (ticket) await this.adoptDelegatedSessionTicket(task);
       return task;
     }
@@ -3422,12 +3473,20 @@ export class TaskService {
 
   private async adoptDelegatedSessionTicket(task: Task): Promise<void> {
     const runs = await this.listTaskRuns(task.id);
-    const changedSessions = await adoptEmployeeTaskSessionTicket(this.storageManager.userDataPath, task, runs);
+    const changedSessions = await adoptEmployeeTaskSessionTicket(
+      this.storageManager.userDataPath,
+      task,
+      runs
+    );
     for (const sessionId of changedSessions) {
       const run = runs.find(entry => entry.chatSessionId === sessionId);
       if (!run) continue;
       broadcastSessionEventGlobally(sessionId, task.delegatedExecution!.employeeAgentId, {
-        type: 'task_update', taskId: task.id, task, run, status: run.status,
+        type: 'task_update',
+        taskId: task.id,
+        task,
+        run,
+        status: run.status,
         timestamp: new Date().toISOString(),
       });
     }
@@ -3649,6 +3708,7 @@ export class TaskService {
           key !== 'status' &&
           key !== 'chatSessionId' &&
           key !== 'priority' &&
+          key !== 'complexity' &&
           key !== 'resolution' &&
           key !== 'resolutionNote'
       );
@@ -3681,6 +3741,9 @@ export class TaskService {
         ...runtime,
         status: nextStatus,
         ...(updates.nextRunAt !== undefined ? { nextRunAt: updates.nextRunAt ?? undefined } : {}),
+        ...(updates.complexity !== undefined
+          ? { complexity: taskComplexity(updates.complexity) }
+          : {}),
         ...(updateRecord.priority !== undefined
           ? { priority: toOptionalTaskPriority(updateRecord.priority) }
           : {}),
@@ -3815,6 +3878,7 @@ export class TaskService {
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
       priority,
+      complexity: taskComplexity(updates.complexity ?? existing.complexity),
       resolution,
       resolutionNote,
       trigger: normalizeTaskTriggers(updates.trigger ?? existing.trigger),

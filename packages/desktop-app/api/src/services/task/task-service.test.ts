@@ -181,6 +181,23 @@ describe('TaskService email trigger runtime state', () => {
     jest.restoreAllMocks();
   });
 
+  it('persists task complexity, defaults low, and preserves it on unrelated updates', async () => {
+    const task = await taskService.createTask({
+      name: 'Bound an outcome',
+      status: 'paused',
+    } as any);
+    expect(task.complexity).toBe('low');
+    await taskService.updateTask(task.id, { complexity: 'medium' });
+    await taskService.updateTask(task.id, { description: 'Keep the accepted scope' });
+    expect((await taskService.getTaskForExecution(task.id))?.complexity).toBe('medium');
+    await taskService.updateTask(task.id, { complexity: 'high' });
+    expect((await taskService.getTaskForExecution(task.id))?.complexity).toBe('high');
+    await expect(taskService.updateTask(task.id, { complexity: 'extreme' } as any)).rejects.toThrow(
+      'Task complexity'
+    );
+    expect((await taskService.getTaskForExecution(task.id))?.complexity).toBe('high');
+  });
+
   it('normalizes legacy completed run statuses to succeeded at the storage boundary', async () => {
     const task = await taskService.createTask({
       name: 'Normalize completed run',

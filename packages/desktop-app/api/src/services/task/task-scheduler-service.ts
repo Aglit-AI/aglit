@@ -8328,6 +8328,11 @@ export class TaskSchedulerService {
     const isNativeOpenUrl = scheduledToolId === NATIVE_BROWSER_OPEN_URL_TOOL_ID;
     const action = typeof toolArgs.action === 'string' ? toolArgs.action.trim().toLowerCase() : '';
     const isChatSendMessage = scheduledToolId === TOOL_IDS.chat && action === 'send_message';
+    if (isChatSendMessage) {
+      // Task complexity owns effort on every launch/resume; legacy tasks default to low.
+      // Provider translation remains in the shared chat/provider path.
+      toolArgs.reasoning_effort = task.complexity ?? 'low';
+    }
     const configuredCreateSessionId =
       coerceOptionalString(resolvedTaskArgs.createSessionId) ??
       coerceOptionalString(resolvedTaskArgs.create_session_id);
@@ -8610,6 +8615,7 @@ export class TaskSchedulerService {
           {
             action: 'send_message',
             agent_id: seedAgentId,
+            reasoning_effort: task.complexity ?? 'low',
             session_id: ensuredTaskSessionId,
             focus: openWindowedChat,
             message: `[Task automation session] Task "${task.name}" run ${context.runId} started. Use this session id for all related follow-up actions.`,

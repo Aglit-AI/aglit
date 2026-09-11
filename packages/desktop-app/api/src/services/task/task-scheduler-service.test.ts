@@ -3545,120 +3545,125 @@ describe('TaskSchedulerService chat task session routing', () => {
     jest.restoreAllMocks();
   });
 
-  it('migrates implicit chat creation to hidden execution plus create_session_id', async () => {
-    writeDispatchedChatFixture('lucas', 'created-chat-session');
-    const service = createService();
-    service.toolsProviderService.executeTool
-      .mockResolvedValueOnce({
-        isError: false,
-        _meta: {
-          sessionId: 'created-chat-session',
+  it.each([undefined, 'low', 'medium', 'high'])(
+    'dispatches task complexity %s with bounded chat context',
+    async complexity => {
+      writeDispatchedChatFixture('lucas', 'created-chat-session');
+      const service = createService();
+      service.toolsProviderService.executeTool
+        .mockResolvedValueOnce({
+          isError: false,
+          _meta: {
+            sessionId: 'created-chat-session',
+            agentId: 'lucas',
+          },
+        })
+        .mockResolvedValueOnce({
+          isError: false,
+        });
+
+      const task = {
+        id: 'task-123',
+        complexity,
+        name: 'Refresh personalization',
+        description: 'Refresh the personalization model and attach screenshot proof.',
+        trigger: [],
+      } as any;
+
+      const node = {
+        id: 'node-1',
+        type: 'call-tool',
+        config: {
+          toolId: 'p1_chat',
           agentId: 'lucas',
-        },
-      })
-      .mockResolvedValueOnce({
-        isError: false,
-      });
-
-    const task = {
-      id: 'task-123',
-      name: 'Refresh personalization',
-      description: 'Refresh the personalization model and attach screenshot proof.',
-      trigger: [],
-    } as any;
-
-    const node = {
-      id: 'node-1',
-      type: 'call-tool',
-      config: {
-        toolId: 'p1_chat',
-        agentId: 'lucas',
-        metadata: {
-          taskExecution: {
-            openWindowedChat: true,
-            autoApproveTools: true,
+          metadata: {
+            taskExecution: {
+              openWindowedChat: true,
+              autoApproveTools: true,
+            },
+          },
+          arguments: {
+            action: 'send_message',
+            message: 'Refresh personalization',
+            focus: true,
           },
         },
-        arguments: {
+      } as any;
+      task.sequence = { tool: node };
+
+      const context = {
+        taskId: 'task-123',
+        taskName: 'Refresh personalization',
+        runId: 'run-123',
+        sessionId: 'task-task-123-run-123',
+        triggeredAt: new Date().toISOString(),
+        trigger: [],
+        triggerSource: 'manual',
+        results: {},
+        nodes: {},
+        logs: [],
+        runtime: {
+          toolArguments: {
+            context: 'FULL ROOT HISTORY MUST NOT REACH THE TASK SESSION',
+          },
+        },
+      } as any;
+
+      const result = await (service as any).executeToolNode(task, node, context);
+
+      expect(result.status).toBe('succeeded');
+      expect(service.toolsProviderService.executeTool.mock.calls[0]?.[2]).not.toHaveProperty(
+        'agentId'
+      );
+      expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+        1,
+        'p1_chat',
+        expect.objectContaining({
           action: 'send_message',
-          message: 'Refresh personalization',
-          focus: true,
-        },
-      },
-    } as any;
-    task.sequence = { tool: node };
-
-    const context = {
-      taskId: 'task-123',
-      taskName: 'Refresh personalization',
-      runId: 'run-123',
-      sessionId: 'task-task-123-run-123',
-      triggeredAt: new Date().toISOString(),
-      trigger: [],
-      triggerSource: 'manual',
-      results: {},
-      nodes: {},
-      logs: [],
-      runtime: {
-        toolArguments: {
-          context: 'FULL ROOT HISTORY MUST NOT REACH THE TASK SESSION',
-        },
-      },
-    } as any;
-
-    const result = await (service as any).executeToolNode(task, node, context);
-
-    expect(result.status).toBe('succeeded');
-    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[2]).not.toHaveProperty(
-      'agentId'
-    );
-    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
-      1,
-      'p1_chat',
-      expect.objectContaining({
-        action: 'send_message',
-        agent_id: 'lucas',
-        message: expect.stringContaining('Refresh personalization'),
-        create_session_id: 'task-task-123-run-123',
-        completion_mode: 'finalized',
-        enable_agent_mode: true,
-        focus: false,
-        context: expect.stringContaining(
-          'TASK-SCOPED CONTEXT (bounded; no parent/root conversation history is inherited)'
-        ),
-      }),
-      expect.objectContaining({
-        sessionId: 'hidden',
-      })
-    );
-    const scheduledPrompt = service.toolsProviderService.executeTool.mock.calls[0]?.[1]?.message;
-    const scheduledContext = service.toolsProviderService.executeTool.mock.calls[0]?.[1]?.context;
-    expect(scheduledContext).toContain('Task ID: task-123');
-    expect(scheduledContext).toContain('Run ID: run-123');
-    expect(scheduledContext).toContain(
-      'Objective: Refresh the personalization model and attach screenshot proof.'
-    );
-    expect(scheduledContext).not.toContain('FULL ROOT HISTORY');
-    expect(scheduledPrompt).toBe('Refresh personalization');
-    expect(scheduledPrompt).not.toContain('BACKGROUND TASK EXECUTION:');
-    expect(scheduledContext).toContain('Proof policy:');
-    expect(scheduledContext).toContain('real local product UI');
-    expect(scheduledContext).toContain('deploy the validated fix');
-    expect(scheduledContext).toContain('retry production proof');
-    expect(scheduledContext).toContain('genuinely unavailable new credential, MFA, CAPTCHA');
-    expect(scheduledContext).toContain('Do not cancel todos or claim completion');
-    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
-      2,
-      'p1_chat',
-      expect.objectContaining({
-        action: 'set_agent_mode',
-        session_id: 'created-chat-session',
-      }),
-      expect.objectContaining({
-        sessionId: 'created-chat-session',
-      })
-    );
-  });
+          reasoning_effort: complexity ?? 'low',
+          agent_id: 'lucas',
+          message: expect.stringContaining('Refresh personalization'),
+          create_session_id: 'task-task-123-run-123',
+          completion_mode: 'queued',
+          enable_agent_mode: true,
+          focus: false,
+          context: expect.stringContaining(
+            'TASK-SCOPED CONTEXT (bounded; no parent/root conversation history is inherited)'
+          ),
+        }),
+        expect.objectContaining({
+          sessionId: 'hidden',
+        })
+      );
+      const scheduledPrompt = service.toolsProviderService.executeTool.mock.calls[0]?.[1]?.message;
+      const scheduledContext = service.toolsProviderService.executeTool.mock.calls[0]?.[1]?.context;
+      expect(scheduledContext).toContain('Task ID: task-123');
+      expect(scheduledContext).toContain('Run ID: run-123');
+      expect(scheduledContext).toContain(
+        'Objective: Refresh the personalization model and attach screenshot proof.'
+      );
+      expect(scheduledContext).not.toContain('FULL ROOT HISTORY');
+      expect(scheduledPrompt).toBe('Refresh personalization');
+      expect(scheduledPrompt).not.toContain('BACKGROUND TASK EXECUTION:');
+      expect(scheduledContext).toContain('Proof policy:');
+      expect(scheduledContext).toContain('real local product UI');
+      expect(scheduledContext).toContain('deploy the validated fix');
+      expect(scheduledContext).toContain('retry production proof');
+      expect(scheduledContext).toContain('genuinely unavailable new credential, MFA, CAPTCHA');
+      expect(scheduledContext).toContain('Do not cancel todos or claim completion');
+      expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+        2,
+        'p1_chat',
+        expect.objectContaining({
+          action: 'set_agent_mode',
+          session_id: 'created-chat-session',
+        }),
+        expect.objectContaining({
+          sessionId: 'created-chat-session',
+        })
+      );
+    }
+  );
 
   it('does not pass inherited session_id when a chat task explicitly creates a run session', async () => {
     const service = createService();

@@ -48,12 +48,23 @@ import { compactTasksForList } from '../../../../task/task-list-output';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
 import { container } from 'tsyringe';
 import { ToolsProviderService } from '../../../tools-provider-service';
-import { resolveManagedWorkspacePrimaryAgentId, getManagedWorkspaceDeviceAssignments, getManagedWorkspaceAgent } from '../../../../workspace/workspace-service';
-import { executeEmployeeTaskOperation, listManagedEmployees, type EmployeeTaskReference } from '../../../../devices/employee-task-dispatch';
+import {
+  resolveManagedWorkspacePrimaryAgentId,
+  getManagedWorkspaceDeviceAssignments,
+  getManagedWorkspaceAgent,
+} from '../../../../workspace/workspace-service';
+import {
+  executeEmployeeTaskOperation,
+  listManagedEmployees,
+  type EmployeeTaskReference,
+} from '../../../../devices/employee-task-dispatch';
 import { scopeEmployeeTaskResult } from '../../../../devices/employee-task-result';
 import { delegatedTaskExecution } from '../../../../devices/canonical-employee-task';
 import { assertEmployeeTaskBinding } from '../../../../devices/employee-task-binding';
-import { reportEmployeeTaskProgress, receiveEmployeeTaskProgress } from '../../../../devices/employee-task-progress';
+import {
+  reportEmployeeTaskProgress,
+  receiveEmployeeTaskProgress,
+} from '../../../../devices/employee-task-progress';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import {
   buildTaskWorkspaceSource,
@@ -690,23 +701,49 @@ export class TaskTool extends BaseTool {
 
     try {
       if (context?.employeeTaskReport) {
-        return await receiveEmployeeTaskProgress(args, context.employeeTaskReport, context.agentId!);
+        return await receiveEmployeeTaskProgress(
+          args,
+          context.employeeTaskReport,
+          context.agentId!
+        );
       }
-      if (!context?.employeeTaskDelegation && context?.agentId && context.sessionId &&
-          !['get', 'get_run', 'list', 'list_runs', 'list_employees', 'get_active_count', 'report_progress'].includes(action)) {
+      if (
+        !context?.employeeTaskDelegation &&
+        context?.agentId &&
+        context.sessionId &&
+        ![
+          'get',
+          'get_run',
+          'list',
+          'list_runs',
+          'list_employees',
+          'get_active_count',
+          'report_progress',
+        ].includes(action)
+      ) {
         const storage = container.resolve(FileStorageManager);
         const workspace = await resolveWorkspaceScope(storage, {}, context);
         if (workspace.workspaceIdSource === 'session' && workspace.workspaceId) {
-          const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+          const assignments = await getManagedWorkspaceDeviceAssignments(
+            storage,
+            workspace.workspaceId
+          );
           const employee = assignments.find(entry => entry.agentId === context.agentId);
           if (employee?.managerEmployeeId) {
-            return this.createErrorResult('Task management belongs to your manager. Report progress on the assigned task instead.');
+            return this.createErrorResult(
+              'Task management belongs to your manager. Report progress on the assigned task instead.'
+            );
           }
         }
       }
-      if (!context?.employeeTaskDelegation && args.employee_id === undefined &&
-          ['run', 'resume', 'pause_until', 'continue', 'get_run', 'list_runs'].includes(action)) {
-        const id = ['resume', 'pause_until', 'continue'].includes(action) ? args.task_id : args.taskId;
+      if (
+        !context?.employeeTaskDelegation &&
+        args.employee_id === undefined &&
+        ['run', 'resume', 'pause_until', 'continue', 'get_run', 'list_runs'].includes(action)
+      ) {
+        const id = ['resume', 'pause_until', 'continue'].includes(action)
+          ? args.task_id
+          : args.taskId;
         const task = typeof id === 'string' ? await this.taskService.getTaskForExecution(id) : null;
         if (task?.delegatedExecution?.role === 'manager') {
           args = { ...args, employee_id: task.delegatedExecution.employeeId };
@@ -716,58 +753,131 @@ export class TaskTool extends BaseTool {
         const result = await executeEmployeeTaskOperation(args, context);
         const reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
         if (!reference || !context?.agentId) throw new Error('Delegated task receipt is missing');
-        const managerTask = await this.taskService.getTaskForExecution(reference.delegation.employeeTaskId);
+        const managerTask = await this.taskService.getTaskForExecution(
+          reference.delegation.employeeTaskId
+        );
         if (!managerTask) throw new Error('Canonical manager task is unavailable');
         return scopeEmployeeTaskResult(result, reference, managerTask, context.agentId);
       }
       if (context?.employeeTaskDelegation) {
         const delegation = context.employeeTaskDelegation;
-        const permitted = new Set(['create', 'run', 'get', 'get_run', 'list_runs', 'update', 'resume', 'pause_until', 'continue']);
-        const taskId = ['resume', 'pause_until', 'continue'].includes(action) ? args.task_id : args.taskId;
-        if (!permitted.has(action) || (action !== 'create' && taskId !== delegation.employeeTaskId)) {
-          return this.createErrorResult('Employee task operation is outside the delegated task scope');
+        const permitted = new Set([
+          'create',
+          'run',
+          'get',
+          'get_run',
+          'list_runs',
+          'update',
+          'resume',
+          'pause_until',
+          'continue',
+        ]);
+        const taskId = ['resume', 'pause_until', 'continue'].includes(action)
+          ? args.task_id
+          : args.taskId;
+        if (
+          !permitted.has(action) ||
+          (action !== 'create' && taskId !== delegation.employeeTaskId)
+        ) {
+          return this.createErrorResult(
+            'Employee task operation is outside the delegated task scope'
+          );
         }
         let task = await this.taskService.getTaskForExecution(delegation.employeeTaskId);
         assertEmployeeTaskBinding(task, delegation, action);
         if (task && delegation.canonicalTicketId && delegation.canonicalTicketNumber) {
-          const assignments = await getManagedWorkspaceDeviceAssignments(container.resolve(FileStorageManager), delegation.workspaceId);
-          const manager = assignments.find(entry => entry.employeeId === delegation.managerEmployeeId);
+          const assignments = await getManagedWorkspaceDeviceAssignments(
+            container.resolve(FileStorageManager),
+            delegation.workspaceId
+          );
+          const manager = assignments.find(
+            entry => entry.employeeId === delegation.managerEmployeeId
+          );
           if (!manager) throw new Error('Canonical manager assignment is unavailable');
-          task = await this.taskService.linkDelegatedTaskExecution(task.id,
+          task = await this.taskService.linkDelegatedTaskExecution(
+            task.id,
             delegatedTaskExecution(delegation, manager.agentId, 'employee'),
-            { ticketId: delegation.canonicalTicketId, ticketNumber: delegation.canonicalTicketNumber });
+            {
+              ticketId: delegation.canonicalTicketId,
+              ticketNumber: delegation.canonicalTicketNumber,
+            }
+          );
         }
         if (task) {
-          if (action === 'create') return this.createSuccessResult({
-            success: true, action: 'create', taskId: task.id, task: materializeTaskForOutput(task),
-          }, `Existing delegated task: ${task.name}`);
+          if (action === 'create')
+            return this.createSuccessResult(
+              {
+                success: true,
+                action: 'create',
+                taskId: task.id,
+                task: materializeTaskForOutput(task),
+              },
+              `Existing delegated task: ${task.name}`
+            );
           if (action === 'continue' || action === 'pause_until') {
             const runs = await this.taskService.listTaskRuns(task.id);
-            const run = runs.find(entry => entry.chatSessionId &&
-              (args.run_id === undefined || args.run_id === entry.id) &&
-              (args.session_id === undefined || args.session_id === entry.chatSessionId));
-            if (typeof run?.chatSessionId !== 'string' || !run.chatSessionId) return this.createErrorResult('The delegated task has no matching existing run session');
+            const run = runs.find(
+              entry =>
+                entry.chatSessionId &&
+                (args.run_id === undefined || args.run_id === entry.id) &&
+                (args.session_id === undefined || args.session_id === entry.chatSessionId)
+            );
+            if (typeof run?.chatSessionId !== 'string' || !run.chatSessionId)
+              return this.createErrorResult(
+                'The delegated task has no matching existing run session'
+              );
             if (getConfiguredTaskAgentId(task) !== delegation.agentId) {
               return this.createErrorResult('The delegated task agent does not match its employee');
             }
             if (action === 'continue') {
-              const message = parseOptionalNonEmptyString(args.message) ?? parseOptionalNonEmptyString(args.objective);
-              if (!message) return this.createErrorResult('An actionable follow-up objective or message is required');
-              if (args.send_follow_up === false) return this.createErrorResult('Employee continuation requires a follow-up message');
+              const message =
+                parseOptionalNonEmptyString(args.message) ??
+                parseOptionalNonEmptyString(args.objective);
+              if (!message)
+                return this.createErrorResult(
+                  'An actionable follow-up objective or message is required'
+                );
+              if (args.send_follow_up === false)
+                return this.createErrorResult('Employee continuation requires a follow-up message');
               const storage = container.resolve(FileStorageManager);
-              const assignments = await getManagedWorkspaceDeviceAssignments(storage, delegation.workspaceId);
-              const manager = assignments.find(entry => entry.employeeId === delegation.managerEmployeeId);
-              const managerProfile = manager && await getManagedWorkspaceAgent(storage, delegation.workspaceId, manager.agentId);
-              if (!manager || !managerProfile?.name) return this.createErrorResult('Authenticated manager profile is unavailable for continuation');
-              const continued = await container.resolve(TaskSchedulerService).continueTaskRun(task, {
-                sessionId: run.chatSessionId, runId: run.id, message, focus: args.focus === true,
-                author: { kind: 'agent', id: manager.agentId, displayName: managerProfile.name },
-              });
-              return this.createSuccessResult({
-                success: true, action: 'continue', decision: continued ? 'continued' : 'needs_review', candidates: [],
-                selectedTaskId: task.id, selectedChatSessionId: run.chatSessionId,
-                followUpQueued: Boolean(continued), ...(continued ? { runId: continued.runId } : {}),
-              }, continued ? 'Manager follow-up sent to the existing employee task session.' : 'The existing employee task session could not be continued.');
+              const assignments = await getManagedWorkspaceDeviceAssignments(
+                storage,
+                delegation.workspaceId
+              );
+              const manager = assignments.find(
+                entry => entry.employeeId === delegation.managerEmployeeId
+              );
+              const managerProfile =
+                manager &&
+                (await getManagedWorkspaceAgent(storage, delegation.workspaceId, manager.agentId));
+              if (!manager || !managerProfile?.name)
+                return this.createErrorResult(
+                  'Authenticated manager profile is unavailable for continuation'
+                );
+              const continued = await container
+                .resolve(TaskSchedulerService)
+                .continueTaskRun(task, {
+                  sessionId: run.chatSessionId,
+                  runId: run.id,
+                  message,
+                  focus: args.focus === true,
+                  author: { kind: 'agent', id: manager.agentId, displayName: managerProfile.name },
+                });
+              return this.createSuccessResult(
+                {
+                  success: true,
+                  action: 'continue',
+                  decision: continued ? 'continued' : 'needs_review',
+                  candidates: [],
+                  selectedTaskId: task.id,
+                  selectedChatSessionId: run.chatSessionId,
+                  followUpQueued: Boolean(continued),
+                  ...(continued ? { runId: continued.runId } : {}),
+                },
+                continued
+                  ? 'Manager follow-up sent to the existing employee task session.'
+                  : 'The existing employee task session could not be continued.'
+              );
             }
             // The control request's audit session is never the employee task run.
             args.session_id = run.chatSessionId;
@@ -776,16 +886,14 @@ export class TaskTool extends BaseTool {
         } else if (action !== 'create') {
           return this.createErrorResult('The delegated employee task has not been created');
         }
-        if (action === 'update' && (args.status !== undefined && args.status !== 'paused')) {
-          return this.createErrorResult('Managers may pause a delegated task or change its priority; use resume to continue');
+        if (action === 'update' && args.status !== undefined && args.status !== 'paused') {
+          return this.createErrorResult(
+            'Managers may pause a delegated task or change its priority; use resume to continue'
+          );
         }
       }
       const storageManager = container.resolve(FileStorageManager);
-      const workspaceScope = await resolveWorkspaceScope(
-        storageManager,
-        inputArgs,
-        context
-      );
+      const workspaceScope = await resolveWorkspaceScope(storageManager, inputArgs, context);
       const inferredAgentWorkspaceId =
         (workspaceScope.workspaceId && workspaceScope.workspaceIdSource !== 'default') ||
         !context?.agentId
@@ -808,7 +916,9 @@ export class TaskTool extends BaseTool {
           : {}),
         ...(context?.agentId ? { _contextAgentId: context.agentId } : {}),
         ...(context?.sessionId ? { _contextSessionId: context.sessionId } : {}),
-        ...(context?.employeeTaskDelegation ? { _employeeTaskDelegation: context.employeeTaskDelegation } : {}),
+        ...(context?.employeeTaskDelegation
+          ? { _employeeTaskDelegation: context.employeeTaskDelegation }
+          : {}),
         ...(context?.publicApiAccessToken
           ? { _publicApiAccessToken: context.publicApiAccessToken }
           : {}),
@@ -818,21 +928,45 @@ export class TaskTool extends BaseTool {
       // Exhaustive switch ensures all actions are handled
       switch (typedAction) {
         case 'report_progress': {
-          if (!context?.sessionId) return this.createErrorResult('Employee reports require the current task session');
+          if (!context?.sessionId)
+            return this.createErrorResult('Employee reports require the current task session');
           const task = await this.taskService.resolveTaskBySessionId(context.sessionId);
-          if (!task || task.id !== args.task_id || (args.source_session_id !== undefined && args.source_session_id !== context.sessionId)) {
+          if (
+            !task ||
+            task.id !== args.task_id ||
+            (args.source_session_id !== undefined && args.source_session_id !== context.sessionId)
+          ) {
             return this.createErrorResult('Workers may report only their current delegated task');
           }
-          const report = await reportEmployeeTaskProgress(task, args.status as 'progress' | 'needs_input' | 'completed', String(args.message), {
-            sourceSessionId: context.sessionId,
-            ...(typeof args.estimated_duration_minutes === 'number' ? { estimatedDurationMinutes: args.estimated_duration_minutes } : {}),
+          const report = await reportEmployeeTaskProgress(
+            task,
+            args.status as 'progress' | 'needs_input' | 'completed',
+            String(args.message),
+            {
+              sourceSessionId: context.sessionId,
+              ...(typeof args.estimated_duration_minutes === 'number'
+                ? { estimatedDurationMinutes: args.estimated_duration_minutes }
+                : {}),
+            }
+          );
+          if (!report.delegated)
+            return this.createErrorResult('This task has no delegated manager relationship');
+          return this.createSuccessResult({
+            success: true,
+            action: 'report_progress',
+            task_id: task.id,
+            delivered: report.delivered,
+            ...(report.queued_for_retry ? { queued_for_retry: true } : {}),
           });
-          if (!report.delegated) return this.createErrorResult('This task has no delegated manager relationship');
-          return this.createSuccessResult({ success: true, action: 'report_progress', task_id: task.id,
-            delivered: report.delivered, ...(report.queued_for_retry ? { queued_for_retry: true } : {}) });
         }
         case 'list_employees':
-          return this.createSuccessResult(await listManagedEmployees(context, typeof args.workspace_id === 'string' ? args.workspace_id : undefined, args.include_capacity === true));
+          return this.createSuccessResult(
+            await listManagedEmployees(
+              context,
+              typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
+              args.include_capacity === true
+            )
+          );
         case 'create':
           return await this.createTask(scopedArgs);
         case 'create_ephemeral_browser_link_task':
@@ -1073,25 +1207,27 @@ export class TaskTool extends BaseTool {
     const imageUrl =
       imageAttachments[0]?.imageAssetUri ?? parseOptionalNonEmptyString(args.imageUrl);
     const defaultSequence = sequence ?? buildDefaultChatTaskSequence(args);
-    const baseSequence = args._employeeTaskDelegation ? {
-      ...defaultSequence,
-      tool: {
-        ...(defaultSequence as any).tool,
-        config: {
-          ...(defaultSequence as any).tool.config,
-          metadata: {
-            ...(defaultSequence as any).tool.config.metadata,
-            employeeTaskDelegation: args._employeeTaskDelegation,
-            originParentTaskId: args.parentTaskId,
-            employeeTaskHandoff: {
-              message: args.delegation_message,
-              estimatedDurationMinutes: args.estimated_duration_minutes,
-              estimateSource: args.estimated_duration_minutes === undefined ? null : 'manager',
+    const baseSequence = args._employeeTaskDelegation
+      ? {
+          ...defaultSequence,
+          tool: {
+            ...(defaultSequence as any).tool,
+            config: {
+              ...(defaultSequence as any).tool.config,
+              metadata: {
+                ...(defaultSequence as any).tool.config.metadata,
+                employeeTaskDelegation: args._employeeTaskDelegation,
+                originParentTaskId: args.parentTaskId,
+                employeeTaskHandoff: {
+                  message: args.delegation_message,
+                  estimatedDurationMinutes: args.estimated_duration_minutes,
+                  estimateSource: args.estimated_duration_minutes === undefined ? null : 'manager',
+                },
+              },
             },
           },
-        },
-      },
-    } : defaultSequence;
+        }
+      : defaultSequence;
     const sequenceWithPreview =
       imageUrl && baseSequence
         ? applyTaskPreviewImage(baseSequence, {
@@ -1109,33 +1245,43 @@ export class TaskTool extends BaseTool {
     const creationObjective = [name, description, ...normalizedCategories]
       .filter(Boolean)
       .join(' ');
-    const continuationCandidates = args._employeeTaskDelegation ? [] : await this.findContinuationCandidates(
-      args,
-      creationObjective,
-      normalizedCategories,
-      undefined,
-      undefined,
-      3
-    );
-    const relatedCompletedTasks = args._employeeTaskDelegation ? [] : await this.findRelatedCompletedTasks(
-      args,
-      creationObjective,
-      normalizedCategories,
-      3
-    );
+    const continuationCandidates = args._employeeTaskDelegation
+      ? []
+      : await this.findContinuationCandidates(
+          args,
+          creationObjective,
+          normalizedCategories,
+          undefined,
+          undefined,
+          3
+        );
+    const relatedCompletedTasks = args._employeeTaskDelegation
+      ? []
+      : await this.findRelatedCompletedTasks(args, creationObjective, normalizedCategories, 3);
 
     // Inherit only from the runtime-injected caller, never from a supplied
     // parent/task routing ID. Explicit requester input retains its existing policy.
     const callerAgentId = parseOptionalNonEmptyString(args._contextAgentId);
     const callerSessionId = parseOptionalNonEmptyString(args._contextSessionId);
-    const callerConfig = callerAgentId && callerSessionId &&
-      /^[a-zA-Z0-9_-]+$/.test(callerAgentId) && /^[a-zA-Z0-9_-]+$/.test(callerSessionId)
-      ? readSessionConfig(path.join(PathManager.getUserDataPath(), 'agents', callerAgentId,
-          'sessions', callerSessionId))
-      : null;
-    const callerTask = callerConfig && callerSessionId
-      ? await this.taskService.resolveTaskBySessionId(callerSessionId)
-      : null;
+    const callerConfig =
+      callerAgentId &&
+      callerSessionId &&
+      /^[a-zA-Z0-9_-]+$/.test(callerAgentId) &&
+      /^[a-zA-Z0-9_-]+$/.test(callerSessionId)
+        ? readSessionConfig(
+            path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              callerAgentId,
+              'sessions',
+              callerSessionId
+            )
+          )
+        : null;
+    const callerTask =
+      callerConfig && callerSessionId
+        ? await this.taskService.resolveTaskBySessionId(callerSessionId)
+        : null;
     const inheritedRequester =
       args._employeeTaskDelegation?.requestedByEmail ??
       parseOptionalNonEmptyString(callerConfig?.requestedByEmail) ??
@@ -1150,9 +1296,10 @@ export class TaskTool extends BaseTool {
       description: description ? String(description) : undefined,
       // Creating independent work does not bind it to the caller's provider session.
       // The scheduler assigns its owning session on run; set_chat_title handles chat conversion.
-      requestedByEmail: (parseOptionalNonEmptyString(
-        (args as Record<string, unknown>).requestedByEmail
-      ) ?? inheritedRequester)?.toLowerCase(),
+      requestedByEmail: (
+        parseOptionalNonEmptyString((args as Record<string, unknown>).requestedByEmail) ??
+        inheritedRequester
+      )?.toLowerCase(),
       allowedNotificationRecipientEmails: readStringList(
         (args as Record<string, unknown>).allowedNotificationRecipientEmails
       )?.map(value => value.toLowerCase()),
@@ -1161,7 +1308,9 @@ export class TaskTool extends BaseTool {
       source: workspaceSource || explicitSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
-      parentTaskId: args._employeeTaskDelegation ? undefined : parseOptionalNonEmptyString((args as Record<string, unknown>).parentTaskId),
+      parentTaskId: args._employeeTaskDelegation
+        ? undefined
+        : parseOptionalNonEmptyString((args as Record<string, unknown>).parentTaskId),
       blockedByTaskIds: readStringList((args as Record<string, unknown>).blockedByTaskIds),
       requiredResources: Array.isArray((args as Record<string, unknown>).required_resources)
         ? ((args as Record<string, unknown>).required_resources as unknown[])
@@ -1176,6 +1325,7 @@ export class TaskTool extends BaseTool {
             .map(value => ({ kind: value.kind, id: value.id.trim() }))
         : undefined,
       priority: parseOptionalTaskPriority((args as Record<string, unknown>).priority),
+      complexity: args.complexity,
       resolution: parseOptionalTaskResolution((args as Record<string, unknown>).resolution),
       resolutionNote: parseOptionalNonEmptyString((args as Record<string, unknown>).resolutionNote),
       status: status as TaskStatus | undefined,
@@ -1188,20 +1338,32 @@ export class TaskTool extends BaseTool {
     if (args._employeeTaskDelegation) {
       const scope = args._employeeTaskDelegation;
       if (!scope.canonicalTicketId || !scope.canonicalTicketNumber) {
-        return this.createErrorResult('The manager must persist a canonical task ticket before employee execution');
+        return this.createErrorResult(
+          'The manager must persist a canonical task ticket before employee execution'
+        );
       }
-      const assignments = await getManagedWorkspaceDeviceAssignments(container.resolve(FileStorageManager), scope.workspaceId);
+      const assignments = await getManagedWorkspaceDeviceAssignments(
+        container.resolve(FileStorageManager),
+        scope.workspaceId
+      );
       const manager = assignments.find(entry => entry.employeeId === scope.managerEmployeeId);
       if (!manager) return this.createErrorResult('Canonical manager assignment is unavailable');
-      trustedIdentity = { taskId: scope.employeeTaskId, ticketId: scope.canonicalTicketId,
-        ticketNumber: scope.canonicalTicketNumber, delegatedExecution: delegatedTaskExecution(scope, manager.agentId, 'employee') };
+      trustedIdentity = {
+        taskId: scope.employeeTaskId,
+        ticketId: scope.canonicalTicketId,
+        ticketNumber: scope.canonicalTicketNumber,
+        delegatedExecution: delegatedTaskExecution(scope, manager.agentId, 'employee'),
+      };
     }
-    const task = materializeTaskForOutput(await this.taskService.createTask(payload, trustedIdentity));
-    if (!args._employeeTaskDelegation) this.notifyTaskCreated(
-      task,
-      args._publicApiAccessToken,
-      parseOptionalNonEmptyString((args as Record<string, unknown>).x_aglit_ai_tool_reason)
+    const task = materializeTaskForOutput(
+      await this.taskService.createTask(payload, trustedIdentity)
     );
+    if (!args._employeeTaskDelegation)
+      this.notifyTaskCreated(
+        task,
+        args._publicApiAccessToken,
+        parseOptionalNonEmptyString((args as Record<string, unknown>).x_aglit_ai_tool_reason)
+      );
     const strongestExisting = continuationCandidates[0];
     const continuationGuidance = strongestExisting
       ? `Existing unfinished work may already cover this: ${
@@ -1637,6 +1799,7 @@ export class TaskTool extends BaseTool {
     const { action: _, ...cleanUpdates } = updates;
 
     const updateRequest: UpdateTaskRequest = {};
+    if (cleanUpdates.complexity !== undefined) updateRequest.complexity = cleanUpdates.complexity;
     if (cleanUpdates.name !== undefined) updateRequest.name = String(cleanUpdates.name);
     if (cleanUpdates.description !== undefined)
       updateRequest.description = String(cleanUpdates.description);
@@ -1849,6 +2012,7 @@ export class TaskTool extends BaseTool {
       ),
       blockedByTaskIds: readStringList((mergedConfig as Record<string, unknown>).blockedByTaskIds),
       status: (cleanOverrides.status ?? sourceTask.status) as TaskStatus | undefined,
+      complexity: cleanOverrides.complexity ?? sourceTask.complexity ?? 'low',
       trigger: mergedConfig.trigger,
       sequence: mergedConfig.sequence,
     };
@@ -2634,7 +2798,9 @@ export class TaskTool extends BaseTool {
         taskId: task.id,
         queuedAt,
         reason: resourceUnavailable ? 'exclusive_resource_busy' : 'max_concurrency',
-        ...(resourceUnavailable ? { resource_key: message.slice('resource_unavailable:'.length) } : {}),
+        ...(resourceUnavailable
+          ? { resource_key: message.slice('resource_unavailable:'.length) }
+          : {}),
       });
     }
 
@@ -2687,25 +2853,47 @@ export class TaskTool extends BaseTool {
     let conditionLabel = 'The resource becomes available';
     if (pauseCondition.type === 'task_completed' || pauseCondition.type === 'action_completed') {
       const blockingTaskId = parseOptionalNonEmptyString(pauseCondition.task_id);
-      const blockingTask = blockingTaskId ? await this.resolveAccessibleTask(blockingTaskId, args) : null;
+      const blockingTask = blockingTaskId
+        ? await this.resolveAccessibleTask(blockingTaskId, args)
+        : null;
       if (args._employeeTaskDelegation) {
         if (!blockingTask || blockingTask.id === task.id) {
-          return this.createErrorResult('Pause dependencies must be an existing, different task on the employee laptop');
+          return this.createErrorResult(
+            'Pause dependencies must be an existing, different task on the employee laptop'
+          );
         }
         // A task id from another laptop is never interpreted as locally completed.
-        const binding = (blockingTask.sequence as any)?.tool?.config?.metadata?.employeeTaskDelegation;
+        const binding = (blockingTask.sequence as any)?.tool?.config?.metadata
+          ?.employeeTaskDelegation;
         const scope = args._employeeTaskDelegation;
-        if (!binding || ['managerEmployeeId', 'employeeId', 'sourceDeviceId', 'targetDeviceId', 'workspaceId', 'agentId']
-          .some(key => binding[key] !== (scope as unknown as Record<string, unknown>)[key])) {
-          return this.createErrorResult('Pause dependencies must belong to this manager and employee');
+        if (
+          !binding ||
+          [
+            'managerEmployeeId',
+            'employeeId',
+            'sourceDeviceId',
+            'targetDeviceId',
+            'workspaceId',
+            'agentId',
+          ].some(key => binding[key] !== (scope as unknown as Record<string, unknown>)[key])
+        ) {
+          return this.createErrorResult(
+            'Pause dependencies must belong to this manager and employee'
+          );
         }
       }
       if (pauseCondition.type === 'task_completed') {
-        conditionLabel = blockingTask?.name ? `${blockingTask.name} finishes` : 'The blocking task finishes';
+        conditionLabel = blockingTask?.name
+          ? `${blockingTask.name} finishes`
+          : 'The blocking task finishes';
       } else {
         const action = (blockingTask?.sequence as any)?.tool;
-        conditionLabel = action?.id === pauseCondition.action_id && typeof action?.label === 'string' && action.label.trim()
-          ? `${action.label.trim()} finishes` : 'The blocking action finishes';
+        conditionLabel =
+          action?.id === pauseCondition.action_id &&
+          typeof action?.label === 'string' &&
+          action.label.trim()
+            ? `${action.label.trim()} finishes`
+            : 'The blocking action finishes';
       }
     }
     const resource = (args as Record<string, unknown>).resource as
@@ -2757,15 +2945,23 @@ export class TaskTool extends BaseTool {
     });
   }
 
-  private async describePauseCondition(condition: Record<string, unknown> | null, args: TaskToolArgs): Promise<string | null> {
+  private async describePauseCondition(
+    condition: Record<string, unknown> | null,
+    args: TaskToolArgs
+  ): Promise<string | null> {
     if (!condition) return null;
-    if (condition.type !== 'task_completed' && condition.type !== 'action_completed') return 'The resource becomes available';
+    if (condition.type !== 'task_completed' && condition.type !== 'action_completed')
+      return 'The resource becomes available';
     const taskId = parseOptionalNonEmptyString(condition.task_id);
     const task = taskId ? await this.resolveAccessibleTask(taskId, args) : null;
-    if (condition.type === 'task_completed') return task?.name ? `${task.name} finishes` : 'The blocking task finishes';
+    if (condition.type === 'task_completed')
+      return task?.name ? `${task.name} finishes` : 'The blocking task finishes';
     const action = (task?.sequence as any)?.tool;
-    return action?.id === condition.action_id && typeof action?.label === 'string' && action.label.trim()
-      ? `${action.label.trim()} finishes` : 'The blocking action finishes';
+    return action?.id === condition.action_id &&
+      typeof action?.label === 'string' &&
+      action.label.trim()
+      ? `${action.label.trim()} finishes`
+      : 'The blocking action finishes';
   }
 
   private async cancelTask(args: TaskToolArgs): Promise<CallToolResult> {
@@ -2858,10 +3054,16 @@ export class TaskTool extends BaseTool {
       taskId: task.id,
       ...(runAgentId ? { agentId: runAgentId } : {}),
       run,
-      ...(durable?.taskId === task.id ? { durable_state: {
-        status: durable.state, wait_reason: durable.waitReason, wait_condition: durable.waitCondition,
-        condition_label: await this.describePauseCondition(durable.waitCondition, args),
-      } } : {}),
+      ...(durable?.taskId === task.id
+        ? {
+            durable_state: {
+              status: durable.state,
+              wait_reason: durable.waitReason,
+              wait_condition: durable.waitCondition,
+              condition_label: await this.describePauseCondition(durable.waitCondition, args),
+            },
+          }
+        : {}),
     });
   }
 

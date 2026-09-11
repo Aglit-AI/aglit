@@ -98,6 +98,8 @@ export interface TaskSequenceGraph {
 }
 
 export interface Task {
+  /** Reasoning difficulty, independent of task size or priority; defaults to low. */
+  complexity?: 'low' | 'medium' | 'high';
   /** Stable identifier for the task. */
   id: string;
   /** Human-friendly name shown in the catalog. */
@@ -129,6 +131,8 @@ export interface Task {
 }
 
 export interface CreateTaskRequest {
+  /** Reasoning difficulty, independent of task size or priority; defaults to low. */
+  complexity?: 'low' | 'medium' | 'high';
   /** Name for the new task. */
   name: string;
   /** Optional descriptive summary. */
@@ -150,6 +154,8 @@ export interface CreateTaskRequest {
 }
 
 export interface UpdateTaskRequest {
+  /** Reasoning difficulty, independent of task size or priority; defaults to low. */
+  complexity?: 'low' | 'medium' | 'high';
   /** Updated name. */
   name?: string;
   /** Updated description. */
