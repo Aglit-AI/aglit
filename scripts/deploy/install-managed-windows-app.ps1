@@ -2877,11 +2877,6 @@ function Set-AglitManagedProcessPolicy {
 Add-Content -Path $log -Value ("exe-exists=" + (Test-Path -LiteralPath $exe))
 Add-Content -Path $log -Value ("wd-exists=" + (Test-Path -LiteralPath $wd))
 try {
-  foreach ($path in @($stdout, $stderr)) {
-    if (Test-Path -LiteralPath $path) {
-      Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-    }
-  }
   $mutex = New-Object System.Threading.Mutex($false, 'Global\AglitAIProdManagedStartup')
   if (-not $mutex.WaitOne(0)) {
     Add-Content -Path $log -Value "watchdog=already-running"
@@ -2928,7 +2923,14 @@ try {
       if (-not [string]::IsNullOrWhiteSpace($env:AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL)) {
         $webRtcFanoutCmd += "set `"AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=$env:AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL`" && "
       }
-      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}${webRtcFanoutCmd}`"$exe`" --aglit-runtime-supervisor --enable-logging --v=1 1>`"$stdout`" 2>`"$stderr`""
+      # Preserved child processes can retain Windows stdout handles across app restarts.
+      # Each launch owns new log files instead of reopening or deleting those handles.
+      $launchLogId = [Guid]::NewGuid().ToString('N')
+      $launchStdout = "$stdout.$launchLogId"
+      $launchStderr = "$stderr.$launchLogId"
+      Add-Content -Path $log -Value ("stdoutPath=" + $launchStdout)
+      Add-Content -Path $log -Value ("stderrPath=" + $launchStderr)
+      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}${webRtcFanoutCmd}`"$exe`" --aglit-runtime-supervisor --enable-logging --v=1 1>`"$launchStdout`" 2>`"$launchStderr`""
       $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
       Add-Content -Path $log -Value ("pid=" + $p.Id)
       Set-AglitManagedProcessPolicy -Process $p -Label 'cmd'
@@ -3068,6 +3070,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     }
     Start-Sleep -Seconds 1
   } while ((Get-Date) -lt $launchDeadline)
+  $latestStartupStdout = Get-ChildItem -LiteralPath $runtimeProfileRoot -Filter 'aglit-startup-stdout.log.*' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  $latestStartupStderr = Get-ChildItem -LiteralPath $runtimeProfileRoot -Filter 'aglit-startup-stderr.log.*' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if ($latestStartupStdout) { $startupStdoutPath = $latestStartupStdout.FullName }
+  if ($latestStartupStderr) { $startupStderrPath = $latestStartupStderr.FullName }
   Add-GuestTiming -Name 'start-scheduled-task-and-find-process' -StartedAt $guestStepStartedAt -Details "pid=$(if ($launchProcess) { $launchProcess.Id } else { 'none' })"
   $explorerSessionIds = @(
     Get-Process -Name explorer -ErrorAction SilentlyContinue |
