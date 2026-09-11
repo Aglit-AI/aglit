@@ -160,6 +160,7 @@ const MiniChat = memo(function MiniChat({
     string | null
   >(null);
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
+  const [hydrationError, setHydrationError] = useState<string | null>(null);
   const pendingLaunch = useRemoteNewChatLaunchStore(
     state => state.pendingBySessionId[chat.sessionId] ?? state.peekLaunch(chat.sessionId)
   );
@@ -269,6 +270,7 @@ const MiniChat = memo(function MiniChat({
     }
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    setHydrationError(null);
     // Hydrate only the visible page of the dock. Thirteen open mini chats used to each
     // fetch a full conversation on mount, including offscreen cards, and retry for 10s.
     void hydrationQueue
@@ -298,7 +300,7 @@ const MiniChat = memo(function MiniChat({
         }
         const hydrated = (result.conversation ?? result.chat) as SessionConversation | undefined;
         if (!hydrated) {
-          return;
+          throw new Error('Chat history was not returned');
         }
         setAuthoritativeHydrationScopeKey(hydrationScopeKey);
         const store = useSessionConversationStore.getState();
@@ -315,6 +317,8 @@ const MiniChat = memo(function MiniChat({
         }
       })
       .catch(error => {
+        if (cancelled) return;
+        setHydrationError(hydrationScopeKey);
         // Open-chat layout is user state. A remote 404 is not safe deletion evidence: during
         // refresh it can come from an unready runtime generation, stale auth binding, or a
         // temporarily incomplete remote index. Keep the persisted descriptor and cached history;
@@ -530,6 +534,26 @@ const MiniChat = memo(function MiniChat({
             suppressPublicStreamPane={true}
             onRequestExpand={() => onExpand(renderedChat)}
           />
+        ) : !minimized ? (
+          <div
+            className="flex h-full flex-col items-center justify-center gap-3 p-5 text-center text-sm text-neutral-600"
+            role="status"
+          >
+            {hydrationError === hydrationScopeKey ? (
+              <>
+                <p>Couldn't load this chat.</p>
+                <button
+                  type="button"
+                  className="rounded-full border border-neutral-300 px-4 py-2 text-neutral-950 hover:bg-neutral-100"
+                  onClick={() => setHydrationAttempt(attempt => attempt + 1)}
+                >
+                  Retry loading chat
+                </button>
+              </>
+            ) : (
+              <p>Loading chat…</p>
+            )}
+          </div>
         ) : null}
       </div>
     </article>

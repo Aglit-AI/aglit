@@ -1,9 +1,19 @@
-import { P1ChatConversation, P1ChatConversationSummary } from '@aglit-ai/types';
+import {
+  createPublicApiClient,
+  type PublicApiDeviceListResponse,
+} from '@aglit-ai/public-api-client';
+import {
+  P1ChatConversation,
+  P1ChatConversationSummary,
+  RuntimeApiEndpoint,
+  requestRuntimeApi,
+} from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { getRuntimeAPI } from '../api/runtime-api';
 import {
   getRemoteDeviceId,
+  getRemotePublicApiAuthHeaders,
   isRemoteAccessAuthReady,
   setPublicChatSessionOwnerToken,
 } from '../config/api';
@@ -16,6 +26,7 @@ import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTit
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
 import { useRemoteScopeStore } from './remoteScopeStore';
+import { useRemoteBootstrapStore } from './remoteBootstrapStore';
 
 type LoadRecentConversationsResult = {
   success: boolean;
@@ -87,7 +98,7 @@ type RemoteSummaryLike = {
     | 'completed'
     | string;
   sessionOwnerToken?: string;
-  sessionContext?: P1ChatConversationSummary['sessionContext'];
+  sessionContext?: P1ChatConversationSummary['sessionContext'] | Record<string, unknown>;
   recentPreviewFramePath?: string | null;
   recentPreviewFramePaths?: string[] | null;
   previewFramePath?: string | null;
@@ -335,6 +346,35 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
   } as unknown as P1ChatConversationSummary;
 };
 
+const isGlobalRecentChats = () => {
+  const bootstrap = useRemoteBootstrapStore.getState();
+  return isRemoteChatMode() && bootstrap.remoteAuthenticated && bootstrap.remoteAuthResolved;
+};
+
+// Query the full account inventory; the header intentionally narrows its selector to the
+// current employee. Every history request still crosses scoped authorization independently.
+const recentChatTargets = async () => {
+  const client = createPublicApiClient({
+    baseUrl: window.location.origin,
+    credentials: 'include',
+    resolveHeaders: getRemotePublicApiAuthHeaders,
+  });
+  const inventory = (await client.invoke('/users/me/devices', {})) as PublicApiDeviceListResponse;
+  if (!inventory?.success || !Array.isArray(inventory.devices)) {
+    throw new Error('Accessible devices could not be loaded');
+  }
+  return inventory.devices.flatMap<{ deviceId: string; workspaceId: string | null }>(device => {
+    if (device.enabled === false || !device.deviceId) return [];
+    const workspaces = device.managedWorkspaces?.filter(workspace => workspace.workspaceId) ?? [];
+    return workspaces.length
+      ? workspaces.map(workspace => ({
+          deviceId: device.deviceId,
+          workspaceId: workspace.workspaceId!,
+        }))
+      : [{ deviceId: device.deviceId, workspaceId: null }];
+  });
+};
+
 const loadRecentConversationSummaries = async (
   limit: number,
   agentId?: string,
@@ -369,6 +409,72 @@ const loadRecentConversationSummaries = async (
   const normalizedAgentId =
     typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
   const remoteAuthUserEmail = normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail);
+  if (isGlobalRecentChats()) {
+    const targets = await recentChatTargets();
+    if (!targets.length)
+      return { summaries: [], totalCount: 0, hasMore: false, lastScanTime: new Date() };
+    const results = await Promise.allSettled(
+      targets.map(async target => {
+        const response = await requestRuntimeApi({
+          baseUrl: window.location.origin,
+          context: 'remote',
+          endpoint: RuntimeApiEndpoint.LIST_CHATS,
+          params: {},
+          query: {
+            limit: normalizedOffset + limit,
+            offset: 0,
+            agentId: normalizedAgentId,
+            remoteAuthUserEmail,
+            deviceId: target.deviceId,
+            workspaceId: target.workspaceId,
+            ...(showHiddenChats ? { includeHidden: true } : {}),
+          },
+          headers: getRemotePublicApiAuthHeaders(),
+          credentials: 'include',
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!response.ok) throw new Error(`Recent chats unavailable (${response.status})`);
+        const data = (await response.json()) as {
+          summaries?: RemoteSummaryLike[];
+          totalCount?: number;
+          hasMore?: boolean;
+        };
+        if (!Array.isArray(data.summaries)) throw new Error('Recent chat summaries unavailable');
+        return {
+          ...data,
+          summaries: data.summaries
+            .map(item =>
+              normalizeSummary({
+                ...item,
+                sessionContext: {
+                  ...item.sessionContext,
+                  deviceId: target.deviceId,
+                  workspaceId:
+                    target.workspaceId ??
+                    (item.sessionContext as Record<string, unknown> | undefined)?.workspaceId,
+                },
+              })
+            )
+            .filter((item): item is P1ChatConversationSummary => Boolean(item)),
+        };
+      })
+    );
+    const pages = results.flatMap(result => (result.status === 'fulfilled' ? [result.value] : []));
+    if (!pages.length) throw new Error('Recent chats could not be loaded from accessible devices');
+    const summaries = pages
+      .flatMap(page => page.summaries)
+      .filter(summary => !isInternalHiddenConversationId(summary.id))
+      .sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime());
+    return {
+      summaries: summaries.slice(normalizedOffset, normalizedOffset + limit),
+      totalCount: pages.reduce(
+        (count, page) => count + (page.totalCount ?? page.summaries.length),
+        0
+      ),
+      hasMore: summaries.length > normalizedOffset + limit || pages.some(page => page.hasMore),
+      lastScanTime: new Date(),
+    };
+  }
   const query = new URLSearchParams({
     limit: String(limit),
     offset: String(normalizedOffset),
@@ -435,12 +541,14 @@ const buildRecentConversationRequestKey = (
   const deviceId = isRemote ? getRemoteDeviceId() : null;
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   return JSON.stringify({
+    account: useRemoteBootstrapStore.getState().remoteAccountLabel,
+    global: isGlobalRecentChats(),
     limit,
     offset: offset ?? 0,
     agentId: agentId ?? null,
     showHiddenChats,
-    deviceId: deviceId ?? null,
-    workspaceId: workspaceId ?? null,
+    deviceId: isGlobalRecentChats() ? null : (deviceId ?? null),
+    workspaceId: isGlobalRecentChats() ? null : (workspaceId ?? null),
     remoteAuthUserEmail: normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail) ?? null,
   });
 };
@@ -449,8 +557,10 @@ const buildRecentConversationScopeKey = (): string => {
   const isRemote = isRemoteChatMode();
   return JSON.stringify({
     remote: isRemote,
-    deviceId: isRemote ? (getRemoteDeviceId() ?? null) : null,
-    workspaceId: isRemote ? resolveRemoteWorkspaceId() : null,
+    account: useRemoteBootstrapStore.getState().remoteAccountLabel,
+    global: isGlobalRecentChats(),
+    deviceId: isRemote && !isGlobalRecentChats() ? (getRemoteDeviceId() ?? null) : null,
+    workspaceId: isRemote && !isGlobalRecentChats() ? resolveRemoteWorkspaceId() : null,
   });
 };
 
@@ -482,7 +592,12 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     // etc.) immediately shows the last known chats on refresh/reload, while we still fetch
     // fresh below. Previously the seed was only in the panel, so other remote surfaces
     // (workspace home, etc.) would always start from scratch.
-    if (isWorkspaceRemote && normalizedOffset === 0 && get().summaries.length === 0) {
+    if (
+      isWorkspaceRemote &&
+      !isGlobalRecentChats() &&
+      normalizedOffset === 0 &&
+      get().summaries.length === 0
+    ) {
       const wsId = resolveRemoteWorkspaceId();
       const devId = getRemoteDeviceId() || null;
       if (devId || wsId) {
@@ -542,7 +657,10 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       buildRecentConversationScopeKey() === scopeKey;
 
     recentConversationsLoadPromise = (async () => {
-      set({ loading: true });
+      set({
+        loading: true,
+        ...(recentConversationsActiveScopeKey !== scopeKey ? { summaries: [], totalCount: 0 } : {}),
+      });
       try {
         const data = await loadRecentConversationSummaries(
           limit,
@@ -558,6 +676,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         set(state => {
           const shouldPreserveRemoteRows =
             isWorkspaceRemote &&
+            !isGlobalRecentChats() &&
             normalizedOffset === 0 &&
             data.summaries.length === 0 &&
             state.summaries.length > 0 &&
@@ -586,7 +705,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
         // Persist for remote scopes so recents survive refresh and show immediately on next load
         // while still fetching fresh in background.
-        if (isWorkspaceRemote) {
+        if (isWorkspaceRemote && !isGlobalRecentChats()) {
           const wsId = resolveRemoteWorkspaceId();
           const devId = getRemoteDeviceId() || null;
           const final = get();
@@ -704,6 +823,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   },
 
   loadPersistedRemoteRecents(deviceId?: string | null, workspaceId?: string | null) {
+    if (isGlobalRecentChats()) return false;
     const persisted = loadPersistedRemoteRecents(deviceId || null, workspaceId || null);
     if (persisted) {
       set({

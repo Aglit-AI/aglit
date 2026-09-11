@@ -58,6 +58,10 @@ jest.mock('./MiniChatSettingsPopover', () => ({
   MiniChatSettingsPopover: () => null,
 }));
 
+jest.mock('../../../hooks/useChatViewedUpdate', () => ({
+  useChatViewedUpdate: () => ({ viewed: true, canClose: true, closed: false }),
+}));
+
 jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
   usePersistedTaskTitle: () => ({ data: '' }),
   usePersistedTaskMetadata: () => ({ data: undefined }),
@@ -271,10 +275,17 @@ describe('WebChatDock presentation handoff', () => {
       Object.assign(new Error('Conversation not found'), { status: 404 })
     );
 
-    render(<WebChatDock chats={[chat]} onClose={onClose} onExpand={jest.fn()} />);
+    const view = render(<WebChatDock chats={[chat]} onClose={onClose} onExpand={jest.fn()} />);
 
     await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(1));
     expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(view.getByText("Couldn't load this chat.")).toBeTruthy());
+    mockGetChat.mockResolvedValueOnce({
+      success: true,
+      conversation: { id: chat.sessionId, agentId: chat.agentId, messages: [] },
+    });
+    fireEvent.click(view.getByRole('button', { name: 'Retry loading chat' }));
+    await waitFor(() => expect(mockMarkConversationHydrated).toHaveBeenCalledWith(chat.sessionId));
   });
 
   it('keeps a newly created empty chat mounted across a transient authoritative 404', async () => {

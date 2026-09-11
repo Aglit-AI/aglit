@@ -4886,13 +4886,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return;
       }
       const resolvedAgentId = summary.agentId?.trim() || agentId;
+      const context = summary.sessionContext as Record<string, unknown> | undefined;
+      const recentDeviceId =
+        typeof context?.deviceId === 'string' ? context.deviceId : effectiveRemoteDeviceId;
+      const recentWorkspaceId =
+        typeof context?.workspaceId === 'string'
+          ? context.workspaceId
+          : effectiveRemoteWorkspaceTaskScopeId;
       if (typeof window !== 'undefined' && !isFloatingChatViewport(window)) {
         setChatsDrawerOpen(false);
         navigateToRemoteScopedChatSession(sessionId, {
           mode: 'text',
           agentId: resolvedAgentId,
-          workspaceId: effectiveRemoteWorkspaceTaskScopeId,
-          deviceId: effectiveRemoteDeviceId,
+          workspaceId: recentWorkspaceId,
+          deviceId: recentDeviceId,
         });
         setCurrentView('new-chat');
         return;
@@ -4911,8 +4918,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
         hasExplicitTitle: nextTitle.hasExplicitTitle,
         participants: [{ id: resolvedAgentId, name: participantName }],
         taskId,
-        workspaceId: effectiveRemoteWorkspaceTaskScopeId,
-        deviceId: effectiveRemoteDeviceId,
+        workspaceId: recentWorkspaceId,
+        deviceId: recentDeviceId,
         returnView: 'new-chat',
       };
       openMiniChat(nextChat);

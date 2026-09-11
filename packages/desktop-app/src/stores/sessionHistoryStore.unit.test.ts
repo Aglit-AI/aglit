@@ -5,6 +5,29 @@
 
 import { describe, expect, it, jest } from '@jest/globals';
 
+const requestRuntimeApiMock = jest.fn<(...args: any[]) => Promise<any>>();
+let mockedAccountDevices: any[] = [];
+let mockedAccountAuthenticated = false;
+jest.mock('@aglit-ai/public-api-client', () => ({
+  createPublicApiClient: () => ({
+    invoke: async () => ({ success: true, devices: mockedAccountDevices }),
+  }),
+}));
+jest.mock('@aglit-ai/types', () => ({
+  ...jest.requireActual<any>('@aglit-ai/types'),
+  requestRuntimeApi: (...args: any[]) => requestRuntimeApiMock(...args),
+}));
+jest.mock('./remoteBootstrapStore', () => ({
+  useRemoteBootstrapStore: {
+    getState: () => ({
+      remoteAuthenticated: mockedAccountAuthenticated,
+      remoteAuthResolved: mockedAccountAuthenticated,
+      remoteHeaderDevices: mockedAccountDevices,
+      remoteAccountLabel: 'allen@aglit.ai',
+    }),
+  },
+}));
+
 const fetchJsonMock = jest.fn<(method: string, path: string) => Promise<unknown>>();
 
 let mockedWorkspaceId: string | null = 'workspace-1';
@@ -22,6 +45,7 @@ jest.mock('../api/runtime-api', () => ({
 
 jest.mock('../config/api', () => ({
   getRemoteDeviceId: () => mockedDeviceId,
+  getRemotePublicApiAuthHeaders: () => ({}),
   isRemoteAccessAuthReady: () => mockedRemoteAccessAuthReady,
   setPublicChatSessionOwnerToken: jest.fn(),
 }));
@@ -82,12 +106,58 @@ describe('sessionHistoryStore remote recents', () => {
   beforeEach(() => {
     jest.resetModules();
     fetchJsonMock.mockReset();
+    requestRuntimeApiMock.mockReset();
+    mockedAccountDevices = [];
+    mockedAccountAuthenticated = false;
+    AbortSignal.timeout ??= () => new AbortController().signal;
     mockedWorkspaceId = 'workspace-1';
     mockedDeviceId = 'device-1';
     mockedResolvedAgentId = 'agent-1';
     mockedRemoteAccessAuthReady = true;
     mockedRemoteScopeAuthReady = false;
     window.history.replaceState(null, '', '/remote-access/devices/device-old');
+  });
+
+  it('loads accessible devices independently and preserves each chat routing scope', async () => {
+    mockedAccountAuthenticated = true;
+    mockedAccountDevices = [
+      { deviceId: 'mike', managedWorkspaces: [{ workspaceId: 'team' }] },
+      { deviceId: 'agle', managedWorkspaces: [{ workspaceId: 'team' }] },
+      { deviceId: 'offline', managedWorkspaces: [{ workspaceId: 'team' }] },
+    ];
+    requestRuntimeApiMock.mockImplementation(async options => {
+      if (options.query.deviceId === 'offline') throw new Error('Offline');
+      const response = makeChatResponse(options.query.deviceId + '-chat');
+      response.summaries[0].lastActivity =
+        options.query.deviceId === 'mike' ? '2026-09-11T02:00:00Z' : '2026-09-11T01:00:00Z';
+      return { ok: true, json: async () => response };
+    });
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    await useSessionHistoryStore.getState().loadRecentConversations(10);
+    expect(requestRuntimeApiMock).toHaveBeenCalledTimes(3);
+    expect(fetchJsonMock).not.toHaveBeenCalled();
+    expect(
+      useSessionHistoryStore
+        .getState()
+        .summaries.map(item => [
+          item.id,
+          item.sessionContext?.deviceId,
+          item.sessionContext?.workspaceId,
+        ])
+    ).toEqual([
+      ['mike-chat', 'mike', 'team'],
+      ['agle-chat', 'agle', 'team'],
+    ]);
+  });
+
+  it('does not use device inventory before account authentication', async () => {
+    mockedAccountDevices = [
+      { deviceId: 'unverified', managedWorkspaces: [{ workspaceId: 'team' }] },
+    ];
+    fetchJsonMock.mockResolvedValue(makeChatResponse('current-chat'));
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    await useSessionHistoryStore.getState().loadRecentConversations(10);
+    expect(requestRuntimeApiMock).not.toHaveBeenCalled();
   });
 
   it('loads recent chats on workspace-scoped remote chat routes', async () => {

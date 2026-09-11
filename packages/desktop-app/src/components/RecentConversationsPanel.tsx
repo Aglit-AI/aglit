@@ -29,6 +29,7 @@ import { isRemoteAccessAuthReady } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
+import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
@@ -888,11 +889,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     () => remoteRouteSessionId || resolveSelectedConversationIdFromPath(pathname),
     [pathname, remoteRouteSessionId]
   );
+  const accountDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const recentConversationsIdentityKey = React.useMemo(() => {
     const normalizedAgentId = agentId?.trim() || null;
     if (isRemoteWorkspaceContext) {
       return JSON.stringify({
         remote: true,
+        accountDevices,
         deviceId: effectiveRemoteDeviceId?.trim() || null,
         workspaceId: effectiveRemoteWorkspaceId?.trim() || null,
         agentId: normalizedAgentId,
@@ -903,7 +906,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       remote: false,
       agentId: normalizedAgentId,
     });
-  }, [agentId, effectiveRemoteDeviceId, effectiveRemoteWorkspaceId, isRemoteWorkspaceContext]);
+  }, [
+    agentId,
+    effectiveRemoteDeviceId,
+    effectiveRemoteWorkspaceId,
+    isRemoteWorkspaceContext,
+    accountDevices,
+  ]);
   const lastIdentityFetchKeyRef = React.useRef<string | null>(null);
   const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
   const conversationListRef = React.useRef<HTMLDivElement>(null);
@@ -1031,7 +1040,20 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         return [];
       }
       attemptedTaskPresentationIdsRef.current.add(taskId);
-      return [{ sessionId: summary.id, taskId, agentId: summary.agentId }];
+      const context = summary.sessionContext as Record<string, unknown> | undefined;
+      return [
+        {
+          sessionId: summary.id,
+          taskId,
+          agentId: summary.agentId,
+          deviceId:
+            typeof context?.deviceId === 'string' ? context.deviceId : effectiveRemoteDeviceId,
+          workspaceId:
+            typeof context?.workspaceId === 'string'
+              ? context.workspaceId
+              : effectiveRemoteWorkspaceId,
+        },
+      ];
     });
     if (pending.length === 0) {
       return () => {
@@ -1047,8 +1069,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           x_aglit_ai_risk_score: 10,
           hiddenFromConversation: true,
           ...(candidate.agentId ? { agentId: candidate.agentId } : {}),
-          ...(effectiveRemoteWorkspaceId ? { workspaceId: effectiveRemoteWorkspaceId } : {}),
-          ...(effectiveRemoteDeviceId ? { deviceId: effectiveRemoteDeviceId } : {}),
+          ...(candidate.workspaceId ? { workspaceId: candidate.workspaceId } : {}),
+          ...(candidate.deviceId ? { deviceId: candidate.deviceId } : {}),
         });
         if (!result.success) {
           return null;
@@ -2419,10 +2441,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const taskLabel =
                   taskPresentation?.ticketLabel?.trim() ||
                   ticketLabelFromSession(summary.sessionContext) ||
-                  resolveSessionTaskId({
-                    id: summary.id,
-                    sessionContext: summary.sessionContext as SessionConversation['sessionContext'],
-                  });
+                  taskLabelFromConversationTitle(summary.title);
                 const requesterEmail =
                   taskPresentation?.requestedByEmail?.trim().toLowerCase() ||
                   requesterEmailFromSession(summary.sessionContext) ||

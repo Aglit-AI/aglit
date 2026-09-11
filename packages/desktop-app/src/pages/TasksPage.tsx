@@ -1899,33 +1899,35 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                   <option value="p2">P2 — Normal follow-up</option>
                 </select>
               </label>
-              <label className="block sm:col-span-2">
-                <NewTaskFieldLabel>Complexity</NewTaskFieldLabel>
-                <select
-                  value={draft.complexity}
-                  onChange={event =>
-                    setDraft(current =>
-                      current
-                        ? {
-                            ...current,
-                            complexity: event.target.value as TaskSettingsDraft['complexity'],
-                          }
-                        : current
-                    )
-                  }
-                  className={NEW_TASK_INPUT_CLASS}
-                  disabled={isBusy}
-                >
-                  <option value="low">Low — Straightforward work (default)</option>
-                  <option value="medium">Medium — Complicated reasoning</option>
-                  <option value="high">High — Frontier research and novel concepts</option>
-                </select>
-                <p className="mt-1 text-xs text-slate-400">
-                  Low covers routine features and summaries across websites. Medium covers difficult
-                  bugs and proofs. High is for original research. Split large projects into smaller
-                  tasks at every level.
-                </p>
-              </label>
+              {typeof getTaskSettingsRecord(summary).complexity === 'string' && (
+                <label className="block sm:col-span-2">
+                  <NewTaskFieldLabel>Complexity</NewTaskFieldLabel>
+                  <select
+                    value={draft.complexity}
+                    onChange={event =>
+                      setDraft(current =>
+                        current
+                          ? {
+                              ...current,
+                              complexity: event.target.value as TaskSettingsDraft['complexity'],
+                            }
+                          : current
+                      )
+                    }
+                    className={NEW_TASK_INPUT_CLASS}
+                    disabled={isBusy}
+                  >
+                    <option value="low">Low — Straightforward work (default)</option>
+                    <option value="medium">Medium — Complicated reasoning</option>
+                    <option value="high">High — Frontier research and novel concepts</option>
+                  </select>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Low covers routine features and summaries across websites. Medium covers
+                    difficult bugs and proofs. High is for original research. Split large projects
+                    into smaller tasks at every level.
+                  </p>
+                </label>
+              )}
               <label className="block sm:col-span-2">
                 <NewTaskFieldLabel>Categories</NewTaskFieldLabel>
                 <input
@@ -2855,7 +2857,7 @@ export const TasksPage = React.memo(function TasksPage() {
             categories,
             parentTaskId: draft.parentTaskId,
             blockedByTaskIds,
-            complexity: draft.complexity,
+            ...(typeof taskRecord.complexity === 'string' ? { complexity: draft.complexity } : {}),
             ...(draft.priority ? { priority: draft.priority } : {}),
             ...(workspaceId ? { workspaceId } : {}),
           },
