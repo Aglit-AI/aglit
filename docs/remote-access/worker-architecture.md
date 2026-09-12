@@ -79,8 +79,8 @@ would run that worker on Cloudflare's edge, where localhost device proxying retu
 Cloudflare 1003 and leaves remote bootstrap frozen. Default local-dev KV is isolated
 (persisted under `.wrangler/state/dev`), including users and Realtime publisher records.
 Sign in on `app.aglit.dev` creates that local account through the normal public auth flow.
-Packaged production publishers always create the Cloudflare Realtime session on
-`https://app.aglit.ai`. They do not switch the SFU origin to local `8787`.
+Packaged publishers normally create the Cloudflare Realtime session on
+`https://app.aglit.ai`. An authenticated worker orchestration may instead provide a reachable HTTPS origin-only callback. The publisher validates and preserves that signed origin; it never substitutes its own loopback address.
 When local `pnpm run dev` is also healthy, the host replicas the same publisher
 session into isolated local KV so `https://app.aglit.dev` and `https://app.aglit.ai`
 can both find the live stream. Unpackaged desktop-dev may still probe `8787` as

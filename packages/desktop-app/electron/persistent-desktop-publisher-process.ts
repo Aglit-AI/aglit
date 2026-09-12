@@ -78,9 +78,6 @@ const resolvePackagedResourcesRoot = (appPath: string): string | null => {
   if (appPath.endsWith('.app')) {
     return path.join(appPath, 'Contents', 'Resources');
   }
-  if (path.extname(appPath).toLowerCase() === '.exe') {
-    return path.join(path.dirname(appPath), 'resources');
-  }
   const marker = `${path.sep}app.asar${path.sep}`;
   const asarIndex = appPath.toLowerCase().lastIndexOf(marker.toLowerCase());
   if (asarIndex >= 0) {
@@ -341,9 +338,8 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     ) {
       throw new Error('Managed-device publisher signature scope mismatch');
     }
-    // Origin selection is centralized: packaged production always uses app.aglit.ai and the
-    // separate development runtime always uses app.aglit.dev. Localhost is never a publisher
-    // control plane.
+    // Origin selection is centralized. A signed orchestration origin is honored only after
+    // strict HTTPS origin validation; otherwise the runtime's configured control plane applies.
     const baseUrl = await resolveSignedRequestBaseUrl(publisherProcess.desiredPublicApiBaseUrl);
     if (!String(request.path || '').endsWith('/publisher-heartbeat')) {
       console.info('[PersistentDesktopPublisher] invoke-managed-device', {
