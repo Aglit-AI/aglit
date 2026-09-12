@@ -190,9 +190,7 @@ export class WaitTool extends BaseTool {
         ? 'New message received'
         : stillExecuting
           ? 'Waiting for the current action'
-          : context?.sessionId && output.mode !== 'tool_execution'
-            ? 'No new messages'
-            : 'Wait finished';
+          : 'Wait finished';
     const statusDetail = failed
       ? 'The wait could not complete.'
       : receivedMessage
@@ -207,7 +205,7 @@ export class WaitTool extends BaseTool {
     return {
       ...response,
       // Compact chat history stores text; keep the same safe summary as its first paragraph.
-      content: (Array.isArray(response.content) ? response.content : []).map((item, index) =>
+      content: response.content.map((item, index) =>
         index === 0 && item.type === 'text'
           ? { ...item, text: `${statusLabel}\n${statusDetail}\n\n${item.text}` }
           : item
