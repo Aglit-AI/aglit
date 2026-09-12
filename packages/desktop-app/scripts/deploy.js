@@ -8303,6 +8303,18 @@ function readLocalDesktopBuildInfo() {
 
 function fetchManagedHealth(deviceId, timeoutMs = 12_000, expectedBuildFingerprint = null) {
   const url = managedHealthUrl(deviceId);
+  const startedAt = performance.now();
+  let phase = 'request';
+  const timings = {};
+  const reached = name => {
+    phase = name;
+    timings[name] = Math.round(performance.now() - startedAt);
+  };
+  const diagnostics = () => ({
+    phase,
+    elapsedMs: Math.round(performance.now() - startedAt),
+    timings,
+  });
   return new Promise(resolve => {
     const request = https.get(
       url,
@@ -8317,6 +8329,7 @@ function fetchManagedHealth(deviceId, timeoutMs = 12_000, expectedBuildFingerpri
         },
       },
       response => {
+        reached('response');
         let body = '';
         response.setEncoding('utf8');
         response.on('data', chunk => {
@@ -8326,6 +8339,7 @@ function fetchManagedHealth(deviceId, timeoutMs = 12_000, expectedBuildFingerpri
           }
         });
         response.on('end', () => {
+          reached('complete');
           let parsed = null;
           try {
             parsed = body ? JSON.parse(body) : null;
@@ -8351,10 +8365,17 @@ function fetchManagedHealth(deviceId, timeoutMs = 12_000, expectedBuildFingerpri
             actualBuildFingerprint,
             buildMatches,
             url,
+            ...diagnostics(),
           });
         });
       }
     );
+    request.on('socket', socket => {
+      reached('socket');
+      socket.once('lookup', () => reached('dns'));
+      socket.once('connect', () => reached('tcp'));
+      socket.once('secureConnect', () => reached('tls'));
+    });
     request.on('timeout', () => {
       request.destroy(new Error(`health check timed out after ${timeoutMs}ms`));
     });
@@ -8363,7 +8384,9 @@ function fetchManagedHealth(deviceId, timeoutMs = 12_000, expectedBuildFingerpri
         ok: false,
         statusCode: 0,
         error: error instanceof Error ? error.message : String(error),
+        errorCode: typeof error?.code === 'string' ? error.code : null,
         url,
+        ...diagnostics(),
       });
     });
   });
@@ -8568,6 +8591,10 @@ async function startManagedDeviceHealthSampler({
         statusCode: result.statusCode || 0,
         buildFingerprint: result.actualBuildFingerprint || null,
         error: result.error || null,
+        errorCode: result.errorCode || null,
+        phase: result.phase,
+        elapsedMs: result.elapsedMs,
+        timings: result.timings,
         url: result.url,
       };
       samples.push(record);
