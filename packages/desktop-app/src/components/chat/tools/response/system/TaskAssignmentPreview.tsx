@@ -9,11 +9,14 @@ const record = (value: unknown): Record<string, any> =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, any>) : {};
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined;
+const isTaskUpdate = (action: unknown): boolean => action === 'update' || action === 'continue';
 export const isTaskAssignment = (tool: ToolExecutionRecord): boolean =>
   normalizeToolIdentifier(String(tool.toolId ?? tool.toolName)) === 'p1_task' &&
   typeof tool.arguments?.employee_id === 'string' &&
   (tool.arguments?.action === 'create' ||
-    (tool.arguments?.action === 'run' && !tool.isError && Boolean(assignmentKey(tool))));
+    ((tool.arguments?.action === 'run' || isTaskUpdate(tool.arguments?.action)) &&
+      !tool.isError &&
+      Boolean(assignmentKey(tool))));
 const assignmentKey = (tool: ToolExecutionRecord): string | undefined => {
   const reference = record(resolveToolPreviewMetadata(tool)?.employeeTask);
   return (
@@ -31,6 +34,7 @@ export function selectTaskAssignments(
 ) {
   const first = new Map<string, ToolExecutionRecord>();
   for (const tool of sessionTools.filter(isTaskAssignment)) {
+    if (isTaskUpdate(tool.arguments?.action)) continue;
     const key = assignmentKey(tool);
     if (!key) continue;
     const previous = first.get(key);
@@ -42,8 +46,14 @@ export function selectTaskAssignments(
       first.set(key, tool);
   }
   const seen = new Set<string>();
+  const seenUpdates = new Set<string>();
   return tools.filter(tool => {
     if (!isTaskAssignment(tool)) return false;
+    if (isTaskUpdate(tool.arguments?.action)) {
+      if (seenUpdates.has(tool.id)) return false;
+      seenUpdates.add(tool.id);
+      return true;
+    }
     const key = assignmentKey(tool);
     if (!key) return false;
     if (seen.has(key) || (first.has(key) && first.get(key)?.id !== tool.id)) return false;
@@ -63,6 +73,11 @@ export function TaskAssignmentPreview({
   const meta = _meta ?? record(record(result)._meta);
   const reference = record(meta.employeeTask);
   const handoff = record(reference.handoff);
+  const update = isTaskUpdate(args.action);
+  const updateContent =
+    args.action === 'continue'
+      ? (text(args.message) ?? text(args.objective))
+      : [text(args.name), text(args.description)].filter(Boolean).join(' · ');
   const manager = text(handoff.manager_name) ?? text(managerName) ?? 'Manager';
   const employee = text(handoff.employee_name) ?? text(reference.employeeDisplayName) ?? 'employee';
   const title = text(handoff.task_name) ?? text(args.name) ?? 'Task';
@@ -82,17 +97,25 @@ export function TaskAssignmentPreview({
       <GitBranch size={16} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
       <div className="min-w-0 break-words">
         <span>
-          {isError
-            ? `${manager} couldn't assign ${employee}`
-            : response
-              ? `${manager} assigned ${employee}`
-              : `${manager} is assigning ${employee}`}
+          {update
+            ? isError
+              ? `${manager} couldn't update task`
+              : response
+                ? `${manager} updated task${updateContent ? `: ${updateContent}` : ''}`
+                : `${manager} is updating task${updateContent ? `: ${updateContent}` : ''}`
+            : isError
+              ? `${manager} couldn't assign ${employee}`
+              : response
+                ? `${manager} assigned ${employee}`
+                : `${manager} is assigning ${employee}`}
         </span>
-        <span>
-          {' '}
-          · {ticket ? `${ticket}: ` : ''}
-          {title}
-        </span>
+        {!update ? (
+          <span>
+            {' '}
+            · {ticket ? `${ticket}: ` : ''}
+            {title}
+          </span>
+        ) : null}
         {safeChatPath && !isError ? (
           <a
             href={safeChatPath}
