@@ -385,26 +385,7 @@ export class CloudflareRealtimePublisher {
             (packet as RemoteDesktopInputControlHello).email
           );
           this.sendInputControlReady(channel);
-          const reclaim = viewerReclaimsRemoteDesktopControlOnHello({
-            connectedEmails: [...this.viewerEmails.values()],
-            ownerEmail: this.inputOwnerEmail,
-            ownerViewerSessionId: this.liveOwnerViewerSessionId(),
-            viewerEmail: this.viewerEmails.get(viewerSessionId) ?? null,
-            viewerSessionId,
-          });
-          console.info('[CloudflareRealtimePublisher] Viewer input hello', {
-            ...this.inputControlSnapshot(viewerSessionId),
-            reclaim,
-            hasControl: this.viewerHasControl(viewerSessionId),
-          });
-          if (reclaim) {
-            this.assignInputOwner(
-              viewerSessionId,
-              (packet as RemoteDesktopInputControlHello).email
-            );
-          } else {
-            this.broadcastInputControlState();
-          }
+          this.reclaimInputOwner(viewerSessionId);
           return;
         }
         if (packet.type === 'takeControl') {
@@ -421,6 +402,7 @@ export class CloudflareRealtimePublisher {
           typeof (packet as RemoteDesktopInputHeartbeat).sentAt === 'number'
         ) {
           const heartbeat = packet as RemoteDesktopInputHeartbeat;
+          if (!this.liveOwnerViewerSessionId()) this.reclaimInputOwner(viewerSessionId);
           const reply: RemoteDesktopInputHeartbeatReply = {
             type: 'inputPong',
             nonce: heartbeat.nonce,
@@ -810,6 +792,22 @@ export class CloudflareRealtimePublisher {
       hasControl: this.viewerHasControl(viewerSessionId),
     });
     this.broadcastInputControlState();
+  }
+
+  private reclaimInputOwner(viewerSessionId: string): void {
+    const email = this.viewerEmails.get(viewerSessionId) ?? null;
+    if (
+      viewerReclaimsRemoteDesktopControlOnHello({
+        ownerEmail: this.inputOwnerEmail,
+        ownerViewerSessionId: this.liveOwnerViewerSessionId(),
+        viewerEmail: email,
+        viewerSessionId,
+      })
+    ) {
+      this.assignInputOwner(viewerSessionId, email);
+    } else {
+      this.broadcastInputControlState();
+    }
   }
 
   private ensureInputOwner(viewerSessionId: string): void {
