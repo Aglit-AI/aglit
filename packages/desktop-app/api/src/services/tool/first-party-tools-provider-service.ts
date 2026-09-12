@@ -101,6 +101,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   private toolToProviderId = new Map<string, string>();
 
   private static readonly CORE_CATEGORIES = ['System', 'Browser', 'App', 'Shell'] as const;
+  // Match the CommonJS cache invalidated by tool HMR. Dynamic import retains
+  // its module namespace after require.cache eviction and reloads stale classes.
   private static readonly PROVIDER_SPECS: Array<{
     key: string;
     matchPaths: string[];
@@ -110,7 +112,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       key: 'browser',
       matchPaths: ['browser'],
       loader: async () =>
-        (await import('./first-party-providers/browser/browser-provider')).BrowserProvider,
+        require('./first-party-providers/browser/browser-provider').BrowserProvider,
     },
     {
       key: 'apple',
@@ -119,91 +121,87 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       // to avoid loading osascript/JXA dependencies that don't exist on Windows/Linux.
       loader:
         process.platform === 'darwin'
-          ? async () =>
-              (await import('./first-party-providers/app/apple/apple-provider')).AppleProvider
+          ? async () => require('./first-party-providers/app/apple/apple-provider').AppleProvider
           : async () => null as any,
     },
     {
       key: 'desktop',
       matchPaths: ['desktop'],
       loader: async () =>
-        (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
+        require('./first-party-providers/desktop/desktop-provider').DesktopProvider,
     },
     {
       key: 'iphone',
       matchPaths: ['iphone'],
-      loader: async () =>
-        (await import('./first-party-providers/iphone/iphone-provider')).IphoneProvider,
+      loader: async () => require('./first-party-providers/iphone/iphone-provider').IphoneProvider,
     },
     {
       key: 'android',
       matchPaths: ['android'],
       loader: async () =>
-        (await import('./first-party-providers/android/android-provider')).AndroidProvider,
+        require('./first-party-providers/android/android-provider').AndroidProvider,
     },
     {
       key: 'file',
       matchPaths: ['file'],
-      loader: async () => (await import('./first-party-providers/file/file-provider')).FileProvider,
+      loader: async () => require('./first-party-providers/file/file-provider').FileProvider,
     },
     {
       key: 'draw',
       matchPaths: ['draw'],
-      loader: async () => (await import('./first-party-providers/draw/draw-provider')).DrawProvider,
+      loader: async () => require('./first-party-providers/draw/draw-provider').DrawProvider,
     },
     {
       key: 'pdf',
       matchPaths: ['pdf'],
-      loader: async () => (await import('./first-party-providers/pdf/pdf-provider')).PdfProvider,
+      loader: async () => require('./first-party-providers/pdf/pdf-provider').PdfProvider,
     },
     {
       key: 'terminal',
       matchPaths: ['terminal'],
       loader: async () =>
-        (await import('./first-party-providers/terminal/terminal-provider')).TerminalProvider,
+        require('./first-party-providers/terminal/terminal-provider').TerminalProvider,
     },
     {
       key: 'agentbuilder',
       matchPaths: ['system/agent-builder-provider'],
       loader: async () =>
-        (await import('./first-party-providers/system/agent-builder-provider'))
-          .AgentBuilderProvider,
+        require('./first-party-providers/system/agent-builder-provider').AgentBuilderProvider,
     },
     {
       key: 'system',
       matchPaths: ['system/system-tools', 'system/tools'],
       loader: async () =>
-        (await import('./first-party-providers/system/system-tools')).SystemToolsProvider,
+        require('./first-party-providers/system/system-tools').SystemToolsProvider,
     },
     {
       key: 'modelmanagement',
       matchPaths: ['model-management'],
       loader: async () =>
-        (await import('./first-party-providers/model-management/model-management-provider'))
+        require('./first-party-providers/model-management/model-management-provider')
           .ModelManagementProvider,
     },
     {
       key: 'custom',
       matchPaths: ['custom'],
-      loader: async () =>
-        (await import('./first-party-providers/custom/custom-provider')).CustomProvider,
+      loader: async () => require('./first-party-providers/custom/custom-provider').CustomProvider,
     },
     {
       key: 'tv',
       matchPaths: ['tv'],
-      loader: async () => (await import('./first-party-providers/tv/tv-provider')).TvProvider,
+      loader: async () => require('./first-party-providers/tv/tv-provider').TvProvider,
     },
     {
       key: 'printers',
       matchPaths: ['printers'],
       loader: async () =>
-        (await import('./first-party-providers/printers/printers-provider')).PrintersProvider,
+        require('./first-party-providers/printers/printers-provider').PrintersProvider,
     },
     {
       key: 'smart-home',
       matchPaths: ['smart-home'],
       loader: async () =>
-        (await import('./first-party-providers/smart-home/smart-home-provider')).SmartHomeProvider,
+        require('./first-party-providers/smart-home/smart-home-provider').SmartHomeProvider,
     },
   ];
   private static readonly PROVIDER_CATEGORY_MAP: Record<
