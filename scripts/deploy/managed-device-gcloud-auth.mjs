@@ -24,7 +24,7 @@ export function runManagedDeviceGcloud(args) {
     }
     // Key material travels through a private pipe, never a command argument or environment value.
     const raw = execFileSync(process.execPath, [thisFile, 'read-keychain', config.serviceAccountEmail], {
-      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000,
     });
     const credential = JSON.parse(raw);
     if (credential.type !== 'service_account' || credential.client_email !== config.serviceAccountEmail) {
@@ -46,10 +46,13 @@ export function runManagedDeviceGcloud(args) {
   } catch (error) {
     // Child-process Error objects can contain captured secret stdout. Never propagate them.
     const denied = String(error?.stderr || '').includes('PERMISSION_DENIED');
+    const keychainTimedOut = error?.code === 'ETIMEDOUT';
     const safe = new Error(config
-      ? `Managed-device automation credential operation failed${denied ? ': PERMISSION_DENIED' : ''}; no personal-login fallback was attempted.`
+      ? keychainTimedOut
+        ? 'Managed-device Keychain credential read timed out; check that the login Keychain is unlocked before retrying. No personal-login fallback was attempted.'
+        : `Managed-device automation credential operation failed${denied ? ': PERMISSION_DENIED' : ''}; no personal-login fallback was attempted.`
       : 'Managed-device gcloud operation failed; configure durable authentication with setup-managed-device-gcp-auth.mjs.');
-    safe.code = denied ? 'PERMISSION_DENIED' : 'MANAGED_DEVICE_GCLOUD_FAILED';
+    safe.code = keychainTimedOut ? 'MANAGED_DEVICE_KEYCHAIN_TIMEOUT' : denied ? 'PERMISSION_DENIED' : 'MANAGED_DEVICE_GCLOUD_FAILED';
     throw safe;
   } finally {
     if (temporary) fs.rmSync(temporary, { recursive: true, force: true });

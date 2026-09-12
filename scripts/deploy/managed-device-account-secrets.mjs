@@ -314,7 +314,7 @@ const checkDevice = device => {
       requireDemoAccount: device.requireDemoAccount,
     });
   } catch (error) {
-    secretError = error instanceof Error ? error.message : String(error);
+    secretError = typeof error?.code === 'string' ? error.code : 'secret-read-failed';
   }
 
   const localHash = localPayload ? shortHash(localPayload) : '';
@@ -323,14 +323,14 @@ const checkDevice = device => {
     deviceId: device.deviceId,
     deviceName: device.deviceName,
     platform: device.platform,
-    status: localPayload && secretPayload && localHash === secretHash ? 'synced' : 'needs-sync',
+    status: secretError ? 'unverified' : localPayload && secretPayload && localHash === secretHash ? 'synced' : 'needs-sync',
     localPath,
     secretName: resolveAccountSecretName(device.deviceId),
     localExists,
-    secretExists: Boolean(secretPayload),
+    secretExists: secretError ? null : Boolean(secretPayload),
     localHash,
     secretHash,
-    secretError: secretError ? 'secret-read-failed' : '',
+    secretError,
   };
 };
 
