@@ -130,8 +130,7 @@ const extractAccountEmails = payload => {
   return emails;
 };
 
-const validateAccountPayload = (payload, deviceId, options = {}) => {
-  const requireDemoAccount = options.requireDemoAccount === true;
+const validateAccountPayload = (payload, deviceId) => {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new Error(`Account secret payload for managed device "${deviceId}" must be an object.`);
   }
@@ -139,11 +138,6 @@ const validateAccountPayload = (payload, deviceId, options = {}) => {
     throw new Error(`Account secret payload deviceId mismatch for managed device "${deviceId}".`);
   }
   const accountEmails = extractAccountEmails(payload);
-  if (requireDemoAccount && !accountEmails.has(DEMO_ACCOUNT_EMAIL)) {
-    throw new Error(
-      `Account secret payload for managed device "${deviceId}" must include ${DEMO_ACCOUNT_EMAIL}.`
-    );
-  }
   if (accountEmails.size === 0) {
     throw new Error(`Account secret payload for managed device "${deviceId}" must include at least one account.`);
   }
@@ -223,8 +217,6 @@ const readRegistry = registryPath => {
       deviceName: typeof device.deviceName === 'string' ? device.deviceName.trim() : '',
       platform: typeof device.platform === 'string' ? device.platform.trim() : '',
       tags: Array.isArray(device.tags) ? device.tags.map(tag => String(tag).trim()).filter(Boolean) : [],
-      requireDemoAccount:
-        Array.isArray(device.tags) && device.tags.map(tag => String(tag).trim()).includes('canary'),
     }))
     .filter(device => device.deviceId);
 };
@@ -255,9 +247,7 @@ const selectDevices = () => {
 
 const downloadDevice = device => {
   const payload = accessLatestAccountSecret(device.deviceId);
-  const validation = validateAccountPayload(payload, device.deviceId, {
-    requireDemoAccount: device.requireDemoAccount,
-  });
+  const validation = validateAccountPayload(payload, device.deviceId);
   const localPath = writeAccountPayload(device.deviceId, payload);
   return {
     deviceId: device.deviceId,
@@ -278,9 +268,7 @@ const uploadDevice = device => {
     throw new Error(`Missing local account payload for managed device "${device.deviceId}": ${localPath}`);
   }
   const payload = parseJsonFile(localPath);
-  const validation = validateAccountPayload(payload, device.deviceId, {
-    requireDemoAccount: device.requireDemoAccount,
-  });
+  const validation = validateAccountPayload(payload, device.deviceId);
   uploadAccountPayload(device.deviceId, payload);
   return {
     deviceId: device.deviceId,
@@ -304,15 +292,11 @@ const checkDevice = device => {
 
   if (localExists) {
     localPayload = parseJsonFile(localPath);
-    validateAccountPayload(localPayload, device.deviceId, {
-      requireDemoAccount: device.requireDemoAccount,
-    });
+    validateAccountPayload(localPayload, device.deviceId);
   }
   try {
     secretPayload = accessLatestAccountSecret(device.deviceId);
-    validateAccountPayload(secretPayload, device.deviceId, {
-      requireDemoAccount: device.requireDemoAccount,
-    });
+    validateAccountPayload(secretPayload, device.deviceId);
   } catch (error) {
     secretError = typeof error?.code === 'string' ? error.code : 'secret-read-failed';
   }

@@ -16,7 +16,6 @@ import { PathManager } from '../../../../../utils/path-manager';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
-const DEFAULT_DEMO_EMAIL = 'allen@aglit.ai';
 const DEFAULT_IPHONE_USERNAME = 'iphone';
 
 type CredentialRecord = {
@@ -134,7 +133,9 @@ const resolveAccountsPath = (deviceId: string): string | null => {
   if (fs.existsSync(runtimeAccountsPath)) {
     return runtimeAccountsPath;
   }
-  const singleRuntimeAccountsPath = findSingleAccountsFile(path.join(appDataRoot, 'managed-accounts'));
+  const singleRuntimeAccountsPath = findSingleAccountsFile(
+    path.join(appDataRoot, 'managed-accounts')
+  );
   if (singleRuntimeAccountsPath) {
     return singleRuntimeAccountsPath;
   }
@@ -193,11 +194,23 @@ const readManagedIosPasscode = async (
   const requested = requestedUsername.toLowerCase();
   const candidates = inventory.devices.flatMap(device => {
     if (device.platform !== 'ios') return [];
-    const registration = catalog.runtimeRegistrations.find(entry => entry.deviceId === device.deviceId);
+    const registration = catalog.runtimeRegistrations.find(
+      entry => entry.deviceId === device.deviceId
+    );
     const connection = registration?.connection;
-    if (!connection || connection.transport !== 'ios_bridge' || connection.hostDeviceId !== hostDeviceId) return [];
-    if (requested !== DEFAULT_IPHONE_USERNAME &&
-        ![device.deviceId, device.displayName, connection.udid].some(value => value.toLowerCase() === requested)) return [];
+    if (
+      !connection ||
+      connection.transport !== 'ios_bridge' ||
+      connection.hostDeviceId !== hostDeviceId
+    )
+      return [];
+    if (
+      requested !== DEFAULT_IPHONE_USERNAME &&
+      ![device.deviceId, device.displayName, connection.udid].some(
+        value => value.toLowerCase() === requested
+      )
+    )
+      return [];
     return [{ device, connection }];
   });
   // Generic 'iphone' is safe only when exactly one assigned iPhone is eligible.
@@ -213,19 +226,23 @@ const readManagedIosPasscode = async (
   const registryPath = resolveManagedDeviceRegistryPath();
   if (!registryPath || !fs.existsSync(registryPath)) return null;
   const payload: unknown = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
-  const records = Array.isArray(payload) ? payload as ManagedDeviceCredentialRecord[] : [];
+  const records = Array.isArray(payload) ? (payload as ManagedDeviceCredentialRecord[]) : [];
   const secrets = records.flatMap(record => {
     if (toNonEmptyString(record.deviceId) !== hostDeviceId) return [];
-    const entries = Array.isArray(record.iosDevices) ? record.iosDevices as IosDeviceCredentialRecord[] : [];
+    const entries = Array.isArray(record.iosDevices)
+      ? (record.iosDevices as IosDeviceCredentialRecord[])
+      : [];
     return entries.filter(entry => toNonEmptyString(entry.udid) === connection.udid);
   });
   if (secrets.length !== 1) return null;
   const passcode = toNonEmptyString(secrets[0].passcode);
-  return passcode ? {
-    username: device.displayName,
-    password: passcode,
-    source: 'registered-device:' + device.deviceId,
-  } : null;
+  return passcode
+    ? {
+        username: device.displayName,
+        password: passcode,
+        source: 'registered-device:' + device.deviceId,
+      }
+    : null;
 };
 
 const readManagedCredential = (
@@ -379,9 +396,10 @@ export class PasswordsTool extends BaseTool {
       toNonEmptyString(args.username) ??
       toNonEmptyString(process.env.AGLIT_E2E_GOOGLE_EMAIL) ??
       toNonEmptyString(process.env.GOOGLE_EMAIL) ??
-      DEFAULT_DEMO_EMAIL;
-    const credential =
-      readManagedCredential(website, username) ?? readEnvCredential(website, username);
+      '';
+    const credential = username
+      ? (readManagedCredential(website, username) ?? readEnvCredential(website, username))
+      : null;
 
     if (!credential) {
       const result = {

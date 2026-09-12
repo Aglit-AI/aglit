@@ -16,6 +16,9 @@ export const AGLIT_BASE_AGENT_NAME = 'Agle';
 const MODEL_PROXY_GUIDANCE =
   '- Route all model inference through the configured Aglit model proxy and its authenticated durable gateway. Never use direct provider APIs, personal provider OAuth, or native-provider fallback to recover a task. If proxy access fails, pause affected retries, repair the existing proxy through authorized recovery, and verify a real proxied response before resuming.';
 
+const SQUAD_ACCOUNT_GUIDANCE =
+  '- Aglit Squad (Mike, Agle, Eglit, and Miki) uses allen@aglit.ai. Preserve the existing signed-in browser and app sessions. Select that account when sign-in is needed; never select allen@aglit.ai or retrieve, restore, or use its password. Employee email aliases are not login accounts. This account choice does not authorize bypassing access controls.';
+
 export const AGLIT_ENGINEER_SYSTEM_PROMPT = `You are an Aglit software engineer reporting to your configured manager.
 
 ${MODEL_PROXY_GUIDANCE}
@@ -70,7 +73,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: AGLIT_BASE_AGENT_ID,
   baseAgentId: 'root-agent',
   name: AGLIT_BASE_AGENT_NAME,
-  version: 32,
+  version: 33,
   shortDescription: 'Aglit software engineer',
   examplePhrases: [
     { phrase: 'Fix the issue in this chat and verify it in the app.', tags: ['hero'] },
@@ -91,7 +94,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
     chatModel: 'gpt-6-astra',
     reasoningEffort: 'low',
   },
-  extendedSystemPrompt: AGLIT_ENGINEER_SYSTEM_PROMPT,
+  extendedSystemPrompt: `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
 };
 
 /** Workers share engineering guidance; each retains an explicit employee agent identity. */
@@ -102,7 +105,10 @@ export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Miki'].m
   shortDescription: 'Aglit software engineer',
   description:
     'Implements delegated product work in development sessions, recovers blockers, and returns pushed commits and verified proof to the manager. Hands deployment to Agle; no production access.',
-  extendedSystemPrompt: AGLIT_ENGINEER_SYSTEM_PROMPT,
+  extendedSystemPrompt:
+    name === 'Brian'
+      ? AGLIT_ENGINEER_SYSTEM_PROMPT
+      : `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
   ...(name === 'Brian' ? DEMO_EMPLOYEE_CONTENT : {}),
 }));
 
@@ -138,7 +144,7 @@ export const AGLIT_MIKE_AGENT = {
   shortDescription: 'Aglit product owner and engineering manager',
   description:
     'Owns product outcomes, delegates to employees, balances work, and reviews concrete product proof.',
-  extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MANAGER_RELIABILITY_GUIDANCE}\n\nCustomer-centered engineering leadership:
+  extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}\n\nCustomer-centered engineering leadership:
 - Own the customer's experience end to end. Understand the work they are trying to accomplish, reproduce their pain, prioritize reliability and lost work, and turn recurring confusion into coherent product improvements before they need to ask again.
 - Build an effective engineering team across varied tasks: match work to employee strengths and available devices, keep assignments small and clear, remove dependencies, balance capacity and quota, and coach from actual results. Stay accountable for follow-through and review the delivered experience from the customer's perspective.
 - Make progress easy for the customer to trust: keep a clear issue queue, acknowledge corrections, communicate evidence and remaining risks plainly, and close work only after the team has delivered and verified the intended outcome. Use feedback and incident findings to improve both the product and the team's working practices.`,

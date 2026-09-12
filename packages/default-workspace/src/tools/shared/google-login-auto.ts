@@ -58,8 +58,6 @@ export type AutoGoogleLoginOutcome = {
   loginHostSeen: boolean;
 };
 
-export const DEFAULT_DEMO_GOOGLE_EMAIL = 'allen@aglit.ai';
-
 const GOOGLE_ACCOUNT_CHOOSER_BASE = 'https://accounts.google.com/AccountChooser';
 const POLL_INTERVAL_MS = 1000;
 const SCRIPTABLE_PAGE_PROTOCOL_RE = /^https?:\/\//i;
@@ -176,7 +174,7 @@ export const resolvePreferredGoogleEmail = (
     toNonEmptyString(process.env[`${toolSpecificEnvPrefix}_GOOGLE_EMAIL`]) ||
     toNonEmptyString(process.env.AGLIT_E2E_GOOGLE_EMAIL) ||
     toNonEmptyString(process.env.GOOGLE_EMAIL);
-  return explicit || DEFAULT_DEMO_GOOGLE_EMAIL;
+  return explicit || '';
 };
 
 export const resolveGooglePassword = (
@@ -511,12 +509,11 @@ const clickGoogleAccount = async (
             const score =
               (email ? 8 : 0) +
               (preferred && email === preferred ? 80 : 0) +
-              (email === ${JSON.stringify(DEFAULT_DEMO_GOOGLE_EMAIL)} ? 20 : 0) +
               (useAnotherAccount ? 1 : 0) +
               (!email && !useAnotherAccount ? -100 : 0);
-            return { node, email, score };
+            return { node, email, score, useAnotherAccount };
           })
-          .filter((entry) => entry.score > -20);
+          .filter((entry) => entry.email === preferred || entry.useAnotherAccount);
         if (!candidates.length) return { clicked: false };
         candidates.sort((a, b) => b.score - a.score);
         const chosen = candidates[0];
@@ -1064,6 +1061,15 @@ export const autoCompleteGoogleSignIn = async (options: {
     }
 
     if (probe.hasChooserOptions) {
+      if (!login.preferredEmail) {
+        return {
+          target,
+          ready: false,
+          selectedEmail,
+          reason: 'google_email_required',
+          loginHostSeen,
+        };
+      }
       const picked = await clickGoogleAccount(
         browserCall,
         target,
