@@ -190,9 +190,7 @@ export class WaitTool extends BaseTool {
         ? 'New message received'
         : stillExecuting
           ? 'Waiting for the current action'
-          : context?.sessionId && output.mode !== 'tool_execution'
-            ? 'No new messages'
-            : 'Wait finished';
+          : 'Wait finished';
     const statusDetail = failed
       ? 'The wait could not complete.'
       : receivedMessage
