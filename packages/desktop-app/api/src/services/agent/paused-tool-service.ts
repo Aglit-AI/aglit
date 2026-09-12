@@ -404,9 +404,10 @@ export class PausedToolService {
     if ((this.executionOwnerPollerCounts.get(toolExecutionId) ?? 0) > 0) return true;
     const entry = this.pendingApprovals.get(toolExecutionId);
     const metadata = this.readApprovalToolUseRecord(entry)?.record.metadata;
-    const ownerPid = metadata && Object.prototype.hasOwnProperty.call(metadata, 'executionOwnerPid')
-      ? metadata.executionOwnerPid
-      : entry?.executionOwnerPid;
+    const ownerPid =
+      metadata && Object.prototype.hasOwnProperty.call(metadata, 'executionOwnerPid')
+        ? metadata.executionOwnerPid
+        : entry?.executionOwnerPid;
     if (!Number.isSafeInteger(ownerPid) || ownerPid <= 0 || ownerPid === process.pid) return false;
     try {
       process.kill(ownerPid, 0);
@@ -416,8 +417,10 @@ export class PausedToolService {
     }
   }
 
-  private readApprovalToolUseRecord(entry: PendingApprovalEntry | undefined, knownFilePath?: string):
-    { filePath: string; record: Record<string, any> } | null {
+  private readApprovalToolUseRecord(
+    entry: PendingApprovalEntry | undefined,
+    knownFilePath?: string
+  ): { filePath: string; record: Record<string, any> } | null {
     if (!entry) return null;
     const sessionPath = this.resolveSessionPath(entry);
     if (!sessionPath) return null;
@@ -436,7 +439,10 @@ export class PausedToolService {
     }
   }
 
-  private async persistExecutionOwner(entry: PendingApprovalEntry, ownerPid: number | null): Promise<void> {
+  private async persistExecutionOwner(
+    entry: PendingApprovalEntry,
+    ownerPid: number | null
+  ): Promise<void> {
     const persisted = this.readApprovalToolUseRecord(entry);
     if (!persisted) throw new Error(`Missing approval execution record: ${entry.id}`);
     persisted.record.metadata = { ...persisted.record.metadata, executionOwnerPid: ownerPid };
@@ -1033,8 +1039,7 @@ export class PausedToolService {
       return false;
     }
     const entries = Array.from(this.pendingApprovals.values()).filter(
-      entry =>
-        entry.sessionId === sessionId && entry.status === 'pending' && entry.pausedType !== 'manual'
+      entry => entry.sessionId === sessionId && entry.status === 'pending'
     );
     if (entries.length === 0) {
       return false;
@@ -1115,7 +1120,6 @@ export class PausedToolService {
       return;
     }
     if (
-      entry.pausedType !== 'manual' &&
       entry.sessionId &&
       this.isSessionPersistedFinalized(
         entry.sessionId,
@@ -1652,8 +1656,11 @@ export class PausedToolService {
       }
 
       const approvalFilePath = this.readApprovalToolUseRecord(existingEntry)?.filePath;
-      if (pollerKind === 'execution_owner' && approvalFilePath &&
-          existingEntry.executionOwnerPid !== process.pid) {
+      if (
+        pollerKind === 'execution_owner' &&
+        approvalFilePath &&
+        existingEntry.executionOwnerPid !== process.pid
+      ) {
         // New requests publish ownership in their initial record; retain legacy recovery.
         await this.persistExecutionOwner(existingEntry, process.pid);
         existingEntry.executionOwnerPid = process.pid;
@@ -1673,25 +1680,30 @@ export class PausedToolService {
 
         // Decisions are durable, while callbacks belong to one process. During handoff the
         // active generation records approval and the original owner alone resumes execution.
-        durableResolutionTimer = setInterval(() => {
-          const persisted = approvalFilePath
-            ? this.readApprovalToolUseRecord(existingEntry, approvalFilePath)?.record
-            : null;
-          const status = persisted?.metadata?.approvalStatus;
-          if (status !== 'approved' && status !== 'rejected') return;
-          const response = persisted?.response;
-          const resolvedEntry: PendingApprovalEntry = {
-            ...existingEntry,
-            status,
-            message: response?.message,
-            chosenActionId: persisted?.metadata?.chosenActionId,
-            ...(['completed', 'error', 'failed'].includes(persisted?.metadata?.status) &&
-              Array.isArray(response?.content) ? { resolvedResult: response } : {}),
-          };
-          // Do not rewrite the tool result or replay the decision from the draining owner.
-          this.consumePendingApproval(toolExecutionId);
-          resolve(resolvedEntry);
-        }, Math.max(100, options.pollIntervalMs ?? 500));
+        durableResolutionTimer = setInterval(
+          () => {
+            const persisted = approvalFilePath
+              ? this.readApprovalToolUseRecord(existingEntry, approvalFilePath)?.record
+              : null;
+            const status = persisted?.metadata?.approvalStatus;
+            if (status !== 'approved' && status !== 'rejected') return;
+            const response = persisted?.response;
+            const resolvedEntry: PendingApprovalEntry = {
+              ...existingEntry,
+              status,
+              message: response?.message,
+              chosenActionId: persisted?.metadata?.chosenActionId,
+              ...(['completed', 'error', 'failed'].includes(persisted?.metadata?.status) &&
+              Array.isArray(response?.content)
+                ? { resolvedResult: response }
+                : {}),
+            };
+            // Do not rewrite the tool result or replay the decision from the draining owner.
+            this.consumePendingApproval(toolExecutionId);
+            resolve(resolvedEntry);
+          },
+          Math.max(100, options.pollIntervalMs ?? 500)
+        );
         durableResolutionTimer.unref();
 
         // Handle abort signal
@@ -1725,8 +1737,11 @@ export class PausedToolService {
     } finally {
       if (durableResolutionTimer) clearInterval(durableResolutionTimer);
       const pending = this.pendingApprovals.get(toolExecutionId);
-      if (pollerKind === 'execution_owner' && pending?.status === 'pending' &&
-          (this.executionOwnerPollerCounts.get(toolExecutionId) ?? 0) === 1) {
+      if (
+        pollerKind === 'execution_owner' &&
+        pending?.status === 'pending' &&
+        (this.executionOwnerPollerCounts.get(toolExecutionId) ?? 0) === 1
+      ) {
         try {
           await this.persistExecutionOwner(pending, null);
           delete pending.executionOwnerPid;
