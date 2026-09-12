@@ -4701,6 +4701,24 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
+      if (
+        effectiveProviderForAgent === 'codex' &&
+        !aglitModelProxyEnv &&
+        process.env.AGLIT_MANAGED_DEVICE_ID?.trim()
+      ) {
+        // Explicit Codex selections and older sessions may lack an Aglit router lock.
+        // Managed devices still use their signer; never fall through to personal OpenAI auth.
+        const localBaseUrl = await resolveHealthyLocalCodexSignedProxy();
+        if (!localBaseUrl) {
+          throw new Error(
+            'Managed Codex signer is unavailable; restore the local model gateway before resuming this task.'
+          );
+        }
+        aglitModelProxyEnv = await buildAglitModelProxyEnv('codex', null, localBaseUrl);
+        selectedProviderRouter = 'aglit';
+        selectedProviderTransport = 'public-model-proxy';
+      }
+
       if (effectiveProviderForAgent === 'grok') {
         const grokProxyTokenResolution = aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
           ? {
