@@ -3,15 +3,48 @@ import { useEffect, useState } from 'react';
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
+import { normalizeToolIdentifier } from '../toolIdentifiers';
 
-export const isWaitPreviewExecution = (tool: ToolExecutionRecord | null | undefined): boolean =>
-  Boolean(
-    tool &&
-    (tool.toolId === 'p1_system' || tool.toolName === 'p1_system') &&
-    (tool.arguments as { action?: string } | undefined)?.action === 'wait'
+const getRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+export const isWaitPreviewExecution = (
+  execution: ToolExecutionRecord | null | undefined
+): boolean => {
+  if (!execution) return false;
+  const metadata = getRecord(execution.metadata);
+  const normalizedToolId = normalizeToolIdentifier(
+    execution.toolId ||
+      execution.toolName ||
+      (typeof metadata?.resolvedToolId === 'string' ? metadata.resolvedToolId : '')
   );
+  const args = getRecord(execution.arguments);
+  const action =
+    typeof args?.action === 'string'
+      ? args.action.trim().toLowerCase()
+      : typeof metadata?.action === 'string'
+        ? metadata.action.trim().toLowerCase()
+        : normalizedToolId.startsWith('p1_system_')
+          ? normalizedToolId.slice('p1_system_'.length)
+          : '';
+  return (
+    (normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_')) &&
+    action === 'wait'
+  );
+};
 
-export function WaitPreviewBadge({ execution, overlay = true }: { execution: ToolExecutionRecord; overlay?: boolean }) {
+const resolveWaitSeconds = (execution: ToolExecutionRecord): number | null => {
+  const args = getRecord(execution.arguments);
+  const result = getRecord(execution.result);
+  const structuredContent = getRecord(result?.structuredContent);
+  const value =
+    args?.seconds ?? structuredContent?.requestedSeconds ?? structuredContent?.effectiveSeconds;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+};
+
+export function WaitPillLabel({ execution }: { execution: ToolExecutionRecord }) {
   const [now, setNow] = useState(Date.now);
   const running = isToolExecutionPendingOrExecuting(execution);
   useEffect(() => {
@@ -19,7 +52,7 @@ export function WaitPreviewBadge({ execution, overlay = true }: { execution: Too
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
   }, [running]);
-  const seconds = Number((execution.arguments as { seconds?: number } | undefined)?.seconds ?? 30);
+  const seconds = resolveWaitSeconds(execution);
   const rawStart = execution.startedAt ?? execution.timestamp;
   const start =
     rawStart instanceof Date
@@ -27,21 +60,20 @@ export function WaitPreviewBadge({ execution, overlay = true }: { execution: Too
       : typeof rawStart === 'number'
         ? rawStart
         : Date.parse(String(rawStart));
-  const remaining = Math.max(
-    0,
-    Math.ceil(seconds - (Number.isFinite(start) ? (now - start) / 1000 : 0))
-  );
+  const remaining =
+    seconds === null
+      ? null
+      : Math.max(0, Math.ceil(seconds - (Number.isFinite(start) ? (now - start) / 1000 : 0)));
   return (
-    <span
-      data-wait-preview-badge
-      className={`pointer-events-none rounded-full border border-white/20 bg-black/75 px-2 py-1 text-[10px] font-medium tabular-nums text-white shadow-sm backdrop-blur-sm ${overlay ? 'absolute top-0 right-2 z-10 -translate-y-1/2' : 'inline-flex'}`}
-    >
+    <span data-wait-pill-label className="tabular-nums">
       {execution.isError
         ? 'Wait interrupted'
         : running
-          ? remaining > 0
-            ? `Waiting · ${remaining}s`
-            : 'Continuing…'
+          ? remaining === null
+            ? 'Wait'
+            : remaining > 0
+              ? `Wait (${remaining}s)`
+              : 'Wait (continuing…)'
           : 'Wait finished'}
     </span>
   );
