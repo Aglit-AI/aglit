@@ -4697,13 +4697,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
-      if (
-        effectiveProviderForAgent === 'codex' &&
-        !aglitModelProxyEnv &&
-        process.env.AGLIT_MANAGED_DEVICE_ID?.trim()
-      ) {
-        // Explicit Codex selections and older sessions may lack an Aglit router lock.
-        // Managed devices still use their signer; never fall through to personal OpenAI auth.
+      if (effectiveProviderForAgent === 'codex' && process.env.AGLIT_MANAGED_DEVICE_ID?.trim()) {
+        // Managed identity owns authentication even when an earlier router branch
+        // supplied a public OAuth token. Never preserve that token as a fallback.
         const localBaseUrl = await resolveHealthyLocalCodexSignedProxy();
         if (!localBaseUrl) {
           throw new Error(

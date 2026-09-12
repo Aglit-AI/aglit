@@ -1,5 +1,12 @@
 # Desktop model-proxy credentials
 
+Managed Codex launches always select the healthy local signed gateway after provider routing,
+including when an earlier routing step resolved a public API OAuth token. They replace that
+intermediate environment with the local endpoint and dummy local credential; upstream identity
+remains the signer's responsibility. If the signer is unavailable, the launch fails before
+starting a provider. A previously resolved OAuth token must not bypass this requirement.
+Other adapters still use the credential resolver below and require separate migration/validation.
+
 Automatic task and employee-report wakes may have no request-scoped model token. The desktop resolver uses this order:
 
 1. Explicit request-scoped bearer token.

@@ -8462,7 +8462,11 @@ export class TaskSchedulerService {
       id: `task:${task.id}:${context.runId}:${node.id}`,
       sessionId: createChatSessionId
         ? 'hidden'
-        : (coerceOptionalString(runtimeExecutionContext.sessionId) ??
+        : ((isChatSendMessage
+            ? (coerceOptionalString(toolArgs.session_id) ??
+              coerceOptionalString(toolArgs.sessionId))
+            : null) ??
+          coerceOptionalString(runtimeExecutionContext.sessionId) ??
           coerceOptionalString(toolArgs.sessionId) ??
           coerceOptionalString(toolArgs.createSessionId) ??
           coerceOptionalString(toolArgs.create_session_id) ??
