@@ -866,7 +866,7 @@ export class CloudflareRealtimeViewer {
           sentAt: now,
         };
         try {
-          channel.send(JSON.stringify(heartbeat));
+          channel.send(this.stampViewerIdentity(JSON.stringify(heartbeat)));
           this.pendingInputHeartbeat = heartbeat;
           if (this.heartbeatWatchdog != null) {
             globalThis.clearTimeout(this.heartbeatWatchdog);
