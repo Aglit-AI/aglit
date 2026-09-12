@@ -4323,6 +4323,15 @@ export class TaskSchedulerService {
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!run) throw new Error('No active durable run matches this task/session.');
+    if (
+      input.condition.type === 'resource_available' &&
+      (!run.resourceKey || input.condition.resource_key !== run.resourceKey)
+    ) {
+      throw new Error(
+        "resource_available must match this run's declared exclusive resource. " +
+          'For credentials, broken tools, or external readiness, update the task to paused and resume explicitly after recovery.'
+      );
+    }
     const resourceKey = input.resourceKey ?? run.resourceKey ?? undefined;
     if (
       run.state === 'paused' &&
@@ -5553,7 +5562,9 @@ export class TaskSchedulerService {
         const resourceKey =
           typeof condition.resource_key === 'string' ? condition.resource_key : run.resourceKey;
         satisfied = Boolean(
-          resourceKey && (await this.durableRuntime.isLeaseAvailable(resourceKey))
+          resourceKey &&
+          resourceKey === run.resourceKey &&
+          (await this.durableRuntime.isLeaseAvailable(resourceKey))
         );
       } else if (type === 'task_completed' && typeof condition.task_id === 'string') {
         const prerequisite = await this.taskService.getTask(condition.task_id);

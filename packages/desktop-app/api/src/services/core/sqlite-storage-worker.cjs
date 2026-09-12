@@ -930,14 +930,24 @@ function executeTaskRuntime(action, payload) {
     return Number(result.changes) > 0;
   }
   if (action === 'run.pause-task') {
-    return database
-      .prepare(
-        `UPDATE task_runtime_runs
+    return runTransaction(() => {
+      const result = database
+        .prepare(
+          `UPDATE task_runtime_runs
        SET state = 'paused', owner_id = NULL, lease_expires_at = NULL,
+           provider_pid = NULL,
            wait_reason = 'Paused by user', wait_condition = NULL, updated_at = ?
-       WHERE task_id = ? AND state IN ('waiting', 'starting', 'running')`
-      )
-      .run(now, String(payload.taskId)).changes;
+       WHERE task_id = ? AND state IN ('waiting', 'starting', 'running', 'paused')`
+        )
+        .run(now, String(payload.taskId));
+      database
+        .prepare(
+          `DELETE FROM task_runtime_leases WHERE run_id IN
+         (SELECT id FROM task_runtime_runs WHERE task_id = ? AND state = 'paused')`
+        )
+        .run(String(payload.taskId));
+      return result.changes;
+    })();
   }
   if (action === 'run.pause') {
     const result = database

@@ -462,10 +462,15 @@ export class WaitTool extends BaseTool {
         const stepMs = Math.max(1, Math.min(pollIntervalMs, remainingMs));
 
         if (pendingService) {
-          const nextMessage = await Promise.race([
-            pendingService.waitForMessage(sessionId, stepMs),
-            sleep(stepMs).then(() => null as string | null),
-          ]);
+          const nextMessage = await pendingService.waitForMessage(sessionId, stepMs, {
+            signal: context?.abortSignal,
+          });
+          if (context?.abortSignal?.aborted) {
+            return this.createErrorResult('Wait interrupted (session cancelled).', {
+              windowId: 'system',
+              toolExecutionId,
+            });
+          }
           if (typeof nextMessage === 'string') {
             if (nextMessage.length === 0) {
               return this.createErrorResult('Wait interrupted (session cancelled).', {
@@ -569,7 +574,9 @@ export class WaitTool extends BaseTool {
     // Mode 2: Resolve early on user follow-up message (otherwise acts like a sleep).
     if (interruptOnUserMessage && sessionId) {
       const pendingService = container.resolve(PendingUserMessageService);
-      const nextMessage = await pendingService.waitForMessage(sessionId, seconds * 1000);
+      const nextMessage = await pendingService.waitForMessage(sessionId, seconds * 1000, {
+        signal: context?.abortSignal,
+      });
       if (typeof nextMessage === 'string' && nextMessage.length > 0) {
         const actualWaitMs = Date.now() - startTime;
         const actualWaitSeconds = (actualWaitMs / 1000).toFixed(2);
@@ -592,7 +599,7 @@ export class WaitTool extends BaseTool {
           },
         };
       }
-      if (nextMessage === '') {
+      if (context?.abortSignal?.aborted || nextMessage === '') {
         return this.createErrorResult('Wait interrupted (session cancelled).', {
           windowId: 'system',
         });

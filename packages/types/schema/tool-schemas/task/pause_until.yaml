@@ -37,6 +37,7 @@ $defs:
             type: string
             minLength: 1
       condition:
+        description: A verifiable task/action dependency or contention on the run's declared exclusive resource. For unavailable credentials, broken tools, physical approval, or other conditions without an automatic verifier, use update with status paused and resume explicitly after recovery.
         oneOf:
           - type: object
             additionalProperties: false
@@ -48,6 +49,7 @@ $defs:
               resource_key:
                 type: string
                 minLength: 1
+                description: Must exactly match the existing run's declared exclusive resource key. Lease availability means only that no other run holds that resource; it does not prove hardware, credentials, tools, or services are ready.
           - type: object
             additionalProperties: false
             required: [type, task_id]

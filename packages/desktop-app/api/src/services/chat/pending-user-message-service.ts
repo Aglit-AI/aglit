@@ -765,7 +765,7 @@ export class PendingUserMessageService {
     timeoutMs: number,
     options?: { signal?: AbortSignal }
   ): Promise<string | null> {
-    if (!sessionId) {
+    if (!sessionId || options?.signal?.aborted) {
       return null;
     }
     const existing = this.consumePending(sessionId);
