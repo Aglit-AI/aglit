@@ -3,8 +3,10 @@ import { CloudflareRealtimeViewer } from './cloudflareRealtimeViewer';
 const VIEWER_HANDOFF_GRACE_MS = 5_000;
 
 type ViewerHandoffScope = {
+  agentId: string;
   deviceId: string;
   streamId: string;
+  workspaceId: string;
 };
 
 type ViewerHandoffEntry = {
@@ -33,7 +35,7 @@ export const consumeCloudflareRealtimeViewerHandoffRequest = (key: string): bool
 };
 
 export const buildCloudflareRealtimeViewerHandoffKey = (scope: ViewerHandoffScope): string =>
-  [scope.deviceId, scope.streamId]
+  [scope.workspaceId, scope.agentId, scope.deviceId, scope.streamId]
     .map(value => value.trim())
     .filter(Boolean)
     .join(':');
