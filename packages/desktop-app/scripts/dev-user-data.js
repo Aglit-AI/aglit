@@ -111,6 +111,11 @@ function applyDevUserDataIsolation(env = process.env, options = {}) {
   delete env.AGLIT_SUPERVISED_GENERATION;
   delete env.AGLIT_DEPLOY_GENERATION_ID;
   delete env.AGLIT_MANAGED_GENERATION_NICE;
+  // Packaged terminals also inherit fleet registration claims. Keeping them lets
+  // a source API repoint the production device tunnel at its isolated dev port.
+  delete env.AGLIT_MANAGED_DEVICE;
+  delete env.AGLIT_IS_PACKAGED;
+  env.AGLIT_RUNTIME_MODE = 'development';
 
   env.AGLIT_USER_DATA_PATH = userDataPath;
   env.AGLIT_ELECTRON_USER_DATA_PATH = electronUserDataPath;
