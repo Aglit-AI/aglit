@@ -74,6 +74,7 @@ function Write-ProxySecrets {
   }
 
   $allowed = @(
+    'AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE',
     'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY',
     'MODEL_WORKER_BASE_URL',
     'AGLIT_EMAIL',

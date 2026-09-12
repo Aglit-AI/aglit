@@ -1115,7 +1115,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$codexWrapperPath" %*
     $codexSecrets = @(
       '# Durable local Codex proxy secrets imported by managed Windows install.',
       "AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY=$managedDevicePrivateKeyBase64",
-      'MODEL_WORKER_BASE_URL=https://models.aglit.ai',
+      'MODEL_WORKER_BASE_URL=https://app.aglit.ai',
+      'AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE=managed-device',
       "AGLIT_MANAGED_DEVICE_ID=$managedDeviceId",
       "AGLIT_REMOTE_ACCESS_DEVICE_ID=$managedDeviceId",
       "AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID=$managedDeviceId",
@@ -1141,6 +1142,30 @@ env_key = "AGLIT_PROXY_DUMMY_TOKEN"
 requires_openai_auth = false
 "@
     Set-Content -LiteralPath $codexConfigPath -Value $codexConfig -Encoding ASCII
+
+    # Existing signers keep their authentication mode for in-flight requests.
+    # A managed identity migration requires the explicit maintenance boundary;
+    # ordinary updates preserve a signer whose actual authenticated route works.
+    $signerListener = Get-NetTCPConnection -LocalPort 49281 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($signerListener) {
+      $signerReady = $false
+      try {
+        $preflight = Invoke-WebRequest -UseBasicParsing -Method POST -Uri 'http://127.0.0.1:49281/backend-api/codex/preflight' -ContentType 'application/json' -Body '{}' -TimeoutSec 15
+        $signerReady = $preflight.StatusCode -eq 204 -and $preflight.Headers['x-aglit-model-gateway-preflight'] -eq 'ready'
+      } catch {}
+      if (-not $signerReady) {
+        if (-not $allowDisruptiveCutover) {
+          throw 'Managed model gateway preflight failed; preserve the running signer until an authorized maintenance migration.'
+        }
+        $signerProcess = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $signerListener.OwningProcess)
+        if (-not $signerProcess -or $signerProcess.CommandLine -notlike "*$codexProxyPath*") {
+          throw 'Port 49281 is not owned by the configured signed proxy; refusing to stop an unrelated process.'
+        }
+        Stop-Process -Id $signerListener.OwningProcess -ErrorAction Stop
+        # The existing Codex wrapper starts the signer with the newly installed
+        # configuration on the next authorized task, without a second service.
+      }
+    }
 
     $currentUserPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
     $pathParts = @()
