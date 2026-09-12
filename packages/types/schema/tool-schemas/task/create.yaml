@@ -28,6 +28,12 @@ $defs:
     required:
       - action
       - name
+    allOf:
+      - if:
+          required: [employee_id]
+        then:
+          not:
+            required: [blockedByTaskIds]
     properties:
       employee_id:
         type: string
@@ -57,7 +63,7 @@ $defs:
         type: string
         enum: [low, medium, high]
         default: low
-        description: "Reasoning complexity, independent of urgency or task size. Low (default): straightforward feature work or summarizing multiple websites. Medium: complicated debugging or a difficult PhD-level proof. High: frontier research, a novel concept or an original PhD-level contribution. Split large work into bounded outcomes at every level."
+        description: 'Reasoning complexity, independent of urgency or task size. Low (default): straightforward feature work or summarizing multiple websites. Medium: complicated debugging or a difficult PhD-level proof. High: frontier research, a novel concept or an original PhD-level contribution. Split large work into bounded outcomes at every level.'
       name:
         type: string
         description: 'Task name. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Do not include IDs, status words, implementation-detail clauses, or chained outcomes. Preserve an exact name explicitly supplied by the user.'
@@ -99,7 +105,7 @@ $defs:
         type: array
         items:
           type: string
-        description: Task or ticket ids that must complete before this task should run. Use this to express dependencies between subtasks.
+        description: Task or ticket ids that must complete before this local task should run. Not supported with employee_id; cross-device dependencies are not implemented. Managers keep delegated tasks as drafts and explicitly run them when prerequisites are satisfied.
       required_resources:
         type: array
         description: Exclusive resources that must be acquired before provider launch.

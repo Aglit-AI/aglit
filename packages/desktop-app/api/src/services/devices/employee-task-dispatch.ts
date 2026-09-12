@@ -374,6 +374,11 @@ export async function executeEmployeeTaskOperation(
   }
   if (context.employeeTaskDelegation)
     throw new Error('Employee control requests cannot delegate again');
+  if (args.action === 'create' && args.blockedByTaskIds !== undefined) {
+    throw new Error(
+      'blockedByTaskIds is not supported for delegated tasks. Keep the task as a draft and run it explicitly when prerequisites are satisfied.'
+    );
+  }
   const unsupported = [
     'sequence',
     'trigger',
