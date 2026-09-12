@@ -4484,12 +4484,6 @@ ${toolsList}
       if (isSyntheticChatHistoryReplay(entry)) {
         return false;
       }
-      // Completed user-facing system responses are persisted as hidden tool entries because
-      // their transport payload is not a normal chat message. Project them before applying the
-      // generic hidden-entry filter so bounded mini-chat hydration can still render the reply.
-      if (this.extractCompletedRespondToUserText(entry) !== null) {
-        return true;
-      }
       if (this.extractCompletedSpeakText(entry) !== null) {
         return true;
       }
@@ -4508,9 +4502,6 @@ ${toolsList}
       return true;
     };
     const isPrimaryTimelineLogEntry = (entry: ConversationLogEntry): boolean => {
-      if (this.extractCompletedRespondToUserText(entry) !== null) {
-        return true;
-      }
       if (this.extractCompletedSpeakText(entry) !== null) {
         return true;
       }
@@ -4577,37 +4568,6 @@ ${toolsList}
         // Keep the append-only source intact, but never project that orchestration prompt into UI.
         // The actual follow-up was persisted separately and remains visible.
         if (isSyntheticChatHistoryReplay(entry)) {
-          continue;
-        }
-        const respondToUserContent = this.extractCompletedRespondToUserText(entry);
-        if (respondToUserContent) {
-          if (!hasVisibleUserMessageInTimeline) {
-            continue;
-          }
-          const toolUseId =
-            typeof (entry as any).tool_use_id === 'string' &&
-            (entry as any).tool_use_id.trim().length > 0
-              ? (entry as any).tool_use_id.trim()
-              : undefined;
-          const timelineSequence =
-            typeof (entry as ConversationLogEntry & { sequence?: unknown }).sequence === 'number' &&
-            Number.isFinite((entry as ConversationLogEntry & { sequence?: number }).sequence)
-              ? Math.trunc((entry as ConversationLogEntry & { sequence: number }).sequence)
-              : null;
-          messages.push({
-            id: `${sessionId}:${agentId}:respond-to-user:${toolUseId ?? entry.timestamp}`,
-            sessionId,
-            role: 'assistant',
-            content: respondToUserContent,
-            timestamp: new Date(entry.timestamp),
-            ...(toolUseId ? { toolUseId } : {}),
-            messageType: 'message',
-            metadata: {
-              source: 'respond_to_user',
-              toolName: 'p1_system',
-              ...(timelineSequence !== null ? { timelineSequence } : {}),
-            },
-          });
           continue;
         }
         const speakContent = this.extractCompletedSpeakText(entry);
@@ -4826,7 +4786,7 @@ ${toolsList}
       }
     }
 
-    return this.collapseConsecutiveAssistantFinals(messages);
+    return messages;
   }
 
   private extractFinalizationMetadata(messages: SessionMessage[]): {
@@ -6784,90 +6744,6 @@ ${toolsList}
     const text = typeof args?.text === 'string' ? args.text : '';
     const trimmed = text.trim();
     return trimmed.length > 0 ? trimmed : null;
-  }
-
-  private isHydratedAssistantFinal(message: SessionMessage): boolean {
-    if (message.role !== 'assistant') {
-      return false;
-    }
-    const metadata =
-      message.metadata && typeof message.metadata === 'object'
-        ? (message.metadata as Record<string, unknown>)
-        : {};
-    const metadataMessageType =
-      typeof metadata.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
-    if (
-      message.messageType === 'thought' ||
-      metadataMessageType === 'thought' ||
-      metadata.isReasoning === true ||
-      metadata.fromTodoCompletedTool === true ||
-      metadata.source === 'todo_completed' ||
-      metadata.fromSpeakTool === true ||
-      metadata.source === 'speak'
-    ) {
-      return false;
-    }
-    return (
-      message.messageType === 'message' ||
-      metadataMessageType === 'message' ||
-      metadata.fromRespondToUserTool === true ||
-      metadata.providerExitAutoFinalized === true ||
-      metadata.source === 'respond_to_user'
-    );
-  }
-
-  private assistantFinalPreference(message: SessionMessage): number {
-    const metadata =
-      message.metadata && typeof message.metadata === 'object'
-        ? (message.metadata as Record<string, unknown>)
-        : {};
-    if (metadata.source === 'respond_to_user' || metadata.fromRespondToUserTool === true) {
-      return 2;
-    }
-    if (metadata.providerExitAutoFinalized === true) {
-      return 0;
-    }
-    return 1;
-  }
-
-  private collapseConsecutiveAssistantFinals(messages: SessionMessage[]): SessionMessage[] {
-    const collapsed: SessionMessage[] = [];
-    for (const message of messages) {
-      const previous = collapsed[collapsed.length - 1];
-      if (
-        previous &&
-        this.isHydratedAssistantFinal(previous) &&
-        this.assistantFinalPreference(previous) === 2 &&
-        message.role === 'assistant' &&
-        message.messageType === 'thought' &&
-        ['agent_message', 'assistant_message'].includes(String(message.metadata?.providerItemType))
-      ) {
-        // Legacy Codex runs persisted their closing paraphrase as an unphased thought.
-        // Keep the authoritative tool delivery in the projection and preserve the raw log.
-        continue;
-      }
-      if (
-        previous &&
-        this.isHydratedAssistantFinal(previous) &&
-        this.isHydratedAssistantFinal(message)
-      ) {
-        const previousRank = this.assistantFinalPreference(previous);
-        const incomingRank = this.assistantFinalPreference(message);
-        const previousText = typeof previous.content === 'string' ? previous.content.trim() : '';
-        const incomingText = typeof message.content === 'string' ? message.content.trim() : '';
-        collapsed[collapsed.length - 1] =
-          incomingRank === previousRank
-            ? incomingText.length >= previousText.length
-              ? message
-              : previous
-            : incomingRank > previousRank
-              ? message
-              : previous;
-        continue;
-      }
-      collapsed.push(message);
-    }
-    return collapsed;
   }
 }
 

@@ -2,10 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { PathManager } from '../../../../../utils/path-manager';
-import {
-  hasSessionTimelineEntries,
-  readRecentSessionTimelineEntries,
-} from '../../../../chat/session-timeline-log';
+import { readRecentSessionTimelineEntries } from '../../../../chat/session-timeline-log';
 
 export const TOOL_RESPONSE_PREVIEW_LIMIT = 500;
 
@@ -24,23 +21,15 @@ export function loadConversationHistory(options: {
   limit?: number;
 }): ChatHistoryEntry[] {
   const { agentId, sessionId, limit = 20 } = options;
-  const canonicalSessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
-  const legacySessionPath = path.join(
+  // Tool history uses the same agent-owned timeline as native provider state and
+  // visible replies. A leftover global transcript must not shadow this session.
+  const sessionPath = path.join(
     PathManager.getUserDataPath(),
     'agents',
     agentId,
     'sessions',
     sessionId
   );
-  const canonicalHasTimeline = hasSessionTimelineEntries(canonicalSessionPath);
-  const legacyHasTimeline = hasSessionTimelineEntries(legacySessionPath);
-  const sessionPath = canonicalHasTimeline
-    ? canonicalSessionPath
-    : legacyHasTimeline
-      ? legacySessionPath
-      : fs.existsSync(canonicalSessionPath)
-        ? canonicalSessionPath
-        : legacySessionPath;
   if (!fs.existsSync(sessionPath)) {
     return [];
   }

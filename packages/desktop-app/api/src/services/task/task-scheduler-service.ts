@@ -7291,7 +7291,16 @@ export class TaskSchedulerService {
 
     const task = await this.taskService.getTask(run.taskId).catch(() => null);
     const persistedRun = await this.taskService.getTaskRun(run.taskId, run.id).catch(() => null);
-    if (!task || !persistedRun || persistedRun.status !== 'running') return false;
+    // Chat acceptance can precede the task projection becoming running. A persisted
+    // terminal handoff is authoritative for that pending run too; do not relaunch
+    // a provider merely because its projection missed the running transition.
+    if (
+      !task ||
+      !persistedRun ||
+      (persistedRun.status !== 'running' && persistedRun.status !== 'pending')
+    ) {
+      return false;
+    }
 
     const handoffState = this.readTaskRunUserHandoffState(persistedRun);
     const handoff = handoffState.handoff;

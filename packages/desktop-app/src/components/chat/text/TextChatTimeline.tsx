@@ -245,25 +245,6 @@ const stripPrependedSystemPrompt = (text: string): { text: string; stripped: boo
 const isAssistantFinalMessage = (message: SessionMessage | null | undefined): boolean =>
   Boolean(message && isAgentOutputCard(getChatCardKind(message)));
 
-const assistantFinalPreference = (
-  message: SessionConversation['messages'][number] | null | undefined
-): number => {
-  if (!message) {
-    return -1;
-  }
-  const metadata =
-    message.metadata && typeof message.metadata === 'object'
-      ? (message.metadata as Record<string, unknown>)
-      : {};
-  if (metadata.source === 'respond_to_user' || metadata.fromRespondToUserTool === true) {
-    return 2;
-  }
-  if (metadata.providerExitAutoFinalized === true) {
-    return 0;
-  }
-  return isAssistantFinalMessage(message) ? 1 : -1;
-};
-
 const isAssistantThoughtMessage = (message: SessionMessage | null | undefined): boolean =>
   Boolean(message && getChatCardKind(message) === 'thought');
 
@@ -824,7 +805,6 @@ export function buildTimelineItems(
   };
 
   // Track assistant message content for deduplication
-  const seenAssistantContent: { text: string; isThought: boolean }[] = [];
   const seenUserMessageIds = new Set<string>();
   const completedTodoProofItemsById = new Map(
     (session.toolExecutions ?? []).flatMap(tool => {
@@ -950,7 +930,6 @@ export function buildTimelineItems(
           seenUserMessageIds.add(stableMessageId);
         }
         // Repeated answers in distinct user turns are separate messages.
-        seenAssistantContent.length = 0;
       }
       if (displayMessage.role === 'assistant' && messageText.length === 0) {
         const fallbackMessage = resolveFallbackToolReason(displayMessage);
@@ -997,48 +976,6 @@ export function buildTimelineItems(
         }
       }
 
-      // A provider thought cannot stand in for an audited user-facing output card.
-      // Keep its reasoning/tools, but let the later output retain its own full-size card.
-      if (displayMessage.role === 'assistant' && messageText.length > 0) {
-        const isThought = isAssistantThoughtMessage(displayMessage);
-        const isDuplicate = seenAssistantContent.some(
-          existing =>
-            (!existing.isThought || isThought) && hasOverlappingContent(existing.text, messageText)
-        );
-        if (isDuplicate) {
-          // Skip this message as it overlaps with an existing one
-          return;
-        }
-        const lastItem = items[items.length - 1];
-        if (
-          isAssistantFinalMessage(displayMessage) &&
-          lastItem?.type === 'message' &&
-          isAssistantFinalMessage(lastItem.data as SessionMessage)
-        ) {
-          const existingFinal = lastItem.data as SessionMessage;
-          const existingText = resolveContentText(existingFinal.content).trim();
-          const preferIncoming =
-            assistantFinalPreference(displayMessage) === assistantFinalPreference(existingFinal)
-              ? messageText.length >= existingText.length
-              : assistantFinalPreference(displayMessage) > assistantFinalPreference(existingFinal);
-          if (preferIncoming) {
-            lastItem.data = displayMessage;
-            lastItem.timestamp = new Date(displayMessage.timestamp);
-            if (existingText) {
-              const existingIndex = seenAssistantContent.findIndex(
-                entry => entry.text === existingText
-              );
-              if (existingIndex >= 0) {
-                seenAssistantContent.splice(existingIndex, 1);
-              }
-            }
-            seenAssistantContent.push({ text: messageText, isThought });
-          }
-          return;
-        }
-        seenAssistantContent.push({ text: messageText, isThought });
-      }
-
       const rawTimestamp = new Date(message.timestamp);
       const previousTimestamp = items[items.length - 1]?.timestamp;
       const rawTimestampMs = rawTimestamp.getTime();
@@ -1068,15 +1005,9 @@ export function buildTimelineItems(
       return metadata?.fromTodoCompletedTool !== true && metadata?.source !== 'todo_completed';
     })
     .map(message => {
-      const metadata =
-        message.metadata && typeof message.metadata === 'object'
-          ? (message.metadata as Record<string, unknown>)
-          : undefined;
       return {
         text: resolveContentText(message.content).trim(),
         timestamp: toTimestampValue(message.timestamp),
-        isAuditedRespondToUserFinal:
-          metadata?.source === 'respond_to_user' || metadata?.fromRespondToUserTool === true,
       };
     })
     .filter(
@@ -1085,7 +1016,6 @@ export function buildTimelineItems(
       ): message is {
         text: string;
         timestamp: number;
-        isAuditedRespondToUserFinal: boolean;
       } => Boolean(message.text) && message.timestamp !== null
     );
   const attachedFinalizationToolKeys = new Set<string>();
@@ -1148,19 +1078,6 @@ export function buildTimelineItems(
         hasOverlappingContent(message.text, text)
     );
   };
-  const hasAuditedRespondToUserFinalInTurn = (toolTimestamp: number): boolean => {
-    const effectiveTimestamp =
-      Number.isFinite(toolTimestamp) && toolTimestamp > 0
-        ? toolTimestamp
-        : Number.POSITIVE_INFINITY;
-    const { startMs, endMs } = findMessageWindow(effectiveTimestamp);
-    return assistantFinalMessages.some(
-      message =>
-        message.isAuditedRespondToUserFinal &&
-        message.timestamp > startMs &&
-        message.timestamp < endMs
-    );
-  };
   if (session.toolExecutions?.length) {
     const assistantTextTools = filterExecuteToolsChildExecutions(session.toolExecutions);
     const filteredAssistantTextTools = hidePrewarmGreeting
@@ -1168,9 +1085,8 @@ export function buildTimelineItems(
       : assistantTextTools;
     filteredAssistantTextTools.forEach((tool, toolIndex) => {
       const speakText = resolveSpeakText(tool);
-      const respondToUserText = resolveRespondToUserText(tool);
       const requestClarificationText = resolveRequestClarificationText(tool);
-      const messageText = speakText || respondToUserText || requestClarificationText;
+      const messageText = speakText || requestClarificationText;
       if (!messageText) {
         return;
       }
@@ -1209,11 +1125,6 @@ export function buildTimelineItems(
       ) {
         return;
       }
-      // Only skip synthesizing a reply when this turn already has an audited respond_to_user
-      // message. A Codex/Grok thought must not swallow the user-visible final until refresh.
-      if (respondToUserText && hasAuditedRespondToUserFinalInTurn(toolTimestamp)) {
-        return;
-      }
       if (hasMatchingAssistantFinalMessage(toolTimestamp, messageText)) {
         return;
       }
@@ -1231,11 +1142,7 @@ export function buildTimelineItems(
         metadata: {
           ...(tool.metadata ?? {}),
           ...(speakText ? { fromSpeakTool: true } : {}),
-          ...(respondToUserText
-            ? {
-                fromRespondToUserTool: true,
-              }
-            : {}),
+
           ...(requestClarificationText ? { fromRequestClarificationTool: true } : {}),
         },
         ...(speakText ? { attachments: resolveSpeakProofAttachments(tool) } : {}),
