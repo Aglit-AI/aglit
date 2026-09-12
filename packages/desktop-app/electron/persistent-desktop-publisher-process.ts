@@ -78,6 +78,9 @@ const resolvePackagedResourcesRoot = (appPath: string): string | null => {
   if (appPath.endsWith('.app')) {
     return path.join(appPath, 'Contents', 'Resources');
   }
+  if (path.extname(appPath).toLowerCase() === '.exe') {
+    return path.join(path.dirname(appPath), 'resources');
+  }
   const marker = `${path.sep}app.asar${path.sep}`;
   const asarIndex = appPath.toLowerCase().lastIndexOf(marker.toLowerCase());
   if (asarIndex >= 0) {

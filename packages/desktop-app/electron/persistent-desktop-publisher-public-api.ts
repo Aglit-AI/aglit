@@ -28,9 +28,10 @@ const normalizeSignedOrchestrationOrigin = (value: string): string => {
 };
 
 /**
- * Publisher state belongs to exactly one environment control plane. Production always uses
- * app.aglit.ai and development always uses app.aglit.dev. Localhost is an implementation detail
- * behind the development proxy and must never become a publisher or orchestration origin.
+ * The remote-access route authenticates the worker identity and signed request body before it
+ * forwards orchestration to the loopback-only supervisor. This helper preserves the callback
+ * origin from that verified body after rejecting non-HTTPS URLs and URL components that would
+ * change the signed request destination. Runtime defaults apply only when no origin was supplied.
  */
 export const resolvePersistentPublisherPublicApiBaseUrl = async (
   fallback?: string,
