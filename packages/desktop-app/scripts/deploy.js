@@ -6786,6 +6786,23 @@ function validateManagedWindowsElectronRuntimeNodeModules(runtimeRootDir) {
 
 function copyManagedWindowsWorkspaceRuntimePackages(runtimeRootDir) {
   const nodeModulesRoot = path.join(runtimeRootDir, 'node_modules');
+  const closure = collectProviderRuntimeDependencyClosure({
+    nodeModulesRoot: path.join(DESKTOP_APP_DIR, 'node_modules'),
+    entryPackages: Array.from(MANAGED_WINDOWS_LOCAL_RUNTIME_PACKAGE_DIRS.keys()),
+    targetPlatform: 'win32',
+    targetArch: 'x64',
+  });
+  if (closure.missing.length > 0) {
+    throw new Error(`Managed Windows SDK dependencies missing: ${closure.missing.join(', ')}`);
+  }
+  for (const dependency of closure.resolved) {
+    if (MANAGED_WINDOWS_LOCAL_RUNTIME_PACKAGE_DIRS.has(dependency.name)) continue;
+    copyPackageToNodeModules({
+      packageName: dependency.name,
+      sourceDir: dependency.packageDir,
+      nodeModulesRoot,
+    });
+  }
   const copiedPackages = [];
   for (const [packageName, sourceDir] of MANAGED_WINDOWS_LOCAL_RUNTIME_PACKAGE_DIRS.entries()) {
     const packageJsonPath = path.join(sourceDir, 'package.json');
@@ -6807,6 +6824,16 @@ function copyManagedWindowsWorkspaceRuntimePackages(runtimeRootDir) {
     });
     copiedPackages.push(packageName);
   }
+  // This portable SDK must load from the isolated payload, without build-host dependencies.
+  execFileSync(
+    process.execPath,
+    [
+      '-e',
+      "const sdk = require(process.argv[1]); if (typeof sdk.createLocalHttpClient !== 'function') process.exit(1)",
+      path.join(nodeModulesRoot, '@aglit-ai', 'sdk'),
+    ],
+    { cwd: runtimeRootDir, stdio: 'pipe' }
+  );
   if (copiedPackages.length > 0) {
     log(
       `Seeded ${copiedPackages.length} managed Windows workspace runtime package(s): ${copiedPackages.join(', ')}`
@@ -7393,6 +7420,9 @@ async function prepareManagedWindowsFastPayload({
         'Omitted Windows app.asar.unpacked root node_modules from fast payload; VM preserves existing Codex/runtime packages.'
       );
     }
+    // The API and readiness probes load the SDK from the unpacked root. Ship its dependency
+    // closure there too; the guest's native-package mirror intentionally copies only select packages.
+    copyManagedWindowsWorkspaceRuntimePackages(unpackedRootDir);
     writeManagedWindowsPayloadManifest({
       stageDir,
       patchMode,
