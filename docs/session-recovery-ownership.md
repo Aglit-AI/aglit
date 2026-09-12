@@ -340,3 +340,32 @@ the original and latest human requests, and omitted that exact coordination mess
 An actual local SDK `queue_message` call between existing agents omitted `hidden`
 and returned `hiddenFromConversation: true`, without resuming the target provider
 (execution `c235cfa7-8b64-4c9e-a147-4d254d4c6f1c`). No unit tests were run.
+
+## Durable task exit recovery consolidation (local candidate, September 12)
+
+A provider exit requiring recovery now defers to the existing durable scheduler when
+the durable row belongs to that session. Generic chat finalization must not launch
+another native provider for that task. It removes only the exited invocation record,
+leaving a concurrent continuation intact. The scheduler reconciles terminal handoffs,
+requeues a dead provider, claims admission/ownership, and invokes the same native
+session with explicit validated task/run/owner identity. Ordinary chat recovery and
+existing quota/auth failure handling remain in their existing paths.
+
+```mermaid
+sequenceDiagram
+    participant Provider
+    participant Chat as Chat exit handler
+    participant Store as Durable run store
+    participant Scheduler
+    Provider->>Chat: Exit while work remains
+    Chat->>Store: Read existing run for this session
+    Store-->>Chat: Matching durable run
+    Chat->>Chat: Remove only exited invocation; defer recovery
+    Scheduler->>Store: Reconcile handoff, requeue dead owner, claim run
+    Scheduler->>Provider: Resume same native session with validated run identity
+```
+
+Observed pre-fix failures: Agle original run launched providers84834,85313,1120
+with isRecoverySession:true and no taskRunIdentity; the scheduler adopted them
+later. This candidate has not passed the real same-task recovery/mailbox/pause
+acceptance gate and must not be described as deployed or complete.

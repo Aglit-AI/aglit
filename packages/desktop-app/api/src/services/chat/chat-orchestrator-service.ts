@@ -7120,6 +7120,22 @@ export class ChatOrchestratorService {
         return;
       }
 
+      if (shouldRestart && durableRun?.sessionId === sessionId) {
+        // The durable scheduler owns task recovery, including admission and run ownership.
+        // Generic finalization recovery would start an unowned provider and race that scheduler.
+        // Remove only this exited invocation; a concurrent continuation may already own the chat.
+        if (exitEntry && activeProviderInvocations.get(exitEntry[0])?.pid === handle.pid) {
+          unregisterProviderInvocation(exitEntry[0], { persist: false });
+        }
+        appendAglitProxyDebugLog('durable_task_exit_recovery_deferred', {
+          sessionId,
+          taskId: durableRun.taskId,
+          runId: durableRun.id,
+          state: durableRun.state,
+        });
+        return;
+      }
+
       if (shouldRestart) {
         if (!beginRecoveryDispatch(sessionId, 'provider-exit-finalization')) {
           if (exitEntry) {
