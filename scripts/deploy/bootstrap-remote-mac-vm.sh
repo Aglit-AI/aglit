@@ -1142,7 +1142,10 @@ def install_guest_codex_proxy(target):
     device_id = target.get('deviceId') or ''
     identity = target.get('deviceIdentity') if isinstance(target.get('deviceIdentity'), dict) else {}
     private_key_base64 = (identity.get('privateKeyBase64') or '').strip()
-    if not device_id or not private_key_base64:
+    if not device_id:
+        print(f'  codex proxy setup skipped for {vm_name}: direct pre-registry target')
+        return
+    if not private_key_base64:
         raise RuntimeError(f'Managed model proxy requires registry identity material for {vm_name}')
     if not codex_setup_tar_path or not os.path.exists(codex_setup_tar_path):
         raise RuntimeError(f'Missing Codex proxy setup bundle on host: {codex_setup_tar_path}')
