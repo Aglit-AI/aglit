@@ -12,6 +12,13 @@ The packaged application stays running. Its stable remote-access listener on loo
 
 PathManager and Electron early startup always choose the development directory in development. They no longer rewrite a dev directory into the production store when the flag is enabled. The launch helper, PathManager and early Electron setup share `shared/user-data-isolation.js`. It resolves real filesystem paths, including the nearest existing ancestor for new directories, and rejects the packaged root or any descendant used as development runtime/profile storage. Symlink aliases cannot bypass the check; dangling symlinks and filesystem errors fail closed. Default development paths are checked too. Electron checks its profile override before directory creation and outside the best-effort setup catch, so an ownership rejection cannot become a silent profile fallback. This protects owner separation; it does not grant filesystem paths any remote authorization.
 
+The standalone `pnpm --filter @aglit-ai/desktop-app run dev:api` launcher also
+forces development mode and calls the same isolation helper. The helper removes
+inherited managed deployment generation, supervised-generation, and generation
+priority flags before launch. Starting this command from a packaged agent terminal
+must not open production storage or enter deployment-candidate readiness. Explicit
+`AGLIT_DEV_*` path/port configuration retains the helper's existing validation.
+
 ## Provider invocation ownership
 
 Provider setup rejects session paths outside the current runtime's real user-data root before writing startup evidence or preparing provider configuration. Symlink paths are resolved before this containment check. Codex repeats the guard before preparing its home and writing config. Shared hosted requests must reach the packaged owner; they cannot launch a local provider against a packaged session directory.
