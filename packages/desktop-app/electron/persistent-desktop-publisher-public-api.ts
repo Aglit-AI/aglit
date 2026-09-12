@@ -28,16 +28,18 @@ const normalizeSignedOrchestrationOrigin = (value: string): string => {
 };
 
 /**
- * The remote-access route authenticates the worker identity and signed request body before it
- * forwards orchestration to the loopback-only supervisor. This helper preserves the callback
- * origin from that verified body after rejecting non-HTTPS URLs and URL components that would
- * change the signed request destination. Runtime defaults apply only when no origin was supplied.
+ * Packaged production publishers remain fixed to app.aglit.ai. For a development runtime, the
+ * remote-access route authenticates the worker identity and signed request body before forwarding
+ * orchestration to the loopback-only supervisor. This helper then preserves the callback origin
+ * from that verified body after strict HTTPS-origin validation.
  */
 export const resolvePersistentPublisherPublicApiBaseUrl = async (
   fallback?: string,
   _fetchImpl?: typeof fetch,
   requestOrigin?: string | null
 ): Promise<string> => {
+  if (isPackagedProductionRuntime()) return PRODUCTION_PUBLIC_API_ORIGIN;
+
   const signedOrigin = requestOrigin?.trim();
   if (signedOrigin) return normalizeSignedOrchestrationOrigin(signedOrigin);
 
