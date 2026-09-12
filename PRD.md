@@ -27,6 +27,7 @@ Use `docs/customer-fix-acceptance-audit.md` as the detailed evidence source. Spl
 - Tool and artifact presentation: single-column diff headers with horizontal scrolling; no raw JSON previews; exactly one request-or-response preview; completion-artifact thumbnails; genuine terminal handoff lifecycle and title controls.
 - Stream quality: narrow consistent thumbnails, automatic Chrome-extension refresh, bounded CPU/memory/disk/session growth, and measurable pointer speed and latency.
 - Task and engineering readiness: task date filters, manager task-ID namespace, employee/reporting-tree filters, checkout and credential readiness with Demo isolation, and safe old-generation cleanup that preserves native sessions.
+- Background task execution: `p1_task.run` must preserve and visibly render the original requester message in the persisted task chat; background launch or provider handoff must never hide, replace, or omit that user turn.
 
 ### Release decision
 

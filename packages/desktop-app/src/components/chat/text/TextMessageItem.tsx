@@ -1,5 +1,8 @@
 /* eslint-disable max-lines */
-import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+import {
+  SESSION_ASSET_SCHEME,
+  resolveSessionAssetSrc,
+} from "@/components/shared/SecureMedia";
 
 import React, {
   memo,
@@ -9,7 +12,7 @@ import React, {
   useMemo,
   useRef,
   useState,
-} from 'react';
+} from "react";
 
 import type {
   SessionConversation,
@@ -17,7 +20,7 @@ import type {
   SessionPausedAction,
   SubsessionSummary,
   ToolExecutionRecord,
-} from '@aglit-ai/types';
+} from "@aglit-ai/types";
 import {
   Box,
   CheckCircle2,
@@ -27,61 +30,72 @@ import {
   Paperclip,
   Play,
   Video,
-} from 'lucide-react';
+} from "lucide-react";
 
-import { useToolPresentationStore } from '../../../stores/toolPresentationStore';
-import { openExternalUrl } from '../../../utils/externalLinks';
+import { useToolPresentationStore } from "../../../stores/toolPresentationStore";
+import { openExternalUrl } from "../../../utils/externalLinks";
 import {
   participantDisplayName,
   requesterEmailFromSession,
-} from '../../../utils/sessionParticipants';
+} from "../../../utils/sessionParticipants";
 import MarkdownRenderer, {
   getSessionMediaIdentitiesFromMarkdown,
   getSessionMediaIdentity,
-} from '../../MarkdownRenderer';
-import { ExpandableSecureImage, ExpandableSecureVideo } from '../../shared/ExpandableSecureMedia';
-import { SecureAudio, SecureImage } from '../../shared/SecureMedia';
+} from "../../MarkdownRenderer";
+import {
+  ExpandableSecureImage,
+  ExpandableSecureVideo,
+} from "../../shared/ExpandableSecureMedia";
+import { SecureAudio, SecureImage } from "../../shared/SecureMedia";
 import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
-} from '../FormattedToolRequestAndResponse';
-import { stripPastedTags } from '../PastedContentInput';
-import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
-import { ToolExecutionPill, isToolExecutionHiddenFromPill } from '../shared/ToolExecutionPill';
-import { ToolIcon } from '../shared/ToolIcon';
-import { resolveCoreToolPillGlyph } from '../shared/ToolPillGlyph';
+} from "../FormattedToolRequestAndResponse";
+import { stripPastedTags } from "../PastedContentInput";
+import { ChatParticipantAvatar } from "../shared/ChatParticipantAvatar";
+import {
+  ToolExecutionPill,
+  isToolExecutionHiddenFromPill,
+} from "../shared/ToolExecutionPill";
+import { ToolIcon } from "../shared/ToolIcon";
+import { resolveCoreToolPillGlyph } from "../shared/ToolPillGlyph";
 import {
   buildToolPillExecutions,
   filterExecuteToolsChildExecutions,
   isSystemExecuteToolsTool,
-} from '../shared/executeToolsModel';
-import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
-import { TimelineToolPreviewProvider } from '../tool-previews/TimelineToolPreviewContext';
-import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
-import { isTaskAssignment } from '../tools/response/system/TaskAssignmentPreview';
-import { ChatCard, getChatCardBubbleClass } from './ChatCard';
-import { WaitPreviewBadge, isWaitPreviewExecution } from './WaitPreviewBadge';
-import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
-import { getChatCardKind, isAgentOutputCard } from './chatCardModel';
+} from "../shared/executeToolsModel";
+import { isToolExecutionPendingOrExecuting } from "../shared/toolExecutionStatus";
+import { TimelineToolPreviewProvider } from "../tool-previews/TimelineToolPreviewContext";
+import {
+  normalizeToolIdentifier,
+  resolveToolExecutionKey,
+} from "../toolIdentifiers";
+import { isTaskAssignment } from "../tools/response/system/TaskAssignmentPreview";
+import { ChatCard, getChatCardBubbleClass } from "./ChatCard";
+import { isWaitPreviewExecution } from "./WaitPreviewBadge";
+import { resolveAssistantCardTimestamp } from "./assistantCardTimestamp";
+import { getChatCardKind, isAgentOutputCard } from "./chatCardModel";
 import {
   collectAssistantMessageAttachments,
   resolveCompletedTodoProofItemsFromMetadata,
-} from './completedTodoProofItems';
-import { getMessageAuthor } from './messageAuthor';
+} from "./completedTodoProofItems";
+import { getMessageAuthor } from "./messageAuthor";
 import {
   decodeCodexMarkersForPlainText,
   hasMarkdown,
   stripCodexBoldWrapper,
-} from './textMessageFormatting';
+} from "./textMessageFormatting";
 
-const toTimestampValue = (value: Date | string | number | undefined): number | null => {
+const toTimestampValue = (
+  value: Date | string | number | undefined,
+): number | null => {
   if (!value) return null;
   if (value instanceof Date) {
     const ms = value.getTime();
     return Number.isFinite(ms) ? ms : null;
   }
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'string') {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string") {
     const parsed = new Date(value);
     const ms = parsed.getTime();
     return Number.isFinite(ms) ? ms : null;
@@ -90,23 +104,23 @@ const toTimestampValue = (value: Date | string | number | undefined): number | n
 };
 
 const TOOL_PREVIEW_MIN_VISIBLE_MS = 3000;
-const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'max-h-[160px]';
+const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = "max-h-[160px]";
 
-const FILE_VIEW_TOOL_IDS = new Set(['p1_file_view', 'p1_file_read']);
+const FILE_VIEW_TOOL_IDS = new Set(["p1_file_view", "p1_file_read"]);
 
 const getRecord = (value: unknown): Record<string, unknown> | null =>
-  value && typeof value === 'object' && !Array.isArray(value)
+  value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
 
 const RESPONSE_ONLY_SYSTEM_ACTIONS = new Set([
-  'reply_to_user',
-  'respond_to_user',
-  'request_clarification',
+  "reply_to_user",
+  "respond_to_user",
+  "request_clarification",
 ]);
 
 const isResponseOnlySystemExecution = (
-  execution: ToolExecutionRecord | null | undefined
+  execution: ToolExecutionRecord | null | undefined,
 ): boolean => {
   if (!execution) {
     return false;
@@ -115,28 +129,35 @@ const isResponseOnlySystemExecution = (
   const normalizedToolId = normalizeToolIdentifier(
     execution.toolId ||
       execution.toolName ||
-      (typeof metadata?.resolvedToolId === 'string' ? metadata.resolvedToolId : '')
+      (typeof metadata?.resolvedToolId === "string"
+        ? metadata.resolvedToolId
+        : ""),
   );
-  if (normalizedToolId !== 'p1_system' && !normalizedToolId.startsWith('p1_system_')) {
+  if (
+    normalizedToolId !== "p1_system" &&
+    !normalizedToolId.startsWith("p1_system_")
+  ) {
     return false;
   }
   const args = getRecord(execution.arguments);
   const directAction =
-    typeof args?.action === 'string'
+    typeof args?.action === "string"
       ? args.action.trim().toLowerCase()
-      : typeof metadata?.action === 'string'
+      : typeof metadata?.action === "string"
         ? metadata.action.trim().toLowerCase()
-        : '';
-  const action = directAction || normalizedToolId.slice('p1_system_'.length);
+        : "";
+  const action = directAction || normalizedToolId.slice("p1_system_".length);
   return RESPONSE_ONLY_SYSTEM_ACTIONS.has(action);
 };
 
-const reconcileAdvancedToolStatuses = (executions: ToolExecutionRecord[]): ToolExecutionRecord[] =>
+const reconcileAdvancedToolStatuses = (
+  executions: ToolExecutionRecord[],
+): ToolExecutionRecord[] =>
   executions.map((execution, index) => {
     const hasLaterExecution = index < executions.length - 1;
     if (
       !hasLaterExecution ||
-      execution.approvalStatus === 'pending' ||
+      execution.approvalStatus === "pending" ||
       !isToolExecutionPendingOrExecuting(execution)
     ) {
       return execution;
@@ -149,20 +170,20 @@ const reconcileAdvancedToolStatuses = (executions: ToolExecutionRecord[]): ToolE
         ? {
             toolExecutionContext: {
               ...execution.toolExecutionContext,
-              status: 'completed',
+              status: "completed",
             },
           }
         : {}),
       metadata: {
         ...(metadata ?? {}),
         isExecuting: false,
-        status: 'completed',
+        status: "completed",
       },
     };
   });
 
 const extractToolPreviewOutput = (
-  execution: ToolExecutionRecord
+  execution: ToolExecutionRecord,
 ): Record<string, unknown> | null => {
   const directMeta = getRecord((execution as Record<string, unknown>)._meta);
   const directMetaResult = getRecord(directMeta?.result);
@@ -186,7 +207,7 @@ const extractToolPreviewOutput = (
 };
 
 const extractPreviewText = (value: unknown): string | null => {
-  if (typeof value === 'string') {
+  if (typeof value === "string") {
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : null;
   }
@@ -194,57 +215,74 @@ const extractPreviewText = (value: unknown): string | null => {
     return null;
   }
   const text = value
-    .map(item => {
+    .map((item) => {
       const record = getRecord(item);
       const itemText = record?.text;
-      return typeof itemText === 'string' && itemText.trim().length > 0 ? itemText : null;
+      return typeof itemText === "string" && itemText.trim().length > 0
+        ? itemText
+        : null;
     })
     .filter((item): item is string => Boolean(item))
-    .join('\n');
+    .join("\n");
   return text.trim().length > 0 ? text : null;
 };
 
-const hasPreviewableFilePath = (filePath: unknown, mimeType: unknown): boolean => {
-  const lowerPath = typeof filePath === 'string' ? filePath.toLowerCase() : '';
-  const lowerMime = typeof mimeType === 'string' ? mimeType.toLowerCase() : '';
+const hasPreviewableFilePath = (
+  filePath: unknown,
+  mimeType: unknown,
+): boolean => {
+  const lowerPath = typeof filePath === "string" ? filePath.toLowerCase() : "";
+  const lowerMime = typeof mimeType === "string" ? mimeType.toLowerCase() : "";
   return (
     /\.(avif|bmp|gif|heic|heif|jpe?g|png|svg|tiff?|webp|mp4|webm|mov|avi|mkv|m4v|mp3|wav|m4a|aac|ogg|oga|opus|flac|weba|aif|aiff|amr|wma|caf|alac|pdf|glb|gltf|stl|fbx|md|mdx|txt|log|json|ya?ml|xml|csv|ts|tsx|js|jsx|py|java|go|rs|swift|c|cc|cpp|h|hpp|sh|bash|zsh|ps1|rb|php|html?|css|scss|sass|sql|toml|ini|conf|env)$/i.test(
-      lowerPath
+      lowerPath,
     ) ||
-    lowerMime.startsWith('image/') ||
-    lowerMime.startsWith('video/') ||
-    lowerMime.startsWith('audio/') ||
-    lowerMime.startsWith('text/') ||
-    lowerMime.includes('pdf') ||
-    lowerMime.includes('json') ||
-    lowerMime.includes('xml') ||
-    lowerMime.includes('gltf') ||
-    lowerMime.includes('stl') ||
-    lowerMime.includes('fbx') ||
-    lowerMime.includes('markdown')
+    lowerMime.startsWith("image/") ||
+    lowerMime.startsWith("video/") ||
+    lowerMime.startsWith("audio/") ||
+    lowerMime.startsWith("text/") ||
+    lowerMime.includes("pdf") ||
+    lowerMime.includes("json") ||
+    lowerMime.includes("xml") ||
+    lowerMime.includes("gltf") ||
+    lowerMime.includes("stl") ||
+    lowerMime.includes("fbx") ||
+    lowerMime.includes("markdown")
   );
 };
 
-const isPersistentFilePreviewExecution = (execution: ToolExecutionRecord): boolean => {
+const isPersistentFilePreviewExecution = (
+  execution: ToolExecutionRecord,
+): boolean => {
   const metadata = getRecord(execution.metadata);
   const normalizedToolId = normalizeToolIdentifier(
-    typeof metadata?.resolvedToolId === 'string' && metadata.resolvedToolId.trim().length > 0
+    typeof metadata?.resolvedToolId === "string" &&
+      metadata.resolvedToolId.trim().length > 0
       ? metadata.resolvedToolId
-      : execution.toolName
+      : execution.toolName,
   );
   const args = getRecord(execution.arguments) ?? {};
-  const rawAction = typeof args.action === 'string' ? args.action.trim().toLowerCase() : null;
-  const fileAction = rawAction === 'read' ? 'view' : rawAction;
+  const rawAction =
+    typeof args.action === "string" ? args.action.trim().toLowerCase() : null;
+  const fileAction = rawAction === "read" ? "view" : rawAction;
   return (
     FILE_VIEW_TOOL_IDS.has(normalizedToolId) ||
-    (normalizedToolId === 'p1_file' &&
-      ['view', 'search', 'search_paths', 'search_content', 'update', 'patch', 'revert'].includes(
-        fileAction ?? ''
-      ))
+    (normalizedToolId === "p1_file" &&
+      [
+        "view",
+        "search",
+        "search_paths",
+        "search_content",
+        "update",
+        "patch",
+        "revert",
+      ].includes(fileAction ?? ""))
   );
 };
 
-const hasMeaningfulInlineFormattedPreview = (execution: ToolExecutionRecord): boolean => {
+const hasMeaningfulInlineFormattedPreview = (
+  execution: ToolExecutionRecord,
+): boolean => {
   if (!hasFormattedView(execution)) {
     return false;
   }
@@ -255,23 +293,29 @@ const hasMeaningfulInlineFormattedPreview = (execution: ToolExecutionRecord): bo
   const args = getRecord(execution.arguments) ?? {};
   const output = extractToolPreviewOutput(execution);
   const outputMeta = getRecord(output?._meta);
-  const filePath = output?.filePath ?? outputMeta?.filePath ?? args.file_path ?? args.path;
+  const filePath =
+    output?.filePath ?? outputMeta?.filePath ?? args.file_path ?? args.path;
   const mimeType = output?.mimeType ?? outputMeta?.mimeType;
   const content =
     extractPreviewText(output?.content) ??
     extractPreviewText(output?.contentItems) ??
     extractPreviewText(getRecord(execution.result)?.content);
   const hasError =
-    execution.isError === true || output?.success === false || output?.isError === true;
-  const hasSearchQuery = [args.pattern, args.query, args.file_pattern, args.glob].some(
-    value => typeof value === 'string' && value.trim().length > 0
-  );
+    execution.isError === true ||
+    output?.success === false ||
+    output?.isError === true;
+  const hasSearchQuery = [
+    args.pattern,
+    args.query,
+    args.file_pattern,
+    args.glob,
+  ].some((value) => typeof value === "string" && value.trim().length > 0);
 
   return (
     hasError ||
     hasPreviewableFilePath(filePath, mimeType) ||
     Boolean(content) ||
-    (typeof filePath === 'string' && filePath.trim().length > 0) ||
+    (typeof filePath === "string" && filePath.trim().length > 0) ||
     hasSearchQuery
   );
 };
@@ -279,16 +323,19 @@ const hasMeaningfulInlineFormattedPreview = (execution: ToolExecutionRecord): bo
 const buildAssistantMessageKey = (message: AssistantChainMessage): string => {
   const timestamp = toTimestampValue(message.timestamp) ?? 0;
   const explicitId =
-    typeof (message as { id?: string }).id === 'string' ? (message as { id?: string }).id! : '';
-  const toolUseId = typeof message.toolUseId === 'string' ? message.toolUseId : '';
+    typeof (message as { id?: string }).id === "string"
+      ? (message as { id?: string }).id!
+      : "";
+  const toolUseId =
+    typeof message.toolUseId === "string" ? message.toolUseId : "";
   const contentSignature =
-    typeof message.content === 'string'
+    typeof message.content === "string"
       ? message.content
       : (() => {
           try {
-            return JSON.stringify(message.content ?? '');
+            return JSON.stringify(message.content ?? "");
           } catch {
-            return String(message.content ?? '');
+            return String(message.content ?? "");
           }
         })();
   return `${toolUseId}::${explicitId}::${timestamp}::${contentSignature}`;
@@ -296,18 +343,23 @@ const buildAssistantMessageKey = (message: AssistantChainMessage): string => {
 
 const isSameAssistantMessage = (
   candidate: AssistantChainMessage | null,
-  latest: SessionConversation['messages'][number] | null
+  latest: SessionConversation["messages"][number] | null,
 ): boolean => {
   if (!candidate || !latest) return false;
   if (candidate === latest) return true;
-  if (getMessageAuthor(candidate)?.id !== getMessageAuthor(latest)?.id) return false;
+  if (getMessageAuthor(candidate)?.id !== getMessageAuthor(latest)?.id)
+    return false;
   const candidateId = candidate.toolUseId || candidate.id;
   const latestId = latest.toolUseId || latest.id;
   if (candidateId && latestId) return candidateId === latestId;
   const candidateTs = toTimestampValue(candidate.timestamp);
   const latestTs = toTimestampValue(latest.timestamp);
-  if (candidateTs !== null && latestTs !== null) return candidateTs === latestTs;
-  if (typeof candidate.content === 'string' && typeof latest.content === 'string') {
+  if (candidateTs !== null && latestTs !== null)
+    return candidateTs === latestTs;
+  if (
+    typeof candidate.content === "string" &&
+    typeof latest.content === "string"
+  ) {
     return candidate.content === latest.content;
   }
   return false;
@@ -315,29 +367,29 @@ const isSameAssistantMessage = (
 
 const resolveMessageContentText = (content: unknown, depth = 0): string => {
   if (depth > 4 || content == null) {
-    return '';
+    return "";
   }
-  if (typeof content === 'string') {
+  if (typeof content === "string") {
     return content;
   }
   if (Array.isArray(content)) {
     return content
-      .map(item => resolveMessageContentText(item, depth + 1))
+      .map((item) => resolveMessageContentText(item, depth + 1))
       .filter(Boolean)
-      .join('\n');
+      .join("\n");
   }
-  if (typeof content === 'object') {
+  if (typeof content === "object") {
     const record = content as Record<string, unknown>;
     const directText =
-      typeof record.text === 'string'
+      typeof record.text === "string"
         ? record.text
-        : typeof record.value === 'string'
+        : typeof record.value === "string"
           ? record.value
-          : typeof record.output_text === 'string'
+          : typeof record.output_text === "string"
             ? record.output_text
-            : typeof record.outputText === 'string'
+            : typeof record.outputText === "string"
               ? record.outputText
-              : '';
+              : "";
     if (directText) {
       return directText;
     }
@@ -347,26 +399,29 @@ const resolveMessageContentText = (content: unknown, depth = 0): string => {
     }
     return resolveMessageContentText(record.parts, depth + 1);
   }
-  return '';
+  return "";
 };
 
 const resolveSubtaskIconPresentation = (subtask: SubsessionSummary) => {
   const appIcon = subtask.toolPresentation?.appIcon ?? null;
-  const resolvedToolId = subtask.toolPresentation?.resolvedToolId ?? 'p1_chat';
+  const resolvedToolId = subtask.toolPresentation?.resolvedToolId ?? "p1_chat";
   return {
     icon: appIcon,
     glyph: appIcon
       ? null
-      : resolveCoreToolPillGlyph(resolvedToolId, 'h-3 w-3 shrink-0 text-sky-100'),
+      : resolveCoreToolPillGlyph(
+          resolvedToolId,
+          "h-3 w-3 shrink-0 text-sky-100",
+        ),
   };
 };
 
 const formatAttachmentUrl = (
   session: SessionConversation,
-  attachment: SessionMessageAttachment
+  attachment: SessionMessageAttachment,
 ): string | undefined => {
   const rawUrl =
-    typeof attachment.url === 'string' && attachment.url.trim().length > 0
+    typeof attachment.url === "string" && attachment.url.trim().length > 0
       ? attachment.url.trim()
       : undefined;
   if (rawUrl && /^(?:https?:|data:|blob:)/i.test(rawUrl)) {
@@ -374,20 +429,21 @@ const formatAttachmentUrl = (
   }
   if (attachment.localUri) return attachment.localUri;
   const rawRelative =
-    typeof attachment.relativePath === 'string' && attachment.relativePath.trim().length > 0
+    typeof attachment.relativePath === "string" &&
+    attachment.relativePath.trim().length > 0
       ? attachment.relativePath.trim()
       : rawUrl;
   const isAbsoluteHostPath =
-    typeof rawRelative === 'string' &&
+    typeof rawRelative === "string" &&
     (/^\//.test(rawRelative) || /^[a-zA-Z]:[\\/]/.test(rawRelative));
   const hostFileUri = isAbsoluteHostPath
     ? `/session-assets/sessions/${encodeURIComponent(session.id)}/host-file?path=${encodeURIComponent(
-        rawRelative
+        rawRelative,
       )}`
     : undefined;
   const relative =
     rawRelative && !isAbsoluteHostPath
-      ? rawRelative.replace(/^\.\/+/, '').replace(/^\/+/, '')
+      ? rawRelative.replace(/^\.\/+/, "").replace(/^\/+/, "")
       : undefined;
   const sessionScopedUri =
     relative && relative.length > 0
@@ -398,16 +454,19 @@ const formatAttachmentUrl = (
     rawUrl,
     hostFileUri,
     sessionScopedUri,
-    relative?.startsWith('/') ? relative : undefined,
+    relative?.startsWith("/") ? relative : undefined,
   ];
   return resolveSessionAssetSrc(candidates);
 };
 
 const formatAttachmentPreviewUrl = (
   session: SessionConversation,
-  attachment: SessionMessageAttachment
+  attachment: SessionMessageAttachment,
 ): string | undefined => {
-  if (typeof attachment.previewUrl === 'string' && attachment.previewUrl.trim().length > 0) {
+  if (
+    typeof attachment.previewUrl === "string" &&
+    attachment.previewUrl.trim().length > 0
+  ) {
     return attachment.previewUrl.trim();
   }
   const previewAttachment: SessionMessageAttachment = {
@@ -420,9 +479,9 @@ const formatAttachmentPreviewUrl = (
 };
 
 const formatAttachmentSize = (bytes?: number): string | null => {
-  if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return null;
-  if (bytes <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  if (typeof bytes !== "number" || !Number.isFinite(bytes)) return null;
+  if (bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
   let value = bytes;
   let unitIndex = 0;
   while (value >= 1024 && unitIndex < units.length - 1) {
@@ -430,28 +489,45 @@ const formatAttachmentSize = (bytes?: number): string | null => {
     unitIndex += 1;
   }
   const formatted =
-    value >= 10 || unitIndex === 0 ? Math.round(value).toString() : value.toFixed(1);
+    value >= 10 || unitIndex === 0
+      ? Math.round(value).toString()
+      : value.toFixed(1);
   return `${formatted} ${units[unitIndex]}`;
 };
 
 const IMAGE_ATTACHMENT_EXTENSIONS = new Set([
-  'png',
-  'jpg',
-  'jpeg',
-  'gif',
-  'webp',
-  'bmp',
-  'svg',
-  'avif',
-  'heic',
-  'heif',
-  'tif',
-  'tiff',
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "bmp",
+  "svg",
+  "avif",
+  "heic",
+  "heif",
+  "tif",
+  "tiff",
 ]);
-const AUDIO_ATTACHMENT_EXTENSIONS = new Set(['mp3', 'wav', 'm4a', 'aac', 'ogg', 'oga', 'flac']);
-const VIDEO_ATTACHMENT_EXTENSIONS = new Set(['mp4', 'webm', 'mov', 'm4v', 'avi', 'mkv']);
-const HTML_ATTACHMENT_EXTENSIONS = new Set(['html', 'htm', 'xhtml']);
-const MODEL_3D_ATTACHMENT_EXTENSIONS = new Set(['glb', 'gltf', 'stl', 'fbx']);
+const AUDIO_ATTACHMENT_EXTENSIONS = new Set([
+  "mp3",
+  "wav",
+  "m4a",
+  "aac",
+  "ogg",
+  "oga",
+  "flac",
+]);
+const VIDEO_ATTACHMENT_EXTENSIONS = new Set([
+  "mp4",
+  "webm",
+  "mov",
+  "m4v",
+  "avi",
+  "mkv",
+]);
+const HTML_ATTACHMENT_EXTENSIONS = new Set(["html", "htm", "xhtml"]);
+const MODEL_3D_ATTACHMENT_EXTENSIONS = new Set(["glb", "gltf", "stl", "fbx"]);
 
 const looksLikeOpaqueAttachmentName = (value: string): boolean => {
   const trimmed = value.trim();
@@ -459,68 +535,74 @@ const looksLikeOpaqueAttachmentName = (value: string): boolean => {
     return true;
   }
   const basename = trimmed.split(/[\\/]/).pop() ?? trimmed;
-  const withoutExtension = basename.replace(/\.[a-z0-9]+$/i, '');
+  const withoutExtension = basename.replace(/\.[a-z0-9]+$/i, "");
   return (
     /^[0-9a-f]{32,}$/i.test(withoutExtension) ||
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-      withoutExtension
+      withoutExtension,
     )
   );
 };
 
 const getAttachmentBasename = (value?: string | null): string | null => {
-  if (typeof value !== 'string') {
+  if (typeof value !== "string") {
     return null;
   }
   const trimmed = value.trim();
   if (!trimmed) {
     return null;
   }
-  const normalized = trimmed.split('?')[0]?.split('#')[0] ?? trimmed;
-  const basename = normalized.split(/[\\/]/).pop()?.trim() ?? '';
+  const normalized = trimmed.split("?")[0]?.split("#")[0] ?? trimmed;
+  const basename = normalized.split(/[\\/]/).pop()?.trim() ?? "";
   return basename || null;
 };
 
-const getAttachmentExtension = (attachment: SessionMessageAttachment): string => {
+const getAttachmentExtension = (
+  attachment: SessionMessageAttachment,
+): string => {
   const basename =
     getAttachmentBasename(attachment.name) ??
     getAttachmentBasename(attachment.url) ??
     getAttachmentBasename(attachment.relativePath) ??
     getAttachmentBasename(attachment.localUri) ??
     getAttachmentBasename(attachment.sessionAssetUri);
-  return basename?.split('.').pop()?.toLowerCase() ?? '';
+  return basename?.split(".").pop()?.toLowerCase() ?? "";
 };
 
 const resolveAttachmentRenderKind = (
-  attachment: SessionMessageAttachment
-): NonNullable<SessionMessageAttachment['renderAs']> => {
+  attachment: SessionMessageAttachment,
+): NonNullable<SessionMessageAttachment["renderAs"]> => {
   if (attachment.renderAs) {
     return attachment.renderAs;
   }
-  const mimeType = attachment.mimeType?.toLowerCase() ?? '';
-  if (mimeType.startsWith('image/')) return 'image';
-  if (mimeType.startsWith('audio/')) return 'audio';
-  if (mimeType.startsWith('video/')) return 'video';
-  if (mimeType.includes('html')) return 'html';
-  if (mimeType.includes('gltf') || mimeType.includes('stl') || mimeType.includes('fbx')) {
-    return 'model3d';
+  const mimeType = attachment.mimeType?.toLowerCase() ?? "";
+  if (mimeType.startsWith("image/")) return "image";
+  if (mimeType.startsWith("audio/")) return "audio";
+  if (mimeType.startsWith("video/")) return "video";
+  if (mimeType.includes("html")) return "html";
+  if (
+    mimeType.includes("gltf") ||
+    mimeType.includes("stl") ||
+    mimeType.includes("fbx")
+  ) {
+    return "model3d";
   }
   const extension = getAttachmentExtension(attachment);
-  if (IMAGE_ATTACHMENT_EXTENSIONS.has(extension)) return 'image';
-  if (AUDIO_ATTACHMENT_EXTENSIONS.has(extension)) return 'audio';
-  if (VIDEO_ATTACHMENT_EXTENSIONS.has(extension)) return 'video';
-  if (HTML_ATTACHMENT_EXTENSIONS.has(extension)) return 'html';
-  if (MODEL_3D_ATTACHMENT_EXTENSIONS.has(extension)) return 'model3d';
-  return 'file';
+  if (IMAGE_ATTACHMENT_EXTENSIONS.has(extension)) return "image";
+  if (AUDIO_ATTACHMENT_EXTENSIONS.has(extension)) return "audio";
+  if (VIDEO_ATTACHMENT_EXTENSIONS.has(extension)) return "video";
+  if (HTML_ATTACHMENT_EXTENSIONS.has(extension)) return "html";
+  if (MODEL_3D_ATTACHMENT_EXTENSIONS.has(extension)) return "model3d";
+  return "file";
 };
 
 const isImageAttachment = (attachment: SessionMessageAttachment): boolean => {
-  return resolveAttachmentRenderKind(attachment) === 'image';
+  return resolveAttachmentRenderKind(attachment) === "image";
 };
 
 const resolveAttachmentDisplayName = (
   attachment: SessionMessageAttachment,
-  attachmentIdx: number
+  attachmentIdx: number,
 ): string => {
   const candidateNames = [
     attachment.name,
@@ -530,7 +612,7 @@ const resolveAttachmentDisplayName = (
     getAttachmentBasename(attachment.sessionAssetUri),
   ];
   for (const candidate of candidateNames) {
-    if (typeof candidate !== 'string') {
+    if (typeof candidate !== "string") {
       continue;
     }
     const trimmed = candidate.trim();
@@ -542,10 +624,10 @@ const resolveAttachmentDisplayName = (
     }
     return trimmed;
   }
-  return `${isImageAttachment(attachment) ? 'Image' : 'Attachment'} ${attachmentIdx + 1}`;
+  return `${isImageAttachment(attachment) ? "Image" : "Attachment"} ${attachmentIdx + 1}`;
 };
 
-export type AssistantChainMessage = SessionConversation['messages'][number] & {
+export type AssistantChainMessage = SessionConversation["messages"][number] & {
   tools?: ToolExecutionRecord[];
 };
 
@@ -554,12 +636,15 @@ interface MessageItemProps {
   item: { data: AssistantChainMessage; timestamp: Date };
   index: number;
   session: SessionConversation;
-  latestAssistantMessage: SessionConversation['messages'][number] | null;
+  latestAssistantMessage: SessionConversation["messages"][number] | null;
   collapsedMessages: Record<string, boolean>;
   onToggleMessageCollapsed: (key: string) => void;
   formatTimestamp: (date: Date) => string;
   onToolBadgeClick?: (tool: ToolExecutionRecord) => void;
-  onAssistantCardClick?: (messageKey: string, message: AssistantChainMessage) => void;
+  onAssistantCardClick?: (
+    messageKey: string,
+    message: AssistantChainMessage,
+  ) => void;
   onSubtasksClick?: (message: AssistantChainMessage) => void;
   isSessionActive: boolean;
   wasSessionManuallyStopped: boolean;
@@ -586,22 +671,29 @@ const AttachmentList = ({
           const href = formatAttachmentUrl(session, attachment);
           const previewHref =
             formatAttachmentPreviewUrl(session, attachment) ??
-            (resolveAttachmentRenderKind(attachment) === 'image' ? href : undefined);
-          const displayName = resolveAttachmentDisplayName(attachment, attachmentIdx);
+            (resolveAttachmentRenderKind(attachment) === "image"
+              ? href
+              : undefined);
+          const displayName = resolveAttachmentDisplayName(
+            attachment,
+            attachmentIdx,
+          );
           const sizeLabel = formatAttachmentSize(attachment.size);
-          const metaLabel = [sizeLabel, attachment.mimeType].filter(Boolean).join(' · ');
+          const metaLabel = [sizeLabel, attachment.mimeType]
+            .filter(Boolean)
+            .join(" · ");
           const renderKind = resolveAttachmentRenderKind(attachment);
-          const isPlayable = renderKind !== 'file' && renderKind !== 'model3d';
+          const isPlayable = renderKind !== "file" && renderKind !== "model3d";
           const Icon =
-            renderKind === 'image'
+            renderKind === "image"
               ? ImageIcon
-              : renderKind === 'audio'
+              : renderKind === "audio"
                 ? Music
-                : renderKind === 'video'
+                : renderKind === "video"
                   ? Video
-                  : renderKind === 'model3d'
+                  : renderKind === "model3d"
                     ? Box
-                    : renderKind === 'html'
+                    : renderKind === "html"
                       ? FileText
                       : Paperclip;
           const key =
@@ -613,9 +705,13 @@ const AttachmentList = ({
           if (isPlayable) {
             const mediaBody = (() => {
               if (!href) {
-                return <div className="px-3 py-2 text-xs text-slate-400">Asset unavailable</div>;
+                return (
+                  <div className="px-3 py-2 text-xs text-slate-400">
+                    Asset unavailable
+                  </div>
+                );
               }
-              if (renderKind === 'image') {
+              if (renderKind === "image") {
                 return (
                   <ExpandableSecureImage
                     src={href}
@@ -627,14 +723,14 @@ const AttachmentList = ({
                   />
                 );
               }
-              if (renderKind === 'audio') {
+              if (renderKind === "audio") {
                 return (
                   <div className="p-3">
                     <SecureAudio src={href} controls className="w-full" />
                   </div>
                 );
               }
-              if (renderKind === 'video') {
+              if (renderKind === "video") {
                 return (
                   <ExpandableSecureVideo
                     src={href}
@@ -644,7 +740,7 @@ const AttachmentList = ({
                   />
                 );
               }
-              if (renderKind === 'html') {
+              if (renderKind === "html") {
                 return (
                   <iframe
                     src={href}
@@ -660,13 +756,13 @@ const AttachmentList = ({
             return (
               <details
                 key={key}
-                open={renderKind === 'image' || renderKind === 'video'}
+                open={renderKind === "image" || renderKind === "video"}
                 data-prevent-assistant-dialog
                 className="overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/40 text-xs"
               >
                 <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-slate-200 hover:bg-slate-800/60 [&::-webkit-details-marker]:hidden">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-700/60 bg-slate-900">
-                    {previewHref && renderKind !== 'audio' ? (
+                    {previewHref && renderKind !== "audio" ? (
                       <SecureImage
                         src={previewHref}
                         alt=""
@@ -679,9 +775,13 @@ const AttachmentList = ({
                     )}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{displayName}</span>
+                    <span className="block truncate font-medium">
+                      {displayName}
+                    </span>
                     {metaLabel ? (
-                      <span className="block truncate text-[10px] text-slate-400">{metaLabel}</span>
+                      <span className="block truncate text-[10px] text-slate-400">
+                        {metaLabel}
+                      </span>
                     ) : null}
                   </span>
                   <Play size={13} className="shrink-0 text-slate-400" />
@@ -692,16 +792,22 @@ const AttachmentList = ({
           }
 
           const pillClass = [
-            'inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors',
-            href ? 'chat-message-attachment-pill' : 'chat-message-attachment-pill-disabled',
-          ].join(' ');
+            "inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
+            href
+              ? "chat-message-attachment-pill"
+              : "chat-message-attachment-pill-disabled",
+          ].join(" ");
           const commonContent = (
             <>
               <Paperclip size={11} className="text-slate-400" />
               <span className="font-medium">
-                {displayName.length > 24 ? `${displayName.slice(0, 21)}…` : displayName}
+                {displayName.length > 24
+                  ? `${displayName.slice(0, 21)}…`
+                  : displayName}
               </span>
-              {metaLabel ? <span className="text-[10px] text-slate-400">{metaLabel}</span> : null}
+              {metaLabel ? (
+                <span className="text-[10px] text-slate-400">{metaLabel}</span>
+              ) : null}
             </>
           );
           if (href) {
@@ -713,7 +819,7 @@ const AttachmentList = ({
                 download
                 className={pillClass}
                 title={`Download ${displayName}`}
-                onClick={event => {
+                onClick={(event) => {
                   if (openExternalUrl(href)) {
                     event.preventDefault();
                   }
@@ -724,7 +830,11 @@ const AttachmentList = ({
             );
           }
           return (
-            <span key={key} className={pillClass} title={`${displayName} (unavailable)`}>
+            <span
+              key={key}
+              className={pillClass}
+              title={`${displayName} (unavailable)`}
+            >
               {commonContent}
             </span>
           );
@@ -757,17 +867,20 @@ export const MessageItem = memo(function MessageItem({
   const message = item.data;
   const cardKind = getChatCardKind(message);
   const author = getMessageAuthor(message);
-  const isAgentFollowUp = message.role === 'user' && Boolean(author);
+  const isAgentFollowUp = message.role === "user" && Boolean(author);
   const tools = (message.tools || []) as ToolExecutionRecord[];
-  const isAssistantMessage = message.role === 'assistant';
-  const isSystemMessage = message.role === 'system';
+  const isAssistantMessage = message.role === "assistant";
+  const isSystemMessage = message.role === "system";
   const displayTimestamp = isAssistantMessage
     ? resolveAssistantCardTimestamp(item.timestamp, tools)
     : item.timestamp;
   const isLatestAssistant = Boolean(
-    isAssistantMessage && isSameAssistantMessage(message, latestAssistantMessage)
+    isAssistantMessage &&
+    isSameAssistantMessage(message, latestAssistantMessage),
   );
-  const isCardInteractive = Boolean(cardKind === 'thought' && onAssistantCardClick);
+  const isCardInteractive = Boolean(
+    cardKind === "thought" && onAssistantCardClick,
+  );
   const assistantMessageKey = useMemo(() => {
     if (!isAssistantMessage) {
       return null;
@@ -781,15 +894,18 @@ export const MessageItem = memo(function MessageItem({
   const containerClass =
     isAssistantMessage || isSystemMessage
       ? compactSpacing
-        ? 'flex justify-start px-1'
-        : 'flex justify-start px-1 sm:px-3'
+        ? "flex justify-start px-1"
+        : "flex justify-start px-1 sm:px-3"
       : compactSpacing
-        ? 'flex justify-end px-1'
-        : 'flex justify-end px-1 sm:px-3';
+        ? "flex justify-end px-1"
+        : "flex justify-end px-1 sm:px-3";
   const baseBubbleClass = getChatCardBubbleClass(cardKind, isCardInteractive);
-  const bubbleClass = [baseBubbleClass, isCardInteractive ? 'cursor-pointer' : '']
+  const bubbleClass = [
+    baseBubbleClass,
+    isCardInteractive ? "cursor-pointer" : "",
+  ]
     .filter(Boolean)
-    .join(' ');
+    .join(" ");
 
   const requesterEmail = requesterEmailFromSession(session.sessionContext);
   const labelText =
@@ -798,15 +914,16 @@ export const MessageItem = memo(function MessageItem({
       ? agentName || session.agentName
       : requesterEmail
         ? participantDisplayName(requesterEmail)
-        : 'You');
+        : "You");
 
   const messageMetadata =
-    message?.metadata && typeof message.metadata === 'object'
+    message?.metadata && typeof message.metadata === "object"
       ? (message.metadata as Record<string, unknown>)
       : undefined;
   const attachments = useMemo(
-    () => collectAssistantMessageAttachments(message.attachments, messageMetadata),
-    [message.attachments, messageMetadata]
+    () =>
+      collectAssistantMessageAttachments(message.attachments, messageMetadata),
+    [message.attachments, messageMetadata],
   );
   const isFinalMessage = isAgentOutputCard(cardKind);
   const hasAttachedResponseOnlyFinalization =
@@ -814,61 +931,82 @@ export const MessageItem = memo(function MessageItem({
     (messageMetadata?.fromRespondToUserTool === true ||
       messageMetadata?.fromRequestClarificationTool === true ||
       tools.some(isResponseOnlySystemExecution));
-  const isTodoCompletionCard = cardKind === 'todo-completion';
-  const isRespondToUserReply = cardKind === 'reply';
-  const isRequestClarificationReply = cardKind === 'clarification';
+  const isTodoCompletionCard = cardKind === "todo-completion";
+  const isRespondToUserReply = cardKind === "reply";
+  const isRequestClarificationReply = cardKind === "clarification";
   const completedTodoProofItems = useMemo(() => {
     // Green completion chrome is reserved for todo cards. A task-complete
     // respond_to_user reply is the final card and must not grow a nested banner.
-    if (!isTodoCompletionCard || isRespondToUserReply || truncateToOneLine) return [];
+    if (!isTodoCompletionCard || isRespondToUserReply || truncateToOneLine)
+      return [];
     return resolveCompletedTodoProofItemsFromMetadata(messageMetadata);
-  }, [isRespondToUserReply, isTodoCompletionCard, messageMetadata, truncateToOneLine]);
+  }, [
+    isRespondToUserReply,
+    isTodoCompletionCard,
+    messageMetadata,
+    truncateToOneLine,
+  ]);
   const isTodoCompletedOnlyCard =
-    isAssistantMessage && completedTodoProofItems.length > 0 && !messageText.trim();
-  const resolvedBubbleClass = isTodoCompletedOnlyCard ? 'w-full break-words relative' : bubbleClass;
+    isAssistantMessage &&
+    completedTodoProofItems.length > 0 &&
+    !messageText.trim();
+  const resolvedBubbleClass = isTodoCompletedOnlyCard
+    ? "w-full break-words relative"
+    : bubbleClass;
   const completionProofAssetIdentities = useMemo(
     () =>
       new Set(
         completedTodoProofItems
-          .flatMap(item => [item.proofAssetPath, item.proofImagePath])
+          .flatMap((item) => [item.proofAssetPath, item.proofImagePath])
           .filter((value): value is string => Boolean(value))
-          .map(getSessionMediaIdentity)
+          .map(getSessionMediaIdentity),
       ),
-    [completedTodoProofItems]
+    [completedTodoProofItems],
   );
   const inlineMessageMediaIdentities = useMemo(
     () => getSessionMediaIdentitiesFromMarkdown(messageText),
-    [messageText]
+    [messageText],
   );
   const visibleAttachments = useMemo(
     () =>
-      attachments.filter(attachment => {
+      attachments.filter((attachment) => {
         const candidatePaths = [
           attachment.url,
           attachment.sessionAssetUri,
           attachment.previewUrl,
           attachment.previewSessionAssetUri,
         ];
-        return !candidatePaths.some(candidate => {
+        return !candidatePaths.some((candidate) => {
           return (
-            typeof candidate === 'string' &&
-            (completionProofAssetIdentities.has(getSessionMediaIdentity(candidate)) ||
-              inlineMessageMediaIdentities.has(getSessionMediaIdentity(candidate)))
+            typeof candidate === "string" &&
+            (completionProofAssetIdentities.has(
+              getSessionMediaIdentity(candidate),
+            ) ||
+              inlineMessageMediaIdentities.has(
+                getSessionMediaIdentity(candidate),
+              ))
           );
         });
       }),
-    [attachments, completionProofAssetIdentities, inlineMessageMediaIdentities]
+    [attachments, completionProofAssetIdentities, inlineMessageMediaIdentities],
   );
-  const isThought = cardKind === 'thought';
+  const isThought = cardKind === "thought";
   const isActiveThinkingAssistant = Boolean(
-    isThought && isLatestAssistant && isSessionActive && !wasSessionManuallyStopped
+    isThought &&
+    isLatestAssistant &&
+    isSessionActive &&
+    !wasSessionManuallyStopped,
   );
-  const showAssistantThinkingStyle = Boolean(isThought && !isActiveThinkingAssistant);
-  const thoughtClampClass = isThought ? 'line-clamp-3' : '';
-  const assistantMessageTextClass = compactSpacing ? 'text-sm leading-relaxed' : 'text-sm';
+  const showAssistantThinkingStyle = Boolean(
+    isThought && !isActiveThinkingAssistant,
+  );
+  const thoughtClampClass = isThought ? "line-clamp-3" : "";
+  const assistantMessageTextClass = compactSpacing
+    ? "text-sm leading-relaxed"
+    : "text-sm";
   const userMessageTextClass = compactSpacing
-    ? 'chat-message-user-text text-sm leading-relaxed'
-    : 'chat-message-user-text text-sm';
+    ? "chat-message-user-text text-sm leading-relaxed"
+    : "chat-message-user-text text-sm";
   const assistantTextBaseClass = isFinalMessage
     ? `text-neutral-950 ${assistantMessageTextClass}`
     : showAssistantThinkingStyle
@@ -876,27 +1014,28 @@ export const MessageItem = memo(function MessageItem({
       : `text-neutral-950 ${assistantMessageTextClass}`;
   const assistantTextClass = [
     assistantTextBaseClass,
-    isActiveThinkingAssistant ? 'assistant-text-glow' : '',
+    isActiveThinkingAssistant ? "assistant-text-glow" : "",
   ]
     .filter(Boolean)
-    .join(' ');
+    .join(" ");
   const assistantTruncatedTextClass = assistantTextBaseClass;
   const isThinkingAssistant = isAssistantMessage && isThought;
 
   const truncatedMessageText = truncateToOneLine
-    ? messageText.split('\n')[0] || messageText
+    ? messageText.split("\n")[0] || messageText
     : messageText;
-  const renderedContent = truncateToOneLine ? truncatedMessageText : stripPastedTags(messageText);
-  const truncatedPlainText = decodeCodexMarkersForPlainText(truncatedMessageText);
+  const renderedContent = truncateToOneLine
+    ? truncatedMessageText
+    : stripPastedTags(messageText);
+  const truncatedPlainText =
+    decodeCodexMarkersForPlainText(truncatedMessageText);
   const truncatedDisplayText = isThinkingAssistant
     ? stripCodexBoldWrapper(truncatedPlainText)
     : truncatedPlainText;
 
   const toolDisplayList = useMemo(() => {
-    const expandedTools: ToolExecutionRecord[] = filterExecuteToolsChildExecutions(
-      [...tools],
-      item.timestamp
-    );
+    const expandedTools: ToolExecutionRecord[] =
+      filterExecuteToolsChildExecutions([...tools], item.timestamp);
     const seen = new Set<string>();
     const filteredTools = expandedTools.filter((tool, toolIdx) => {
       if (!tool) {
@@ -907,7 +1046,7 @@ export const MessageItem = memo(function MessageItem({
       }
       const key = resolveToolExecutionKey(
         tool,
-        `${item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp}-${toolIdx}`
+        `${item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp}-${toolIdx}`,
       );
       if (seen.has(key)) {
         return false;
@@ -920,68 +1059,82 @@ export const MessageItem = memo(function MessageItem({
   const buildExecutionFromPendingApproval = useToolPresentationStore(
     (state: {
       buildExecutionFromPendingApproval: (
-        pendingApproval: SessionPausedAction | null | undefined
+        pendingApproval: SessionPausedAction | null | undefined,
       ) => ToolExecutionRecord | null;
-    }) => state.buildExecutionFromPendingApproval
+    }) => state.buildExecutionFromPendingApproval,
   );
   const matchesPendingApproval = useToolPresentationStore(
     (state: {
       matchesPendingApproval: (
         execution: ToolExecutionRecord,
-        pendingApproval: SessionPausedAction | null | undefined
+        pendingApproval: SessionPausedAction | null | undefined,
       ) => boolean;
-    }) => state.matchesPendingApproval
+    }) => state.matchesPendingApproval,
   );
   const pendingResponseOnlyExecution = useMemo(
-    () => (isLatestAssistant ? buildExecutionFromPendingApproval(pendingToolApproval) : null),
-    [buildExecutionFromPendingApproval, isLatestAssistant, pendingToolApproval]
+    () =>
+      isLatestAssistant
+        ? buildExecutionFromPendingApproval(pendingToolApproval)
+        : null,
+    [buildExecutionFromPendingApproval, isLatestAssistant, pendingToolApproval],
   );
   const isResponseOnlyCard =
-    cardKind !== 'thought' &&
+    cardKind !== "thought" &&
     (isFinalMessage ||
       hasAttachedResponseOnlyFinalization ||
       isResponseOnlySystemExecution(pendingResponseOnlyExecution));
   const previousToolCountRef = useRef<number>(0);
   const wasToolScrollAtEndRef = useRef(true);
   const lastToolScrollLeftRef = useRef(0);
-  const handleToolPillWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
-    if (event.shiftKey) {
-      return;
-    }
-    const container = toolScrollContainerRef.current;
-    if (!container) {
-      return;
-    }
-    const canScroll = container.scrollWidth > container.clientWidth + 4;
-    if (!canScroll) {
-      return;
-    }
-    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-    if (delta === 0) {
-      return;
-    }
-    event.preventDefault();
-    container.scrollLeft += delta;
-    const maxScrollLeft = container.scrollWidth - container.clientWidth;
-    wasToolScrollAtEndRef.current = maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
-    lastToolScrollLeftRef.current = container.scrollLeft;
-  }, []);
+  const handleToolPillWheel = useCallback(
+    (event: React.WheelEvent<HTMLDivElement>) => {
+      if (event.shiftKey) {
+        return;
+      }
+      const container = toolScrollContainerRef.current;
+      if (!container) {
+        return;
+      }
+      const canScroll = container.scrollWidth > container.clientWidth + 4;
+      if (!canScroll) {
+        return;
+      }
+      const delta =
+        Math.abs(event.deltaX) > Math.abs(event.deltaY)
+          ? event.deltaX
+          : event.deltaY;
+      if (delta === 0) {
+        return;
+      }
+      event.preventDefault();
+      container.scrollLeft += delta;
+      const maxScrollLeft = container.scrollWidth - container.clientWidth;
+      wasToolScrollAtEndRef.current =
+        maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
+      lastToolScrollLeftRef.current = container.scrollLeft;
+    },
+    [],
+  );
   const toolPillEntries = useMemo(
     () =>
       buildToolPillExecutions(toolDisplayList, item.timestamp, {
         hideFromPill: isToolExecutionHiddenFromPill,
       }),
-    [item.timestamp, toolDisplayList]
+    [item.timestamp, toolDisplayList],
   );
   const toolPillDisplayTargets = useMemo(
-    () => toolPillEntries.map(entry => entry.pillTool),
-    [toolPillEntries]
+    () => toolPillEntries.map((entry) => entry.pillTool),
+    [toolPillEntries],
   );
   const rawFormattedPreviewTool = useMemo(() => {
     if (!isAssistantMessage || truncateToOneLine) {
       return null;
     }
-    for (let index = toolPillDisplayTargets.length - 1; index >= 0; index -= 1) {
+    for (
+      let index = toolPillDisplayTargets.length - 1;
+      index >= 0;
+      index -= 1
+    ) {
       const candidate = toolPillDisplayTargets[index];
       if (
         candidate &&
@@ -995,20 +1148,26 @@ export const MessageItem = memo(function MessageItem({
     // Timeline grouping owns tool-to-thought association. A nearby session tool may
     // belong to another thought or a todo update, so it is not a preview fallback.
     return null;
-  }, [isAssistantMessage, isFinalMessage, toolPillDisplayTargets, truncateToOneLine]);
+  }, [
+    isAssistantMessage,
+    isFinalMessage,
+    toolPillDisplayTargets,
+    truncateToOneLine,
+  ]);
   const rawFormattedPreviewToolKey = rawFormattedPreviewTool
-    ? resolveToolExecutionKey(rawFormattedPreviewTool, 'formatted-preview')
+    ? resolveToolExecutionKey(rawFormattedPreviewTool, "formatted-preview")
     : null;
-  const [formattedPreviewTool, setFormattedPreviewTool] = useState<ToolExecutionRecord | null>(
-    rawFormattedPreviewTool
+  const [formattedPreviewTool, setFormattedPreviewTool] =
+    useState<ToolExecutionRecord | null>(rawFormattedPreviewTool);
+  const formattedPreviewKeyRef = useRef<string | null>(
+    rawFormattedPreviewToolKey,
   );
-  const formattedPreviewKeyRef = useRef<string | null>(rawFormattedPreviewToolKey);
   const retainedWaitPreview = useMemo(() => {
     if (!isWaitPreviewExecution(formattedPreviewTool)) return null;
     const index = toolPillDisplayTargets.findIndex(
-      tool =>
-        resolveToolExecutionKey(tool, 'formatted-preview') ===
-        resolveToolExecutionKey(formattedPreviewTool!, 'formatted-preview')
+      (tool) =>
+        resolveToolExecutionKey(tool, "formatted-preview") ===
+        resolveToolExecutionKey(formattedPreviewTool!, "formatted-preview"),
     );
     for (let previous = index - 1; previous >= 0; previous -= 1) {
       const tool = toolPillDisplayTargets[previous];
@@ -1021,14 +1180,16 @@ export const MessageItem = memo(function MessageItem({
     }
     return null;
   }, [formattedPreviewTool, toolPillDisplayTargets]);
-  const formattedPreviewShownAtRef = useRef<number>(rawFormattedPreviewToolKey ? Date.now() : 0);
+  const formattedPreviewShownAtRef = useRef<number>(
+    rawFormattedPreviewToolKey ? Date.now() : 0,
+  );
   const userPinnedPreviewKeyRef = useRef<string | null>(null);
 
   const showToolPreviewInTimeline = useCallback((tool: ToolExecutionRecord) => {
     if (!hasMeaningfulInlineFormattedPreview(tool)) {
       return;
     }
-    const key = resolveToolExecutionKey(tool, 'formatted-preview');
+    const key = resolveToolExecutionKey(tool, "formatted-preview");
     userPinnedPreviewKeyRef.current = key;
     formattedPreviewKeyRef.current = key;
     formattedPreviewShownAtRef.current = Date.now();
@@ -1039,11 +1200,14 @@ export const MessageItem = memo(function MessageItem({
     const pinnedKey = userPinnedPreviewKeyRef.current;
     if (pinnedKey) {
       const pinnedTool = toolPillDisplayTargets.find(
-        tool => resolveToolExecutionKey(tool, 'formatted-preview') === pinnedKey
+        (tool) =>
+          resolveToolExecutionKey(tool, "formatted-preview") === pinnedKey,
       );
       if (pinnedTool && hasMeaningfulInlineFormattedPreview(pinnedTool)) {
         formattedPreviewKeyRef.current = pinnedKey;
-        setFormattedPreviewTool(previous => (previous === pinnedTool ? previous : pinnedTool));
+        setFormattedPreviewTool((previous) =>
+          previous === pinnedTool ? previous : pinnedTool,
+        );
         return;
       }
       userPinnedPreviewKeyRef.current = null;
@@ -1051,8 +1215,10 @@ export const MessageItem = memo(function MessageItem({
 
     const currentKey = formattedPreviewKeyRef.current;
     if (currentKey === rawFormattedPreviewToolKey) {
-      setFormattedPreviewTool(previous =>
-        previous === rawFormattedPreviewTool ? previous : rawFormattedPreviewTool
+      setFormattedPreviewTool((previous) =>
+        previous === rawFormattedPreviewTool
+          ? previous
+          : rawFormattedPreviewTool,
       );
       return;
     }
@@ -1068,9 +1234,13 @@ export const MessageItem = memo(function MessageItem({
 
     const applyPreview = () => {
       formattedPreviewKeyRef.current = rawFormattedPreviewToolKey;
-      formattedPreviewShownAtRef.current = rawFormattedPreviewToolKey ? Date.now() : 0;
-      setFormattedPreviewTool(previous =>
-        previous === rawFormattedPreviewTool ? previous : rawFormattedPreviewTool
+      formattedPreviewShownAtRef.current = rawFormattedPreviewToolKey
+        ? Date.now()
+        : 0;
+      setFormattedPreviewTool((previous) =>
+        previous === rawFormattedPreviewTool
+          ? previous
+          : rawFormattedPreviewTool,
       );
     };
 
@@ -1083,7 +1253,11 @@ export const MessageItem = memo(function MessageItem({
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [rawFormattedPreviewTool, rawFormattedPreviewToolKey, toolPillDisplayTargets]);
+  }, [
+    rawFormattedPreviewTool,
+    rawFormattedPreviewToolKey,
+    toolPillDisplayTargets,
+  ]);
 
   useEffect(() => {
     const container = toolScrollContainerRef.current;
@@ -1098,7 +1272,10 @@ export const MessageItem = memo(function MessageItem({
       if (!canScroll) {
         return;
       }
-      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      const delta =
+        Math.abs(event.deltaX) > Math.abs(event.deltaY)
+          ? event.deltaX
+          : event.deltaY;
       if (delta === 0) {
         return;
       }
@@ -1110,20 +1287,21 @@ export const MessageItem = memo(function MessageItem({
         maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
       lastToolScrollLeftRef.current = container.scrollLeft;
     };
-    container.addEventListener('wheel', wheelHandler, { passive: false });
+    container.addEventListener("wheel", wheelHandler, { passive: false });
     return () => {
-      container.removeEventListener('wheel', wheelHandler as EventListener);
+      container.removeEventListener("wheel", wheelHandler as EventListener);
     };
   }, [toolPillEntries.length]);
   const hasPendingToolPill = useMemo(() => {
     const hasPendingApproval =
-      pendingToolApproval?.status === 'pending' && pendingToolApproval.type === 'tool';
-    const hasPendingExecution = toolPillDisplayTargets.some(tool => {
+      pendingToolApproval?.status === "pending" &&
+      pendingToolApproval.type === "tool";
+    const hasPendingExecution = toolPillDisplayTargets.some((tool) => {
       const executionStatus = tool.toolExecutionContext?.status;
       return (
-        executionStatus === 'pending' ||
-        executionStatus === 'executing' ||
-        tool.approvalStatus === 'pending' ||
+        executionStatus === "pending" ||
+        executionStatus === "executing" ||
+        tool.approvalStatus === "pending" ||
         matchesPendingApproval(tool, pendingToolApproval)
       );
     });
@@ -1143,7 +1321,7 @@ export const MessageItem = memo(function MessageItem({
     const hasNewTool = toolPillEntries.length > previousToolCountRef.current;
     if (hasNewTool && wasToolScrollAtEndRef.current) {
       requestAnimationFrame(() => {
-        container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
+        container.scrollTo({ left: container.scrollWidth, behavior: "smooth" });
       });
     }
     previousToolCountRef.current = toolPillEntries.length;
@@ -1163,7 +1341,10 @@ export const MessageItem = memo(function MessageItem({
       return;
     }
     if (lastToolScrollLeftRef.current > 0 && container.scrollLeft === 0) {
-      container.scrollLeft = Math.min(lastToolScrollLeftRef.current, container.scrollWidth);
+      container.scrollLeft = Math.min(
+        lastToolScrollLeftRef.current,
+        container.scrollWidth,
+      );
     }
   }, [hasPendingToolPill, isAssistantMessage, toolPillEntries.length]);
 
@@ -1176,18 +1357,21 @@ export const MessageItem = memo(function MessageItem({
       return;
     }
     requestAnimationFrame(() => {
-      container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
+      container.scrollTo({ left: container.scrollWidth, behavior: "smooth" });
     });
   }, [hasPendingToolPill, isAssistantMessage]);
 
   const toolScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isToolPillApproving = useCallback(
-    (pillTool: ToolExecutionRecord, sourceTool: ToolExecutionRecord): boolean => {
+    (
+      pillTool: ToolExecutionRecord,
+      sourceTool: ToolExecutionRecord,
+    ): boolean => {
       if (!approvingToolId) {
         return false;
       }
       const metadata =
-        pillTool.metadata && typeof pillTool.metadata === 'object'
+        pillTool.metadata && typeof pillTool.metadata === "object"
           ? (pillTool.metadata as Record<string, unknown>)
           : null;
       const candidateIds = [
@@ -1195,15 +1379,22 @@ export const MessageItem = memo(function MessageItem({
         pillTool.id,
         sourceTool.toolUseId,
         sourceTool.id,
-        typeof metadata?.nestedExecutionId === 'string' ? metadata.nestedExecutionId : null,
-        typeof metadata?.executeToolsParentExecutionId === 'string'
+        typeof metadata?.nestedExecutionId === "string"
+          ? metadata.nestedExecutionId
+          : null,
+        typeof metadata?.executeToolsParentExecutionId === "string"
           ? metadata.executeToolsParentExecutionId
           : null,
-        typeof metadata?.parentExecutionId === 'string' ? metadata.parentExecutionId : null,
-      ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+        typeof metadata?.parentExecutionId === "string"
+          ? metadata.parentExecutionId
+          : null,
+      ].filter(
+        (value): value is string =>
+          typeof value === "string" && value.trim().length > 0,
+      );
       return candidateIds.includes(approvingToolId);
     },
-    [approvingToolId]
+    [approvingToolId],
   );
 
   return (
@@ -1216,25 +1407,34 @@ export const MessageItem = memo(function MessageItem({
         data-input-request-card={isRequestClarificationReply || undefined}
         onOpenReasoning={
           assistantMessageKey && onAssistantCardClick
-            ? () => onAssistantCardClick(assistantMessageKey, message as AssistantChainMessage)
+            ? () =>
+                onAssistantCardClick(
+                  assistantMessageKey,
+                  message as AssistantChainMessage,
+                )
             : undefined
         }
       >
         <div
           className="relative z-10"
-          {...(isTodoCompletedOnlyCard ? { 'data-todo-completed-only-card': true } : {})}
+          {...(isTodoCompletedOnlyCard
+            ? { "data-todo-completed-only-card": true }
+            : {})}
         >
           {isTodoCompletedOnlyCard ? null : (
             <>
               <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
-                <ChatParticipantAvatar name={labelText || 'Participant'} compact />
+                <ChatParticipantAvatar
+                  name={labelText || "Participant"}
+                  compact
+                />
                 <span
                   className={
                     isAssistantMessage
-                      ? 'text-neutral-700 font-semibold'
-                      : message.role === 'user'
-                        ? 'chat-message-user-text font-semibold'
-                        : 'text-slate-300 font-semibold'
+                      ? "text-neutral-700 font-semibold"
+                      : message.role === "user"
+                        ? "chat-message-user-text font-semibold"
+                        : "text-slate-300 font-semibold"
                   }
                 >
                   {labelText}
@@ -1244,11 +1444,19 @@ export const MessageItem = memo(function MessageItem({
                 </span>
               </div>
 
-              <div className={truncateToOneLine ? 'relative min-w-0' : 'relative break-words'}>
+              <div
+                className={
+                  truncateToOneLine
+                    ? "relative min-w-0"
+                    : "relative break-words"
+                }
+              >
                 {truncateToOneLine ? (
                   <div
                     className={`min-w-0 w-full overflow-hidden whitespace-nowrap text-ellipsis ${
-                      isAssistantMessage ? assistantTruncatedTextClass : userMessageTextClass
+                      isAssistantMessage
+                        ? assistantTruncatedTextClass
+                        : userMessageTextClass
                     }`}
                   >
                     {isAssistantMessage && isActiveThinkingAssistant ? (
@@ -1259,7 +1467,9 @@ export const MessageItem = memo(function MessageItem({
                       truncatedDisplayText
                     )}
                   </div>
-                ) : isAssistantMessage && hasMarkdown(messageText) && !isThinkingAssistant ? (
+                ) : isAssistantMessage &&
+                  hasMarkdown(messageText) &&
+                  !isThinkingAssistant ? (
                   <MarkdownRenderer
                     content={renderedContent}
                     sessionResourceScope={{
@@ -1269,21 +1479,27 @@ export const MessageItem = memo(function MessageItem({
                       workspaceId: session.sessionContext?.workspaceId,
                     }}
                     inlineMediaExclusions={completedTodoProofItems
-                      .map(item => item.proofAssetPath)
+                      .map((item) => item.proofAssetPath)
                       .filter((path): path is string => Boolean(path))}
                     className={`prose prose-neutral prose-xs max-w-none break-words ${thoughtClampClass} ${
-                      isAssistantMessage ? assistantTextClass : userMessageTextClass
+                      isAssistantMessage
+                        ? assistantTextClass
+                        : userMessageTextClass
                     }`}
                     enableBreaks
                   />
                 ) : (
                   <div
                     className={`whitespace-pre-wrap break-words ${thoughtClampClass} ${
-                      isAssistantMessage ? assistantTextClass : userMessageTextClass
+                      isAssistantMessage
+                        ? assistantTextClass
+                        : userMessageTextClass
                     }`}
                   >
                     {isThinkingAssistant
-                      ? stripCodexBoldWrapper(decodeCodexMarkersForPlainText(truncatedMessageText))
+                      ? stripCodexBoldWrapper(
+                          decodeCodexMarkersForPlainText(truncatedMessageText),
+                        )
                       : decodeCodexMarkersForPlainText(truncatedMessageText)}
                   </div>
                 )}
@@ -1295,16 +1511,19 @@ export const MessageItem = memo(function MessageItem({
             <div
               data-prevent-assistant-dialog
               data-completed-todo-proof-card
-              className={`${isTodoCompletedOnlyCard ? '' : 'mt-3 '}rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700`}
+              className={`${isTodoCompletedOnlyCard ? "" : "mt-3 "}rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700`}
             >
               <ul className="space-y-1">
-                {completedTodoProofItems.map(item => (
+                {completedTodoProofItems.map((item) => (
                   <li
                     key={item.id}
-                    data-completion-kind={item.kind ?? 'todo'}
+                    data-completion-kind={item.kind ?? "todo"}
                     className="flex items-start gap-2"
                   >
-                    <CheckCircle2 size={12} className="mt-0.5 shrink-0 text-emerald-600" />
+                    <CheckCircle2
+                      size={12}
+                      className="mt-0.5 shrink-0 text-emerald-600"
+                    />
                     <div className="min-w-0 flex-1">
                       <div>
                         <span>{item.content}</span>
@@ -1316,9 +1535,9 @@ export const MessageItem = memo(function MessageItem({
                       </div>
                       {item.proofAssetPath || item.proofImagePath ? (
                         <div className="mt-2 overflow-hidden rounded-md border border-neutral-200 bg-white/70">
-                          {item.proofMimeType?.startsWith('video/') ||
+                          {item.proofMimeType?.startsWith("video/") ||
                           /\.(?:mp4|m4v|mov|webm|ogv)(?:[?#]|$)/i.test(
-                            item.proofAssetPath || ''
+                            item.proofAssetPath || "",
                           ) ? (
                             <ExpandableSecureVideo
                               src={item.proofAssetPath || item.proofImagePath}
@@ -1326,9 +1545,9 @@ export const MessageItem = memo(function MessageItem({
                               className="max-h-64 w-full bg-black object-contain"
                               aria-label={item.content}
                             />
-                          ) : item.proofMimeType?.startsWith('audio/') ||
+                          ) : item.proofMimeType?.startsWith("audio/") ||
                             /\.(?:aac|flac|m4a|mp3|oga|ogg|wav)(?:[?#]|$)/i.test(
-                              item.proofAssetPath || ''
+                              item.proofAssetPath || "",
                             ) ? (
                             <div className="space-y-2 p-2">
                               {item.proofImagePath ? (
@@ -1378,18 +1597,22 @@ export const MessageItem = memo(function MessageItem({
             }
             const hasPendingTool = Boolean(
               pendingToolApproval &&
-              pendingToolApproval.status === 'pending' &&
-              pendingToolApproval.type === 'tool' &&
-              pendingToolApproval.tool
+              pendingToolApproval.status === "pending" &&
+              pendingToolApproval.type === "tool" &&
+              pendingToolApproval.tool,
             );
             const existingToolMatchesPending =
               hasPendingTool &&
-              (toolDisplayList.some(tool => matchesPendingApproval(tool, pendingToolApproval)) ||
-                toolPillDisplayTargets.some(tool =>
-                  matchesPendingApproval(tool, pendingToolApproval)
+              (toolDisplayList.some((tool) =>
+                matchesPendingApproval(tool, pendingToolApproval),
+              ) ||
+                toolPillDisplayTargets.some((tool) =>
+                  matchesPendingApproval(tool, pendingToolApproval),
                 ));
             const showSyntheticPill =
-              isLatestAssistant && hasPendingTool && !existingToolMatchesPending;
+              isLatestAssistant &&
+              hasPendingTool &&
+              !existingToolMatchesPending;
             const syntheticToolPillEntries =
               showSyntheticPill && pendingToolApproval?.tool
                 ? (() => {
@@ -1399,9 +1622,13 @@ export const MessageItem = memo(function MessageItem({
                       return [];
                     }
                     if (isSystemExecuteToolsTool(syntheticExecution)) {
-                      return buildToolPillExecutions([syntheticExecution], item.timestamp, {
-                        hideFromPill: isToolExecutionHiddenFromPill,
-                      });
+                      return buildToolPillExecutions(
+                        [syntheticExecution],
+                        item.timestamp,
+                        {
+                          hideFromPill: isToolExecutionHiddenFromPill,
+                        },
+                      );
                     }
                     if (isToolExecutionHiddenFromPill(syntheticExecution)) {
                       return [];
@@ -1417,7 +1644,10 @@ export const MessageItem = memo(function MessageItem({
                 : [];
             const renderedPillEntries = isResponseOnlyCard
               ? []
-              : [...toolPillEntries, ...(isFinalMessage ? [] : syntheticToolPillEntries)];
+              : [
+                  ...toolPillEntries,
+                  ...(isFinalMessage ? [] : syntheticToolPillEntries),
+                ];
             const showToolsSection =
               renderedPillEntries.length > 0 || Boolean(formattedPreviewTool);
 
@@ -1431,35 +1661,41 @@ export const MessageItem = memo(function MessageItem({
                   <div
                     ref={toolScrollContainerRef}
                     className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
-                    onScroll={event => {
+                    onScroll={(event) => {
                       const container = event.currentTarget;
-                      const maxScrollLeft = container.scrollWidth - container.clientWidth;
+                      const maxScrollLeft =
+                        container.scrollWidth - container.clientWidth;
                       wasToolScrollAtEndRef.current =
-                        maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
+                        maxScrollLeft <= 0 ||
+                        container.scrollLeft >= maxScrollLeft - 8;
                       lastToolScrollLeftRef.current = container.scrollLeft;
                     }}
                     onWheel={handleToolPillWheel}
                     onWheelCapture={handleToolPillWheel}
                   >
                     {renderedPillEntries.map((entry, pillIdx) => {
-                      const isApproving = isToolPillApproving(entry.pillTool, entry.sourceTool);
+                      const isApproving = isToolPillApproving(
+                        entry.pillTool,
+                        entry.sourceTool,
+                      );
                       const entryMetadata =
-                        entry.pillTool.metadata && typeof entry.pillTool.metadata === 'object'
+                        entry.pillTool.metadata &&
+                        typeof entry.pillTool.metadata === "object"
                           ? (entry.pillTool.metadata as Record<string, unknown>)
                           : null;
                       const nestedExecutionId =
-                        typeof entryMetadata?.nestedExecutionId === 'string'
+                        typeof entryMetadata?.nestedExecutionId === "string"
                           ? entryMetadata.nestedExecutionId
-                          : '';
+                          : "";
                       return (
                         <ToolExecutionPill
-                          key={`${entry.sourceTool.toolUseId || entry.sourceTool.id || entry.sourceTool.toolId || entry.sourceTool.toolName || 'source_tool'}-${nestedExecutionId || entry.pillTool.toolUseId || entry.pillTool.id || entry.pillTool.toolId || entry.pillTool.toolName || 'pill_tool'}-${pillIdx}`}
+                          key={`${entry.sourceTool.toolUseId || entry.sourceTool.id || entry.sourceTool.toolId || entry.sourceTool.toolName || "source_tool"}-${nestedExecutionId || entry.pillTool.toolUseId || entry.pillTool.id || entry.pillTool.toolId || entry.pillTool.toolName || "pill_tool"}-${pillIdx}`}
                           tool={entry.pillTool}
                           toolIndex={entry.sourceToolIndex}
                           pendingToolApproval={pendingToolApproval}
                           isApproving={isApproving}
                           executeToolsChildren={entry.executeToolsChildren}
-                          onToolClick={clickedTool => {
+                          onToolClick={(clickedTool) => {
                             showToolPreviewInTimeline(clickedTool);
                             onToolBadgeClick?.(clickedTool);
                           }}
@@ -1468,33 +1704,22 @@ export const MessageItem = memo(function MessageItem({
                     })}
                   </div>
                 ) : null}
-                {formattedPreviewTool ? (
+                {formattedPreviewTool &&
+                (!isWaitPreviewExecution(formattedPreviewTool) ||
+                  retainedWaitPreview) ? (
                   <div
                     data-prevent-assistant-dialog
                     data-timeline-tool-preview-card
-                    data-wait-preview={isWaitPreviewExecution(formattedPreviewTool) || undefined}
-                    className={`relative mt-3 w-full max-w-[56rem] text-neutral-900 ${isWaitPreviewExecution(formattedPreviewTool) && !retainedWaitPreview ? 'min-h-6' : ''}`}
+                    className={`relative mt-3 w-full max-w-[56rem] overflow-hidden rounded-[14px] text-neutral-900 ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
                   >
-                    {!isWaitPreviewExecution(formattedPreviewTool) || retainedWaitPreview ? (
-                      <div
-                        className={`overflow-hidden rounded-[14px] ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
-                      >
-                        <TimelineToolPreviewProvider>
-                          <FormattedToolRequestAndResponse
-                            execution={retainedWaitPreview ?? formattedPreviewTool}
-                            showRequest={true}
-                            showResponse={true}
-                            sessionId={session.id}
-                          />
-                        </TimelineToolPreviewProvider>
-                      </div>
-                    ) : null}
-                    {isWaitPreviewExecution(formattedPreviewTool) && (
-                      <WaitPreviewBadge
-                        execution={formattedPreviewTool}
-                        overlay={Boolean(retainedWaitPreview)}
+                    <TimelineToolPreviewProvider>
+                      <FormattedToolRequestAndResponse
+                        execution={retainedWaitPreview ?? formattedPreviewTool}
+                        showRequest={true}
+                        showResponse={true}
+                        sessionId={session.id}
                       />
-                    )}
+                    </TimelineToolPreviewProvider>
                   </div>
                 ) : null}
               </>
@@ -1505,7 +1730,9 @@ export const MessageItem = memo(function MessageItem({
             <button
               type="button"
               data-prevent-assistant-dialog
-              onClick={() => onSubtasksClick?.(message as AssistantChainMessage)}
+              onClick={() =>
+                onSubtasksClick?.(message as AssistantChainMessage)
+              }
               className="mt-3 flex w-full items-center gap-2 text-left text-xs transition focus:outline-none focus:ring-2 focus:ring-sky-400/40"
               title="Open subtasks"
             >
@@ -1523,7 +1750,8 @@ export const MessageItem = memo(function MessageItem({
                 ))}
               </span>
               <span className="font-medium text-sky-300 hover:text-sky-200 hover:underline">
-                {subtasks.length} {subtasks.length === 1 ? 'subtask' : 'subtasks'}
+                {subtasks.length}{" "}
+                {subtasks.length === 1 ? "subtask" : "subtasks"}
               </span>
             </button>
           ) : null}
@@ -1533,4 +1761,4 @@ export const MessageItem = memo(function MessageItem({
   );
 });
 
-MessageItem.displayName = 'MessageItem';
+MessageItem.displayName = "MessageItem";
