@@ -1,4 +1,8 @@
-import { RemoteAuthenticationUnavailableError, remoteAuthenticationUnavailableResponse, validateRemotePublicSession } from './session-validation';
+import {
+  RemoteAuthenticationUnavailableError,
+  remoteAuthenticationUnavailableResponse,
+  validateRemotePublicSession,
+} from './session-validation';
 import type { Context, Env, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
@@ -581,11 +585,14 @@ export const isManagedDeviceViewerAuthorized = (
   if (entry.remoteAccess?.enabled === false || entry.runtimeTarget === 'host') return false;
   const email = viewerEmail?.trim().toLowerCase();
   if (!email) return false;
-  return email === entry.remoteAccess?.ownerEmail?.trim().toLowerCase() ||
+  return (
+    email === entry.remoteAccess?.ownerEmail?.trim().toLowerCase() ||
     email === entry.remoteAccess?.registeredByEmail?.trim().toLowerCase() ||
-    isAllowedEmailForPatterns(email, normalizeRemoteAccessAllowedEmailPatterns(
-      entry.remoteAccessAllowedEmailPatterns
-    ));
+    isAllowedEmailForPatterns(
+      email,
+      normalizeRemoteAccessAllowedEmailPatterns(entry.remoteAccessAllowedEmailPatterns)
+    )
+  );
 };
 
 const loadManagedRegistryDeviceForViewer = (
@@ -5799,14 +5806,20 @@ const createProxiedRequest = async (
   }
 
   const deviceAliasOrigin = workerIdentityDeviceId
-    ? buildDeterministicDeviceApiOrigin(workerIdentityDeviceId, env) : null;
-  if (env.ENVIRONMENT !== 'production' && deviceAliasOrigin &&
-      targetUrlObj.origin === new URL(deviceAliasOrigin).origin) {
+    ? buildDeterministicDeviceApiOrigin(workerIdentityDeviceId, env)
+    : null;
+  if (
+    env.ENVIRONMENT !== 'production' &&
+    deviceAliasOrigin &&
+    targetUrlObj.origin === new URL(deviceAliasOrigin).origin
+  ) {
     // Use the existing local alias worker; it resolves the requested device's
     // registered candidate transport and independently checks its identity.
     headers.set(AGLIT_PROXY_TARGET_HOST_HEADER, targetUrlObj.host);
-    const transportUrl = new URL(`${targetUrlObj.pathname}${targetUrlObj.search}`,
-      env.DEV_SUBDOMAIN_PROXY_UPSTREAM_ORIGIN?.trim() || 'http://127.0.0.1:8789');
+    const transportUrl = new URL(
+      `${targetUrlObj.pathname}${targetUrlObj.search}`,
+      env.DEV_SUBDOMAIN_PROXY_UPSTREAM_ORIGIN?.trim() || 'http://127.0.0.1:8789'
+    );
     return new Request(transportUrl.toString(), init);
   }
   return new Request(targetUrlObj.toString(), init);
@@ -6397,39 +6410,76 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
 };
 
 /** Authenticated employee task/file operations never enter user bootstrap or fallback. */
-const proxyEmployeeRequest = async (c: HonoRequestContext, request: AuthenticatedEmployeeRequest): Promise<Response> => {
+const proxyEmployeeRequest = async (
+  c: HonoRequestContext,
+  request: AuthenticatedEmployeeRequest
+): Promise<Response> => {
   const env = getRemoteEnv(c);
   const origin = resolveDeviceTunnelOrigin({ deviceId: request.targetDeviceId }, env).origin;
   if (!origin) return c.json({ error: 'Employee transport unavailable' }, 503);
   const pathname = new URL(c.req.url).pathname;
   const file = request.kind === 'file';
-  const headers = new Headers({ 'content-type': file ? 'application/octet-stream' : 'application/json', 'cache-control': 'no-store' });
-  if (file && request.byteCount !== undefined) headers.set('content-length', String(request.byteCount));
+  const headers = new Headers({
+    'content-type': file ? 'application/octet-stream' : 'application/json',
+    'cache-control': 'no-store',
+  });
+  if (file && request.byteCount !== undefined)
+    headers.set('content-length', String(request.byteCount));
   // Only signed metadata crosses the gateway. No caller cookies, user identity,
   // remote session, internal target, or worker-proof headers are inherited.
-  for (const name of ['x-aglit-device-id', 'x-aglit-request-timestamp', 'x-aglit-request-nonce',
-    'x-aglit-signed-path', 'x-aglit-body-sha256', 'x-aglit-signature-version',
-    'x-aglit-signature-algorithm', 'x-aglit-request-signature', 'x-aglit-employee-file-manifest']) {
-    const value = c.req.header(name); if (value) headers.set(name, value);
+  for (const name of [
+    'x-aglit-device-id',
+    'x-aglit-request-timestamp',
+    'x-aglit-request-nonce',
+    'x-aglit-signed-path',
+    'x-aglit-body-sha256',
+    'x-aglit-signature-version',
+    'x-aglit-signature-algorithm',
+    'x-aglit-request-signature',
+    'x-aglit-employee-file-manifest',
+  ]) {
+    const value = c.req.header(name);
+    if (value) headers.set(name, value);
   }
-  const timestamp = String(Date.now()), nonce = crypto.randomUUID();
+  const timestamp = String(Date.now()),
+    nonce = crypto.randomUUID();
   const bodyHash = await sha256Base64url(serializeTunnelRequestBody(request.rawBody));
-  const payload = buildRemoteWorkerIdentityPayload({ method: file ? 'PUT' : 'POST', path: pathname,
-    email: '', userId: '', authMode: 'employee-delegation', timestamp, nonce, bodyHash });
+  const payload = buildRemoteWorkerIdentityPayload({
+    method: file ? 'PUT' : 'POST',
+    path: pathname,
+    email: '',
+    userId: '',
+    authMode: 'employee-delegation',
+    timestamp,
+    nonce,
+    bodyHash,
+  });
   let transportStage: 'worker-identity' | 'request' | 'fetch' | 'response' = 'worker-identity';
   let selectedTransportOrigin: string | null = null;
   try {
-    const signature = await crypto.subtle.sign({ name: 'RSASSA-PKCS1-v1_5' },
-      await importRemoteWorkerIdentityPrivateKey(env), new TextEncoder().encode(payload));
+    const signature = await crypto.subtle.sign(
+      { name: 'RSASSA-PKCS1-v1_5' },
+      await importRemoteWorkerIdentityPrivateKey(env),
+      new TextEncoder().encode(payload)
+    );
     headers.set('x-aglit-worker-identity-version', REMOTE_WORKER_IDENTITY_VERSION);
     headers.set('x-aglit-worker-identity-algorithm', REMOTE_WORKER_IDENTITY_ALGORITHM);
     headers.set('x-aglit-worker-identity-timestamp', timestamp);
     headers.set('x-aglit-worker-identity-nonce', nonce);
     headers.set('x-aglit-worker-identity-path', pathname);
-    headers.set('x-aglit-worker-identity-signature', btoa(String.fromCharCode(...new Uint8Array(signature))));
+    headers.set(
+      'x-aglit-worker-identity-signature',
+      btoa(String.fromCharCode(...new Uint8Array(signature)))
+    );
     transportStage = 'request';
-    const init = { method: file ? 'PUT' : 'POST', headers, body: file ? c.req.raw.body : request.rawBody,
-      redirect: 'manual' as const, signal: c.req.raw.signal, ...(file ? { duplex: 'half' as const } : {}) };
+    const init = {
+      method: file ? 'PUT' : 'POST',
+      headers,
+      body: file ? c.req.raw.body : request.rawBody,
+      redirect: 'manual' as const,
+      signal: c.req.raw.signal,
+      ...(file ? { duplex: 'half' as const } : {}),
+    };
     // No transport retries: the manager recovers the known task after ambiguity.
     let transportOrigin = origin;
     // The authenticated public worker can dispatch through an internal service
@@ -6437,7 +6487,7 @@ const proxyEmployeeRequest = async (c: HonoRequestContext, request: Authenticate
     // transport. Match the same environment used by the canonical alias builder.
     if (env.ENVIRONMENT !== 'production') {
       headers.set(AGLIT_PROXY_TARGET_HOST_HEADER, new URL(origin).host);
-      transportOrigin = env.DEV_SUBDOMAIN_PROXY_UPSTREAM_ORIGIN?.trim() || "http://127.0.0.1:8789";
+      transportOrigin = env.DEV_SUBDOMAIN_PROXY_UPSTREAM_ORIGIN?.trim() || 'http://127.0.0.1:8789';
     }
     selectedTransportOrigin = transportOrigin;
     const upstreamRequest = new Request(`${transportOrigin}${pathname}`, init);
@@ -6445,11 +6495,13 @@ const proxyEmployeeRequest = async (c: HonoRequestContext, request: Authenticate
     const result = await fetch(upstreamRequest);
     transportStage = 'response';
     const resultHeaders = new Headers({ 'cache-control': 'no-store' });
-    const contentType = result.headers.get('content-type'); if (contentType) resultHeaders.set('content-type', contentType);
+    const contentType = result.headers.get('content-type');
+    if (contentType) resultHeaders.set('content-type', contentType);
     return new Response(result.body, { status: result.status, headers: resultHeaders });
   } catch (error) {
     console.warn('[RemoteChatProxy] Employee transport failed', {
-      stage: transportStage, targetDeviceId: request.targetDeviceId,
+      stage: transportStage,
+      targetDeviceId: request.targetDeviceId,
       origin: selectedTransportOrigin,
       localSurface: isLocalDevRemoteSurfaceRequest(c.req.raw, env),
       requestAborted: c.req.raw.signal.aborted,
@@ -8057,12 +8109,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   });
 
   const localDevRemoteProxyBaseUrl =
-    isRemoteRuntimeApiPath(url.pathname) && requestedDeviceId &&
+    isRemoteRuntimeApiPath(url.pathname) &&
+    requestedDeviceId &&
     getLocalDevRemoteAccessOriginForDevice(requestedDeviceId, env, c.req.raw)
-      // User chat reads and signed employee operations must use the same local
-      // device alias. Its existing proxy selects an explicitly registered candidate
-      // before the default local runtime; bypassing it split task execution from UI.
-      ? resolveDeviceTunnelOrigin({ deviceId: requestedDeviceId }, env).origin
+      ? // User chat reads and signed employee operations must use the same local
+        // device alias. Its existing proxy selects an explicitly registered candidate
+        // before the default local runtime; bypassing it split task execution from UI.
+        resolveDeviceTunnelOrigin({ deviceId: requestedDeviceId }, env).origin
       : null;
   let agentBaseOrResponse: string | Response;
   try {
@@ -9391,7 +9444,6 @@ const remoteDesktopRealtimeHandlers = createRemoteDesktopRealtimeHandlers({
   },
   createProxiedRequest,
   generateNonce,
-  generatedEnterpriseWorkspaces: GENERATED_ENTERPRISE_WORKSPACES,
   getRegisteredAuthenticatedUserId,
   getRemoteEnv,
   managedDeviceRegistryById: MANAGED_DEVICE_REGISTRY_BY_ID,
@@ -9490,7 +9542,8 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
     });
 
     routeApp.onError((err, c) => {
-      if (err instanceof RemoteAuthenticationUnavailableError) return remoteAuthenticationUnavailableResponse();
+      if (err instanceof RemoteAuthenticationUnavailableError)
+        return remoteAuthenticationUnavailableResponse();
       if (err instanceof HTTPException) {
         return c.json({ error: err.message, status: err.status }, err.status);
       }

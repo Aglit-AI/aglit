@@ -118,6 +118,7 @@ export const buildCloudflareRealtimePublicApiRequest = (
       method: 'POST',
       path: `${scopePath}/sessions`,
       body: {
+        agentId: request.agentId,
         participantRole: request.role,
         streamId: request.streamId,
         ...(request.inputChannelMode ? { inputChannelMode: request.inputChannelMode } : {}),

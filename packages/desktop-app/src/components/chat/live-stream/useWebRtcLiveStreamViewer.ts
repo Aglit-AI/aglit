@@ -1380,7 +1380,9 @@ export const useWebRtcLiveStreamViewer = ({
             api: bindings.api,
             correlationId: `viewer:${scope.deviceId}:${scope.streamId}:${Date.now()}`,
             getSource: () => bindings.getViewerSource(scope),
-            viewerEmail,
+            get viewerEmail() {
+              return getRemoteUserEmail();
+            },
             ...viewerEventHandlers,
           });
         viewer.replaceEventHandlers(viewerEventHandlers);

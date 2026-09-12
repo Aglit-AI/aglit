@@ -3912,6 +3912,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       await this.verifyCandidateMcp(id, undefined, 'candidate');
       await this.verifyDesktopCaptureReadyBeforePromotion(id, previous?.id ?? null);
       await this.promoteGeneration(id);
+      const publisherRelease = resolvePersistentPublisherRelease(this.appPath, resolvedEntry);
+      if (publisherRelease && this.options.persistentPublisherLifecycle) {
+        await this.options.persistentPublisherLifecycle.reconcile(publisherRelease);
+      }
       console.info(
         `[DeploySupervisor] ${new Date().toISOString()} Local build ready and selected: ${id}`
       );

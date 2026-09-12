@@ -2457,8 +2457,13 @@ components:
       type: object
       additionalProperties: false
       required:
+        - agentId
         - participantRole
       properties:
+        agentId:
+          type: string
+          minLength: 1
+          description: Explicit agent scope of the requested stream. Does not grant device or workspace access.
         inputChannelMode:
           type: string
           enum: [per-viewer]

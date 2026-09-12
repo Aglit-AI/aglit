@@ -286,9 +286,10 @@ export const createCloudflareRealtimeViewerInvoker =
         }
         const input = {
           ...scopedSession,
+          agentId: request.agentId,
           participantRole: request.role,
           streamId: request.streamId,
-        } as PublicApiRouteInput<typeof ROUTES.create>;
+        } satisfies PublicApiRouteInput<typeof ROUTES.create>;
         const response = await invokeWithPublicAuthRecovery(() =>
           client.invoke(ROUTES.create, input)
         );
@@ -307,9 +308,13 @@ export const createCloudflareRealtimeViewerInvoker =
         } catch (error) {
           // Retrying an acknowledged/expired viewer deletion is already complete.
           // Keep auth, scope, transport and other 404 failures visible to cleanup.
-          if (!(error instanceof PublicApiClientError) || error.status !== 404 ||
-              !error.payload || typeof error.payload !== 'object' ||
-              (error.payload as Record<string, unknown>).error !== 'realtime_session_not_found') {
+          if (
+            !(error instanceof PublicApiClientError) ||
+            error.status !== 404 ||
+            !error.payload ||
+            typeof error.payload !== 'object' ||
+            (error.payload as Record<string, unknown>).error !== 'realtime_session_not_found'
+          ) {
             throw error;
           }
         }

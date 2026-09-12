@@ -3,13 +3,13 @@ export {
   waitForCloudflarePublisherMediaConnection,
   type CloudflareRealtimePublisherOptions,
 } from './cloudflareRealtimePublisherSupport';
-
 import {
   establishCloudflareDataChannelTransport,
   renegotiateCloudflareDataChannelTransport,
 } from './cloudflareRealtimePeer';
 import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
+  INPUT_HEARTBEAT_TIMEOUT_MS,
   CLOUDFLARE_REMOTE_DESKTOP_CURSOR_CHANNEL,
   CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
   CLOUDFLARE_REMOTE_DESKTOP_VIEWER_INPUT_CHANNEL,
@@ -654,11 +654,12 @@ export class CloudflareRealtimePublisher {
   }
 
   private liveOwnerViewerSessionId(): string | null {
+    const owner = this.inputOwnerViewerSessionId;
     if (
-      this.inputOwnerViewerSessionId &&
-      this.attachedViewers.has(this.inputOwnerViewerSessionId)
+      owner &&
+      Date.now() - (this.viewerLastSeenAt.get(owner) ?? 0) <= INPUT_HEARTBEAT_TIMEOUT_MS
     ) {
-      return this.inputOwnerViewerSessionId;
+      return owner;
     }
     if (this.inputOwnerViewerSessionId) {
       console.warn('[CloudflareRealtimePublisher] Clearing stale input owner session', {

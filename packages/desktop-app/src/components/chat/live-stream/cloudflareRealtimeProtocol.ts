@@ -6,6 +6,7 @@ export const CLOUDFLARE_REMOTE_DESKTOP_CURSOR_CHANNEL = 'aglit-remote-desktop-cu
 
 // Media and input share an established SCTP peer; negotiate video before attaching input.
 export const CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED = true;
+export const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
 
 export type CloudflareRealtimeRole = 'publisher' | 'viewer';
 export type CloudflareRealtimeState =

@@ -5,6 +5,7 @@ import {
 } from './cloudflareRealtimePeer';
 import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
+  INPUT_HEARTBEAT_TIMEOUT_MS,
   CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
   CLOUDFLARE_REMOTE_DESKTOP_VIEWER_INPUT_CHANNEL,
   type CloudflareRealtimeSessionApi,
@@ -37,7 +38,6 @@ const RECONNECT_MAX_DELAY_MS = 15_000;
 const SOURCE_RETRY_DELAYS_MS = [0, 150, 350, 700, 1_400, 2_800, 5_000, 8_000] as const;
 const MISSING_TRACK_RETRY_DELAYS_MS = [250, 750, 1_500, 3_000, 6_000, 10_000] as const;
 const INPUT_HEARTBEAT_INTERVAL_MS = 1_000;
-const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
 const RELIABLE_INPUT_ACK_TIMEOUT_MS = 750;
 const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
 const TAKE_CONTROL_RETRY_MS = 750;
@@ -555,16 +555,18 @@ export class CloudflareRealtimeViewer {
         this.establishControlPlane(),
         NEGOTIATION_PHASE_TIMEOUT_MS,
         'attach viewer input channel'
-      ).catch(error => {
-        if (peer !== this.peer || this.closed) return;
-        console.warn('[CloudflareRealtimeViewer] Input attachment failed after video connected', {
-          correlationId: this.options.correlationId,
-          error: error instanceof Error ? error.message : String(error),
+      )
+        .catch(error => {
+          if (peer !== this.peer || this.closed) return;
+          console.warn('[CloudflareRealtimeViewer] Input attachment failed after video connected', {
+            correlationId: this.options.correlationId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          this.options.onInputStateChange?.(false);
+        })
+        .finally(() => {
+          if (this.inputAttachmentPeer === peer) this.inputAttachmentPeer = null;
         });
-        this.options.onInputStateChange?.(false);
-      }).finally(() => {
-        if (this.inputAttachmentPeer === peer) this.inputAttachmentPeer = null;
-      });
     }
 
     // Input and video share one Cloudflare peer because SCTP can be established
@@ -1382,15 +1384,17 @@ export class CloudflareRealtimeViewer {
         this.options.api.closeSession?.(sessionId) ?? Promise.resolve(),
         SESSION_CLEANUP_TIMEOUT_MS,
         'close viewer session'
-      ).then(() => {
-        this.sessionId = null;
-      }).catch(error => {
-        if (requireAcknowledgement) throw error;
-        console.warn('[CloudflareRealtimeViewer] Viewer cleanup timed out during close', {
-          sessionId,
-          error,
+      )
+        .then(() => {
+          this.sessionId = null;
+        })
+        .catch(error => {
+          if (requireAcknowledgement) throw error;
+          console.warn('[CloudflareRealtimeViewer] Viewer cleanup timed out during close', {
+            sessionId,
+            error,
+          });
         });
-      });
     }
     this.options.onStateChange?.('closed');
   }

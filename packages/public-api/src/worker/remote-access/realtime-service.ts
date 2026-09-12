@@ -68,10 +68,6 @@ export type RemoteDesktopRealtimeHandlerDependencies = {
   authorizeUserDeviceAccess: UserDeviceAccessAuthorizer;
   createProxiedRequest: ProxiedRequestBuilder;
   generateNonce: () => string;
-  generatedEnterpriseWorkspaces: Array<{
-    workspaceId?: string;
-    primaryAssistantAgentId?: string;
-  }>;
   getRegisteredAuthenticatedUserId: (user: AuthenticatedUser) => string | null;
   getRemoteEnv: (c: HonoRequestContext) => RemoteChatEnv;
   managedDeviceRegistryById: Map<string, ManagedDeviceRegistryEntry>;
@@ -91,7 +87,6 @@ export const createRemoteDesktopRealtimeHandlers = (
     authorizeUserDeviceAccess,
     createProxiedRequest,
     generateNonce,
-    generatedEnterpriseWorkspaces: GENERATED_ENTERPRISE_WORKSPACES,
     getRegisteredAuthenticatedUserId,
     getRemoteEnv,
     managedDeviceRegistryById: MANAGED_DEVICE_REGISTRY_BY_ID,
@@ -301,13 +296,7 @@ export const createRemoteDesktopRealtimeHandlers = (
     } catch {
       body = null;
     }
-    const generatedWorkspace = GENERATED_ENTERPRISE_WORKSPACES.find(
-      workspace => workspace.workspaceId === workspaceId
-    );
-    const agentId =
-      trimOptionalString(generatedWorkspace?.primaryAssistantAgentId) ||
-      trimOptionalString(body?.agentId) ||
-      'root-agent';
+    const agentId = trimOptionalString(body?.agentId);
     const participantRole = trimOptionalString(
       body?.participantRole
     ) as CloudflareRealtimeParticipantRole | null;
