@@ -22,14 +22,17 @@ def scripts():
 
 
 class Response(io.BytesIO):
-    status = 200
+    def __init__(self, body=b'', status=200, headers=None):
+        super().__init__(body)
+        self.status = status
+        self.headers = headers or {}
 
 
 class GatewayPreflightTest(unittest.TestCase):
-    def run_gate(self, script, gateway, events=None):
-        events = events if events is not None else [{'type': 'response.completed', 'response': {'status': 'completed'}}]
+    def run_gate(self, script, gateway, preflight_status=204, preflight_header='ready'):
         responses = [Response(json.dumps({'ok': True, 'targetBaseUrl': gateway}).encode()),
-                     Response(b''.join(b'data: ' + json.dumps(e).encode() + b'\n\n' for e in events))]
+                     Response(status=preflight_status,
+                              headers={'x-aglit-model-gateway-preflight': preflight_header})]
         with patch('os.path.isfile', return_value=True), patch('urllib.request.urlopen', side_effect=responses) as request, patch('sys.stdout', new=io.StringIO()):
             exec(compile(script, '<guest-gate>', 'exec'), {})
         return request
@@ -58,17 +61,17 @@ class GatewayPreflightTest(unittest.TestCase):
             self.assertEqual(json.loads(output.getvalue()), {'signerGateApplicable': False, 'reason': 'no_standalone_signer'})
             request.assert_not_called()
 
-    def test_requires_a_completed_real_response_after_durable_route_check(self):
+    def test_requires_the_quota_free_post_preflight_after_durable_route_check(self):
         for script in scripts():
             request = self.run_gate(script, 'https://app.aglit.ai')
             self.assertEqual(request.call_count, 2)
-            body = json.loads(request.call_args.args[0].data)
-            self.assertTrue(body['stream'])
-            self.assertFalse(body['store'])
-            for events in [[], [{'type': 'response.failed'}], [{'type': 'response.incomplete'}],
-                           [{'type': 'response.completed', 'response': {'status': 'failed'}}]]:
-                with self.subTest(events=events), self.assertRaisesRegex(RuntimeError, 'refusing rollout'):
-                    self.run_gate(script, 'https://app.aglit.ai', events)
+            preflight = request.call_args.args[0]
+            self.assertEqual(preflight.full_url,
+                             'http://127.0.0.1:49281/backend-api/codex/preflight')
+            self.assertEqual(preflight.data, b'{}')
+            for status, header in [(200, 'ready'), (204, ''), (405, 'ready')]:
+                with self.subTest(status=status, header=header), self.assertRaisesRegex(RuntimeError, 'refusing rollout'):
+                    self.run_gate(script, 'https://app.aglit.ai', status, header)
 
 
 if __name__ == '__main__':

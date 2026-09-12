@@ -1183,9 +1183,61 @@ def install_guest_codex_proxy(target):
 set -e
 mkdir -p "$HOME/.aglit-ai"
 env_file="$HOME/.aglit-ai/codex-proxy-managed.env"
+rollback_dir="$(mktemp -d "$HOME/.aglit-ai/codex-proxy-rollback.XXXXXX")"
+rollback_signer() {
+  for name in codex-proxy.env codex-proxy-secrets.env codex-proxy-managed.env; do
+    if [ -f "$rollback_dir/$name" ]; then
+      cp "$rollback_dir/$name" "$HOME/.aglit-ai/$name"
+    else
+      rm -f "$HOME/.aglit-ai/$name"
+    fi
+  done
+  launchctl kickstart -k "gui/$(id -u)/ai.aglit.codex-signed-proxy" >/dev/null 2>&1 || true
+}
+finish_install() {
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    rollback_signer
+  fi
+  rm -rf "$rollback_dir"
+  exit "$status"
+}
+for name in codex-proxy.env codex-proxy-secrets.env codex-proxy-managed.env; do
+  if [ -f "$HOME/.aglit-ai/$name" ]; then
+    cp "$HOME/.aglit-ai/$name" "$rollback_dir/$name"
+  fi
+done
+trap finish_install EXIT
 cat > "$env_file"
 chmod 600 "$env_file"
 MODEL_WORKER_BASE_URL="$(sed -n 's/^MODEL_WORKER_BASE_URL=//p' "$env_file")" AGLIT_CODEX_SIGNED_PROXY_ENV_FILE="$env_file" "$HOME/.aglit-ai/codex-proxy-setup/scripts/install/install-codex-proxy-wrapper.sh"
+headers_file="$(mktemp "$HOME/.aglit-ai/model-gateway-preflight.XXXXXX")"
+model_gateway_preflight() {
+  status="$(curl --silent --show-error --output /dev/null --dump-header "$headers_file" \
+    --connect-timeout 5 --max-time 20 --request POST --header 'content-type: application/json' \
+    --data '{}' --write-out '%{http_code}' \
+    http://127.0.0.1:49281/backend-api/codex/preflight)" || return 1
+  [ "$status" = "204" ] && grep -Eiq '^x-aglit-model-gateway-preflight:[[:space:]]*ready[[:space:]]*$' "$headers_file"
+}
+if ! model_gateway_preflight; then
+  # A loaded signer deliberately does not hot-reload authentication identity.
+  # Restart only after the newly installed route fails, then retry once. This
+  # preserves live streams on ordinary deploys while fixing worker->device mode
+  # transitions instead of leaving a stale signer to emit /backend-api 405s.
+  launchctl kickstart -k "gui/$(id -u)/ai.aglit.codex-signed-proxy" >/dev/null 2>&1 || true
+  for attempt in 1 2 3 4 5; do
+    curl --fail --silent --max-time 2 http://127.0.0.1:49281/health >/dev/null && break
+    sleep 1
+  done
+fi
+if ! model_gateway_preflight; then
+  printf 'Managed model gateway POST preflight failed (HTTP %s); restoring prior signer configuration.\n' "$status" >&2
+  rm -f "$headers_file"
+  exit 69
+fi
+rm -f "$headers_file"
+trap - EXIT
+rm -rf "$rollback_dir"
 ''',
         input_text=env_content,
         timeout=180,

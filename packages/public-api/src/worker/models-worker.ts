@@ -405,6 +405,17 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     return allowlist;
   }
 
+  const proxyPath = resolveProxyPath(c.req.url);
+  // Quota-free authenticated POST used by managed device installers to prove
+  // that the public origin dispatches model routes to Worker code instead of
+  // letting the SPA asset layer answer GET with HTML and reject POST with 405.
+  if (c.req.method === 'POST' && proxyPath === '/v1/preflight') {
+    return new Response(null, {
+      status: 204,
+      headers: { 'x-aglit-model-gateway-preflight': 'ready' },
+    });
+  }
+
   const baseUrl = c.env.MODEL_WORKER_BASE_URL?.trim().replace(/\/+$/, '');
   const workerIdentityPrivateKey = c.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
   if (!baseUrl) {
@@ -412,7 +423,6 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   }
 
   const dispatchId = crypto.randomUUID();
-  const proxyPath = resolveProxyPath(c.req.url);
   const rawRequestBody =
     c.req.method === 'GET' || c.req.method === 'HEAD' ? null : await c.req.arrayBuffer();
   // Codex exec cannot service its native request_user_input action, and advertising it causes

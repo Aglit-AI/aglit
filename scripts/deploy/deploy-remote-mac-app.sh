@@ -5850,31 +5850,16 @@ if (target.scheme != 'https' or not host or numeric_host or target.username or t
         or target.port not in (None, 443) or target.path not in ('', '/') or target.query or target.fragment
         or '.' not in host or host.endswith(('.localhost', '.local', '.internal', '.test', '.invalid', '.dev', '.trycloudflare.com'))):
     raise RuntimeError('Production model gateway must be durable HTTPS DNS, not a candidate/local tunnel; refusing rollout')
-# Check the effective loaded route rather than a config file that the signer may not have loaded.
-request = urllib.request.Request('http://127.0.0.1:49281/backend-api/codex/responses',
-    data=json.dumps({'model': 'gpt-5.5', 'instructions': 'Reply with OK only.',
-        'input': [{'role': 'user', 'content': [{'type': 'input_text', 'text': 'Connectivity check. Reply OK.'}]}],
-        'stream': True, 'store': False}).encode(), headers={'Content-Type': 'application/json',
+# Check the effective loaded POST route without spending model quota. The local
+# signer rewrites this to the authenticated public /api/models/v1/preflight route.
+request = urllib.request.Request('http://127.0.0.1:49281/backend-api/codex/preflight',
+    data=b'{}', headers={'Content-Type': 'application/json',
         'User-Agent': 'aglit-managed-readiness/1.0'})
-completed = False
-with urllib.request.urlopen(request, timeout=45) as response:
-    if response.status != 200:
-        raise RuntimeError('Model response readiness failed; refusing rollout')
-    for line in response:
-        if not line.startswith(b'data: '):
-            continue
-        payload = line[6:].strip()
-        if payload == b'[DONE]':
-            break
-        event = json.loads(payload)
-        if event.get('type') in ('response.failed', 'response.incomplete', 'error'):
-            raise RuntimeError('Model stream failed; refusing rollout')
-        if event.get('type') == 'response.completed':
-            completed = event.get('response', {}).get('status') == 'completed'
-            break
-if not completed:
-    raise RuntimeError('Model stream ended without completed response; refusing rollout')
-print(json.dumps({'modelGatewayReady': True, 'gatewayHost': host, 'streamCompleted': True}))
+with urllib.request.urlopen(request, timeout=15) as response:
+    if (response.status != 204 or
+            response.headers.get('x-aglit-model-gateway-preflight') != 'ready'):
+        raise RuntimeError('Model gateway POST preflight failed; refusing rollout')
+print(json.dumps({'modelGatewayReady': True, 'gatewayHost': host, 'preflight': True}))
 '''
     tart_python(vm_name, [], script, timeout=75)
 
@@ -10696,31 +10681,16 @@ if (target.scheme != 'https' or not host or numeric_host or target.username or t
         or target.port not in (None, 443) or target.path not in ('', '/') or target.query or target.fragment
         or '.' not in host or host.endswith(('.localhost', '.local', '.internal', '.test', '.invalid', '.dev', '.trycloudflare.com'))):
     raise RuntimeError('Production model gateway must be durable HTTPS DNS, not a candidate/local tunnel; refusing rollout')
-# Check the effective loaded route rather than a config file that the signer may not have loaded.
-request = urllib.request.Request('http://127.0.0.1:49281/backend-api/codex/responses',
-    data=json.dumps({'model': 'gpt-5.5', 'instructions': 'Reply with OK only.',
-        'input': [{'role': 'user', 'content': [{'type': 'input_text', 'text': 'Connectivity check. Reply OK.'}]}],
-        'stream': True, 'store': False}).encode(), headers={'Content-Type': 'application/json',
+# Check the effective loaded POST route without spending model quota. The local
+# signer rewrites this to the authenticated public /api/models/v1/preflight route.
+request = urllib.request.Request('http://127.0.0.1:49281/backend-api/codex/preflight',
+    data=b'{}', headers={'Content-Type': 'application/json',
         'User-Agent': 'aglit-managed-readiness/1.0'})
-completed = False
-with urllib.request.urlopen(request, timeout=45) as response:
-    if response.status != 200:
-        raise RuntimeError('Model response readiness failed; refusing rollout')
-    for line in response:
-        if not line.startswith(b'data: '):
-            continue
-        payload = line[6:].strip()
-        if payload == b'[DONE]':
-            break
-        event = json.loads(payload)
-        if event.get('type') in ('response.failed', 'response.incomplete', 'error'):
-            raise RuntimeError('Model stream failed; refusing rollout')
-        if event.get('type') == 'response.completed':
-            completed = event.get('response', {}).get('status') == 'completed'
-            break
-if not completed:
-    raise RuntimeError('Model stream ended without completed response; refusing rollout')
-print(json.dumps({'modelGatewayReady': True, 'gatewayHost': host, 'streamCompleted': True}))
+with urllib.request.urlopen(request, timeout=15) as response:
+    if (response.status != 204 or
+            response.headers.get('x-aglit-model-gateway-preflight') != 'ready'):
+        raise RuntimeError('Model gateway POST preflight failed; refusing rollout')
+print(json.dumps({'modelGatewayReady': True, 'gatewayHost': host, 'preflight': True}))
 '''
     tart_python(vm_name, [], script, timeout=75)
 
