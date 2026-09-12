@@ -1158,8 +1158,18 @@ requires_openai_auth = false
           throw 'Managed model gateway preflight failed; preserve the running signer until an authorized maintenance migration.'
         }
         $signerProcess = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $signerListener.OwningProcess)
-        if (-not $signerProcess -or $signerProcess.CommandLine -notlike "*$codexProxyPath*") {
-          throw 'Port 49281 is not owned by the configured signed proxy; refusing to stop an unrelated process.'
+        $signerOwner = if ($signerProcess) { Invoke-CimMethod -InputObject $signerProcess -MethodName GetOwner } else { $null }
+        $signerScript = [regex]::Match([string]$signerProcess.CommandLine, '(?:^|[\s"])([A-Za-z]:\\[^"\r\n]*?aglit-codex-signed-proxy\.js)(?=[\s"]|$)').Groups[1].Value
+        $ownedSigner = $signerProcess.Name -eq 'node.exe' -and $signerOwner.User -eq $runtimeUserName -and
+          -not [string]::IsNullOrWhiteSpace($signerScript) -and
+          $signerScript.StartsWith($runtimeProfileRoot.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -and
+          (Test-Path -LiteralPath $signerScript -PathType Leaf)
+        if (-not $ownedSigner) {
+          throw 'Port 49281 is not owned by this runtime user signed proxy; refusing to stop an unrelated process.'
+        }
+        $signerHealth = Invoke-RestMethod -Uri 'http://127.0.0.1:49281/health' -TimeoutSec 5
+        if ($signerHealth.ok -ne $true -or $signerHealth.upstreamActiveStreams -ne 0 -or $signerHealth.upstreamQueuedRequests -ne 0) {
+          throw 'The signed proxy still has active or queued work; preserve it until requests drain.'
         }
         Stop-Process -Id $signerListener.OwningProcess -ErrorAction Stop
         # The existing Codex wrapper starts the signer with the newly installed
