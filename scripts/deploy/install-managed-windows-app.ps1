@@ -2801,6 +2801,7 @@ const path = require('path');
 $log = "__LOG__"
 $exe = "__EXE__"
 $wd = "__WD__"
+$env:AGLIT_USER_DATA_PATH = '__USER_DATA_PATH__'
 $stdout = "__STDOUT__"
 $stderr = "__STDERR__"
 $managedDeviceId = "__MANAGED_DEVICE_ID__"
@@ -3000,6 +3001,7 @@ try {
   $startupPowerShell = $startupPowerShell.Replace('__LOG__', $startupLogPath.Replace("'", "''"))
   $startupPowerShell = $startupPowerShell.Replace('__EXE__', $exePath.Replace("'", "''"))
   $startupPowerShell = $startupPowerShell.Replace('__WD__', $appRoot.Replace("'", "''"))
+  $startupPowerShell = $startupPowerShell.Replace('__USER_DATA_PATH__', $runtimeUserDataRoot.Replace("'", "''"))
   $startupStdoutPath = Join-Path $runtimeProfileRoot 'aglit-startup-stdout.log'
   $startupStderrPath = Join-Path $runtimeProfileRoot 'aglit-startup-stderr.log'
   $startupPowerShell = $startupPowerShell.Replace('__STDOUT__', $startupStdoutPath.Replace("'", "''"))
