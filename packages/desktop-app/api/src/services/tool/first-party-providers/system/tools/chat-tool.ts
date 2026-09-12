@@ -955,7 +955,7 @@ export class ChatTool extends ChatInvocationTool {
 
       if (!hasConversationHistory && explicitSessionId) {
         return this.createErrorResult(
-          `Session '${sessionId}' does not exist for agent '${agentId}'. Omit session_id to create a new chat session.`
+          `Session '${sessionId}' does not exist for agent '${agentId}'. Verify the owning agent and device before retrying this existing session. For a delegated employee task, use p1_task continuation with the original task and employee identifiers. Do not create a replacement chat to recover a missing session.`
         );
       }
 
@@ -1055,7 +1055,7 @@ export class ChatTool extends ChatInvocationTool {
 
       if (!hasConversationHistory && explicitSessionId) {
         return this.createErrorResult(
-          `Session '${sessionId}' does not exist for agent '${agentId}'. Omit session_id to create a new chat session.`
+          `Session '${sessionId}' does not exist for agent '${agentId}'. Verify the owning agent and device before retrying this existing session. For a delegated employee task, use p1_task continuation with the original task and employee identifiers. Do not create a replacement chat to recover a missing session.`
         );
       }
 
