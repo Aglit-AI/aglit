@@ -59,6 +59,17 @@ export const buildRemoteDesktopStreamSessionId = ({
     .replace(/-+/g, '-')
     .slice(0, 180);
 
+/** Device desktop media is shared by chat presentations and late agent metadata. */
+export const isDeviceScopedRemoteDesktopStream = (scope: {
+  deviceId?: string | null;
+  workspaceId?: string | null;
+  sessionId?: string | null;
+  streamType: string;
+}): boolean =>
+  scope.streamType === 'desktop' &&
+  Boolean(readTrimmedId(scope.deviceId) && readTrimmedId(scope.workspaceId)) &&
+  scope.sessionId === buildRemoteDesktopStreamSessionId({ ...scope, remoteScoped: true });
+
 export const resolveSelectedRemoteDesktopDeviceId = ({
   headerDeviceId,
   routeDeviceId,

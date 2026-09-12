@@ -19,6 +19,7 @@ import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { detectMobileEmbed, hasMobileRemoteRequestAuthMaterial } from '../../../utils/mobileEmbed';
 import { reportRemoteDeviceReachable } from '../../../utils/remoteDeviceHealth';
+import { isDeviceScopedRemoteDesktopStream } from '../remoteDesktopSessionIds';
 import {
   AppControlPickerDialog,
   type AppControlTarget,
@@ -226,7 +227,14 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const registeredDeviceId = assignedDevices.selectedId;
   const mediaScopeKey = JSON.stringify([
     workspaceId,
-    agentId,
+    isDeviceScopedRemoteDesktopStream({
+      workspaceId,
+      deviceId,
+      sessionId: webRtcSignalingSessionId,
+      streamType,
+    })
+      ? null
+      : agentId,
     webRtcSignalingSessionId,
     deviceId,
     registeredDeviceId ?? deviceId,

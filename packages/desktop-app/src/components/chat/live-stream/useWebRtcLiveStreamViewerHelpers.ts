@@ -1,3 +1,4 @@
+import { isDeviceScopedRemoteDesktopStream } from '../remoteDesktopSessionIds';
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import type { LocalCursorOverlayState } from './useWebRtcLiveStreamInteractions';
 import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
@@ -265,7 +266,9 @@ export const buildWebRtcViewerTargetKey = ({
   void windowId;
   return [
     workspaceId ?? '',
-    agentId ?? '',
+    isDeviceScopedRemoteDesktopStream({ workspaceId, deviceId, sessionId, streamType })
+      ? ''
+      : (agentId ?? ''),
     deviceId ?? '',
     registeredDeviceId ?? '',
     sessionId,
