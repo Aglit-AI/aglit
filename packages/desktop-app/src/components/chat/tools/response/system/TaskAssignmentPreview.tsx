@@ -70,6 +70,7 @@ export function TaskAssignmentPreview({
   const reference = record(meta.employeeTask);
   const handoff = record(reference.handoff);
   const update = isTaskUpdate(args.action);
+  const operationResult = record(record(reference.employee).result ?? meta.result);
   const requestedContent =
     args.action === 'continue'
       ? (text(args.message) ?? text(args.objective))
@@ -78,9 +79,13 @@ export function TaskAssignmentPreview({
         : [text(args.name), text(args.description)].filter(Boolean).join(' · ');
   const updateContent =
     text(requestedContent) ??
-    text(record(record(record(reference.employee).result).task).description) ??
-    text(record(record(meta.result).task).description) ??
-    text(record(record(reference.latestResult).task).description);
+    (args.action === 'pause_until'
+      ? text(
+          [text(operationResult.reason), text(operationResult.condition_label)]
+            .filter(Boolean)
+            .join(' · ')
+        )
+      : undefined);
   const manager = text(handoff.manager_name) ?? text(managerName) ?? 'Manager';
   const employee = text(handoff.employee_name) ?? text(reference.employeeDisplayName) ?? 'employee';
   const title = text(handoff.task_name) ?? text(args.name) ?? 'Task';
