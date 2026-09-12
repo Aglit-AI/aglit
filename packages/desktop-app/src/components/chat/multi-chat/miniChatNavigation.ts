@@ -20,14 +20,21 @@ const resolveReturnView = (chat: Pick<MiniChatDescriptor, 'returnView'>): MiniCh
   chat.returnView === 'tasks' ? 'tasks' : 'new-chat';
 
 const requestDesktopStreamHandoff = (
-  chat: Pick<MiniChatDescriptor, 'deviceId'>,
+  chat: Pick<MiniChatDescriptor, 'agentId' | 'deviceId' | 'workspaceId'>,
   streamId = 'display-1'
 ): void => {
+  const agentId = chat.agentId.trim();
   const deviceId = chat.deviceId?.trim();
-  if (!deviceId) {
+  const workspaceId = chat.workspaceId?.trim();
+  if (!agentId || !deviceId || !workspaceId) {
     return;
   }
-  requestCloudflareRealtimeViewerHandoff({ deviceId, streamId });
+  requestCloudflareRealtimeViewerHandoff({
+    agentId,
+    deviceId,
+    streamId,
+    workspaceId,
+  });
 };
 
 export function expandMiniChat(chat: MiniChatDescriptor): void {

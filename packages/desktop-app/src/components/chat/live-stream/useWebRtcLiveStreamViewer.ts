@@ -1361,13 +1361,14 @@ export const useWebRtcLiveStreamViewer = ({
           },
         };
         // Presentation routes can use a concrete chat session while the compact
-        // dock uses the synthetic stream-only session. Both presentations point
-        // at the same authenticated media source, whose durable transport identity
-        // is device + stream. Keep the complete route scope in `bindings`; use only
-        // the source identity to move the already-connected viewer between hosts.
+        // dock uses the synthetic stream-only session. Reuse is safe only within
+        // the same authenticated employee scope; the viewer retains API and source
+        // bindings from its original owner while it is parked.
         const handoffKey = buildCloudflareRealtimeViewerHandoffKey({
+          agentId: scope.agentId,
           deviceId: scope.deviceId,
           streamId: scope.streamId,
+          workspaceId: scope.workspaceId,
         });
         // The replacement presentation can mount before React runs the source
         // presentation's effect cleanup. Give that source a short bounded window
