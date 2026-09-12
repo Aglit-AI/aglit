@@ -653,7 +653,7 @@ const getActiveAutomaticProviderOwnerships = (
   return ownerships;
 };
 
-/** Read the same capacity accounting used for admission without reserving or releasing a slot. */
+/** Read the same capacity accounting used for admission without reserving a new slot. */
 export const getAutomaticProviderCapacity = (
   source: 'task-scheduler' | 'stale-recovery' | 'inactive-recovery' = 'task-scheduler'
 ): { activeCount: number; maxConcurrent: number; availableSlots: number } =>
@@ -3256,6 +3256,13 @@ export function registerProviderInvocation(
   }
   activeProviderInvocations.set(streamId, entryWithStatus);
 
+  // Settle releaseWhenActive startup reservations while the provider is known live.
+  // A short turn can otherwise exit before the next capacity poll and leave its
+  // reservation blocking recovery until the startup timeout expires.
+  if (entryWithStatus.pid && isProcessAlive(entryWithStatus.pid)) {
+    getAutomaticProviderCapacity();
+  }
+
   if (options.persist !== false) {
     persistActiveInvocationRecord(streamId, entryWithStatus);
   }
@@ -5671,13 +5678,14 @@ export function hasRecentCodexAuthFailure(sessionId: string, sessionPath?: strin
 
 export function hasExplicitSessionFinishToolCall(sessionPath: string): boolean {
   try {
-    return (
-      readRecentSessionTimelineEntries(sessionPath, {
-        limit: 256,
-        roles: ['tool', 'assistant'],
-        predicate: isExplicitChatFinishEntry,
-      }).length > 0
-    );
+    // A previous turn's completion cannot finish a newer user/manager request.
+    // Select the latest conversational boundary, even across long tool runs.
+    const [latestBoundary] = readRecentSessionTimelineEntries(sessionPath, {
+      limit: 1,
+      newestFirst: true,
+      predicate: entry => isVisibleUserRequestEntry(entry) || isExplicitChatFinishEntry(entry),
+    });
+    return latestBoundary !== undefined && isExplicitChatFinishEntry(latestBoundary);
   } catch (error) {
     console.warn(
       `[ProviderInvocationRegistry] Failed to inspect terminal timeline evidence at ${sessionPath}:`,
@@ -5742,7 +5750,33 @@ function hasRecentCodexLogMatch(
   pattern: RegExp,
   sessionPath?: string | null
 ): boolean {
-  return readRecentCodexLogTexts(sessionId, sessionPath).some(text => pattern.test(text));
+  return readRecentCodexLogTexts(sessionId, sessionPath).some(text => {
+    const invocationStart = text.lastIndexOf('=== Codex invocation started ');
+    const currentInvocation = invocationStart >= 0 ? text.slice(invocationStart) : text;
+    let failed = false;
+    for (const line of currentInvocation.split('\n')) {
+      if (line.startsWith('[STDERR] ')) {
+        failed ||= pattern.test(line.slice('[STDERR] '.length));
+        continue;
+      }
+      if (!line.startsWith('[STDOUT] ')) continue;
+      try {
+        const event = JSON.parse(line.slice('[STDOUT] '.length));
+        if (event.type === 'turn.completed') {
+          // A successful turn supersedes transient failures that it recovered from.
+          failed = false;
+        } else if (event.type === 'turn.failed' || event.type === 'error') {
+          failed ||= pattern.test(JSON.stringify(event.error ?? event.message ?? ''));
+        } else if (event.type === 'item.completed' && event.item?.type === 'error') {
+          failed ||= pattern.test(JSON.stringify(event.item.message ?? ''));
+        }
+      } catch {
+        // The bounded log tail may begin with a partial event. Tool results and prose
+        // are never provider failures, even when they discuss quota or authentication.
+      }
+    }
+    return failed;
+  });
 }
 
 async function resolvePendingTodoSummary(
