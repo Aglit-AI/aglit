@@ -2,12 +2,12 @@ import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useStat
 import {
   AppState,
   type LayoutChangeEvent,
+  StatusBar as NativeStatusBar,
   Platform,
   SafeAreaView,
   ScrollView,
-  StatusBar as NativeStatusBar,
-  useWindowDimensions,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import type WebView from 'react-native-webview';
 
@@ -35,12 +35,12 @@ import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 
 import { type MobileAnalyticsParams, initMobileAnalytics, trackMobileEvent } from './analytics';
-import { buildWebSessionSyncFormSource } from './auth/webSessionSyncSource';
 import {
   type PendingFacebookBrowserOAuthState,
   type PendingGoogleBrowserOAuthState,
   type PendingXOAuthRequest,
 } from './auth/mobileOAuth';
+import { buildWebSessionSyncFormSource } from './auth/webSessionSyncSource';
 import { MobileAuthenticatedWebViewPage } from './components/pages/MobileAuthenticatedWebViewPage';
 import { MobileLoginPage } from './components/pages/MobileLoginPage';
 import {
@@ -75,7 +75,7 @@ import {
   resolveRemoteRuntimeBaseUrlForDevice,
 } from './config/mobileRuntimeConfig';
 import { fetchWithRetry } from './hooks/core/fetchWithRetry';
-import { useAuthSession } from './hooks/core/useAuthSession';
+import { type MobileAuthRefreshResult, useAuthSession } from './hooks/core/useAuthSession';
 import { useLoginPageState } from './hooks/pages/useLoginPageState';
 import { useAnywhereAccessRuntimeState } from './hooks/useAnywhereAccessRuntimeState';
 import { useMobileChatWebViewBridge } from './hooks/useMobileChatWebViewBridge';
@@ -379,8 +379,8 @@ function AppContent(): React.JSX.Element {
   const publicSessionIdRef = useRef<string | null>(null);
   const csrfTokenRef = useRef<string | null>(null);
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const refreshInFlightRef = useRef<Promise<void> | null>(null);
-  const refreshAccessTokenRef = useRef<(() => Promise<void>) | null>(null);
+  const refreshInFlightRef = useRef<Promise<MobileAuthRefreshResult> | null>(null);
+  const refreshAccessTokenRef = useRef<(() => Promise<MobileAuthRefreshResult>) | null>(null);
   const oauthProviderRef = useRef<'google' | 'apple' | 'x' | 'facebook' | 'email'>('google');
   const pendingChatTargetRef = useRef<ActiveChatTarget | null>(null);
   const chatWebViewRef = useRef<WebView | null>(null);
@@ -739,17 +739,17 @@ function AppContent(): React.JSX.Element {
     onNotificationsEnabledChange: setNotificationsEnabled,
   });
 
-  const refreshAccessTokenSafely = useCallback(async () => {
+  const refreshAccessTokenSafely = useCallback(async (): Promise<MobileAuthRefreshResult> => {
     const refreshFn = refreshAccessTokenRef.current;
     if (!refreshFn) {
-      return;
+      return 'unavailable';
     }
     if (!refreshInFlightRef.current) {
       refreshInFlightRef.current = Promise.resolve(refreshFn()).finally(() => {
         refreshInFlightRef.current = null;
       });
     }
-    await refreshInFlightRef.current;
+    return refreshInFlightRef.current;
   }, []);
 
   const mobileWebChatDeviceId = pickStoredDeviceId(
@@ -804,6 +804,7 @@ function AppContent(): React.JSX.Element {
   ]);
 
   const {
+    recoverWebSessionSync,
     emailAddress,
     handleSignIn,
     handleEmailAddressChange,
@@ -2302,6 +2303,15 @@ function AppContent(): React.JSX.Element {
           }
           handleMobileWebViewRenderReady(false);
           setIsRestoringSession(false);
+          if (
+            (nativeEvent?.statusCode === 401 || nativeEvent?.statusCode === 403) &&
+            nativeEvent.url === mobileWebChatSource?.uri &&
+            mobileWebChatSource &&
+            'html' in mobileWebChatSource &&
+            mobileWebChatSource.html
+          ) {
+            void recoverWebSessionSync();
+          }
         }}
       />
     </LinearGradient>

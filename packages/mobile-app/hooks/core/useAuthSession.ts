@@ -1,5 +1,5 @@
-import { useCallback, useEffect } from 'react';
-import { Platform } from 'react-native';
+import { useCallback, useEffect, useRef } from 'react';
+import { Alert, Platform } from 'react-native';
 
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
@@ -52,6 +52,13 @@ const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000;
 const REFRESH_MARGIN_MS = 60 * 1000;
 const TRANSIENT_REFRESH_RETRY_MS = 30 * 1000;
 const mobilePublicApiClient = createMobilePublicApiClient(API_BASE_URL);
+
+export type MobileAuthRefreshResult =
+  | 'refreshed'
+  | 'unavailable'
+  | 'invalid_credentials'
+  | 'transient_failure'
+  | 'superseded';
 
 const clampExpiryToFallbackWindow = (expiresAt: number | null): number | null => {
   if (typeof expiresAt !== 'number' || Number.isNaN(expiresAt)) {
@@ -430,11 +437,11 @@ export function useAuthSession(props: any) {
     }, TRANSIENT_REFRESH_RETRY_MS);
   }, [clearRefreshTimer, refreshAccessTokenRef, refreshTimeoutRef]);
 
-  const refreshAccessToken = useCallback(async () => {
+  const refreshAccessToken = useCallback(async (): Promise<MobileAuthRefreshResult> => {
     const refreshToken = refreshTokenRef.current;
     if (!refreshToken) {
       setIsRestoringSession(false);
-      return;
+      return 'unavailable';
     }
     const providerAtStart = oauthProviderRef.current;
     const userEmailAtStart = userEmail ?? undefined;
@@ -470,7 +477,7 @@ export function useAuthSession(props: any) {
               currentProvider: oauthProviderRef.current,
             });
             setIsRestoringSession(false);
-            return;
+            return 'superseded';
           }
           if (publicSessionIdRef.current) {
             console.warn(
@@ -484,11 +491,11 @@ export function useAuthSession(props: any) {
             setHasSession(true);
             setAuthError(null);
             setIsRestoringSession(false);
-            return;
+            return 'invalid_credentials';
           }
           console.warn('Refresh token is no longer valid, signing out.');
           await clearAuthState('Your session expired. Please sign in again.');
-          return;
+          return 'invalid_credentials';
         }
         throw new Error(`Refresh failed (${response.status})`);
       }
@@ -515,7 +522,7 @@ export function useAuthSession(props: any) {
           currentProvider: oauthProviderRef.current,
         });
         setIsRestoringSession(false);
-        return;
+        return 'superseded';
       }
 
       await applyAuthPayload({
@@ -524,16 +531,18 @@ export function useAuthSession(props: any) {
       });
       scheduleRefresh(accessExpiryRef.current);
       setIsRestoringSession(false);
+      return 'refreshed';
     } catch (error) {
       console.warn('[auth] Transient access-token refresh failure; preserving session', error);
       if (!hasMatchingAuthContext()) {
         setIsRestoringSession(false);
-        return;
+        return 'superseded';
       }
       setHasSession(true);
       setAuthError(null);
       setIsRestoringSession(false);
       scheduleTransientRefreshRetry();
+      return 'transient_failure';
     }
   }, [
     accessExpiryRef,
@@ -563,6 +572,102 @@ export function useAuthSession(props: any) {
   useEffect(() => {
     refreshAccessTokenRef.current = refreshAccessToken;
   }, [refreshAccessToken, refreshAccessTokenRef]);
+
+  const webSessionSyncRecoveryRef = useRef<Promise<void> | null>(null);
+  const webSessionSyncAttemptRef = useRef<string | null>(null);
+  const recoverWebSessionSync = useCallback((): Promise<void> => {
+    if (webSessionSyncRecoveryRef.current) {
+      return webSessionSyncRecoveryRef.current;
+    }
+    const rejectedSessionId = publicSessionIdRef.current;
+    const recover = async () => {
+      const requirePublicLogin = async () => {
+        if (publicSessionIdRef.current !== rejectedSessionId) return;
+        // Public authentication expired; retain remote keys, selection and chats.
+        // clearAuthState is a full sign-out and must not be used for this repair.
+        publicSessionIdRef.current = null;
+        csrfTokenRef.current = null;
+        setIsPublicLoginRequired(true);
+        setAuthError('Your session expired. Please sign in again.');
+        await SecureStore.deleteItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY);
+        await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
+      };
+      try {
+        setIsRestoringSession(true);
+        if (!rejectedSessionId || webSessionSyncAttemptRef.current === rejectedSessionId) {
+          await requirePublicLogin();
+          return;
+        }
+        webSessionSyncAttemptRef.current = rejectedSessionId;
+        const requestTransfer = () =>
+          mobilePublicApiClient.request(
+            '/users/me/session-transfer',
+            {},
+            {
+              headers: buildAuthHeaders(),
+              credentials: 'include',
+            }
+          );
+        let response = await requestTransfer();
+        if ((response.status === 401 || response.status === 403) && refreshTokenRef.current) {
+          const refreshResult: MobileAuthRefreshResult = await refreshAccessTokenSafely();
+          if (refreshResult === 'transient_failure') {
+            // Do not retry a known-rejected handoff or require login merely
+            // because refresh could not reach the authentication service.
+            throw new Error('Authentication refresh temporarily unavailable');
+          }
+          if (refreshResult === 'superseded') return;
+          // A concurrent sign-in or refresh has already replaced the handoff.
+          if (publicSessionIdRef.current !== rejectedSessionId) {
+            setAccessTokenVersion((version: number) => version + 1);
+            return;
+          }
+          response = await requestTransfer();
+        }
+        if (publicSessionIdRef.current !== rejectedSessionId) return;
+        if (response.status === 401 || response.status === 403) {
+          await requirePublicLogin();
+          return;
+        }
+        if (!response.ok) throw new Error(`Session transfer failed (${response.status})`);
+        const payload = await response.json();
+        if (publicSessionIdRef.current !== rejectedSessionId) return;
+        if (!payload?.sessionId?.trim() || !payload?.csrfToken?.trim()) {
+          throw new Error('Session transfer returned an incomplete handoff');
+        }
+        await applyAuthPayload(payload);
+        // Cookie-only transfers also need to rebuild the WebView form.
+        setAccessTokenVersion((version: number) => version + 1);
+        setWebViewReloadKey((version: number) => version + 1);
+      } catch {
+        // Transport failures are not evidence of invalid credentials.
+        webSessionSyncAttemptRef.current = null;
+        setAuthError('Could not reconnect. Please try again.');
+        Alert.alert('Could not reconnect', 'Check your connection and try again.', [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Retry', onPress: () => setWebViewReloadKey((version: number) => version + 1) },
+        ]);
+      } finally {
+        setIsRestoringSession(false);
+      }
+    };
+    webSessionSyncRecoveryRef.current = recover().finally(() => {
+      webSessionSyncRecoveryRef.current = null;
+    });
+    return webSessionSyncRecoveryRef.current;
+  }, [
+    applyAuthPayload,
+    buildAuthHeaders,
+    csrfTokenRef,
+    publicSessionIdRef,
+    refreshAccessTokenSafely,
+    refreshTokenRef,
+    setAccessTokenVersion,
+    setAuthError,
+    setIsPublicLoginRequired,
+    setIsRestoringSession,
+    setWebViewReloadKey,
+  ]);
 
   useEffect(() => {
     try {
@@ -704,6 +809,7 @@ export function useAuthSession(props: any) {
 
   return {
     clearAuthState,
+    recoverWebSessionSync,
     handleAccountDeleted,
     emailAddress,
     handleSignIn,

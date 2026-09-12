@@ -59,8 +59,46 @@ EXPO_PUBLIC_API_BASE_URL="https://staging.aglit.ai/api" pnpm run dev
 
 ### Notes
 
+#### Recovering a rejected native WebView handoff
+
+The native shell handles a 401/403 from its current session-sync form through
+`useAuthSession.recoverWebSessionSync`. It requests the existing authenticated
+`/users/me/session-transfer` contract, tries the shared refresh flow once when a
+refresh token is available, and rebuilds the form after a successful transfer.
+A repeated rejection of the same handoff returns to native sign-in. Public
+session expiry clears only the rejected public session and CSRF pair; remote
+keys, device/workspace selection, and chat state are preserved. A transient
+refresh failure stops recovery before another rejected-session request and shows
+a native Retry action; it does not invalidate stored credentials. The server still validates the session,
+CSRF token, and Origin before issuing cookies; no auth exception is added.
+
+```mermaid
+sequenceDiagram
+    participant Native
+    participant WebView
+    participant API
+    WebView->>API: POST session/sync (session + CSRF)
+    API-->>WebView: 401/403
+    WebView->>Native: Current handoff rejected
+    Native->>API: Authenticated session-transfer
+    opt Rejected and refresh token available
+        Native->>API: Existing refresh flow (once)
+        API-->>Native: Explicit refresh outcome
+        opt Refreshed without a replacement handoff
+            Native->>API: Retry session-transfer
+        end
+    end
+    alt Valid transfer
+        Native->>WebView: Rebuild form with validated credentials
+    else Authentication rejected
+        Native->>Native: Show native sign-in; retain remote state
+    else Transport failure
+        Native->>Native: Retain credentials and offer Retry
+    end
+```
+
 - `pnpm run start`, `pnpm run dev`, and `pnpm run dev:client` start Metro only. They never query, boot, open, build for, or launch an iOS Simulator.
-- Development tooling targets Node 18–20 (the repo ships a `.nvmrc` pinned to Node 20.16.0).
+- Native builds require Node 18–20 (`packages/mobile-app/.nvmrc` pins 20.16.0). The launch-only `dev:physical-ios` path also supports the existing compatible Node/pnpm environment; do not run a newer pnpm requiring `node:sqlite` under Node 20.
 - From the repo root you can run `pnpm run ios:device --prefix packages/mobile-app`; inside the package use `pnpm run ios:device`. This reuses/starts Metro, builds via Xcode for `iphoneos`, installs with `devicectl`, and launches the app on a connected physical iPhone. `ios`, `build:ios`, and `ios:device:native` deliberately use this same physical-device path. Simulator destinations are unsupported.
 - Tokens and session data from the web experience are bridged into the native layer. Refresh tokens are stored securely with `expo-secure-store`, and the app transparently refreshes Google access tokens before they expire.
 - `App.tsx` keeps navigation inside the main domain and opens external links with the native browser.
