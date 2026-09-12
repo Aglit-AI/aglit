@@ -470,20 +470,30 @@ if ($DevelopmentToolchainOnly) {
           $manifest = Get-Content -LiteralPath (Join-Path $stagedFollowup 'manifest.json') -Raw | ConvertFrom-Json
           if ($manifest.version -ne 1 -or @($manifest.files).Count -eq 0) { throw 'Invalid follow-up manifest.' }
           foreach ($entry in $manifest.files) {
-            if (($entry.path -notmatch '^(packages|scripts|docs)/' -and $entry.path -ne 'pnpm-workspace.yaml') -or $entry.path -match '(^|/)\.\.?(/|$)|[:\\]' -or
-                ($null -ne $entry.expectedSha256 -and $entry.expectedSha256 -notmatch '^[a-f0-9]{64}$') -or $entry.sha256 -notmatch '^[a-f0-9]{64}$') {
+            if ($entry.PSObject.Properties.Name -notcontains 'sha256' -or
+                $entry.PSObject.Properties.Name -notcontains 'expectedSha256' -or
+                ($entry.path -notmatch '^(packages|scripts|docs)/' -and $entry.path -ne 'pnpm-workspace.yaml') -or $entry.path -match '(^|/)\.\.?(/|$)|[:\\]' -or
+                ($null -ne $entry.expectedSha256 -and $entry.expectedSha256 -notmatch '^[a-f0-9]{64}$') -or
+                ($null -ne $entry.sha256 -and $entry.sha256 -notmatch '^[a-f0-9]{64}$') -or
+                ($null -eq $entry.sha256 -and $null -eq $entry.expectedSha256)) {
               throw 'Invalid follow-up file scope.'
             }
             $source = Join-Path $stagedFollowup $entry.path
             $target = Join-Path $candidateRepo $entry.path
-            $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+            $sourceHash = if ($null -ne $entry.sha256) { (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() } else { $null }
             $targetHash = if (Test-Path -LiteralPath $target) { (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() } else { $null }
             if ($sourceHash -ne $entry.sha256 -or $targetHash -notin @($entry.expectedSha256, $entry.sha256)) {
               throw "Follow-up would overwrite concurrent source changes: $($entry.path)"
             }
           }
           foreach ($entry in $manifest.files) {
-            Copy-Item -LiteralPath (Join-Path $stagedFollowup $entry.path) -Destination (Join-Path $candidateRepo $entry.path) -Force
+            $target = Join-Path $candidateRepo $entry.path
+            if ($null -eq $entry.sha256) {
+              if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
+            } else {
+              New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
+              Copy-Item -LiteralPath (Join-Path $stagedFollowup $entry.path) -Destination $target -Force
+            }
           }
           Write-Output "[windows-bootstrap] verified and applied $(@($manifest.files).Count) follow-up source files"
         } finally { Remove-Item -LiteralPath $stagedFollowup -Recurse -Force }
