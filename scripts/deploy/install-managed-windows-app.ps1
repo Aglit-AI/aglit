@@ -3525,6 +3525,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     $failureLastCompletedStep = ''
     try {
       $failureErrorMessage = [string]$originalInstallError.Exception.Message
+      if ($originalInstallError.ErrorDetails.Message) {
+        try {
+          $responseError = $originalInstallError.ErrorDetails.Message | ConvertFrom-Json -ErrorAction Stop
+          if ($responseError.message) {
+            $failureErrorMessage = [string]$responseError.message
+          }
+        } catch {}
+      }
       $failureErrorType = [string]$originalInstallError.Exception.GetType().FullName
       $failureScriptStackTrace = [string]$originalInstallError.ScriptStackTrace
       if ($guestTimings.Count -gt 0) {

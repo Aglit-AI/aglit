@@ -1255,7 +1255,7 @@ const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, label: str
 const runProcess = async (
   command: string,
   args: string[],
-  options: { timeoutMs?: number } = {}
+  options: { timeoutMs?: number; successExitCodes?: number[] } = {}
 ): Promise<void> =>
   new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -1291,7 +1291,7 @@ const runProcess = async (
       if (timeout) {
         clearTimeout(timeout);
       }
-      if (code === 0) {
+      if (!timedOut && code !== null && (options.successExitCodes ?? [0]).includes(code)) {
         resolve();
         return;
       }
@@ -1392,7 +1392,13 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
         }
       }
     } else if (process.platform === 'win32') {
-      await fs.promises.cp(sourcePath, tempPath, { recursive: true, dereference: false });
+      // Copy release bytes outside Electron's virtual ASAR filesystem, using the
+      // same native copy path as the Windows installer. Robocopy codes 0–7 succeed.
+      await runProcess(
+        'robocopy.exe',
+        [sourcePath, tempPath, '/E', '/XJ', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS'],
+        { timeoutMs: 300_000, successExitCodes: [0, 1, 2, 3, 4, 5, 6, 7] }
+      );
     } else {
       await runProcess(cpPath, ['-R', sourcePath, tempPath], { timeoutMs: 300_000 });
     }
