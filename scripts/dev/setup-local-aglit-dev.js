@@ -16,12 +16,9 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const {
-  CERT_DIR,
-  CERT_FILE,
-  KEY_FILE,
-  LOCAL_DEV_TLS_HOSTS,
-} = require('./local-aglit-dev-certs');
+const { X509Certificate, createPrivateKey } = require('crypto');
+const { isIP } = require('net');
+const { CERT_DIR, CERT_FILE, KEY_FILE, LOCAL_DEV_TLS_HOSTS } = require('./local-aglit-dev-certs');
 
 const HOSTS_MARKER_BEGIN = '# BEGIN aglit.test local-dev';
 const HOSTS_MARKER_END = '# END aglit.test local-dev';
@@ -78,9 +75,7 @@ function mustRun(command, args, options = {}) {
   const result = run(command, args, options);
   if (result.status !== 0) {
     const detail = String(result.stderr || result.stdout || '').trim();
-    throw new Error(
-      `Command failed (${command} ${args.join(' ')})${detail ? `:\n${detail}` : ''}`
-    );
+    throw new Error(`Command failed (${command} ${args.join(' ')})${detail ? `:\n${detail}` : ''}`);
   }
   return result;
 }
@@ -125,10 +120,21 @@ function buildHostsBlock() {
 function upsertMarkedBlock(source, beginMarker, endMarker, block) {
   const begin = source.indexOf(beginMarker);
   const end = source.indexOf(endMarker);
+  if (
+    (begin >= 0 || end >= 0) &&
+    (begin < 0 ||
+      end <= begin ||
+      source.indexOf(beginMarker, begin + 1) >= 0 ||
+      source.indexOf(endMarker, end + 1) >= 0)
+  ) {
+    throw new Error(
+      'Malformed or duplicate local-dev hosts markers; repair the managed block before rerunning setup.'
+    );
+  }
   if (begin >= 0 && end > begin) {
     const afterEnd = source.indexOf('\n', end);
     const replaceUntil = afterEnd >= 0 ? afterEnd + 1 : source.length;
-    return `${source.slice(0, begin).replace(/\s*$/, '\n')}${block}${source.slice(replaceUntil)}`;
+    return `${source.slice(0, begin)}${block}${source.slice(replaceUntil)}`;
   }
   const trimmed = source.replace(/\s*$/, '');
   return `${trimmed}\n\n${block}`;
@@ -151,16 +157,31 @@ function sudoWriteFile(targetPath, contents) {
 }
 
 function ensureHostsRecords() {
-  const hostsPath = '/etc/hosts';
+  const hostsPath =
+    process.platform === 'win32'
+      ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'drivers', 'etc', 'hosts')
+      : '/etc/hosts';
   const current = fs.readFileSync(hostsPath, 'utf8');
   const next = upsertMarkedBlock(current, HOSTS_MARKER_BEGIN, HOSTS_MARKER_END, buildHostsBlock());
+  for (const line of next.split(/\r?\n/)) {
+    const [address, ...names] = line.split('#')[0].trim().split(/\s+/);
+    if (address !== '127.0.0.1' && names.some(name => HOSTS_NAMES.includes(name.toLowerCase()))) {
+      throw new Error(
+        `Conflicting local-dev hosts entry in ${hostsPath}; resolve it before rerunning setup.`
+      );
+    }
+  }
   if (next === current) {
-    console.log('✓ /etc/hosts already contains aglit.dev local-dev records');
+    console.log(`Hosts already contain aglit.dev local-dev records: ${hostsPath}`);
     return;
   }
-  console.log('Updating /etc/hosts with aglit.dev local-dev records...');
-  sudoWriteFile(hostsPath, next);
-  console.log('✓ /etc/hosts updated');
+  console.log(`Updating ${hostsPath} with aglit.dev local-dev records...`);
+  if (process.platform === 'win32') {
+    fs.writeFileSync(hostsPath, next, 'utf8');
+  } else {
+    sudoWriteFile(hostsPath, next);
+  }
+  console.log(`Updated ${hostsPath}`);
 }
 
 function ensureLoopbackAlias() {
@@ -176,10 +197,7 @@ function ensureLoopbackAlias() {
     'netmask',
     '255.255.255.255',
   ]);
-  sudoWriteFile(
-    '/Library/LaunchDaemons/com.aglit.local-dev-loopback.plist',
-    LOOPBACK_ALIAS_PLIST
-  );
+  sudoWriteFile('/Library/LaunchDaemons/com.aglit.local-dev-loopback.plist', LOOPBACK_ALIAS_PLIST);
   run('sudo', [
     'launchctl',
     'bootout',
@@ -197,7 +215,9 @@ function ensureLoopbackAlias() {
 
 function ensureDnsmasqWildcard() {
   if (process.platform !== 'darwin') {
-    console.log('Skipping dnsmasq/resolver setup (macOS only). Add a local wildcard DNS record for *.aglit.test on this OS.');
+    console.log(
+      'Skipping dnsmasq/resolver setup (macOS only). Add a local wildcard DNS record for *.aglit.test on this OS.'
+    );
     return;
   }
 
@@ -222,9 +242,13 @@ function ensureDnsmasqWildcard() {
   console.log('Restarting dnsmasq...');
   const restarted = run('sudo', ['brew', 'services', 'restart', 'dnsmasq'], { stdio: 'inherit' });
   if (restarted.status !== 0) {
-    mustRun('sudo', [path.join(prefix, 'opt', 'dnsmasq', 'sbin', 'dnsmasq'), '--keep-in-foreground'], {
-      timeout: 1000,
-    });
+    mustRun(
+      'sudo',
+      [path.join(prefix, 'opt', 'dnsmasq', 'sbin', 'dnsmasq'), '--keep-in-foreground'],
+      {
+        timeout: 1000,
+      }
+    );
   }
 
   sudoWriteFile('/etc/resolver/aglit.test', RESOLVER_CONTENTS);
@@ -233,27 +257,96 @@ function ensureDnsmasqWildcard() {
 }
 
 function ensureCertificates() {
-  if (!commandExists('brew')) {
-    throw new Error('Homebrew is required to install mkcert on this Mac.');
+  if (process.platform === 'win32') {
+    if (!commandExists('mkcert')) {
+      throw new Error(
+        'Install mkcert with winget install --id FiloSottile.mkcert --exact, reopen PowerShell, then rerun setup.'
+      );
+    }
+  } else {
+    if (!commandExists('brew')) {
+      throw new Error('Homebrew is required to install mkcert on this Mac.');
+    }
+    ensureBrewPackage('mkcert');
+    ensureBrewPackage('nss');
   }
-  ensureBrewPackage('mkcert');
-  ensureBrewPackage('nss');
 
   console.log('Trusting the local mkcert CA (may prompt for your password)...');
   mustRun('mkcert', ['-install'], { stdio: 'inherit' });
 
   fs.mkdirSync(CERT_DIR, { recursive: true });
+  const caRoot = String(mustRun('mkcert', ['-CAROOT']).stdout || '').trim();
+  try {
+    const certificate = new X509Certificate(fs.readFileSync(CERT_FILE));
+    const authority = new X509Certificate(fs.readFileSync(path.join(caRoot, 'rootCA.pem')));
+    const privateKey = createPrivateKey(fs.readFileSync(KEY_FILE));
+    const now = Date.now();
+    const valid =
+      Date.parse(certificate.validFrom) <= now &&
+      Date.parse(certificate.validTo) > now + 30 * 24 * 60 * 60 * 1000 &&
+      Date.parse(authority.validFrom) <= now &&
+      Date.parse(authority.validTo) > now &&
+      certificate.verify(authority.publicKey) &&
+      certificate.checkPrivateKey(privateKey) &&
+      LOCAL_DEV_TLS_HOSTS.every(host =>
+        isIP(host)
+          ? certificate.checkIP(host)
+          : certificate.subjectAltName.split(', ').includes(`DNS:${host}`)
+      );
+    if (valid) {
+      console.log('Existing local TLS certificate and key are valid; preserving them.');
+      return;
+    }
+  } catch {}
   console.log(`Generating TLS certs in ${CERT_DIR}...`);
-  mustRun(
-    'mkcert',
-    ['-cert-file', CERT_FILE, '-key-file', KEY_FILE, ...LOCAL_DEV_TLS_HOSTS],
-    { stdio: 'inherit', cwd: CERT_DIR }
-  );
+  mustRun('mkcert', ['-cert-file', CERT_FILE, '-key-file', KEY_FILE, ...LOCAL_DEV_TLS_HOSTS], {
+    stdio: 'inherit',
+    cwd: CERT_DIR,
+  });
   console.log(`✓ Wrote ${CERT_FILE}`);
   console.log(`✓ Wrote ${KEY_FILE}`);
 }
 
 function ensureHttpsPortForwarder() {
+  if (process.platform === 'win32') {
+    const existing = mustRun('netsh.exe', ['interface', 'portproxy', 'show', 'v4tov4']);
+    const records = String(existing.stdout || '')
+      .split(/\r?\n/)
+      .map(line => line.trim().split(/\s+/));
+    const listener = records.find(record => record[0] === '127.0.0.1' && record[1] === '443');
+    if (listener && (listener[2] !== '127.0.0.1' || listener[3] !== '8788')) {
+      throw new Error('An unrelated loopback :443 portproxy exists; refusing to replace it.');
+    }
+    if (!listener) {
+      const occupied = run('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'if (Get-NetTCPConnection -State Listen -LocalPort 443 -ErrorAction SilentlyContinue) { exit 1 }',
+      ]);
+      if (occupied.status !== 0) {
+        throw new Error('Port 443 is occupied; refusing to replace or stop its owner.');
+      }
+      mustRun('netsh.exe', [
+        'interface',
+        'portproxy',
+        'add',
+        'v4tov4',
+        'listenaddress=127.0.0.1',
+        'listenport=443',
+        'connectaddress=127.0.0.1',
+        'connectport=8788',
+      ]);
+    }
+    mustRun('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'Start-Service iphlpsvc -ErrorAction Stop',
+    ]);
+    console.log('Loopback HTTPS :443 forwards to the local 8788 proxy');
+    return;
+  }
   const forwarderPath = path.join(__dirname, 'local-aglit-dev-443-forward.js');
   const nodePath = process.execPath;
   const plist = `<?xml version="1.0" encoding="UTF-8"?>
@@ -308,22 +401,49 @@ function verifyResolution() {
     if (resolvedLocally) {
       console.log(`✓ ${name} resolves to 127.0.0.1`);
     } else {
-      console.warn(`! ${name} did not yet resolve to 127.0.0.1. Flush DNS if browsers still hit Cloudflare.`);
+      console.warn(
+        `! ${name} did not yet resolve to 127.0.0.1. Flush DNS if browsers still hit Cloudflare.`
+      );
       console.warn(output || String(result.stderr || '').trim() || '(no resolver output)');
     }
   }
 }
 
-function main() {
+async function main() {
   if (process.platform === 'win32') {
-    throw new Error('Use WSL or add equivalent hosts/cert records on Windows. This setup script is macOS-first.');
+    const admin = run('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 1 }',
+    ]);
+    if (admin.status !== 0) {
+      throw new Error(
+        'Run setup from an elevated PowerShell as your development user; hosts and loopback HTTPS setup require Administrator access.'
+      );
+    }
+  } else if (process.platform !== 'darwin') {
+    throw new Error('Automated local DNS/TLS setup supports macOS and Windows.');
   }
 
   console.log('Setting up this device for https://app.aglit.dev local development');
   ensureCertificates();
   ensureHostsRecords();
-  ensureDnsmasqWildcard();
+  if (process.platform === 'darwin') ensureDnsmasqWildcard();
   ensureHttpsPortForwarder();
+  if (process.platform === 'win32') {
+    mustRun('ipconfig.exe', ['/flushdns']);
+    const addresses = await require('dns').promises.lookup('app.aglit.dev', { all: true });
+    if (!addresses.length || addresses.some(address => address.address !== '127.0.0.1')) {
+      throw new Error(
+        'app.aglit.dev does not resolve exclusively to loopback. Check conflicting hosts entries or DNS policy.'
+      );
+    }
+    console.log('app.aglit.dev resolves to 127.0.0.1');
+    console.log('Local app origin: https://app.aglit.dev/');
+    console.log('Windows hosts entries are exact names, not wildcard DNS.');
+    return;
+  }
   run('sudo', ['dscacheutil', '-flushcache']);
   run('sudo', ['killall', '-HUP', 'mDNSResponder']);
   verifyResolution();
@@ -333,9 +453,7 @@ function main() {
   console.log('Device APIs: https://<deviceId>-api.aglit.dev');
 }
 
-try {
-  main();
-} catch (error) {
+main().catch(error => {
   console.error(error instanceof Error ? error.message : String(error));
   process.exit(1);
-}
+});

@@ -1,287 +1,400 @@
 #!/usr/bin/env node
 
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
+const fs = require('fs');
+const net = require('net');
 const path = require('path');
+const dns = require('dns').promises;
+const { pathToFileURL } = require('url');
+const { resolveLocalDevTlsCerts } = require('./local-aglit-dev-certs');
 
 const root = path.join(__dirname, '..', '..');
-const isWin = process.platform === 'win32';
+const children = new Set();
+let stopping = false;
 
-if (!isWin) {
-  console.error('dev-windows-terminal.js should only run on Windows.');
-  process.exit(1);
+function stopOwnedServices(code) {
+  if (stopping) return;
+  stopping = true;
+  for (const child of children) {
+    if (child.exitCode === null && child.pid) {
+      spawnSync('taskkill.exe', ['/T', '/F', '/PID', String(child.pid)], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+    }
+  }
+  process.exit(code);
 }
 
-const setDefaultEnv = (key, value) => {
-  if (process.env[key] === undefined) {
-    process.env[key] = value;
+function canConnect(port) {
+  return new Promise(resolve => {
+    const socket = net.connect({ host: '127.0.0.1', port });
+    let finished = false;
+    const finish = value => {
+      if (finished) return;
+      finished = true;
+      socket.destroy();
+      resolve(value);
+    };
+    socket.setTimeout(500);
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+    socket.once('timeout', () => finish(false));
+  });
+}
+
+function parseListenerOutput(output) {
+  const parsed = JSON.parse(String(output || '').trim() || '[]');
+  const items = parsed == null ? [] : Array.isArray(parsed) ? parsed : [parsed];
+  if (items.some(item => !item || !Number.isInteger(item.port) || !Number.isInteger(item.pid))) {
+    throw new Error('Invalid listener inventory; refusing to infer ownership.');
   }
-};
+  return items;
+}
 
-// Windows defaults for more reliable file watching + automation
-setDefaultEnv('AGLIT_POWERSHELL_TIMEOUT_MS', '20000');
-setDefaultEnv('AGLIT_DISABLE_NODE_PTY_PREWARM', '1');
-setDefaultEnv('CHOKIDAR_USEPOLLING', '1');
-setDefaultEnv('CHOKIDAR_INTERVAL', '250');
-setDefaultEnv('TSC_WATCHFILE', 'UsePolling');
-setDefaultEnv('TSC_WATCHDIRECTORY', 'UsePolling');
-setDefaultEnv('WATCHPACK_POLLING', 'true');
-
-const run = (command, args, options = {}) =>
-  spawnSync(command, args, { stdio: 'inherit', shell: false, windowsHide: true, ...options });
-
-const resolvePort = (...candidates) => {
-  for (const candidate of candidates) {
-    if (candidate === undefined || candidate === null || candidate === '') {
-      continue;
+function listeners() {
+  const script = [
+    '$ErrorActionPreference = "Stop";',
+    '$processes = @{}; Get-CimInstance Win32_Process | ForEach-Object { $processes[[int]$_.ProcessId] = $_ };',
+    '$items = @(Get-NetTCPConnection -State Listen | ForEach-Object {',
+    '  $chain = @(); $owner = $processes[[int]$_.OwningProcess];',
+    '  for ($depth = 0; $owner -and $depth -lt 12; $depth++) {',
+    '    $chain += [pscustomobject]@{ pid = $owner.ProcessId; executable = $owner.ExecutablePath; commandLine = $owner.CommandLine };',
+    '    $owner = $processes[[int]$owner.ParentProcessId];',
+    '  }',
+    '  [pscustomobject]@{ port = $_.LocalPort; pid = $_.OwningProcess; processes = @($chain) }',
+    '}); $items | ConvertTo-Json -Depth 6 -Compress',
+  ].join(' ');
+  const result = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', script],
+    {
+      encoding: 'utf8',
+      windowsHide: true,
     }
-    const parsed = Number.parseInt(String(candidate), 10);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      return parsed;
+  );
+  if (result.status !== 0)
+    throw new Error('Cannot inspect existing listeners; refusing to launch competing services.');
+  return parseListenerOutput(result.stdout);
+}
+
+function commandArguments(commandLine) {
+  const source = String(commandLine || '').trim();
+  const pattern = /\s*(?:"([^"]*)"|([^\s"]+))(?=\s|$)/y;
+  const args = [];
+  while (pattern.lastIndex < source.length) {
+    const match = pattern.exec(source);
+    if (!match) return [];
+    args.push(match[1] ?? match[2]);
+  }
+  return args;
+}
+
+function samePath(actual, expected) {
+  const normalize = value =>
+    String(value || '')
+      .replace(/\\/g, '/')
+      .toLowerCase();
+  return normalize(actual) === normalize(expected);
+}
+
+function nodeArguments(owner) {
+  if (!owner || !samePath(owner.executable, process.execPath)) return [];
+  const args = commandArguments(owner.commandLine);
+  if (!samePath(args.shift(), process.execPath)) return [];
+  return args;
+}
+
+function isHostedSupervisor(owner) {
+  const args = nodeArguments(owner);
+  return (
+    samePath(args[0], path.join(root, 'packages/public-api/infra/scripts/dev-local.js')) &&
+    args.slice(1).every(argument => argument === '--local')
+  );
+}
+
+function isExpectedListener(service, listener, inventory) {
+  const chain = Array.isArray(listener.processes) ? listener.processes : [];
+  const owner = chain[0];
+  if (!owner || owner.pid !== listener.pid) return false;
+  const args = nodeArguments(owner);
+  if (service.name === 'Runtime API') {
+    let entry = args;
+    const tsxDirectory = path.dirname(require.resolve('tsx/cli'));
+    if (samePath(args[0], require.resolve('tsx/cli'))) {
+      entry = args.slice(1);
+      if (
+        entry[0] === '--tsconfig' &&
+        (samePath(entry[1], 'api/tsconfig.json') ||
+          samePath(entry[1], path.join(root, 'packages/desktop-app/api/tsconfig.json')))
+      ) {
+        entry = entry.slice(2);
+      }
+    } else if (
+      args[0] === '--require' &&
+      samePath(args[1], path.join(tsxDirectory, 'preflight.cjs')) &&
+      args[2] === '--import' &&
+      samePath(args[3], pathToFileURL(path.join(tsxDirectory, 'loader.mjs')).href)
+    ) {
+      entry = args.slice(4);
+    } else {
+      return false;
     }
+    return (
+      entry.length === 1 &&
+      (samePath(entry[0], 'api/dev-server.ts') ||
+        samePath(entry[0], path.join(root, 'packages/desktop-app/api/dev-server.ts'))) &&
+      service.ports.every(portNumber =>
+        inventory.some(item => item.port === portNumber && item.pid === listener.pid)
+      )
+    );
   }
-  return null;
-};
-
-const commandExists = command => {
-  const result = spawnSync('where', [command], { stdio: 'pipe', shell: true, windowsHide: true });
-  return result.status === 0 && result.stdout && result.stdout.toString().trim().length > 0;
-};
-
-const ensureWindowsTerminal = () => {
-  if (commandExists('wt')) {
-    return true;
+  if (service.name === 'Shared renderer' || service.name === 'Hosted web') {
+    const vite = path.join(path.dirname(require.resolve('vite/package.json')), 'bin', 'vite.js');
+    if (!samePath(args[0], vite)) return false;
+    const options = new Map();
+    for (let index = 1; index < args.length; index++) {
+      if (args[index] === '--strictPort') continue;
+      if (
+        !['--host', '--port', '--config'].includes(args[index]) ||
+        options.has(args[index]) ||
+        index + 1 >= args.length
+      )
+        return false;
+      options.set(args[index], args[++index]);
+    }
+    const config = options.get('--config');
+    return (
+      options.get('--host') === '127.0.0.1' &&
+      options.get('--port') === String(listener.port) &&
+      (service.name === 'Hosted web'
+        ? samePath(config, 'vite.config.app.ts') ||
+          samePath(config, path.join(root, service.cwd, 'vite.config.app.ts'))
+        : config === undefined || samePath(config, path.join(root, service.cwd, 'vite.config.ts')))
+    );
   }
+  if (service.name === 'Hosted API and HTTPS proxy') {
+    const supervisor = chain.find(isHostedSupervisor);
+    if (!supervisor || !inventory.some(item => item.port === 8788 && item.pid === supervisor.pid))
+      return false;
+    if (listener.port === 8788) return owner.pid === supervisor.pid;
+    const workerPort =
+      listener.port === 9229 ? 8787 : listener.port === 9230 ? 8789 : listener.port;
+    const worker = path.join(root, 'node_modules/@cloudflare/workerd-windows-64/bin/workerd.exe');
+    const workerArgs = commandArguments(owner.commandLine);
+    return (
+      samePath(owner.executable, worker) &&
+      samePath(workerArgs[0], worker) &&
+      workerArgs[1] === 'serve' &&
+      workerArgs.includes(`--socket-addr=entry=127.0.0.1:${workerPort}`) &&
+      inventory.some(item => item.port === workerPort && item.pid === listener.pid)
+    );
+  }
+  return false;
+}
 
-  if (!commandExists('winget')) {
+async function responseAt(portNumber, pathname) {
+  const response = await fetch(`http://127.0.0.1:${portNumber}${pathname}`, {
+    redirect: 'manual',
+    signal: AbortSignal.timeout(5000),
+  });
+  if (response.status !== 200) throw new Error('Service is not ready.');
+  return response;
+}
+
+async function isServiceReady(service) {
+  try {
+    if (!(await Promise.all(service.ports.map(canConnect))).every(Boolean)) return false;
+    if (service.name === 'Runtime API') {
+      const api = await (await responseAt(service.ports[0], '/health')).json();
+      const remote = await (await responseAt(service.ports[1], '/health')).json();
+      return (
+        api.status === 'ok' &&
+        api.mode === 'standalone' &&
+        remote.status === 'ok' &&
+        remote.runtime?.isPackaged === false
+      );
+    }
+    if (service.name === 'Shared renderer' || service.name === 'Hosted web') {
+      const html = await (await responseAt(service.ports[0], '/')).text();
+      const client = await (await responseAt(service.ports[0], '/@vite/client')).text();
+      const indexFile = service.name === 'Hosted web' ? 'app.html' : 'index.html';
+      const title = fs
+        .readFileSync(path.join(root, service.cwd, indexFile), 'utf8')
+        .match(/<title>[^<]*<\/title>/)?.[0];
+      return Boolean(
+        title &&
+        html.includes(title) &&
+        html.includes('/src/main.tsx') &&
+        html.includes('/@vite/client') &&
+        client.includes('createHotContext')
+      );
+    }
+    if (service.name === 'Hosted API and HTTPS proxy') {
+      const api = await (await responseAt(8787, '/health')).json();
+      const proxy = await (await responseAt(8789, '/health')).json();
+      return (
+        api.status === 'healthy' && proxy.status === 'ok' && proxy.service === 'subdomain-proxy'
+      );
+    }
+    return false;
+  } catch {
     return false;
   }
+}
 
-  console.log('[dev] Windows Terminal not found. Attempting install via winget...');
-  run('winget', [
-    'install',
-    '--id',
-    'Microsoft.WindowsTerminal',
-    '-e',
-    '--accept-package-agreements',
-    '--accept-source-agreements',
-  ]);
-
-  return commandExists('wt');
-};
-
-const RESERVED_PRODUCTION_PORTS = new Set([49117, 49118, 49119]);
-const devPorts = Array.from(
-  new Set(
-    [
-      resolvePort(process.env.VITE_DESKTOP_APP_PORT, 5174),
-      resolvePort(process.env.VITE_WEB_APP_PORT, 5173),
-      6173, // legacy web dev port
-      resolvePort(process.env.SERVER_PORT, process.env.PORT, 55217),
-      resolvePort(process.env.REMOTE_ACCESS_SERVER_PORT, 55218),
-      resolvePort(process.env.REMOTE_CHAT_PORT, 49219),
-      8787,
-      8788,
-      8081,
-      8082,
-      8083,
-      7182,
-      7183,
-      7184,
-      7185,
-      7186,
-    ].filter(
-      port =>
-        Number.isFinite(port) &&
-        port > 0 &&
-        !RESERVED_PRODUCTION_PORTS.has(Number(port))
-    )
-  )
-);
-
-const listPortListeners = port => {
-  try {
-    const psScript = [
-      `$port = ${port};`,
-      '$conns = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue;',
-      '$items = @();',
-      'foreach ($conn in $conns) {',
-      '  $pid = $conn.OwningProcess;',
-      '  $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$pid" -ErrorAction SilentlyContinue;',
-      '  $items += [pscustomobject]@{',
-      '    pid = $pid;',
-      '    command = $proc.Name;',
-      '    commandLine = $proc.CommandLine;',
-      '  };',
-      '}',
-      '$items | ConvertTo-Json -Compress',
-    ].join(' ');
-    const result = spawnSync('powershell', ['-NoProfile', '-Command', psScript], {
-      encoding: 'utf8',
-      stdio: 'pipe',
-      shell: true,
-      windowsHide: true,
-    });
-    if (result.status !== 0 || !result.stdout) {
-      return [];
-    }
-    const payload = result.stdout.trim();
-    if (!payload) {
-      return [];
-    }
-    const parsed = JSON.parse(payload);
-    const values = Array.isArray(parsed) ? parsed : [parsed];
-    return values
-      .map(value => ({
-        pid: Number.parseInt(value.pid, 10),
-        command: value.command || '',
-        commandLine: value.commandLine || '',
-      }))
-      .filter(entry => Number.isFinite(entry.pid) && entry.pid > 0);
-  } catch {
-    return [];
+function port(name, fallback) {
+  const value = Number(process.env[name] || fallback);
+  if (
+    !Number.isInteger(value) ||
+    value < 1024 ||
+    value > 65535 ||
+    [49117, 49118, 49119].includes(value)
+  ) {
+    throw new Error(`Invalid or production-reserved development port: ${name}`);
   }
-};
+  process.env[name] = String(value);
+  return value;
+}
 
-const normalizeCommandLine = value => (value || '').replace(/\\/g, '/').toLowerCase();
-
-const isKnownDevProcess = (commandLine, command) => {
-  const normalized = normalizeCommandLine(commandLine);
-  if (normalized.includes(normalizeCommandLine(root))) {
-    return true;
+async function main() {
+  if (process.platform !== 'win32') throw new Error('This launcher is for Windows.');
+  const loaded = {};
+  for (const name of ['.env.development', '.env.development.windows']) {
+    const file = path.join(root, name);
+    if (fs.existsSync(file)) Object.assign(loaded, require('dotenv').parse(fs.readFileSync(file)));
   }
-  return (
-    (normalized.includes('pnpm') && normalized.includes('aglit')) ||
-    normalized.includes('vite') ||
-    normalized.includes('wrangler') ||
-    normalized.includes('dev-watch') ||
-    normalized.includes('dev-web') ||
-    normalized.includes('public-api') ||
-    normalized.includes('dev:update-server') ||
-    (command || '').toLowerCase() === 'node.exe' ||
-    (command || '').toLowerCase() === 'electron.exe'
+  for (const [key, value] of Object.entries(loaded)) {
+    if (process.env[key] === undefined) process.env[key] = value;
+  }
+  if (!fs.existsSync(path.join(root, '.env.development'))) {
+    throw new Error('Provision the approved .env.development before starting development.');
+  }
+  if (!resolveLocalDevTlsCerts())
+    throw new Error('Run pnpm run dev:setup-aglit-dev from elevated PowerShell first.');
+  const addresses = await dns.lookup('app.aglit.dev', { all: true });
+  if (!addresses.length || addresses.some(address => address.address !== '127.0.0.1')) {
+    throw new Error(
+      'app.aglit.dev must resolve exclusively to loopback. Run pnpm run dev:setup-aglit-dev.'
+    );
+  }
+  if (!(await canConnect(443)))
+    throw new Error('Local HTTPS :443 is unavailable. Run pnpm run dev:setup-aglit-dev.');
+
+  const apiPort = port('AGLIT_LOCAL_DESKTOP_RUNTIME_PORT', loaded.SERVER_PORT || 55217);
+  const remotePort = port(
+    'AGLIT_LOCAL_REMOTE_ACCESS_PORT',
+    loaded.REMOTE_ACCESS_SERVER_PORT || 55218
   );
-};
-
-const cleanupDevPorts = () => {
-  let killedAny = false;
-  const forceKillAll = process.env.AGLIT_DEV_FORCE_KILL_PORTS === '1';
-  for (const port of devPorts) {
-    const listeners = listPortListeners(port);
-    if (listeners.length === 0) {
+  process.env.SERVER_PORT = String(apiPort);
+  process.env.PORT = String(apiPort);
+  process.env.REMOTE_ACCESS_SERVER_PORT = String(remotePort);
+  const rendererPort = port('VITE_DESKTOP_APP_PORT', 5174);
+  const webPort = port('AGLIT_LOCAL_APP_VITE_PORT', 6173);
+  process.env.AGLIT_LOCAL_DESKTOP_RUNTIME_PORT = String(apiPort);
+  process.env.AGLIT_LOCAL_REMOTE_ACCESS_PORT = String(remotePort);
+  process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT = String(rendererPort);
+  process.env.NODE_ENV = 'development';
+  process.env.AGLIT_API_MODE = 'hmr';
+  process.env.AGLIT_SKIP_GCP_SETUP = '1';
+  process.env.AGLIT_SKIP_GCP_CHECK = '1';
+  process.env.NX_DAEMON = 'false';
+  const vite = path.join(path.dirname(require.resolve('vite/package.json')), 'bin', 'vite.js');
+  const services = [
+    {
+      name: 'Runtime API',
+      ports: [apiPort, remotePort],
+      cwd: 'packages/desktop-app',
+      args: [require.resolve('tsx/cli'), '--tsconfig', 'api/tsconfig.json', 'api/dev-server.ts'],
+    },
+    {
+      name: 'Shared renderer',
+      ports: [rendererPort],
+      cwd: 'packages/desktop-app',
+      args: [vite, '--host', '127.0.0.1', '--port', String(rendererPort), '--strictPort'],
+    },
+    {
+      name: 'Hosted web',
+      ports: [webPort],
+      cwd: 'packages/web-app',
+      args: [
+        vite,
+        '--config',
+        'vite.config.app.ts',
+        '--host',
+        '127.0.0.1',
+        '--port',
+        String(webPort),
+        '--strictPort',
+      ],
+    },
+    {
+      name: 'Hosted API and HTTPS proxy',
+      ports: [8787, 8788, 8789],
+      reservedPorts: [9229, 9230],
+      cwd: 'packages/public-api',
+      args: [path.join(root, 'packages/public-api/infra/scripts/dev-local.js'), '--local'],
+    },
+  ];
+  const existing = listeners();
+  for (const service of services) {
+    const occupied = existing.filter(listener =>
+      [...service.ports, ...(service.reservedPorts || [])].includes(listener.port)
+    );
+    if (!occupied.length) continue;
+    const expectedOwners = occupied.every(listener =>
+      isExpectedListener(service, listener, existing)
+    );
+    if (!expectedOwners || !(await isServiceReady(service))) {
+      throw new Error(
+        `${service.name} has an unexpected service owner or failed application readiness; preserve its owner and retry when ready.`
+      );
+    }
+    service.reuse = true;
+  }
+  process.once('SIGINT', () => stopOwnedServices(130));
+  process.once('SIGTERM', () => stopOwnedServices(143));
+  for (const service of services) {
+    if (service.reuse) {
+      console.log(`[dev] Reusing ${service.name}; it will not be stopped by this launcher.`);
       continue;
     }
-    for (const listener of listeners) {
-      if (!forceKillAll && !isKnownDevProcess(listener.commandLine, listener.command)) {
-        continue;
+    console.log(`[dev] Starting ${service.name}.`);
+    const child = spawn(process.execPath, service.args, {
+      cwd: path.join(root, service.cwd),
+      env: process.env,
+      stdio: 'inherit',
+      windowsHide: true,
+    });
+    children.add(child);
+    child.once('error', error => {
+      console.error(`[dev] ${service.name}: ${error.message}`);
+      stopOwnedServices(1);
+    });
+    child.once('exit', code => {
+      children.delete(child);
+      if (!stopping) {
+        console.error(`[dev] ${service.name} exited (${code}); stopping only owned services.`);
+        stopOwnedServices(1);
       }
-      try {
-        spawnSync('taskkill', ['/F', '/T', '/PID', String(listener.pid)], {
-          stdio: 'ignore',
-          shell: true,
-          windowsHide: true,
-        });
-        killedAny = true;
-      } catch {
-        // ignore
-      }
+    });
+    const deadline = Date.now() + 120000;
+    while (!(await isServiceReady(service))) {
+      if (Date.now() >= deadline)
+        throw new Error(`${service.name} did not become ready within 120 seconds.`);
+      await new Promise(resolve => setTimeout(resolve, 1000));
     }
   }
-  if (killedAny) {
-    console.log('[dev] Freed dev ports before launch.');
-  }
-};
-
-const cmdArgs = command => [
-  '--',
-  'cmd.exe',
-  '/k',
-  command,
-];
-
-cleanupDevPorts();
-
-if (!ensureWindowsTerminal()) {
-  console.warn('[dev] Windows Terminal not available. Falling back to dev-watch.js.');
-  run('node', ['scripts/dev/dev-watch.js'], { cwd: root, shell: true });
-  process.exit(0);
+  console.log(
+    '[dev] Hosted stack listening at https://app.aglit.dev/ — sign in using the configured Google account.'
+  );
 }
 
-const desktopCmd = cmdArgs('pnpm --filter @aglit-ai/desktop-app run dev');
-const publicApiCmd = cmdArgs('pnpm --filter @aglit-ai/public-api run dev');
-const webCmd = cmdArgs('pnpm --filter @aglit-ai/web-app run dev');
-const androidCmd = cmdArgs('pnpm --filter @aglit-ai/mobile-app run dev:android');
+module.exports = { parseListenerOutput, listeners, isExpectedListener, isServiceReady };
 
-const windowId = process.env.WT_WINDOW_ID || '0';
-const useCurrentTab = Boolean(process.env.WT_SESSION);
-
-if (useCurrentTab) {
-  const splitArgs = [
-    '-w',
-    windowId,
-    'split-pane',
-    '-H',
-    '-d',
-    root,
-    ...publicApiCmd,
-    ';',
-    'move-focus',
-    'left',
-    ';',
-    'split-pane',
-    '-V',
-    '-d',
-    root,
-    ...webCmd,
-    ';',
-    'move-focus',
-    'right',
-    ';',
-    'split-pane',
-    '-V',
-    '-d',
-    root,
-    ...androidCmd,
-  ];
-
-  run('wt', splitArgs, { cwd: root, shell: false });
-  const result = run('pnpm', ['--filter', '@aglit-ai/desktop-app', 'run', 'dev'], { cwd: root, shell: true });
-  process.exit(result.status ?? 1);
+if (require.main === module) {
+  main().catch(error => {
+    console.error(`[dev] ${error.message}`);
+    stopOwnedServices(1);
+  });
 }
-
-const wtArgs = [
-  '-w',
-  windowId,
-  'new-tab',
-  '--title',
-  'DESKTOP',
-  '-d',
-  root,
-  ...desktopCmd,
-  ';',
-  'split-pane',
-  '-H',
-  '-d',
-  root,
-  ...publicApiCmd,
-  ';',
-  'move-focus',
-  'left',
-  ';',
-  'split-pane',
-  '-V',
-  '-d',
-  root,
-  ...webCmd,
-  ';',
-  'move-focus',
-  'right',
-  ';',
-  'split-pane',
-  '-V',
-  '-d',
-  root,
-  ...androidCmd,
-];
-
-const result = run('wt', wtArgs, { cwd: root, shell: false });
-process.exit(result.status ?? 1);

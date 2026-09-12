@@ -11,7 +11,83 @@ The Enterprise Desktop application now includes a comprehensive development watc
 pnpm run dev
 ```
 
-## Bundled Runtime Ports
+## Windows Hosted Development
+
+Use the existing checkout and the approved `.env.development`, with device-specific overrides
+in `.env.development.windows`. Do not copy production credentials, signing keys, or another
+device's identity. Node and pnpm must be on `PATH`. The canonical `dev`, `dev:web`, and `dev:all`
+commands use Node-based presets instead of POSIX environment assignments, so they work in PowerShell.
+
+One-time setup, from elevated PowerShell **as the same Windows development user**:
+
+```powershell
+winget install --id FiloSottile.mkcert --exact --source winget
+# Reopen PowerShell after installation so mkcert is on PATH.
+pnpm run dev:setup-aglit-dev
+```
+
+Confirm the Windows trust prompt for the local mkcert authority created by this command.
+Setup updates only the marked Aglit block in the Windows hosts file, installs the development
+CA, generates a local certificate, and installs a persistent **loopback-only** portproxy from
+`127.0.0.1:443` to `127.0.0.1:8788`. It starts Windows IP Helper, which owns this forwarding.
+It does not alter production application ports, application identity, or signing configuration.
+Repeated setup preserves a valid certificate/key pair belonging to the current local CA;
+certificates missing required SANs or expiring within 30 days are regenerated. Conflicting
+hosts entries, malformed managed markers, and unrelated HTTPS listeners fail explicitly.
+
+Start the existing launcher from ordinary PowerShell:
+
+```powershell
+pnpm run dev:web
+# Equivalent platform-dispatch entry, useful when diagnosing package script execution:
+node scripts/dev/dev.js
+```
+
+The Windows launcher starts the runtime API, shared renderer, hosted web renderer, and local
+Public API workers/HTTPS proxy. Reuse requires the expected executable and service entrypoint,
+runtime port pairing or Vite configuration, and service-specific HTTP readiness. Workerd listeners
+must descend from the same local hosted supervisor that owns the HTTPS proxy. Merely mentioning
+the checkout in a command line or accepting a TCP connection is not sufficient. The launcher
+refuses partial or unrelated listeners and never performs blanket port cleanup. It does not
+open Windows Terminal panes, boot a simulator, or restart the packaged production application.
+Ctrl+C stops only child process trees created by that launcher; reused services remain running.
+Runtime port overrides use `AGLIT_LOCAL_DESKTOP_RUNTIME_PORT` and
+`AGLIT_LOCAL_REMOTE_ACCESS_PORT`; otherwise approved file values and then 55217/55218 apply.
+Ambient application `SERVER_PORT`/`PORT` values inherited from the packaged bridge do not select
+the development runtime. Production-reserved ports 49117–49119 are rejected.
+
+```mermaid
+flowchart LR
+  Browser[Chrome: https://app.aglit.dev] --> Hosts[Windows hosts: 127.0.0.1]
+  Hosts --> Forward[IP Helper loopback 443]
+  Forward --> Proxy[Local TLS host proxy 8788]
+  Proxy --> Worker[Local hosted workers 8787 / 8789]
+  Worker --> Auth[Shared authentication and authorization]
+  Auth --> Runtime[Development runtime 55217 / 55218]
+  Proxy --> Web[Hosted web Vite 6173]
+  Proxy --> Shared[Shared renderer Vite 5174]
+```
+
+Open only `https://app.aglit.dev/` for product validation and sign in with the configured Google
+account. This setup does not bypass authentication or use renderer origins as product URLs.
+Windows hosts entries cover the fixed names in the setup script; they do **not** implement
+wildcard DNS for arbitrary workspace/device subdomains. Use canonical scoped app routes rather
+than assuming every `*.aglit.dev` name resolves locally.
+
+Recovery:
+
+- If Chrome reaches a public host, rerun setup and check for a conflicting hosts entry or DNS
+  policy. The setup flushes Windows DNS and requires app.aglit.dev to resolve only to loopback.
+- If TLS is rejected, rerun setup as the same user and inspect the local CA trust prompt. Never
+  disable certificate checking or copy another machine's CA private key.
+- If port 443 is absent, rerun elevated setup to check the existing portproxy and start IP Helper.
+  Do not replace an unrelated mapping or stop another service to acquire the port.
+- If startup reports a partial stack, inspect that owner's logs and let it recover. No existing
+  runtime is killed automatically. Missing hosted services must be healthy before UI proof counts.
+- Keep the packaged application and existing development API running during recovery. A blank
+  renderer, sign-in screen alone, or a listening port does not prove authenticated product readiness.
+
+## Runtime Environment Defaults
 
 Environment defaults now live in `.env.development` (watch mode) and `.env.production` (bundled build, offset by +100 to avoid collisions). The Vite renderer build and the Electron main process automatically load the appropriate file, so update those when you need to change ports for either mode.
 
@@ -131,17 +207,17 @@ pnpm run build:cli
 
 **Problem**: "Port 8081 is already in use"
 **Solution**:
-1. Stop all development processes: `Ctrl+C`
-2. Kill any orphaned processes: `pkill -f "electron\|vite\|nodemon"`
-3. Restart: `pnpm run dev`
+1. Identify the exact listener, process tree, and owning task before taking action.
+2. Reuse a healthy compatible service. Preserve another task's services and coordinate with its owner when incompatible.
+3. Stop only a process tree you started, preferably with `Ctrl+C` in its owning terminal. Retry the existing launcher after that specific conflict is resolved.
 
 ### Stale Build Artifacts
 
 **Problem**: Changes not reflected despite watching
 **Solution**:
-1. Clean all build outputs: `pnpm run clean` (if available)
-2. Force rebuild: `rm -rf packages/*/dist*`
-3. Restart development: `pnpm run dev`
+1. Inspect the affected package's watcher output and determine which generated artifact is stale.
+2. Run the smallest documented rebuild for that package, preserving concurrent source changes and generated outputs owned by other tasks.
+3. If cleanup is genuinely necessary, coordinate ownership first and remove only the confirmed stale artifact. Never delete all package dist directories or perform workspace-wide cleanup to recover one watcher.
 
 ### File System Watching Limits
 

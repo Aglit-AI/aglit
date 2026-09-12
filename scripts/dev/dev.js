@@ -18,6 +18,30 @@ function selectDevCommands({ platform = process.platform } = {}) {
 }
 
 function main() {
+  const presetArgument = process.argv.find(argument => argument.startsWith('--preset='));
+  if (presetArgument) {
+    const presets = {
+      default: {
+        AGLIT_DEV_WITH_PUBLIC_API: '1',
+        AGLIT_DEV_WITH_WEB: '1',
+        AGLIT_DEV_WITH_ELECTRON: '1',
+        AGLIT_LOCAL_REMOTE_ACCESS_PORT: '55218',
+        AGLIT_DEV_WITH_MOBILE: '1',
+        AGLIT_DEV_BOOT_MOBILE_SIMULATOR: '0',
+      },
+      all: { AGLIT_DEV_WITH_PUBLIC_API: '1', AGLIT_DEV_WITH_MOBILE: '1' },
+      web: {
+        AGLIT_DEV_WITH_PUBLIC_API: '1',
+        AGLIT_DEV_WITH_WEB: '1',
+        AGLIT_DEV_WITH_MOBILE: '0',
+        AGLIT_DEV_BOOT_MOBILE_SIMULATOR: '0',
+      },
+    };
+    const preset = presetArgument.slice('--preset='.length);
+    if (!Object.prototype.hasOwnProperty.call(presets, preset))
+      throw new Error(`Unknown development preset: ${preset}`);
+    Object.assign(process.env, presets[preset]);
+  }
   const selection = selectDevCommands();
   if (process.argv.includes('--print-command-selection')) {
     process.stdout.write(`${JSON.stringify(selection, null, 2)}\n`);
@@ -48,10 +72,10 @@ function main() {
     }
   }
 
-  const child = spawn(selection.command, selection.args, {
+  const child = spawn(isWin ? process.execPath : selection.command, selection.args, {
     cwd: root,
     stdio: 'inherit',
-    shell: isWin,
+    shell: false,
   });
 
   child.on('exit', code => {
