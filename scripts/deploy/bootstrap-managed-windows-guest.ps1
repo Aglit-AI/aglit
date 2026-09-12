@@ -274,16 +274,6 @@ if ($DevelopmentToolchainOnly) {
           Set-Acl -LiteralPath $stagedKey -AclObject $acl
           Move-Item -LiteralPath $stagedKey -Destination $key -Force
           Copy-Item -LiteralPath (Join-Path $stage 'known_hosts') -Destination $knownHosts
-          $git = Join-Path $runtimeHome 'Tools\AglitDevelopment\git\cmd\git.exe'
-          if (-not (Test-Path -LiteralPath $git)) { $git = (Get-Command git.exe -ErrorAction Stop).Source }
-          $ssh = Join-Path $env:WINDIR 'System32\OpenSSH\ssh.exe'
-          if (-not (Test-Path -LiteralPath $ssh)) { throw 'The existing Windows OpenSSH client is required.' }
-          $sshCommand = '"' + $ssh.Replace('\', '/') + '" -i "' + $key.Replace('\', '/') + '" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="' + $knownHosts.Replace('\', '/') + '"'
-          $repo = Join-Path $runtimeHome 'Projects\aglit-ai'
-          & $git -C $repo config core.sshCommand $sshCommand
-          if ($LASTEXITCODE -ne 0) { throw 'Could not configure repository GitHub SSH access.' }
-          & $git -C $repo ls-remote origin HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'GitHub repository access verification failed.' }
           $installedAcl = Get-Acl -LiteralPath $key
           if (-not $installedAcl.AreAccessRulesProtected -or @($installedAcl.Access).Count -ne 1 -or $installedAcl.Access[0].IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -ne $owner.Translate([Security.Principal.SecurityIdentifier]).Value) {
             throw 'Installed GitHub key access does not match the runtime-user-only policy.'
@@ -497,6 +487,31 @@ if ($DevelopmentToolchainOnly) {
           }
           Write-Output "[windows-bootstrap] verified and applied $(@($manifest.files).Count) follow-up source files"
         } finally { Remove-Item -LiteralPath $stagedFollowup -Recurse -Force }
+      }
+      # Verify the real repository after tool/source setup, including repeat runs
+      # with an already-installed credential. A source bundle is not GitHub proof.
+      $githubKey = Join-Path $runtimeHome '.ssh\aglit-github'
+      $githubKnownHosts = Join-Path $runtimeHome '.ssh\aglit-github-known-hosts'
+      if ((Test-Path -LiteralPath $githubKey) -and (Test-Path -LiteralPath (Join-Path $candidateRepo '.git'))) {
+        if ($env:USERNAME -ine (Split-Path $runtimeHome -Leaf)) {
+          throw 'GitHub verification must run as the employee runtime user.'
+        }
+        if (-not (Test-Path -LiteralPath $githubKnownHosts)) { throw 'Verified GitHub known-host entries are required.' }
+        $ssh = Join-Path $env:WINDIR 'System32\OpenSSH\ssh.exe'
+        if (-not (Test-Path -LiteralPath $ssh)) { throw 'The existing Windows OpenSSH client is required.' }
+        $sshCommand = '"' + $ssh.Replace('\', '/') + '" -i "' + $githubKey.Replace('\', '/') + '" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="' + $githubKnownHosts.Replace('\', '/') + '"'
+        $repositoryUrl = 'git@github.com:Aglit-AI/monorepo.git'
+        $origin = (Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'remote', 'get-url', 'origin')).Trim()
+        $bundleOrigin = Join-Path $toolsRoot 'candidate-source.bundle'
+        if ($origin -ne $repositoryUrl -and $origin.Replace('/', '\') -ne $bundleOrigin) {
+          throw 'The existing origin is not the managed source bundle or canonical repository; preserve it and coordinate.'
+        }
+        Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'config', 'core.sshCommand', $sshCommand) | Out-Null
+        Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'ls-remote', $repositoryUrl, 'HEAD')
+        if ($origin -ne $repositoryUrl) {
+          Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'remote', 'set-url', 'origin', $repositoryUrl) | Out-Null
+        }
+        Write-Output '[windows-bootstrap] verified employee GitHub access and canonical origin; checkout content preserved'
       }
       if ($installDependencies) {
         if (-not (Test-Path -LiteralPath (Join-Path $candidateRepo '.git'))) { throw 'Candidate dependency setup requires a provisioned source checkout.' }
