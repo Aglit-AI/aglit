@@ -8307,6 +8307,9 @@ function fetchManagedHealth(deviceId, timeoutMs = 12_000, expectedBuildFingerpri
     const request = https.get(
       url,
       {
+        // Each availability probe owns its connection. Reusing an idle global-agent socket
+        // can time out even while a concurrent fresh request reaches the healthy device.
+        agent: false,
         timeout: timeoutMs,
         headers: {
           accept: 'application/json',
