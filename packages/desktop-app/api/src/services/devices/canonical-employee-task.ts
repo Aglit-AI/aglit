@@ -260,6 +260,21 @@ export async function syncCanonicalManagerTaskResult(
         : {}),
   });
   const snapshot = outcome.task as Partial<Task> | undefined;
+  // The employee's authenticated response is authoritative for editable task
+  // details. Updating the manager projection alone must never hide a failed
+  // dispatch or replace the original creation receipt.
+  if (
+    outcome.success === true &&
+    snapshot?.id === task.id &&
+    snapshot.workspaceId === task.workspaceId
+  ) {
+    task = await tasks.updateTask(task.id, {
+      ...(typeof snapshot.name === 'string' ? { name: snapshot.name } : {}),
+      ...(typeof snapshot.description === 'string' ? { description: snapshot.description } : {}),
+      ...(snapshot.priority !== undefined ? { priority: snapshot.priority } : {}),
+      ...(snapshot.complexity !== undefined ? { complexity: snapshot.complexity } : {}),
+    });
+  }
   if (
     snapshot?.id === task.id &&
     snapshot.workspaceId === task.workspaceId &&

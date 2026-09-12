@@ -9,7 +9,7 @@ $defs:
       employee_id:
         type: string
         minLength: 1
-        description: Optional direct-report employee ID. Managers can change priority, pause, or resume only their delegated employee tasks.
+        description: Optional direct-report employee ID. Managers can update the name, description, priority, or complexity of their delegated employee tasks, or pause them. Use resume to continue a paused task.
       action:
         type: string
         const: update
@@ -23,10 +23,10 @@ $defs:
       complexity:
         type: string
         enum: [low, medium, high]
-        description: "Reasoning complexity, independent of urgency or task size. Low (default): straightforward feature work or summarizing multiple websites. Medium: complicated debugging or a difficult PhD-level proof. High: frontier research, a novel concept or an original PhD-level contribution. Split large work into bounded outcomes at every level."
+        description: 'Reasoning complexity, independent of urgency or task size. Low (default): straightforward feature work or summarizing multiple websites. Medium: complicated debugging or a difficult PhD-level proof. High: frontier research, a novel concept or an original PhD-level contribution. Split large work into bounded outcomes at every level.'
       name:
         type: string
-        description: "Task name. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Do not include IDs, status words, implementation-detail clauses, or chained outcomes. Preserve an exact name explicitly supplied by the user."
+        description: 'Task name. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Do not include IDs, status words, implementation-detail clauses, or chained outcomes. Preserve an exact name explicitly supplied by the user.'
       description:
         type: string
         description: Task description.
@@ -99,9 +99,9 @@ $defs:
         type: array
         description: Task trigger configuration (schedule, events, etc.).
         items:
-          $ref: "#/$defs/TaskTrigger"
+          $ref: '#/$defs/TaskTrigger'
       sequence:
-        $ref: "#/$defs/TaskSequenceGraph"
+        $ref: '#/$defs/TaskSequenceGraph'
         description: Sequence of actions to execute.
       imageUrl:
         type: string
@@ -128,6 +128,6 @@ $defs:
         type: string
         description: Task ID.
       task:
-        $ref: "#/$defs/TaskDef"
+        $ref: '#/$defs/TaskDef'
         description: Task.
     additionalProperties: false

@@ -417,7 +417,13 @@ const jsonSchemaToTs = (schema, defs = {}, indent = 0, toolId = null) => {
   }
 
   if (Array.isArray(schema.allOf) && schema.allOf.length > 0) {
-    return schema.allOf.map(variant => jsonSchemaToTs(variant, defs, indent, toolId)).join(' & ');
+    // allOf constrains its sibling fields; it does not replace them. Runtime-only
+    // conditions (if/then/not) have no TS shape and must not erase those fields.
+    const { allOf, ...base } = schema;
+    const types = [base, ...allOf]
+      .map(variant => jsonSchemaToTs(variant, defs, indent, toolId))
+      .filter(type => type !== 'unknown');
+    return types.length ? types.map(type => `(${type})`).join(' & ') : 'unknown';
   }
 
   // Handle $ref

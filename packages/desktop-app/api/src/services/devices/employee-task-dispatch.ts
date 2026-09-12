@@ -604,7 +604,7 @@ export async function executeEmployeeTaskOperation(
       : args.action === 'run'
         ? ['taskId', 'focus', 'message']
         : args.action === 'update'
-          ? ['taskId', 'status', 'priority', 'complexity']
+          ? ['taskId', 'name', 'description', 'status', 'priority', 'complexity']
           : args.action === 'resume'
             ? ['task_id', 'run_id']
             : args.action === 'pause_until'

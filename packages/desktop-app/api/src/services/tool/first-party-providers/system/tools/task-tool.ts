@@ -722,7 +722,9 @@ export class TaskTool extends BaseTool {
       if (
         !context?.employeeTaskDelegation &&
         args.employee_id === undefined &&
-        ['run', 'resume', 'pause_until', 'continue', 'get_run', 'list_runs'].includes(action)
+        ['run', 'resume', 'pause_until', 'continue', 'get_run', 'list_runs', 'update'].includes(
+          action
+        )
       ) {
         const id = ['resume', 'pause_until', 'continue'].includes(action)
           ? args.task_id

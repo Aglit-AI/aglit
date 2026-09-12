@@ -141,7 +141,7 @@ export function assertEmployeeTaskArguments(
     get: ['taskId'],
     get_run: ['taskId', 'runId'],
     list_runs: ['taskId', 'limit'],
-    update: ['taskId', 'status', 'priority', 'complexity'],
+    update: ['taskId', 'name', 'description', 'status', 'priority', 'complexity'],
     resume: ['task_id', 'run_id'],
     pause_until: ['task_id', 'run_id', 'session_id', 'reason', 'condition', 'resource'],
     continue: [
@@ -178,9 +178,15 @@ export function assertEmployeeTaskArguments(
   if (
     action === 'update' &&
     ((args.status !== undefined && args.status !== 'paused') ||
-      (args.status === undefined && args.priority === undefined && args.complexity === undefined))
+      (args.status === undefined &&
+        args.priority === undefined &&
+        args.complexity === undefined &&
+        args.name === undefined &&
+        args.description === undefined))
   )
-    throw new Error('Only task priority, complexity, or pause may be updated by the manager');
+    throw new Error(
+      'Only task name, description, priority, complexity, or pause may be updated by the manager'
+    );
 }
 export function parseEmployeeTaskRequest(value: unknown): EmployeeTaskRequest {
   const parsed = exact(value, ['method', 'params', 'delegation']);
