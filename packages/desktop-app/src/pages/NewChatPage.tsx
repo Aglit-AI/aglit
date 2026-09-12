@@ -8270,6 +8270,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
     agentId,
     desktopStreamStartState,
   ]);
+  const canSend = draft.trim().length > 0 || pendingAttachments.length > 0;
+  const activeChatSessionId = concreteRouteSessionId;
+  const activeChatAgentId = activeChatSessionId
+    ? (activeChatSessionId === activeRouteSessionId
+        ? normalizeSessionAgentId(activeConversationAgentId)
+        : null) ||
+      getCreatedSessionAgentId(activeChatSessionId, routeChatAgentId || sessionLaunchAgentId) ||
+      routeChatAgentId ||
+      sessionLaunchAgentId ||
+      agentId
+    : agentId;
+  const desktopMetadataSessionId =
+    activeChatSessionId ?? (shouldUseCompactStreamStage ? compactDesktopStream?.sessionId : null);
+  const chatDesktopParticipants = useAssignedStreamDevices({
+    enabled: Boolean(desktopMetadataSessionId),
+    sessionId: desktopMetadataSessionId,
+    agentId: activeChatAgentId,
+    workspaceId: embeddedStreamWorkspaceId,
+    deviceId: headerSelectorSelectedDeviceId,
+  });
   const defaultCompactDesktopPreview =
     shouldUseCompactStreamStage && compactDesktopStream?.sessionId ? (
       <CollapsedStreamPreview
@@ -8278,6 +8298,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
         stream={compactDesktopStream}
         workspaceId={embeddedStreamWorkspaceId}
         deviceId={headerSelectorSelectedDeviceId}
+        previewImageSrc={
+          chatDesktopParticipants.participants.find(
+            participant => participant.deviceId === headerSelectorSelectedDeviceId
+          )?.thumbnailUri
+        }
         emphasized
         allowLiveWebRtcPreview={false}
         onExpand={() => {
@@ -8292,24 +8317,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       />
     ) : null;
 
-  const canSend = draft.trim().length > 0 || pendingAttachments.length > 0;
-  const activeChatSessionId = concreteRouteSessionId;
-  const activeChatAgentId = activeChatSessionId
-    ? (activeChatSessionId === activeRouteSessionId
-        ? normalizeSessionAgentId(activeConversationAgentId)
-        : null) ||
-      getCreatedSessionAgentId(activeChatSessionId, routeChatAgentId || sessionLaunchAgentId) ||
-      routeChatAgentId ||
-      sessionLaunchAgentId ||
-      agentId
-    : agentId;
-  const chatDesktopParticipants = useAssignedStreamDevices({
-    enabled: Boolean(activeChatSessionId),
-    sessionId: activeChatSessionId,
-    agentId: activeChatAgentId,
-    workspaceId: embeddedStreamWorkspaceId,
-    deviceId: headerSelectorSelectedDeviceId,
-  });
   const selectedDesktopParticipant =
     chatDesktopParticipants.participants.length > 1
       ? chatDesktopParticipants.selectedParticipant

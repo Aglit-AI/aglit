@@ -255,7 +255,9 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     (failedPreviewFrameSrc === previewFrameSrc ? null : previewFrameSrc) ??
     preservedWebRtcFrame?.dataUrl ??
     null;
-  const displayFrameAssetId = stablePreviewFrameSrc ? stablePreviewFramePath : latestFramePath;
+  // Backend thumbnail versions must not reuse an unrelated stream-frame cache entry.
+  const displayFrameAssetId =
+    previewImageSrc ?? (stablePreviewFrameSrc ? stablePreviewFramePath : latestFramePath);
   const displayTerminalFramePath = terminalFrame?.path ?? stableTerminalFramePath;
   useEffect(() => {
     if (!displayTerminalFramePath) {
