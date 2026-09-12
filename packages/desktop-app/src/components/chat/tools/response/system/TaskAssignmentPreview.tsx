@@ -9,14 +9,15 @@ const record = (value: unknown): Record<string, any> =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, any>) : {};
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined;
-const isTaskUpdate = (action: unknown): boolean => action === 'update' || action === 'continue';
+const isTaskUpdate = (action: unknown): boolean =>
+  action === 'update' || action === 'continue' || action === 'pause_until';
 export const isTaskAssignment = (tool: ToolExecutionRecord): boolean =>
   normalizeToolIdentifier(String(tool.toolId ?? tool.toolName)) === 'p1_task' &&
-  typeof tool.arguments?.employee_id === 'string' &&
-  (tool.arguments?.action === 'create' ||
-    ((tool.arguments?.action === 'run' || isTaskUpdate(tool.arguments?.action)) &&
-      !tool.isError &&
-      Boolean(assignmentKey(tool))));
+  (isTaskUpdate(tool.arguments?.action)
+    ? !tool.isError && Boolean(assignmentKey(tool))
+    : typeof tool.arguments?.employee_id === 'string' &&
+      (tool.arguments?.action === 'create' ||
+        (tool.arguments?.action === 'run' && !tool.isError && Boolean(assignmentKey(tool)))));
 const assignmentKey = (tool: ToolExecutionRecord): string | undefined => {
   const reference = record(resolveToolPreviewMetadata(tool)?.employeeTask);
   return (
@@ -46,14 +47,9 @@ export function selectTaskAssignments(
       first.set(key, tool);
   }
   const seen = new Set<string>();
-  const seenUpdates = new Set<string>();
   return tools.filter(tool => {
     if (!isTaskAssignment(tool)) return false;
-    if (isTaskUpdate(tool.arguments?.action)) {
-      if (seenUpdates.has(tool.id)) return false;
-      seenUpdates.add(tool.id);
-      return true;
-    }
+    if (isTaskUpdate(tool.arguments?.action)) return true;
     const key = assignmentKey(tool);
     if (!key) return false;
     if (seen.has(key) || (first.has(key) && first.get(key)?.id !== tool.id)) return false;
@@ -74,10 +70,17 @@ export function TaskAssignmentPreview({
   const reference = record(meta.employeeTask);
   const handoff = record(reference.handoff);
   const update = isTaskUpdate(args.action);
-  const updateContent =
+  const requestedContent =
     args.action === 'continue'
       ? (text(args.message) ?? text(args.objective))
-      : [text(args.name), text(args.description)].filter(Boolean).join(' · ');
+      : args.action === 'pause_until'
+        ? text(args.reason)
+        : [text(args.name), text(args.description)].filter(Boolean).join(' · ');
+  const updateContent =
+    text(requestedContent) ??
+    text(record(record(record(reference.employee).result).task).description) ??
+    text(record(record(meta.result).task).description) ??
+    text(record(record(reference.latestResult).task).description);
   const manager = text(handoff.manager_name) ?? text(managerName) ?? 'Manager';
   const employee = text(handoff.employee_name) ?? text(reference.employeeDisplayName) ?? 'employee';
   const title = text(handoff.task_name) ?? text(args.name) ?? 'Task';
@@ -100,9 +103,11 @@ export function TaskAssignmentPreview({
           {update
             ? isError
               ? `${manager} couldn't update task`
-              : response
-                ? `${manager} updated task${updateContent ? `: ${updateContent}` : ''}`
-                : `${manager} is updating task${updateContent ? `: ${updateContent}` : ''}`
+              : !updateContent
+                ? `${manager} task update: details unavailable`
+                : response
+                  ? `${manager} updated task: ${updateContent}`
+                  : `${manager} is updating task: ${updateContent}`
             : isError
               ? `${manager} couldn't assign ${employee}`
               : response
