@@ -18,6 +18,16 @@ This PRD is the authoritative product record for the current Aglit Squad quality
 | P1 | Wait tool UX | Existing shared-UI owner | Keep the previous tool preview visible during a wait; render one live `Wait (Ns)` label inside the existing Wait pill; remove the separate black countdown overlay; preserve completion and interruption behavior. |
 | P2 | Demo task ticket prefix | Existing canonical backend task owner | Demo workspace/team tasks use `DEMO`; Aglit Squad keeps `AGLI`. Preserve stable task IDs and links and verify Milly/Brian labels across runtime and public surfaces. |
 
+### Recovered customer acceptance backlog
+
+Use `docs/customer-fix-acceptance-audit.md` as the detailed evidence source. Split these into bounded verification tasks only when capacity is available, dedupe them against active work, and do not restore superseded timeline-consolidation, cleanup/reviewer-agent, fast-mode, or per-tool device-routing approaches.
+
+- Chat continuity: stable open-chat order across updates, refresh, and device switching; restored composer examples; new-chat SPA behavior; full reply cards; copy and thought dialogs; and ten-chat latency.
+- Shared navigation: hide a singleton device selector; group devices by team with readable role typography; preserve session-resource focusing; and support whole-screen system-dialog input.
+- Tool and artifact presentation: single-column diff headers with horizontal scrolling; no raw JSON previews; exactly one request-or-response preview; completion-artifact thumbnails; genuine terminal handoff lifecycle and title controls.
+- Stream quality: narrow consistent thumbnails, automatic Chrome-extension refresh, bounded CPU/memory/disk/session growth, and measurable pointer speed and latency.
+- Task and engineering readiness: task date filters, manager task-ID namespace, employee/reporting-tree filters, checkout and credential readiness with Demo isolation, and safe old-generation cleanup that preserves native sessions.
+
 ### Release decision
 
 Implementation checks and local authenticated UI evidence precede deployment. Agle is the sole deployment owner. Any production promotion must preserve active chats, sessions, input/capture publishers, signers, tunnels, and the current serving generation. Legacy installers that require interruption are out of scope without a maintenance exception. Mike independently repeats each applicable production journey before marking its acceptance gate complete.
