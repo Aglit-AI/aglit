@@ -6959,6 +6959,9 @@ export class TaskSchedulerService {
     } catch {
       return false;
     }
+    // Windows has no POSIX zombie state or /bin/ps. A successful native PID
+    // probe is sufficient; treating the missing command as death relaunches live providers.
+    if (process.platform === 'win32') return true;
     try {
       const { stdout } = await promisify(execFile)('/bin/ps', ['-p', String(pid), '-o', 'stat='], {
         encoding: 'utf8',
