@@ -515,10 +515,32 @@ export class ChatTool extends ChatInvocationTool {
     const clientMessageId = (
       args as QueueMessageInput & { client_message_id?: string }
     ).client_message_id?.trim();
-    const resolvedSession = requestedAgentId
-      ? this.resolveExistingSession(requestedAgentId, sessionId)
+    const requestedSessionPath = requestedAgentId
+      ? this.getSessionPath(requestedAgentId, sessionId)
       : null;
-    const agentId = resolvedSession?.agentId ?? requestedAgentId;
+    const requestedSessionConfig = requestedSessionPath
+      ? readSessionConfig(requestedSessionPath)
+      : null;
+    const resolvedSession =
+      requestedAgentId &&
+      requestedSessionPath &&
+      requestedSessionConfig?.agentId === requestedAgentId
+        ? { agentId: requestedAgentId, sessionPath: requestedSessionPath }
+        : null;
+    // A queue receipt must refer to an existing local chat. Never turn a misspelled
+    // agent/employee id or a remote session id into a new local mailbox, and never
+    // silently retarget an explicit agent through the legacy session lookup.
+    if (
+      !requestedAgentId ||
+      !resolvedSession ||
+      resolvedSession.agentId !== requestedAgentId ||
+      !(await this.agentService.getAgent(requestedAgentId, { skipProviderHydration: true }))
+    ) {
+      return this.createErrorResult(
+        'queue_message requires an existing local chat owned by the canonical agent_id. It cannot create a chat or route a message to another device.'
+      );
+    }
+    const agentId = requestedAgentId;
     const passiveCoordination = this.isPassiveCoordinationMessage(
       agentId ?? '',
       sessionId,
