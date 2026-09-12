@@ -110,7 +110,7 @@ export const readProviderTaskLinkage = async (input: {
 };
 
 export const getRuntimeDrainStatus = async (): Promise<RuntimeDrainStatus> => {
-  const providers = getActiveProviderInvocations(true);
+  const providers = getActiveProviderInvocations(true, 'runtime');
   const webRtcSessions = container.resolve(RemoteDesktopWebRtcService).listActiveSessions();
   const providerTaskLinkages = await Promise.all(providers.map(readProviderTaskLinkage));
   const activeTaskRuns = providerTaskLinkages.flatMap(linkage =>

@@ -3920,7 +3920,10 @@ const appendToolCatalog = (
   return `${basePrompt}\n\n${catalog}`;
 };
 
-export function getActiveProviderInvocations(includeHidden = false): ActiveSessionSnapshot[] {
+export function getActiveProviderInvocations(
+  includeHidden = false,
+  scope: 'device' | 'runtime' = 'device'
+): ActiveSessionSnapshot[] {
   pruneDeadActiveProviderInvocations();
   const result: ActiveSessionSnapshot[] = [];
   const projectedSessionIds = new Set<string>();
@@ -3965,6 +3968,8 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
       projectedSessionIds.add(entry.sessionId);
     }
   }
+
+  if (scope === 'runtime') return result;
 
   // During a seamless deploy, the promoted runtime owns the UI/API while the retired runtime
   // deliberately keeps live provider processes until they finish. Project those durable owners
@@ -6126,6 +6131,17 @@ export class ChatOrchestratorService {
 
     const endBuildBaseEnv = timeStart('buildBaseEnv');
     const baseEnv = this.buildBaseEnv(sessionPath, sessionId, additionalEnv);
+    if (request.provider === 'codex') {
+      if (
+        !baseEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim() &&
+        !baseEnv.AGLIT_PROXY_DUMMY_TOKEN?.trim()
+      ) {
+        throw new Error(
+          'Codex model proxy configuration is unavailable; personal authentication is not a fallback.'
+        );
+      }
+      baseEnv.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER = '1';
+    }
     if (process.env.AGLIT_DEBUG_CLI === '1') {
       baseEnv.RUST_BACKTRACE = baseEnv.RUST_BACKTRACE || '1';
     }
@@ -6633,7 +6649,14 @@ export class ChatOrchestratorService {
         configEnv[key] = value;
       }
     }
-    for (const key of ['AGLIT_PUBLIC_MODEL_PROXY_BASE_URL', 'AGLIT_PUBLIC_API_ACCESS_TOKEN']) {
+    for (const key of [
+      'AGLIT_PUBLIC_MODEL_PROXY_BASE_URL',
+      'AGLIT_PUBLIC_API_ACCESS_TOKEN',
+      'AGLIT_PROXY_DUMMY_TOKEN',
+      'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
+      'AGLIT_PREFER_LOCAL_MODEL_PROXY',
+      'AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER',
+    ]) {
       const value = baseEnv[key];
       if (typeof value === 'string' && value.trim().length > 0) {
         configEnv[key] = value;

@@ -541,6 +541,14 @@ export const shouldUseAglitModelProviderForAttempt = (options: {
   aglitRoutedAttempt: boolean;
   currentRouteCandidate?: AglitResolvedCandidate;
 }): boolean => {
+  if (
+    options.invocationProvider === 'codex' &&
+    options.aglitModelProxyEnv?.AGLIT_PREFER_LOCAL_MODEL_PROXY === '1' &&
+    options.aglitModelProxyEnv.AGLIT_PROXY_DUMMY_TOKEN?.trim() &&
+    options.aglitModelProxyEnv.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim()
+  ) {
+    return true;
+  }
   if (!options.aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()) {
     return false;
   }
@@ -555,20 +563,7 @@ export const shouldUseAglitModelProviderForAttempt = (options: {
     return true;
   }
 
-  if (options.invocationProvider !== 'codex') {
-    return false;
-  }
-
-  if (options.aglitRoutedAttempt) {
-    return options.currentRouteCandidate?.transport === 'public-model-proxy';
-  }
-
-  return (
-    !options.currentRouteCandidate &&
-    ['1', 'true', 'yes', 'on'].includes(
-      (process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER || '').trim().toLowerCase()
-    )
-  );
+  return options.invocationProvider === 'codex';
 };
 
 export const isAglitNonRetriableProviderError = (options: {
@@ -1149,6 +1144,7 @@ const buildAglitModelProxyEnv = async (
     AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy',
     AGLIT_LOCAL_MODEL_PROXY_BASE_URL: localBaseUrl,
     AGLIT_PREFER_LOCAL_MODEL_PROXY: '1',
+    AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: '1',
   };
 };
 
