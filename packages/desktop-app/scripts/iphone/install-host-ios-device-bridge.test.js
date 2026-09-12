@@ -22,6 +22,44 @@ test('remote staging includes every local bridge dependency and native build inp
   assert.ok([...sources].some(source => source.endsWith('iphone-video-capture-info.plist')));
 });
 
+test(
+  'invalid explicit signing keychains fail before creating candidate output',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const { spawnSync } = require('node:child_process');
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-signing-preflight-'));
+    try {
+      for (const keychain of [
+        'relative.keychain-db',
+        path.join(directory, 'missing.keychain-db'),
+      ]) {
+        const output = path.join(directory, 'candidate');
+        const result = spawnSync(
+          process.execPath,
+          [
+            path.join(__dirname, 'install-host-ios-device-bridge.js'),
+            '--build-video-only',
+            output,
+            '--capture-signing-identity',
+            'test-identity',
+            '--capture-signing-keychain',
+            keychain,
+          ],
+          { encoding: 'utf8' }
+        );
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /capture-signing-keychain|missing\.keychain-db/);
+        assert.equal(fs.existsSync(output), false);
+      }
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  }
+);
+
 test('builds a persistent root launch daemon for the loopback iOS tunnel', () => {
   const plist = buildTunneldLaunchDaemonPlist({
     label: 'ai.aglit.ios-tunneld',

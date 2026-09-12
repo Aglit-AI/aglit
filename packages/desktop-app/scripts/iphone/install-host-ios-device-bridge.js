@@ -57,6 +57,7 @@ const videoCaptureSource = path.join(__dirname, 'iphone-video-capture.swift');
 const videoLauncherSource = path.join(__dirname, 'iphone-video-launcher.swift');
 const captureSigningIdentity =
   argumentValue('--capture-signing-identity') || process.env.AGLIT_IOS_VIDEO_SIGNING_IDENTITY || '';
+const captureSigningKeychain = argumentValue('--capture-signing-keychain') || '';
 const videoCaptureInfo = path.join(__dirname, 'iphone-video-capture-info.plist');
 const videoContractSource = path.join(__dirname, 'host-ios-bridge-contract.js');
 const bridgeTarget = path.join(supportDir, 'host-ios-device-bridge.js');
@@ -147,6 +148,12 @@ function buildVideoRuntime(destination) {
       'Set AGLIT_IOS_VIDEO_SIGNING_IDENTITY to the managed Developer ID signing identity before installing capture.'
     );
   }
+  if (
+    captureSigningKeychain &&
+    (!path.isAbsolute(captureSigningKeychain) || !fs.statSync(captureSigningKeychain).isFile())
+  ) {
+    throw new Error('--capture-signing-keychain requires an existing absolute keychain file.');
+  }
   fs.mkdirSync(destination, { recursive: true });
   const videoTarget = path.join(destination, 'iphone-video-capture');
   const appTarget = path.join(destination, 'Aglit iPhone Video.app');
@@ -176,6 +183,7 @@ function buildVideoRuntime(destination) {
           '--force',
           '--sign',
           captureSigningIdentity,
+          ...(captureSigningKeychain ? ['--keychain', captureSigningKeychain] : []),
           '--identifier',
           identifier,
           '--timestamp',
@@ -312,6 +320,12 @@ function updateRemoteHost(targetHost) {
             "'" + argumentValue('--build-video-only').replaceAll("'", "'\\''") + "'",
           ]
         : ['--update-runtime-only']),
+      ...(captureSigningKeychain
+        ? [
+            '--capture-signing-keychain',
+            "'" + captureSigningKeychain.replaceAll("'", "'\\''") + "'",
+          ]
+        : []),
       ...(captureSigningIdentity
         ? [
             '--capture-signing-identity',
