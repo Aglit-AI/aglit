@@ -991,9 +991,9 @@ try {
     }
   }
   $useGenerationPromotion = $supervisorStatus.success -eq $true -and
-    $supervisorStatus.supervisor.capabilities.activeWorkCutoverContinuityVersion -ge 1
+    $supervisorStatus.supervisor.capabilities.activeWorkCutoverContinuityVersion -ge 2
   if (-not $useGenerationPromotion -and -not $allowDisruptiveCutover) {
-    throw 'Windows requires its one-time supervisor bootstrap before noninterrupting updates. Serving processes were preserved.'
+    throw 'Windows requires its one-time supervisor bootstrap with native archive staging before noninterrupting updates. Serving processes were preserved.'
   }
   $generationBaselineRoot = $appRoot
   if ($useGenerationPromotion) {

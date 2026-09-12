@@ -5337,7 +5337,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             stableSdkHttpPublicationVersion: 2,
             retiredGenerationProfileRetentionVersion: 1,
             managedChromeExtensionReadinessVersion: 2,
-            activeWorkCutoverContinuityVersion: 1,
+            // Version 2 includes native Windows archive staging outside Electron's ASAR layer.
+            activeWorkCutoverContinuityVersion: 2,
           },
           process: {
             pid: process.pid,
