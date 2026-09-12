@@ -49,7 +49,7 @@ export const extractProviderProcessRootsForSession = (
   return [...roots.values()];
 };
 
-const readProcessRows = (): Promise<string> =>
+export const readProviderProcessRows = (): Promise<string> =>
   new Promise(resolve => {
     if (process.platform === 'win32') {
       const script =
@@ -73,7 +73,7 @@ const readProcessRows = (): Promise<string> =>
 export const coldStopResidentProviderProcessesForSession = async (
   sessionId: string
 ): Promise<number> => {
-  const roots = extractProviderProcessRootsForSession(await readProcessRows(), sessionId);
+  const roots = extractProviderProcessRootsForSession(await readProviderProcessRows(), sessionId);
   let stopped = 0;
   for (const root of roots) {
     try {

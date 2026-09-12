@@ -35,7 +35,10 @@ import {
   resumePausedSession,
   setSessionAutoApproveTools,
 } from '../chat/chat-orchestrator-service';
-import { coldStopResidentProviderProcessesForSession } from '../chat/provider-process-tree-service';
+import {
+  coldStopResidentProviderProcessesForSession,
+  readProviderProcessRows,
+} from '../chat/provider-process-tree-service';
 import { getAutomaticProviderConcurrencyLimit } from '../chat/automatic-provider-admission';
 import { updateSessionAgentMode } from '../chat/chat-history-service';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
@@ -3786,21 +3789,7 @@ export class TaskSchedulerService {
   }
 
   private async refreshLiveTaskProcessSessionIds(): Promise<void> {
-    const output = await new Promise<string>(resolve => {
-      execFile(
-        '/bin/ps',
-        ['-axo', 'pid=,command='],
-        { encoding: 'utf8', timeout: 1_000, maxBuffer: 1024 * 1024 },
-        (error, stdout) => {
-          if (error) {
-            console.warn('[TaskSchedulerService] Failed to inspect live task processes:', error);
-            resolve('');
-            return;
-          }
-          resolve(stdout);
-        }
-      );
-    });
+    const output = await readProviderProcessRows();
     if (!output) {
       return;
     }
@@ -3822,7 +3811,7 @@ export class TaskSchedulerService {
     const sessionPattern = /--session-id\s+([^\s]+)/i;
     for (const line of output.split('\n')) {
       if (!line.includes('mcp-stdio-server') || !line.includes('--session-id')) continue;
-      const match = /^\s*(\d+)\s+([\s\S]+)$/.exec(line);
+      const match = /^\s*(\d+)\s+\d+\s+\d+\s+([\s\S]+)$/.exec(line);
       const pid = match ? Number.parseInt(match[1], 10) : Number.NaN;
       const sessionId = sessionPattern.exec(match?.[2] ?? '')?.[1]?.trim();
       if (!sessionId || !Number.isFinite(pid) || pid <= 0) continue;
