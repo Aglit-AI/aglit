@@ -1,4 +1,4 @@
-import React, { memo } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { AlertCircle, Clock, Loader2 } from 'lucide-react';
@@ -25,6 +25,62 @@ type ToolExecutionPillProps = {
   visualState?: ToolExecutionPillVisualState;
   maxLabelLength?: number;
   presentationOverride?: ToolPillPresentationOverride;
+};
+
+const isWaitExecution = (tool: ToolExecutionRecord): boolean => {
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const normalizedToolId = normalizeToolIdentifier(
+    tool.toolId ||
+      tool.toolName ||
+      (typeof metadata?.resolvedToolId === 'string' ? metadata.resolvedToolId : '')
+  );
+  const args =
+    tool.arguments && typeof tool.arguments === 'object'
+      ? (tool.arguments as Record<string, unknown>)
+      : null;
+  const action =
+    typeof args?.action === 'string'
+      ? args.action.trim().toLowerCase()
+      : typeof metadata?.action === 'string'
+        ? metadata.action.trim().toLowerCase()
+        : normalizedToolId.slice('p1_system_'.length);
+  return (
+    (normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_')) &&
+    action === 'wait'
+  );
+};
+
+const WaitPillLabel = ({ tool }: { tool: ToolExecutionRecord }) => {
+  const running = isToolExecutionPendingOrExecuting(tool);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!running) return;
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [running]);
+  const seconds = Number((tool.arguments as { seconds?: number } | undefined)?.seconds ?? 30);
+  const rawStart = tool.startedAt ?? tool.timestamp;
+  const start =
+    rawStart instanceof Date
+      ? rawStart.getTime()
+      : typeof rawStart === 'number'
+        ? rawStart
+        : Date.parse(String(rawStart));
+  const remaining = Math.max(
+    0,
+    Math.ceil(seconds - (Number.isFinite(start) ? (now - start) / 1000 : 0))
+  );
+  const label = tool.isError
+    ? 'Wait interrupted'
+    : running
+      ? remaining > 0
+        ? `Wait (${remaining}s)`
+        : 'Wait (continuing…)'
+      : 'Wait finished';
+  return <span className="tabular-nums">{label}</span>;
 };
 
 const resolveToolExecutionPillClassName = ({
@@ -161,12 +217,16 @@ export const ToolExecutionPill = memo(function ToolExecutionPill({
 
   const content = (
     <>
-      <ToolPillDisplay
-        model={pillModel}
-        maxLabelLength={maxLabelLength}
-        isPending={showLoadingState}
-        presentationOverride={presentationOverride}
-      />
+      {isWaitExecution(tool) ? (
+        <WaitPillLabel tool={tool} />
+      ) : (
+        <ToolPillDisplay
+          model={pillModel}
+          maxLabelLength={maxLabelLength}
+          isPending={showLoadingState}
+          presentationOverride={presentationOverride}
+        />
+      )}
       {visualState?.isError ? (
         <AlertCircle size={12} className="text-red-600" aria-hidden="true" />
       ) : visualState?.timedOut ? (
