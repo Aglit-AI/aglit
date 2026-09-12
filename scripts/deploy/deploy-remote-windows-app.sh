@@ -246,7 +246,7 @@ capture_guest_remote_user_access_status() {
   vm_q="$(powershell_single_quote "$vm_name")"
   guest_user_q="$(powershell_single_quote "$guest_user")"
   guest_password_q="$(powershell_single_quote "$guest_password")"
-  capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$pw = ConvertTo-SecureString $guest_password_q -AsPlainText -Force; \$cred = [pscredential]::new($guest_user_q, \$pw); Invoke-Command -VMName $vm_q -Credential \$cred -ScriptBlock { \$ProgressPreference = 'SilentlyContinue'; (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/remote-user-access' -TimeoutSec 10).Content }\""
+  capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$pw = ConvertTo-SecureString $guest_password_q -AsPlainText -Force; \$cred = [pscredential]::new($guest_user_q, \$pw); Invoke-Command -VMName $vm_q -Credential \$cred -ScriptBlock { \$ProgressPreference = 'SilentlyContinue'; \$sdkConfig = Get-Content -LiteralPath (Join-Path \$env:APPDATA 'Aglit AI\\ipc\\sdk-ipc.json') -Raw | ConvertFrom-Json; (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/remote-user-access' -Headers @{'x-aglit-sdk-authorization'=[string]\$sdkConfig.token} -TimeoutSec 10).Content }\""
 }
 
 capture_guest_cloudflared_process_count() {

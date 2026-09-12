@@ -3212,10 +3212,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
         $managedSettingsBody.remoteAccessDeviceName = $managedDeviceName
       }
       try {
-        $managedRemoteAccessUpdate = Invoke-WebRequest -UseBasicParsing -Method PUT -Uri 'http://127.0.0.1:49117/system/user-settings' -ContentType 'application/json' -Body ($managedSettingsBody | ConvertTo-Json -Depth 6 -Compress) -TimeoutSec 5 |
+        $managedSdkConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
+        $managedSdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$managedSdkConfig.token }
+        $managedRemoteAccessUpdate = Invoke-WebRequest -UseBasicParsing -Method PUT -Uri 'http://127.0.0.1:49117/system/user-settings' -Headers $managedSdkHeaders -ContentType 'application/json' -Body ($managedSettingsBody | ConvertTo-Json -Depth 6 -Compress) -TimeoutSec 5 |
           Select-Object -ExpandProperty Content
         Start-Sleep -Seconds 8
-        $remoteUserAccessStatus = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/remote-user-access' -TimeoutSec 5 |
+        $remoteUserAccessStatus = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/remote-user-access' -Headers $managedSdkHeaders -TimeoutSec 5 |
           Select-Object -ExpandProperty Content
       } catch {
         $managedRemoteAccessUpdate = "ERROR: $($_.Exception.Message)"
