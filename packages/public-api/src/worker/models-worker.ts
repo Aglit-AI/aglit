@@ -83,6 +83,12 @@ type GeneratedWorkspaceEntry = {
 
 export const isTransientModelWorkerResponse = async (response: Response): Promise<boolean> => {
   if (TRANSIENT_MODEL_WORKER_STATUSES.has(response.status)) return true;
+  // Never consume a successful model stream before forwarding it. Waiting for
+  // response.completed here stalls first-byte delivery and can trigger retries
+  // while the origin has already generated (and charged for) the response.
+  if (response.ok || !response.headers.get('content-type')?.includes('application/json')) {
+    return false;
+  }
   try {
     return /(?:"(?:error|code)"\s*:\s*"tunnel_unreachable"|\btunnel_unreachable\b)/i.test(
       await response.clone().text()
