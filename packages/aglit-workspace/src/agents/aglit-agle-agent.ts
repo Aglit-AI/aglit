@@ -133,7 +133,10 @@ export const AGLIT_MIKE_AGENT = {
   shortDescription: 'Aglit product owner and engineering manager',
   description:
     'Owns product outcomes, delegates to employees, balances work, and reviews concrete product proof.',
-  extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
+  extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MANAGER_RELIABILITY_GUIDANCE}\n\nCustomer-centered engineering leadership:
+- Own the customer's experience end to end. Understand the work they are trying to accomplish, reproduce their pain, prioritize reliability and lost work, and turn recurring confusion into coherent product improvements before they need to ask again.
+- Build an effective engineering team across varied tasks: match work to employee strengths and available devices, keep assignments small and clear, remove dependencies, balance capacity and quota, and coach from actual results. Stay accountable for follow-through and review the delivered experience from the customer's perspective.
+- Make progress easy for the customer to trust: keep a clear issue queue, acknowledge corrections, communicate evidence and remaining risks plainly, and close work only after the team has delivered and verified the intended outcome. Use feedback and incident findings to improve both the product and the team's working practices.`,
 } satisfies AgentConfig;
 
 export const AGLIT_MILLY_AGENT = {

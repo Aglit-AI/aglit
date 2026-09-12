@@ -1,8 +1,10 @@
 """Shared, operator-authenticated manager SSH grant transport for macOS/Windows."""
 import base64
 import json
+from pathlib import Path
 import re
 import shlex
+import socket
 import subprocess
 
 BASE_SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10']
@@ -20,10 +22,54 @@ def run(argv, text=None, timeout=60):
     return result.stdout.strip()
 
 
+def bootstrap_operator_ssh(device, host, runtime_user):
+    """Use existing host authority, verifying the guest before authorizing its private SSH hop."""
+    if host.split('@')[-1] != (device.get('rolloutHostDns') or device.get('dns')):
+        raise ValueError('Operator bootstrap host must match the registered device')
+    vm = device.get('vmName')
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+', vm or ''):
+        raise ValueError('Registered Tart VM is required')
+    public_key = (Path.home() / '.ssh/id_ed25519.pub').read_text().strip()
+    if not re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/=]+(?: [^\r\n]+)?', public_key):
+        raise ValueError('Existing operator Ed25519 public key is required')
+    tart = run(BASE_SSH + [host, '''for executable in "$HOME/.local/bin/tart" /opt/homebrew/bin/tart /usr/local/bin/tart; do
+  if [ -x "$executable" ]; then printf '%s\\n' "$executable"; exit 0; fi
+done
+exit 1'''])
+    if not tart.startswith('/') or '\n' in tart:
+        raise ValueError('Registered host Tart executable is unavailable')
+    config = {'fingerprint': device['deviceIdentity']['publicKeyFingerprint'],
+              'runtimeUser': runtime_user, 'publicKey': public_key}
+    source = '''import base64,hashlib,ipaddress,json,os,pathlib,pwd,re,subprocess,sys
+c=json.loads(base64.b64decode(sys.argv[1]));h=pathlib.Path.home()
+if pwd.getpwuid(os.getuid()).pw_name!=c["runtimeUser"]: raise SystemExit("Runtime user mismatch")
+p=subprocess.run(["/usr/bin/openssl","pkey","-in",str(h/"Library/Application Support/Aglit AI/app-rsa-key.pem"),"-pubout","-outform","DER"],check=True,capture_output=True).stdout
+if hashlib.sha256(p).hexdigest()!=c["fingerprint"]: raise SystemExit("Runtime identity mismatch")
+route=subprocess.run(["/sbin/route","-n","get","default"],check=True,capture_output=True,text=True).stdout
+m=re.search(r"gateway:\\s*([0-9.]+)",route)
+if not m or not ipaddress.ip_address(m[1]).is_private: raise SystemExit("Private owning-host gateway required")
+directory=h/".ssh";directory.mkdir(mode=0o700,exist_ok=True)
+target=directory/"authorized_keys";text=target.read_text() if target.exists() else ""
+entry='restrict,from="'+m[1]+'" '+c["publicKey"]
+if entry not in text.splitlines():
+ temporary=directory/(".authorized_keys."+str(os.getpid()))
+ with os.fdopen(os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as f:f.write(text.rstrip()+"\\n"+entry+"\\n")
+ os.replace(temporary,target)
+os.chmod(directory,0o700);os.chmod(target,0o600)
+print(json.dumps({"success":True,"operatorSshReady":True,"privateGateway":m[1]}))
+'''
+    command = shlex.join([tart, 'exec', vm, '/usr/bin/python3', '-c', source,
+                          base64.b64encode(json.dumps(config).encode()).decode()])
+    return json.loads(run(BASE_SSH + [host, command]))
+
+
 class ManagerTransport:
     def __init__(self, args, manager, target_host):
         self.alias = 'aglit-recovery-' + args.target_device_id
         self.target_host = target_host
+        # Guests may not have MagicDNS. Resolve transport on the authenticated operator;
+        # host-key pins and runtime fingerprints still establish identity on the manager.
+        self.target_address = socket.gethostbyname(target_host.split('@')[1])
         self.ssh = BASE_SSH + ['-o', 'HostKeyAlias=' + args.manager_host_key_alias,
             '-J', args.manager_jump_host, args.manager_ssh_host]
         self.identity = {'fingerprint': manager['deviceIdentity']['publicKeyFingerprint'], 'alias': self.alias}
@@ -39,7 +85,7 @@ with socket.create_connection((c["targetHost"],22),timeout=10) as connection:
  connection.settimeout(10)
  if not connection.recv(255).startswith(b"SSH-"): raise SystemExit("Registered target host did not present an SSH banner")
 '''
-        self.python(source, {'targetHost': self.target_host.split('@')[1]})
+        self.python(source, {'targetHost': self.target_address})
 
     def public_key(self, resume=False):
         key = self.python('''r=h/".ssh/aglit-managed-recovery"/c["alias"]
@@ -76,7 +122,7 @@ common="  IdentityFile "+str(r/"identity")+"\\n  IdentitiesOnly yes\\n  BatchMod
 cfg="Host "+relay+"\\n  HostName "+c["host"]+"\\n  User "+c["hostUser"]+"\\n  HostKeyAlias "+relay+"\\n"+common
 cfg+="Host "+c["alias"]+"\\n  HostName "+c["guestIp"]+"\\n  User "+c["runtimeUser"]+"\\n  HostKeyAlias "+c["alias"]+"\\n  ProxyCommand ssh -F "+str(r/"config")+" -W %h:%p "+relay+"\\n"+common
 (r/"config").write_text(cfg);os.chmod(r/"config",0o600)
-''', {'host': host_name, 'hostUser': host_user, 'guestIp': guest_ip,
+''', {'host': self.target_address, 'hostUser': host_user, 'guestIp': guest_ip,
             'runtimeUser': runtime_user, 'hostKeys': host_keys, 'guestKey': guest_key})
 
     def verify(self):

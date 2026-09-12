@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 import shlex
-from managed_recovery_operator import BASE_SSH, ManagerTransport, run
+from managed_recovery_operator import BASE_SSH, ManagerTransport, bootstrap_operator_ssh, run
 
 
 def mac_setup(args, root):
@@ -27,6 +27,9 @@ def mac_setup(args, root):
     runtime_user, guest_ip = args.mac_target_ssh_host.split('@')
     if not ipaddress.ip_address(guest_ip).is_private:
         raise ValueError('Guest SSH must use the owning host private network')
+    if args.bootstrap_operator_ssh:
+        bootstrap_operator_ssh(manager, args.manager_jump_host, args.manager_ssh_host.split('@')[0])
+        bootstrap_operator_ssh(target, args.mac_target_host, runtime_user)
     transport = ManagerTransport(args, manager, args.mac_target_host)
     transport.preflight(revoke=args.revoke)
     guest_ssh = BASE_SSH + ['-o', 'HostKeyAlias=' + args.mac_target_host_key_alias,

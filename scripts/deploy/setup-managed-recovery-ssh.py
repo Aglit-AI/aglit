@@ -43,9 +43,12 @@ def main():
     parser.add_argument("--mac-target-host", help="Operator SSH user@host for manager-originated macOS recovery")
     parser.add_argument("--mac-target-ssh-host", help="Explicit macOS runtime user@private-guest-ip")
     parser.add_argument("--mac-target-host-key-alias", help="Existing pinned macOS guest SSH alias")
+    parser.add_argument("--bootstrap-operator-ssh", action="store_true", help="Authorize the existing operator public key through registered Tart hosts before macOS grant setup")
     parser.add_argument("--preflight", action="store_true", help="Verify Windows target/manager identities without creating grants")
     parser.add_argument("--resume", action="store_true", help="Resume this exact partially provisioned Windows recovery grant")
     args = parser.parse_args()
+    if args.bootstrap_operator_ssh and (not args.mac_target_host or args.preflight or args.revoke):
+        parser.error("Operator SSH bootstrap requires macOS grant setup, not preflight or revoke")
     if (sys.platform != "darwin" and not args.windows_target_host) or not 49152 <= args.port <= 65535:
         parser.error("Requires a macOS target guest and a private port in 49152..65535")
     for value in [args.target_device_id, args.manager_device_id, args.manager_host_key_alias]:
