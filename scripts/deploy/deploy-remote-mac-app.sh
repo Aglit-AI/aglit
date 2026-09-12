@@ -445,6 +445,17 @@ if [[ "$HOST_TARGET_COUNT" != "0" && "$ALLOW_ACTIVE_WEBRTC_PROMOTION" != "1" ]];
   echo "Use --allow-active-work-promotion only for explicitly authorized maintenance." >&2
   exit 1
 fi
+if [[ "$GUEST_TARGET_COUNT" != "0" ]]; then
+  # Model transport is a runtime prerequisite, including on demo guests. Repair it
+  # before promotion using each guest's own identity and preserve loaded signers.
+  model_proxy_args=(--codex-proxy-only)
+  if [[ -n "$TARGET_DEVICE_ID" ]]; then
+    model_proxy_args+=(--device-id "$TARGET_DEVICE_ID")
+  else
+    model_proxy_args+=(--host-id "$HOST_ID")
+  fi
+  "$ROOT_DIR/scripts/deploy/bootstrap-remote-mac-vm.sh" "${model_proxy_args[@]}"
+fi
 GUEST_IOS_DEVICE_TARGET_COUNT="$(
   printf '%s' "$resolved_host_json" | node -e '
 const fs = require("fs");

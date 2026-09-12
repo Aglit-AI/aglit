@@ -1138,16 +1138,12 @@ printf '%s\n' 'Chrome enrollment token staged and verified; actual enrollment an
     print(result.stdout.decode('utf-8').strip())
 
 def install_guest_codex_proxy(target):
-    if target.get('sourceAccess') == 'demo-only':
-        print('  Demo guest uses the authenticated Aglit model provider; no local Codex proxy is provisioned.')
-        return
     vm_name = target.get('vmName')
     device_id = target.get('deviceId') or ''
     identity = target.get('deviceIdentity') if isinstance(target.get('deviceIdentity'), dict) else {}
     private_key_base64 = (identity.get('privateKeyBase64') or '').strip()
     if not device_id or not private_key_base64:
-        print(f'  codex proxy setup skipped for {vm_name}: missing registry identity material')
-        return
+        raise RuntimeError(f'Managed model proxy requires registry identity material for {vm_name}')
     if not codex_setup_tar_path or not os.path.exists(codex_setup_tar_path):
         raise RuntimeError(f'Missing Codex proxy setup bundle on host: {codex_setup_tar_path}')
 
@@ -1180,7 +1176,7 @@ def install_guest_codex_proxy(target):
     ])
     tart_shell_input(
         vm_name,
-        '''
+        'export AGLIT_CODEX_INSTALL_SIGNER_ONLY=' + ('1' if codex_proxy_only or target.get('sourceAccess') == 'demo-only' else '0') + '\n' + '''
 set -e
 mkdir -p "$HOME/.aglit-ai"
 env_file="$HOME/.aglit-ai/codex-proxy-managed.env"
@@ -1285,8 +1281,6 @@ for target in guest_targets:
     if not vm_name:
         raise RuntimeError(f'Managed Mac target is missing vmName: {target!r}')
     if codex_proxy_only:
-        if target.get('sourceAccess') == 'demo-only':
-            raise RuntimeError('Demo guests use the authenticated Aglit provider, not local Codex proxy recovery.')
         if tart_get(vm_name).get('Running') is not True:
             raise RuntimeError('Model proxy recovery requires an already running guest.')
         verify_guest_identity(target)

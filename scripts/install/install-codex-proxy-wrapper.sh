@@ -22,10 +22,15 @@ proxy_source="$repo_root/scripts/tools/aglit-codex-signed-proxy.js"
 wrapper_target="$install_dir/codex"
 real_codex_shim_target="$install_dir/codex-real"
 proxy_target="$install_dir/aglit-codex-signed-proxy"
+signer_only="${AGLIT_CODEX_INSTALL_SIGNER_ONLY:-0}"
 
-mkdir -p "$install_dir" "$config_dir" "$codex_config_dir"
-rm -f "$wrapper_target" "$proxy_target" "$real_codex_shim_target"
-install -m 755 "$wrapper_source" "$wrapper_target"
+mkdir -p "$install_dir" "$config_dir"
+if [[ "$signer_only" != "1" ]]; then
+  mkdir -p "$codex_config_dir"
+  rm -f "$wrapper_target" "$real_codex_shim_target"
+  install -m 755 "$wrapper_source" "$wrapper_target"
+fi
+rm -f "$proxy_target"
 install -m 755 "$proxy_source" "$proxy_target"
 
 import_proxy_secrets() {
@@ -202,18 +207,22 @@ SHIM
 
 import_proxy_secrets
 write_proxy_config
-configure_codex_toml
-install_real_codex_cli
-write_real_codex_shim
+if [[ "$signer_only" != "1" ]]; then
+  configure_codex_toml
+  install_real_codex_cli
+  write_real_codex_shim
+fi
 
-if [[ "${AGLIT_CODEX_INSTALL_SHELL_PROFILE:-1}" != "0" ]]; then
+if [[ "$signer_only" != "1" && "${AGLIT_CODEX_INSTALL_SHELL_PROFILE:-1}" != "0" ]]; then
   append_shell_profile_block "$HOME/.zprofile"
   append_shell_profile_block "$HOME/.zshrc"
   append_shell_profile_block "$HOME/.profile"
   append_shell_profile_block "$HOME/.bashrc"
 fi
 
-install_optional_homebrew_shim
+if [[ "$signer_only" != "1" ]]; then
+  install_optional_homebrew_shim
+fi
 
 if [[ "${AGLIT_CODEX_INSTALL_LAUNCH_AGENT:-1}" != "0" && "$(uname -s)" == "Darwin" ]] && command -v launchctl >/dev/null 2>&1; then
   node_path="$(command -v node || true)"
@@ -300,6 +309,12 @@ PLIST
     fi
     sleep 1
   done
+fi
+
+if [[ "$signer_only" == "1" ]]; then
+  echo "Installed managed model signer: $proxy_target"
+  echo "Existing Codex CLI, provider configuration, and shell profiles preserved."
+  exit 0
 fi
 
 cat <<STATUS
