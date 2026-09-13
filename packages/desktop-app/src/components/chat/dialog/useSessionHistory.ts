@@ -163,7 +163,7 @@ export const useSessionHistory = ({
     const currentPaging =
       historyPaginationBySession[targetSessionId] ?? defaultHistoryPaginationState();
     const shouldLoadMessages = currentPaging.hasOlderMessages;
-    const shouldLoadTools = !shouldLoadMessages && currentPaging.hasOlderToolExecutions;
+    const shouldLoadTools = currentPaging.hasOlderToolExecutions;
 
     if (currentPaging.loadingOlder || (!shouldLoadMessages && !shouldLoadTools)) {
       return;
