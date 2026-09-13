@@ -24,7 +24,7 @@ const os = require('os');
 const path = require('path');
 const { createHash } = require('crypto');
 const { execSync, spawn, spawnSync } = require('child_process');
-const { parseSelectedDownloadArgs, writeSelectedEnvFile } = require('./selected-env-download');
+const { parseSelectedDownloadArgs, writeSelectedEnvFile, parseSelectedInstallArgs, installSelectedEnvFile } = require('./selected-env-download');
 
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
 const ENV_SHARED = path.join(ROOT_DIR, '.env.shared');
@@ -1181,6 +1181,8 @@ Commands:
   download <dev|prod>   Download secrets from Google Cloud Secret Manager
   export-selected <dev|prod> --keys KEY[,KEY] --output NEW_FILE
                        Export only selected existing local settings to a private dotenv file
+  install-selected <dev|prod> --keys KEY[,KEY] --input FILE
+                       Merge selected dotenv settings, preserving unrelated local settings
   check <dev|prod>      Check local env vs Google Cloud secrets
   sync-wrangler <dev|prod>  Sync secrets to Cloudflare Workers
   stripe-listen         Start Stripe webhook forwarding for local dev
@@ -1260,10 +1262,25 @@ switch (command) {
       const selectedDownload = parseSelectedDownloadArgs(process.argv.slice(4));
       if (!selectedDownload) throw new Error('Selected export requires --keys and --output');
       const selectedSource = environment === 'prod' ? ENV_PROD : ENV_DEV;
-      writeSelectedEnvFile(selectedDownload, parseEnvFile(selectedSource));
+      writeSelectedEnvFile(selectedDownload, require('dotenv').parse(fs.readFileSync(selectedSource)));
       console.log(`✅ Exported ${selectedDownload.selectedKeys.length} selected settings to ${selectedDownload.outputPath}`);
     } catch {
       console.error('❌ Selected export failed; verify selected keys and an unused output path. No credential values were logged.');
+      process.exit(1);
+    }
+    break;
+
+  case 'install-selected':
+    if (!environment || !['dev', 'prod'].includes(environment)) {
+      console.error('❌ Please specify environment: dev or prod');
+      process.exit(1);
+    }
+    try {
+      const selectedInstall = parseSelectedInstallArgs(process.argv.slice(4));
+      installSelectedEnvFile(selectedInstall, environment === 'prod' ? ENV_PROD : ENV_DEV);
+      console.log(`✅ Installed ${selectedInstall.selectedKeys.length} selected settings into ${environment}`);
+    } catch {
+      console.error('❌ Selected install failed; verify selected keys, a valid dotenv input, and regular non-symlink paths. No credential values were logged.');
       process.exit(1);
     }
     break;
