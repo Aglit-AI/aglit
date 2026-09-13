@@ -2311,6 +2311,20 @@ function seedLocalModelCompanyAllowlist(children, isShuttingDown) {
 }
 
 async function main() {
+  if (useRemoteKv) {
+    const missingSettings = [
+      'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY',
+      'CLOUDFLARE_REALTIME_APP_ID',
+      'CLOUDFLARE_REALTIME_API_TOKEN',
+    ].filter(name => !process.env[name]?.trim());
+    if (missingSettings.length > 0) {
+      throw new Error(
+        `Production-backed local development is missing: ${missingSettings.join(', ')}. ` +
+          'This mode loads .env.production, not .env.development. Install the authorized ' +
+          'configuration for the target devices before retrying. Existing local workers were left running.'
+      );
+    }
+  }
   normalizeLocalStripeConfig();
   // Remote Wrangler startup can fail after an OAuth refresh expires. Check that before terminating
   // the healthy local worker; otherwise one failed production-backed test attempt takes every
