@@ -139,7 +139,7 @@ export class TypeTool {
 
       const rawArgs = args as Record<string, unknown>;
       const reason = extractReasonFromArgs(rawArgs, 'Send keystrokes');
-      const interpretEscapeSequences = rawArgs.interpret_escape_sequences !== false;
+      const interpretEscapeSequences = rawArgs.interpret_escape_sequences === true;
       if (typeof rawArgs.windowId === 'string' && rawArgs.windowId.trim().length > 0) {
         requestedTerminalId = rawArgs.windowId.trim();
         windowId = requestedTerminalId;
@@ -152,9 +152,6 @@ export class TypeTool {
 
       if ('__userInitiated' in rawArgs) {
         delete rawArgs.__userInitiated;
-      }
-      if ('interpret_escape_sequences' in rawArgs) {
-        delete rawArgs.interpret_escape_sequences;
       }
 
       if (!windowId && context?.windowId) {
@@ -297,9 +294,10 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
       const clearedPendingInput = submitCommand && !commandAlreadyRunning;
 
       const waitForOutput = processedInput.includes('\n') || processedInput.includes('\r');
-      const backlogBeforeSend = typeof terminalService.getTerminalBacklog === 'function'
-        ? terminalService.getTerminalBacklog(resolvedTerminalId)
-        : (session.ptyBacklog ?? '');
+      const backlogBeforeSend =
+        typeof terminalService.getTerminalBacklog === 'function'
+          ? terminalService.getTerminalBacklog(resolvedTerminalId)
+          : (session.ptyBacklog ?? '');
       const sendResult = await terminalService.sendInput(
         resolvedTerminalId,
         processedInput,
@@ -317,11 +315,13 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
       const submittedCommandEntry = [...(updatedSession?.commandHistory ?? [])]
         .reverse()
         .find(entry => !commandHistoryIdsBeforeSend.has(entry.id));
-      const commandCompletionObserved = !updatedSession?.activeCommandEntryId &&
+      const commandCompletionObserved =
+        !updatedSession?.activeCommandEntryId &&
         typeof submittedCommandEntry?.exitCode === 'number';
       // Shell hooks can arrive after sendInput returns. An idle snapshot alone
       // cannot prove the newly submitted command has completed.
-      const isProcessRunning = !!updatedSession?.activeCommandEntryId ||
+      const isProcessRunning =
+        !!updatedSession?.activeCommandEntryId ||
         (submitCommand && !commandAlreadyRunning && !commandCompletionObserved);
       const processStatus = isProcessRunning ? 'running' : 'idle';
       if (submitCommand) {
@@ -329,8 +329,8 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
         // new-command hook arrives. Only command-correlated output belongs in
         // the new preview; raw PTY deltas include prompt redraws and old text.
         const currentOutput = submittedCommandEntry?.rawOutput ?? submittedCommandEntry?.output;
-        normalizedOutput = typeof currentOutput === 'string'
-          ? sanitizeTerminalOutput(currentOutput, rawText) : '';
+        normalizedOutput =
+          typeof currentOutput === 'string' ? sanitizeTerminalOutput(currentOutput, rawText) : '';
       }
       let commandExitCode: number | null = null;
 
@@ -346,12 +346,7 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
       // the exact terminal/command state immediately and let callers inspect it with `view`.
       const submittedCommandEntryId =
         updatedSession?.activeCommandEntryId ?? submittedCommandEntry?.id;
-      if (
-        submitCommand &&
-        submittedCommandEntryId &&
-        !isProcessRunning &&
-        submittedCommandEntry
-      ) {
+      if (submitCommand && submittedCommandEntryId && !isProcessRunning && submittedCommandEntry) {
         const completedOutput = submittedCommandEntry.rawOutput ?? submittedCommandEntry.output;
         if (typeof completedOutput === 'string' && completedOutput.trim().length > 0) {
           normalizedOutput = sanitizeTerminalOutput(completedOutput, rawText);
@@ -372,9 +367,15 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
             : (updatedSession?.ptyBacklog ?? '');
         // Never fill a new command's preview with a previous command's output.
         // If the bounded backlog rotated, wait for correlated output via view.
-        if (typeof backlog === 'string' && typeof backlogBeforeSend === 'string' &&
-            backlog.startsWith(backlogBeforeSend)) {
-          normalizedOutput = previewFromTerminalBacklog(backlog.slice(backlogBeforeSend.length), rawText);
+        if (
+          typeof backlog === 'string' &&
+          typeof backlogBeforeSend === 'string' &&
+          backlog.startsWith(backlogBeforeSend)
+        ) {
+          normalizedOutput = previewFromTerminalBacklog(
+            backlog.slice(backlogBeforeSend.length),
+            rawText
+          );
         }
       }
 
@@ -663,7 +664,7 @@ Use \`p1_terminal\` \`{"action":"list"}\` to find available terminals, then atta
     // Process the text for OSA
     const submitCommand = this.resolveSubmitCommand(args, rawText);
     const submitCommandExplicitlyDisabled = args.submit_command === false;
-    const interpretEscapeSequences = args.interpret_escape_sequences !== false;
+    const interpretEscapeSequences = args.interpret_escape_sequences === true;
     // Append \r to execute the command when submit_command is true
     const textToProcess = submitCommand ? `${rawText}\r` : rawText;
     const processedText = interpretEscapeSequences

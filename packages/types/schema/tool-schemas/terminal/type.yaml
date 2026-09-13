@@ -7,10 +7,13 @@ $defs:
         const: type
       text:
         type: string
+        description: Exact terminal input. Backslashes and shell quoting are preserved by default.
       submit_command:
         type: boolean
       interpret_escape_sequences:
         type: boolean
+        default: false
+        description: Opt in to interpreting textual escape sequences and key notation. Leave false for shell commands and source code; submit_command sends Enter separately.
       windowId:
         type: string
     required:
