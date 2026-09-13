@@ -1994,9 +1994,9 @@ export class SystemToolsProvider {
     };
   }
 
-  private handleComputerMetrics(): CallToolResult {
+  private async handleComputerMetrics(): Promise<CallToolResult> {
     try {
-      const snapshot = this.computerMetricsService.getMetrics();
+      const snapshot = await this.computerMetricsService.getFreshMetrics();
       const result: ComputerMetricsToolResult = {
         action: 'computer_metrics',
         success: true,

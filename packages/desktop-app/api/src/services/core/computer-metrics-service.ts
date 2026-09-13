@@ -201,6 +201,39 @@ export const parseSupervisorSocketOccupancy = (
   };
 };
 
+export const socketProbeOutputFromError = (error: unknown): string | null => {
+  const probe = error as {
+    code?: unknown;
+    signal?: unknown;
+    killed?: boolean;
+    stdout?: unknown;
+    stderr?: unknown;
+  } | null;
+  return probe?.code === 1 &&
+    !probe.signal &&
+    !probe.killed &&
+    typeof probe.stdout === 'string' &&
+    typeof probe.stderr === 'string' &&
+    probe.stderr.trim() === ''
+    ? probe.stdout
+    : null;
+};
+
+const readSocketProbe = async (executable: string, args: string[]): Promise<string> => {
+  try {
+    const { stdout } = await execFileAsync(executable, args, {
+      encoding: 'utf8',
+      timeout: 1500,
+      killSignal: 'SIGKILL',
+    });
+    return stdout;
+  } catch (error) {
+    const output = socketProbeOutputFromError(error);
+    if (output !== null) return output;
+    throw error;
+  }
+};
+
 const readSupervisorSocketOccupancy = async (): Promise<{
   socketsOpen: number | null;
   proxySocketsOpen: number | null;
@@ -211,19 +244,11 @@ const readSupervisorSocketOccupancy = async (): Promise<{
   const ports = [SUPERVISOR_LISTEN_PORT, ...GENERATION_LISTEN_PORTS];
   const args = ['-nP', ...ports.map(port => `-iTCP:${port}`)];
   try {
-    const { stdout: output } = await execFileAsync('/usr/sbin/lsof', args, {
-      encoding: 'utf8',
-      timeout: 1500,
-      killSignal: 'SIGKILL',
-    });
+    const output = await readSocketProbe('/usr/sbin/lsof', args);
     return parseSupervisorSocketOccupancy(output);
   } catch {
     try {
-      const { stdout: output } = await execFileAsync('/usr/bin/lsof', args, {
-        encoding: 'utf8',
-        timeout: 1500,
-        killSignal: 'SIGKILL',
-      });
+      const output = await readSocketProbe('/usr/bin/lsof', args);
       return parseSupervisorSocketOccupancy(output);
     } catch {
       return { socketsOpen: null, proxySocketsOpen: null };
