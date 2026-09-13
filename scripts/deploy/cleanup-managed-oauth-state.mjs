@@ -21,6 +21,8 @@ Options:
   --keep-email <email[,..]>   Account email(s) allowed to remain.
   --remove-email <email[,..]> Account email(s) to remove. Repeatable.
   --enforce-only-kept         Remove any account-scoped entry whose email is not in --keep-email.
+  --managed-accounts-only     Clean only provisioned account/password files; preserve OAuth, CLI, and browser sessions.
+  --device-id <id>            With --managed-accounts-only, clean only this device's account file.
   --include-home-cli-stores   Also clean ~/.vercel, ~/.config/gh, ~/.gemini, ~/.claude, ~/.codex.
   --include-browser-profiles  Also clean local Chrome/Chromium profile account metadata, autofill, and saved-login rows for removed emails.
   --include-browser-provider-cookies
@@ -59,8 +61,13 @@ if (hasFlag('--help')) {
 const keepEmails = new Set(readValues('--keep-email'));
 const removeEmails = new Set(readValues('--remove-email'));
 const enforceOnlyKept = hasFlag('--enforce-only-kept');
+const managedAccountsOnly = hasFlag('--managed-accounts-only');
+const scopedDeviceId = readOption('--device-id').trim();
 const dryRun = hasFlag('--dry-run');
 const jsonOnly = hasFlag('--json');
+if (scopedDeviceId && !managedAccountsOnly) {
+  throw new Error('--device-id requires --managed-accounts-only.');
+}
 const includeHomeCliStores = hasFlag('--include-home-cli-stores');
 const includeBrowserProfiles = hasFlag('--include-browser-profiles');
 const includeBrowserProviderCookies = hasFlag('--include-browser-provider-cookies');
@@ -101,6 +108,8 @@ const report = {
   keepEmails: [...keepEmails],
   removeEmails: [...removeEmails],
   enforceOnlyKept,
+  managedAccountsOnly,
+  deviceId: scopedDeviceId || null,
   includeHomeCliStores,
   includeBrowserProfiles,
   includeBrowserProviderCookies,
@@ -384,6 +393,7 @@ const cleanManagedAccountStores = accountsRoot => {
     return;
   }
   for (const entry of fs.readdirSync(accountsRoot, { withFileTypes: true })) {
+    if (scopedDeviceId && entry.name !== scopedDeviceId) continue;
     if (!entry.isDirectory()) {
       continue;
     }
@@ -636,6 +646,10 @@ const cleanBrowserProfiles = () => {
 };
 
 const cleanKnownStores = () => {
+  if (managedAccountsOnly) {
+    cleanManagedAccountStores(path.join(userData, 'managed-accounts'));
+    return;
+  }
   cleanUnifiedOauthStore(path.join(userData, 'oauth.json'));
   cleanAuthCredentialsStore(path.join(userData, 'auth.json'));
   cleanManagedAccountStores(path.join(userData, 'managed-accounts'));
