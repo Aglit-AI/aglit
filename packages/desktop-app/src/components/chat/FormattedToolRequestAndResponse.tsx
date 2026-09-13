@@ -50,6 +50,7 @@ import {
   TerminalSnapshotPreview,
   getLanguageFromPath,
 } from './tool-previews';
+import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import {
   StandardVisualActionPreview,
   isStandardVisualAction,
@@ -2833,6 +2834,16 @@ function FormattedToolRequestAndResponseComponent({
     // System - Task (unified: create, update, delete, clone, list, get)
     case 'p1_task': {
       const taskAction = (args as { action?: string }).action;
+      if (taskAction === 'list_employees') {
+        return (
+          <EmployeeRosterPreview
+            result={result}
+            metadata={componentPreviewMeta}
+            isError={execution.isError}
+            response={showResponse}
+          />
+        );
+      }
       if (isTaskAssignment(execution)) {
         return (
           <TaskAssignmentPreview
