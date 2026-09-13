@@ -5,9 +5,9 @@
 Chrome profile identifiers are routing context, not proof that a safe automation target is active. When the extension connection is temporarily unavailable, recovery follows a deny-by-default policy:
 
 1. Reinstall or rediscover the native host and reuse an already connected extension port when one exists.
-2. Resolve a Chrome profile that is verified on disk to contain the Aglit extension.
+2. Resolve an existing configured profile, the existing managed `Profile 1`, or an existing extension-bearing profile. Never create a profile during recovery.
 3. If Chrome is already running, do not launch another process, tab, or window. The current extension-bearing window remains the only eligible target while the service waits for it to reconnect.
-4. If no extension-bearing profile can be verified, fail closed.
+4. If no eligible existing profile can be verified, fail closed.
 5. Only when Chrome is not running and a verified profile exists may recovery launch that profile with background/no-focus flags.
 
 Tab-scoped background reads preserve the same boundary. A `view` request binds its explicit `tabId` into the tracked extension session before capture, then captures that exact tab with focus disabled. It never activates another tab or falls back to an ambient active target; an unresolvable explicit tab fails closed.
@@ -37,6 +37,46 @@ sequenceDiagram
     Bridge->>Bridge: bind exact tab to session
     Bridge-->>Tool: capture exact tab without focus
 ```
+
+### Prepared managed extension adoption on macOS
+
+Managed adoption is a separate, explicit installation path from ordinary browser
+reconnection. A missing extension cannot open its own update page. Adoption uses
+the prepared bundle and an existing profile directory, with Chrome already running.
+It opens one setup window in that profile, identifies the unique new window against
+the pre-launch inventory, and retains its exact window and tab IDs. Ambiguous
+ownership fails before navigation or input.
+
+The setup tab uses Chrome's extension controls to install the prepared bundle when
+its identity/version is absent or stale, then enables the extension and user-script
+permission. Installation uses Chrome's native folder chooser and temporarily
+focuses the owned setup window. Existing macOS automation permissions are required;
+an unavailable permission is surfaced as a concrete failure. This path does not
+restart Chrome, clear authentication, or modify another profile's permissions.
+
+```mermaid
+sequenceDiagram
+    participant Runtime as Managed runtime
+    participant Chrome as Existing Chrome profile
+    participant Setup as Owned setup tab
+    participant Native as Native extension connection
+    Runtime->>Runtime: Check existing profile and prepared manifest
+    Runtime->>Chrome: Open one setup window in selected profile
+    Runtime->>Runtime: Identify unique new window and tab
+    Runtime->>Setup: Inspect expected extension ID and version
+    opt Missing or stale extension
+        Setup->>Chrome: Load unpacked through native folder chooser
+    end
+    Runtime->>Setup: Enable extension and user scripts
+    Runtime->>Setup: Open managed update page
+    Runtime->>Native: Verify live expected ID and version
+    Runtime->>Setup: Close exact owned tab if still on setup URL
+```
+
+The live connection is the success gate; opening the page or completing the folder
+chooser alone is insufficient. Cleanup preserves a tab if somebody has navigated
+it away from the setup URLs. Validation must additionally confirm the extension
+remains connected after cleanup and the original Chrome processes survive.
 
 ## Audited reply finalization
 

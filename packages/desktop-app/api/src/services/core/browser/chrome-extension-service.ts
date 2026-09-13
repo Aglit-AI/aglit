@@ -437,12 +437,12 @@ export class ChromeExtensionService {
 
     const configuredDirectory = process.env[PREFERRED_CHROME_PROFILE_DIRECTORY_ENV]?.trim();
     if (configuredDirectory) {
-      const configured = extensionProfiles.find(profile => profile.profile === configuredDirectory);
+      const configured = profiles.find(profile => profile.profile === configuredDirectory);
       if (configured) {
         return configured.profile;
       }
       console.warn(
-        `[ChromeExtensionService] Configured Chrome profile ${configuredDirectory} does not contain the Aglit extension`
+        `[ChromeExtensionService] Configured Chrome profile ${configuredDirectory} does not exist`
       );
       return null;
     }
@@ -450,7 +450,7 @@ export class ChromeExtensionService {
     // Managed Macs use one canonical automation profile. Email and display names are not unique
     // enough to disambiguate copied/restored Chrome profiles.
     if (process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_DEVICE_ID) {
-      const managedProfile = extensionProfiles.find(profile => profile.profile === 'Profile 1');
+      const managedProfile = profiles.find(profile => profile.profile === 'Profile 1');
       if (managedProfile) {
         return managedProfile.profile;
       }
