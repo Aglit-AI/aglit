@@ -2,6 +2,7 @@
  * @aglit-ai/types
  * Shared TypeScript types for Aglit AI
  */
+export type { WorkspaceToolHint, WorkspaceEmployeeTeam } from './workspace-tool-hints';
 
 // Provider types and helpers (Provider & ProviderModelSettings types come from tool-schemas)
 export {

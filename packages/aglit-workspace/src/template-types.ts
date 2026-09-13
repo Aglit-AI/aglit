@@ -6,12 +6,15 @@ import type {
   CustomToolRecordDef,
   DesktopAppProfile,
   TerminalProfile,
+  WorkspaceToolHint,
+  WorkspaceEmployeeTeam,
 } from '@aglit-ai/types';
 
 export interface AglitRepoResources {
   /** Team display membership; authorization remains in deviceAssignments. */
   retiredEmployeeDeviceIds?: string[];
-  employeeTeams?: Array<{ id: string; name: string; managerDeviceId: string; icDeviceIds: string[] }>;
+  employeeTeams?: WorkspaceEmployeeTeam[];
+  toolHints?: WorkspaceToolHint[];
 
   /** Independent employee roster; assignments cannot define roster completeness. */
   employeeIds?: string[];

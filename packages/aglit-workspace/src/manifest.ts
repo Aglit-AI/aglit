@@ -26,12 +26,29 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   primaryAssistantName: AGLIT_MIKE_AGENT.name,
   primaryAssistantShortDescription: AGLIT_MIKE_AGENT.shortDescription,
   resources: {
+    toolHints: [
+      {
+        id: 'engineering-checkpoint',
+        teamId: 'aglit-squad',
+        toolId: 'p1_terminal',
+        actions: ['type', 'view'],
+        text: 'At this progress checkpoint, commit and push coherent owned changes to the task branch after relevant code checks. A blocked E2E gate does not prevent publishing a code checkpoint; keep acceptance open and report the unfinished gate. Include the branch and commit in your normal progress update. Managers must verify the remote commit and actual product evidence before accepting employee work. Preserve concurrent edits; do not stash or stage unrelated files.',
+      },
+    ],
     retiredEmployeeDeviceIds: ['fc9035e43a728bf5'],
     employeeTeams: [
-      { id: 'aglit-squad', name: 'Aglit Squad', managerDeviceId: '17c125cde5b5f413',
-        icDeviceIds: ['6274c588cc041450', '9ebc83c5d85d7b0e', 'ecc0ab8810cb1ebf'] },
-      { id: 'demo-team', name: 'Demo Team', managerDeviceId: '6ff440cb793a8849',
-        icDeviceIds: ['591197d57223499c', '7ff0961a4b103a28'] },
+      {
+        id: 'aglit-squad',
+        name: 'Aglit Squad',
+        managerDeviceId: '17c125cde5b5f413',
+        icDeviceIds: ['6274c588cc041450', '9ebc83c5d85d7b0e', 'ecc0ab8810cb1ebf'],
+      },
+      {
+        id: 'demo-team',
+        name: 'Demo Team',
+        managerDeviceId: '6ff440cb793a8849',
+        icDeviceIds: ['591197d57223499c', '7ff0961a4b103a28'],
+      },
     ],
     employeeIds: [
       'employee-6274c588cc041450',
@@ -53,10 +70,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
         managerEmployeeId: 'employee-17c125cde5b5f413',
         agentId: AGLIT_BASE_AGENT_ID,
         primaryLaptopDeviceId: '6274c588cc041450',
-        additionalDeviceIds: [
-          'device-agle-iphone',
-          'device-agle-android',
-        ],
+        additionalDeviceIds: ['device-agle-iphone', 'device-agle-android'],
       },
       {
         employeeId: 'employee-ecc0ab8810cb1ebf',

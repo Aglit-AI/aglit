@@ -1,11 +1,21 @@
-import { validateEmployeeManagement, type EmployeeDeviceAssignment } from '@aglit-ai/types/device-registration';
+import {
+  validateEmployeeManagement,
+  type EmployeeDeviceAssignment,
+} from '@aglit-ai/types/device-registration';
 import { withManagerRolePrompt } from '../agent/manager-role-prompt';
 import { createHash } from 'crypto';
 import { appendFileSync, mkdirSync, promises as fs } from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 
-import type { AgentConfig, AglitWidgetDefinition, Task, TaskStatus } from '@aglit-ai/types';
+import type {
+  AgentConfig,
+  AglitWidgetDefinition,
+  Task,
+  TaskStatus,
+  WorkspaceToolHint,
+  WorkspaceEmployeeTeam,
+} from '@aglit-ai/types';
 
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { resolveRemoteZipPackageRoots } from '../package/remote-workspace-package-cache';
@@ -61,6 +71,8 @@ interface PackageResourceManifest {
   websiteBranding?: Record<string, unknown>;
   runtimeConfig?: Record<string, unknown>;
   resources: {
+    toolHints?: WorkspaceToolHint[];
+    employeeTeams?: WorkspaceEmployeeTeam[];
     employeeIds?: string[];
     deviceAssignments?: EmployeeDeviceAssignment[];
     agents: Array<Record<string, unknown>>;
@@ -1256,8 +1268,16 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
     ...(websiteBranding ? { websiteBranding } : {}),
     ...(runtimeConfig ? { runtimeConfig } : {}),
     resources: {
-      employeeIds: Array.isArray(metadata.employeeIds) ? metadata.employeeIds as string[] : [],
-      deviceAssignments: Array.isArray(metadata.deviceAssignments) ? metadata.deviceAssignments as EmployeeDeviceAssignment[] : [],
+      toolHints: Array.isArray(metadata.toolHints)
+        ? (metadata.toolHints as WorkspaceToolHint[])
+        : [],
+      employeeTeams: Array.isArray(metadata.employeeTeams)
+        ? (metadata.employeeTeams as WorkspaceEmployeeTeam[])
+        : [],
+      employeeIds: Array.isArray(metadata.employeeIds) ? (metadata.employeeIds as string[]) : [],
+      deviceAssignments: Array.isArray(metadata.deviceAssignments)
+        ? (metadata.deviceAssignments as EmployeeDeviceAssignment[])
+        : [],
       agents: Array.isArray(agents) ? agents : [],
       tasks,
       customTools: Array.isArray(customTools) ? customTools : [],
@@ -1596,8 +1616,18 @@ async function loadPackageManifestUncached(
               : defaultsManifest.websiteBranding,
           runtimeConfig: toRecord(rawManifest?.runtime) ?? defaultsManifest.runtimeConfig,
           resources: {
-            employeeIds: Array.isArray(resources.employeeIds) ? resources.employeeIds as string[] : [],
-            deviceAssignments: Array.isArray(resources.deviceAssignments) ? resources.deviceAssignments as EmployeeDeviceAssignment[] : [],
+            toolHints: Array.isArray(resources.toolHints)
+              ? (resources.toolHints as WorkspaceToolHint[])
+              : [],
+            employeeTeams: Array.isArray(resources.employeeTeams)
+              ? (resources.employeeTeams as WorkspaceEmployeeTeam[])
+              : [],
+            employeeIds: Array.isArray(resources.employeeIds)
+              ? (resources.employeeIds as string[])
+              : [],
+            deviceAssignments: Array.isArray(resources.deviceAssignments)
+              ? (resources.deviceAssignments as EmployeeDeviceAssignment[])
+              : [],
             agents: Array.isArray(resources.agents)
               ? (resources.agents as Array<Record<string, unknown>>)
               : [],
@@ -2103,7 +2133,9 @@ function toManagedAgentResource(
   );
   const clonedAgent = deepClone(rawAgent);
   clonedAgent.extendedSystemPrompt = withManagerRolePrompt(
-    clonedAgent.extendedSystemPrompt, originalId, deviceAssignments
+    clonedAgent.extendedSystemPrompt,
+    originalId,
+    deviceAssignments
   );
 
   const toolIds = toStringArray(clonedAgent.toolIds);
@@ -2805,7 +2837,6 @@ export async function isManagedWidgetId(
   return snapshot.widgets.some(widget => widget.id === widgetId);
 }
 
-
 /** Return code-owned device assignments for one explicit workspace. Authorization belongs to the caller's consolidated middleware. */
 export async function getManagedWorkspaceDeviceAssignments(
   storageManager: FileStorageManager,
@@ -2820,7 +2851,10 @@ export async function getManagedWorkspaceDeviceAssignments(
   if (!context) throw new Error('Workspace device assignments could not be loaded');
   const { employeeIds = [], deviceAssignments = [] } = context.manifest.resources;
   const roster = new Set(employeeIds);
-  if (roster.size !== employeeIds.length || employeeIds.some(id => typeof id !== 'string' || !id.trim())) {
+  if (
+    roster.size !== employeeIds.length ||
+    employeeIds.some(id => typeof id !== 'string' || !id.trim())
+  ) {
     throw new Error('Workspace requires unique nonempty employee identities');
   }
   const assigned = new Set<string>();
@@ -2835,4 +2869,58 @@ export async function getManagedWorkspaceDeviceAssignments(
   }
   validateEmployeeManagement(deviceAssignments);
   return deviceAssignments;
+}
+
+/** Select guidance only from the resolved code resource and its explicit employee assignment. */
+export async function getManagedWorkspaceToolHints(
+  storageManager: FileStorageManager,
+  scope: { workspaceId: string; agentId: string; deviceId: string; toolId: string; action: string }
+): Promise<WorkspaceToolHint[]> {
+  const aliases = new Set(getWorkspaceReferenceIdAliases(scope.workspaceId));
+  const reference = (await listPackageReferences(storageManager)).find(candidate =>
+    referenceIdMatches(aliases, candidate.id)
+  );
+  if (!reference) return [];
+  const context = await loadPackageContextFromReference(storageManager, reference);
+  if (!context) return [];
+  const resources = context.manifest.resources;
+  const assignment = resources.deviceAssignments?.find(
+    entry => entry.agentId === scope.agentId && entry.primaryLaptopDeviceId === scope.deviceId
+  );
+  if (!assignment || !resources.employeeIds?.includes(assignment.employeeId)) return [];
+  const selectedAgents = getSelectionSet(
+    normalizeReferenceResourceSelection(reference.resourceSelection),
+    'agents'
+  );
+  if (selectedAgents && !selectedAgents.has(scope.agentId)) return [];
+  const teams = (resources.employeeTeams ?? []).filter(
+    team =>
+      team &&
+      typeof team.id === 'string' &&
+      (team.managerDeviceId === scope.deviceId ||
+        (Array.isArray(team.icDeviceIds) && team.icDeviceIds.includes(scope.deviceId)))
+  );
+  // Ambiguous membership cannot select a team policy. Workspace-wide rules still apply.
+  const teamId = teams.length === 1 ? teams[0].id : undefined;
+  const seen = new Set<string>();
+  return (resources.toolHints ?? [])
+    .filter(hint => {
+      if (
+        !hint ||
+        typeof hint.id !== 'string' ||
+        !hint.id.trim() ||
+        seen.has(hint.id) ||
+        hint.toolId !== scope.toolId ||
+        !Array.isArray(hint.actions) ||
+        !hint.actions.includes(scope.action) ||
+        typeof hint.text !== 'string' ||
+        !hint.text.trim() ||
+        hint.text.length > 1200 ||
+        (hint.teamId !== undefined && hint.teamId !== teamId)
+      )
+        return false;
+      seen.add(hint.id);
+      return true;
+    })
+    .slice(0, 3);
 }

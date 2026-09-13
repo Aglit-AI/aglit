@@ -69,10 +69,13 @@ async function run(): Promise<void> {
     employeeProfiles: resources.agents.map(agent => ({
       id: agent.id,
       shortDescription: agent.shortDescription,
-      examplePhrases: agent.examplePhrases?.map(entry => typeof entry === 'string' ? entry : entry.phrase),
+      examplePhrases: agent.examplePhrases?.map(entry =>
+        typeof entry === 'string' ? entry : entry.phrase
+      ),
     })),
     retiredEmployeeDeviceIds: AGLIT_AGLIT_PACKAGE.resources.retiredEmployeeDeviceIds ?? [],
     employeeTeams: AGLIT_AGLIT_PACKAGE.resources.employeeTeams ?? [],
+    toolHints: AGLIT_AGLIT_PACKAGE.resources.toolHints ?? [],
     employeeIds: AGLIT_AGLIT_PACKAGE.resources.employeeIds ?? [],
     deviceAssignments: AGLIT_AGLIT_PACKAGE.resources.deviceAssignments ?? [],
     primaryAssistantAgentId: AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId,

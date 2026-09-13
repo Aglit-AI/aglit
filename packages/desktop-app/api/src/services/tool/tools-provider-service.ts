@@ -1,3 +1,5 @@
+import { FileStorageManager } from '../core/file-storage-manager';
+import { buildWorkspaceToolHint } from './workspace-tool-hint';
 import { CallToolResult } from '@aglit-ai/types';
 import { isInternalQueuedMessageSource } from '../chat/hidden-user-message-projection';
 import { inject, singleton, delay } from 'tsyringe';
@@ -133,10 +135,7 @@ const shouldInjectPendingUserMessages = (
   // Session scope identifies the data being used, not the recipient of model input.
   // Only the provider MCP transport returns this result to the owning conversation.
   // SDK observers, UI hydration, and native-tool mirrors must leave its mailbox intact.
-  if (
-    !context?.sessionId ||
-    (context.source !== 'mcp_stdio' && context.source !== 'mcp-stdio')
-  ) {
+  if (!context?.sessionId || (context.source !== 'mcp_stdio' && context.source !== 'mcp-stdio')) {
     return false;
   }
 
@@ -253,7 +252,9 @@ export class ToolsProviderService {
     @inject(delay(() => DurableTaskRuntimeStore))
     private readonly durableTaskRuntimeStore?: DurableTaskRuntimeStore,
     @inject(delay(() => StreamStateRepository))
-    private readonly streamStateRepository?: StreamStateRepository
+    private readonly streamStateRepository?: StreamStateRepository,
+    @inject(FileStorageManager)
+    private readonly workspaceHintStorage?: FileStorageManager
   ) {
     this.adapters = [
       { type: 'first-party', adapter: this.firstPartyProvider },
@@ -618,14 +619,17 @@ export class ToolsProviderService {
         return {
           content: [
             ...(toolId === 'p1_system' && args.action === 'wait'
-              ? [{
-                  type: 'text' as const,
-                  text: 'New message received\nThe wait ended early so the assistant can respond.',
-                }]
+              ? [
+                  {
+                    type: 'text' as const,
+                    text: 'New message received\nThe wait ended early so the assistant can respond.',
+                  },
+                ]
               : []),
             {
               type: 'text',
-              text: buildPendingUserMessageNotice(pendingMessageText, true) +
+              text:
+                buildPendingUserMessageNotice(pendingMessageText, true) +
                 (coordinationMessages.length ? '\n\n' + coordinationNotice() : ''),
             },
           ],
@@ -634,16 +638,18 @@ export class ToolsProviderService {
             ...(enrichedContext.id ? { executionId: enrichedContext.id } : {}),
             x_aglit_user_msg: pendingMessageText,
             x_aglit_tool_skipped_for_user_message: true,
-            ...(toolId === 'p1_system' && args.action === 'wait' ? {
-              result: {
-                action: 'wait',
-                mode: 'user_message',
-                interruptedByUserMessage: true,
-                isExecuting: false,
-                statusLabel: 'New message received',
-                statusDetail: 'The wait ended early so the assistant can respond.',
-              },
-            } : {}),
+            ...(toolId === 'p1_system' && args.action === 'wait'
+              ? {
+                  result: {
+                    action: 'wait',
+                    mode: 'user_message',
+                    interruptedByUserMessage: true,
+                    isExecuting: false,
+                    statusLabel: 'New message received',
+                    statusDetail: 'The wait ended early so the assistant can respond.',
+                  },
+                }
+              : {}),
           },
         };
       }
@@ -651,27 +657,34 @@ export class ToolsProviderService {
 
     // Agent coordination is not authority to terminate another task (or itself).
     // Keep destructive lifecycle changes on the authenticated user/runtime control path.
-    const providerToolCall = enrichedContext?.source === 'mcp_stdio' ||
-      enrichedContext?.source === 'mcp-stdio';
-    const destructiveTaskControl = toolId === 'p1_task' && (
-      ['cancel', 'delete', 'pause_until'].includes(args?.action) ||
-      (args?.action === 'update' && args?.status === 'paused') ||
-      (args?.action === 'record_run' && args?.run?.status === 'cancelled')
-    );
+    const providerToolCall =
+      enrichedContext?.source === 'mcp_stdio' || enrichedContext?.source === 'mcp-stdio';
+    const destructiveTaskControl =
+      toolId === 'p1_task' &&
+      (['cancel', 'delete', 'pause_until'].includes(args?.action) ||
+        (args?.action === 'update' && args?.status === 'paused') ||
+        (args?.action === 'record_run' && args?.run?.status === 'cancelled'));
     let managerTaskControl = false;
     if (providerToolCall && destructiveTaskControl && args.employee_id !== undefined) {
       await authorizeEmployeeTaskControl(args, enrichedContext);
       managerTaskControl = true;
     }
-    if (providerToolCall && !managerTaskControl && (destructiveTaskControl ||
-      (toolId === 'p1_system' && args?.action === 'stop_session'))) {
+    if (
+      providerToolCall &&
+      !managerTaskControl &&
+      (destructiveTaskControl || (toolId === 'p1_system' && args?.action === 'stop_session'))
+    ) {
       return {
         isError: true,
-        content: [{ type: 'text', text:
-          'Agent tool calls cannot stop, cancel, delete, or pause task sessions. ' +
-          'Use the authenticated user task controls; leave unrelated work and its provider running.' +
-          (coordinationMessages.length ? '\n\n' + coordinationNotice() : ''),
-        }],
+        content: [
+          {
+            type: 'text',
+            text:
+              'Agent tool calls cannot stop, cancel, delete, or pause task sessions. ' +
+              'Use the authenticated user task controls; leave unrelated work and its provider running.' +
+              (coordinationMessages.length ? '\n\n' + coordinationNotice() : ''),
+          },
+        ],
         _meta: { code: 'agent_lifecycle_control_denied' },
       };
     }
@@ -729,11 +742,16 @@ export class ToolsProviderService {
       }
 
       let finalResult = result;
-      if (!result.isError && typeof result._meta?.streamId === 'string' &&
-          enrichedContext?.agentId && enrichedContext.sessionId) {
+      if (
+        !result.isError &&
+        typeof result._meta?.streamId === 'string' &&
+        enrichedContext?.agentId &&
+        enrichedContext.sessionId
+      ) {
         try {
           const publishedResources = await this.streamStateRepository?.loadStateAsync(
-            enrichedContext.agentId, enrichedContext.sessionId
+            enrichedContext.agentId,
+            enrichedContext.sessionId
           );
           finalResult = attachSessionResourceLink(result, enrichedContext, publishedResources);
         } catch (err) {
@@ -837,7 +855,30 @@ export class ToolsProviderService {
         })
           ? appendTodoProgressHint(existingHint)
           : existingHint;
+        let workspaceHint: string | null = null;
+        if (
+          providerToolCall &&
+          taskProgressCheckpoint &&
+          this.workspaceHintStorage &&
+          this.durableTaskRuntimeStore &&
+          enrichedContext &&
+          action
+        ) {
+          try {
+            workspaceHint = await buildWorkspaceToolHint(
+              this.workspaceHintStorage,
+              this.durableTaskRuntimeStore,
+              enrichedContext,
+              taskProgressCheckpoint,
+              toolId,
+              action
+            );
+          } catch {
+            // Optional guidance must never turn a successful tool execution into a failure.
+          }
+        }
         const todoProgressHint = [
+          workspaceHint,
           completionHint,
           taskProgressCheckpoint ? buildTaskProgressHint(taskProgressCheckpoint) : null,
         ]
