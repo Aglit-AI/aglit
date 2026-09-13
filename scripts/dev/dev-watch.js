@@ -1005,6 +1005,10 @@ async function main() {
     log('Building packages...', colors.yellow);
     await runCommand('pnpm', ['--filter', '@aglit-ai/types', 'run', 'build'], ROOT_DIR, 'TYPES-BUILD');
     await runCommand('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'build'], ROOT_DIR, 'CRYPTO-BUILD');
+    // Vite imports the SDK while loading its config, before Electron can build
+    // runtime dependencies. A clean checkout must build that entry first.
+    await runCommand('pnpm', ['--filter', '@aglit-ai/sdk', 'run', 'build:dev'], ROOT_DIR, 'SDK-BUILD');
+    await runCommand('pnpm', ['--filter', '@aglit-ai/public-api-client', 'run', 'dev'], ROOT_DIR, 'PUBLIC-API-CLIENT-BUILD');
     await runCommand(
       'pnpm',
       ['--filter', '@aglit-ai/aglit-workspace', 'run', 'build'],
