@@ -464,8 +464,6 @@ const MiniChat = memo(function MiniChat({
   const shouldMountRuntimeSurface =
     !minimized && (isDocumentVisible ? isRuntimeSurfaceVisible : keepRuntimeMountedWhileHidden);
 
-  if (viewedUpdate?.closed) return null;
-
   return (
     <article
       ref={articleRef}
