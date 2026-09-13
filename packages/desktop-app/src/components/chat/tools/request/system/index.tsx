@@ -2047,7 +2047,7 @@ export const CompareAgentVersionsRequest = memo(({ args }: ToolRequestProps) => 
 CompareAgentVersionsRequest.displayName = 'CompareAgentVersionsRequest';
 
 // Task management
-export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
+export const CreateOrUpdateTaskRequest = memo(({ args, _meta }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   const taskId = args.taskId as string | undefined;
@@ -2074,7 +2074,8 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
     action === 'create_ephemeral_native_link_task'
       ? 'Create Link Task'
       : action === 'continue'
-        ? 'Search Existing Tasks'
+        ? (typeof _meta?.actionLabel === 'string' && _meta.actionLabel.trim()) ||
+          t('toolRequest.updateTask')
         : action === 'clone'
           ? t('toolRequest.cloneTask')
           : taskId

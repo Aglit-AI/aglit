@@ -16,7 +16,7 @@ $defs:
         description: Action to perform.
         x_aglit_ai_action_presentation:
           continue:
-            actionLabel: Search Existing Tasks
+            actionLabel: Continue Task
             resolvedToolId: p1_task
       workspace_id:
         type: string
