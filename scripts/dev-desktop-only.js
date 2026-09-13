@@ -7,6 +7,9 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const devEnv = { ...process.env };
+// This launcher starts an isolated development runtime. Do not let the later
+// macOS dotenv load opt it into packaged data while keeping isolated ports.
+devEnv.AGLIT_DEV_USE_PACKAGED_USER_DATA ||= '0';
 delete devEnv.AGLIT_SUPERVISED_GENERATION;
 delete devEnv.AGLIT_DEPLOY_GENERATION_ID;
 delete devEnv.AGLIT_MANAGED_GENERATION_NICE;
@@ -17,7 +20,8 @@ delete devEnv.AGLIT_MANAGED_GENERATION_NICE;
 // over dev-watch's fallback defaults and let dev/prod reuse the same sockets.
 devEnv.SERVER_PORT ||= '55217';
 devEnv.PORT ||= devEnv.SERVER_PORT;
-devEnv.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN ||= 'http://127.0.0.1:55218';
+devEnv.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN ||=
+  require('../packages/desktop-app/scripts/dev-user-data').resolveDevRemoteAccessOrigin(devEnv);
 const localRemoteAccessUrl = new URL(devEnv.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN);
 if (
   !/^https?:$/.test(localRemoteAccessUrl.protocol) ||
