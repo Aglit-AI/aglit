@@ -29,6 +29,29 @@ Use `docs/customer-fix-acceptance-audit.md` as the detailed evidence source. Spl
 - Task and engineering readiness: task date filters, manager task-ID namespace, employee/reporting-tree filters, checkout and credential readiness with Demo isolation, and safe old-generation cleanup that preserves native sessions.
 - Background task execution: `p1_task.run` must preserve and visibly render the original requester message in the persisted task chat; background launch or provider handoff must never hide, replace, or omit that user turn.
 
+### Canonical task acceptance map
+
+| Ticket | Canonical scope | Acceptance state |
+| --- | --- | --- |
+| AGLI-29 | Employee stream switching and first-frame recovery | Paused to conserve quota. Production Miki video is healthy; the local app.aglit.dev resolver/registration mismatch and real A→B→A proof remain open. Root restored the managed browser extension, but terminal execution and authenticated product readiness still require verification before resume. |
+| AGLI-36 | Production desktop input | Open. Local return-input proof passed after source fixes, but those fixes are not deployed; full production click, double-click, printable/special-key/copy-chord proof with persisted dispatch is still required. |
+| AGLI-37 | Shared liquid-glass device selector | Paused; responsive keyboard/focus and complete device coverage remain unaccepted. |
+| AGLI-38 | Physical iPhone and Android streams/input | Paused; both real installed-device gates remain open. |
+| AGLI-43 | Android/native mobile viewer | Paused; Windows source investigation found no Android SDK/ADB/emulator and did not prove an installed-app defect or fix. |
+| AGLI-39 | SPA fullscreen/navigation | Draft; route continuity and report-link behavior remain open. |
+| AGLI-40 | Unified stream thumbnails | Draft; complete live-source coverage remains open. |
+| AGLI-47 | Allen-only account provisioning and cleanup | Open. Four local Squad provisioning records are email-only and installed old managed-password files were removed on Mike/Miki; cloud secret updates remain blocked on Keychain access, and browser-saved password lookup remains unverified. Existing OAuth sessions must be preserved. |
+| AGLI-32 | Chat colors, roles and initials | Paused/draft; exactly two colors and correct requester/manager/employee presentation remain unaccepted across web/mobile and older chats. |
+| AGLI-34 | Per-participant viewed state and close receipt | Paused; cross-participant persistence and every close path remain open. |
+| AGLI-30 | Session/deployment continuity | Open; production and managed-fleet continuity remain unproven. |
+| AGLI-44 | Canonical delegated-task updates | Paused. Source commit `6b34a8ef3` is integrated, but the real signed manager→employee persistence gate remains open because production and isolated development records cannot be mixed. |
+| AGLI-51 | Manager update/continue receipts | Paused. Eglit source `ca6d322e8` is integrated in `a29937d71`; backend-owned action labels, meaningful metadata-only content, and authenticated existing-task UI proof remain open. |
+| AGLI-35 child draft | Account, Settings and Security-dialog QA — task `1ec2d3d7-3af0-4e62-b894-631768690b93` | Draft; real authenticated responsive dialog behavior and security-safe presentation are untested. |
+| AGLI-35 child draft | Global blank/recent-chat recovery — task `d7cea24d-7b01-4832-b056-29857ffa2afb` | Draft; refresh/reconnect, ordering, human task IDs and no-duplicate-session acceptance are untested. |
+| AGLI-35 child draft | Navigation and focus — task `815e7914-faf0-44ed-9c30-aa378f46e2b1` | Draft; cross-surface focus ownership and navigation behavior remain untested beyond AGLI-39's narrower SPA scope. |
+
+Mobile-app stream acceptance is already mapped to AGLI-38 (physical iPhone/Android) and AGLI-43 (native Android/source viewer); no duplicate task was created.
+
 ### Release decision
 
 Implementation checks and local authenticated UI evidence precede deployment. Agle is the sole deployment owner. Any production promotion must preserve active chats, sessions, input/capture publishers, signers, tunnels, and the current serving generation. Legacy installers that require interruption are out of scope without a maintenance exception. Mike independently repeats each applicable production journey before marking its acceptance gate complete.
