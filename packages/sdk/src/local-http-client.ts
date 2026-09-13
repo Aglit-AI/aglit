@@ -245,11 +245,15 @@ const resolveHttpFallbackBaseUrls = (configPath?: string): string[] => {
     // Normal runtime configuration retains its existing discovery behavior.
   }
   if (pinned?.httpFallbackDisabled === true) {
-    const url = typeof pinned.httpBaseUrl === 'string' ? normalizeHttpBaseUrl(pinned.httpBaseUrl) : null;
+    const url =
+      typeof pinned.httpBaseUrl === 'string' ? normalizeHttpBaseUrl(pinned.httpBaseUrl) : null;
     if (!url) throw new Error('Pinned localhost SDK configuration requires a valid HTTP endpoint');
     return [url];
   }
   const urls = resolveConfiguredHttpBaseUrls(configPath);
+  // An unavailable selected runtime must fail, not pass a probe or execute a tool against
+  // the implicit packaged runtime, whose data and ownership can be different.
+  if (urls.length > 0) return urls;
   const add = (raw: string | undefined) => {
     if (!raw) {
       return;
