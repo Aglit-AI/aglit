@@ -43,6 +43,17 @@ sequenceDiagram
 Provider subprocess exit after a completed turn does not terminate the native conversation. The
 thread remains resumable until its provider state is removed or becomes unavailable.
 
+## Required model proxy
+
+Every generated Codex session config selects `model_provider = "aglit"`, including native
+resumes. Configuration generation fails before provider launch when neither an Aglit public
+access token nor the local signed-proxy credential is available. There is no provider-selection
+opt-out or personal Codex authentication fallback. Session preparation removes session-local
+`auth.json` files and never links personal authentication from another Codex home.
+
+Validation requires a real turn in the original session using the proxy; a healthy standalone
+proxy probe or a committed source change does not prove that a managed runtime adopted it.
+
 ## Native file execution with Aglit previews
 
 Codex uses its native `apply_patch` tool when the session has writable `p1_file` access. Set
