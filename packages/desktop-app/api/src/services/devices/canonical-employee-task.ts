@@ -282,10 +282,7 @@ export async function syncCanonicalManagerTaskResult(
     task.status !== 'completed'
   ) {
     task = await tasks.updateTask(task.id, { status: snapshot.status });
-  } else if (
-    task.status === 'draft' &&
-    ['started', 'queued', 'waiting'].includes(String(outcome.status))
-  ) {
+  } else if ((task.status === 'draft' || task.status === 'paused') && executionResumed) {
     task = await tasks.updateTask(task.id, { status: 'active' });
   }
   return task;
