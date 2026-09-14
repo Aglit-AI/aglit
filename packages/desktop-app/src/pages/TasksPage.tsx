@@ -2417,9 +2417,7 @@ export const TasksPage = React.memo(function TasksPage() {
     return `${workspaceKey}:${deviceKey}:${agentKey}`;
   }, [selectedWorkspaceTaskScopeId, taskAgentId, taskDeviceId]);
   useActiveSessionsStream(
-    shouldLoadTasks && sessionHistoryMatchesCollection && Boolean(taskAgentId),
-    taskAgentId,
-    taskLoadingScopeKey
+    shouldLoadTasks && sessionHistoryMatchesCollection && Boolean(taskAgentId)
   );
   React.useEffect(() => {
     if (!shouldLoadTasks || !taskAgentId || !sessionHistoryMatchesCollection) {

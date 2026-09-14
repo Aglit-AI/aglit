@@ -2735,16 +2735,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     remoteScopedDesktopStreamAuthReady,
     routeDeviceId,
   ]);
-  const activeSessionsScopeKey = isRemoteScopedRoute
-    ? `${routeDeviceId || remoteScopeDeviceId || remoteHeaderSelectedDeviceId || 'device'}:${
-        effectiveRemoteWorkspaceTaskScopeId || 'workspace'
-      }:${sessionLaunchAgentId || 'agent'}`
-    : null;
-  useActiveSessionsStream(
-    isDocumentVisible && (!isRemoteScopedRoute || remoteScopedAgentReady),
-    sessionLaunchAgentId,
-    activeSessionsScopeKey
-  );
+  useActiveSessionsStream(isDocumentVisible && (!isRemoteScopedRoute || remoteScopedAgentReady));
   const shouldLoadTasks = !isRemoteScopedRoute;
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,

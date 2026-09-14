@@ -4483,11 +4483,7 @@ export function RemoteChatPage({
   // Remote chat should receive every active session update immediately across
   // user, public, and scoped workspace surfaces. Agent-scoped filtering is
   // legacy behavior and can hide valid follow-up sessions.
-  useActiveSessionsStream(
-    isAuthenticated,
-    null,
-    `${remoteRouteDeviceId ?? 'device'}:${effectiveWorkspaceId ?? 'workspace'}`
-  );
+  useActiveSessionsStream(isAuthenticated);
 
   // Track connection state for reconnection indicator
   useActiveSessionsConnectionState();
