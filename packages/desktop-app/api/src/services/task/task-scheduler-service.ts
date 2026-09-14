@@ -7636,9 +7636,12 @@ export class TaskSchedulerService {
               ? `Task "${task.name || task.id}" reached respond_to_user.`
               : `Task "${task.name || task.id}" requested clarification.`,
       });
+      const timeTrigger = getTimeTrigger(task.trigger);
+      const recurring = timeTrigger && timeTrigger.frequency !== 'once';
+      const next = recurring ? computeNextRunAt(timeTrigger, now) : null;
       await this.taskService.updateTask(task.id, {
-        nextRunAt: null,
-        status: 'completed',
+        nextRunAt: next?.toISOString() ?? null,
+        status: recurring ? 'active' : 'completed',
       });
       return 'completed';
     } finally {
@@ -8201,7 +8204,12 @@ export class TaskSchedulerService {
       await this.taskService.updateTask(task.id, {
         nextRunAt: next ? next.toISOString() : null,
         ...(runStatus === 'succeeded' && !isAsyncChatLaunchTask
-          ? { status: 'completed' as const }
+          ? {
+              status:
+                timeTrigger && timeTrigger.frequency !== 'once'
+                  ? ('active' as const)
+                  : ('completed' as const),
+            }
           : {}),
         ...(runStatus === 'failed' && next ? { status: 'active' as const } : {}),
         ...(runStatus === 'failed' && !next ? { status: 'paused' as const } : {}),

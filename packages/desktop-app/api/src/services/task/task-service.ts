@@ -1993,13 +1993,24 @@ export class TaskService {
           resolution: null,
           resolutionNote: null,
         });
-      case 'respond_to_user':
+      case 'respond_to_user': {
+        const currentTask = await this.resolveTaskBySessionId(sessionId);
+        if (
+          currentTask?.trigger?.some(
+            trigger => trigger.type === 'time' && trigger.frequency !== 'once'
+          )
+        ) {
+          // The scheduler finishes this run and computes the next occurrence. A chat reply
+          // must not terminate the recurring task or undo an explicit pause.
+          return this.syncChatSessionTaskMetadata(sessionId, { latestUpdate });
+        }
         return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate,
           status: 'completed',
           resolution: 'completed',
           resolutionNote: latestUpdate ?? 'The agent delivered its final response.',
         });
+      }
       case 'session_stopped': {
         const currentTask = await this.resolveTaskBySessionId(sessionId);
         // Stop suspends unfinished work; cancellation is an explicit task action.
