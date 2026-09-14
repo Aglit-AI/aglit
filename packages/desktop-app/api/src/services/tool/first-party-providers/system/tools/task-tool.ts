@@ -721,7 +721,6 @@ export class TaskTool extends BaseTool {
       }
       if (
         !context?.employeeTaskDelegation &&
-        args.employee_id === undefined &&
         [
           'run',
           'resume',
@@ -738,7 +737,27 @@ export class TaskTool extends BaseTool {
           : args.taskId;
         const task = typeof id === 'string' ? await this.taskService.getTaskForExecution(id) : null;
         if (task?.delegatedExecution?.role === 'manager') {
-          args = { ...args, employee_id: task.delegatedExecution.employeeId };
+          if (action === 'update' && args.status === 'completed') {
+            if (
+              context?.agentId !== task.delegatedExecution.managerAgentId ||
+              (args.employee_id !== undefined &&
+                args.employee_id !== task.delegatedExecution.employeeId)
+            ) {
+              return this.createErrorResult(
+                'Task acceptance must use its assigned manager and employee.'
+              );
+            }
+            if (task.delegatedExecution.reportedStatus !== 'completed') {
+              return this.createErrorResult(
+                'Read the completed employee run and review its proof before accepting this task.'
+              );
+            }
+            // Acceptance belongs to the manager record, not the employee execution.
+            args = { ...args };
+            delete args.employee_id;
+          } else if (args.employee_id === undefined) {
+            args = { ...args, employee_id: task.delegatedExecution.employeeId };
+          }
         }
       }
       if (args.employee_id !== undefined) {
@@ -1884,7 +1903,10 @@ export class TaskTool extends BaseTool {
           null,
       });
     }
-    if (task.status === 'completed' || task.status === 'paused') {
+    if (
+      task.delegatedExecution?.role !== 'manager' &&
+      (task.status === 'completed' || task.status === 'paused')
+    ) {
       const scheduler = container.resolve(TaskSchedulerService);
       await scheduler.stopTaskForTerminalStatus(task, {
         callerSessionId: args._contextSessionId,
