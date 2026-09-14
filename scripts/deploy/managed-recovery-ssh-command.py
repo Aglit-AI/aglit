@@ -36,10 +36,13 @@ def verify_grant(grant):
             raise ValueError("runtime_identity_mismatch")
 
 
-def execute(action, runner=subprocess.run):
+def execute(action, runner=subprocess.run, grant=None):
     if action != "health" and action not in COMMANDS:
+        repair_enabled = bool(grant and grant.get("allowRepair") and not grant.get("revoked"))
         return {"success": False, "error": "recovery_action_denied",
-                "allowedActions": ["health", *COMMANDS]}, 126
+                "allowedActions": ["health", *COMMANDS, *(["exec"] if repair_enabled else [])],
+                **({"repairSyntax": 'exec ["/absolute/executable", "argument"]'}
+                   if repair_enabled else {})}, 126
     results = {}
     for name in (COMMANDS if action == "health" else [action]):
         results[name] = []
@@ -112,7 +115,7 @@ def main():
     if grant.get("revoked"):
         result, status = {"success": False, "error": "grant_revoked"}, 126
     else:
-        result, status = repair(action, grant) if action.startswith("exec ") else execute(action)
+        result, status = repair(action, grant) if action.startswith("exec ") else execute(action, grant=grant)
     audit = Path(__file__).parent / "audit.jsonl"
     # Bounded operational audit; rejected commands are never recorded verbatim.
     if audit.exists() and audit.stat().st_size > 262144:
