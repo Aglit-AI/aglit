@@ -312,8 +312,14 @@ const handleControllerMessage = async (child, message) => {
     if (status.data?.supervisor?.process?.pid !== child.pid) {
       throw new Error('SDK configuration does not target the owned development controller');
     }
-    // This existing endpoint persists state and preserves children and publisher.
-    // The exit handler then starts the selected controller, not the original entry.
+    // Electron owns publisher BrowserWindows even when explicit lifecycle cleanup
+    // is skipped. Do not mistake preserved generation children for proof that an
+    // in-process publisher survives controller exit.
+    if (status.data?.supervisor?.persistentPublisher?.alive) {
+      throw new Error('Live desktop publisher prevents automatic controller restart');
+    }
+    // This endpoint persists state and preserves generation children. The exit
+    // handler then starts the selected controller, not the original entry.
     const restarted = await client.POST('/__aglit/deploy/restart-supervisor');
     if (restarted.error || restarted.data?.success !== true) {
       throw new Error('Development controller rejected the preserving restart');

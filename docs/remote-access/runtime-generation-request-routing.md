@@ -44,9 +44,12 @@ The existing development launcher validates the replacement controller within th
 watcher's immutable build root before forwarding a runtime replacement. After
 successful runtime selection it updates its own restart entry. When controller
 bytes changed, it uses the existing authenticated `restart-supervisor` endpoint,
-first checking that SDK status identifies its exact controller PID. This handoff
-preserves runtime children and the desktop publisher; the watcher receives success
-only after the selected controller reports readiness. A failed or uncertain handoff
+first checking that SDK status identifies its exact controller PID. Automatic
+restart is refused when a live desktop publisher exists: its BrowserWindow belongs
+to the controller's Electron process, so skipping lifecycle cleanup does not prove
+that renderer can survive process exit. The endpoint preserves runtime generation
+children; the watcher receives success only after the selected controller reports
+readiness. A failed or uncertain handoff
 reports failure and retains the newly selected restart entry, never silently
 relaunching the original controller build. No production runtime is restarted by
 this development path.
@@ -61,8 +64,9 @@ sequenceDiagram
   L->>C: Replace development generation
   C-->>L: Runtime selection succeeded
   L->>L: Select replacement controller entry
-  L->>C: Authenticated preserving restart (if bytes changed)
-  C->>C: Persist state; retain children and publisher
+  L->>L: Refuse automatic restart if publisher is alive
+  L->>C: Authenticated preserving restart (if bytes changed and no publisher)
+  C->>C: Persist state; retain runtime generation children
   L->>C: Relaunch selected controller
   C-->>L: Controller ready with adopted state
   L-->>W: Replacement succeeded
