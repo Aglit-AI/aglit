@@ -1886,6 +1886,7 @@ export class RuntimeGenerationSupervisor {
   private isClosing = false;
   private preserveGenerationsOnClose = false;
   private stateWritesFrozen = false;
+  private forwardingController: RuntimeGenerationSupervisor | null = null;
   private state: SupervisorState = {
     activeGenerationId: null,
     generations: {},
@@ -2446,6 +2447,69 @@ export class RuntimeGenerationSupervisor {
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  /** Replace development controller code without exiting its Electron/publisher owner. */
+  async handoffDevelopmentController(
+    Controller: typeof RuntimeGenerationSupervisor,
+    developmentEntryPath: string
+  ): Promise<RuntimeGenerationSupervisor> {
+    if (
+      !this.options.developmentEntryPath ||
+      this.isStandby ||
+      this.isClosing ||
+      this.promotionInFlightGenerationId ||
+      this.activeRecoveryPromise
+    ) {
+      throw new Error('Development controller is not available for handoff');
+    }
+    const replacementOptions = { ...this.options, developmentEntryPath };
+    // Exercise the existing read-only standby startup before touching the owner.
+    const standby = new Controller({
+      ...replacementOptions,
+      standby: true,
+      host: '127.0.0.1',
+      stableRemotePort: 0,
+      stableMainPort: undefined,
+      persistentPublisherLifecycle: undefined,
+    });
+    try {
+      await standby.start();
+    } finally {
+      await standby.close();
+    }
+    if (this.isClosing || this.promotionInFlightGenerationId || this.activeRecoveryPromise) {
+      throw new Error('Development controller changed during standby preflight');
+    }
+    this.isClosing = true;
+    try {
+      await this.persistStateDurably();
+    } catch (error) {
+      // Admission has not moved; a failed durable barrier aborts the preflight.
+      this.isClosing = false;
+      throw error;
+    }
+    this.stateWritesFrozen = true;
+    this.preserveGenerationsOnClose = true;
+    await this.stateWriteTail;
+    if (this.reapTimer) clearInterval(this.reapTimer);
+    if (this.tunnelMonitorTimer) clearInterval(this.tunnelMonitorTimer);
+    this.reapTimer = null;
+    this.tunnelMonitorTimer = null;
+    // Stop accepting on these listeners, but never close active connections or
+    // exit Electron. Existing HTTP/WS consumers and renderer ownership can drain.
+    this.mainServer?.close();
+    this.server.close();
+    if (this.managedChromeExtensionServer) {
+      await new Promise<void>(resolve => this.managedChromeExtensionServer!.close(() => resolve()));
+      this.managedChromeExtensionServer = null;
+    }
+    // Construct only after the old writer is frozen so startup sees its final
+    // revision. Share the exact publisher lifecycle, BrowserWindow and IPC owner.
+    const replacement = new Controller(replacementOptions);
+    await replacement.start();
+    this.forwardingController = replacement;
+    return replacement;
   }
 
   async close(): Promise<void> {
@@ -5310,7 +5374,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   ): Promise<void> {
     const method = req.method || 'GET';
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-    if (this.isStandby && !(method === 'GET' && url.pathname === `${CONTROL_PREFIX}/status`)) {
+    if (
+      (this.isStandby || this.isClosing || this.stateWritesFrozen) &&
+      !(method === 'GET' && url.pathname === `${CONTROL_PREFIX}/status`)
+    ) {
       jsonResponse(res, 409, {
         success: false,
         error: 'standby_supervisor_is_read_only',
@@ -5794,6 +5861,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (this.forwardingController) return this.forwardingController.handleRequest(req, res);
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     if (this.isStandby && url.pathname !== `${CONTROL_PREFIX}/status`) {
       jsonResponse(res, 409, {
@@ -6008,6 +6076,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     socket: NodeJS.ReadWriteStream & { destroy?: () => void },
     head: Buffer
   ): Promise<void> {
+    if (this.forwardingController)
+      return this.forwardingController.handleUpgrade(req, socket, head);
     const generation = await this.selectGeneration(req);
     if (!generation) {
       socket.destroy?.();

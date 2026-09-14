@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import path from 'path';
+import fs from 'fs';
 
 import { app, BrowserWindow, desktopCapturer, ipcMain, session } from 'electron';
 
@@ -244,8 +245,65 @@ app
     }
     await supervisor.start();
     if (developmentEntryPath && process.send) {
+      let controllerHandoffInFlight = false;
       process.on('message', async (message: unknown) => {
         const request = message as { type?: string; id?: string; entryPath?: string };
+        if (
+          request?.type === 'replace-development-controller' &&
+          typeof request.id === 'string' &&
+          typeof request.entryPath === 'string'
+        ) {
+          if (controllerHandoffInFlight) {
+            process.send?.({
+              type: 'development-controller-result',
+              id: request.id,
+              success: false,
+              error: 'Controller handoff is already pending',
+            });
+            return;
+          }
+          controllerHandoffInFlight = true;
+          try {
+            const entry = fs.realpathSync(request.entryPath);
+            const modulePath = fs.realpathSync(
+              path.join(path.dirname(entry), 'runtime-generation-supervisor.js')
+            );
+            const relative = path.relative(path.resolve(__dirname, '../../..'), modulePath);
+            if (
+              path.basename(entry) !== 'runtime-supervisor.js' ||
+              !relative ||
+              relative.startsWith('..') ||
+              path.isAbsolute(relative)
+            ) {
+              throw new Error('Controller module is outside the existing immutable build root');
+            }
+            const { RuntimeGenerationSupervisor: Controller } = require(modulePath) as {
+              RuntimeGenerationSupervisor: typeof RuntimeGenerationSupervisor;
+            };
+            if (typeof Controller?.prototype?.handoffDevelopmentController !== 'function') {
+              throw new Error('Replacement controller does not support preserving handoff');
+            }
+            supervisor = await supervisor!.handoffDevelopmentController(
+              Controller,
+              fs.realpathSync(path.join(path.dirname(entry), 'main.js'))
+            );
+            process.send?.({
+              type: 'development-controller-result',
+              id: request.id,
+              success: true,
+            });
+          } catch (error) {
+            process.send?.({
+              type: 'development-controller-result',
+              id: request.id,
+              success: false,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          } finally {
+            controllerHandoffInFlight = false;
+          }
+          return;
+        }
         if (
           request?.type !== 'replace-development-generation' ||
           typeof request.id !== 'string' ||
@@ -264,10 +322,13 @@ app
           });
         }
       });
-      process.send({ type: 'development-supervisor-ready' });
+      process.send({
+        type: 'development-supervisor-ready',
+        developmentControllerHandoffVersion: 1,
+      });
     }
     app.on('activate', () => {
-      void supervisor.focusActiveGeneration();
+      void supervisor?.focusActiveGeneration();
     });
   })
   .catch((error: unknown) => {

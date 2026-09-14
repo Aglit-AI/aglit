@@ -22,6 +22,10 @@ const entryPoints = {
   ),
   main: path.join(electronDir, 'main.ts'),
   'runtime-supervisor': path.join(electronDir, 'runtime-supervisor.ts'),
+  'runtime-generation-supervisor': path.join(
+    packageDir,
+    'api/src/services/deploy/runtime-generation-supervisor.ts'
+  ),
   preload: path.join(electronDir, 'preload.ts'),
   'preload-session-overlay': path.join(electronDir, 'preload-session-overlay.ts'),
   'preload-screen-overlay': path.join(electronDir, 'preload-screen-overlay.ts'),
@@ -105,6 +109,20 @@ async function build() {
     }
     await esbuild.build({
       entryPoints,
+      plugins: [
+        {
+          name: 'separate-runtime-controller',
+          setup(build) {
+            build.onResolve(
+              { filter: /^\.\.\/api\/src\/services\/deploy\/runtime-generation-supervisor$/ },
+              args =>
+                args.importer === path.join(electronDir, 'runtime-supervisor.ts')
+                  ? { path: './runtime-generation-supervisor.js', external: true }
+                  : undefined
+            );
+          },
+        },
+      ],
       bundle: true,
       platform: 'node',
       target: 'node20',

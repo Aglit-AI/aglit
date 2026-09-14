@@ -40,19 +40,26 @@ acceptance gate; compiler and syntax checks do not prove that journey.
 
 ### Development controller adoption
 
-The existing development launcher validates the replacement controller within the
-watcher's immutable build root before forwarding a runtime replacement. After
-successful runtime selection it updates its own restart entry. When controller
-bytes changed, it uses the existing authenticated `restart-supervisor` endpoint,
-first checking that SDK status identifies its exact controller PID. Automatic
-restart is refused when a live desktop publisher exists: its BrowserWindow belongs
-to the controller's Electron process, so skipping lifecycle cleanup does not prove
-that renderer can survive process exit. The endpoint preserves runtime generation
-children; the watcher receives success only after the selected controller reports
-readiness. A failed or uncertain handoff
-reports failure and retains the newly selected restart entry, never silently
-relaunching the original controller build. No production runtime is restarted by
-this development path.
+The development launcher validates the replacement controller within the watcher's
+immutable build root, then uses the exact child IPC channel for controller adoption.
+A controller must advertise `developmentControllerHandoffVersion >= 1`; there is no
+process-restart branch for legacy controllers or live publishers.
+
+The existing supervisor service is also built as a separate module without Electron
+bootstrap side effects. The bootstrap imports that sibling module instead of bundling
+its implementation. Adoption requires unchanged bootstrap bytes: capture handlers or
+other Electron-owner changes cannot be reported as loaded by swapping only the service. The current Electron owner loads that module and exercises its existing
+read-only standby startup on an ephemeral loopback port. Only after standby succeeds
+does it persist/freeze the old writer and release listener admission. Active HTTP and
+WebSocket connections are not forcibly closed. The replacement service adopts the
+final durable revision, stable ports and the exact existing publisher lifecycle;
+the Electron process, BrowserWindow, IPC handlers and runtime children stay alive.
+New requests on retained connections delegate to the replacement after readiness,
+while previously dispatched requests finish with their existing owner.
+
+The watcher receives success only after replacement startup completes. Failure is
+reported without process termination or substitution of an older controller entry.
+No production controller is changed by this development-only IPC path.
 
 ```mermaid
 sequenceDiagram
@@ -64,11 +71,12 @@ sequenceDiagram
   L->>C: Replace development generation
   C-->>L: Runtime selection succeeded
   L->>L: Select replacement controller entry
-  L->>L: Refuse automatic restart if publisher is alive
-  L->>C: Authenticated preserving restart (if bytes changed and no publisher)
-  C->>C: Persist state; retain runtime generation children
-  L->>C: Relaunch selected controller
-  C-->>L: Controller ready with adopted state
+  L->>C: IPC controller adoption (supported owners only)
+  C->>C: Preflight replacement through read-only standby
+  C->>C: Persist/freeze old writer; release listener admission
+  Note over C: Keep Electron, publisher and existing consumers alive
+  C->>C: Start replacement with shared publisher lifecycle
+  C-->>L: Replacement ready; retained requests drain
   L-->>W: Replacement succeeded
 ```
 

@@ -242,6 +242,7 @@ let relaunchCount = 0;
 let relaunchWindowStartMs = 0;
 let pendingGeneration = null;
 let pendingControllerReady = null;
+let controllerHandoffVersion = 0;
 
 const sendToWatcher = message => {
   if (process.connected) process.send?.(message);
@@ -267,21 +268,46 @@ const prepareControllerReplacement = request => {
   ) {
     throw new Error('Replacement controller must belong to the existing development build root');
   }
-  const controllerBytes = fs.readFileSync(controllerPath);
-  if (!controllerBytes.length) throw new Error('Replacement controller is empty');
+  const bootstrapBytes = fs.readFileSync(controllerPath);
+  if (!bootstrapBytes.length || !bootstrapBytes.equals(fs.readFileSync(args[0]))) {
+    throw new Error(
+      'Electron owner bootstrap changed; in-process controller adoption is unavailable'
+    );
+  }
+  const modulePath = fs.realpathSync(
+    path.join(path.dirname(controllerPath), 'runtime-generation-supervisor.js')
+  );
+  if (path.dirname(modulePath) !== path.dirname(controllerPath)) {
+    throw new Error('Controller service must belong to the selected immutable build');
+  }
+  const controllerBytes = fs.readFileSync(modulePath);
+  if (!controllerBytes.length) throw new Error('Replacement controller service is empty');
   return {
     id: request.id,
     controllerPath,
-    changed: !controllerBytes.equals(fs.readFileSync(args[0])),
+    changed: !controllerBytes.equals(
+      fs.readFileSync(path.join(path.dirname(args[0]), 'runtime-generation-supervisor.js'))
+    ),
   };
 };
 
 const handleControllerMessage = async (child, message) => {
   if (child !== currentChild) return;
-  if (message?.type === 'development-supervisor-ready' && pendingControllerReady) {
+  if (message?.type === 'development-supervisor-ready') {
+    controllerHandoffVersion = Number(message.developmentControllerHandoffVersion) || 0;
+  }
+  if (
+    message?.type === 'development-controller-result' &&
+    message.id === pendingControllerReady?.id
+  ) {
     const completed = pendingControllerReady;
     pendingControllerReady = null;
-    sendToWatcher(completed);
+    sendToWatcher(
+      message.success === true
+        ? completed
+        : { ...completed, success: false, error: message.error || 'Controller handoff failed' }
+    );
+    return;
   }
   if (message?.type !== 'development-generation-result' || message.id !== pendingGeneration?.id) {
     sendToWatcher(message);
@@ -302,28 +328,25 @@ const handleControllerMessage = async (child, message) => {
   }
   pendingControllerReady = message;
   try {
-    if (!env.AGLIT_USER_DATA_PATH) throw new Error('Development user data path is required');
-    const { createLocalClient } = require('../../sdk/dist');
-    const client = createLocalClient({
-      configPath: path.join(env.AGLIT_USER_DATA_PATH, 'ipc', 'sdk-ipc.json'),
-      timeoutMs: 10000,
-    });
-    const status = await client.GET('/__aglit/deploy/status');
-    if (status.data?.supervisor?.process?.pid !== child.pid) {
-      throw new Error('SDK configuration does not target the owned development controller');
+    // Preserve the live-publisher restart guard: there is no process-restart
+    // branch, including for legacy controllers. The exact IPC child keeps its
+    // Electron owner while preflighting and adopting the replacement service.
+    if (controllerHandoffVersion < 1 || !child.connected) {
+      throw new Error('Controller does not support publisher-preserving standby handoff');
     }
-    // Electron owns publisher BrowserWindows even when explicit lifecycle cleanup
-    // is skipped. Do not mistake preserved generation children for proof that an
-    // in-process publisher survives controller exit.
-    if (status.data?.supervisor?.persistentPublisher?.alive) {
-      throw new Error('Live desktop publisher prevents automatic controller restart');
-    }
-    // This endpoint persists state and preserves generation children. The exit
-    // handler then starts the selected controller, not the original entry.
-    const restarted = await client.POST('/__aglit/deploy/restart-supervisor');
-    if (restarted.error || restarted.data?.success !== true) {
-      throw new Error('Development controller rejected the preserving restart');
-    }
+    child.send(
+      {
+        type: 'replace-development-controller',
+        id: message.id,
+        entryPath: replacement.controllerPath,
+      },
+      error => {
+        if (error && pendingControllerReady?.id === message.id) {
+          pendingControllerReady = null;
+          sendToWatcher({ ...message, success: false, error: error.message });
+        }
+      }
+    );
   } catch (error) {
     // Keep the selected entry even on transport uncertainty; never silently
     // substitute old controller bytes after a successful runtime selection.
@@ -370,6 +393,15 @@ function spawnElectron() {
   });
   console.log(`[launch-electron] Spawned Electron pid=${currentChild.pid ?? 'unknown'}`);
   currentChild.on('exit', (code, signal) => {
+    controllerHandoffVersion = 0;
+    if (pendingControllerReady) {
+      sendToWatcher({
+        ...pendingControllerReady,
+        success: false,
+        error: 'Controller owner exited before handoff readiness',
+      });
+      pendingControllerReady = null;
+    }
     if (pendingGeneration) {
       sendToWatcher({
         type: 'development-generation-result',
