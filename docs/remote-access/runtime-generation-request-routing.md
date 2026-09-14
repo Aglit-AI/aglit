@@ -1,5 +1,43 @@
 # Runtime generation request routing
 
+## Promoted bundle recovery
+
+Immutable macOS promotion can leave `/Applications/Aglit AI.app` unchanged to avoid
+blocking streams on a synchronous copy. Missing-active recovery therefore uses the
+selected generation's app path. It must not substitute the canonical installation,
+prefer an older successful health probe, or skip a missing selected directory.
+A pending bootstrap candidate can be adopted only when it uses that same app path.
+Packaged macOS launch checks require a readable, nonempty `app.asar` before spawning;
+`app.asar.unpacked` plus a surviving executable is not an Electron application.
+Development Electron launches with an explicit entry point retain their existing path.
+
+The managed deployer verifies the archive before atomically replacing its existing
+`current/*.app-path` marker. Retention protects that marker even after all runtime
+processes exit and a newer unpromoted bundle exists. If a selected archive is missing
+or empty, retention stops before deleting any alternatives. This is a containment
+check, not evidence identifying the process that originally removed an archive.
+It does not restore deleted bytes or authorize rollback to another version.
+Both managed rollout adapters require `immutableBundleRecoveryVersion >= 1` from
+the existing supervisor capability contract. An older controller remains subject
+to the existing explicit maintenance gate; a runtime-only promotion cannot claim
+to have installed this supervisor repair.
+
+```mermaid
+flowchart TD
+  P[Promote immutable bundle] --> V[Verify archive and atomically update current marker]
+  V --> C[Runtime exits]
+  C --> R[Select persisted generation path]
+  R --> A{Selected archive readable and nonempty?}
+  A -->|Yes| S[Spawn same bundle with shared user data and proxy configuration]
+  A -->|No| E[Report bundle failure without canonical substitution]
+  V --> K[Retention preserves selected bundle without live PID]
+```
+
+Validation for this repair uses a focused supervisor typecheck/build and managed
+script syntax checks. Per the task's validation constraint, it adds or changes no
+unit tests. Real crash recovery with an original proxied session remains a separate
+acceptance gate; compiler and syntax checks do not prove that journey.
+
 The stable supervisor has one promoted-generation pointer. Every new HTTP, websocket, SDK, MCP,
 task, stream, and input request follows that pointer. The 60-second swap grace is a minimum,
 not permission to stop a generation that still owns a live native provider. Detached providers

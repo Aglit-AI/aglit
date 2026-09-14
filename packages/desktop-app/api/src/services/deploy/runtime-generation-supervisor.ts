@@ -1605,13 +1605,23 @@ export const resolveBundledPackageResourcesRootForAppPath = (
     ? path.join(appPath, 'Contents', 'Resources', 'workspaces')
     : path.resolve(runtimeRoot, '..', 'workspaces');
 
-const assertLaunchableAppPath = (appPath: string): void => {
+const assertLaunchableAppPath = (appPath: string, developmentEntryPath?: string): void => {
   if (appPath.endsWith('.app') && !fs.existsSync(appPath)) {
     throw new Error(`Generation app bundle does not exist: ${appPath}`);
   }
   const executablePath = resolveAppExecutable(appPath);
   if (!fs.existsSync(executablePath)) {
     throw new Error(`Generation executable does not exist: ${executablePath}`);
+  }
+  if (appPath.endsWith('.app') && !developmentEntryPath) {
+    const archive = path.join(appPath, 'Contents', 'Resources', 'app.asar');
+    // app.asar.unpacked alone cannot bootstrap Electron. Fail before creating a child,
+    // even when the executable and the containing immutable directory survived.
+    const stat = fs.statSync(archive, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.size === 0) {
+      throw new Error(`Generation application archive is missing or empty: ${archive}`);
+    }
+    fs.accessSync(archive, fs.constants.R_OK);
   }
 };
 
@@ -2909,7 +2919,10 @@ export class RuntimeGenerationSupervisor {
     }
     const id = options.id || `gen-${Date.now().toString(36)}`;
     const appPath = options.appPath || this.appPath;
-    assertLaunchableAppPath(appPath);
+    assertLaunchableAppPath(
+      appPath,
+      options.developmentEntryPath ?? this.options.developmentEntryPath
+    );
     const executablePath = resolveAppExecutable(appPath);
     const runtimeRoot = this.options.developmentEntryPath
       ? process.env.AGLIT_RUNTIME_ROOT || resolveRuntimeRootForAppPath(appPath)
@@ -3122,18 +3135,19 @@ export class RuntimeGenerationSupervisor {
   }
 
   private selectRecoverySeedGeneration(): RuntimeGeneration | null {
-    const generations = Object.values(this.state.generations)
-      .filter(generation => generation.appPath && fs.existsSync(generation.appPath))
-      .sort((a, b) => {
-        const aHealthy = a.lastHealth?.ok ? 1 : 0;
-        const bHealthy = b.lastHealth?.ok ? 1 : 0;
-        if (aHealthy !== bHealthy) {
-          return bHealthy - aHealthy;
-        }
-        const aTime = a.promotedAt ?? a.startedAt ?? 0;
-        const bTime = b.promotedAt ?? b.startedAt ?? 0;
-        return bTime - aTime;
-      });
+    const selected = this.state.activeGenerationId
+      ? this.state.generations[this.state.activeGenerationId]
+      : null;
+    if (selected) {
+      return selected;
+    }
+    // Missing files are a recovery failure, never permission to select older code.
+    // Promotion order is authoritative; a stale successful health probe is not.
+    const generations = Object.values(this.state.generations).sort((a, b) => {
+      const aTime = a.promotedAt ?? 0;
+      const bTime = b.promotedAt ?? 0;
+      return bTime - aTime || b.startedAt - a.startedAt;
+    });
     return generations[0] ?? null;
   }
 
@@ -3203,10 +3217,16 @@ export class RuntimeGenerationSupervisor {
     const recoveryBaselineActiveId = this.state.activeGenerationId;
     this.activeRecoveryPromise = (async () => {
       const seed = this.selectRecoverySeedGeneration();
-      const recoveryAppPath = shouldInstallManagedAppViaCanonicalPath(this.appPath, this.appPath)
-        ? this.appPath
-        : seed?.appPath || this.appPath;
-      const existingCandidate = this.selectExistingBootstrapCandidate();
+      // Immutable promotion intentionally leaves the canonical installation unchanged.
+      // A selected generation must never be replaced by that potentially stale copy.
+      const recoveryAppPath = seed?.appPath || this.appPath;
+      const bootstrapCandidate = this.selectExistingBootstrapCandidate();
+      const existingCandidate =
+        bootstrapCandidate &&
+        normalizePathForCompare(bootstrapCandidate.appPath) ===
+          normalizePathForCompare(recoveryAppPath)
+          ? bootstrapCandidate
+          : null;
       const generation =
         existingCandidate ??
         (await this.spawnGeneration({
@@ -3450,8 +3470,13 @@ export class RuntimeGenerationSupervisor {
         `[DeploySupervisor] Active generation ${failedGeneration.id} ${reason}; restarting from ${failedGeneration.appPath}`
       );
 
-      if (!failedGeneration.developmentEntryPath) {
-        await prewarmRuntimeBundleForRecovery(failedGeneration.appPath || this.appPath);
+      const recoveryAppPath = failedGeneration.appPath || this.appPath;
+      assertLaunchableAppPath(
+        recoveryAppPath,
+        failedGeneration.developmentEntryPath ?? this.options.developmentEntryPath
+      );
+      if (!failedGeneration.developmentEntryPath && !this.options.developmentEntryPath) {
+        await prewarmRuntimeBundleForRecovery(recoveryAppPath);
       }
 
       const current = this.getActiveGeneration();
@@ -5343,6 +5368,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             managedChromeExtensionReadinessVersion: 2,
             // Version 2 includes native Windows archive staging outside Electron's ASAR layer.
             activeWorkCutoverContinuityVersion: 2,
+            immutableBundleRecoveryVersion: 1,
           },
           process: {
             pid: process.pid,

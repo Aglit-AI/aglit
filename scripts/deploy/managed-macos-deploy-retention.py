@@ -174,6 +174,11 @@ def current_references(root):
         value = marker.read_text().strip()
         if not value or not Path(value).is_absolute() or not Path(value).exists():
             raise RuntimeError("Invalid current deployment marker: " + str(marker))
+        # A directory and executable can survive a partial bundle deletion. Never
+        # prune alternatives when the selected restart payload is already damaged.
+        archive = Path(value) / 'Contents/Resources/app.asar'
+        if not archive.is_file() or archive.stat().st_size == 0:
+            raise RuntimeError('Selected deployment archive is missing or empty: ' + str(archive))
         values.extend((value, str(Path(value).resolve())))
     return "\n".join(values)
 

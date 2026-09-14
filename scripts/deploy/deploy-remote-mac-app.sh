@@ -5324,6 +5324,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
+        and int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 1
     )
 
 def reap_supervisor(vm_name, remote_port, force=False):
@@ -6988,7 +6989,9 @@ done''',
                     f'''
 set -e
 mkdir -p {q(deploy_root)}/current
-printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+test -s {q(os.path.join(generation_app_path, 'Contents', 'Resources', 'app.asar'))}
+printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))}
+mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
                     ''',
                     timeout=20,
                 )
@@ -7066,7 +7069,9 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                         vm_name,
                         f'''set -e
 mkdir -p {q(deploy_root)}/current
-printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+test -s {q(os.path.join(generation_app_path, 'Contents', 'Resources', 'app.asar'))}
+printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))}
+mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
                         ''',
                         timeout=20,
                     )
@@ -10164,6 +10169,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
+        and int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 1
     )
 
 def reap_supervisor(vm_name, remote_port, force=False):
@@ -11813,7 +11819,9 @@ done''',
                     f'''
 set -e
 mkdir -p {q(deploy_root)}/current
-printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+test -s {q(os.path.join(generation_app_path, 'Contents', 'Resources', 'app.asar'))}
+printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))}
+mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
                     ''',
                     timeout=20,
                 )
@@ -11891,7 +11899,9 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                         vm_name,
                         f'''set -e
 mkdir -p {q(deploy_root)}/current
-printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+test -s {q(os.path.join(generation_app_path, 'Contents', 'Resources', 'app.asar'))}
+printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))}
+mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
                         ''',
                         timeout=20,
                     )
