@@ -78,7 +78,8 @@ else:
  gp.write_text(json.dumps(grant,indent=2));os.chmod(gp,0o600)
  ak.write_text("\\n".join(lines)+"\\n")
 os.chmod(ak,0o600)
-print(json.dumps({"success":True,"hostKey":hostkey,"sourceIp":source[0],"revoked":c["revoke"]}))
+print(json.dumps({"success":True,"hostKey":hostkey,"sourceIp":source[0],"revoked":c["revoke"],
+ "allowRepair":False if c["revoke"] else grant["allowRepair"]}))
 '''
 
     def guest_setup():
@@ -120,4 +121,4 @@ print "{\"success\":true}\n";
         return
     transport.configure(guest_ip, runtime_user, result['hostKey'])
     print(json.dumps({'success': True, 'targetDeviceId': args.target_device_id,
-        'managerDeviceId': args.manager_device_id, 'allowRepair': args.allow_repair, 'proof': transport.verify()}))
+        'managerDeviceId': args.manager_device_id, 'allowRepair': result['allowRepair'], 'proof': transport.verify()}))
