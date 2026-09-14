@@ -874,7 +874,7 @@ export class TaskTool extends BaseTool {
                   focus: args.focus === true,
                   author: { kind: 'agent', id: manager.agentId, displayName: managerProfile.name },
                 });
-              return this.createSuccessResult(
+              const continuationResult = this.createSuccessResult(
                 {
                   success: true,
                   action: 'continue',
@@ -886,10 +886,9 @@ export class TaskTool extends BaseTool {
                   task: await this.taskService.getTaskForExecution(task.id),
                   ...(continued ? { runId: continued.runId } : {}),
                 },
-                continued
-                  ? 'Manager follow-up sent to the existing employee task session.'
-                  : 'The existing employee task session could not be continued.'
+                'The existing employee task session could not be continued.'
               );
+              return continued ? { ...continuationResult, content: [] } : continuationResult;
             }
             // The control request's audit session is never the employee task run.
             args.session_id = run.chatSessionId;

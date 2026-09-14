@@ -58,17 +58,6 @@ export function scopeEmployeeTaskResult(
   };
   return {
     ...result,
-    ...(chatPath
-      ? {
-          content: [
-            ...(Array.isArray(result.content) ? result.content : []),
-            {
-              type: 'text' as const,
-              text: `Employee task conversation: [Open task chat](${chatPath}). Keep progress and follow-ups in this existing conversation.`,
-            },
-          ],
-        }
-      : {}),
     // Employee metadata must not become ambient manager task/session/stream identity.
     _meta: {
       toolName: 'p1_task',
