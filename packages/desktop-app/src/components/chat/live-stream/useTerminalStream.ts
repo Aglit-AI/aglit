@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
@@ -346,6 +346,33 @@ export function useTerminalStream({
   const inputDispatchSequenceRef = useRef(0);
   const isRemoteTerminalSurface = metadataRecord?.surface === 'remote-device-terminal';
 
+  // Input ownership is independent of the SSE connection. An old HTTP completion
+  // must never drain a replacement terminal's queue or reset its in-flight state.
+  const inputOwner = useMemo(
+    () => ({
+      enabled,
+      sessionId,
+      streamId,
+      terminalSessionId: resolvedTerminalSessionId,
+      agentId: resolvedAgentId,
+      scope: explicitScope,
+    }),
+    [enabled, sessionId, streamId, resolvedTerminalSessionId, resolvedAgentId, explicitScope]
+  );
+  const activeInputOwnerRef = useRef<typeof inputOwner | null>(null);
+  useLayoutEffect(() => {
+    activeInputOwnerRef.current = inputOwner;
+    return () => {
+      activeInputOwnerRef.current = null;
+      if (pendingInputFlushTimerRef.current !== null) {
+        clearTimeout(pendingInputFlushTimerRef.current);
+        pendingInputFlushTimerRef.current = null;
+      }
+      pendingInputBufferRef.current = '';
+      inputSendInFlightRef.current = false;
+    };
+  }, [inputOwner]);
+
   // Connect to terminal SSE stream
   useEffect(() => {
     if (!enabled || !resolvedTerminalSessionId) {
@@ -406,7 +433,11 @@ export function useTerminalStream({
       )}/stream`;
       const baseUrl = getApiUrl(terminalStreamPath);
       const query = new URLSearchParams();
-      const remoteTerminalQuery = buildRemoteTerminalQuery(sessionId, resolvedAgentId, explicitScope);
+      const remoteTerminalQuery = buildRemoteTerminalQuery(
+        sessionId,
+        resolvedAgentId,
+        explicitScope
+      );
       for (const [key, value] of Object.entries(remoteTerminalQuery)) {
         query.set(key, value);
       }
@@ -701,7 +732,14 @@ export function useTerminalStream({
         abortControllerRef.current = null;
       }
     };
-  }, [enabled, resolvedTerminalSessionId, sessionId, resolvedAgentId, hideUserActionsFromAgent, explicitScope]);
+  }, [
+    enabled,
+    resolvedTerminalSessionId,
+    sessionId,
+    resolvedAgentId,
+    hideUserActionsFromAgent,
+    explicitScope,
+  ]);
 
   // Update content ref when content changes
   useEffect(() => {
@@ -720,6 +758,7 @@ export function useTerminalStream({
   }, []);
 
   const flushPendingTerminalInput = useCallback(() => {
+    if (activeInputOwnerRef.current !== inputOwner || !enabled) return;
     clearPendingInputFlushTimer();
     if (inputSendInFlightRef.current || !resolvedTerminalSessionId) {
       return;
@@ -729,6 +768,30 @@ export function useTerminalStream({
     if (!input) {
       return;
     }
+
+    const requiresRemoteScope =
+      isPublicRemoteTerminalSurface() ||
+      isRemoteTerminalSurface ||
+      Boolean(explicitScope.deviceId || explicitScope.workspaceId);
+    const explicitAgentId = (extractAgentId(metadataRecord) ?? agentId)?.trim();
+    if (
+      requiresRemoteScope &&
+      (!explicitScope.deviceId?.trim() ||
+        !explicitScope.workspaceId?.trim() ||
+        !sessionId.trim() ||
+        !explicitAgentId)
+    ) {
+      pendingInputBufferRef.current = '';
+      console.warn('[TerminalStream] Refusing input without explicit remote terminal scope');
+      return;
+    }
+    const inputScope = requiresRemoteScope
+      ? {
+          ...buildRemoteWorkspaceAuthQuery(explicitScope),
+          sessionId: sessionId.trim(),
+          agentId: explicitAgentId!,
+        }
+      : {};
 
     pendingInputBufferRef.current = '';
     inputSendInFlightRef.current = true;
@@ -756,10 +819,11 @@ export function useTerminalStream({
         input: {
           windowId: resolvedTerminalSessionId,
           input,
-          ...buildRemoteTerminalQuery(sessionId, resolvedAgentId, explicitScope),
+          ...inputScope,
         },
       })
       .then(() => {
+        if (activeInputOwnerRef.current !== inputOwner) return;
         if (isRemoteTerminalSurface) {
           updateRemoteTerminalDebug({
             lastInputSent: attempt,
@@ -768,6 +832,7 @@ export function useTerminalStream({
         }
       })
       .catch((error: unknown) => {
+        if (activeInputOwnerRef.current !== inputOwner) return;
         if (isRemoteTerminalSurface) {
           updateRemoteTerminalDebug({
             lastInputError: {
@@ -779,6 +844,7 @@ export function useTerminalStream({
         console.warn('[TerminalStream] Failed to send terminal input:', error);
       })
       .finally(() => {
+        if (activeInputOwnerRef.current !== inputOwner) return;
         inputSendInFlightRef.current = false;
         if (pendingInputBufferRef.current.length > 0) {
           pendingInputFlushTimerRef.current = setTimeout(() => {
@@ -793,18 +859,15 @@ export function useTerminalStream({
     sessionId,
     resolvedAgentId,
     explicitScope,
+    metadataRecord,
+    agentId,
+    enabled,
+    inputOwner,
   ]);
-
-  useEffect(
-    () => () => {
-      clearPendingInputFlushTimer();
-      pendingInputBufferRef.current = '';
-    },
-    [clearPendingInputFlushTimer]
-  );
 
   const sendInput = useCallback(
     (data: string) => {
+      if (activeInputOwnerRef.current !== inputOwner || !enabled) return;
       const sequence = inputSendSequenceRef.current + 1;
       inputSendSequenceRef.current = sequence;
       const attempt = {
@@ -863,7 +926,14 @@ export function useTerminalStream({
         }, TERMINAL_INPUT_BATCH_DELAY_MS);
       }
     },
-    [flushPendingTerminalInput, isRemoteTerminalSurface, resolvedTerminalSessionId, sessionId]
+    [
+      flushPendingTerminalInput,
+      isRemoteTerminalSurface,
+      resolvedTerminalSessionId,
+      sessionId,
+      inputOwner,
+      enabled,
+    ]
   );
 
   const resize = useCallback(
