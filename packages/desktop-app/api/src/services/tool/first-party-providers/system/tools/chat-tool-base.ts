@@ -12,7 +12,6 @@ import {
 } from '../../../../chat/chat-orchestrator-service';
 import {
   appendSessionTimelineEntry,
-  hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
 } from '../../../../chat/session-timeline-log';
 import { PathManager } from '../../../../../utils/path-manager';
@@ -137,34 +136,8 @@ export abstract class ChatInvocationTool extends BaseTool {
     sessionId: string
   ): { agentId: string; sessionPath: string } | null {
     const directSessionPath = this.getSessionPath(agentId, sessionId);
-    const legacySessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
-    if (fs.existsSync(legacySessionPath)) {
-      if (!fs.existsSync(directSessionPath) || !hasSessionTimelineEntries(directSessionPath)) {
-        return { agentId, sessionPath: legacySessionPath };
-      }
-    }
     if (fs.existsSync(directSessionPath)) {
       return { agentId, sessionPath: directSessionPath };
-    }
-    if (fs.existsSync(legacySessionPath)) {
-      return { agentId, sessionPath: legacySessionPath };
-    }
-    const agentsRoot = path.join(PathManager.getUserDataPath(), 'agents');
-    try {
-      const matchingAgentId = fs.readdirSync(agentsRoot, { withFileTypes: true }).find(entry => {
-        if (!entry.isDirectory() || entry.name === agentId) {
-          return false;
-        }
-        return fs.existsSync(path.join(agentsRoot, entry.name, 'sessions', sessionId));
-      })?.name;
-      if (matchingAgentId) {
-        return {
-          agentId: matchingAgentId,
-          sessionPath: path.join(agentsRoot, matchingAgentId, 'sessions', sessionId),
-        };
-      }
-    } catch {
-      // Fall through to the standard not-found behavior.
     }
     return null;
   }
