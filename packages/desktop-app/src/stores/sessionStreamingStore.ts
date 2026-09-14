@@ -293,9 +293,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         session?.hasPendingApproval !== true;
       const managerRunActive = Boolean(
         !waitingForClarification &&
-          ((session?.status === 'active' && session?.prewarm !== true) ||
-            session?.messageStreamActive ||
-            session?.hasPendingApproval)
+        ((session?.status === 'active' && session?.prewarm !== true) ||
+          session?.messageStreamActive ||
+          session?.hasPendingApproval)
       );
       return deriveSessionActivityState(undefined, {
         optimisticRunActive: options?.optimisticRunActive === true || managerRunActive,
@@ -542,9 +542,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
 
         for (const sessionId of recentlyEnded) {
           if (
-            isDurablyUnfinishedExecutionStatus(
-              reconciledActiveSessions[sessionId]?.executionStatus
-            )
+            isDurablyUnfinishedExecutionStatus(reconciledActiveSessions[sessionId]?.executionStatus)
           ) {
             continue;
           }
@@ -646,7 +644,6 @@ const buildRemoteScopeSignature = (
     authReady: state.authReady,
     workspaceId: state.workspaceId ?? state.activeContext?.workspaceId ?? null,
     deviceId: state.deviceId ?? state.activeContext?.deviceId ?? null,
-    resolvedAgentId: state.activeContext?.resolvedAgentId ?? null,
   });
 
 const subscribeRemoteScopeChanges = () => {
