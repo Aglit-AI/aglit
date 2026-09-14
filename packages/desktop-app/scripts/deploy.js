@@ -3945,7 +3945,11 @@ function buildManagedMacBundleArtifacts({
   if (reuseManagedFastPathArtifacts) {
     log('Skipping build-api; fast-path API artifacts are already prepared.');
   } else if (shouldRunManagedDesktopTarget('build-api', changedFiles)) {
-    run('pnpm run build:api:raw', { env, cwd: DESKTOP_APP_DIR });
+    // Packaged runtimes discard declarations; match the managed runtime-only build.
+    run('pnpm run build:api:raw', {
+      env: { ...env, AGLIT_SKIP_API_DECLARATIONS: '1' },
+      cwd: DESKTOP_APP_DIR,
+    });
   } else {
     log('Skipping build-api; no relevant tracked changes for managed rollout.');
   }
