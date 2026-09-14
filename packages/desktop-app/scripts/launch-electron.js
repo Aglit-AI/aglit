@@ -240,6 +240,91 @@ let currentChild = null;
 let isShuttingDown = false;
 let relaunchCount = 0;
 let relaunchWindowStartMs = 0;
+let pendingGeneration = null;
+let pendingControllerReady = null;
+
+const sendToWatcher = message => {
+  if (process.connected) process.send?.(message);
+};
+
+// The watcher owns immutable builds; the launcher owns which controller is
+// restarted. Keep that pointer in step with a successful runtime replacement.
+const prepareControllerReplacement = request => {
+  if (!isDevMode || !autoRelaunchEnabled || pendingGeneration || pendingControllerReady) {
+    throw new Error('Development controller replacement is unavailable or already pending');
+  }
+  const entryPath = fs.realpathSync(request.entryPath);
+  const controllerPath = fs.realpathSync(
+    path.join(path.dirname(entryPath), 'runtime-supervisor.js')
+  );
+  const generationRoot = path.resolve(path.dirname(args[0]), '../../..');
+  const relative = path.relative(generationRoot, controllerPath);
+  if (
+    path.basename(entryPath) !== 'main.js' ||
+    !relative ||
+    relative.startsWith('..') ||
+    path.isAbsolute(relative)
+  ) {
+    throw new Error('Replacement controller must belong to the existing development build root');
+  }
+  const controllerBytes = fs.readFileSync(controllerPath);
+  if (!controllerBytes.length) throw new Error('Replacement controller is empty');
+  return {
+    id: request.id,
+    controllerPath,
+    changed: !controllerBytes.equals(fs.readFileSync(args[0])),
+  };
+};
+
+const handleControllerMessage = async (child, message) => {
+  if (child !== currentChild) return;
+  if (message?.type === 'development-supervisor-ready' && pendingControllerReady) {
+    const completed = pendingControllerReady;
+    pendingControllerReady = null;
+    sendToWatcher(completed);
+  }
+  if (message?.type !== 'development-generation-result' || message.id !== pendingGeneration?.id) {
+    sendToWatcher(message);
+    return;
+  }
+  const replacement = pendingGeneration;
+  pendingGeneration = null;
+  if (message.success === false) {
+    sendToWatcher(message);
+    return;
+  }
+  // Never relaunch the old controller after its build becomes retirement-eligible.
+  args[0] = replacement.controllerPath;
+  env.AGLIT_ELECTRON_DIST_DIR = path.resolve(path.dirname(args[0]), '../..');
+  if (!replacement.changed) {
+    sendToWatcher(message);
+    return;
+  }
+  pendingControllerReady = message;
+  try {
+    if (!env.AGLIT_USER_DATA_PATH) throw new Error('Development user data path is required');
+    const { createLocalClient } = require('../../sdk/dist');
+    const client = createLocalClient({
+      configPath: path.join(env.AGLIT_USER_DATA_PATH, 'ipc', 'sdk-ipc.json'),
+      timeoutMs: 10000,
+    });
+    const status = await client.GET('/__aglit/deploy/status');
+    if (status.data?.supervisor?.process?.pid !== child.pid) {
+      throw new Error('SDK configuration does not target the owned development controller');
+    }
+    // This existing endpoint persists state and preserves children and publisher.
+    // The exit handler then starts the selected controller, not the original entry.
+    const restarted = await client.POST('/__aglit/deploy/restart-supervisor');
+    if (restarted.error || restarted.data?.success !== true) {
+      throw new Error('Development controller rejected the preserving restart');
+    }
+  } catch (error) {
+    // Keep the selected entry even on transport uncertainty; never silently
+    // substitute old controller bytes after a successful runtime selection.
+    pendingControllerReady = null;
+    sendToWatcher({ ...message, success: false, error: error.message });
+  }
+};
 
 function resetRelaunchWindowIfNeeded(nowMs) {
   const WINDOW_MS = 30_000;
@@ -268,13 +353,26 @@ function spawnElectron() {
       `AGLIT_DEPLOY_GENERATION_ID=${env.AGLIT_DEPLOY_GENERATION_ID || ''}`
   );
   currentChild = spawn(electronBin, args, {
-    stdio: process.send ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit', env,
+    stdio: process.send ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit',
+    env,
   });
-  currentChild.on('message', message => {
-    if (process.connected) process.send?.(message);
+  const child = currentChild;
+  child.on('message', message => {
+    void handleControllerMessage(child, message).catch(error => {
+      console.error(`[launch-electron] Controller handoff failed: ${error.message}`);
+    });
   });
   console.log(`[launch-electron] Spawned Electron pid=${currentChild.pid ?? 'unknown'}`);
   currentChild.on('exit', (code, signal) => {
+    if (pendingGeneration) {
+      sendToWatcher({
+        type: 'development-generation-result',
+        id: pendingGeneration.id,
+        success: false,
+        error: 'Controller exited before runtime replacement was acknowledged',
+      });
+      pendingGeneration = null;
+    }
     console.log(
       `[launch-electron] Electron exited code=${code ?? 'null'} signal=${signal ?? 'null'}`
     );
@@ -301,7 +399,32 @@ function shutdown(signal) {
 
 process.on('exit', releaseDevLauncherLock);
 process.on('message', message => {
-  if (currentChild?.connected) currentChild.send(message);
+  if (message?.type === 'replace-development-generation') {
+    try {
+      if (!currentChild?.connected) throw new Error('Development controller is disconnected');
+      pendingGeneration = prepareControllerReplacement(message);
+    } catch (error) {
+      sendToWatcher({
+        type: 'development-generation-result',
+        id: message.id,
+        success: false,
+        error: error.message,
+      });
+      return;
+    }
+  }
+  if (currentChild?.connected)
+    currentChild.send(message, error => {
+      if (error && message?.id === pendingGeneration?.id) {
+        pendingGeneration = null;
+        sendToWatcher({
+          type: 'development-generation-result',
+          id: message.id,
+          success: false,
+          error: error.message,
+        });
+      }
+    });
 });
 
 spawnElectron();

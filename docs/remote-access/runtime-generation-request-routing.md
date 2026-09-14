@@ -38,6 +38,41 @@ script syntax checks. Per the task's validation constraint, it adds or changes n
 unit tests. Real crash recovery with an original proxied session remains a separate
 acceptance gate; compiler and syntax checks do not prove that journey.
 
+### Development controller adoption
+
+The existing development launcher validates the replacement controller within the
+watcher's immutable build root before forwarding a runtime replacement. After
+successful runtime selection it updates its own restart entry. When controller
+bytes changed, it uses the existing authenticated `restart-supervisor` endpoint,
+first checking that SDK status identifies its exact controller PID. This handoff
+preserves runtime children and the desktop publisher; the watcher receives success
+only after the selected controller reports readiness. A failed or uncertain handoff
+reports failure and retains the newly selected restart entry, never silently
+relaunching the original controller build. No production runtime is restarted by
+this development path.
+
+```mermaid
+sequenceDiagram
+  participant W as Existing watcher
+  participant L as Development launcher
+  participant C as Controller
+  W->>L: Replace runtime from immutable build
+  L->>L: Validate controller in same build root
+  L->>C: Replace development generation
+  C-->>L: Runtime selection succeeded
+  L->>L: Select replacement controller entry
+  L->>C: Authenticated preserving restart (if bytes changed)
+  C->>C: Persist state; retain children and publisher
+  L->>C: Relaunch selected controller
+  C-->>L: Controller ready with adopted state
+  L-->>W: Replacement succeeded
+```
+
+An already-running legacy launcher does not acquire this behavior merely because
+its source file changed. Its initial adoption must preserve the same runtime and
+publisher ownership boundary; stopping the shared development app is not a valid
+substitute for that handoff.
+
 The stable supervisor has one promoted-generation pointer. Every new HTTP, websocket, SDK, MCP,
 task, stream, and input request follows that pointer. The 60-second swap grace is a minimum,
 not permission to stop a generation that still owns a live native provider. Detached providers
