@@ -3138,7 +3138,7 @@ export class RuntimeAPI {
    */
   async getChat(
     sessionId?: string,
-    agentId?: string,
+    agentId?: string | null,
     options?: GetChatOptions,
     workspaceId?: string | null,
     deviceId?: string | null
@@ -3176,7 +3176,11 @@ export class RuntimeAPI {
     appendNumberParam('messageOffset', options?.messageOffset);
     appendNumberParam('toolExecutionLimit', options?.toolExecutionLimit);
     appendNumberParam('toolExecutionOffset', options?.toolExecutionOffset);
-    const normalizedAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
+    // null explicitly asks the authenticated scoped chat read to resolve ownership;
+    // omitted arguments retain the instance default for existing callers.
+    const normalizedAgentId = normalizeRuntimeAgentId(
+      agentId === undefined ? (this.agentId ?? null) : agentId
+    );
     if (normalizedAgentId) {
       queryParams.set('agentId', normalizedAgentId);
     }
@@ -3190,7 +3194,7 @@ export class RuntimeAPI {
     if (isScopedRemoteAccessRoute && typeof window !== 'undefined') {
       console.debug('[RuntimeAPI] getChat scoped request', {
         sessionId: targetSessionId,
-        agentId: normalizeRuntimeAgentId(agentId ?? this.agentId ?? null),
+        agentId: normalizedAgentId,
         workspaceId: workspaceId ?? null,
         deviceId: deviceId ?? null,
         path: scopedPath,

@@ -1185,7 +1185,6 @@ interface RemoteChatPageProps {
   embeddedPanel?: boolean;
   additionalStreamPreview?: React.ReactNode;
   chatParticipants?: MiniChatDescriptor['participants'];
-  employeeName?: string | null;
   onEmbeddedClose?: () => void;
 }
 
@@ -1196,7 +1195,6 @@ export function RemoteChatPage({
   embeddedPanel = false,
   additionalStreamPreview,
   chatParticipants,
-  employeeName = null,
   onEmbeddedClose,
 }: RemoteChatPageProps = {}) {
   const { t } = useTypedTranslation();
@@ -1298,15 +1296,6 @@ export function RemoteChatPage({
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const dockChats = useWebChatDockStore(state => state.chats);
-  const authenticatedScopeAgentId = resolveAuthenticatedConversationAgentId(
-    remoteResolvedContext,
-    remoteRouteDeviceId,
-    remoteRouteWorkspaceId,
-    {
-      sessionId: remoteRouteSessionId,
-      descriptor: dockChats.find(chat => chat.sessionId === remoteRouteSessionId),
-    }
-  );
   const remoteRouteAgentId = useRemoteRouteStore(state => state.agentId);
   const remoteRouteSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
   const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
@@ -1368,6 +1357,32 @@ export function RemoteChatPage({
   const sessionConversation = useSessionConversationStore(state =>
     sessionIdParam ? state.conversations[sessionIdParam] : undefined
   );
+  // Only an authenticated response for this exact route may fill a missing owner.
+  const [hydratedConversationIdentity, setHydratedConversationIdentity] = useState<{
+    sessionId: string;
+    agentId: string;
+    deviceId: string;
+    workspaceId: string;
+  } | null>(null);
+  const authenticatedScopeAgentId = resolveAuthenticatedConversationAgentId(
+    remoteResolvedContext,
+    remoteRouteDeviceId,
+    remoteRouteWorkspaceId,
+    {
+      sessionId: sessionIdParam,
+      descriptor:
+        hydratedConversationIdentity?.sessionId === sessionIdParam &&
+        hydratedConversationIdentity.deviceId === remoteRouteDeviceId &&
+        hydratedConversationIdentity.workspaceId === remoteRouteWorkspaceId
+          ? hydratedConversationIdentity
+          : dockChats.find(
+              chat =>
+                chat.sessionId === sessionIdParam &&
+                chat.deviceId === remoteRouteDeviceId &&
+                chat.workspaceId === remoteRouteWorkspaceId
+            ),
+    }
+  );
   const [floatingChatViewport, setFloatingChatViewport] = useState(
     () => typeof window !== 'undefined' && isFloatingChatViewport(window)
   );
@@ -1391,25 +1406,27 @@ export function RemoteChatPage({
     const taskId = resolveSessionTaskId(conversationRecord) || null;
     const ticketLabel = ticketLabelFromSession(conversationRecord?.sessionContext);
     const requestedByEmail = requesterEmailFromSession(conversationRecord?.sessionContext);
-    const existing = dockChats.find(chat => chat.sessionId === sessionId);
+    const existing = dockChats.find(
+      chat =>
+        chat.sessionId === sessionId &&
+        chat.deviceId === remoteRouteDeviceId &&
+        chat.workspaceId === effectiveWorkspaceId
+    );
     if (existing) {
-      const resolvedEmployeeName = employeeName?.trim();
       return {
         ...existing,
-        participants: chatParticipants?.length
-          ? chatParticipants
-          : resolvedEmployeeName
-            ? existing.participants.map((participant, index) =>
-                index === 0 ? { ...participant, name: resolvedEmployeeName } : participant
-              )
-            : existing.participants,
         taskId: existing.taskId?.trim() || taskId,
         ticketLabel: existing.ticketLabel?.trim() || ticketLabel,
         requestedByEmail: existing.requestedByEmail?.trim() || requestedByEmail,
       };
     }
-    const agentId = (agent?.id ?? remoteRouteAgentId ?? 'assistant').trim();
-    const participantName = employeeName?.trim() || agent?.name?.trim() || 'Assistant';
+    const ownerAgentId = remoteRouteDeviceId
+      ? authenticatedScopeAgentId
+      : sessionConversation?.agentId;
+    if (!ownerAgentId) return null;
+    const agentId = ownerAgentId;
+    const participantName =
+      sessionConversation?.agentName?.trim() || agent?.name?.trim() || 'Assistant';
     const title = resolveMiniChatTitle(
       conversationRecord?.title,
       conversationRecord?.sessionContext,
@@ -1435,7 +1452,7 @@ export function RemoteChatPage({
     agent?.name,
     dockChats,
     chatParticipants,
-    employeeName,
+    authenticatedScopeAgentId,
     effectiveWorkspaceId,
     remoteRouteAgentId,
     remoteRouteDeviceId,
@@ -5309,9 +5326,14 @@ export function RemoteChatPage({
       setIsInitialSessionSnapshotReady(true);
       return;
     }
-    // A device route must wait for its own authenticated agent resolution. Workspace
-    // defaults and previous employee state cannot identify a chat on another device.
-    if (remoteRouteDeviceId && !sessionAgentId) {
+    // Owner discovery uses the same authenticated chat read, scoped to this device
+    // and workspace. Never substitute the currently selected employee.
+    if (
+      remoteRouteDeviceId &&
+      (!remoteRouteWorkspaceId ||
+        remoteResolvedContext?.deviceId !== remoteRouteDeviceId ||
+        remoteResolvedContext?.workspaceId !== remoteRouteWorkspaceId)
+    ) {
       setIsInitialSessionSnapshotLoading(true);
       setIsInitialSessionSnapshotReady(false);
       return;
@@ -5422,7 +5444,7 @@ export function RemoteChatPage({
         const loadConversation = async (): Promise<SessionConversation | null> => {
           const result = await runtimeApi.getChat(
             sessionIdParam,
-            sessionAgentId ?? undefined,
+            sessionAgentId,
             {
               includeMessages: true,
               // Primary cards are projected as messages. Fetch only the newest tool
@@ -5434,7 +5456,7 @@ export function RemoteChatPage({
               toolExecutionLimit: isAuditMode ? 50 : INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
               toolExecutionOffset: 0,
             },
-            effectiveWorkspaceId,
+            remoteRouteDeviceId ? remoteRouteWorkspaceId : effectiveWorkspaceId,
             remoteRouteDeviceId
           );
           return (
@@ -5488,6 +5510,24 @@ export function RemoteChatPage({
             throw new Error(
               `conversation_identity_mismatch: requested ${sessionIdParam}, received ${loadedSessionId || 'missing'}`
             );
+          }
+          const ownerAgentId = conversation.agentId?.trim();
+          if (
+            !ownerAgentId ||
+            (sessionAgentId && ownerAgentId !== sessionAgentId) ||
+            (conversation.sessionContext?.workspaceId &&
+              remoteRouteWorkspaceId &&
+              conversation.sessionContext.workspaceId !== remoteRouteWorkspaceId)
+          ) {
+            throw new Error('conversation_identity_mismatch: missing or changed primary agent');
+          }
+          if (remoteRouteDeviceId && remoteRouteWorkspaceId) {
+            setHydratedConversationIdentity({
+              sessionId: loadedSessionId,
+              agentId: ownerAgentId,
+              deviceId: remoteRouteDeviceId,
+              workspaceId: remoteRouteWorkspaceId,
+            });
           }
           const normalizedConversation = {
             ...conversation,
@@ -5550,6 +5590,9 @@ export function RemoteChatPage({
   }, [
     sessionIdParam,
     remoteRouteDeviceId,
+    remoteRouteWorkspaceId,
+    remoteResolvedContext?.deviceId,
+    remoteResolvedContext?.workspaceId,
     effectiveWorkspaceId,
     agentId,
     agent?.id,
@@ -5889,24 +5932,20 @@ export function RemoteChatPage({
   const hasHostedExistingChatRoute = Boolean(
     sessionIdParam && isRemoteAccessPagePath(currentPathname)
   );
-  const resolvedAgentId =
-    // Persisted conversation ownership wins over a cached workspace default.
-    // Otherwise a manager-role change can pair the old chat's device with the
-    // new manager's agent and make participant/tool requests fail authorization.
-    normalizePrimaryAssistantAgentId(
-      sessionConversation?.id === sessionIdParam ? sessionConversation.agentId : null
-    ) ??
-    normalizePrimaryAssistantAgentId(
-      initialSessionSnapshot?.id === sessionIdParam ? initialSessionSnapshot.agentId : null
-    ) ??
-    (remoteRouteDeviceId
-      ? authenticatedScopeAgentId
-      : (normalizePrimaryAssistantAgentId(agentId) ??
-        normalizePrimaryAssistantAgentId(remoteRouteSessionInitAgentId) ??
-        normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId ?? null) ??
-        remoteWorkspacePrimaryAssistantAgentId ??
-        (sessionIdParam || hasHostedExistingChatRoute ? 'root-agent' : null) ??
-        null));
+  const resolvedAgentId = remoteRouteDeviceId
+    ? authenticatedScopeAgentId
+    : (normalizePrimaryAssistantAgentId(
+        sessionConversation?.id === sessionIdParam ? sessionConversation.agentId : null
+      ) ??
+      normalizePrimaryAssistantAgentId(
+        initialSessionSnapshot?.id === sessionIdParam ? initialSessionSnapshot.agentId : null
+      ) ??
+      (sessionIdParam
+        ? null
+        : (normalizePrimaryAssistantAgentId(agentId) ??
+          normalizePrimaryAssistantAgentId(remoteRouteSessionInitAgentId) ??
+          normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId ?? null) ??
+          remoteWorkspacePrimaryAssistantAgentId)));
   // Once a concrete chat has resolved its agent, keep that identity stable across
   // non-destructive auth/bootstrap transitions. Letting a transient refresh clear the
   // agent remounts ChatDialog, which drops the draft, attachments, and input focus.

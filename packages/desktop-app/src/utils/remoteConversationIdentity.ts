@@ -33,5 +33,6 @@ export const resolveAuthenticatedConversationAgentId = (
   ) {
     return descriptor.agentId.trim();
   }
+  if (existingChat?.sessionId) return null;
   return context.resolvedAgentId?.trim() || null;
 };

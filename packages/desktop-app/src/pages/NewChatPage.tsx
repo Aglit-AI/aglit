@@ -4469,31 +4469,32 @@ export const NewChatPage = React.memo(function NewChatPage() {
           currentWorkspaceId !== normalizedWorkspaceId);
       const openSessionId = concreteRouteSessionId?.trim() || null;
       if (isEmployeeSwap && openSessionId) {
-        const stashAgentId = routeChatAgentId || sessionLaunchAgentId || agentId || ROOT_AGENT_ID;
         const conversationRecord =
           useSessionConversationStore.getState().conversations[openSessionId];
+        const stashAgentId = normalizeSessionAgentId(conversationRecord?.agentId);
         const taskId = resolveSessionTaskId(conversationRecord) || null;
         const title = resolveMiniChatTitle(
           conversationRecord?.title,
           conversationRecord?.sessionContext,
           { taskId }
         );
-        openMiniChat({
-          sessionId: openSessionId,
-          agentId: stashAgentId,
-          title: title.title,
-          hasExplicitTitle: title.hasExplicitTitle,
-          participants: [
-            {
-              id: stashAgentId,
-              name: selectedAssistant?.name?.trim() || 'Assistant',
-            },
-          ],
-          taskId,
-          workspaceId: currentWorkspaceId,
-          deviceId: currentDeviceId,
-          returnView: 'new-chat',
-        });
+        if (stashAgentId)
+          openMiniChat({
+            sessionId: openSessionId,
+            agentId: stashAgentId,
+            title: title.title,
+            hasExplicitTitle: title.hasExplicitTitle,
+            participants: [
+              {
+                id: stashAgentId,
+                name: conversationRecord?.agentName?.trim() || 'Assistant',
+              },
+            ],
+            taskId,
+            workspaceId: currentWorkspaceId,
+            deviceId: currentDeviceId,
+            returnView: 'new-chat',
+          });
       }
       if (options?.routeManagedByBootstrap) {
         return;
@@ -8276,15 +8277,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ? (activeChatSessionId === activeRouteSessionId
         ? normalizeSessionAgentId(activeConversationAgentId)
         : null) ||
-      getCreatedSessionAgentId(activeChatSessionId, routeChatAgentId || sessionLaunchAgentId) ||
-      routeChatAgentId ||
-      sessionLaunchAgentId ||
-      agentId
+      getCreatedSessionAgentId(activeChatSessionId, null) ||
+      ''
     : agentId;
   const desktopMetadataSessionId =
     activeChatSessionId ?? (shouldUseCompactStreamStage ? compactDesktopStream?.sessionId : null);
   const chatDesktopParticipants = useAssignedStreamDevices({
-    enabled: Boolean(desktopMetadataSessionId),
+    enabled: Boolean(desktopMetadataSessionId && activeChatAgentId),
     sessionId: desktopMetadataSessionId,
     agentId: activeChatAgentId,
     workspaceId: embeddedStreamWorkspaceId,
@@ -8483,7 +8482,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
   const handleOpenNewChatPage = React.useCallback(() => {
     if (activeChatSessionId) {
-      if (typeof window !== 'undefined' && isFloatingChatViewport(window)) {
+      if (activeChatAgentId && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
         const conversationRecord =
           useSessionConversationStore.getState().conversations[activeChatSessionId];
         const taskId = resolveSessionTaskId(conversationRecord) || null;
@@ -9178,7 +9177,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       name: participant.displayName,
                       isActive: participant.isActive,
                     }))}
-                    employeeName={selectedEmployeeDisplayName}
                     onEmbeddedClose={closeActiveChatPanel}
                   />
                 ) : null}
