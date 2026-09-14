@@ -7,7 +7,9 @@ const { prepareDevElectronDist } = require('./prepare-dev-electron-dist');
 const { applyDevUserDataIsolation } = require('./dev-user-data');
 
 if (process.argv.length > 2) {
-  throw new Error('run-dev-electron.js takes no arguments; configure development through AGLIT_DEV_* environment options.');
+  throw new Error(
+    'run-dev-electron.js takes no arguments; configure development through AGLIT_DEV_* environment options.'
+  );
 }
 // This launcher is exclusively for local development. A managed terminal can
 // inherit NODE_ENV=production; never let that select production data or startup.
@@ -112,7 +114,8 @@ if (process.platform === 'darwin') {
   const appName =
     env.AGLIT_DEV_ELECTRON_NAME || (env.NODE_ENV === 'production' ? 'Aglit AI' : 'Aglit AI (Dev)');
   try {
-    const { distPath, updated } = prepareDevElectronDist({ appName });
+    const bundleId = env.AGLIT_DEV_BUNDLE_ID || 'ai.aglit-dev.desktop';
+    const { distPath, updated } = prepareDevElectronDist({ appName, bundleId });
     if (distPath) {
       env.ELECTRON_OVERRIDE_DIST_PATH = distPath;
       const resourcesPath = path.join(distPath, `${appName}.app`, 'Contents', 'Resources');
