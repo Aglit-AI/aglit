@@ -49,7 +49,6 @@ import { usePageStore } from '../../../stores/pageStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
-import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import {
   deriveSessionActivityState,
   useSessionStreamingStore,

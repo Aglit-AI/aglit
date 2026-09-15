@@ -1776,10 +1776,12 @@ class SSESubscriptionManager {
     } else if (lastEvent.type === 'follow_up_received') {
       this.localStoppedSessions.delete(sessionId);
       session.awaitingUserMessage = false;
-      if (session.status !== 'active') {
-        session.status = 'active';
-        this.notifyListeners();
+      if (session.pausedAction?.type === 'manual') {
+        session.pausedAction = null;
+        session.hasPendingApproval = false;
       }
+      session.status = 'active';
+      this.notifyListeners();
     } else if (lastEvent.type === 'session_finalized') {
       const stoppedAt = Date.now();
       this.localStoppedSessions.set(sessionId, {

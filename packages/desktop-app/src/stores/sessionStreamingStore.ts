@@ -348,7 +348,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             metadata?.showInRecentConversations ?? existing?.showInRecentConversations ?? false,
           awaitingUserMessage:
             metadata?.awaitingUserMessage ?? existing?.awaitingUserMessage ?? false,
-          pausedAction: metadata?.pausedAction ?? existing?.pausedAction ?? null,
+          pausedAction:
+            metadata?.pausedAction !== undefined
+              ? metadata.pausedAction
+              : (existing?.pausedAction ?? null),
           recentPreviewFramePath:
             metadata?.recentPreviewFramePath ?? existing?.recentPreviewFramePath ?? null,
           previewFramePath: metadata?.previewFramePath ?? existing?.previewFramePath ?? null,
@@ -452,7 +455,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       }
       set(state => {
         const existing = state.activeSessions[sessionId];
-        if (!existing || (!existing.pausedAction && !existing.hasPendingApproval)) {
+        if (
+          !existing ||
+          (!existing.pausedAction && !existing.hasPendingApproval && !existing.awaitingUserMessage)
+        ) {
           return state;
         }
         return {
