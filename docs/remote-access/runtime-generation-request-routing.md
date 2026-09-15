@@ -7,6 +7,11 @@ blocking streams on a synchronous copy. Missing-active recovery therefore uses t
 selected generation's app path. It must not substitute the canonical installation,
 prefer an older successful health probe, or skip a missing selected directory.
 A pending bootstrap candidate can be adopted only when it uses that same app path.
+Crash and missing-active fallback selection accepts only the selected bundle and explicit
+development entry. A healthy retired release cannot become the recovery target merely
+because its process is still alive. An unrelated starting candidate cannot suppress
+restarting the selected release. Explicit promotion rollback retains its separate,
+verified previous-generation transition.
 Packaged macOS launch checks require a readable, nonempty `app.asar` before spawning;
 `app.asar.unpacked` plus a surviving executable is not an Electron application.
 The archive check uses Electron's `original-fs` to inspect the physical file:
@@ -131,7 +136,11 @@ explicit migration design and cannot silently fall back to process replacement.
 
 The watcher receives success only after adoption completes. Its comparison path
 tracks the last acknowledged controller, separately from the selected restart path.
-A failed adoption must not make a later identical candidate appear already loaded. Failure is
+A failed adoption must not make a later identical candidate appear already loaded.
+The supervisor retains its acknowledged controller build independently of the selected
+runtime build. Preparing or activating a runtime can retire the previous runtime process,
+but cannot delete the controller artifacts still needed by the launcher's next comparison.
+Only successful controller adoption advances that retention reference. Failure is
 reported without process termination or substitution of an older controller entry.
 The development IPC path remains development-only. Packaged maintenance uses the
 existing authenticated `restart-supervisor` control action to call the same service

@@ -155,6 +155,8 @@ export type SupervisorOptions = {
   autostartGeneration?: boolean;
   /** Immutable local build entry; absent for packaged generations. */
   developmentEntryPath?: string;
+  /** Acknowledged controller build, retained independently of runtime selection. */
+  developmentControllerEntryPath?: string;
   startTunnel?: boolean;
   stableMainPort?: number;
   standby?: boolean;
@@ -919,6 +921,16 @@ const isGenerationEligibleForFallback = (generation: RuntimeGeneration): boolean
   const captureReady = process.platform !== 'darwin' || generation.desktopCaptureReady === true;
   return wasPromoted && captureReady;
 };
+
+const isSameRecoveryRelease = (
+  candidate: RuntimeGeneration,
+  selected: RuntimeGeneration | null | undefined
+): boolean =>
+  Boolean(
+    selected &&
+    normalizePathForCompare(candidate.appPath) === normalizePathForCompare(selected.appPath) &&
+    candidate.developmentEntryPath === selected.developmentEntryPath
+  );
 
 const listProcessTreePids = (rootPid: number): number[] => {
   const processList = parseProcessList();
@@ -1923,6 +1935,7 @@ export class RuntimeGenerationSupervisor {
   >();
 
   constructor(private readonly options: SupervisorOptions = {}) {
+    this.options.developmentControllerEntryPath ??= this.options.developmentEntryPath;
     // Cache the manifest of the loaded code before a deploy can replace canonical files.
     getDesktopBuildInfo();
     this.host = options.host || process.env.REMOTE_ACCESS_HOST || '127.0.0.1';
@@ -2597,6 +2610,7 @@ export class RuntimeGenerationSupervisor {
       // No await or externally visible gap between code and entry-point adoption.
       Object.setPrototypeOf(this, Controller.prototype);
       this.options.developmentEntryPath = developmentEntryPath;
+      this.options.developmentControllerEntryPath = developmentEntryPath;
       return this;
     } finally {
       controllerAdoptions.delete(this);
@@ -2959,10 +2973,14 @@ export class RuntimeGenerationSupervisor {
   }
 
   private selectLiveFallbackGeneration(excludeId?: string): RuntimeGeneration | null {
+    const selected = excludeId
+      ? this.state.generations[excludeId]
+      : this.selectRecoverySeedGeneration();
     const candidates = Object.values(this.state.generations)
       .filter(
         generation =>
           generation.id !== excludeId &&
+          isSameRecoveryRelease(generation, selected) &&
           generation.status !== 'failed' &&
           generation.status !== 'stopped' &&
           isGenerationEligibleForFallback(generation) &&
@@ -3600,6 +3618,7 @@ export class RuntimeGenerationSupervisor {
     const existingStartingGeneration = Object.values(this.state.generations).find(
       generation =>
         generation.id !== failedGeneration.id &&
+        isSameRecoveryRelease(generation, failedGeneration) &&
         generation.status === 'starting' &&
         (!generation.pid || isPidAlive(generation.pid))
     );
@@ -5380,10 +5399,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     excludeId: string | undefined,
     requiredSurface: 'main' | 'remote' | 'both'
   ): Promise<RuntimeGeneration | null> {
+    const selected = excludeId
+      ? this.state.generations[excludeId]
+      : this.selectRecoverySeedGeneration();
     const candidates = Object.values(this.state.generations)
       .filter(
         generation =>
           generation.id !== excludeId &&
+          isSameRecoveryRelease(generation, selected) &&
           generation.status === 'draining' &&
           this.isGenerationRoutable(generation)
       )
@@ -6531,7 +6554,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         if (
           generation.developmentEntryPath &&
           this.options.developmentEntryPath &&
-          generation.developmentEntryPath !== this.options.developmentEntryPath
+          generation.developmentEntryPath !== this.options.developmentEntryPath &&
+          generation.developmentEntryPath !== this.options.developmentControllerEntryPath
         ) {
           const buildRoot = path.resolve(
             path.dirname(this.options.developmentEntryPath),
