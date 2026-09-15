@@ -75,6 +75,11 @@ export const renegotiateCloudflareDataChannelTransport = async (
   });
   if (response?.sessionDescription) {
     await peer.setRemoteDescription(response.sessionDescription);
+  } else if (peer.signalingState === 'have-local-offer') {
+    // Negotiated channels do not change SDP. The Worker acknowledges the SFU's
+    // empty-renegotiation response without an answer; abandon that local offer
+    // so the established media/SCTP transport remains in a stable state.
+    await peer.setLocalDescription({ type: 'rollback' });
   }
 };
 

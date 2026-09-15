@@ -141,20 +141,34 @@ export class CloudflareRealtimeViewer {
 
   private emitDisconnectDiagnostic(
     reason: string,
-    options: { delayMs?: number; error?: unknown; peer?: RTCPeerConnection | null } = {}
+    options: {
+      delayMs?: number;
+      error?: unknown;
+      peer?: RTCPeerConnection | null;
+      channel?: RTCDataChannel;
+      channelRole?: 'input' | 'reply';
+    } = {}
   ): void {
     const peer = options.peer === undefined ? this.peer : options.peer;
-    const diagnostic = createCloudflareRealtimeDisconnectDiagnostic({
-      component: 'viewer',
-      correlationId: this.options.correlationId,
-      reason,
-      sessionId: this.sessionId,
-      reconnectAttempt: this.reconnectAttempt,
-      reconnectDelayMs: options.delayMs,
-      peer,
-      inputChannel: this.inputChannel,
-      error: options.error,
-    });
+    const diagnostic = {
+      publisherSessionId: this.publisherSessionId,
+      inputChannelMode: this.inputChannelMode ?? 'shared',
+      inputReplyChannelState: this.inputReplyChannel?.readyState ?? null,
+      closedChannelRole: options.channelRole ?? null,
+      closedChannelId: options.channel?.id ?? null,
+      closedChannelState: options.channel?.readyState ?? null,
+      ...createCloudflareRealtimeDisconnectDiagnostic({
+        component: 'viewer',
+        correlationId: this.options.correlationId,
+        reason,
+        sessionId: this.sessionId,
+        reconnectAttempt: this.reconnectAttempt,
+        reconnectDelayMs: options.delayMs,
+        peer,
+        inputChannel: this.inputChannel,
+        error: options.error,
+      }),
+    };
     console.warn('[CloudflareRealtimeViewer] disconnect-diagnostic', diagnostic);
     this.options.onDisconnectDiagnostic?.(diagnostic);
     void collectCloudflareRealtimePeerStats(peer)
@@ -657,13 +671,19 @@ export class CloudflareRealtimeViewer {
       if (replyChannel !== inputChannel) {
         replyChannel.addEventListener('close', () => {
           if (replyChannel === this.inputReplyChannel && !this.closed) {
-            void this.restartControlPlane('input-channel-closed');
+            void this.restartControlPlane('input-channel-closed', {
+              channel: replyChannel,
+              channelRole: 'reply',
+            });
           }
         });
       }
       inputChannel.addEventListener('close', () => {
         if (inputChannel === this.inputChannel && !this.closed) {
-          void this.restartControlPlane('input-channel-closed');
+          void this.restartControlPlane('input-channel-closed', {
+            channel: inputChannel,
+            channelRole: 'input',
+          });
         }
       });
       inputChannel.addEventListener('error', () => {
@@ -1185,13 +1205,16 @@ export class CloudflareRealtimeViewer {
     }
   }
 
-  private restartControlPlane(reason: string): Promise<void> {
+  private restartControlPlane(
+    reason: string,
+    channelContext: { channel?: RTCDataChannel; channelRole?: 'input' | 'reply' } = {}
+  ): Promise<void> {
     if (this.controlRestartPromise) {
       return this.controlRestartPromise;
     }
     this.controlRestartPromise = (async () => {
       this.clearInputHeartbeat();
-      this.emitDisconnectDiagnostic(reason, { peer: this.peer });
+      this.emitDisconnectDiagnostic(reason, { peer: this.peer, ...channelContext });
       if (shouldDisposeCloudflareRealtimeInputOnControlFailure(reason)) {
         this.disposeControlPlane();
       }

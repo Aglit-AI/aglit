@@ -1071,6 +1071,31 @@ export function addRemoteDesktopWebRtcRoutes(
           });
         }
         if (!authorized) {
+          // Scope correlation only: never log key, text, clipboard, or pointer payloads.
+          console.warn('[RemoteDesktopWebRTC] Input target admission rejected', {
+            chatSessionId,
+            requestAgentId,
+            webrtcSessionId: inputTarget.webrtcSessionId,
+            targetChatSessionId: inputTarget.chatSessionId,
+            targetStreamId: inputTarget.streamId,
+            targetStreamType: inputTarget.streamType,
+            registeredDeviceId: inputTarget.registeredDeviceId ?? null,
+            directSession: webrtcSession ? {
+              chatSessionId: webrtcSession.chatSessionId,
+              agentId: webrtcSession.agentId,
+              streamId: webrtcSession.streamId,
+              streamType: webrtcSession.target?.streamType,
+              registeredDeviceId: webrtcSession.target?.registeredDeviceId ?? null,
+            } : null,
+            activeStream: activeStream ? {
+              sessionId: activeStream.sessionId,
+              agentId: activeStream.agentId,
+              streamId: activeStream.streamId,
+              status: activeStream.status,
+              type: activeStream.type,
+              appId: activeStream.appId,
+            } : null,
+          });
           return res.status(409).json({
             success: false,
             error: 'WebRTC input target does not match the requested chat and stream session',

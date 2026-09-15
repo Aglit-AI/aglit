@@ -186,20 +186,16 @@ const publishCurrentCapture = async (
         streamId?: unknown;
         streamType?: unknown;
       };
-      const packetChatSessionId = packetTarget.chatSessionId;
-      const packetScope =
-        typeof packetChatSessionId === 'string'
-          ? [...orchestrationScopes.values()].find(
-              scope =>
-                scope.sessionId === packetChatSessionId &&
-                scope.streamId === packetTarget.streamId &&
-                scope.streamType === packetTarget.streamType
-            )
-          : undefined;
-      return window.persistentDesktopPublisher.dispatchInput(
-        attachedViewerScopes.get(viewerSessionId) ?? packetScope ?? active ?? request,
-        packet
-      );
+      const viewerScope = attachedViewerScopes.get(viewerSessionId);
+      if (
+        !viewerScope ||
+        viewerScope.sessionId !== packetTarget.chatSessionId ||
+        viewerScope.streamId !== packetTarget.streamId ||
+        viewerScope.streamType !== packetTarget.streamType
+      ) {
+        throw new Error('Desktop input does not match the attached viewer scope');
+      }
+      return window.persistentDesktopPublisher.dispatchInput(viewerScope, packet);
     },
     onDisconnectDiagnostic: diagnostic => {
       const currentRequest = active ?? request;
