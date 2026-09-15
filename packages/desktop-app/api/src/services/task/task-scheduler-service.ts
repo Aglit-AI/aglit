@@ -8305,9 +8305,9 @@ export class TaskSchedulerService {
     const action = typeof toolArgs.action === 'string' ? toolArgs.action.trim().toLowerCase() : '';
     const isChatSendMessage = scheduledToolId === TOOL_IDS.chat && action === 'send_message';
     if (isChatSendMessage) {
-      // Task complexity owns effort on every launch/resume; legacy tasks default to low.
+      // Task complexity owns effort on every launch/resume; legacy tasks default to medium.
       // Provider translation remains in the shared chat/provider path.
-      toolArgs.reasoning_effort = task.complexity ?? 'low';
+      toolArgs.reasoning_effort = task.complexity ?? 'medium';
     }
     const configuredCreateSessionId =
       coerceOptionalString(resolvedTaskArgs.createSessionId) ??
@@ -8595,7 +8595,7 @@ export class TaskSchedulerService {
           {
             action: 'send_message',
             agent_id: seedAgentId,
-            reasoning_effort: task.complexity ?? 'low',
+            reasoning_effort: task.complexity ?? 'medium',
             session_id: ensuredTaskSessionId,
             focus: openWindowedChat,
             message: `[Task automation session] Task "${task.name}" run ${context.runId} started. Use this session id for all related follow-up actions.`,

@@ -1732,7 +1732,7 @@ const buildInitialTaskSettingsDraft = (summary: P1ChatConversationSummary): Task
     status: getTaskStatusBucket(summary),
     priority,
     complexity:
-      task.complexity === 'medium' || task.complexity === 'high' ? task.complexity : 'low',
+      task.complexity === 'low' || task.complexity === 'high' ? task.complexity : 'medium',
     categoriesText: categories.join(', '),
     parentTaskId:
       readTrimmedString(task.parentTaskId) ?? readTrimmedString(context?.parentTaskId) ?? '',

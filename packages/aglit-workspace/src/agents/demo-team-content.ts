@@ -44,7 +44,7 @@ export const MILLY_DEMO_GUIDANCE = `You lead the Demo Team and explain Aglit in 
 
 export const DEMO_EMPLOYEE_CONTENT = {
   startDirectory: '~',
-  providerSettings: { chatProvider: 'aglit', chatModel: 'smart-auto' },
+  providerSettings: { chatProvider: 'aglit', chatModel: 'smart-auto', reasoningEffort: 'medium' },
   shortDescription: 'Handles research, spreadsheets, and business workflows.',
   description:
     'Completes assigned computer and business workflows, keeps the manager informed, and returns reviewable results with supporting evidence.',
