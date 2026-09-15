@@ -153,6 +153,16 @@ if (!Array.isArray(config.files)) {
   config.files = [];
 }
 
+// Workspace dependencies resolve from compiled dist at runtime. Exclude their
+// source before ASAR creation: post-pack stripping cannot remove archive entries.
+// Keep third-party source and compiled declaration files intact.
+for (const pattern of [
+  '!**/node_modules/@aglit-ai/*/src/**',
+  '!**/node_modules/@aglit-ai/sdk/{model-spi,provider-spi}/typescript/src/**',
+]) {
+  if (!config.files.includes(pattern)) config.files.push(pattern);
+}
+
 // The managed supervisor verifies a candidate bundle before replacing the
 // canonical app. Keep the generated identity manifest explicit: broad
 // directory globs can omit root-level files when electron-builder merges

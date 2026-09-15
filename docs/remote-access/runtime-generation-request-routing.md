@@ -14,6 +14,13 @@ restarting the selected release. Explicit promotion rollback retains its separat
 verified previous-generation transition.
 Packaged macOS launch checks require a readable, nonempty `app.asar` before spawning;
 `app.asar.unpacked` plus a surviving executable is not an Electron application.
+Full-bundle packaging excludes first-party workspace dependency `src` trees before
+ASAR creation, including the SDK's nested model/provider SPI sources. Post-pack
+source stripping cannot remove entries inside an archive; the existing isolation
+check remains mandatory and rejects such bundles. Compiled runtime outputs and
+third-party dependency contents remain available. The September 15 local repack
+passed this isolation check with no findings; signing and recovery are separate gates.
+
 The archive check uses Electron's `original-fs` to inspect the physical file:
 Electron's patched `fs.statSync` exposes an ASAR as a virtual directory and cannot
 establish whether the archive is a nonempty regular file on disk.
