@@ -116,6 +116,18 @@ and resumed a separate local session; it does not satisfy the original task sess
 packaged crash/recovery gate. Those acceptance checks remain open until the selected
 archive, executed code, and original session's model-proxy continuation are verified together.
 
+Supervised generations bind their main server to `127.0.0.1`, matching the supervisor's
+health probes and proxy targets. They must not inherit `SERVER_HOST=localhost`: on macOS
+that can bind only `::1`, so the packaged process runs while IPv4 readiness never succeeds.
+The signed local candidate reproduced this mismatch on September 15; its remote health
+passed but main readiness failed, and it was not activated. Local supervisors also force
+tunnel provisioning off and suppress the product window for their children, even when a
+child executes a production-format archive. Existing local remote-chat/MCP feature flags
+are retained independently of tunnel provisioning. The controller script argument is not
+forwarded to the packaged child. Archive format does not confer authority to register the
+managed device in production. The failed candidate and its owned children were stopped;
+revalidation with these launch constraints remains required.
+
 Preparation and activation are separate acceptance gates. Authenticated status snapshots must
 show the same active generation/PID, controller/PID, publisher/PID, and listeners before and
 after preparation, with only the immutable candidate added. Verify candidate retention and

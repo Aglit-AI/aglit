@@ -3117,6 +3117,7 @@ export class RuntimeGenerationSupervisor {
             arg !== '--aglit-runtime-supervisor' &&
             arg !== this.options.developmentEntryPath &&
             arg !== this.options.developmentControllerEntryPath &&
+            !(this.options.developmentEntryPath && arg === process.argv[1]) &&
             !arg.startsWith('--js-flags=--max-old-space-size=')
         );
     // Packaged Electron defaults to roughly 2 GB of V8 old space even with no explicit flag.
@@ -3181,6 +3182,23 @@ export class RuntimeGenerationSupervisor {
             }
           : {}),
         ...managedWebRtcFanoutEnv,
+        // A packaged candidate remains inside its controller's local transport
+        // boundary. NODE_ENV selects bundle execution, not permission to register
+        // the managed production identity or start a production tunnel.
+        ...(this.options.developmentEntryPath
+          ? {
+              AGLIT_REMOTE_TUNNELS_ENABLED: '0',
+              AGLIT_TUNNEL_PROVIDER: 'disabled',
+              AGLIT_SKIP_LOCAL_WINDOW: '1',
+              AGLIT_REMOTE_PUBLIC_CHAT_ENABLED: String(
+                getRemoteInfraConfig().features.publicChatEnabled
+              ),
+              AGLIT_REMOTE_USER_CHAT_ENABLED: String(
+                getRemoteInfraConfig().features.userChatEnabled
+              ),
+              AGLIT_REMOTE_MCP_ENABLED: String(getRemoteInfraConfig().features.remoteMcpEnabled),
+            }
+          : {}),
         AGLIT_DEPLOY_GENERATION_ID: id,
         AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
         AGLIT_MANAGED_APP_PATH: appPath,
@@ -3202,6 +3220,10 @@ export class RuntimeGenerationSupervisor {
         // receives only the supervisor's fixed swap grace before it is stopped.
         AGLIT_USER_DATA_PATH: sharedUserDataPath,
         AGLIT_ELECTRON_USER_DATA_PATH: electronUserDataPath,
+        // Generation probes and proxy targets use IPv4 loopback. An inherited
+        // localhost host may resolve only to ::1 and leave an otherwise healthy
+        // packaged candidate unreachable to its supervisor.
+        SERVER_HOST: '127.0.0.1',
         SERVER_PORT: String(ports.mainPort),
         REMOTE_ACCESS_SERVER_PORT: String(ports.remotePort),
         REMOTE_CHAT_PORT: String(ports.remotePort + 1),
