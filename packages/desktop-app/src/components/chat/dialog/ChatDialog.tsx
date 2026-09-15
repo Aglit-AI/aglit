@@ -1276,27 +1276,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const conversationFromStore = useSessionConversationStore(state =>
     conversationSessionKey ? (state.conversations[conversationSessionKey] ?? null) : null
   );
-  const durableSummaryExecutionStatus = useSessionHistoryStore(state => {
-    if (!storeSessionKey) return undefined;
-    const summary = state.summaries.find(candidate => candidate.id === storeSessionKey);
-    const context = asRecord(summary?.sessionContext);
-    return (
-      summary?.executionStatus ??
-      (typeof context?.executionStatus === 'string' ? context.executionStatus : undefined)
-    );
-  });
-  const durableExecutionStatus =
-    [conversationFromStore, currentSession, initialSession]
-      .map(conversation => {
-        const context = asRecord(conversation?.sessionContext);
-        return typeof context?.executionStatus === 'string' ? context.executionStatus : undefined;
-      })
-      .find((status): status is string => Boolean(status)) ?? durableSummaryExecutionStatus;
   const storeActivityState = deriveSessionActivityState({
     ...storeActiveSession,
     status:
       storeSessionKey && endedSessionsMap[storeSessionKey] ? 'ended' : storeActiveSession?.status,
-    executionStatus: durableExecutionStatus ?? storeActiveSession?.executionStatus,
   });
   const storeSessionEnded = storeActivityState.isEnded;
   const storeSessionStopped = storeActivityState.isStopped;
@@ -3283,10 +3266,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const chatActiveSessionEntry = useSessionStreamingStore(state =>
     chatActiveSessionKey ? state.activeSessions[chatActiveSessionKey] : undefined
   );
-  const chatSessionActivityState = deriveSessionActivityState({
-    ...chatActiveSessionEntry,
-    executionStatus: durableExecutionStatus ?? chatActiveSessionEntry?.executionStatus,
-  });
+  const chatSessionActivityState = deriveSessionActivityState(chatActiveSessionEntry);
   const chatSessionRecordActive = chatSessionActivityState.isRunActive;
   const chatSessionStreamingActive = Boolean(
     chatSessionRecordActive && chatActiveSessionEntry?.isStreaming === true
@@ -6893,7 +6873,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     hasPendingApprovalForMessage: Boolean(
       (visiblePendingApproval ?? effectivePendingApproval) && message.trim().length > 0
     ),
-    executionStatus: durableExecutionStatus,
   });
 
   const providerQuotaNotice = providerQuotaDialog
@@ -7211,7 +7190,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           followUpMessage={message}
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
-          onAbort={stopAvailable || isChatActive ? abortStreaming : undefined}
+          onAbort={stopAvailable ? abortStreaming : undefined}
           onSendClick={messageOverride => void handleSend(messageOverride)}
           followUpDisabled={sendDisabled}
           showEnqueueButtonOverride={showQueuePendingButton}
