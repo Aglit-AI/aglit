@@ -152,6 +152,15 @@ export function emitCloudflarePublisherDisconnectDiagnostic(
 }
 
 export const RECONNECT_DELAY_MS = 1_500;
+
+// Electron's console-message bridge flattens object arguments to [object Object].
+export const logInputDiagnostic = (
+  level: 'info' | 'warn',
+  message: string,
+  details: Record<string, unknown>
+): void => {
+  console[level](`[CloudflareRealtimePublisher] ${message}`, JSON.stringify(details));
+};
 // Keep inactive viewer leases long enough for a backgrounded browser tab to thaw and
 // reconnect without turning one authenticated account into a competing controller.
 export const SHARED_INPUT_VIEWER_GRACE_MS = 10 * 60_000;

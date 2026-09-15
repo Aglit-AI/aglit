@@ -502,11 +502,11 @@ export class CloudflareRealtimePublisher {
               if (channel.readyState === 'open') channel.send(JSON.stringify(ack));
             },
             error => {
-              console.warn('[CloudflareRealtimePublisher] Input dispatch failed', {
+              publisherSupport.logInputDiagnostic('warn', 'Input dispatch failed', {
                 viewerSessionId,
                 type: packet.type,
                 inputDebugId: packet.inputDebugId,
-                error,
+                error: error instanceof Error ? error.message : String(error),
               });
               const ack: RemoteDesktopInputAck = {
                 type: 'inputAck',
@@ -620,6 +620,8 @@ export class CloudflareRealtimePublisher {
     return {
       correlationId: this.options.correlationId,
       sessionId: this.sessionId,
+      timestamp: new Date().toISOString(),
+      ownerLastSeenAt: this.viewerLastSeenAt.get(liveOwnerViewerSessionId ?? '') ?? null,
       liveViewers: this.attachedViewers.size,
       ownerEmail: this.inputOwnerEmail,
       ownerViewerSessionId: this.inputOwnerViewerSessionId,
@@ -644,7 +646,7 @@ export class CloudflareRealtimePublisher {
       return owner;
     }
     if (this.inputOwnerViewerSessionId) {
-      console.warn('[CloudflareRealtimePublisher] Clearing stale input owner session', {
+      publisherSupport.logInputDiagnostic('warn', 'Clearing stale input owner session', {
         ...this.inputControlSnapshot(),
         staleOwnerViewerSessionId: this.inputOwnerViewerSessionId,
       });
@@ -677,7 +679,7 @@ export class CloudflareRealtimePublisher {
       this.inputOwnerViewerSessionId = nextOwner.ownerViewerSessionId;
       this.inputOwnerEmail = nextOwner.ownerEmail;
     }
-    console.info('[CloudflareRealtimePublisher] Viewer input detached', {
+    publisherSupport.logInputDiagnostic('info', 'Viewer input detached', {
       ...this.inputControlSnapshot(),
       detachedViewerSessionId: viewerSessionId,
       wasOwner,
@@ -748,12 +750,12 @@ export class CloudflareRealtimePublisher {
       .then(() => acknowledge('accepted'))
       .catch(error => {
         acknowledge('failed');
-        console.warn('[CloudflareRealtimePublisher] Input dispatch failed', {
+        publisherSupport.logInputDiagnostic('warn', 'Input dispatch failed', {
           viewerSessionId,
           type: packet.type,
           seq: packet.seq,
           inputDebugId: packet.inputDebugId,
-          error,
+          error: error instanceof Error ? error.message : String(error),
         });
       })
       .finally(() => {
@@ -786,7 +788,7 @@ export class CloudflareRealtimePublisher {
     // should keep the reserved owner email so the other employee cannot steal
     // the mouse during the gap.
     this.inputOwnerEmail = knownEmail ?? (options?.keepReservedEmail ? this.inputOwnerEmail : null);
-    console.info('[CloudflareRealtimePublisher] Input owner assigned', {
+    publisherSupport.logInputDiagnostic('info', 'Input owner assigned', {
       ...this.inputControlSnapshot(viewerSessionId),
       keepReservedEmail: options?.keepReservedEmail === true,
       hasControl: this.viewerHasControl(viewerSessionId),
