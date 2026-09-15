@@ -18,6 +18,7 @@ const outputPath = path.join(distDesktopDir, 'build-info.json');
 // restarting the stable listener, connector, and persistent publisher.
 const supervisorRuntimeFiles = [
   'electron/runtime-supervisor.js',
+  'electron/runtime-generation-supervisor.js',
   // FileStorageManager starts this worker separately from the bundled controller.
   'api/src/services/core/sqlite-storage-worker.cjs',
   'api/src/services/core/sqlite-task-list-index.cjs',

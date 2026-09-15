@@ -50,7 +50,9 @@ process-restart branch for legacy controllers or live publishers.
 
 The existing supervisor service is also built as a separate module without Electron
 bootstrap side effects. The bootstrap imports that sibling module instead of bundling
-its implementation. Adoption requires unchanged bootstrap bytes: capture handlers or
+its implementation. The managed controller fingerprint includes both the bootstrap
+and sibling service bytes so a service-only correction requires controller adoption.
+Adoption requires unchanged bootstrap bytes: capture handlers or
 other Electron-owner changes cannot be reported as loaded by swapping only the service. The current Electron owner loads that module and exercises its existing
 read-only standby startup on an ephemeral loopback port. Only after standby succeeds
 does it persist/freeze the old writer and release listener admission. Active HTTP and
