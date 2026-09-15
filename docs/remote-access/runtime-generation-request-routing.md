@@ -54,17 +54,46 @@ its implementation. The managed controller fingerprint includes both the bootstr
 and sibling service bytes so a service-only correction requires controller adoption.
 Adoption requires unchanged bootstrap bytes: capture handlers or
 other Electron-owner changes cannot be reported as loaded by swapping only the service. The current Electron owner loads that module and exercises its existing
-read-only standby startup on an ephemeral loopback port. Only after standby succeeds
-does it persist/freeze the old writer and release listener admission. Active HTTP and
-WebSocket connections are not forcibly closed. The replacement service adopts the
-final durable revision, stable ports and the exact existing publisher lifecycle;
-the Electron process, BrowserWindow, IPC handlers and runtime children stay alive.
-New requests on retained connections delegate to the replacement after readiness,
-while previously dispatched requests finish with their existing owner.
+read-only standby startup on an ephemeral loopback port. The standby must load the
+same selected generation and verify its main and remote health without triggering
+recovery. The selection must remain unchanged through the durable barrier. After standby succeeds,
+it verifies the controller state version and exact instance-field layout, then
+persists the current state. Adoption synchronously changes the existing owner's
+service prototype and development entry point. It does not close or rebind any
+listener, construct a second writer, restart timers, or replace the publisher.
+HTTP and WebSocket callbacks continue to reference that same owner; new requests
+use the adopted methods while previously dispatched handlers finish normally.
+The Electron process, BrowserWindow, IPC handlers, runtime children, volatile input
+queues, health history, and durable state remain on the same object.
 
-The watcher receives success only after replacement startup completes. Failure is
+The retained request/upgrade listeners call methods through `this`, as do reap and
+tunnel timers and generation-exit callbacks. In-flight request/child logging and
+error closures retain their existing operation and references to the same state.
+The extension update server also remains its existing server instance. Adoption
+cannot replace these bound callback implementations: changes to their behavior or
+instance-state meaning must increment `controllerStateVersion`; added
+or removed fields are rejected automatically. Such incompatible changes need an
+explicit migration design and cannot silently fall back to process replacement.
+
+The watcher receives success only after adoption completes. Its comparison path
+tracks the last acknowledged controller, separately from the selected restart path.
+A failed adoption must not make a later identical candidate appear already loaded. Failure is
 reported without process termination or substitution of an older controller entry.
-No production controller is changed by this development-only IPC path.
+The development IPC path remains development-only. Packaged maintenance uses the
+existing authenticated `restart-supervisor` control action to call the same service
+adoption method. Before loading the canonical service module it verifies its manifest
+hash and requires unchanged Electron bootstrap and storage-worker hashes. It does
+not call `close`, exit Electron, or reload launchd. Both macOS adapters check
+`controllerServiceAdoptionVersion >= 1` before replacing canonical files and verify
+the controller PID remains unchanged after acknowledgement. An incompatible service
+is rejected while the existing listener continues serving; rollback of candidate
+files must not reload launchd.
+
+A legacy installed controller without this capability cannot acquire it through its
+old close/exit restart action without interruption. The deployer refuses that path;
+this is an explicit initial-adoption limitation, not proof of a seamless upgrade.
+The current canary remains on that legacy contract until a preserving initial
+adoption path is established and verified.
 
 ```mermaid
 sequenceDiagram
@@ -78,10 +107,10 @@ sequenceDiagram
   L->>L: Select replacement controller entry
   L->>C: IPC controller adoption (supported owners only)
   C->>C: Preflight replacement through read-only standby
-  C->>C: Persist/freeze old writer; release listener admission
-  Note over C: Keep Electron, publisher and existing consumers alive
-  C->>C: Start replacement with shared publisher lifecycle
-  C-->>L: Replacement ready; retained requests drain
+  C->>C: Check compatible state layout; persist current state
+  Note over C: Keep listeners, writer, Electron and publisher on the same object
+  C->>C: Adopt service prototype and entry point synchronously
+  C-->>L: Adoption ready; existing requests continue
   L-->>W: Replacement succeeded
 ```
 

@@ -1847,7 +1847,11 @@ type CloudflareTunnelSupervisorState = {
   publicAliasUrl: string | null;
 };
 
+const controllerAdoptions = new WeakSet<object>();
+
 export class RuntimeGenerationSupervisor {
+  // Increment for changes to instance-state meaning that cannot preserve a live owner.
+  static readonly controllerStateVersion = 1;
   private readonly host: string;
   private readonly stableRemotePort: number;
   private readonly appPath: string;
@@ -1911,6 +1915,8 @@ export class RuntimeGenerationSupervisor {
   >();
 
   constructor(private readonly options: SupervisorOptions = {}) {
+    // Cache the manifest of the loaded code before a deploy can replace canonical files.
+    getDesktopBuildInfo();
     this.host = options.host || process.env.REMOTE_ACCESS_HOST || '127.0.0.1';
     this.stableRemotePort =
       options.stableRemotePort ?? readIntEnv('REMOTE_ACCESS_SERVER_PORT', 49118);
@@ -2452,13 +2458,66 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
+  private async handoffPackagedController(): Promise<void> {
+    if (this.options.developmentEntryPath) {
+      throw new Error('Packaged controller adoption requires a packaged owner');
+    }
+    const candidate = readBuildInfoRecordForAppPath(this.appPath);
+    const loadedFiles = getDesktopBuildInfo()?.files;
+    const candidateFiles = candidate?.buildInfo.files;
+    if (!candidate || !loadedFiles || !candidateFiles) {
+      throw new Error('Controller adoption requires both loaded and candidate manifests');
+    }
+    const servicePath = 'electron/runtime-generation-supervisor.js';
+    // The Electron owner and storage worker remain loaded. A service-only swap
+    // cannot claim to install changes to those independently executing files.
+    for (const artifact of [
+      'electron/runtime-supervisor.js',
+      'api/src/services/core/sqlite-storage-worker.cjs',
+      'api/src/services/core/sqlite-task-list-index.cjs',
+      servicePath,
+    ]) {
+      const expected = candidateFiles.find(file => file.path === artifact)?.sha256;
+      const loaded = loadedFiles.find(file => file.path === artifact)?.sha256;
+      if (!expected || (artifact !== servicePath && loaded !== expected)) {
+        throw new Error(`Controller adoption cannot replace loaded artifact: ${artifact}`);
+      }
+      const actual = crypto
+        .createHash('sha256')
+        .update(fs.readFileSync(path.join(candidate.artifactRoot, artifact)))
+        .digest('hex');
+      if (actual !== expected) {
+        throw new Error(`Controller candidate artifact failed verification: ${artifact}`);
+      }
+    }
+    const modulePath = require.resolve(path.join(candidate.artifactRoot, servicePath));
+    // The canonical path can retain its name while its verified bytes change.
+    delete require.cache[modulePath];
+    const { RuntimeGenerationSupervisor: Controller } = require(modulePath) as {
+      RuntimeGenerationSupervisor: typeof RuntimeGenerationSupervisor;
+    };
+    if (typeof Controller?.prototype?.handoffController !== 'function') {
+      throw new Error('Candidate controller does not support preserving adoption');
+    }
+    await this.handoffController(Controller);
+  }
+
   /** Replace development controller code without exiting its Electron/publisher owner. */
   async handoffDevelopmentController(
     Controller: typeof RuntimeGenerationSupervisor,
     developmentEntryPath: string
   ): Promise<RuntimeGenerationSupervisor> {
+    if (!this.options.developmentEntryPath) {
+      throw new Error('Development controller adoption requires a development owner');
+    }
+    return this.handoffController(Controller, developmentEntryPath);
+  }
+
+  private async handoffController(
+    Controller: typeof RuntimeGenerationSupervisor,
+    developmentEntryPath?: string
+  ): Promise<RuntimeGenerationSupervisor> {
     if (
-      !this.options.developmentEntryPath ||
       this.isStandby ||
       this.isClosing ||
       this.promotionInFlightGenerationId ||
@@ -2466,53 +2525,74 @@ export class RuntimeGenerationSupervisor {
     ) {
       throw new Error('Development controller is not available for handoff');
     }
-    const replacementOptions = { ...this.options, developmentEntryPath };
-    // Exercise the existing read-only standby startup before touching the owner.
-    const standby = new Controller({
-      ...replacementOptions,
-      standby: true,
-      host: '127.0.0.1',
-      stableRemotePort: 0,
-      stableMainPort: undefined,
-      persistentPublisherLifecycle: undefined,
-    });
-    try {
-      await standby.start();
-    } finally {
-      await standby.close();
+    if (
+      (this.constructor as typeof RuntimeGenerationSupervisor).controllerStateVersion !==
+      Controller.controllerStateVersion
+    ) {
+      throw new Error('Controller state version changed; preserving adoption is unavailable');
     }
-    if (this.isClosing || this.promotionInFlightGenerationId || this.activeRecoveryPromise) {
-      throw new Error('Development controller changed during standby preflight');
+    if (controllerAdoptions.has(this)) {
+      throw new Error('Controller service adoption is already in progress');
     }
-    this.isClosing = true;
+    controllerAdoptions.add(this);
     try {
+      const selectedGenerationId = this.state.activeGenerationId;
+      const replacementOptions = { ...this.options, developmentEntryPath };
+      // Exercise the existing read-only standby startup before touching the owner.
+      const standby = new Controller({
+        ...replacementOptions,
+        standby: true,
+        host: '127.0.0.1',
+        stableRemotePort: 0,
+        stableMainPort: undefined,
+        persistentPublisherLifecycle: undefined,
+      });
+      try {
+        await standby.start();
+        const selected = standby.getActiveGeneration();
+        if (!selected || selected.id !== selectedGenerationId) {
+          throw new Error('Standby did not load the selected generation');
+        }
+        const health = await standby.checkGenerationHealth(selected, { recoveryMode: 'none' });
+        if (!health.ok) {
+          throw new Error('Standby could not verify the selected generation health');
+        }
+      } finally {
+        await standby.close();
+      }
+      if (this.isClosing || this.promotionInFlightGenerationId || this.activeRecoveryPromise) {
+        throw new Error('Development controller changed during standby preflight');
+      }
+      // Service adoption must retain the listener owner, not close and rebind its
+      // ports. The existing callbacks resolve methods on this same object, so a
+      // synchronous prototype change switches new admission without dropping any
+      // HTTP/WS connection or transferring publisher/child ownership.
+      // Reject structural migrations: adopting code cannot initialize new instance
+      // state or replace the existing owner with the standby's default state.
+      const ownerFields = Object.getOwnPropertyNames(this).sort();
+      const replacementFields = Object.getOwnPropertyNames(standby).sort();
+      if (
+        ownerFields.length !== replacementFields.length ||
+        ownerFields.some((field, index) => field !== replacementFields[index])
+      ) {
+        throw new Error('Controller state layout changed; preserving adoption is unavailable');
+      }
       await this.persistStateDurably();
-    } catch (error) {
-      // Admission has not moved; a failed durable barrier aborts the preflight.
-      this.isClosing = false;
-      throw error;
+      if (
+        this.isClosing ||
+        this.promotionInFlightGenerationId ||
+        this.activeRecoveryPromise ||
+        this.state.activeGenerationId !== selectedGenerationId
+      ) {
+        throw new Error('Development controller changed during the durable handoff barrier');
+      }
+      // No await or externally visible gap between code and entry-point adoption.
+      Object.setPrototypeOf(this, Controller.prototype);
+      this.options.developmentEntryPath = developmentEntryPath;
+      return this;
+    } finally {
+      controllerAdoptions.delete(this);
     }
-    this.stateWritesFrozen = true;
-    this.preserveGenerationsOnClose = true;
-    await this.stateWriteTail;
-    if (this.reapTimer) clearInterval(this.reapTimer);
-    if (this.tunnelMonitorTimer) clearInterval(this.tunnelMonitorTimer);
-    this.reapTimer = null;
-    this.tunnelMonitorTimer = null;
-    // Stop accepting on these listeners, but never close active connections or
-    // exit Electron. Existing HTTP/WS consumers and renderer ownership can drain.
-    this.mainServer?.close();
-    this.server.close();
-    if (this.managedChromeExtensionServer) {
-      await new Promise<void>(resolve => this.managedChromeExtensionServer!.close(() => resolve()));
-      this.managedChromeExtensionServer = null;
-    }
-    // Construct only after the old writer is frozen so startup sees its final
-    // revision. Share the exact publisher lifecycle, BrowserWindow and IPC owner.
-    const replacement = new Controller(replacementOptions);
-    await replacement.start();
-    this.forwardingController = replacement;
-    return replacement;
   }
 
   async close(): Promise<void> {
@@ -5439,6 +5519,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             // Version 2 includes native Windows archive staging outside Electron's ASAR layer.
             activeWorkCutoverContinuityVersion: 2,
             immutableBundleRecoveryVersion: 2,
+            controllerServiceAdoptionVersion: 1,
           },
           process: {
             pid: process.pid,
@@ -5848,16 +5929,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return;
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/restart-supervisor`) {
-      this.preserveGenerationsOnClose = true;
-      await this.persistStateDurably();
+      await this.handoffPackagedController();
       jsonResponse(res, 200, { success: true, supervisor: clonePublicState(this.state) });
-      setTimeout(() => {
-        void this.close()
-          .catch(error => {
-            console.warn('[DeploySupervisor] Failed to close for supervisor restart:', error);
-          })
-          .finally(() => process.exit(0));
-      }, 50).unref?.();
       return;
     }
     jsonResponse(res, 404, { success: false, error: 'Unknown supervisor control route' });

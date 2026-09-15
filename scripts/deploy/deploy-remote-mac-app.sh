@@ -5007,6 +5007,14 @@ with urllib.request.urlopen(req, timeout=30) as response:
     supervisor_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
 def restart_supervisor(vm_name, remote_port):
+    before = supervisor_status(vm_name, remote_port).get('supervisor') or {}
+    capabilities = before.get('capabilities') or {}
+    if int(capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
+        raise RuntimeError(
+            'running controller cannot preserve its stable listener during service adoption; '
+            'refusing the legacy close/exit/reload transition'
+        )
+    before_pid = (before.get('process') or {}).get('pid')
     script = r'''
 import sys
 import time
@@ -5029,9 +5037,10 @@ time.sleep(0.5)
 '''.encode('utf-8')
     result = supervisor_python(vm_name, [str(remote_port)], script, timeout=20)
     parsed = json.loads(result.stdout.decode('utf-8'))
-    reload_managed_supervisor_launch_agent(vm_name)
-    if not supervisor_available(vm_name, remote_port, wait_seconds=120):
-        raise RuntimeError(f'supervisor did not restart on port {remote_port}')
+    after = supervisor_status(vm_name, remote_port).get('supervisor') or {}
+    after_pid = (after.get('process') or {}).get('pid')
+    if not before_pid or after_pid != before_pid:
+        raise RuntimeError('controller service adoption did not preserve the stable listener owner')
     return parsed
 
 def set_managed_supervisor_app_path(vm_name, app_path):
@@ -6829,11 +6838,12 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
-                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch:
-                    if not allow_active_webrtc_promotion:
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or supervisor_fingerprint_changed:
+                    running_capabilities = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('capabilities') or {}
+                    if int(running_capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
                         raise RuntimeError(
-                            'running supervisor requires a disruptive maintenance upgrade; '
-                            'refusing to interrupt live clients during a normal rollout'
+                            'running controller lacks preserving service adoption; '
+                            'refusing canonical replacement and legacy listener shutdown'
                         )
                     if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
@@ -6855,9 +6865,9 @@ done''',
                     promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
-                        # This branch requires the explicit disruptive-maintenance flag.
-                        # Legacy runtimes can predate drain-status entirely; requiring that
-                        # new endpoint here makes upgrading those runtimes impossible.
+                        # The preflight requires retaining the existing listener owner.
+                        # The endpoint verifies replacement bytes and adopts compatible
+                        # service methods before acknowledging; launchd is not reloaded.
                         restart_supervisor(vm_name, supervisor_port)
                         handoff_status = verify_managed_supervisor_handoff(
                             vm_name,
@@ -6866,10 +6876,17 @@ done''',
                             candidate_fingerprint,
                         )
                     except Exception as handoff_error:
-                        print(f'supervisor bootstrap failed before rollback: {handoff_error}', file=sys.stderr)
+                        observed = supervisor_status(vm_name, supervisor_port).get('supervisor') or {}
+                        observed_fingerprint = ((observed.get('process') or {}).get('buildInfo') or {}).get('supervisorFingerprint')
+                        if observed_fingerprint != previous_fingerprint:
+                            raise RuntimeError(
+                                f'controller adoption outcome is not the original service; '
+                                f'retaining canonical bytes and listener for inspection: {handoff_error}'
+                            ) from handoff_error
+                        print(f'controller adoption failed before switching service: {handoff_error}', file=sys.stderr)
                         restore_supervised_canonical_app(vm_name, target_app, backup_app)
                         set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
-                        reload_managed_supervisor_launch_agent(vm_name)
+                        # Failed preflight leaves the original service/listener alive.
                         verify_managed_supervisor_handoff(
                             vm_name,
                             supervisor_port,
@@ -9852,6 +9869,14 @@ with urllib.request.urlopen(req, timeout=5) as response:
     supervisor_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
 def restart_supervisor(vm_name, remote_port):
+    before = supervisor_status(vm_name, remote_port).get('supervisor') or {}
+    capabilities = before.get('capabilities') or {}
+    if int(capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
+        raise RuntimeError(
+            'running controller cannot preserve its stable listener during service adoption; '
+            'refusing the legacy close/exit/reload transition'
+        )
+    before_pid = (before.get('process') or {}).get('pid')
     script = r'''
 import sys
 import time
@@ -9874,9 +9899,10 @@ time.sleep(0.5)
 '''.encode('utf-8')
     result = supervisor_python(vm_name, [str(remote_port)], script, timeout=20)
     parsed = json.loads(result.stdout.decode('utf-8'))
-    reload_managed_supervisor_launch_agent(vm_name)
-    if not supervisor_available(vm_name, remote_port, wait_seconds=120):
-        raise RuntimeError(f'supervisor did not restart on port {remote_port}')
+    after = supervisor_status(vm_name, remote_port).get('supervisor') or {}
+    after_pid = (after.get('process') or {}).get('pid')
+    if not before_pid or after_pid != before_pid:
+        raise RuntimeError('controller service adoption did not preserve the stable listener owner')
     return parsed
 
 def set_managed_supervisor_app_path(vm_name, app_path):
@@ -11659,11 +11685,12 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
-                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch:
-                    if not allow_active_webrtc_promotion:
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or supervisor_fingerprint_changed:
+                    running_capabilities = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('capabilities') or {}
+                    if int(running_capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
                         raise RuntimeError(
-                            'running supervisor requires a disruptive maintenance upgrade; '
-                            'refusing to interrupt live clients during a normal rollout'
+                            'running controller lacks preserving service adoption; '
+                            'refusing canonical replacement and legacy listener shutdown'
                         )
                     if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
@@ -11685,9 +11712,9 @@ done''',
                     promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
-                        # This branch requires the explicit disruptive-maintenance flag.
-                        # Legacy runtimes can predate drain-status entirely; requiring that
-                        # new endpoint here makes upgrading those runtimes impossible.
+                        # The preflight requires retaining the existing listener owner.
+                        # The endpoint verifies replacement bytes and adopts compatible
+                        # service methods before acknowledging; launchd is not reloaded.
                         restart_supervisor(vm_name, supervisor_port)
                         handoff_status = verify_managed_supervisor_handoff(
                             vm_name,
@@ -11696,10 +11723,17 @@ done''',
                             candidate_fingerprint,
                         )
                     except Exception as handoff_error:
-                        print(f'supervisor bootstrap failed before rollback: {handoff_error}', file=sys.stderr)
+                        observed = supervisor_status(vm_name, supervisor_port).get('supervisor') or {}
+                        observed_fingerprint = ((observed.get('process') or {}).get('buildInfo') or {}).get('supervisorFingerprint')
+                        if observed_fingerprint != previous_fingerprint:
+                            raise RuntimeError(
+                                f'controller adoption outcome is not the original service; '
+                                f'retaining canonical bytes and listener for inspection: {handoff_error}'
+                            ) from handoff_error
+                        print(f'controller adoption failed before switching service: {handoff_error}', file=sys.stderr)
                         restore_supervised_canonical_app(vm_name, target_app, backup_app)
                         set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
-                        reload_managed_supervisor_launch_agent(vm_name)
+                        # Failed preflight leaves the original service/listener alive.
                         verify_managed_supervisor_handoff(
                             vm_name,
                             supervisor_port,

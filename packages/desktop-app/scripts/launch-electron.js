@@ -243,6 +243,7 @@ let relaunchWindowStartMs = 0;
 let pendingGeneration = null;
 let pendingControllerReady = null;
 let controllerHandoffVersion = 0;
+let loadedControllerPath = args[0];
 
 const sendToWatcher = message => {
   if (process.connected) process.send?.(message);
@@ -269,7 +270,7 @@ const prepareControllerReplacement = request => {
     throw new Error('Replacement controller must belong to the existing development build root');
   }
   const bootstrapBytes = fs.readFileSync(controllerPath);
-  if (!bootstrapBytes.length || !bootstrapBytes.equals(fs.readFileSync(args[0]))) {
+  if (!bootstrapBytes.length || !bootstrapBytes.equals(fs.readFileSync(loadedControllerPath))) {
     throw new Error(
       'Electron owner bootstrap changed; in-process controller adoption is unavailable'
     );
@@ -286,7 +287,9 @@ const prepareControllerReplacement = request => {
     id: request.id,
     controllerPath,
     changed: !controllerBytes.equals(
-      fs.readFileSync(path.join(path.dirname(args[0]), 'runtime-generation-supervisor.js'))
+      fs.readFileSync(
+        path.join(path.dirname(loadedControllerPath), 'runtime-generation-supervisor.js')
+      )
     ),
   };
 };
@@ -295,6 +298,7 @@ const handleControllerMessage = async (child, message) => {
   if (child !== currentChild) return;
   if (message?.type === 'development-supervisor-ready') {
     controllerHandoffVersion = Number(message.developmentControllerHandoffVersion) || 0;
+    loadedControllerPath = args[0];
   }
   if (
     message?.type === 'development-controller-result' &&
@@ -302,6 +306,7 @@ const handleControllerMessage = async (child, message) => {
   ) {
     const completed = pendingControllerReady;
     pendingControllerReady = null;
+    if (message.success === true) loadedControllerPath = args[0];
     sendToWatcher(
       message.success === true
         ? completed
