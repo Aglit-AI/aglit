@@ -3,7 +3,7 @@ import type { AgentConfig } from '@aglit-ai/types';
 /** Product copy for the Demo Team; identities and reporting lines stay in the workspace registry. */
 export const MILLY_DEMO_CONTENT = {
   startDirectory: '~',
-  providerSettings: { chatProvider: 'aglit', chatModel: 'smart-auto' },
+  providerSettings: { chatProvider: 'aglit', chatModel: 'smart-auto', reasoningEffort: 'medium' },
   shortDescription: 'Manages employees, balances tasks, and reviews results.',
   description:
     'Milly turns your goals into finished work. She delegates to employees on their own computers, balances workloads, keeps devices healthy, reviews results, and remembers your feedback. Follow the team, assign tasks, and approve work from web or mobile.',
