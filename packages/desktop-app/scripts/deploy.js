@@ -13,6 +13,7 @@ const asar = require('@electron/asar');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { validateMainFile } = require('./validate-electron-main-bundle');
 const {
   requiresPresignedMacPayload,
 } = require('../../../scripts/deploy/managed-production-access.cjs');
@@ -3953,7 +3954,16 @@ function buildManagedMacBundleArtifacts({
   } else {
     log('Skipping build-api; no relevant tracked changes for managed rollout.');
   }
-  if (shouldRunManagedDesktopTarget('build-electron', changedFiles)) {
+  let electronMainReady = false;
+  try {
+    validateMainFile(
+      path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'electron', 'main.js')
+    );
+    electronMainReady = true;
+  } catch (error) {
+    log(`Building Electron main because the existing output is invalid: ${error.message}`);
+  }
+  if (!electronMainReady || shouldRunManagedDesktopTarget('build-electron', changedFiles)) {
     run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron:raw', {
       env,
       cwd: DESKTOP_APP_DIR,
