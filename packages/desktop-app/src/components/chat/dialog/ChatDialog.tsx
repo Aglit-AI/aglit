@@ -5890,9 +5890,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     retainAcrossPresentationChange:
       isMiniChatDialog || preserveLiveStreamOnPresentationChange || isRemoteScopedViewer,
     fallbackSessionId: sessionIdForStreams,
-    selectionKey: effectiveRemoteDeviceId
-      ? `${effectiveRemoteDeviceId}:${workspaceId ?? remoteRouteWorkspaceId ?? ''}`
-      : null,
   });
   retainedLivePublicPaneStreamRef.current = livePublicPaneStream;
   const [collapsedLiveStreamTarget, setCollapsedLiveStreamTarget] = useState<HTMLDivElement | null>(

@@ -47,42 +47,6 @@ describe('resolvePersistentLiveStreamSelection', () => {
     ).toBe(stream);
   });
 
-  it('keeps the retained stream when presentation-derived selection points elsewhere', () => {
-    const otherStream = { ...stream, streamId: 'desktop-2' } as LiveStream;
-
-    expect(
-      resolvePersistentLiveStreamSelection({
-        resolvedStream: otherStream,
-        retainedStream: stream,
-        availableStreams: [stream, otherStream],
-        retainAcrossPresentationChange: true,
-      })
-    ).toBe(stream);
-  });
-
-  it('restores the selected stream in a replacement presentation instance', () => {
-    const selectionKey = 'device-1:workspace-1';
-    expect(
-      resolvePersistentLiveStreamSelection({
-        resolvedStream: stream,
-        retainedStream: null,
-        availableStreams: [stream],
-        retainAcrossPresentationChange: true,
-        selectionKey,
-      })
-    ).toBe(stream);
-
-    expect(
-      resolvePersistentLiveStreamSelection({
-        resolvedStream: null,
-        retainedStream: null,
-        availableStreams: [],
-        retainAcrossPresentationChange: true,
-        selectionKey,
-      })
-    ).toBe(stream);
-  });
-
   it('does not retain an ended stream or retain outside a presentation handoff', () => {
     expect(
       resolvePersistentLiveStreamSelection({
