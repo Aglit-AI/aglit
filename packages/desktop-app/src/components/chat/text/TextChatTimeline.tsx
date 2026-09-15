@@ -2538,10 +2538,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     timelineToolCacheRef.current = { sessionId: timelineSessionId, tools: [] };
   }
   const stableToolExecutions = useMemo(() => {
-    const tools = boundTimelineToolExecutions(
-      mergeTimelineToolExecutions(timelineToolCacheRef.current.tools, session.toolExecutions ?? [])
+    const tools = mergeTimelineToolExecutions(
+      timelineToolCacheRef.current.tools,
+      session.toolExecutions ?? []
     );
-    timelineToolCacheRef.current = { sessionId: timelineSessionId, tools };
+    timelineToolCacheRef.current = {
+      sessionId: timelineSessionId,
+      tools: boundTimelineToolExecutions(tools),
+    };
     return tools;
   }, [session.toolExecutions, timelineSessionId]);
   const timelineSession = useMemo(

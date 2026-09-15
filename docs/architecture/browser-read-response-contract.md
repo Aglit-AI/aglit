@@ -94,3 +94,7 @@ sequenceDiagram
 The shaper must remain the last response step. Moving it earlier would remove metadata required by the
 audit and live-stream services. New read actions should add one explicit result selector and a contract
 test; they should not expose the raw action result by default.
+
+The 80-record incremental hydration cache bounds only retained gap records, not the
+rendered tool history. Explicitly fetched older pages remain renderable; otherwise
+pagination successfully loads historical tool responses that the timeline then discards.
