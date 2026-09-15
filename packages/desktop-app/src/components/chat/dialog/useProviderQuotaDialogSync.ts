@@ -26,53 +26,55 @@ export const useProviderQuotaDialogSync = ({
   isAuthErrorMessage,
 }: UseProviderQuotaDialogSyncParams): void => {
   useEffect(() => {
+    const clearDialog = () => {
+      setProviderQuotaDialog(null);
+      setProviderQuotaDialogOpen(false);
+    };
     const session = currentSession;
     if (!session?.id) {
+      clearDialog();
       return;
     }
     const messages = session.messages ?? [];
     if (messages.length === 0) {
+      clearDialog();
       return;
     }
 
-    let latestAssistant: SessionMessage | null = null;
+    let latestMessage: SessionMessage | null = null;
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const entry = messages[index];
-      if (entry.role !== 'assistant') {
+      if (entry.role !== 'assistant' && entry.role !== 'user') {
         continue;
       }
-      if (typeof entry.content !== 'string') {
-        continue;
-      }
-      const trimmed = entry.content.trim();
-      if (!trimmed) {
-        continue;
-      }
-      latestAssistant = {
-        ...entry,
-        content: trimmed,
-      };
+      latestMessage = entry;
       break;
     }
-    if (!latestAssistant || typeof latestAssistant.content !== 'string') {
+    if (
+      !latestMessage ||
+      latestMessage.role !== 'assistant' ||
+      typeof latestMessage.content !== 'string'
+    ) {
+      clearDialog();
       return;
     }
 
     const metadata =
-      latestAssistant.metadata && typeof latestAssistant.metadata === 'object'
-        ? (latestAssistant.metadata as Record<string, string>)
+      latestMessage.metadata && typeof latestMessage.metadata === 'object'
+        ? (latestMessage.metadata as Record<string, string>)
         : undefined;
     const providerEventType =
       typeof metadata?.providerEventType === 'string' ? metadata.providerEventType : null;
-    const messageText = latestAssistant.content;
+    const messageText = latestMessage.content.trim();
     const isQuotaEvent = providerEventType === 'provider_quota_exceeded';
     const isAuthEvent = providerEventType === 'provider_error' && isAuthErrorMessage(messageText);
     if (!isQuotaEvent && !isAuthEvent) {
+      clearDialog();
       return;
     }
 
-    const timestampValue = ensureDate(latestAssistant.timestamp ?? Date.now()).getTime();
-    const signature = `${latestAssistant.role}:${messageText}:${timestampValue}`;
+    const timestampValue = ensureDate(latestMessage.timestamp ?? Date.now()).getTime();
+    const signature = `${latestMessage.role}:${messageText}:${timestampValue}`;
     const lastSignature = lastQuotaDialogSignatureRef.current[session.id];
     if (lastSignature === signature) {
       return;

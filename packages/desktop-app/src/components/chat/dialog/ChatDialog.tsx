@@ -2867,10 +2867,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const { handleProviderErrorEvent } = useProviderErrorEvents({
     currentSession,
     resolvedAgent: agent,
-    providerQuotaDialog,
     setCurrentSession,
-    setProviderQuotaDialog,
-    setProviderQuotaDialogOpen,
     setSlowTextFillerPending,
     setSlowTextFillerText,
     setStreamingOutput,

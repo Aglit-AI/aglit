@@ -137,11 +137,8 @@ type ProviderActivityState = {
 type UseProviderErrorEventsParams = {
   currentSession: SessionConversation | null;
   resolvedAgent: ChatAgentSummary | null;
-  providerQuotaDialog: ProviderQuotaDialogState | null;
   onProviderAuthRequired?: (payload: ProviderAuthRequiredPayload) => void;
   setCurrentSession: Dispatch<SetStateAction<SessionConversation | null>>;
-  setProviderQuotaDialog: Dispatch<SetStateAction<ProviderQuotaDialogState | null>>;
-  setProviderQuotaDialogOpen: Dispatch<SetStateAction<boolean>>;
   setSlowTextFillerPending: Dispatch<SetStateAction<boolean>>;
   setSlowTextFillerText: Dispatch<SetStateAction<string>>;
   setStreamingOutput: Dispatch<SetStateAction<string>>;
@@ -328,6 +325,9 @@ const findAssistantReplacementIndex = (
 ): number => {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const candidate = messages[index];
+    if (candidate.role === 'user') {
+      break;
+    }
     if (candidate.role !== 'assistant' || typeof candidate.content !== 'string') {
       continue;
     }
@@ -338,6 +338,9 @@ const findAssistantReplacementIndex = (
     ) {
       return index;
     }
+    if (candidateContent) {
+      break;
+    }
   }
   return -1;
 };
@@ -346,11 +349,8 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
   const {
     currentSession,
     resolvedAgent,
-    providerQuotaDialog,
     onProviderAuthRequired,
     setCurrentSession,
-    setProviderQuotaDialog,
-    setProviderQuotaDialogOpen,
     setSlowTextFillerPending,
     setSlowTextFillerText,
     setStreamingOutput,
@@ -371,6 +371,25 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         event.type !== 'providerError'
       ) {
         return false;
+      }
+
+      const eventTimestamp =
+        typeof event.timestamp === 'number'
+          ? event.timestamp
+          : typeof event.timestamp === 'string'
+            ? Date.parse(event.timestamp)
+            : NaN;
+      const messages = currentSession?.id === trackedSessionId ? currentSession.messages : [];
+      // Replayed errors belong to their original turn, even after hydration/reconnect.
+      if (
+        Number.isFinite(eventTimestamp) &&
+        messages.some(
+          message =>
+            (message.role === 'user' || message.role === 'assistant') &&
+            new Date(message.timestamp).getTime() > eventTimestamp
+        )
+      ) {
+        return true;
       }
 
       const clearProviderErrorStreamingState = () => {
@@ -445,6 +464,9 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         resolveModelLabel(currentSession?.sessionContext?.providerSettings?.chatModel) ??
         resolveModelLabel(resolvedAgent?.providerSettings?.chatModel);
       const errorSignature = [
+        event.timestamp ??
+          [...messages].reverse().find(message => message.role === 'user')?.id ??
+          '',
         event.type,
         providerLabel,
         messageTextRaw ?? '',
@@ -461,14 +483,6 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
           });
           sessionEndedRef.current = false;
           return true;
-        }
-        if (providerQuotaDialog?.sessionId === trackedSessionId) {
-          if (isQuotaExceeded && providerQuotaDialog.kind === 'quota') {
-            setProviderQuotaDialogOpen(true);
-          }
-          if (isAuthRequired && providerQuotaDialog.kind === 'account') {
-            setProviderQuotaDialogOpen(true);
-          }
         }
         clearProviderErrorStreamingState();
         setLoading(false);
@@ -526,7 +540,7 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
       }
 
       const providerMetadata: MessageMetadata = {
-        providerEventType: event.type,
+        providerEventType: isQuotaExceeded ? 'provider_quota_exceeded' : 'provider_error',
         provider: providerLabel,
         ...(isTransportOnlyProviderErrorForDisplay
           ? {
@@ -556,7 +570,7 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         id: crypto.randomUUID(),
         role: 'assistant',
         content: fallbackMessage,
-        timestamp: new Date(),
+        timestamp: Number.isFinite(eventTimestamp) ? new Date(eventTimestamp) : new Date(),
         messageType: 'message',
         metadata: providerMetadata,
       };
@@ -578,6 +592,7 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
             const targetMetadata = (target.metadata ?? {}) as MessageMetadata;
             nextMessages[targetIndex] = {
               ...target,
+              timestamp: providerEventMessage.timestamp,
               content:
                 shouldOverrideMessage && target.content === messageTextRaw
                   ? quotaMessage
@@ -617,18 +632,6 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         useVoiceSessionStore.getState().setVoiceError(trackedSessionId, fallbackMessage);
       }
 
-      const dialogKind = isAuthRequired ? 'account' : isQuotaExceeded ? 'quota' : null;
-      if (dialogKind) {
-        setProviderQuotaDialog({
-          provider: normalizedProvider,
-          providerLabel,
-          message: fallbackMessage,
-          sessionId: trackedSessionId,
-          kind: dialogKind,
-        });
-        setProviderQuotaDialogOpen(true);
-      }
-
       if (isTransportOnlyProviderErrorForDisplay) {
         markSessionActive(trackedSessionId, {
           lastActivity: Date.now(),
@@ -650,13 +653,10 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
       lastProviderErrorSignatureRef,
       markSessionActive,
       onProviderAuthRequired,
-      providerQuotaDialog,
       resolvedAgent,
       sessionEndedRef,
       setCurrentSession,
       setLoading,
-      setProviderQuotaDialog,
-      setProviderQuotaDialogOpen,
       setSlowTextFillerPending,
       setSlowTextFillerText,
       setStreamingOutput,

@@ -1654,15 +1654,7 @@ export class ChatTool extends ChatInvocationTool {
     const contextTaskRunIdentity = passiveCoordination
       ? null
       : this.resolveTaskRuntimeIdentity(context);
-    // A live provider already owns this session. Its follow-up goes to the mailbox
-    // below; claiming a continuation here rejects valid messages to running tasks.
-    const resumedTaskRunIdentity =
-      passiveCoordination ||
-      contextTaskRunIdentity ||
-      hasProviderInvocationOwnerForSession(sessionId)
-        ? null
-        : await this.resolveOrResumeTaskRuntimeIdentity(sessionId, context);
-    const taskRunIdentity = contextTaskRunIdentity ?? resumedTaskRunIdentity;
+    let taskRunIdentity = contextTaskRunIdentity;
     if (!passiveCoordination) {
       await this.persistTaskRuntimeIdentity(sessionPath, context, taskRunIdentity);
     }
@@ -1785,6 +1777,43 @@ export class ChatTool extends ChatInvocationTool {
       console.log(
         `⏱️ [ChatTool] Routed follow-up into active provider session ${sessionId} (${message.length} chars)`
       );
+    }
+
+    // As in queueMessage, accept the input before attempting to wake its provider.
+    // Invocation visibility can race the durable lease across runtime generations;
+    // that lease must prevent a second provider, never discard the user's follow-up.
+    if (!passiveCoordination && !taskRunIdentity && !activeProviderOwnsSession) {
+      try {
+        taskRunIdentity = await this.resolveOrResumeTaskRuntimeIdentity(sessionId, context);
+      } catch (error) {
+        if (!useDurableMailbox) throw error;
+        const continuationError = error instanceof Error ? error.message : String(error);
+        const ownershipConflict =
+          continuationError ===
+          'The task continuation is already owned by another provider or expired lease.';
+        return {
+          content: [
+            {
+              type: 'text',
+              text: ownershipConflict
+                ? 'Follow-up accepted into the existing session mailbox. Provider startup was deferred because its durable continuation is already owned or awaiting lease recovery.'
+                : `Follow-up accepted into the existing session mailbox, but provider startup failed: ${continuationError}`,
+            },
+          ],
+          isError: !ownershipConflict,
+          _meta: {
+            agentId,
+            sessionId,
+            provider,
+            queued: true,
+            continuationDeferred: ownershipConflict,
+            continuationError,
+            completionMode,
+            ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
+          },
+        };
+      }
+      await this.persistTaskRuntimeIdentity(sessionPath, context, taskRunIdentity);
     }
 
     if (awaitFinalMessage) {
