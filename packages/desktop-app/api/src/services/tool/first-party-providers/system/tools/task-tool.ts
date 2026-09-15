@@ -2022,7 +2022,7 @@ export class TaskTool extends BaseTool {
       ),
       blockedByTaskIds: readStringList((mergedConfig as Record<string, unknown>).blockedByTaskIds),
       status: (cleanOverrides.status ?? sourceTask.status) as TaskStatus | undefined,
-      complexity: cleanOverrides.complexity ?? sourceTask.complexity ?? 'low',
+      complexity: cleanOverrides.complexity ?? sourceTask.complexity,
       trigger: mergedConfig.trigger,
       sequence: mergedConfig.sequence,
     };

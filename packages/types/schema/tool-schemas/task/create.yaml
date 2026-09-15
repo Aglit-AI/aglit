@@ -62,8 +62,7 @@ $defs:
       complexity:
         type: string
         enum: [low, medium, high]
-        default: medium
-        description: 'Reasoning complexity, independent of urgency or task size. Low: straightforward feature work or summarizing multiple websites. Medium (default): complicated debugging or a difficult PhD-level proof. High: frontier research, a novel concept or an original PhD-level contribution. Split large work into bounded outcomes at every level.'
+        description: 'Reasoning complexity, independent of urgency or task size. When omitted, inherit the existing session setting or the code-owned agent default (managers medium, individual contributors low). An explicit value overrides that default. Low: ordinary feature work or summarizing websites. Medium: difficult debugging or reasoning. High: frontier research. Split large work into bounded outcomes at every level.'
       name:
         type: string
         description: 'Task name. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Do not include IDs, status words, implementation-detail clauses, or chained outcomes. Preserve an exact name explicitly supplied by the user.'

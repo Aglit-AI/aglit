@@ -800,8 +800,8 @@ function toOptionalSystemTaskKey(value: unknown): string | undefined {
   return normalized ?? undefined;
 }
 
-function taskComplexity(value: unknown): NonNullable<Task['complexity']> {
-  if (value === undefined) return 'medium';
+function taskComplexity(value: unknown): Task['complexity'] {
+  if (value === undefined) return undefined;
   if (value === 'low' || value === 'medium' || value === 'high') return value;
   throw new Error('Task complexity must be low, medium, or high');
 }
