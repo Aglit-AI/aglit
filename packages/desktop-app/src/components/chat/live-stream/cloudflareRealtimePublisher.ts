@@ -733,10 +733,8 @@ export class CloudflareRealtimePublisher {
         } satisfies RemoteDesktopInputAck)
       );
     };
-    // Hover/scroll must not wait for click/key native ACKs. Putting them on the shared
-    // inputDispatchTail made the remote cursor trail more the longer the session ran;
-    // a viewer refresh emptied the tail and felt snappy again. mouseDrag stays on the
-    // reliable tail so it cannot overtake mouseDown.
+    // Hover/scroll bypass the reliable tail so pending native ACKs cannot delay the cursor.
+    // Drag stays ordered with mouseDown; a refresh must not be needed to clear input lag.
     const relayInput = (): Promise<void> =>
       Promise.resolve(this.options.onInput(packet, viewerSessionId));
     const shouldJoinReliableTail = packet.type === 'mouseDrag';
@@ -857,12 +855,16 @@ export class CloudflareRealtimePublisher {
     channel.send(JSON.stringify(state));
   }
 
+  listLiveViewerInputs(): string[] {
+    return publisherSupport.listLiveViewerInputs(this.viewerLastSeenAt, id =>
+      this.hasViewerInput(id)
+    );
+  }
+
   hasViewerInput(viewerSessionId: string): boolean {
     const channel = this.viewerInputChannels.get(viewerSessionId);
     return (
       this.inputChannel?.readyState === 'open' &&
-      Date.now() - (this.viewerLastSeenAt.get(viewerSessionId) ?? 0) <=
-        INPUT_HEARTBEAT_TIMEOUT_MS &&
       (channel ? channel.readyState === 'open' : this.attachedViewers.has(viewerSessionId))
     );
   }

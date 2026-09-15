@@ -6,6 +6,9 @@ has an open shared input channel (and an open dedicated channel when present) pl
 heartbeat under the existing input protocol timeout. This preserves independent concurrent
 viewers without requiring every shared-channel hello to appear in orchestration discovery.
 
+Channel readiness remains separate from heartbeat liveness: `hasViewerInput` checks channels,
+while `listLiveViewerInputs` also requires a recent heartbeat. This avoids starting readiness
+retries merely because an attached viewer's heartbeat becomes stale.
 The renderer uses attached identities to avoid restarting channels that are still negotiating.
 Only live identities contribute to live-viewer retention and scope liveness. Pruning retains
 the existing shared-input reconnect grace, but an ID in discovery or the requested set cannot

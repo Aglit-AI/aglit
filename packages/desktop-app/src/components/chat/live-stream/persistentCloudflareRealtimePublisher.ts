@@ -121,9 +121,7 @@ export const listPersistentCloudflareRealtimeViewerInputs = (): string[] =>
   publisher?.listAttachedViewerInputs() ?? [];
 
 export const listLivePersistentCloudflareRealtimeViewerInputs = (): string[] =>
-  publisher
-    ?.listAttachedViewerInputs()
-    .filter(viewerSessionId => publisher?.hasViewerInput(viewerSessionId)) ?? [];
+  publisher?.listLiveViewerInputs() ?? [];
 
 export const detachPersistentCloudflareRealtimeViewerInput = (viewerSessionId: string): void => {
   publisher?.detachViewerInput(viewerSessionId);

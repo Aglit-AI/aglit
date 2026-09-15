@@ -7,6 +7,7 @@ import type {
   RemoteDesktopInputPacket,
   CloudflareRealtimeDisconnectDiagnostic,
 } from './cloudflareRealtimeProtocol';
+import { INPUT_HEARTBEAT_TIMEOUT_MS } from './cloudflareRealtimeProtocol';
 import { getRemoteDesktopInputMaxAgeMs } from './cloudflareRealtimeReconnectPolicy';
 import {
   collectCloudflareRealtimePeerStats,
@@ -164,6 +165,18 @@ export const logInputDiagnostic = (
 // Keep inactive viewer leases long enough for a backgrounded browser tab to thaw and
 // reconnect without turning one authenticated account into a competing controller.
 export const SHARED_INPUT_VIEWER_GRACE_MS = 10 * 60_000;
+
+export const listLiveViewerInputs = (
+  viewerLastSeenAt: ReadonlyMap<string, number>,
+  hasViewerInput: (viewerSessionId: string) => boolean
+): string[] => {
+  const now = Date.now();
+  return [...viewerLastSeenAt]
+    .filter(
+      ([id, lastSeenAt]) => now - lastSeenAt <= INPUT_HEARTBEAT_TIMEOUT_MS && hasViewerInput(id)
+    )
+    .map(([id]) => id);
+};
 
 export const pruneViewerInputs = (
   viewerLastSeenAt: ReadonlyMap<string, number>,
