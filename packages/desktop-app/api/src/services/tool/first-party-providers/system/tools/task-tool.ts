@@ -477,12 +477,39 @@ const buildUpdatedDefaultChatTaskSequence = (
   task: Task,
   args: TaskToolArgs,
   updates: UpdateTaskRequest
-): CreateTaskRequest['sequence'] =>
-  buildDefaultChatTaskSequence({
+): CreateTaskRequest['sequence'] => {
+  const sequence = readRecord(task.sequence);
+  const tool = readRecord(sequence?.tool);
+  const config = readRecord(tool?.config);
+  const generated = buildDefaultChatTaskSequence({
     ...args,
     name: updates.name ?? task.name,
     description: updates.description ?? task.description,
   });
+  const generatedTool = readRecord(readRecord(generated)?.tool);
+  const generatedConfig = readRecord(generatedTool?.config);
+  // Refresh only the generated objective. The persisted node owns delegation,
+  // parent-task authorization, handoff metadata, and execution settings.
+  return {
+    ...task.sequence,
+    tool: {
+      ...generatedTool,
+      ...tool,
+      config: {
+        ...generatedConfig,
+        ...config,
+        ...(isPlaceholderChatTaskSequence(task.sequence)
+          ? { agentId: generatedConfig?.agentId }
+          : {}),
+        arguments: {
+          ...readRecord(generatedConfig?.arguments),
+          ...readRecord(config?.arguments),
+          message: readRecord(generatedConfig?.arguments)?.message,
+        },
+      },
+    },
+  } as CreateTaskRequest['sequence'];
+};
 
 const readTaskPreviewString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
