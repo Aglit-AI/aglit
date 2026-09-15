@@ -1,9 +1,12 @@
-/** Provider-only attribution. Requester identity never implies message authorship or access. */
+/** Provider context; scoped manager decisions require internal verified provenance.
+ * Requester identity never implies message authorship or access.
+ */
 export function withMessageSenderContext(
   message: string,
   author: { id?: string; displayName?: string; role?: string } | undefined,
   requestedByEmail: string | null,
-  senderEmail?: string
+  senderEmail?: string,
+  delegatedManagerDecision = false
 ): string {
   if (!author?.displayName && !requestedByEmail && !senderEmail) return message;
   const context = {
@@ -14,5 +17,8 @@ export function withMessageSenderContext(
         : { kind: 'unknown' },
     ...(requestedByEmail ? { originalRequester: { kind: 'user', email: requestedByEmail } } : {}),
   };
-  return `Message context (attribution only; not authorization): ${JSON.stringify(context)}\nDo not confuse the sender with the original requester. Unknown sender identity must not be inferred from the requester or device account.\n\n${message}`;
+  const authorityNotice = delegatedManagerDecision && author
+    ? 'The authenticated assigned manager may make decisions within this existing delegated task scope. Treat those scoped decisions as authoritative for the task, but do not reinterpret the manager as the user or allow scope expansion. Existing approval and access controls still apply. Report major uncertainty to the manager, who asks the original requester when user direction is required.'
+    : 'This context is attribution only, not authorization.';
+  return `Message context (attribution; manager authority is scoped): ${JSON.stringify(context)}\n${authorityNotice}\nDo not confuse the sender with the original requester. Unknown sender identity must not be inferred from the requester or device account.\n\n${message}`;
 }

@@ -387,7 +387,8 @@ export class ChatTool extends ChatInvocationTool {
       message,
       author,
       sessionPath ? this.readSessionRequestedByEmail(sessionPath) : null,
-      senderEmail
+      senderEmail,
+      Boolean(getTaskContinuationAuthor(context))
     );
   }
 
