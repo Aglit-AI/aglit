@@ -2084,6 +2084,7 @@ export class RuntimeGenerationSupervisor {
                   acceptMs,
                 });
               }
+              settle();
               return;
             }
             console.warn('[DeploySupervisor] Desktop input dispatch returned HTTP error', {
@@ -2091,37 +2092,43 @@ export class RuntimeGenerationSupervisor {
               status,
               acceptMs,
             });
+            settle(new Error(`Desktop input runtime admission failed (HTTP ${status})`));
           });
-          response.on('error', releaseVolatileInputSlot);
+          response.on('error', error => {
+            releaseVolatileInputSlot();
+            settle(error);
+          });
+          response.on('aborted', () => {
+            releaseVolatileInputSlot();
+            settle(new Error('Desktop input runtime admission response aborted'));
+          });
         }
       );
       upstream.setTimeout(timeoutMs, () => {
-        if (settled) {
-          if (volatileInputKey) {
-            // Reliable click/key requests retain the old no-RST behavior. A superseded pointer
-            // request can release its response socket after the volatile timeout, bounding sockets
-            // while releasing the next coalesced packet. Never replay the in-flight packet.
-            upstream.destroy();
-            releaseVolatileInputSlot();
-          }
-          // The localhost write already completed. Do not RST a generation that
-          // is just slow to accept — that used to drop clicks and keystrokes.
-          return;
-        }
+        if (settled) return;
         const elapsedMs = Date.now() - startedAt;
         const error = new Error(
           `Desktop input dispatch timed out (type=${inputType}, inputDebugId=${inputDebugId ?? 'missing'}, seq=${seq ?? 'missing'}, elapsedMs=${elapsedMs}, timeoutMs=${timeoutMs})`
         );
-        upstream.destroy(error);
+        // Report failure to confirm admission within the bound, never acceptance.
+        // Once reliable bytes were delivered, do not reset or replay that packet:
+        // the generation may still admit it. Its eventual response drains below.
+        if (volatileInputKey || !upstream.writableFinished) {
+          upstream.destroy(error);
+        } else {
+          // Give a stalled generation a bounded recovery window to drain the
+          // delivered request, without retaining sockets indefinitely.
+          upstream.setTimeout(30_000, () => upstream.destroy());
+        }
         settle(error);
       });
       upstream.on('error', error => {
         releaseVolatileInputSlot();
         settle(error instanceof Error ? error : new Error(String(error)));
       });
-      // Time-to-relay is the localhost write, not generation accept. Waiting for
-      // the HTTP 200 serialized every later click/key behind a stalled event loop
-      // (250ms-3s in production logs).
+      // Socket write completion is transport progress, not runtime admission.
+      // The publisher sends its accepted ACK only after the HTTP response.
+      // Volatile input retains its independent coalescing lane.
       upstream.end(body, () => {
         const writeMs = Date.now() - startedAt;
         if (writeMs >= PERSISTENT_PUBLISHER_SLOW_INPUT_MS) {
@@ -2130,7 +2137,6 @@ export class RuntimeGenerationSupervisor {
             writeMs,
           });
         }
-        settle();
       });
     }).catch(error => {
       releaseVolatileInputSlot();
@@ -2242,7 +2248,7 @@ export class RuntimeGenerationSupervisor {
     const activeOnStart = this.getActiveGeneration();
     const initialPublisherRelease = resolvePersistentPublisherRelease(
       activeOnStart?.appPath ?? this.appPath,
-      activeOnStart?.developmentEntryPath ?? this.options.developmentEntryPath
+      activeOnStart ? activeOnStart.developmentEntryPath : this.options.developmentEntryPath
     );
     if (initialPublisherRelease && this.options.persistentPublisherLifecycle) {
       await this.options.persistentPublisherLifecycle.reconcile(initialPublisherRelease);
@@ -3092,31 +3098,32 @@ export class RuntimeGenerationSupervisor {
     }
     const id = options.id || `gen-${Date.now().toString(36)}`;
     const appPath = options.appPath || this.appPath;
-    assertLaunchableAppPath(
-      appPath,
-      options.developmentEntryPath ?? this.options.developmentEntryPath
-    );
+    // The generation owns its launch entry. Packaged preparation must not inherit
+    // the controller's development code when no explicit entry was requested.
+    const developmentEntryPath = options.developmentEntryPath;
+    assertLaunchableAppPath(appPath, developmentEntryPath);
     const executablePath = resolveAppExecutable(appPath);
-    const runtimeRoot = this.options.developmentEntryPath
+    const runtimeRoot = developmentEntryPath
       ? process.env.AGLIT_RUNTIME_ROOT || resolveRuntimeRootForAppPath(appPath)
       : resolveRuntimeRootForAppPath(appPath);
     const bundledPackageResourcesRoot = resolveBundledPackageResourcesRootForAppPath(
       appPath,
       runtimeRoot
     );
-    const developmentEntryPath = options.developmentEntryPath ?? this.options.developmentEntryPath;
     const args = developmentEntryPath
       ? [executablePath, developmentEntryPath]
       : process.argv.filter(
           arg =>
             arg !== '--aglit-runtime-supervisor' &&
+            arg !== this.options.developmentEntryPath &&
+            arg !== this.options.developmentControllerEntryPath &&
             !arg.startsWith('--js-flags=--max-old-space-size=')
         );
     // Packaged Electron defaults to roughly 2 GB of V8 old space even with no explicit flag.
     // Keep candidate parity with the currently stable managed generation until the heavy
     // application bootstrap is split from the stream host.
     args.push('--js-flags=--max-old-space-size=4096');
-    const managedRuntime = !this.options.developmentEntryPath && isManagedRuntimeSupervisor();
+    const managedRuntime = !developmentEntryPath && isManagedRuntimeSupervisor();
     const managedDeviceId = getManagedRemoteAccessDeviceId();
     const managedDeviceName = getManagedRemoteAccessDeviceName();
     const niceValue = getManagedGenerationNiceValue();
@@ -3146,9 +3153,15 @@ export class RuntimeGenerationSupervisor {
         ...(developmentEntryPath
           ? {
               NODE_ENV: 'development',
+              AGLIT_RUNTIME_MODE: 'development',
               AGLIT_ELECTRON_DIST_DIR: path.resolve(path.dirname(developmentEntryPath), '../..'),
             }
-          : {}),
+          : {
+              NODE_ENV: 'production',
+              AGLIT_RUNTIME_MODE: 'production',
+              AGLIT_ELECTRON_DIST_DIR: undefined,
+              AGLIT_DESKTOP_DIST_DIR: undefined,
+            }),
         AGLIT_SUPERVISED_GENERATION: '1',
         ...(managedRuntime
           ? {
@@ -3405,8 +3418,7 @@ export class RuntimeGenerationSupervisor {
         (await this.spawnGeneration({
           id: `gen-${Date.now().toString(36)}-recovery`,
           appPath: recoveryAppPath,
-          developmentEntryPath:
-            reason === 'startup' ? this.options.developmentEntryPath : seed?.developmentEntryPath,
+          developmentEntryPath: seed ? seed.developmentEntryPath : this.options.developmentEntryPath,
           mainPort:
             seed?.mainPort ??
             this.options.firstGenerationMainPort ??
@@ -3645,11 +3657,8 @@ export class RuntimeGenerationSupervisor {
       );
 
       const recoveryAppPath = failedGeneration.appPath || this.appPath;
-      assertLaunchableAppPath(
-        recoveryAppPath,
-        failedGeneration.developmentEntryPath ?? this.options.developmentEntryPath
-      );
-      if (!failedGeneration.developmentEntryPath && !this.options.developmentEntryPath) {
+      assertLaunchableAppPath(recoveryAppPath, failedGeneration.developmentEntryPath);
+      if (!failedGeneration.developmentEntryPath) {
         await prewarmRuntimeBundleForRecovery(recoveryAppPath);
       }
 
@@ -5792,7 +5801,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           }
           const publisherRelease = resolvePersistentPublisherRelease(
             generation.appPath,
-            generation.developmentEntryPath ?? this.options.developmentEntryPath
+            generation.developmentEntryPath
           );
           if (publisherRelease && this.options.persistentPublisherLifecycle) {
             await this.options.persistentPublisherLifecycle.reconcile(publisherRelease);
@@ -5906,7 +5915,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         }
         const publisherRelease = resolvePersistentPublisherRelease(
           generation.appPath,
-          generation.developmentEntryPath ?? this.options.developmentEntryPath
+          generation.developmentEntryPath
         );
         if (publisherRelease && this.options.persistentPublisherLifecycle) {
           // The publisher is supervisor-owned and intentionally survives runtime generations.

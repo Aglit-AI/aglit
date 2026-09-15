@@ -92,6 +92,23 @@ sequenceDiagram
   Supervisor->>Supervisor: Commit active pointer or preserve previous on failure
 ```
 
+A generation's explicit entry determines the code it executes. Development startup and
+replacement pass their entry explicitly; packaged preparation does not inherit the controller's
+development entry, command-line entry, runtime root, or development bundle overrides. Recovery
+and publisher reconciliation use the selected generation's entry, including its absence for a
+packaged release. This prevents a clean candidate manifest from masking execution of older
+controller-side development code. The managed fast build may contain `Resources/app` instead
+of `app.asar`; it cannot establish the physical archive recovery gate. That gate requires the
+existing full-bundle packaging path and verification of the loaded main, API, and publisher.
+
+As of the September 15 local verification, the active prepared candidate still records a
+controller development entry in both its persisted generation and process arguments. Its
+healthy stream and successful input checks therefore do not prove isolated packaged launch
+or physical archive recovery. The earlier local crash check preserved a development entry
+and resumed a separate local session; it does not satisfy the original task session's
+packaged crash/recovery gate. Those acceptance checks remain open until the selected
+archive, executed code, and original session's model-proxy continuation are verified together.
+
 Preparation and activation are separate acceptance gates. Authenticated status snapshots must
 show the same active generation/PID, controller/PID, publisher/PID, and listeners before and
 after preparation, with only the immutable candidate added. Verify candidate retention and
