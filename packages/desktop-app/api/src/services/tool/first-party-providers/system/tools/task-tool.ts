@@ -486,8 +486,8 @@ const buildUpdatedDefaultChatTaskSequence = (
     name: updates.name ?? task.name,
     description: updates.description ?? task.description,
   });
-  const generatedTool = readRecord(readRecord(generated)?.tool);
-  const generatedConfig = readRecord(generatedTool?.config);
+  const generatedTool = generated.tool;
+  const generatedConfig = generatedTool.config;
   // Refresh only the generated objective. The persisted node owns delegation,
   // parent-task authorization, handoff metadata, and execution settings.
   return {
