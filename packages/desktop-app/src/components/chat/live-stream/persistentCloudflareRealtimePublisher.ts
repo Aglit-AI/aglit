@@ -120,15 +120,18 @@ export const collectPersistentCloudflareRealtimeMediaStats = async (): Promise<
 export const listPersistentCloudflareRealtimeViewerInputs = (): string[] =>
   publisher?.listAttachedViewerInputs() ?? [];
 
+export const listLivePersistentCloudflareRealtimeViewerInputs = (): string[] =>
+  publisher
+    ?.listAttachedViewerInputs()
+    .filter(viewerSessionId => publisher?.hasViewerInput(viewerSessionId)) ?? [];
+
 export const detachPersistentCloudflareRealtimeViewerInput = (viewerSessionId: string): void => {
   publisher?.detachViewerInput(viewerSessionId);
 };
 
 export const prunePersistentCloudflareRealtimeViewerInputs = (
   activeViewerSessionIds: ReadonlySet<string>
-): void => {
-  publisher?.pruneViewerInputs(activeViewerSessionIds);
-};
+): string[] => publisher?.pruneViewerInputs(activeViewerSessionIds) ?? [];
 
 export const replacePersistentCloudflareRealtimeCapture = async (
   capture: MediaStream

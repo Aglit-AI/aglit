@@ -861,6 +861,8 @@ export class CloudflareRealtimePublisher {
     const channel = this.viewerInputChannels.get(viewerSessionId);
     return (
       this.inputChannel?.readyState === 'open' &&
+      Date.now() - (this.viewerLastSeenAt.get(viewerSessionId) ?? 0) <=
+        INPUT_HEARTBEAT_TIMEOUT_MS &&
       (channel ? channel.readyState === 'open' : this.attachedViewers.has(viewerSessionId))
     );
   }
@@ -869,14 +871,10 @@ export class CloudflareRealtimePublisher {
     this.disposeViewerInput(viewerSessionId);
   }
 
-  pruneViewerInputs(activeViewerSessionIds: ReadonlySet<string>): void {
-    const now = Date.now();
-    for (const viewerSessionId of [...this.attachedViewers]) {
-      if (activeViewerSessionIds.has(viewerSessionId)) continue;
-      const lastSeenAt = this.viewerLastSeenAt.get(viewerSessionId) ?? 0;
-      if (now - lastSeenAt < publisherSupport.SHARED_INPUT_VIEWER_GRACE_MS) continue;
-      this.disposeViewerInput(viewerSessionId);
-    }
+  pruneViewerInputs(_activeViewerSessionIds: ReadonlySet<string>): string[] {
+    return publisherSupport.pruneViewerInputs(this.viewerLastSeenAt, viewerSessionId =>
+      this.disposeViewerInput(viewerSessionId)
+    );
   }
 
   async replaceCapture(mediaStream: MediaStream): Promise<void> {

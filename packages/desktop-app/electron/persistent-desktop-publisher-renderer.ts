@@ -4,6 +4,7 @@ import {
   collectPersistentCloudflareRealtimeMediaStats,
   detachPersistentCloudflareRealtimeViewerInput,
   hasPersistentCloudflareRealtimeViewerInput,
+  listLivePersistentCloudflareRealtimeViewerInputs,
   listPersistentCloudflareRealtimeViewerInputs,
   prunePersistentCloudflareRealtimeViewerInputs,
   replacePersistentCloudflareRealtimeCapture,
@@ -412,20 +413,22 @@ const pollOrchestration = async () => {
     if (active && publisherSessionId && !hasLivePersistentDesktopCapture(capture)) {
       // Reuse the existing source and viewer peers, but never reuse an ended capture.
       // Serialize with scope changes/suspension and recheck state when the operation runs.
-      await (operationTail = operationTail.catch(() => undefined).then(async () => {
-        if (!active || !publisherSessionId || hasLivePersistentDesktopCapture(capture)) return;
-        const request = active;
-        capture = await replacePersistentDesktopCapture(
-          capture,
-          () => captureTarget(request),
-          replacePersistentCloudflareRealtimeCapture
-        );
-        logPublisherEvent('capture-recovered', publisherScopeDetails(request));
-      }));
+      await (operationTail = operationTail
+        .catch(() => undefined)
+        .then(async () => {
+          if (!active || !publisherSessionId || hasLivePersistentDesktopCapture(capture)) return;
+          const request = active;
+          capture = await replacePersistentDesktopCapture(
+            capture,
+            () => captureTarget(request),
+            replacePersistentCloudflareRealtimeCapture
+          );
+          logPublisherEvent('capture-recovered', publisherScopeDetails(request));
+        }));
     }
     const discoveredViewerSessionIds = new Set<string>();
-    const liveInputViewerSessionIds = listPersistentCloudflareRealtimeViewerInputs();
-    const liveInputViewerSessionIdSet = new Set(liveInputViewerSessionIds);
+    const liveInputViewerSessionIds = listLivePersistentCloudflareRealtimeViewerInputs();
+    const attachedInputViewerSessionIdSet = new Set(listPersistentCloudflareRealtimeViewerInputs());
     const scopeExpiry = Date.now() - ORCHESTRATION_SCOPE_TTL_MS;
     for (const scopeKey of [...orchestrationScopes.keys()]) {
       if (
@@ -447,7 +450,7 @@ const pollOrchestration = async () => {
       // Reconcile attachment identity separately from readiness. A newly negotiated channel can
       // remain `connecting` across a discovery tick; treating that as a detach causes every
       // unchanged viewer to oscillate through the retry path every five seconds.
-      if (liveInputViewerSessionIdSet.has(viewerSessionId)) continue;
+      if (attachedInputViewerSessionIdSet.has(viewerSessionId)) continue;
       attachedViewers.delete(viewerSessionId);
       const viewerScope =
         attachedViewerScopes.get(viewerSessionId) ?? requestedViewers.get(viewerSessionId);
@@ -553,7 +556,14 @@ const pollOrchestration = async () => {
       openInputViewerSessionIds: liveInputViewerSessionIds,
       pendingViewerSessionIds: [...pendingExactViewers.keys(), ...exactViewerWaits.keys()],
     });
-    prunePersistentCloudflareRealtimeViewerInputs(viewersToKeep);
+    const expiredViewerSessionIds = prunePersistentCloudflareRealtimeViewerInputs(viewersToKeep);
+    for (const viewerSessionId of expiredViewerSessionIds) {
+      // A stale discovery record must not immediately reattach an expired viewer.
+      // A reconnect supplies a fresh orchestration request through the existing lifecycle.
+      viewersToKeep.delete(viewerSessionId);
+      forgetRequestedViewer(viewerSessionId);
+      logPublisherEvent('viewer-input-heartbeat-expired', { viewerSessionId });
+    }
     for (const viewerSessionId of [...attachedViewers]) {
       if (viewersToKeep.has(viewerSessionId)) continue;
       forgetRequestedViewer(viewerSessionId);
@@ -575,21 +585,29 @@ const pollOrchestration = async () => {
     if (active && orchestrationScopes.size === 0 && requestedViewers.size === 0) {
       // Expired viewers used to stop reconciliation while leaving native capture
       // and encoding alive indefinitely. Release media, retaining the bridge process.
-      operationTail = operationTail.catch(() => undefined).then(async () => {
-        // A new request may have arrived while the previous operation was finishing.
-        if (!active || orchestrationScopes.size || requestedViewers.size ||
-            pendingExactViewers.size || exactViewerWaits.size ||
-            listPersistentCloudflareRealtimeViewerInputs().length) return;
-        stopHeartbeat('idle');
-        await stopPersistentCloudflareRealtimePublisher();
-        capture?.getTracks().forEach(track => track.stop());
-        capture = null;
-        active = null;
-        publisherSessionId = null;
-        attachedViewers.clear();
-        attachedViewerScopes.clear();
-        window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
-      });
+      operationTail = operationTail
+        .catch(() => undefined)
+        .then(async () => {
+          // A new request may have arrived while the previous operation was finishing.
+          if (
+            !active ||
+            orchestrationScopes.size ||
+            requestedViewers.size ||
+            pendingExactViewers.size ||
+            exactViewerWaits.size ||
+            listLivePersistentCloudflareRealtimeViewerInputs().length
+          )
+            return;
+          stopHeartbeat('idle');
+          await stopPersistentCloudflareRealtimePublisher();
+          capture?.getTracks().forEach(track => track.stop());
+          capture = null;
+          active = null;
+          publisherSessionId = null;
+          attachedViewers.clear();
+          attachedViewerScopes.clear();
+          window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
+        });
     }
     if (
       CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED &&

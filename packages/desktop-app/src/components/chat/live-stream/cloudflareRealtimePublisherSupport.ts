@@ -165,6 +165,22 @@ export const logInputDiagnostic = (
 // reconnect without turning one authenticated account into a competing controller.
 export const SHARED_INPUT_VIEWER_GRACE_MS = 10 * 60_000;
 
+export const pruneViewerInputs = (
+  viewerLastSeenAt: ReadonlyMap<string, number>,
+  detachViewerInput: (viewerSessionId: string) => void
+): string[] => {
+  const now = Date.now();
+  const expiredViewerSessionIds: string[] = [];
+  for (const [viewerSessionId, lastSeenAt] of [...viewerLastSeenAt]) {
+    // Discovery and attachment membership cannot renew a heartbeat. Retained IDs
+    // get the existing reconnect grace, never an unlimited exemption from expiry.
+    if (now - lastSeenAt < SHARED_INPUT_VIEWER_GRACE_MS) continue;
+    detachViewerInput(viewerSessionId);
+    expiredViewerSessionIds.push(viewerSessionId);
+  }
+  return expiredViewerSessionIds;
+};
+
 export type PendingVolatileInput = {
   packet: RemoteDesktopInputPacket;
   viewerSessionId: string;
