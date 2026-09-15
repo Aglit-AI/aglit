@@ -38,7 +38,8 @@ import { createHash } from 'node:crypto';
 import { ChatHistoryService, readSessionConfig } from '../../../../chat/chat-history-service';
 import path from 'node:path';
 import { PathManager } from '../../../../../utils/path-manager';
-import { getAutomaticProviderCapacity } from '../../../../chat/chat-orchestrator-service';
+import { getAutomaticProviderCapacity, hasProviderInvocationOwnerForSession } from '../../../../chat/chat-orchestrator-service';
+import { readTaskRunActivity } from '../../../../task/task-run-activity';
 import {
   resolveTaskImageAttachments,
   type TaskImageAttachment,
@@ -3057,10 +3058,21 @@ export class TaskTool extends BaseTool {
     const { run } = detail;
     const runAgentId = extractTaskRunAgentId(run) ?? getConfiguredTaskAgentId(task);
     const durable = await container.resolve(DurableTaskRuntimeStore).get(runId);
+    const activity = await readTaskRunActivity({
+      taskId: task.id,
+      agentId: runAgentId,
+      sessionId: typeof run.chatSessionId === 'string' ? run.chatSessionId : undefined,
+      startedAt: run.startedAt,
+      finishedAt: run.finishedAt,
+      waitReason: durable?.taskId === task.id ? durable.waitReason : undefined,
+      history: container.resolve(ChatHistoryService),
+      hasProviderOwner: hasProviderInvocationOwnerForSession,
+    });
 
     return this.createSuccessResult({
       success: true,
       action: 'get_run',
+      activity,
       taskId: task.id,
       ...(runAgentId ? { agentId: runAgentId } : {}),
       run,

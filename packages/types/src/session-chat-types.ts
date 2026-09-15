@@ -246,13 +246,14 @@ export interface SessionRecording {
 /**
  * Session-level context information
  */
-
 export interface SessionContext {
   /** Explicit session reasoning choice; null resets inheritance to the current agent default. */
   reasoningEffortOverride?: ProviderReasoningEffort | null;
   /** Provenance for the displayed conversation title. Only `explicit` was persisted intentionally. */
   titleSource?: 'explicit' | 'first_message' | 'external_mcp' | 'tool' | 'session_id';
   workspaceId?: string; // Workspace reference this session was started under
+  /** Linked task identity projected by the session history reader. Not authorization. */
+  taskId?: string;
   project?: string; // Working directory/project path
   totalMessages?: number; // Total number of persisted conversation messages
   loadedMessageCount?: number; // Number of messages loaded in the current response window

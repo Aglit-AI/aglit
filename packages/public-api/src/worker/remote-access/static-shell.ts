@@ -1,3 +1,4 @@
+import { namespaceDesktopViteResponse } from '../../../infra/scripts/local-vite-response-namespace';
 import { infoLog } from '../../core/info-logging';
 import type { RemoteChatEnv } from './contracts';
 import { resolveDeviceTunnelOrigin } from './device-registry';
@@ -150,9 +151,12 @@ const transformViteTemplate = async (
     });
   }
 
-  return rewriter
+  const transformed = await rewriter
     .transform(new Response(html, { headers: { 'content-type': 'text/html' } }))
     .text();
+  // Same-origin app and desktop Vite servers both expose /src/main.tsx.
+  // Keep remote modules in the existing desktop namespace, including inline imports.
+  return useAbsoluteUrls ? transformed : namespaceDesktopViteResponse(transformed);
 };
 
 export const isVersionedRemoteAssetPath = (assetKey: string): boolean => {

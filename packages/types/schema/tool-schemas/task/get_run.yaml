@@ -47,6 +47,56 @@ $defs:
       run:
         $ref: "#/$defs/TaskRunDef"
         description: Run.
+      activity:
+        type: object
+        additionalProperties: false
+        description: Fresh bounded activity for the persisted run session only. Missing or mismatched ownership returns unavailable, never another session.
+        required: [status, observed_at, messages, tools]
+        properties:
+          status: { type: string, enum: [available, unavailable] }
+          observed_at: { type: string, format: date-time }
+          reason: { type: string, maxLength: 1200 }
+          session_id: { type: string }
+          provider_owner_present:
+            type: boolean
+            description: Live cross-generation provider ownership observed for this session; distinct from the persisted durable run status.
+          last_activity_at: { type: [string, 'null'], format: date-time }
+          blocker:
+            type: object
+            additionalProperties: false
+            required: [kind, message]
+            properties:
+              kind: { type: string, enum: [approval, input, execution] }
+              message: { type: string, maxLength: 1200 }
+          messages:
+            type: array
+            maxItems: 5
+            items:
+              type: object
+              additionalProperties: false
+              required: [role, text, timestamp]
+              properties:
+                role: { type: string, enum: [user, assistant] }
+                text: { type: string, maxLength: 1200 }
+                timestamp: { type: string, format: date-time }
+                delivery_status: { type: string, enum: [queued, sent] }
+          tools:
+            type: array
+            maxItems: 5
+            items:
+              type: object
+              additionalProperties: false
+              required: [execution_id, tool_name, timestamp, is_error]
+              properties:
+                execution_id: { type: string }
+                tool_name: { type: string }
+                timestamp: { type: string, format: date-time }
+                is_error: { type: boolean }
+                summary: { type: string, maxLength: 1200 }
+                display_name: { type: string, maxLength: 1200 }
+                action_label: { type: string, maxLength: 1200 }
+                tool_reason: { type: string, maxLength: 1200 }
+                approval_status: { type: string, enum: [pending, approved, rejected] }
       durable_state:
         type: object
         additionalProperties: false
