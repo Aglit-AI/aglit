@@ -20,6 +20,8 @@ export interface SanitizedArgs {
 }
 
 export interface SanitizeArgsOptions {
+  /** Effective request/session/agent setting resolved for this invocation. */
+  reasoningEffort?: string;
   useStdinForPrompt?: boolean;
   codexResumeSessionId?: string | null;
   grokResumeSessionId?: string | null;

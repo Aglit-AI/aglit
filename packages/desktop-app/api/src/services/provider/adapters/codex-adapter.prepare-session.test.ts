@@ -72,6 +72,33 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs[sanitized.cliArgs.length - 1]).toBe('continue');
   });
 
+  it.each(['low', 'medium', 'high', 'xhigh'])(
+    'honors resolved %s reasoning on an existing native session',
+    reasoningEffort => {
+      const adapter = new CodexAdapter();
+      const sanitized = adapter.sanitizeArgs(['-c', 'model_reasoning_effort="low"'], 'continue', {
+        reasoningEffort,
+        codexResumeSessionId: '11111111-2222-3333-4444-555555555555',
+      });
+
+      const efforts = sanitized.cliArgs.filter(arg => arg.startsWith('model_reasoning_effort='));
+      expect(efforts[efforts.length - 1]).toBe(`model_reasoning_effort="${reasoningEffort}"`);
+      expect(sanitized.cliArgs).toContain('service_tier="default"');
+      expect(sanitized.cliArgs).toContain('features.fast_mode=false');
+      expect(sanitized.cliArgs).toContain('11111111-2222-3333-4444-555555555555');
+    }
+  );
+
+  it('preserves an explicit CLI setting without a resolved invocation override', () => {
+    const sanitized = new CodexAdapter().sanitizeArgs(
+      ['-c', 'model_reasoning_effort="high"'],
+      'continue'
+    );
+    expect(sanitized.cliArgs.filter(arg => arg.startsWith('model_reasoning_effort='))).toEqual([
+      'model_reasoning_effort="high"',
+    ]);
+  });
+
   it('uses stdin marker while retaining prompt text when requested', () => {
     const adapter = new CodexAdapter();
 

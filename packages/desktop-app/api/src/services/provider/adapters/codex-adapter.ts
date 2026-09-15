@@ -810,9 +810,10 @@ export class CodexAdapter implements ProviderAdapter {
       /model_reasoning_effort\s*=/i.test(arg)
     );
     const defaultSettings = resolveCodexDefaultSettings({
-      AGLIT_CODEX_REASONING_EFFORT: process.env.AGLIT_CODEX_REASONING_EFFORT,
+      AGLIT_CODEX_REASONING_EFFORT:
+        options?.reasoningEffort ?? process.env.AGLIT_CODEX_REASONING_EFFORT,
     });
-    if (!hasReasoningEffortOverride) {
+    if (!hasReasoningEffortOverride || options?.reasoningEffort) {
       sanitizedProviderArgs.push(
         '-c',
         `model_reasoning_effort="${defaultSettings.reasoningEffort}"`
