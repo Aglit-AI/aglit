@@ -913,7 +913,9 @@ export class TaskTool extends BaseTool {
                   task: await this.taskService.getTaskForExecution(task.id),
                   ...(continued ? { runId: continued.runId } : {}),
                 },
-                continued ? undefined : 'The existing employee task session could not be continued.'
+                continued
+                  ? `${managerProfile.name} updated task: ${message}`
+                  : 'The existing employee task session could not be continued.'
               );
             }
             // The control request's audit session is never the employee task run.

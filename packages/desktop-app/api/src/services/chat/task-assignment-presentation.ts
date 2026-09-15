@@ -63,7 +63,7 @@ export async function readTaskAssignmentPresentation(options: {
 }): Promise<Record<string, unknown>> {
   if (
     options.toolName !== 'p1_task' ||
-    !['create', 'run'].includes(String(options.arguments.action)) ||
+    !['create', 'run', 'continue'].includes(String(options.arguments.action)) ||
     typeof options.arguments.employee_id !== 'string' ||
     !options.toolUseFilePath ||
     !/^[A-Za-z0-9_-]+$/.test(options.executionId)
