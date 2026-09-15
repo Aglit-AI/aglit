@@ -192,8 +192,12 @@ for (let i = 0; i < windowCount; i++) {
         continue;
     }
 
-    // Skip non-standard layers and zero-sized windows (e.g. Dock/menu artifacts).
-    if (windowLayer !== 0) {
+    // SecurityAgent presents keychain dialogs above ordinary app windows. Keep
+    // those visible dialogs addressable by exact window ID so callers do not
+    // need to fall back to unscoped desktop input to dismiss them.
+    const isSecurityDialog = appId === 'com.apple.SecurityAgent' && isOnScreen;
+    // Continue excluding other non-standard layers (e.g. Dock/menu artifacts).
+    if (windowLayer !== 0 && !isSecurityDialog) {
         continue;
     }
     if (width <= 1 || height <= 1) {
