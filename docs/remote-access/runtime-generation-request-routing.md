@@ -137,6 +137,11 @@ explicit migration design and cannot silently fall back to process replacement.
 The watcher receives success only after adoption completes. Its comparison path
 tracks the last acknowledged controller, separately from the selected restart path.
 A failed adoption must not make a later identical candidate appear already loaded.
+The launcher captures bootstrap and service SHA-256 fingerprints before spawning and
+advances the acknowledged service fingerprint only after successful adoption. Later
+comparisons use those retained fingerprints rather than reopening retired build files.
+Every actual spawn still reads and verifies nonempty artifacts at the selected path;
+retained fingerprints never reconstruct a missing bundle or substitute older code.
 The supervisor retains its acknowledged controller build independently of the selected
 runtime build. Preparing or activating a runtime can retire the previous runtime process,
 but cannot delete the controller artifacts still needed by the launcher's next comparison.

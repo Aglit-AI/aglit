@@ -1,4 +1,5 @@
 const fs = require('fs');
+const { createHash } = require('crypto');
 const { spawn } = require('child_process');
 const path = require('path');
 const { prepareDevElectronDist } = require('./prepare-dev-electron-dist');
@@ -243,7 +244,21 @@ let relaunchWindowStartMs = 0;
 let pendingGeneration = null;
 let pendingControllerReady = null;
 let controllerHandoffVersion = 0;
-let loadedControllerPath = args[0];
+let loadedControllerFingerprint = null;
+let startingControllerFingerprint = null;
+
+const fingerprintControllerArtifact = artifactPath => {
+  const bytes = fs.readFileSync(artifactPath);
+  if (!bytes.length) throw new Error('Controller artifact is empty');
+  return createHash('sha256').update(bytes).digest('hex');
+};
+
+const readControllerFingerprint = controllerPath => ({
+  bootstrap: fingerprintControllerArtifact(controllerPath),
+  service: fingerprintControllerArtifact(
+    path.join(path.dirname(controllerPath), 'runtime-generation-supervisor.js')
+  ),
+});
 
 const sendToWatcher = message => {
   if (process.connected) process.send?.(message);
@@ -269,8 +284,8 @@ const prepareControllerReplacement = request => {
   ) {
     throw new Error('Replacement controller must belong to the existing development build root');
   }
-  const bootstrapBytes = fs.readFileSync(controllerPath);
-  if (!bootstrapBytes.length || !bootstrapBytes.equals(fs.readFileSync(loadedControllerPath))) {
+  const bootstrap = fingerprintControllerArtifact(controllerPath);
+  if (!loadedControllerFingerprint || bootstrap !== loadedControllerFingerprint.bootstrap) {
     throw new Error(
       'Electron owner bootstrap changed; in-process controller adoption is unavailable'
     );
@@ -281,16 +296,12 @@ const prepareControllerReplacement = request => {
   if (path.dirname(modulePath) !== path.dirname(controllerPath)) {
     throw new Error('Controller service must belong to the selected immutable build');
   }
-  const controllerBytes = fs.readFileSync(modulePath);
-  if (!controllerBytes.length) throw new Error('Replacement controller service is empty');
+  const service = fingerprintControllerArtifact(modulePath);
   return {
     id: request.id,
     controllerPath,
-    changed: !controllerBytes.equals(
-      fs.readFileSync(
-        path.join(path.dirname(loadedControllerPath), 'runtime-generation-supervisor.js')
-      )
-    ),
+    fingerprint: { bootstrap, service },
+    changed: service !== loadedControllerFingerprint.service,
   };
 };
 
@@ -298,19 +309,23 @@ const handleControllerMessage = async (child, message) => {
   if (child !== currentChild) return;
   if (message?.type === 'development-supervisor-ready') {
     controllerHandoffVersion = Number(message.developmentControllerHandoffVersion) || 0;
-    loadedControllerPath = args[0];
+    loadedControllerFingerprint = startingControllerFingerprint;
   }
   if (
     message?.type === 'development-controller-result' &&
-    message.id === pendingControllerReady?.id
+    message.id === pendingControllerReady?.result.id
   ) {
     const completed = pendingControllerReady;
     pendingControllerReady = null;
-    if (message.success === true) loadedControllerPath = args[0];
+    if (message.success === true) loadedControllerFingerprint = completed.fingerprint;
     sendToWatcher(
       message.success === true
-        ? completed
-        : { ...completed, success: false, error: message.error || 'Controller handoff failed' }
+        ? completed.result
+        : {
+            ...completed.result,
+            success: false,
+            error: message.error || 'Controller handoff failed',
+          }
     );
     return;
   }
@@ -331,7 +346,7 @@ const handleControllerMessage = async (child, message) => {
     sendToWatcher(message);
     return;
   }
-  pendingControllerReady = message;
+  pendingControllerReady = { result: message, fingerprint: replacement.fingerprint };
   try {
     // Preserve the live-publisher restart guard: there is no process-restart
     // branch, including for legacy controllers. The exact IPC child keeps its
@@ -346,7 +361,7 @@ const handleControllerMessage = async (child, message) => {
         entryPath: replacement.controllerPath,
       },
       error => {
-        if (error && pendingControllerReady?.id === message.id) {
+        if (error && pendingControllerReady?.result.id === message.id) {
           pendingControllerReady = null;
           sendToWatcher({ ...message, success: false, error: error.message });
         }
@@ -380,6 +395,12 @@ function shouldRelaunchNow() {
 }
 
 function spawnElectron() {
+  // Capture what this exact child will load before spawning. Acknowledged hashes
+  // survive retirement of an old build; comparison must not reopen deleted files.
+  startingControllerFingerprint =
+    isDevMode && path.basename(args[0] || '') === 'runtime-supervisor.js'
+      ? readControllerFingerprint(args[0])
+      : null;
   console.log(
     `[launch-electron] Spawning ${electronBin} NODE_ENV=${env.NODE_ENV || ''} ` +
       `SERVER_PORT=${env.SERVER_PORT || ''} REMOTE_ACCESS_SERVER_PORT=${env.REMOTE_ACCESS_SERVER_PORT || ''} ` +
@@ -401,7 +422,7 @@ function spawnElectron() {
     controllerHandoffVersion = 0;
     if (pendingControllerReady) {
       sendToWatcher({
-        ...pendingControllerReady,
+        ...pendingControllerReady.result,
         success: false,
         error: 'Controller owner exited before handoff readiness',
       });
