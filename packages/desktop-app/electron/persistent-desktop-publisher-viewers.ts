@@ -1,9 +1,10 @@
 /**
  * Concurrent viewers of the same desktop stream share one publisher-local
- * DataChannel and identify themselves with hello. Keep every requested
- * session that is still discovered or attaching, and keep every viewer
- * already live on that shared channel even when stream-only orchestration
- * never listed them.
+ * DataChannel and identify themselves with hello. Channel heartbeat expiry
+ * runs before openInputViewerSessionIds is collected. Requested discovery and
+ * pending attachment membership retain orchestration intent, not liveness:
+ * pruneViewerInputs must still expire their heartbeat. Heartbeat-live viewers
+ * survive independently, including concurrent stream-only viewers.
  */
 export const selectPersistentPublisherViewersToKeep = (input: {
   requestedViewerSessionIds: Iterable<string>;

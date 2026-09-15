@@ -117,8 +117,10 @@ export const collectPersistentCloudflareRealtimeMediaStats = async (): Promise<
   Record<string, string | number | boolean | null>
 > => publisher?.collectMediaStats() ?? {};
 
-export const listPersistentCloudflareRealtimeViewerInputs = (): string[] =>
-  publisher?.listAttachedViewerInputs() ?? [];
+export const listPersistentCloudflareRealtimeViewerInputs = (): string[] => {
+  publisher?.pruneViewerInputs(new Set());
+  return publisher?.listAttachedViewerInputs() ?? [];
+};
 
 export const listLivePersistentCloudflareRealtimeViewerInputs = (): string[] =>
   publisher?.listLiveViewerInputs() ?? [];
