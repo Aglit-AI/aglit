@@ -8713,13 +8713,21 @@ async function rollbackManagedMacCanaryTargets(targets) {
     const remote = `${target.hostUser || 'aglit'}@${target.hostId}`;
     const rollbackScript = `
 import json
+import os
 import sys
 import urllib.request
 
 remote_port = 49118
+sdk_config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+with open(sdk_config_path, "r", encoding="utf-8") as sdk_config:
+    sdk_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+if not sdk_token:
+    raise RuntimeError("SDK credential unavailable; refusing rollback")
+sdk_headers = {"x-aglit-sdk-authorization": sdk_token}
 
 def read_json(url):
-    with urllib.request.urlopen(url, timeout=15) as response:
+    request = urllib.request.Request(url, headers=sdk_headers)
+    with urllib.request.urlopen(request, timeout=15) as response:
         return json.loads(response.read().decode())
 
 def post_json(url, payload):
@@ -8727,7 +8735,7 @@ def post_json(url, payload):
     request = urllib.request.Request(
         url,
         data=body,
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        headers={"Content-Type": "application/json", "Accept": "application/json", **sdk_headers},
         method="POST",
     )
     with urllib.request.urlopen(request, timeout=90) as response:

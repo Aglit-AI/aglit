@@ -72,6 +72,7 @@ import {
   RemoteAccessService,
 } from './services/remote/remote-access-service';
 import { buildPersistentPublisherSupervisorUrl } from './services/remote/persistent-publisher-supervisor';
+import { getLocalSdkAuthorizationHeaders } from './services/sdk/local-sdk-authorization';
 import { RemoteSessionService } from './services/remote/remote-session-service';
 import { PushNotificationService } from './services/remote/push-notification-service';
 import {
@@ -3254,7 +3255,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           ),
           {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json', ...getLocalSdkAuthorizationHeaders() },
             body: JSON.stringify(req.body),
           }
         );

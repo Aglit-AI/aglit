@@ -68,6 +68,10 @@ components:
   # SECURITY SCHEMES
   # --------------------------------------------------------------------------
   securitySchemes:
+    localSdkAuthorization:
+      type: apiKey
+      in: header
+      name: x-aglit-sdk-authorization
     TwoFactorSession:
       type: apiKey
       in: header

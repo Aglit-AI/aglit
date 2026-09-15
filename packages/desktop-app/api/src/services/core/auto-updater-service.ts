@@ -1,4 +1,5 @@
 import { autoUpdater } from 'electron-updater';
+import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1486,7 +1487,11 @@ export class AutoUpdaterService extends EventEmitter {
         {
           method: 'POST',
           signal: controller.signal,
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            ...getLocalSdkAuthorizationHeaders(),
+          },
           body: JSON.stringify({ appPath: this.managedStagedAppPath, generationId }),
         }
       );

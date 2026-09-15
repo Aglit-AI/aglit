@@ -41,7 +41,61 @@ script syntax checks. Per the task's validation constraint, it adds or changes n
 unit tests. Real crash recovery with an original proxied session remains a separate
 acceptance gate; compiler and syntax checks do not prove that journey.
 
-### Development controller adoption
+### Prepared candidates and control authorization
+
+The canonical supervisor control surface requires the existing local SDK HTTP credential.
+Admission checks the entire `/__aglit/deploy` prefix before parsing a body, reading generation
+state, or dispatching a handler; WebSocket upgrades use the same authorization predicate.
+Unauthenticated control requests return only `401` and `local_sdk_unauthorized`. Status and
+generation-specific canary probes are control metadata, so they are not public health exceptions.
+Runtime callers and managed deployment clients read the configured SDK credential privately;
+they never print it or send it to a public alias. Public health remains outside this control prefix.
+
+`POST /__aglit/deploy/prepare` accepts an explicit `appPath` and `generationId`. This distinct
+route is intentional: a legacy controller must return an unknown-route error rather than ignore
+a prepare flag on the old combined promotion request. Supported controllers advertise
+`preparedCandidateLifecycleVersion: 1`. Preparation requires a routable active generation,
+copies or consumes only the isolated staged bundle into an immutable generation, and waits for
+the existing generation readiness checks. It persists `preparedAt` without changing the active
+pointer, canonical bundle, controller, publisher, or listeners. The original task/provider
+continues on its current owner; preparing a candidate does not authorize duplicate provider work.
+
+After the real product gate, `POST /__aglit/deploy/promote` with `phase: activate` and the same
+`generationId` requires that exact ready, never-promoted prepared generation. An optional
+`appPath` must match its immutable path. Activation rechecks readiness, uses existing promotion
+and rollback machinery, and reconciles the persistent publisher release. An unchanged
+publisher fingerprint preserves the compatible live publisher. Changed publisher code uses
+the existing ready-before-stop replacement and viewer reconnect path; a PID change alone
+neither proves nor disproves continuity. Explicit development entries fingerprint their
+executed publisher artifacts, even when the native shell has a packaged manifest. Packaged
+generations without a development entry use the manifest fingerprint. Omitting phase retains
+the existing combined rollout contract.
+
+```mermaid
+sequenceDiagram
+  participant Client as Authenticated deployment client
+  participant Supervisor as Existing supervisor
+  participant Active as Active generation
+  participant Candidate as Immutable candidate
+  Client->>Supervisor: Prepare explicit bundle and generation
+  Supervisor->>Candidate: Copy, start, check readiness
+  Supervisor-->>Client: Prepared generation, active pointer unchanged
+  Note over Active: Original provider and task remain owned here
+  Client->>Candidate: Execute authorized product verification
+  Client->>Supervisor: Activate exact prepared generation
+  Supervisor->>Candidate: Recheck readiness and existing promotion gates
+  Supervisor->>Supervisor: Commit active pointer or preserve previous on failure
+```
+
+Preparation and activation are separate acceptance gates. Authenticated status snapshots must
+show the same active generation/PID, controller/PID, publisher/PID, and listeners before and
+after preparation, with only the immutable candidate added. Verify candidate retention and
+failure cleanup, then verify activation reuses that candidate rather than spawning another.
+Activation with a live viewer also requires behavioral recording and persisted viewer
+ownership/heartbeat evidence across unchanged-code reuse or changed-code replacement.
+Health, capture readiness, and process identity snapshots alone are supporting checks.
+
+### Development controller adoption mechanism
 
 The development launcher validates the replacement controller within the watcher's
 immutable build root, then uses the exact child IPC channel for controller adoption.

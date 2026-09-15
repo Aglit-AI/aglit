@@ -1338,7 +1338,31 @@ verify_managed_guest_anywhere_access() {
   local check_status
   check_status() {
     status_raw="$(
-      run_managed_guest_shell "$vm_name" "$guest_dns" "curl -fsS --connect-timeout 3 --max-time 10 http://127.0.0.1:$remote_port/health >/dev/null && main_port=\$(curl -fsS --connect-timeout 3 --max-time 10 http://127.0.0.1:$remote_port/__aglit/deploy/status 2>/dev/null | python3 -c 'import json,sys; data=json.load(sys.stdin); supervisor=data.get(\"supervisor\") or {}; generation_id=supervisor.get(\"activeGenerationId\"); generation=(supervisor.get(\"generations\") or {}).get(generation_id) or {}; port=generation.get(\"mainPort\"); print(port if isinstance(port, int) and port > 0 else \"\")' || true); if [ -z \"\$main_port\" ]; then main_port=$server_port; fi; curl -fsS --connect-timeout 3 --max-time 10 http://127.0.0.1:\$main_port/system/remote-user-access" 2>/dev/null || true
+      run_managed_guest_shell "$vm_name" "$guest_dns" "python3 - $(shell_quote "$remote_port") <<'PY_ACCESS'
+import json
+import os
+import sys
+import urllib.request
+
+remote_port = int(sys.argv[1])
+config_path = (os.environ.get(\"AGLIT_API_SDK_IPC_CONFIG_PATH\") or os.environ.get(\"AGLIT_SDK_IPC_CONFIG_PATH\") or os.path.join(os.environ.get(\"AGLIT_SDK_IPC_DIR\") or os.path.expanduser(\"~/Library/Application Support/Aglit AI/ipc\"), \"sdk-ipc.json\"))
+with open(config_path, \"r\", encoding=\"utf-8\") as sdk_config:
+    token = str((json.load(sdk_config) or {}).get(\"token\") or \"\").strip()
+if not token:
+    raise RuntimeError(\"SDK credential unavailable; refusing access verification\")
+headers = {\"x-aglit-sdk-authorization\": token}
+def read_local(port, route):
+    request = urllib.request.Request(f\"http://127.0.0.1:{port}{route}\", headers=headers)
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return json.load(response)
+read_local(remote_port, \"/health\")
+status = read_local(remote_port, \"/__aglit/deploy/status\").get(\"supervisor\") or {}
+generation = (status.get(\"generations\") or {}).get(status.get(\"activeGenerationId\")) or {}
+main_port = generation.get(\"mainPort\")
+if not isinstance(main_port, int) or not 0 < main_port < 65536:
+    raise RuntimeError(\"Active generation port unavailable; refusing access verification\")
+print(json.dumps(read_local(main_port, \"/system/remote-user-access\")))
+PY_ACCESS" 2>/dev/null || true
     )"
     is_enabled="$(
       printf '%s' "$status_raw" | EXPECTED_DEVICE_ID="$device_id" node -e '
@@ -2549,6 +2573,16 @@ def has_process():
 
 def read_json(url, timeout=3):
     req = urllib.request.Request(url)
+    from urllib.parse import urlsplit
+    control_url = urlsplit(req.full_url)
+    if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+        import os
+        config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+        with open(config_path, "r", encoding="utf-8") as sdk_config:
+            control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+        if not control_token:
+            raise RuntimeError("SDK credential unavailable; refusing control request")
+        req.add_header("x-aglit-sdk-authorization", control_token)
     with urllib.request.urlopen(req, timeout=3) as response:
         body = response.read().decode()
         data = json.loads(body)
@@ -2615,6 +2649,16 @@ def check_auth():
         )
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         try:
+            from urllib.parse import urlsplit
+            control_url = urlsplit(req.full_url)
+            if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+                import os
+                config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+                with open(config_path, "r", encoding="utf-8") as sdk_config:
+                    control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+                if not control_token:
+                    raise RuntimeError("SDK credential unavailable; refusing control request")
+                req.add_header("x-aglit-sdk-authorization", control_token)
             with urllib.request.urlopen(req, timeout=5) as response:
                 body = response.read().decode()
                 status = response.status
@@ -4339,6 +4383,16 @@ import urllib.request
 
 remote_port = int(sys.argv[1])
 req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
+from urllib.parse import urlsplit
+control_url = urlsplit(req.full_url)
+if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+    import os
+    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+    with open(config_path, "r", encoding="utf-8") as sdk_config:
+        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+    if not control_token:
+        raise RuntimeError("SDK credential unavailable; refusing control request")
+    req.add_header("x-aglit-sdk-authorization", control_token)
 with urllib.request.urlopen(req, timeout=30) as response:
     body = response.read().decode()
     if response.status != 200:
@@ -4503,7 +4557,18 @@ import sys
 import urllib.request
 port = int(sys.argv[1])
 expected = set(json.loads(sys.argv[2]))
-with urllib.request.urlopen(f'http://127.0.0.1:{port}/__aglit/deploy/status', timeout=10) as response:
+req = urllib.request.Request(f'http://127.0.0.1:{port}/__aglit/deploy/status')
+from urllib.parse import urlsplit
+control_url = urlsplit(req.full_url)
+if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+    import os
+    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+    with open(config_path, "r", encoding="utf-8") as sdk_config:
+        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+    if not control_token:
+        raise RuntimeError("SDK credential unavailable; refusing control request")
+    req.add_header("x-aglit-sdk-authorization", control_token)
+with urllib.request.urlopen(req, timeout=10) as response:
     supervisor = json.load(response)['supervisor']
 pid = (supervisor.get('process') or {}).get('pid')
 if not isinstance(pid, int) or pid <= 0:
@@ -4691,6 +4756,16 @@ success = False
 def read_status_snapshot():
     try:
         req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
+        from urllib.parse import urlsplit
+        control_url = urlsplit(req.full_url)
+        if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+            import os
+            config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+            with open(config_path, "r", encoding="utf-8") as sdk_config:
+                control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+            if not control_token:
+                raise RuntimeError("SDK credential unavailable; refusing control request")
+            req.add_header("x-aglit-sdk-authorization", control_token)
         with urllib.request.urlopen(req, timeout=10) as response:
             status = json.loads(response.read().decode())
         supervisor = status.get("supervisor") or {}
@@ -4789,12 +4864,39 @@ attempts = range(1, 2) if not success else ()
 for attempt in attempts:
     try:
         body = json.dumps(payload).encode("utf-8")
+        sdk_config_path = (
+            os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH")
+            or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH")
+            or os.path.join(
+                os.environ.get("AGLIT_SDK_IPC_DIR")
+                or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"),
+                "sdk-ipc.json",
+            )
+        )
+        with open(sdk_config_path, "r", encoding="utf-8") as sdk_handle:
+            promotion_sdk_token = str((json.load(sdk_handle) or {}).get("token") or "").strip()
+        if not promotion_sdk_token:
+            raise RuntimeError("SDK credential unavailable; refusing promotion")
         req = urllib.request.Request(
             f"http://127.0.0.1:{remote_port}/__aglit/deploy/promote",
             data=body,
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "x-aglit-sdk-authorization": promotion_sdk_token,
+            },
             method="POST",
         )
+        from urllib.parse import urlsplit
+        control_url = urlsplit(req.full_url)
+        if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+            import os
+            config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+            with open(config_path, "r", encoding="utf-8") as sdk_config:
+                control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+            if not control_token:
+                raise RuntimeError("SDK credential unavailable; refusing control request")
+            req.add_header("x-aglit-sdk-authorization", control_token)
         with urllib.request.urlopen(req, timeout=promote_timeout) as response:
             text = response.read().decode()
             if response.status != 200:
@@ -4935,6 +5037,16 @@ def read_build(path):
 req = urllib.request.Request(
     f"http://127.0.0.1:{active_remote_port}/__aglit/runtime/desktop-capture-ready?timeoutMs=30000"
 )
+from urllib.parse import urlsplit
+control_url = urlsplit(req.full_url)
+if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+    import os
+    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+    with open(config_path, "r", encoding="utf-8") as sdk_config:
+        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+    if not control_token:
+        raise RuntimeError("SDK credential unavailable; refusing control request")
+    req.add_header("x-aglit-sdk-authorization", control_token)
 with urllib.request.urlopen(req, timeout=35) as response:
     readiness = json.loads(response.read().decode())
 if not (readiness.get("success") is True and readiness.get("status") == "ready"):
@@ -4998,6 +5110,16 @@ req = urllib.request.Request(
     headers={"Content-Type": "application/json"},
     method="POST",
 )
+from urllib.parse import urlsplit
+control_url = urlsplit(req.full_url)
+if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+    import os
+    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+    with open(config_path, "r", encoding="utf-8") as sdk_config:
+        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+    if not control_token:
+        raise RuntimeError("SDK credential unavailable; refusing control request")
+    req.add_header("x-aglit-sdk-authorization", control_token)
 with urllib.request.urlopen(req, timeout=30) as response:
     text = response.read().decode()
     if response.status != 200:
@@ -5027,6 +5149,16 @@ req = urllib.request.Request(
     headers={"Content-Type": "application/json", "Accept": "application/json"},
     method="POST",
 )
+from urllib.parse import urlsplit
+control_url = urlsplit(req.full_url)
+if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+    import os
+    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+    with open(config_path, "r", encoding="utf-8") as sdk_config:
+        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+    if not control_token:
+        raise RuntimeError("SDK credential unavailable; refusing control request")
+    req.add_header("x-aglit-sdk-authorization", control_token)
 with urllib.request.urlopen(req, timeout=10) as response:
     text = response.read().decode()
     if response.status != 200:
@@ -5095,7 +5227,18 @@ domain = f'gui/{uid}'
 main_label = 'ai.aglit.desktop.managed'
 
 def read_status(port):
-    with urllib.request.urlopen(f'http://127.0.0.1:{port}/__aglit/deploy/status', timeout=5) as response:
+    req = urllib.request.Request(f'http://127.0.0.1:{port}/__aglit/deploy/status')
+    from urllib.parse import urlsplit
+    control_url = urlsplit(req.full_url)
+    if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+        import os
+        config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+        with open(config_path, "r", encoding="utf-8") as sdk_config:
+            control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+        if not control_token:
+            raise RuntimeError("SDK credential unavailable; refusing control request")
+        req.add_header("x-aglit-sdk-authorization", control_token)
+    with urllib.request.urlopen(req, timeout=5) as response:
         return json.loads(response.read().decode('utf-8'))
 
 def app_from_executable(executable):
@@ -5351,6 +5494,16 @@ req = urllib.request.Request(
     headers={"Content-Type": "application/json", "Accept": "application/json"},
     method="POST",
 )
+from urllib.parse import urlsplit
+control_url = urlsplit(req.full_url)
+if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+    import os
+    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+    with open(config_path, "r", encoding="utf-8") as sdk_config:
+        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+    if not control_token:
+        raise RuntimeError("SDK credential unavailable; refusing control request")
+    req.add_header("x-aglit-sdk-authorization", control_token)
 with urllib.request.urlopen(req, timeout=60) as response:
     text = response.read().decode()
     if response.status != 200:
@@ -5377,6 +5530,16 @@ def read_json_with_retry(url, timeout=5, wait_seconds=45, headers=None):
     while True:
         try:
             req = urllib.request.Request(url, headers=headers or {})
+            from urllib.parse import urlsplit
+            control_url = urlsplit(req.full_url)
+            if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+                import os
+                config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+                with open(config_path, "r", encoding="utf-8") as sdk_config:
+                    control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+                if not control_token:
+                    raise RuntimeError("SDK credential unavailable; refusing control request")
+                req.add_header("x-aglit-sdk-authorization", control_token)
             with urllib.request.urlopen(req, timeout=timeout) as response:
                 return json.loads(response.read().decode())
         except (OSError, urllib.error.URLError, TimeoutError) as error:
@@ -7437,6 +7600,16 @@ def has_process():
 
 def read_json(url, timeout=3):
     req = urllib.request.Request(url)
+    from urllib.parse import urlsplit
+    control_url = urlsplit(req.full_url)
+    if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+        import os
+        config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+        with open(config_path, "r", encoding="utf-8") as sdk_config:
+            control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+        if not control_token:
+            raise RuntimeError("SDK credential unavailable; refusing control request")
+        req.add_header("x-aglit-sdk-authorization", control_token)
     with urllib.request.urlopen(req, timeout=3) as response:
         body = response.read().decode()
         data = json.loads(body)
@@ -7503,6 +7676,16 @@ def check_auth():
         )
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         try:
+            from urllib.parse import urlsplit
+            control_url = urlsplit(req.full_url)
+            if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+                import os
+                config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+                with open(config_path, "r", encoding="utf-8") as sdk_config:
+                    control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+                if not control_token:
+                    raise RuntimeError("SDK credential unavailable; refusing control request")
+                req.add_header("x-aglit-sdk-authorization", control_token)
             with urllib.request.urlopen(req, timeout=5) as response:
                 body = response.read().decode()
                 status = response.status
@@ -9204,6 +9387,16 @@ import urllib.request
 
 remote_port = int(sys.argv[1])
 req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
+from urllib.parse import urlsplit
+control_url = urlsplit(req.full_url)
+if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+    import os
+    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+    with open(config_path, "r", encoding="utf-8") as sdk_config:
+        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+    if not control_token:
+        raise RuntimeError("SDK credential unavailable; refusing control request")
+    req.add_header("x-aglit-sdk-authorization", control_token)
 with urllib.request.urlopen(req, timeout=5) as response:
     body = response.read().decode()
     if response.status != 200:
@@ -9366,7 +9559,18 @@ import sys
 import urllib.request
 port = int(sys.argv[1])
 expected = set(json.loads(sys.argv[2]))
-with urllib.request.urlopen(f'http://127.0.0.1:{port}/__aglit/deploy/status', timeout=10) as response:
+req = urllib.request.Request(f'http://127.0.0.1:{port}/__aglit/deploy/status')
+from urllib.parse import urlsplit
+control_url = urlsplit(req.full_url)
+if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+    import os
+    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+    with open(config_path, "r", encoding="utf-8") as sdk_config:
+        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+    if not control_token:
+        raise RuntimeError("SDK credential unavailable; refusing control request")
+    req.add_header("x-aglit-sdk-authorization", control_token)
+with urllib.request.urlopen(req, timeout=10) as response:
     supervisor = json.load(response)['supervisor']
 pid = (supervisor.get('process') or {}).get('pid')
 if not isinstance(pid, int) or pid <= 0:
@@ -9554,6 +9758,16 @@ success = False
 def read_status_snapshot():
     try:
         req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
+        from urllib.parse import urlsplit
+        control_url = urlsplit(req.full_url)
+        if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+            import os
+            config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+            with open(config_path, "r", encoding="utf-8") as sdk_config:
+                control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+            if not control_token:
+                raise RuntimeError("SDK credential unavailable; refusing control request")
+            req.add_header("x-aglit-sdk-authorization", control_token)
         with urllib.request.urlopen(req, timeout=10) as response:
             status = json.loads(response.read().decode())
         supervisor = status.get("supervisor") or {}
@@ -9651,12 +9865,39 @@ attempts = range(1, 2) if not success else ()
 for attempt in attempts:
     try:
         body = json.dumps(payload).encode("utf-8")
+        sdk_config_path = (
+            os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH")
+            or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH")
+            or os.path.join(
+                os.environ.get("AGLIT_SDK_IPC_DIR")
+                or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"),
+                "sdk-ipc.json",
+            )
+        )
+        with open(sdk_config_path, "r", encoding="utf-8") as sdk_handle:
+            promotion_sdk_token = str((json.load(sdk_handle) or {}).get("token") or "").strip()
+        if not promotion_sdk_token:
+            raise RuntimeError("SDK credential unavailable; refusing promotion")
         req = urllib.request.Request(
             f"http://127.0.0.1:{remote_port}/__aglit/deploy/promote",
             data=body,
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "x-aglit-sdk-authorization": promotion_sdk_token,
+            },
             method="POST",
         )
+        from urllib.parse import urlsplit
+        control_url = urlsplit(req.full_url)
+        if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+            import os
+            config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+            with open(config_path, "r", encoding="utf-8") as sdk_config:
+                control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+            if not control_token:
+                raise RuntimeError("SDK credential unavailable; refusing control request")
+            req.add_header("x-aglit-sdk-authorization", control_token)
         with urllib.request.urlopen(req, timeout=promote_timeout) as response:
             text = response.read().decode()
             if response.status != 200:
@@ -9797,6 +10038,16 @@ def read_build(path):
 req = urllib.request.Request(
     f"http://127.0.0.1:{active_remote_port}/__aglit/runtime/desktop-capture-ready?timeoutMs=30000"
 )
+from urllib.parse import urlsplit
+control_url = urlsplit(req.full_url)
+if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+    import os
+    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+    with open(config_path, "r", encoding="utf-8") as sdk_config:
+        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+    if not control_token:
+        raise RuntimeError("SDK credential unavailable; refusing control request")
+    req.add_header("x-aglit-sdk-authorization", control_token)
 with urllib.request.urlopen(req, timeout=35) as response:
     readiness = json.loads(response.read().decode())
 if not (readiness.get("success") is True and readiness.get("status") == "ready"):
@@ -9860,6 +10111,16 @@ req = urllib.request.Request(
     headers={"Content-Type": "application/json"},
     method="POST",
 )
+from urllib.parse import urlsplit
+control_url = urlsplit(req.full_url)
+if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+    import os
+    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+    with open(config_path, "r", encoding="utf-8") as sdk_config:
+        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+    if not control_token:
+        raise RuntimeError("SDK credential unavailable; refusing control request")
+    req.add_header("x-aglit-sdk-authorization", control_token)
 with urllib.request.urlopen(req, timeout=5) as response:
     text = response.read().decode()
     if response.status != 200:
@@ -9889,6 +10150,16 @@ req = urllib.request.Request(
     headers={"Content-Type": "application/json", "Accept": "application/json"},
     method="POST",
 )
+from urllib.parse import urlsplit
+control_url = urlsplit(req.full_url)
+if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+    import os
+    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+    with open(config_path, "r", encoding="utf-8") as sdk_config:
+        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+    if not control_token:
+        raise RuntimeError("SDK credential unavailable; refusing control request")
+    req.add_header("x-aglit-sdk-authorization", control_token)
 with urllib.request.urlopen(req, timeout=10) as response:
     text = response.read().decode()
     if response.status != 200:
@@ -9957,7 +10228,18 @@ domain = f'gui/{uid}'
 main_label = 'ai.aglit.desktop.managed'
 
 def read_status(port):
-    with urllib.request.urlopen(f'http://127.0.0.1:{port}/__aglit/deploy/status', timeout=5) as response:
+    req = urllib.request.Request(f'http://127.0.0.1:{port}/__aglit/deploy/status')
+    from urllib.parse import urlsplit
+    control_url = urlsplit(req.full_url)
+    if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+        import os
+        config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+        with open(config_path, "r", encoding="utf-8") as sdk_config:
+            control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+        if not control_token:
+            raise RuntimeError("SDK credential unavailable; refusing control request")
+        req.add_header("x-aglit-sdk-authorization", control_token)
+    with urllib.request.urlopen(req, timeout=5) as response:
         return json.loads(response.read().decode('utf-8'))
 
 def app_from_executable(executable):
@@ -10213,6 +10495,16 @@ req = urllib.request.Request(
     headers={"Content-Type": "application/json", "Accept": "application/json"},
     method="POST",
 )
+from urllib.parse import urlsplit
+control_url = urlsplit(req.full_url)
+if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+    import os
+    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+    with open(config_path, "r", encoding="utf-8") as sdk_config:
+        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+    if not control_token:
+        raise RuntimeError("SDK credential unavailable; refusing control request")
+    req.add_header("x-aglit-sdk-authorization", control_token)
 with urllib.request.urlopen(req, timeout=60) as response:
     text = response.read().decode()
     if response.status != 200:
@@ -10239,6 +10531,16 @@ def read_json_with_retry(url, timeout=5, wait_seconds=45, headers=None):
     while True:
         try:
             req = urllib.request.Request(url, headers=headers or {})
+            from urllib.parse import urlsplit
+            control_url = urlsplit(req.full_url)
+            if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
+                import os
+                config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
+                with open(config_path, "r", encoding="utf-8") as sdk_config:
+                    control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
+                if not control_token:
+                    raise RuntimeError("SDK credential unavailable; refusing control request")
+                req.add_header("x-aglit-sdk-authorization", control_token)
             with urllib.request.urlopen(req, timeout=timeout) as response:
                 return json.loads(response.read().decode())
         except (OSError, urllib.error.URLError, TimeoutError) as error:

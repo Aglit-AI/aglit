@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { getLocalSdkAuthorizationHeaders } from '../../sdk/local-sdk-authorization';
 import * as path from 'node:path';
 import { container, singleton } from 'tsyringe';
 
@@ -164,7 +165,7 @@ const fetchSupervisorRoutingState = async (): Promise<SupervisorRoutingState | n
       `http://${supervisorHost}:${supervisorPort}/__aglit/deploy/status`,
       {
         signal: controller.signal,
-        headers: { Accept: 'application/json' },
+        headers: { Accept: 'application/json', ...getLocalSdkAuthorizationHeaders() },
       }
     );
     if (!response.ok) {
@@ -272,7 +273,7 @@ const isRemoteDesktopTurnRequired = (): boolean =>
 const hasCloudflareTurnProviderConfigured = (): boolean =>
   Boolean(
     process.env.AGLIT_CLOUDFLARE_TURN_KEY_ID?.trim() &&
-      process.env.AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN?.trim()
+    process.env.AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN?.trim()
   );
 
 const iceServerUrls = (server: RemoteDesktopWebRtcIceServer): string[] =>

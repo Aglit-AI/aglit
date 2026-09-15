@@ -1,6 +1,334 @@
   # --------------------------------------------------------------------------
   # SYSTEM - Health & Status
   # --------------------------------------------------------------------------
+  /__aglit/deploy/status:
+    get:
+      operationId: getRuntimeDeploymentStatus
+      summary: Authenticated runtime control (status)
+      security:
+        - localSdkAuthorization: []
+      responses:
+        '200':
+          description: Authenticated control result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          description: Missing or invalid local SDK authorization; no control metadata exposed
+        '409':
+          description: Runtime lifecycle conflict
+        '500':
+          description: Runtime control failed
+
+  /__aglit/deploy/recover-active:
+    post:
+      operationId: recoverActiveRuntimeGeneration
+      summary: Authenticated runtime control (recover-active)
+      security:
+        - localSdkAuthorization: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Authenticated control result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          description: Missing or invalid local SDK authorization; no control metadata exposed
+        '409':
+          description: Runtime lifecycle conflict
+        '500':
+          description: Runtime control failed
+
+  /__aglit/deploy/publisher/orchestrate:
+    post:
+      operationId: orchestrateRuntimePublisher
+      summary: Authenticated runtime control (publisher/orchestrate)
+      security:
+        - localSdkAuthorization: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Authenticated control result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          description: Missing or invalid local SDK authorization; no control metadata exposed
+        '409':
+          description: Runtime lifecycle conflict
+        '500':
+          description: Runtime control failed
+
+  /__aglit/deploy/report-desktop-ready:
+    post:
+      operationId: reportRuntimeDesktopReady
+      summary: Authenticated runtime control (report-desktop-ready)
+      security:
+        - localSdkAuthorization: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Authenticated control result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          description: Missing or invalid local SDK authorization; no control metadata exposed
+        '409':
+          description: Runtime lifecycle conflict
+        '500':
+          description: Runtime control failed
+
+  /__aglit/deploy/report-webrtc-peer-state:
+    post:
+      operationId: reportRuntimePeerState
+      summary: Authenticated runtime control (report-webrtc-peer-state)
+      security:
+        - localSdkAuthorization: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Authenticated control result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          description: Missing or invalid local SDK authorization; no control metadata exposed
+        '409':
+          description: Runtime lifecycle conflict
+        '500':
+          description: Runtime control failed
+
+  /__aglit/deploy/rollback:
+    post:
+      operationId: rollbackRuntimeGeneration
+      summary: Authenticated runtime control (rollback)
+      security:
+        - localSdkAuthorization: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Authenticated control result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          description: Missing or invalid local SDK authorization; no control metadata exposed
+        '409':
+          description: Runtime lifecycle conflict
+        '500':
+          description: Runtime control failed
+
+  /__aglit/deploy/reap:
+    post:
+      operationId: reapRuntimeGenerations
+      summary: Authenticated runtime control (reap)
+      security:
+        - localSdkAuthorization: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Authenticated control result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          description: Missing or invalid local SDK authorization; no control metadata exposed
+        '409':
+          description: Runtime lifecycle conflict
+        '500':
+          description: Runtime control failed
+
+  /__aglit/deploy/restart-supervisor:
+    post:
+      operationId: adoptRuntimeSupervisor
+      summary: Authenticated runtime control (restart-supervisor)
+      security:
+        - localSdkAuthorization: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Authenticated control result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          description: Missing or invalid local SDK authorization; no control metadata exposed
+        '409':
+          description: Runtime lifecycle conflict
+        '500':
+          description: Runtime control failed
+
+  /__aglit/deploy/canary/{generationId}/health:
+    get:
+      operationId: getRuntimeCandidateHealth
+      summary: Read authenticated candidate readiness
+      security:
+        - localSdkAuthorization: []
+      parameters:
+        - name: generationId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Candidate readiness result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          description: Missing or invalid local SDK authorization; no generation metadata exposed
+        '404':
+          description: Generation does not exist
+        '503':
+          description: Candidate is not ready
+
+  /__aglit/deploy/prepare:
+    post:
+      operationId: prepareRuntimeGeneration
+      summary: Prepare an immutable candidate without activation
+      description: Requires a routable active generation and preserves its canonical bundle and routing.
+      security:
+        - localSdkAuthorization: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [appPath, generationId]
+              properties:
+                appPath:
+                  type: string
+                  minLength: 1
+                generationId:
+                  type: string
+                  minLength: 1
+      responses:
+        '200':
+          $ref: '#/paths/~1__aglit~1deploy~1promote/post/responses/200'
+        '400':
+          description: Invalid candidate request
+        '401':
+          description: Missing or invalid local SDK authorization
+        '409':
+          description: No routable active generation or lifecycle conflict
+        '500':
+          description: Preparation failed; active generation preserved
+
+  /__aglit/deploy/promote:
+    post:
+      operationId: promoteRuntimeGeneration
+      summary: Prepare an immutable candidate or activate a prepared generation
+      description: |
+        Local SDK authorization is required before parsing or generation lookup.
+        Prepare preserves the active generation and canonical bundle. Activate reuses
+        the exact prepared generation and rechecks readiness before committing it.
+        Omitting phase retains the existing combined preparation and activation flow.
+      security:
+        - localSdkAuthorization: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                appPath:
+                  type: string
+                  minLength: 1
+                generationId:
+                  type: string
+                  minLength: 1
+                phase:
+                  type: string
+                  enum: [activate]
+      responses:
+        '200':
+          description: Candidate prepared or requested generation activated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, requestedGenerationId, activeGenerationId]
+                properties:
+                  success:
+                    type: boolean
+                  requestedGenerationId:
+                    type: string
+                  activeGenerationId:
+                    type: [string, 'null']
+                  prepared:
+                    type: boolean
+                  generation:
+                    type: object
+                    additionalProperties: true
+        '400':
+          description: Invalid lifecycle request
+        '401':
+          description: Missing or invalid local SDK authorization
+        '409':
+          description: Candidate state conflicts with requested transition
+        '500':
+          description: Readiness failed; active generation preserved
+
   /system/health:
     get:
       operationId: getSystemHealth

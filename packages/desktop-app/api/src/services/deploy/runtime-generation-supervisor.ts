@@ -57,6 +57,7 @@ type RuntimeGeneration = {
   status: GenerationStatus;
   startedAt: number;
   promotedAt?: number;
+  preparedAt?: number;
   drainingSince?: number;
   stoppedAt?: number;
   lastHealth?: RuntimeHealth;
@@ -122,6 +123,7 @@ const isWebRtcViewerSessionCreationRequest = (req: http.IncomingMessage): boolea
 };
 
 export const requiresLocalSdkAuthorization = (pathname: string): boolean =>
+  pathname.startsWith('/__aglit/deploy') ||
   pathname.startsWith('/agents/') ||
   pathname.startsWith('/tools/') ||
   pathname.startsWith('/system/') ||
@@ -492,7 +494,13 @@ const readPositiveIntEnv = (name: string, defaultValue: number): number => {
 };
 
 const resolveDeployRootForAppPath = (appPath: string): string => {
-  const resolvedAppPath = path.resolve(appPath);
+  // Development supplies Contents/MacOS/Electron rather than its containing bundle.
+  // Deployment storage must remain a sibling of that bundle, never inside the live app.
+  const resolvedPath = path.resolve(appPath);
+  const resolvedAppPath =
+    process.platform === 'darwin'
+      ? (resolvedPath.match(/^(.*?\.app)(?:\/|$)/)?.[1] ?? resolvedPath)
+      : resolvedPath;
   const stagedMarker = `${path.sep}.aglit-deploys${path.sep}`;
   const stagedIndex = resolvedAppPath.indexOf(stagedMarker);
   if (stagedIndex >= 0) {
@@ -1811,13 +1819,13 @@ export const resolvePersistentPublisherRelease = (
   appPath: string,
   compiledEntryPath?: string
 ): { appPath: string; fingerprint: string } | null => {
-  const buildInfo = readBuildInfoForAppPath(appPath);
-  const fingerprint = buildInfo?.publisherFingerprint?.trim();
-  if (fingerprint) return { appPath, fingerprint };
-  if (!compiledEntryPath) return null;
-  // Source-built generations have explicit compiled artifacts rather than an
-  // installed app manifest. Fingerprint those same publisher artifacts instead
-  // of looking beside the Electron executable and silently skipping startup.
+  if (!compiledEntryPath) {
+    const fingerprint = readBuildInfoForAppPath(appPath)?.publisherFingerprint?.trim();
+    return fingerprint ? { appPath, fingerprint } : null;
+  }
+  // An explicit development entry selects the executed publisher artifacts even
+  // when its native shell has a packaged manifest. Using that shell's fingerprint
+  // would replace a healthy publisher with unrelated packaged code at activation.
   const hash = crypto.createHash('sha256');
   for (const filename of [
     'persistent-desktop-publisher.html',
@@ -3755,7 +3763,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const immutableGenerationPath = path.join(
       generationsRoot,
       safeGenerationId,
-      path.basename(this.appPath)
+      path.basename(requestedAppPath)
     );
     await fs.promises.mkdir(backupRoot, { recursive: true });
     await fs.promises.mkdir(path.dirname(immutableGenerationPath), { recursive: true });
@@ -5519,6 +5527,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             // Version 2 includes native Windows archive staging outside Electron's ASAR layer.
             activeWorkCutoverContinuityVersion: 2,
             immutableBundleRecoveryVersion: 2,
+            preparedCandidateLifecycleVersion: 1,
             controllerServiceAdoptionVersion: 1,
           },
           process: {
@@ -5645,16 +5654,61 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       });
       return;
     }
-    if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/promote`) {
+    if (
+      method === 'POST' &&
+      [`${CONTROL_PREFIX}/prepare`, `${CONTROL_PREFIX}/promote`].includes(url.pathname)
+    ) {
       const body = await readRequestBody(req);
+      const prepareOnly = url.pathname === `${CONTROL_PREFIX}/prepare`;
+      if (
+        Object.keys(body).some(key => !['appPath', 'generationId', 'phase'].includes(key)) ||
+        (body.phase !== undefined && (prepareOnly || body.phase !== 'activate')) ||
+        (body.appPath !== undefined &&
+          (typeof body.appPath !== 'string' || !body.appPath.trim())) ||
+        (body.generationId !== undefined &&
+          (typeof body.generationId !== 'string' || !body.generationId.trim())) ||
+        ((prepareOnly || body.phase !== undefined) && !body.generationId) ||
+        (prepareOnly && !body.appPath)
+      ) {
+        jsonResponse(res, 400, { success: false, error: 'invalid_generation_lifecycle_request' });
+        return;
+      }
+      const activatePrepared = body.phase === 'activate';
+      const preparedGeneration = activatePrepared
+        ? this.state.generations[String(body.generationId).trim()]
+        : undefined;
+      if (
+        activatePrepared &&
+        (!preparedGeneration?.preparedAt ||
+          preparedGeneration.promotedAt ||
+          preparedGeneration.status !== 'ready' ||
+          (body.appPath &&
+            path.resolve(String(body.appPath)) !== path.resolve(preparedGeneration.appPath)))
+      ) {
+        jsonResponse(res, 409, { success: false, error: 'generation_not_prepared' });
+        return;
+      }
+      const activeForPreparation = this.getActiveGeneration();
+      if (
+        prepareOnly &&
+        (!activeForPreparation || !this.isGenerationRoutable(activeForPreparation))
+      ) {
+        jsonResponse(res, 409, { success: false, error: 'prepare_requires_active_generation' });
+        return;
+      }
       const appPath =
-        typeof body.appPath === 'string' && body.appPath.trim()
+        preparedGeneration?.appPath ??
+        (typeof body.appPath === 'string' && body.appPath.trim()
           ? body.appPath.trim()
-          : this.appPath;
+          : this.appPath);
       const generationId =
         typeof body.generationId === 'string' && body.generationId.trim()
           ? body.generationId.trim()
           : `gen-${Date.now().toString(36)}`;
+      if (prepareOnly && this.state.generations[generationId]) {
+        jsonResponse(res, 409, { success: false, error: 'generation_already_exists' });
+        return;
+      }
       const nativeArtifactProvenance = verifyNativeArtifactProvenance(appPath);
       if (!nativeArtifactProvenance.ok) {
         jsonResponse(res, 409, {
@@ -5706,12 +5760,37 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       );
       try {
         let promotionOutcome: PromotionOutcome | null = null;
+        if (activatePrepared && preparedGeneration) {
+          generation = preparedGeneration;
+          await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
+          promotionOutcome = await this.promoteGenerationWithRollback(generation.id);
+          if (promotionOutcome.activeGenerationId !== generation.id) {
+            throw new Error(`Prepared generation ${generation.id} was not activated`);
+          }
+          const publisherRelease = resolvePersistentPublisherRelease(
+            generation.appPath,
+            generation.developmentEntryPath ?? this.options.developmentEntryPath
+          );
+          if (publisherRelease && this.options.persistentPublisherLifecycle) {
+            await this.options.persistentPublisherLifecycle.reconcile(publisherRelease);
+          }
+          jsonResponse(res, 200, {
+            success: true,
+            requestedGenerationId: promotionOutcome.requestedGenerationId,
+            activeGenerationId: promotionOutcome.activeGenerationId,
+            activeGeneration: promotionOutcome.activeGeneration,
+            generation: promotionOutcome.requestedGeneration,
+          });
+          return;
+        }
         const previousActive = this.getActiveGeneration();
-        const preserveCanonicalApp = Boolean(
-          previousActive &&
-          previousActive.status !== 'stopped' &&
-          previousActive.status !== 'failed'
-        );
+        const preserveCanonicalApp =
+          prepareOnly ||
+          Boolean(
+            previousActive &&
+            previousActive.status !== 'stopped' &&
+            previousActive.status !== 'failed'
+          );
         if (preserveCanonicalApp && previousActive) {
           console.warn(
             `[DeploySupervisor] Preserving active generation ${previousActive.id}; validating ${generationId} through immutable staged app path`
@@ -5747,6 +5826,19 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             appPath: preparedGenerationApp.appPath,
           });
           await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
+          if (prepareOnly) {
+            generation.preparedAt = now();
+            this.persistState();
+            preparedApp = null;
+            jsonResponse(res, 200, {
+              success: true,
+              prepared: true,
+              requestedGenerationId: generation.id,
+              activeGenerationId: this.state.activeGenerationId,
+              generation,
+            });
+            return;
+          }
           promotionOutcome = await this.promoteGenerationWithRollback(generation.id);
           preparedApp = null;
         } else {
@@ -5939,6 +6031,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (this.forwardingController) return this.forwardingController.handleRequest(req, res);
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    if (
+      requiresLocalSdkAuthorization(url.pathname) &&
+      !hasValidLocalSdkHttpAuthorization(req.headers)
+    ) {
+      jsonResponse(res, 401, { error: 'local_sdk_unauthorized' });
+      return;
+    }
     if (this.isStandby && url.pathname !== `${CONTROL_PREFIX}/status`) {
       jsonResponse(res, 409, {
         success: false,
@@ -6005,17 +6104,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
     if (url.pathname.startsWith(CONTROL_PREFIX)) {
       await this.handleControlRequest(req, res);
-      return;
-    }
-
-    if (
-      requiresLocalSdkAuthorization(url.pathname) &&
-      !hasValidLocalSdkHttpAuthorization(req.headers)
-    ) {
-      jsonResponse(res, 401, {
-        error: 'local_sdk_unauthorized',
-        message: 'Missing or invalid local SDK authorization header',
-      });
       return;
     }
 
@@ -6154,6 +6242,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   ): Promise<void> {
     if (this.forwardingController)
       return this.forwardingController.handleUpgrade(req, socket, head);
+    const pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
+    if (
+      requiresLocalSdkAuthorization(pathname) &&
+      !hasValidLocalSdkHttpAuthorization(req.headers)
+    ) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      socket.destroy?.();
+      return;
+    }
     const generation = await this.selectGeneration(req);
     if (!generation) {
       socket.destroy?.();

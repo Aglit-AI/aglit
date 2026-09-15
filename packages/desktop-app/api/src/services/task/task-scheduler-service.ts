@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'crypto';
+import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { execFile } from 'child_process';
 import { isDeepStrictEqual, promisify } from 'util';
 import os from 'os';
@@ -517,6 +518,7 @@ async function lookupActiveRuntimeGenerationIdentity(): Promise<ActiveRuntimeGen
     // so a busy health probe can never make a retired generation fail open and acquire the lease.
     const response = await fetchImpl(`http://127.0.0.1:${supervisorPort}/__aglit/deploy/status`, {
       signal: controller.signal,
+      headers: getLocalSdkAuthorizationHeaders(),
     });
     if (!response.ok) {
       return { reachable: false, identity: null };

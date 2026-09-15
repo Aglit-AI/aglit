@@ -1,4 +1,5 @@
 import { exec, execSync, spawn, spawnSync } from 'child_process';
+import { getLocalSdkAuthorizationHeaders } from '../api/src/services/sdk/local-sdk-authorization';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
 import * as dotenv from 'dotenv';
 import dns from 'dns';
@@ -6574,19 +6575,19 @@ const registerAppLevelIpcHandlers = () => {
           const url = `http://${supHost}:${supPort}/__aglit/deploy/report-desktop-ready`;
           const body = JSON.stringify({ generationId: genId });
           try {
+            const headers = {
+              'content-type': 'application/json',
+              ...getLocalSdkAuthorizationHeaders(),
+            };
             if (typeof fetch === 'function') {
               void fetch(url, {
                 method: 'POST',
-                headers: { 'content-type': 'application/json' },
+                headers,
                 body,
               }).catch(() => {});
             } else {
               const httpMod = require('http');
-              const req = httpMod.request(
-                url,
-                { method: 'POST', headers: { 'content-type': 'application/json' } },
-                () => {}
-              );
+              const req = httpMod.request(url, { method: 'POST', headers }, () => {});
               req.on('error', () => {});
               req.write(body);
               req.end();
@@ -6629,20 +6630,20 @@ const registerAppLevelIpcHandlers = () => {
       const url = `http://${supervisorHost}:${supervisorPort}/__aglit/deploy/report-webrtc-peer-state`;
       const body = JSON.stringify({ generationId, sessionId, connectionState });
       try {
+        const headers = {
+          'content-type': 'application/json',
+          ...getLocalSdkAuthorizationHeaders(),
+        };
         if (typeof fetch === 'function') {
           await fetch(url, {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers,
             body,
           });
         } else {
           await new Promise<void>((resolve, reject) => {
             const httpMod = require('http');
-            const req = httpMod.request(
-              url,
-              { method: 'POST', headers: { 'content-type': 'application/json' } },
-              () => resolve()
-            );
+            const req = httpMod.request(url, { method: 'POST', headers }, () => resolve());
             req.on('error', reject);
             req.write(body);
             req.end();
@@ -7258,7 +7259,10 @@ const scheduleStaleCodexRecoveryWhenActive = (): void => {
     try {
       const response = await fetch(
         `http://${supervisorHost}:${supervisorPort}/__aglit/deploy/status`,
-        { signal: controller.signal, headers: { Accept: 'application/json' } }
+        {
+          signal: controller.signal,
+          headers: { Accept: 'application/json', ...getLocalSdkAuthorizationHeaders() },
+        }
       );
       if (!response.ok) {
         return;

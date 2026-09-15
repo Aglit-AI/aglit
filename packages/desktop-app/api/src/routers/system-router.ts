@@ -54,6 +54,7 @@ import {
   TunnelError,
 } from '../services/remote/remote-access-service';
 import { buildPersistentPublisherSupervisorUrl } from '../services/remote/persistent-publisher-supervisor';
+import { getLocalSdkAuthorizationHeaders } from '../services/sdk/local-sdk-authorization';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { SubscriptionProxyService } from '../services/subscription/subscription-proxy-service';
 import { SystemSettings, SystemSettingsService } from '../services/system-settings-service';
@@ -5395,7 +5396,7 @@ export function createSystemRouter(
             ),
             {
               method: 'POST',
-              headers: { 'content-type': 'application/json' },
+              headers: { 'content-type': 'application/json', ...getLocalSdkAuthorizationHeaders() },
               body: JSON.stringify(req.body),
               signal: AbortSignal.timeout(2_000),
             }

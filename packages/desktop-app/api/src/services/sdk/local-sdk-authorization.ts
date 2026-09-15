@@ -31,3 +31,9 @@ export const hasValidLocalSdkHttpAuthorization = (headers: IncomingHttpHeaders):
     crypto.timingSafeEqual(providedBuffer, expectedBuffer)
   );
 };
+
+export const getLocalSdkAuthorizationHeaders = (): Record<string, string> => {
+  const token = readLocalSdkAuthorizationToken();
+  if (!token) throw new Error('Local SDK authorization is unavailable');
+  return { [LOCAL_SDK_HTTP_AUTHORIZATION_HEADER]: token };
+};
