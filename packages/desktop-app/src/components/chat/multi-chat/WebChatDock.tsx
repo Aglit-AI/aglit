@@ -112,15 +112,7 @@ const MiniChat = memo(function MiniChat({
     state => state.agents.find(candidate => candidate.id === chat.agentId) ?? null
   );
   const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
-  const conversationContext = conversation?.sessionContext as Record<string, unknown> | undefined;
-  const conversationExecutionStatus =
-    typeof conversationContext?.executionStatus === 'string'
-      ? conversationContext.executionStatus
-      : undefined;
-  const isSessionActive = deriveSessionActivityState({
-    ...activeSession,
-    executionStatus: conversationExecutionStatus ?? activeSession?.executionStatus,
-  }).isRunActive;
+  const isSessionActive = deriveSessionActivityState(activeSession).isRunActive;
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
   const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
     taskId: linkedTaskId,
