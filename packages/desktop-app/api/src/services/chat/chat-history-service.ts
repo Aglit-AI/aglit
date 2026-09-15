@@ -4018,12 +4018,9 @@ ${toolsList}
               const sanitizedToolData = sanitizeToolResponseForStorage(parsedToolData);
               (toolRecord as any).fullToolData = sanitizedToolData;
 
-              if (
-                (toolRecord.result === null ||
-                  typeof toolRecord.result === 'undefined' ||
-                  toolRecord.result === '') &&
-                sanitizedToolData?.response
-              ) {
+              // Full-detail reads use the audit response, even when an older timeline
+              // already contains a nonempty summary that omitted structured output.
+              if (sanitizedToolData?.response) {
                 toolRecord.result = sanitizedToolData.response;
               }
 

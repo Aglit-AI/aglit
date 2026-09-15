@@ -54,6 +54,15 @@ JSON text. `_meta` is presentation/routing context, and the concise `content` su
 JavaScript output. Query DOM previews render the structured DOM result through the same response
 renderer. Plain-text error responses use the shared text-summary extractor.
 
+Tool execution logging stores the canonical `structuredContent` envelope as the timeline result
+when present, rather than flattening the MCP summary text. Ordinary chat-history requests therefore
+retain browser business output without loading full tool-use audit artifacts. Previously recorded
+summary-only timeline entries do not contain that output; full-detail history reads use their
+original tool-use response in place of the timeline summary.
+Opening a tool card uses the existing bounded detail loader through typed runtime `getChat`, with
+the current session, agent, workspace, and device scope. It does not invoke the agent-facing
+`p1_chat` tool to retrieve UI history. Full audit data remains in dialog state only.
+
 `list_windows` and `list_tabs` attach session-scoped snapshot URIs when window capture is available:
 - `list_windows` uses a photo-album composite as the primary `imageAssetUri`, plus per-window
   `sessionAssetUri` values on `result.windows` / `result.windowPreviews`.

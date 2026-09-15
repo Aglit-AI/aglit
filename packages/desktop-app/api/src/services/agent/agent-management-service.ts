@@ -9310,7 +9310,11 @@ export class AgentManagementService {
       const resultForStorage = sanitizeToolResponseForStorage(result ?? null);
       const argsForStorage = sanitizeToolResponseForStorage(args);
       let resultContent = '';
-      if (Array.isArray(resultForStorage?.content)) {
+      if (resultForStorage?.structuredContent) {
+        // MCP content can be only a summary; preserve the canonical business output
+        // so ordinary chat history reads do not require the full tool-use artifact.
+        resultContent = JSON.stringify(resultForStorage.structuredContent);
+      } else if (Array.isArray(resultForStorage?.content)) {
         resultContent = resultForStorage.content
           .map((item: any) => item?.text || item?.url || JSON.stringify(item))
           .join('\n');

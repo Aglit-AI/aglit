@@ -30,6 +30,8 @@ import {
 } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
+import { getRuntimeAPI } from '../../../api/runtime-api';
+import { getRemoteRuntime } from '../../../config/remote-runtime';
 import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
@@ -3300,10 +3302,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
       fullToolHydrationInflightRef.current[toolExecutionId] = true;
 
-      const extractToolFromConversation = (
-        conversation: SessionConversation | null | undefined
-      ): ToolExecutionRecord | null => {
-        if (!conversation || !Array.isArray(conversation.toolExecutions)) {
+      const extractToolFromConversation = (conversation: unknown): ToolExecutionRecord | null => {
+        if (
+          !conversation ||
+          typeof conversation !== 'object' ||
+          !('toolExecutions' in conversation) ||
+          !Array.isArray(conversation.toolExecutions)
+        ) {
           return null;
         }
         const byId = conversation.toolExecutions.find(candidate =>
@@ -3329,45 +3334,37 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         if (!targetAgentId) {
           return;
         }
-        const { p1_chatTools } = await import('../../../generated/tool-client');
-
         const fetchToolWindow = async (limit: number, requestedOffset?: number) =>
-          p1_chatTools.chat(
+          getRuntimeAPI().getChat(
+            session.id,
+            targetAgentId,
             {
-              action: 'get',
-              session_id: session.id,
-              agent_id: targetAgentId,
-              include_messages: false,
-              include_tool_executions: true,
-              include_full_tool_data: true,
-              tool_execution_limit: limit,
-              tool_execution_offset:
+              includeMessages: false,
+              includeToolExecutions: true,
+              includeFullToolData: true,
+              toolExecutionLimit: limit,
+              toolExecutionOffset:
                 typeof requestedOffset === 'number' && Number.isFinite(requestedOffset)
                   ? Math.max(0, Math.trunc(requestedOffset))
                   : 0,
             },
-            'UI: Hydrate tool detail full payload',
-            {
-              agentId: 'root-agent',
-              sessionId: session.id,
-            }
+            getRemoteRuntime().workspaceId,
+            deviceId
           );
 
-        let fetchedConversation: SessionConversation | null = null;
+        let fetchedConversation: unknown = null;
         if (offset !== null) {
           const result = await fetchToolWindow(1, offset);
-          if (result.success && result.data) {
-            fetchedConversation =
-              ((result.data as any).conversation as SessionConversation) ?? null;
+          if (result.success && result.conversation) {
+            fetchedConversation = result.conversation;
           }
         }
 
         let hydratedTool = extractToolFromConversation(fetchedConversation);
         if (!hydratedTool || !hasFullToolDataHydrated(hydratedTool)) {
           const fallbackResult = await fetchToolWindow(TOOL_DETAIL_FULL_DATA_SCAN_LIMIT, 0);
-          if (fallbackResult.success && fallbackResult.data) {
-            const fallbackConversation =
-              ((fallbackResult.data as any).conversation as SessionConversation) ?? null;
+          if (fallbackResult.success && fallbackResult.conversation) {
+            const fallbackConversation = fallbackResult.conversation;
             hydratedTool = extractToolFromConversation(fallbackConversation);
           }
         }
@@ -3376,9 +3373,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           return;
         }
 
+        const detailTool = {
+          ...hydratedTool,
+          result: hydratedTool.fullToolData?.response ?? hydratedTool.result,
+        };
         setSelectedTool(prev =>
           prev && typeof prev.id === 'string' && prev.id.trim() === toolExecutionId
-            ? hydratedTool
+            ? detailTool
             : prev
         );
       } catch (error) {
@@ -3387,7 +3388,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         delete fullToolHydrationInflightRef.current[toolExecutionId];
       }
     },
-    [agentId, resolveToolExecutionOffset, session.agentId, session.id]
+    [agentId, deviceId, resolveToolExecutionOffset, session.agentId, session.id]
   );
 
   const handleToolBadgeClick = useCallback(
