@@ -1617,11 +1617,14 @@ const assertLaunchableAppPath = (appPath: string, developmentEntryPath?: string)
     const archive = path.join(appPath, 'Contents', 'Resources', 'app.asar');
     // app.asar.unpacked alone cannot bootstrap Electron. Fail before creating a child,
     // even when the executable and the containing immutable directory survived.
-    const stat = fs.statSync(archive, { throwIfNoEntry: false });
+    // Electron's fs presents an ASAR as a virtual directory. Validate the physical
+    // archive with its unpatched filesystem; ordinary Node already uses disk fs.
+    const diskFs: typeof fs = process.versions.electron ? require('original-fs') : fs;
+    const stat = diskFs.statSync(archive, { throwIfNoEntry: false });
     if (!stat?.isFile() || stat.size === 0) {
       throw new Error(`Generation application archive is missing or empty: ${archive}`);
     }
-    fs.accessSync(archive, fs.constants.R_OK);
+    diskFs.accessSync(archive, fs.constants.R_OK);
   }
 };
 
@@ -5435,7 +5438,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             managedChromeExtensionReadinessVersion: 2,
             // Version 2 includes native Windows archive staging outside Electron's ASAR layer.
             activeWorkCutoverContinuityVersion: 2,
-            immutableBundleRecoveryVersion: 1,
+            immutableBundleRecoveryVersion: 2,
           },
           process: {
             pid: process.pid,

@@ -9,6 +9,9 @@ prefer an older successful health probe, or skip a missing selected directory.
 A pending bootstrap candidate can be adopted only when it uses that same app path.
 Packaged macOS launch checks require a readable, nonempty `app.asar` before spawning;
 `app.asar.unpacked` plus a surviving executable is not an Electron application.
+The archive check uses Electron's `original-fs` to inspect the physical file:
+Electron's patched `fs.statSync` exposes an ASAR as a virtual directory and cannot
+establish whether the archive is a nonempty regular file on disk.
 Development Electron launches with an explicit entry point retain their existing path.
 
 The managed deployer verifies the archive before atomically replacing its existing
@@ -17,7 +20,7 @@ processes exit and a newer unpromoted bundle exists. If a selected archive is mi
 or empty, retention stops before deleting any alternatives. This is a containment
 check, not evidence identifying the process that originally removed an archive.
 It does not restore deleted bytes or authorize rollback to another version.
-Both managed rollout adapters require `immutableBundleRecoveryVersion >= 1` from
+Both managed rollout adapters require `immutableBundleRecoveryVersion >= 2` (physical archive checks under Electron) from
 the existing supervisor capability contract. An older controller remains subject
 to the existing explicit maintenance gate; a runtime-only promotion cannot claim
 to have installed this supervisor repair.

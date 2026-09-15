@@ -61,6 +61,7 @@ const enableSourceMaps = process.env.AGLIT_ELECTRON_SOURCEMAP === '1';
 
 const externalModules = [
   'electron',
+  'original-fs',
   'better-sqlite3',
   'get-windows',
   '@mapbox/node-pre-gyp',

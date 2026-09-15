@@ -5324,7 +5324,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
-        and int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 1
+        and int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 2
     )
 
 def reap_supervisor(vm_name, remote_port, force=False):
@@ -10169,7 +10169,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
-        and int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 1
+        and int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 2
     )
 
 def reap_supervisor(vm_name, remote_port, force=False):
