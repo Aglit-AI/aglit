@@ -48,6 +48,12 @@ DOM matches, JavaScript result, log snapshot, asset page, history page, or navig
 Derived aliases such as `returnValue`, verbose markdown, duplicate JSON text, capture/trace inventories,
 local screenshot paths, secondary proof resources, and full scripts are not returned.
 
+The chat JavaScript response preview reads `stdout`, `stderr`, and `result` from
+`structuredContent.result`, including when a persisted timeline serializes the action envelope as
+JSON text. `_meta` is presentation/routing context, and the concise `content` summary is not the
+JavaScript output. Query DOM previews render the structured DOM result through the same response
+renderer. Plain-text error responses use the shared text-summary extractor.
+
 `list_windows` and `list_tabs` attach session-scoped snapshot URIs when window capture is available:
 - `list_windows` uses a photo-album composite as the primary `imageAssetUri`, plus per-window
   `sessionAssetUri` values on `result.windows` / `result.windowPreviews`.

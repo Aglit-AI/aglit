@@ -871,39 +871,37 @@ function FormattedToolRequestAndResponseComponent({
     const displayName = toTrimmedString(previewMeta?.displayName) ?? title;
     const actionLabel = toTrimmedString(previewMeta?.actionLabel) ?? undefined;
     if (showResponse) {
-      let stdout: string | null = null;
-      let stderr: string | null = null;
-
-      const metaResult = previewMeta?.result as Record<string, unknown> | undefined;
-      if (metaResult) {
-        stdout = (metaResult.stdout as string) ?? (metaResult.result as string) ?? null;
-        stderr = (metaResult.stderr as string) ?? (metaResult.error as string) ?? null;
-      } else if (result && typeof result === 'object') {
-        const r = result as Record<string, unknown>;
-        if (Array.isArray(r.content)) {
-          const textItem = r.content.find(
-            (c: unknown) =>
-              c && typeof c === 'object' && (c as Record<string, unknown>).type === 'text'
-          ) as Record<string, unknown> | undefined;
-          if (textItem?.text && typeof textItem.text === 'string') {
-            try {
-              const parsed = JSON.parse(textItem.text);
-              stdout = parsed.stdout ?? parsed.result ?? null;
-              stderr = parsed.stderr ?? parsed.error ?? null;
-            } catch {
-              stdout = textItem.text;
-            }
-          }
-        }
-      } else if (typeof result === 'string') {
+      // Live responses carry structuredContent; persisted timelines can serialize
+      // the same action envelope. Decode once before selecting business output.
+      let response = result;
+      if (typeof response === 'string') {
         try {
-          const parsed = JSON.parse(result);
-          stdout = parsed.stdout ?? parsed.result ?? null;
-          stderr = parsed.stderr ?? parsed.error ?? null;
+          response = JSON.parse(response);
         } catch {
-          stdout = result;
+          // Errors may be returned as plain text.
         }
       }
+      const envelope =
+        response && typeof response === 'object' ? (response as Record<string, unknown>) : null;
+      const structured = (envelope?.structuredContent ?? envelope) as Record<
+        string,
+        unknown
+      > | null;
+      const output = (
+        structured?.action ? structured.result : (previewMeta?.result ?? structured)
+      ) as Record<string, unknown> | null;
+      const outputValue =
+        output?.stdout ??
+        output?.result ??
+        (structured?.action === 'query_dom' ? output : extractTextSummary(response));
+      const errorValue = output?.stderr ?? output?.error;
+      const stdout =
+        outputValue == null
+          ? null
+          : typeof outputValue === 'string'
+            ? outputValue
+            : JSON.stringify(outputValue, null, 2);
+      const stderr = errorValue == null ? null : String(errorValue);
 
       return (
         <BrowserJavaScriptResponsePreview
