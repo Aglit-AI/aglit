@@ -13,7 +13,18 @@ export function normalizeMcpBusinessOutput<T extends Record<string, unknown>>(re
     (Array.isArray(metadata?.x_aglit_agent_messages) && metadata.x_aglit_agent_messages.length > 0)
   ) {
     const { structuredContent: _structured, ...nativeResult } = result;
-    return nativeResult as T;
+    const notice = metadata?.x_aglit_ai_hint;
+    return {
+      ...nativeResult,
+      ...(typeof notice === 'string' && notice.trim()
+        ? {
+            content: [
+              ...(Array.isArray(nativeResult.content) ? nativeResult.content : []),
+              { type: 'text', text: notice },
+            ],
+          }
+        : {}),
+    } as T;
   }
   const structured = isRecord(result.structuredContent) ? result.structuredContent : null;
   if (structured && Object.keys(structured).some(key => !RESOURCE_KEYS.has(key))) return result;

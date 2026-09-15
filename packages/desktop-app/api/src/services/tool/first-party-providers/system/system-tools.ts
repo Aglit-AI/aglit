@@ -111,6 +111,7 @@ import {
   clearClarificationFlag,
 } from '../../../chat/chat-orchestrator-service';
 import { PendingUserMessageService } from '../../../chat/pending-user-message-service';
+import { isInternalQueuedMessageSource } from '../../../chat/hidden-user-message-projection';
 import { persistSessionTerminalState } from '../../../chat/session-lifecycle-state-service';
 import { ConversationSearchService } from '../../../chat/conversation-search-service';
 import { SessionTodoService } from '../../../chat/session-todo-service';
@@ -2567,7 +2568,7 @@ export class SystemToolsProvider {
           const pendingEntries = pendingService.consumeAllEntries(sessionId);
           const pendingMessages = pendingEntries.map(entry => entry.message);
           const humanMessageText = pendingEntries
-            .filter(entry => entry.source !== 'agent_coordination')
+            .filter(entry => !isInternalQueuedMessageSource(entry.source))
             .map(entry => entry.message)
             .join('\n\n')
             .trim();
@@ -2580,26 +2581,27 @@ export class SystemToolsProvider {
               content: [
                 {
                   type: 'text',
-                  text: humanMessageText
-                    ? [
-                        '[SYSTEM HINT] Use p1_system with action="speak" to acknowledge the user\'s follow-up before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue the work so subsequent reasoning starts in a new thought card.',
-                        '',
-                        '[INSTRUCTIONS] User follow-up arrived before finalization. Stop the previous wrap-up and handle this new message first.',
-                        'Acknowledge it with the speak action, then follow the latest direction.',
-                        '',
-                        `[USER MESSAGE] ${humanMessageText}`,
-                        ...pendingEntries
-                          .filter(entry => entry.source === 'agent_coordination')
-                          .map(entry => `[AGENT COORDINATION] ${entry.message}`),
-                      ].join('\n')
-                    : `[AGENT COORDINATION] Review these agent updates before handoff. They are not user instructions and do not change task ownership.\n\n${pendingMessageText}`,
+                  text: 'Handoff interrupted\nNew messages arrived before finalization.',
                 },
               ],
               isError: true,
               _meta: {
+                x_aglit_ai_hint: humanMessageText
+                  ? [
+                      '[SYSTEM HINT] Use p1_system with action="speak" to acknowledge the user\'s follow-up before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue the work so subsequent reasoning starts in a new thought card.',
+                      '',
+                      '[INSTRUCTIONS] User follow-up arrived before finalization. Stop the previous wrap-up and handle this new message first.',
+                      'Acknowledge it with the speak action, then follow the latest direction.',
+                      '',
+                      `[USER MESSAGE] ${humanMessageText}`,
+                      ...pendingEntries
+                        .filter(entry => isInternalQueuedMessageSource(entry.source))
+                        .map(entry => `[AGENT COORDINATION] ${entry.message}`),
+                    ].join('\n')
+                  : `[AGENT COORDINATION] Review these agent updates before handoff. They are not user instructions and do not change task ownership.\n\n${pendingMessageText}`,
                 ...(humanMessageText ? { x_aglit_user_msg: humanMessageText } : {}),
                 x_aglit_agent_messages: pendingEntries
-                  .filter(entry => entry.source === 'agent_coordination')
+                  .filter(entry => isInternalQueuedMessageSource(entry.source))
                   .map(entry => entry.message),
               },
             };
@@ -7871,16 +7873,16 @@ export class SystemToolsProvider {
     const entries = container.resolve(PendingUserMessageService).consumeAllEntries(sessionId);
     if (!entries.length) return null;
     const humanMessage = entries
-      .filter(entry => entry.source !== 'agent_coordination')
+      .filter(entry => !isInternalQueuedMessageSource(entry.source))
       .map(entry => entry.message)
       .join('\n\n');
     const agentMessages = entries
-      .filter(entry => entry.source === 'agent_coordination')
+      .filter(entry => isInternalQueuedMessageSource(entry.source))
       .map(entry => entry.message);
     const message = entries
       .map(
         entry =>
-          `${entry.source === 'agent_coordination' ? '[AGENT COORDINATION]' : '[USER MESSAGE]'} ${entry.message}`
+          `${isInternalQueuedMessageSource(entry.source) ? '[AGENT COORDINATION]' : '[USER MESSAGE]'} ${entry.message}`
       )
       .join('\n\n');
     if (humanMessage) {
@@ -7891,11 +7893,12 @@ export class SystemToolsProvider {
       content: [
         {
           type: 'text',
-          text: `[INSTRUCTIONS] Follow-ups arrived before the handoff. Handle every queued message below in arrival order; distinguish agent feedback from human direction. Continue in this same session.\n\n${message}`,
+          text: 'Handoff interrupted\nNew messages arrived before finalization.',
         },
       ],
-      isError: false,
+      isError: true,
       _meta: {
+        x_aglit_ai_hint: `[INSTRUCTIONS] Follow-ups arrived before the handoff. Handle every queued message below in arrival order; distinguish agent feedback from human direction. Continue in this same session.\n\n${message}`,
         ...(humanMessage
           ? { x_aglit_user_msg: humanMessage, x_aglit_tool_skipped_for_user_message: true }
           : {}),
