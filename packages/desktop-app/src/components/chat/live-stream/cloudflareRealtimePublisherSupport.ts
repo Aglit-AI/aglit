@@ -2,6 +2,7 @@ import type {
   CloudflareRealtimeSessionApi,
   CloudflareRealtimeSource,
   CloudflareRealtimeState,
+  RemoteDesktopInputControlReady,
 } from './cloudflareRealtimeProtocol';
 import type {
   RemoteDesktopInputPacket,
@@ -15,6 +16,29 @@ import {
 } from './cloudflareRealtimeDiagnostics';
 
 const PUBLISHER_MEDIA_CONNECT_TIMEOUT_MS = 15_000;
+
+export interface InputOwnerAssignmentOptions {
+  keepReservedEmail?: boolean;
+  reason?:
+    | 'take-control'
+    | 'input-without-live-owner'
+    | 'hello-reclaim'
+    | 'heartbeat-reclaim'
+    | 'initial-attachment';
+  requestSentAt?: number;
+}
+
+export const sendInputControlReady = (channel: RTCDataChannel): void => {
+  if (channel.readyState !== 'open') return;
+  channel.send(
+    JSON.stringify({
+      type: 'inputControlReady',
+      protocolVersion: 2,
+      heartbeatIntervalMs: 1_000,
+      heartbeatTimeoutMs: 3_000,
+    } satisfies RemoteDesktopInputControlReady)
+  );
+};
 
 export const getPacketAgeMs = (
   packet: RemoteDesktopInputPacket,

@@ -19,7 +19,6 @@ import {
   type RemoteDesktopInputAck,
   type RemoteDesktopInputHeartbeat,
   type RemoteDesktopInputHeartbeatReply,
-  type RemoteDesktopInputControlReady,
   type RemoteDesktopInputControlHello,
   type RemoteDesktopInputControlState,
   type RemoteDesktopInputTakeControl,
@@ -384,15 +383,16 @@ export class CloudflareRealtimePublisher {
             viewerSessionId,
             (packet as RemoteDesktopInputControlHello).email
           );
-          this.sendInputControlReady(channel);
-          this.reclaimInputOwner(viewerSessionId);
+          publisherSupport.sendInputControlReady(channel);
+          this.reclaimInputOwner(viewerSessionId, 'hello-reclaim');
           return;
         }
         if (packet.type === 'takeControl') {
+          const takeover = packet as RemoteDesktopInputTakeControl;
           this.assignInputOwner(
             viewerSessionId,
-            (packet as RemoteDesktopInputTakeControl).email ??
-              this.viewerEmails.get(viewerSessionId)
+            takeover.email ?? this.viewerEmails.get(viewerSessionId),
+            { reason: 'take-control', requestSentAt: takeover.sentAt }
           );
           return;
         }
@@ -402,7 +402,9 @@ export class CloudflareRealtimePublisher {
           typeof (packet as RemoteDesktopInputHeartbeat).sentAt === 'number'
         ) {
           const heartbeat = packet as RemoteDesktopInputHeartbeat;
-          if (!this.liveOwnerViewerSessionId()) this.reclaimInputOwner(viewerSessionId);
+          if (!this.liveOwnerViewerSessionId()) {
+            this.reclaimInputOwner(viewerSessionId, 'heartbeat-reclaim');
+          }
           const reply: RemoteDesktopInputHeartbeatReply = {
             type: 'inputPong',
             nonce: heartbeat.nonce,
@@ -431,7 +433,8 @@ export class CloudflareRealtimePublisher {
           if (!this.liveOwnerViewerSessionId()) {
             this.assignInputOwner(
               viewerSessionId,
-              (packet as { email?: string }).email ?? this.viewerEmails.get(viewerSessionId)
+              (packet as { email?: string }).email ?? this.viewerEmails.get(viewerSessionId),
+              { reason: 'input-without-live-owner' }
             );
           } else {
             const ack: RemoteDesktopInputAck = {
@@ -777,8 +780,9 @@ export class CloudflareRealtimePublisher {
   private assignInputOwner(
     viewerSessionId: string,
     email?: unknown,
-    options?: { keepReservedEmail?: boolean }
+    options?: publisherSupport.InputOwnerAssignmentOptions
   ): void {
+    const previousOwnerViewerSessionId = this.inputOwnerViewerSessionId;
     this.rememberViewerEmail(viewerSessionId, email);
     this.inputOwnerViewerSessionId = viewerSessionId;
     const knownEmail = this.viewerEmails.get(viewerSessionId) ?? null;
@@ -788,13 +792,19 @@ export class CloudflareRealtimePublisher {
     this.inputOwnerEmail = knownEmail ?? (options?.keepReservedEmail ? this.inputOwnerEmail : null);
     publisherSupport.logInputDiagnostic('info', 'Input owner assigned', {
       ...this.inputControlSnapshot(viewerSessionId),
+      previousOwnerViewerSessionId,
+      reason: options?.reason ?? 'initial-attachment',
+      requestSentAt: options?.requestSentAt ?? null,
       keepReservedEmail: options?.keepReservedEmail === true,
       hasControl: this.viewerHasControl(viewerSessionId),
     });
     this.broadcastInputControlState();
   }
 
-  private reclaimInputOwner(viewerSessionId: string): void {
+  private reclaimInputOwner(
+    viewerSessionId: string,
+    reason: 'hello-reclaim' | 'heartbeat-reclaim'
+  ): void {
     const email = this.viewerEmails.get(viewerSessionId) ?? null;
     if (
       viewerReclaimsRemoteDesktopControlOnHello({
@@ -804,7 +814,7 @@ export class CloudflareRealtimePublisher {
         viewerSessionId,
       })
     ) {
-      this.assignInputOwner(viewerSessionId, email);
+      this.assignInputOwner(viewerSessionId, email, { reason });
     } else {
       this.broadcastInputControlState();
     }
@@ -818,23 +828,11 @@ export class CloudflareRealtimePublisher {
     this.broadcastInputControlState();
   }
 
-  private sendInputControlReady(channel: RTCDataChannel): void {
-    if (channel.readyState !== 'open') return;
-    channel.send(
-      JSON.stringify({
-        type: 'inputControlReady',
-        protocolVersion: 2,
-        heartbeatIntervalMs: 1_000,
-        heartbeatTimeoutMs: 3_000,
-      } satisfies RemoteDesktopInputControlReady)
-    );
-  }
-
   private announceSharedInputChannel(): void {
     const channel = this.inputChannel;
     if (!channel || channel.readyState !== 'open') return;
     channel.send('ack');
-    this.sendInputControlReady(channel);
+    publisherSupport.sendInputControlReady(channel);
     this.broadcastInputControlState();
   }
 
