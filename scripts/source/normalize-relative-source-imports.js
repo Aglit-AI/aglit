@@ -27,6 +27,9 @@ const IGNORED_SEGMENTS = new Set([
 ]);
 
 const IGNORED_FILE_SUFFIXES = [
+  // This package emits native NodeNext ESM; relative imports must retain .js.
+  path.join('packages', 'model-proxy-service', 'src', 'server.ts'),
+  path.join('packages', 'model-proxy-service', 'scripts', 'glm-fallback.test.ts'),
   path.join('packages', 'model-proxy-service', 'scripts', 'smoke.ts'),
   path.join('packages', 'public-api', 'scripts', 'smoke-model-proxy.ts'),
 ];
@@ -139,7 +142,9 @@ const walk = currentPath => {
   return results;
 };
 
-const explicitRoots = rawArgs.filter(arg => !arg.startsWith('--')).map(arg => path.resolve(repoRoot, arg));
+const explicitRoots = rawArgs
+  .filter(arg => !arg.startsWith('--'))
+  .map(arg => path.resolve(repoRoot, arg));
 const roots = explicitRoots.length > 0 ? explicitRoots : [path.join(repoRoot, 'packages')];
 const candidateFiles = roots.flatMap(root => (fs.existsSync(root) ? walk(root) : []));
 const changedFiles = [];

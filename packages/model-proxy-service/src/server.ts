@@ -23,8 +23,9 @@ import http2 from 'node:http2';
 import https from 'node:https';
 import { delimiter as pathDelimiter, dirname, join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
+import { forwardGlmFallback, GLM_FALLBACK_MODEL, type GlmFallbackConfig } from './glm-fallback.js';
 
-type ServiceConfig = {
+type ServiceConfig = GlmFallbackConfig & {
   host: string;
   port: number;
   http2Port?: number;
@@ -4857,6 +4858,40 @@ const handleProxyRequest = async (
     return;
   }
 
+  // Model routing stays behind signed dispatch verification and before any
+  // Codex-specific reasoning/compaction rewrites or native backend fallback.
+  if (requestedModel === GLM_FALLBACK_MODEL) {
+    if (req.method !== 'POST' || rewriteGrokProxyPath(requestPathname) !== '/responses') {
+      json(res, 400, { error: 'GLM fallback supports only Responses inference.' });
+      return;
+    }
+    const controller = new AbortController();
+    const onClose = () => controller.abort();
+    res.once('close', onClose);
+    const timeout = setTimeout(() => controller.abort(), 300_000);
+    try {
+      attemptMetrics.upstreamAttempts += 1;
+      const upstream = await forwardGlmFallback(
+        body,
+        config,
+        JSON.stringify([authenticatedUserEmail, deviceId, sessionId]),
+        controller.signal
+      );
+      res.setHeader('x-aglit-model-route', GLM_FALLBACK_MODEL);
+      await pipeUpstreamResponse(req, res, upstream, responseMetrics);
+    } catch {
+      if (!res.headersSent && !res.destroyed) {
+        json(res, 502, { error: 'GLM compatibility service request failed.' });
+      } else if (!res.destroyed) {
+        res.destroy();
+      }
+    } finally {
+      clearTimeout(timeout);
+      res.off('close', onClose);
+    }
+    return;
+  }
+
   let forwardedBody = body;
   if (isCodexResponsesRequest) {
     const serviceTierRewriteResult = maybeRewriteFastPriorityServiceTier(forwardedBody, config);
@@ -5083,6 +5118,20 @@ export const createModelProxyHttp2Server = (config: ServiceConfig) => {
 };
 
 export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): ServiceConfig => {
+  let glmFallbackApiKey = env.MODEL_PROXY_GLM_FALLBACK_API_KEY?.trim() || null;
+  if (env.MODEL_PROXY_GLM_FALLBACK_API_KEY_FILE?.trim()) {
+    try {
+      const file = env.MODEL_PROXY_GLM_FALLBACK_API_KEY_FILE.trim();
+      const stat = statSync(file);
+      if (!stat.isFile() || (process.platform !== 'win32' && (stat.mode & 0o077) !== 0)) {
+        throw new Error('insecure credential permissions');
+      }
+      glmFallbackApiKey = readFileSync(file, 'utf8').trim();
+      if (!glmFallbackApiKey) throw new Error('empty credential');
+    } catch {
+      throw new Error('GLM sidecar credential file must exist, be nonempty, and be owner-only.');
+    }
+  }
   const backend = env.MODEL_PROXY_BACKEND === 'codex' ? 'codex' : 'proxy';
   const upstreamBaseUrl = env.MODEL_PROXY_UPSTREAM_BASE_URL?.trim() || null;
   if (backend === 'proxy' && !upstreamBaseUrl) {
@@ -5153,6 +5202,8 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
     grokOAuthTokenUrl: env.MODEL_PROXY_GROK_OAUTH_TOKEN_URL?.trim() || DEFAULT_GROK_OAUTH_TOKEN_URL,
     grokOAuthClientId: env.MODEL_PROXY_GROK_OAUTH_CLIENT_ID?.trim() || DEFAULT_GROK_OAUTH_CLIENT_ID,
     grokApiKey: env.MODEL_PROXY_GROK_API_KEY?.trim() || env.XAI_API_KEY?.trim() || null,
+    glmFallbackBaseUrl: env.MODEL_PROXY_GLM_FALLBACK_BASE_URL?.trim() || null,
+    glmFallbackApiKey,
     codexExtraPath: env.MODEL_PROXY_CODEX_EXTRA_PATH?.trim() || null,
     codexBackendBaseUrl:
       env.MODEL_PROXY_CODEX_BACKEND_BASE_URL?.trim() || 'https://chatgpt.com/backend-api/codex',

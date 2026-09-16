@@ -8,7 +8,74 @@ import {
   resolveLockedAglitRouteCandidates,
 } from './aglit-routing';
 
+import { GLM_FALLBACK_MODEL, GLM_FALLBACK_EXPIRES_AT } from './glm-fallback';
+import { normalizeCodexCompatibleModel } from './codex-model-compat';
+
+// Existing routing expectations apply after the temporary fallback expires.
 describe('Aglit provider routing', () => {
+  beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(Date.parse(GLM_FALLBACK_EXPIRES_AT)));
+  afterEach(() => jest.restoreAllMocks());
+
+  it('adds image-capable GLM on the Codex runtime immediately after Grok before expiry', () => {
+    const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      publicModelProxyAvailable: true,
+      publicModelProxyOnly: true,
+      requiresVision: true,
+      now: Date.parse(GLM_FALLBACK_EXPIRES_AT) - 1,
+    });
+    expect(candidates.map(c => c.provider)).toEqual(['codex', 'grok', 'codex']);
+    expect(candidates[2]).toEqual({
+      provider: 'codex',
+      model: GLM_FALLBACK_MODEL,
+      transport: 'public-model-proxy',
+    });
+    expect(normalizeCodexCompatibleModel('codex', GLM_FALLBACK_MODEL)).toBe(GLM_FALLBACK_MODEL);
+  });
+
+  it.each([0, 1])('removes GLM at and after the fixed deadline (%s ms)', offset => {
+    const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      publicModelProxyAvailable: true,
+      now: Date.parse(GLM_FALLBACK_EXPIRES_AT) + offset,
+    });
+    expect(candidates.some(c => c.model === GLM_FALLBACK_MODEL)).toBe(false);
+  });
+
+  it('does not add GLM without proxy access or when Grok is excluded', () => {
+    for (const options of [
+      { publicModelProxyAvailable: false },
+      { publicModelProxyAvailable: true, excludeProviders: ['grok'] as const },
+      { publicModelProxyAvailable: true, excludeProviders: ['codex'] as const },
+    ]) {
+      expect(
+        resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+          ...options,
+          now: Date.parse(GLM_FALLBACK_EXPIRES_AT) - 1,
+        }).some(c => c.model === GLM_FALLBACK_MODEL)
+      ).toBe(false);
+    }
+  });
+
+  it('retains GLM after a Codex lock and removes an expired GLM lock', () => {
+    const now = Date.parse(GLM_FALLBACK_EXPIRES_AT) - 1;
+    const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      publicModelProxyAvailable: true,
+      publicModelProxyOnly: true,
+      now,
+    });
+    expect(resolveLockedAglitRouteCandidates(candidates[0], candidates, now)).toEqual(candidates);
+    expect(resolveLockedAglitRouteCandidates(candidates[1], candidates, now)).toEqual([
+      candidates[1],
+      candidates[2],
+      candidates[0],
+    ]);
+    expect(resolveLockedAglitRouteCandidates(candidates[2], candidates, now)[0]).toEqual(
+      candidates[2]
+    );
+    expect(resolveLockedAglitRouteCandidates(candidates[2], candidates, now + 1)).toEqual(
+      candidates.slice(0, 2)
+    );
+  });
+
   it('keeps Qwen and Ollama out of the default route targets', () => {
     const candidates = resolveAglitProviderCandidates({
       availableProviders: new Set<AglitRouteTarget>([

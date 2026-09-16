@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import {
+  forwardGlmFallback,
+  GLM_FALLBACK_MODEL,
+  GLM_FALLBACK_EXPIRES_AT,
+} from '../src/glm-fallback.js';
+import { createModelProxyServer, loadConfigFromEnv } from '../src/server.js';
+
+const body = Buffer.from(JSON.stringify({ model: GLM_FALLBACK_MODEL, input: 'hello' }));
+const signal = () => new AbortController().signal;
+
+test('gateway reads an owner-only sidecar key and fails closed on an invalid configured file', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'glm-key-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'key');
+  const env = {
+    MODEL_PROXY_BACKEND: 'codex',
+    MODEL_PROXY_GLM_FALLBACK_API_KEY_FILE: file,
+    MODEL_PROXY_GLM_FALLBACK_API_KEY: 'must-not-fall-back',
+  };
+  assert.throws(() => loadConfigFromEnv(env), /credential file/);
+  writeFileSync(file, 'test-sidecar-key', { mode: 0o600 });
+  assert.equal(loadConfigFromEnv(env).glmFallbackApiKey, 'test-sidecar-key');
+  if (process.platform !== 'win32') {
+    chmodSync(file, 0o644);
+    assert.throws(() => loadConfigFromEnv(env), /credential file/);
+    chmodSync(file, 0o600);
+  }
+  writeFileSync(file, '');
+  assert.throws(() => loadConfigFromEnv(env), /credential file/);
+});
+
+test('desktop and gateway agree on the fixed model and expiry', () => {
+  const source = readFileSync(
+    new URL('../../desktop-app/api/src/services/provider/glm-fallback.ts', import.meta.url),
+    'utf8'
+  );
+  assert.ok(source.includes(`'${GLM_FALLBACK_MODEL}'`));
+  assert.ok(source.includes(`'${GLM_FALLBACK_EXPIRES_AT}'`));
+});
+
+test('expiry is enforced before configuration or network access', async () => {
+  for (const offset of [0, 1, 40 * 86400000]) {
+    const response = await forwardGlmFallback(
+      body,
+      {},
+      'scope',
+      signal(),
+      Date.parse(GLM_FALLBACK_EXPIRES_AT) + offset
+    );
+    assert.equal(response.status, 410);
+  }
+  const response = await forwardGlmFallback(
+    body,
+    {},
+    'scope',
+    signal(),
+    Date.parse(GLM_FALLBACK_EXPIRES_AT) - 1
+  );
+  assert.equal(response.status, 503);
+});
+
+test('rejects non-loopback credential destinations and opaque continuations', async () => {
+  const config = { glmFallbackBaseUrl: 'https://example.com/v1', glmFallbackApiKey: 'test-only' };
+  assert.equal((await forwardGlmFallback(body, config, 'scope', signal(), 0)).status, 503);
+  config.glmFallbackBaseUrl = 'http://127.0.0.1:1/v1';
+  for (const state of [
+    { previous_response_id: 'resp_other_account' },
+    { input: [{ type: 'reasoning', encrypted_content: 'opaque' }] },
+    { input: [{ type: 'item_reference', id: 'item_other_account' }] },
+  ]) {
+    const request = Buffer.from(JSON.stringify({ model: GLM_FALLBACK_MODEL, ...state }));
+    assert.equal((await forwardGlmFallback(request, config, 'scope', signal(), 0)).status, 409);
+  }
+});
+
+const listen = async (server: http.Server): Promise<string> => {
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  return `http://127.0.0.1:${address.port}`;
+};
+const close = (server: http.Server) =>
+  new Promise<void>(resolve => {
+    server.closeAllConnections();
+    server.close(() => resolve());
+  });
+
+test('gateway denies unauthenticated GLM dispatch before the compatibility service', async () => {
+  let requests = 0;
+  const upstream = http.createServer((_req, res) => {
+    requests++;
+    res.end('{}');
+  });
+  const base = await listen(upstream);
+  const gateway = createModelProxyServer({
+    host: '127.0.0.1',
+    port: 0,
+    backend: 'codex',
+    upstreamBaseUrl: null,
+    upstreamAuthorization: null,
+    glmFallbackBaseUrl: `${base}/v1`,
+    glmFallbackApiKey: 'test-only',
+  });
+  try {
+    const url = await listen(gateway);
+    const response = await fetch(`${url}/v1/responses`, { method: 'POST', body });
+    assert.ok([401, 403].includes(response.status));
+    await response.text();
+    assert.equal(requests, 0);
+  } finally {
+    await close(gateway);
+    await close(upstream);
+  }
+});
+
+test('private bridge preserves image input, tools, stream and usage without forwarding user credentials', async () => {
+  let received: any;
+  const upstream = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      received = {
+        path: req.url,
+        headers: req.headers,
+        body: JSON.parse(Buffer.concat(chunks).toString()),
+      };
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(
+        'data: {"type":"response.completed","response":{"usage":{"input_tokens":20,"input_tokens_details":{"cached_tokens":12}}}}\n\n'
+      );
+    });
+  });
+  try {
+    const base = await listen(upstream);
+    const request = {
+      model: GLM_FALLBACK_MODEL,
+      stream: true,
+      input: [
+        {
+          role: 'user',
+          content: [{ type: 'input_image', image_url: 'data:image/png;base64,fixture' }],
+        },
+      ],
+      tools: [{ type: 'function', name: 'p1_terminal', parameters: { type: 'object' } }],
+    };
+    const response = await forwardGlmFallback(
+      Buffer.from(JSON.stringify(request)),
+      { glmFallbackBaseUrl: `${base}/v1`, glmFallbackApiKey: 'private-key' },
+      'user/device/session',
+      signal(),
+      0
+    );
+    assert.match(await response.text(), /cached_tokens":12/);
+    assert.equal(received.path, '/v1/responses');
+    assert.deepEqual(received.body, request);
+    assert.equal(received.headers.authorization, 'Bearer private-key');
+    assert.equal(received.headers['x-aglit-authenticated-user-email'], undefined);
+    assert.match(received.headers['x-session-affinity'], /^[a-f0-9]{64}$/);
+  } finally {
+    await close(upstream);
+  }
+});

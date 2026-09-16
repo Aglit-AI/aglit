@@ -4,9 +4,12 @@
 // downgrading to an older default.
 // Keep managed Codex sessions on the explicit flagship Sol slug. Normalize the bare alias and
 // persisted sibling-tier selections so every managed entrypoint launches the same model.
+import { GLM_FALLBACK_MODEL } from './glm-fallback';
+
 export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-5.6-sol';
 
 const CODEX_COMPATIBLE_MODELS = new Set([
+  GLM_FALLBACK_MODEL,
   DEFAULT_CODEX_COMPATIBLE_MODEL,
   'gpt-6-astra',
   'gpt-5.6-sol',

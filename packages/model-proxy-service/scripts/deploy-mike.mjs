@@ -8,9 +8,11 @@ import {
   randomUUID,
   sign,
 } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+
+import { copyModelProxyRuntime } from './deployment-bundle.mjs';
 
 const packageJsonPath = new URL('../package.json', import.meta.url).pathname;
 const localServerPath = new URL('../dist/src/server.js', import.meta.url).pathname;
@@ -43,6 +45,30 @@ const flagValue = name => {
   const index = args.indexOf(name);
   return index >= 0 ? args[index + 1] : null;
 };
+const glmTokenFile = flagValue('--glm-token-file');
+const glmPort = Number(flagValue('--glm-port') || 4011);
+const glmAccount = process.env.CLOUDFLARE_ACCOUNT_ID || '8ccd8a0c0c37fbe50594937c55680004';
+const shellQuote = value => "'" + String(value).replace(/'/g, "'\\''") + "'";
+if (glmTokenFile) {
+  if (
+    !newInstanceOnly ||
+    !/^\/[A-Za-z0-9/_.-]+$/.test(serviceDir) ||
+    !/^[a-zA-Z0-9.-]+$/.test(launchdLabel) ||
+    !Number.isInteger(glmPort) ||
+    glmPort < 1024 ||
+    glmPort > 65535 ||
+    [httpPort, http2Port].includes(glmPort) ||
+    !/^[a-f0-9]{32}$/i.test(glmAccount)
+  ) {
+    throw new Error(
+      'GLM provisioning requires --new-instance-only, safe host paths, and a distinct private listener.'
+    );
+  }
+  const stat = statSync(glmTokenFile);
+  if (!stat.isFile() || (stat.mode & 0o077) !== 0 || !readFileSync(glmTokenFile, 'utf8').trim()) {
+    throw new Error('GLM token file must be nonempty and owner-only.');
+  }
+}
 
 const trustedKeyFile =
   flagValue('--trusted-worker-public-key-file') ||
@@ -299,7 +325,20 @@ const bundlePath = join(tempRoot, `${releaseId}.tar.gz`);
 
 try {
   run('mkdir', ['-p', join(bundleRoot, 'src')]);
-  run('cp', [localServerPath, join(bundleRoot, 'src', 'server.js')]);
+  copyModelProxyRuntime(dirname(localServerPath), join(bundleRoot, 'src'));
+  if (glmTokenFile) {
+    run('mkdir', ['-p', join(bundleRoot, 'scripts', 'tools')]);
+    run('cp', [
+      new URL('./provision-glm-sidecar.mjs', import.meta.url).pathname,
+      join(bundleRoot, 'scripts', 'provision-glm-sidecar.mjs'),
+    ]);
+    for (const name of ['codex-cloudflare-glm.mjs', 'codex_cloudflare_glm_auth.py']) {
+      run('cp', [
+        new URL(`../../../scripts/tools/${name}`, import.meta.url).pathname,
+        join(bundleRoot, 'scripts', 'tools', name),
+      ]);
+    }
+  }
   writeFileSync(
     join(bundleRoot, 'package.json'),
     JSON.stringify(
@@ -344,23 +383,32 @@ try {
     // Check before uploading or changing any live release. A separate label, directory,
     // and both free listeners are required for a parallel candidate deployment.
     const quote = value => "'" + String(value).replace(/'/g, "'\\''") + "'";
-    ssh(`bash -s -- ${quote(serviceDir)} ${quote(launchdLabel)} ${httpPort} ${http2Port}`, {
-      input: String.raw`set -eu
+    ssh(
+      `bash -s -- ${quote(serviceDir)} ${quote(launchdLabel)} ${httpPort} ${http2Port} ${glmTokenFile ? glmPort : httpPort}`,
+      {
+        input: String.raw`set -eu
 if [ -e "$1/current" ] || launchctl print "gui/$(id -u)/$2" >/dev/null 2>&1; then
   echo "Parallel deployment requires an unused service directory and launchd label" >&2
   exit 1
 fi
-for port in "$3" "$4"; do
+for port in "$3" "$4" "$5"; do
   if /usr/sbin/lsof -nP -iTCP:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; then
     echo "Parallel deployment listener $port is already occupied" >&2
     exit 1
   fi
 done
 `,
-    });
+      }
+    );
   }
   ssh(`mkdir -p ${JSON.stringify(serviceDir)}/uploads ${JSON.stringify(serviceDir)}/releases`);
   scp(bundlePath, `${remote}:${serviceDir}/uploads/${basename(bundlePath)}`);
+  if (glmTokenFile) {
+    const secretDir = `${serviceDir}/runtime/glm`;
+    ssh(`umask 077; mkdir -p ${shellQuote(secretDir)}; chmod 700 ${shellQuote(secretDir)}`);
+    scp(glmTokenFile, `${remote}:${secretDir}/cloudflare-token`);
+    ssh(`chmod 600 ${shellQuote(`${secretDir}/cloudflare-token`)}`);
+  }
 
   const remoteScript = String.raw`
 set -euo pipefail
@@ -371,6 +419,8 @@ NODE_VERSION="$4"
 LAUNCHD_LABEL="$5"
 HTTP_PORT="$6"
 HTTP2_PORT="$7"
+GLM_PORT="$8"
+GLM_ACCOUNT="$9"
 
 truncate_if_large() {
   path="$1"
@@ -586,6 +636,11 @@ PLIST
 mkdir -p "$SERVICE_DIR/logs"
 chmod u+rwx "$SERVICE_DIR/logs" || true
 plutil -lint "$plist"
+if [ "$GLM_PORT" != "0" ]; then
+  "$node_bin" "$release_dir/scripts/provision-glm-sidecar.mjs" \
+    "$SERVICE_DIR" "$LAUNCHD_LABEL.glm" "$GLM_PORT" "$GLM_ACCOUNT" "$plist"
+  plutil -lint "$plist"
+fi
 
 wait_for_model_proxy_health() {
   max_attempts="$1"
@@ -670,13 +725,15 @@ exit 1
     'bash',
     '-s',
     '--',
-    JSON.stringify(serviceDir),
-    JSON.stringify(releaseId),
-    JSON.stringify(basename(bundlePath)),
-    JSON.stringify(nodeVersion),
-    JSON.stringify(launchdLabel),
+    shellQuote(serviceDir),
+    shellQuote(releaseId),
+    shellQuote(basename(bundlePath)),
+    shellQuote(nodeVersion),
+    shellQuote(launchdLabel),
     String(httpPort),
     String(http2Port),
+    String(glmTokenFile ? glmPort : 0),
+    shellQuote(glmAccount),
   ].join(' ');
   const output = ssh(remoteCommand, {
     input: remoteScript,

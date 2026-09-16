@@ -116,6 +116,7 @@ import type { StreamStateRepository } from '../live-stream/stream-state-reposito
 import type { AdapterInvocationContext, ProviderEventPayload } from './adapters/base-adapter';
 import { applyGrokAglitProxyProcessEnv } from './adapters/grok-adapter';
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
+import { isGlmFallbackActive, isGlmFallbackModel } from './glm-fallback';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../../utils/chat-session-focus';
@@ -2323,7 +2324,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           case 'aglit':
             return modelLower === 'smart-auto' || modelLower === 'auto';
           case 'codex':
-            return modelLower.startsWith('gpt-') || modelLower.includes('codex');
+            return (
+              modelLower.startsWith('gpt-') ||
+              modelLower.includes('codex') ||
+              isGlmFallbackModel(model)
+            );
           case 'claude':
             return modelLower.startsWith('claude-');
           case 'gemini':
@@ -3428,7 +3433,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let aglitRouteCandidates: AglitResolvedCandidate[] = [];
       let aglitRouteCandidateIndex = 0;
       let aglitRoutedAttempt = false;
+      let aglitNativeModelChanged = false;
       let aglitModelProxyEnv: Record<string, string> | null = null;
+      let aglitCodexModelProxyEnv: Record<string, string> | null = null;
       let aglitDeferredProviderEvent: Record<string, unknown> | null = null;
       let aglitAttemptProducedAssistantOutput = false;
       let providerErrorWithSpecificMessageObserved = false;
@@ -3602,7 +3609,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       };
 
       const hasRemainingAglitFailoverCandidates = (): boolean =>
-        aglitRoutedAttempt && aglitRouteCandidateIndex < aglitRouteCandidates.length - 1;
+        aglitRoutedAttempt &&
+        aglitRouteCandidates
+          .slice(aglitRouteCandidateIndex + 1)
+          .some(candidate => !isGlmFallbackModel(candidate.model) || isGlmFallbackActive());
 
       const shouldDeferAglitFailureEvent = (eventType: string | undefined): boolean =>
         (eventType === 'provider_error' || eventType === 'provider_quota_exceeded') &&
@@ -3661,7 +3671,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
               }
             : null;
-        const modelProviderEnvForAttempt = aglitModelProxyEnv ?? directCodexModelProxyEnv;
+        const modelProviderEnvForAttempt =
+          (invocationProvider === 'codex' ? aglitCodexModelProxyEnv : null) ??
+          aglitModelProxyEnv ??
+          directCodexModelProxyEnv;
         if (
           shouldUseAglitModelProviderForAttempt({
             invocationProvider,
@@ -4405,7 +4418,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           case 'aglit':
             return modelLower === 'smart-auto' || modelLower === 'auto';
           case 'codex':
-            return modelLower.startsWith('gpt-') || modelLower.includes('codex');
+            return (
+              modelLower.startsWith('gpt-') ||
+              modelLower.includes('codex') ||
+              isGlmFallbackModel(model)
+            );
           case 'claude':
             return modelLower.startsWith('claude-');
           case 'gemini':
@@ -4704,6 +4721,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
         aglitRouteCandidateIndex = 0;
         aglitRoutedAttempt = true;
+        const eligibleLockedCandidate = aglitRouteCandidates[0];
+        if (!eligibleLockedCandidate) {
+          throw new Error('No eligible model remains after the temporary GLM fallback expired.');
+        }
+        aglitNativeModelChanged = eligibleLockedCandidate.model !== lockedCandidate.model;
+        effectiveProviderForAgent = eligibleLockedCandidate.provider;
+        effectiveModelForAgent = eligibleLockedCandidate.model;
+        Object.assign(lockedCandidate, eligibleLockedCandidate);
         if (tokenResolution.token || localCodexSignedProxyBaseUrl) {
           aglitModelProxyEnv = await buildAglitModelProxyEnv(
             effectiveProviderForAgent,
@@ -4764,6 +4789,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             'ℹ️ [ProviderInvocationRouter] Routing Grok through the Aglit public model proxy'
           );
         }
+      }
+
+      // Keep Codex/GLM signer routing separate from Grok's per-attempt environment.
+      // Grok removes local signer flags; subsequent GLM must still use device auth.
+      if (aglitRoutedAttempt) {
+        aglitCodexModelProxyEnv = await buildAglitModelProxyEnv(
+          'codex',
+          process.env.AGLIT_MANAGED_DEVICE_ID?.trim()
+            ? null
+            : aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN
+        );
       }
 
       // Vision Provider/Model Resolution (same precedence as chat)
@@ -5595,7 +5631,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         attachmentPromptSection,
         userQuery,
       });
-      let codexResumeSessionIdForAttempt = effectiveCodexResumeSessionId;
+      let codexResumeSessionIdForAttempt = aglitNativeModelChanged
+        ? null
+        : effectiveCodexResumeSessionId;
       let grokResumeSessionIdForAttempt = effectiveGrokResumeSessionId;
       let invocationPromptForAttempt =
         effectiveCodexResumeSessionId || effectiveGrokResumeSessionId
@@ -5748,12 +5786,26 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (!hasRemainingAglitFailoverCandidates()) {
             return false;
           }
-          const nextIndex = aglitRouteCandidateIndex + 1;
+          let nextIndex = aglitRouteCandidateIndex + 1;
+          while (
+            isGlmFallbackModel(aglitRouteCandidates[nextIndex]?.model) &&
+            !isGlmFallbackActive()
+          ) {
+            nextIndex += 1;
+          }
           const nextCandidate = aglitRouteCandidates[nextIndex];
           if (!nextCandidate) {
             return false;
           }
           aglitRouteCandidateIndex = nextIndex;
+          if (
+            nextCandidate.model !== effectiveModelForAgent &&
+            (isGlmFallbackModel(nextCandidate.model) || isGlmFallbackModel(effectiveModelForAgent))
+          ) {
+            // A deliberate model failover starts a fresh native thread. Never replay
+            // encrypted Codex reasoning or account-bound response IDs into GLM.
+            codexResumeSessionIdForAttempt = null;
+          }
           effectiveProviderForAgent = nextCandidate.provider;
           effectiveModelForAgent = nextCandidate.model;
           invocationPromptForAttempt = buildAttemptPrompt(nextCandidate.provider);
