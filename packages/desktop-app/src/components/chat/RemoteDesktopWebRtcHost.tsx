@@ -23,6 +23,7 @@ import {
   waitForIceGatheringComplete,
 } from './live-stream/webRtcLiveStreamShared';
 import { publishWebRtcQualityDebugState } from './live-stream/webRtcQualityDebugState';
+import { createRegisteredDeviceWebRtcCapture } from './registeredDeviceWebRtcCapture';
 import {
   REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
   isDefaultSelfViewerSessionId,
@@ -34,8 +35,6 @@ import {
   shouldHandlePushedRemoteDesktopWebRtcRequest,
 } from './remoteDesktopWebRtcHostLifecycle';
 import { shouldCollectRemoteDesktopHostStats } from './remoteDesktopWebRtcHostStats';
-
-import { createRegisteredDeviceWebRtcCapture } from './registeredDeviceWebRtcCapture';
 
 type RemoteDesktopWebRtcRequest = {
   registeredDeviceId?: string;
@@ -244,6 +243,8 @@ const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const HOST_EVENT_POLL_FAILURE_LIMIT = 24;
 const HOST_EVENT_POLL_FAILURE_BASE_DELAY_MS = 500;
 const HOST_EVENT_POLL_FAILURE_MAX_DELAY_MS = 5_000;
+const HOST_EVENT_HTTP_LONG_POLL_WAIT_MS = 25_000;
+const HOST_EVENT_HTTP_POLL_GAP_MS = 250;
 // A single desktop/app capture can be viewed from multiple clients. Existing
 // viewers must not be evicted when another viewer joins; longer-term large
 // fanout should move to an SFU/WHEP path instead of host-side peer fanout.
@@ -372,7 +373,8 @@ const isWebRtcInputTargetForRequest = (
   ) {
     return false;
   }
-  if (request.registeredDeviceId && request.registeredDeviceId !== request.primaryLaptopDeviceId) return true;
+  if (request.registeredDeviceId && request.registeredDeviceId !== request.primaryLaptopDeviceId)
+    return true;
   if (expectedStreamType === 'desktop') {
     return (
       typeof target.displayId === 'number' &&
@@ -651,7 +653,13 @@ const buildWebRtcCaptureTargetKey = (request: RemoteDesktopWebRtcRequest): strin
   const viewerMic = request.sendViewerMicrophoneAudio ? 'viewer-mic:on' : 'viewer-mic:off';
 
   if (request.registeredDeviceId) {
-    return JSON.stringify(['registered-device', request.workspaceId, request.primaryLaptopDeviceId, request.registeredDeviceId, request.webrtcSessionId]);
+    return JSON.stringify([
+      'registered-device',
+      request.workspaceId,
+      request.primaryLaptopDeviceId,
+      request.registeredDeviceId,
+      request.webrtcSessionId,
+    ]);
   }
 
   if (streamType === 'desktop') {
@@ -974,7 +982,9 @@ const dispatchWebRtcInputMessage = async (
   // The host's own registered laptop uses the same native bridge as a desktop
   // target. The canonical dispatcher still verifies its signaling lease and
   // registered assignment; identifiers alone never authorize native input.
-  const localRegisteredDesktop = electronInvoke && request?.registeredDeviceId &&
+  const localRegisteredDesktop =
+    electronInvoke &&
+    request?.registeredDeviceId &&
     request.registeredDeviceId === request.primaryLaptopDeviceId;
   if (request?.registeredDeviceId && !localRegisteredDesktop) {
     const inputBody: Record<string, unknown> & { repeat?: number } = {
@@ -1031,9 +1041,11 @@ const startHostCursorMetadataPublisher = (
   connection: ActiveWebRtcHostConnection,
   channel: RTCDataChannel
 ): void => {
-  if ((connection.request.streamType && connection.request.streamType !== 'desktop') ||
-      (connection.request.registeredDeviceId &&
-       connection.request.registeredDeviceId !== connection.request.primaryLaptopDeviceId)) {
+  if (
+    (connection.request.streamType && connection.request.streamType !== 'desktop') ||
+    (connection.request.registeredDeviceId &&
+      connection.request.registeredDeviceId !== connection.request.primaryLaptopDeviceId)
+  ) {
     return;
   }
   if (connection.cursorMetadataTimer != null) {
@@ -1075,8 +1087,11 @@ const startHostCursorMetadataPublisher = (
         error?: string;
       } | null;
       // Native capture can finish after the viewer disconnects or is replaced.
-      if (channel.readyState !== 'open' ||
-          ['closed', 'failed'].includes(connection.peer.connectionState)) return;
+      if (
+        channel.readyState !== 'open' ||
+        ['closed', 'failed'].includes(connection.peer.connectionState)
+      )
+        return;
       if (!result?.success || typeof result.x !== 'number' || typeof result.y !== 'number') {
         throw new Error(result?.error || 'No cursor position returned');
       }
@@ -2500,8 +2515,12 @@ export function RemoteDesktopWebRtcHostProvider({
         cleanupHostConnection(request.webrtcSessionId);
       }
       recordFanoutHostConnectionPressure(request, currentSessionId);
-      if (!canUseLocalMediaCapture() &&
-          !(request.registeredDeviceId && request.registeredDeviceId !== request.primaryLaptopDeviceId)) {
+      if (
+        !canUseLocalMediaCapture() &&
+        !(
+          request.registeredDeviceId && request.registeredDeviceId !== request.primaryLaptopDeviceId
+        )
+      ) {
         console.warn(
           '[RemoteDesktopWebRtcHost] WebRTC capture APIs not ready yet; deferring host start',
           {
@@ -2656,8 +2675,11 @@ export function RemoteDesktopWebRtcHostProvider({
           mediaCleanup = sharedCapture.release;
         }
 
-        if (!displayStream && normalizedRequest.registeredDeviceId &&
-            normalizedRequest.registeredDeviceId !== normalizedRequest.primaryLaptopDeviceId) {
+        if (
+          !displayStream &&
+          normalizedRequest.registeredDeviceId &&
+          normalizedRequest.registeredDeviceId !== normalizedRequest.primaryLaptopDeviceId
+        ) {
           const capture = await createRegisteredDeviceWebRtcCapture({
             registeredDeviceId: normalizedRequest.registeredDeviceId,
             workspaceId: normalizedRequest.workspaceId ?? '',
@@ -3789,9 +3811,10 @@ export function RemoteDesktopWebRtcHostProvider({
           if (!isCurrentHost()) {
             return;
           }
-          let nextPollDelayMs = 80;
+          const useElectronBridge = canUseElectronWebRtcSignalingBridge();
+          let nextPollDelayMs = useElectronBridge ? 80 : HOST_EVENT_HTTP_POLL_GAP_MS;
           try {
-            const payload = canUseElectronWebRtcSignalingBridge()
+            const payload = useElectronBridge
               ? ((await (async () => {
                   const electronInvoke = getElectronInvoke();
                   if (!electronInvoke) {
@@ -3811,9 +3834,13 @@ export function RemoteDesktopWebRtcHostProvider({
                       agentId: activeAgentId,
                       role: 'host',
                       since: connection.since,
+                      waitMs: HOST_EVENT_HTTP_LONG_POLL_WAIT_MS,
                     },
                     query: {
                       agentId: activeAgentId,
+                      role: 'host',
+                      since: connection.since,
+                      waitMs: HOST_EVENT_HTTP_LONG_POLL_WAIT_MS,
                     },
                     headers: buildNoCacheHeaders(),
                     cache: 'no-store',
