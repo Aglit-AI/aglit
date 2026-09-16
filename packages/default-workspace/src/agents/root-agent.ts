@@ -795,7 +795,7 @@ export const ROOT_AGENT: AgentConfig = {
   providerSettings: {
     chatProvider: 'aglit',
     chatModel: DEFAULT_AGLIT_MODEL,
-    reasoningEffort: 'medium',
+    reasoningEffort: 'low',
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
     ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,

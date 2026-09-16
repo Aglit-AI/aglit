@@ -800,7 +800,7 @@ export class CompletionProofVerifier {
           enable_agent_mode: false,
           provider: 'codex',
           chat_model: 'gpt-6-astra',
-          reasoning_effort: 'medium',
+          reasoning_effort: 'low',
           ...(proofVideoContactSheetPath || proofImagePath
             ? {
                 image_attachment: {
