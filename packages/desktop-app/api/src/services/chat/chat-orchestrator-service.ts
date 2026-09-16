@@ -1187,11 +1187,7 @@ export function notifyActiveSessionsChanged(
   }
 }
 
-const ACTIVE_INVOCATIONS_DIR =
-  typeof process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR === 'string' &&
-  process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR.trim().length > 0
-    ? process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR.trim()
-    : path.join(os.homedir(), '.aglit-ai', 'runtime', 'active-provider-invocations');
+const ACTIVE_INVOCATIONS_DIR = PathManager.getActiveProviderInvocationsDir();
 
 if (hmrState.persistedInvocationRecordsCacheDirectory !== ACTIVE_INVOCATIONS_DIR) {
   // HMR normally keeps the same userData root, but test/smoke runtimes deliberately swap roots
@@ -1346,20 +1342,6 @@ const persistActiveInvocationRecord = (
       hasPendingApproval: entry.hasPendingApproval,
     };
     const invocationPath = getInvocationPath(streamId);
-    const previous = hmrState.persistedInvocationRecordsCache?.get(path.basename(invocationPath));
-    if (previous?.pid !== record.pid || previous?.ownerProcessPid !== record.ownerProcessPid) {
-      console.info('[ProviderOwnership] persist', {
-        timestamp: new Date().toISOString(),
-        invocationPath,
-        streamId,
-        sessionId: record.sessionId,
-        providerPid: record.pid,
-        ownerProcessPid: record.ownerProcessPid,
-        startTime: record.startTime,
-        previousProviderPid: previous?.pid,
-        previousOwnerProcessPid: previous?.ownerProcessPid,
-      });
-    }
     writeJsonFileAtomicallySync(invocationPath, record);
     hmrState.persistedInvocationRecordsCache?.set(path.basename(invocationPath), record);
     hmrState.persistedInvocationRecordsCacheReady = true;
@@ -1371,17 +1353,6 @@ const persistActiveInvocationRecord = (
 const removePersistedInvocationRecord = (streamId: string) => {
   const invocationPath = getInvocationPath(streamId);
   try {
-    const record = readPersistedInvocationFile(path.basename(invocationPath));
-    console.info('[ProviderOwnership] remove', {
-      timestamp: new Date().toISOString(),
-      invocationPath,
-      streamId,
-      sessionId: record?.sessionId,
-      providerPid: record?.pid,
-      ownerProcessPid: record?.ownerProcessPid,
-      callerPid: process.pid,
-      caller: new Error('Invocation record removal').stack,
-    });
     fs.unlinkSync(invocationPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -1801,13 +1772,6 @@ export const releaseProviderInvocationsForSession = async (
   } = {}
 ): Promise<ProviderSessionReleaseResult> => {
   const normalizedSessionId = sessionId.trim();
-  console.info('[ProviderOwnership] release-request', {
-    timestamp: new Date().toISOString(),
-    sessionId: normalizedSessionId,
-    callerPid: process.pid,
-    pausedByUser: options.pausedByUser === true,
-    caller: new Error('Provider release request').stack,
-  });
   const recordsByStreamId = new Map<string, PersistedInvocationEntry>();
   for (const record of readPersistedInvocationRecords()) {
     if (record.sessionId === normalizedSessionId && record.status !== 'released') {
@@ -2029,16 +1993,6 @@ export const coldStopPersistedProviderInvocation = (
         } satisfies PersistedInvocationEntry)
       : null);
   if (!record) return false;
-  console.info('[ProviderOwnership] cold-stop-request', {
-    timestamp: new Date().toISOString(),
-    invocationPath,
-    streamId,
-    sessionId: record.sessionId,
-    providerPid: record.pid,
-    ownerProcessPid: record.ownerProcessPid,
-    callerPid: process.pid,
-    caller: new Error('Provider cold stop request').stack,
-  });
   record.status = 'stopped';
   record.pausedByUser = true;
   if (current) {
@@ -2854,6 +2808,25 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     const persistedSessionPath = recordSessionId
       ? resolvePersistedInvocationSessionPath(record)
       : null;
+    // Ownership must be checked before consulting this runtime's task store or changing
+    // persisted session state. A missing local run never proves another live owner is stale.
+    if (
+      (record.ownerProcessPid !== process.pid && isProcessAlive(record.ownerProcessPid)) ||
+      isProcessAlive(record.pid) ||
+      (recordSessionId !== null && hasLiveInvocationForSession(recordSessionId))
+    ) {
+      if (recordSessionId) inactiveRecoverySkippedSessionIds.add(recordSessionId);
+      continue;
+    }
+    if (persistedSessionPath) {
+      try {
+        PathManager.assertRuntimeOwnedSessionPath(persistedSessionPath);
+      } catch {
+        // Foreign or unverifiable session ownership is not permission to remove its record.
+        if (recordSessionId) inactiveRecoverySkippedSessionIds.add(recordSessionId);
+        continue;
+      }
+    }
     const protectedTodoState = recordSessionId
       ? readPersistedUnresolvedTodoSummary(
           recordSessionId,

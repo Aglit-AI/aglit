@@ -271,6 +271,14 @@ export class PathManager {
     return basePath;
   }
 
+  /** Shared by generations of one runtime data owner, never by DEV and PROD. */
+  static getActiveProviderInvocationsDir(): string {
+    return (
+      process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR?.trim() ||
+      path.join(this.getUserDataPath(), 'runtime', 'active-provider-invocations')
+    );
+  }
+
   /**
    * Get the Gemini CLI config directory used by the app.
    * Always keep config under userData/.gemini so desktop runtime behavior

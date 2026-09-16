@@ -1,14 +1,11 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { PathManager } from '../../utils/path-manager';
+
 const UNOWNED_CLAIM_TTL_MS = 2 * 60_000;
-const CLAIM_ROOT = path.join(
-  process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR?.trim() ||
-    path.join(os.homedir(), '.aglit-ai', 'runtime', 'active-provider-invocations'),
-  'launch-claims'
-);
+const CLAIM_ROOT = path.join(PathManager.getActiveProviderInvocationsDir(), 'launch-claims');
 
 type Claim = { token: symbol };
 const claims = new Map<string, Claim>();

@@ -6935,13 +6935,7 @@ export class TaskSchedulerService {
   }
 
   private getPersistedProviderInvocationPath(sessionId: string): string {
-    return path.join(
-      os.homedir(),
-      '.aglit-ai',
-      'runtime',
-      'active-provider-invocations',
-      `${sessionId}.json`
-    );
+    return path.join(PathManager.getActiveProviderInvocationsDir(), `${sessionId}.json`);
   }
 
   private removeStaleTaskProviderInvocation(

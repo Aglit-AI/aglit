@@ -844,11 +844,7 @@ export const countLiveProviderSessionsOwnedByGeneration = (
   if (!generation.pid) {
     return 0;
   }
-  const invocationDir =
-    typeof process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR === 'string' &&
-    process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR.trim()
-      ? process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR.trim()
-      : path.join(os.homedir(), '.aglit-ai', 'runtime', 'active-provider-invocations');
+  const invocationDir = PathManager.getActiveProviderInvocationsDir();
   let ownedSessionCandidates = sessionIds;
   if (!ownedSessionCandidates) {
     try {
@@ -6584,9 +6580,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           callerPid: process.pid,
           force,
           liveProviderSessionCount,
-          invocationDirectory:
-            process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR?.trim() ||
-            path.join(os.homedir(), '.aglit-ai', 'runtime', 'active-provider-invocations'),
+          invocationDirectory: PathManager.getActiveProviderInvocationsDir(),
         });
         const electronExited = await terminateGenerationAppRoot(generationRootPid);
         if (!electronExited && !force) {
