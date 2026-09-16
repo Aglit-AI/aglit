@@ -4,7 +4,7 @@ import Darwin
 
 // LaunchServices owns the capture app's TCC identity. Spawning its executable
 // directly would attribute authorization to iTerm, sshd, or the Node bridge.
-let captureArguments = Array(CommandLine.arguments.dropFirst())
+var captureArguments = Array(CommandLine.arguments.dropFirst())
 guard !captureArguments.contains("--bridge-socket") else {
     fputs("The capture socket is private to the launcher.\n", stderr)
     exit(1)
@@ -12,6 +12,48 @@ guard !captureArguments.contains("--bridge-socket") else {
 let bundle = URL(fileURLWithPath: CommandLine.arguments[0])
     .resolvingSymlinksInPath().deletingLastPathComponent()
     .appendingPathComponent("Aglit iPhone Video.app")
+// A host-verified mapping may be sealed into the signed candidate. This lets
+// an existing bridge acquire a newly provisioned helper without changing its
+// environment or restarting its input sessions. It never selects by name.
+if let rawBindings = Bundle(url: bundle)?.infoDictionary?["AglitCaptureBindings"] {
+    guard let bindings = rawBindings as? [String: String], !bindings.isEmpty else {
+        fputs("Invalid signed capture bindings.\n", stderr); exit(1)
+    }
+    var normalized = [String: String]()
+    var captureIds = Set<String>()
+    for (key, value) in bindings {
+        let udid = key.replacingOccurrences(of: "-", with: "").lowercased()
+        guard [24, 40].contains(udid.count),
+              udid.allSatisfy({ $0.isASCII && $0.isHexDigit }),
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              value.count <= 512,
+              value.rangeOfCharacter(from: .controlCharacters) == nil,
+              normalized[udid] == nil, captureIds.insert(value).inserted else {
+            fputs("Invalid or ambiguous signed capture binding.\n", stderr); exit(1)
+        }
+        normalized[udid] = value
+    }
+    let permissionMode = captureArguments.contains("--authorize-capture") ||
+        captureArguments.contains("--check-capture-permission")
+    if !permissionMode {
+        guard captureArguments.filter({ $0 == "--udid" }).count == 1,
+              let index = captureArguments.firstIndex(of: "--udid"),
+              index + 1 < captureArguments.count,
+              let captureId = normalized[captureArguments[index + 1]
+                .replacingOccurrences(of: "-", with: "").lowercased()] else {
+            fputs("Missing signed capture binding for registered UDID.\n", stderr); exit(1)
+        }
+        if let captureIndex = captureArguments.firstIndex(of: "--capture-device-id") {
+            guard captureArguments.filter({ $0 == "--capture-device-id" }).count == 1,
+                  captureIndex + 1 < captureArguments.count,
+                  captureArguments[captureIndex + 1] == captureId else {
+                fputs("Capture identity conflicts with signed host binding.\n", stderr); exit(1)
+            }
+        } else {
+            captureArguments += ["--capture-device-id", captureId]
+        }
+    }
+}
 let directory = "/tmp/aglit-video-" + UUID().uuidString
 let socketPath = directory + "/stream"
 do {

@@ -21,7 +21,10 @@ const tunneldProtocol = process.env.AGLIT_HOST_IOS_TUNNELD_PROTOCOL || 'tcp';
 const bindHost = process.env.AGLIT_HOST_IOS_BRIDGE_BIND || '192.168.64.1';
 const port = process.env.AGLIT_HOST_IOS_BRIDGE_PORT || '51873';
 const bridgeToken = process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || '';
-const videoCaptureBindings = process.env.AGLIT_IOS_VIDEO_CAPTURE_BINDINGS_JSON || '';
+const videoCaptureBindings =
+  argumentValue('--capture-bindings-json') ||
+  process.env.AGLIT_IOS_VIDEO_CAPTURE_BINDINGS_JSON ||
+  '';
 const watchdogDevicesJson = process.env.AGLIT_HOST_IOS_WATCHDOG_IOS_DEVICES_JSON || '[]';
 const watchdogIntervalMs = process.env.AGLIT_HOST_IOS_WATCHDOG_INTERVAL_MS || '30000';
 const watchdogBundleId = process.env.AGLIT_HOST_IOS_WATCHDOG_BUNDLE_ID || '';
@@ -135,7 +138,111 @@ function ensureAppiumMcpInstalled() {
   );
 }
 
+function parseCaptureBindings(raw) {
+  if (!raw) return null;
+  const bindings = JSON.parse(raw);
+  if (
+    !bindings ||
+    typeof bindings !== 'object' ||
+    Array.isArray(bindings) ||
+    Object.keys(bindings).length === 0
+  )
+    throw new Error('Invalid host capture bindings');
+  const normalized = new Set();
+  const captures = new Set();
+  for (const [udid, capture] of Object.entries(bindings)) {
+    const key = udid.replaceAll('-', '').toLowerCase();
+    if (
+      !/^[0-9a-f]+$/.test(key) ||
+      ![24, 40].includes(key.length) ||
+      typeof capture !== 'string' ||
+      !capture.trim() ||
+      capture.length > 512 ||
+      /[\u0000-\u001f\u007f]/.test(capture) ||
+      normalized.has(key) ||
+      captures.has(capture)
+    ) {
+      throw new Error('Invalid or ambiguous host capture binding');
+    }
+    normalized.add(key);
+    captures.add(capture);
+  }
+  return bindings;
+}
+
+function verifyVideoCandidate(directory) {
+  const launcher = path.join(directory, 'iphone-video-capture');
+  let team = null;
+  for (const [target, identifier] of [
+    [launcher, 'ai.aglit.iphone-video-launcher'],
+    [path.join(directory, 'Aglit iPhone Video.app'), 'ai.aglit.iphone-video-capture'],
+  ]) {
+    execFileSync('/usr/bin/codesign', ['--verify', '--strict', target], { stdio: 'inherit' });
+    const details = spawnSync('/usr/bin/codesign', ['-d', '--verbose=4', target], {
+      encoding: 'utf8',
+    });
+    const actualTeam = details.stderr?.match(/^TeamIdentifier=([A-Z0-9]+)$/m)?.[1];
+    if (
+      details.status !== 0 ||
+      !actualTeam ||
+      !details.stderr.split('\n').includes('Identifier=' + identifier) ||
+      (team && actualTeam !== team)
+    ) {
+      throw new Error(
+        'Capture candidate requires matching non-ad-hoc signed app and launcher identities'
+      );
+    }
+    team = actualTeam;
+  }
+  const result = spawnSync(launcher, ['--check-capture-permission'], {
+    encoding: 'utf8',
+    timeout: 20_000,
+  });
+  if (result.status !== 0 || result.stdout?.trim() !== 'USB display capture permission granted') {
+    throw new Error('Candidate capture permission is not ready; serving bridge unchanged.');
+  }
+}
+
+// Add a missing helper only. Publishing one symlink is atomic and cannot
+// replace an existing helper, including a dangling symlink or concurrent install.
+// The bridge, adapter, LaunchAgents, Appium, and proxy state are never modified.
+function installVideoCandidate(candidate, destination, verify = verifyVideoCandidate) {
+  if (!path.isAbsolute(candidate) || !fs.statSync(candidate).isDirectory()) {
+    throw new Error('Capture candidate must be an existing absolute directory');
+  }
+  const target = path.join(destination, 'iphone-video-capture');
+  try {
+    fs.lstatSync(target);
+    throw new Error('Existing capture helper must be preserved; additive installation refused');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const installedAdapter = fs.readFileSync(
+    path.join(destination, 'iphone-video-source.js'),
+    'utf8'
+  );
+  if (installedAdapter !== fs.readFileSync(videoSource, 'utf8')) {
+    throw new Error('Installed video adapter differs; additive installation refused');
+  }
+  const stage = fs.mkdtempSync(path.join(destination, '.signed-video-'));
+  try {
+    for (const name of ['iphone-video-capture', 'Aglit iPhone Video.app']) {
+      fs.cpSync(path.join(candidate, name), path.join(stage, name), {
+        recursive: true,
+        dereference: true,
+      });
+    }
+    verify(stage);
+    fs.symlinkSync(path.join(stage, 'iphone-video-capture'), target);
+    return target;
+  } catch (error) {
+    fs.rmSync(stage, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 function buildVideoRuntime(destination) {
+  const signedBindings = parseCaptureBindings(videoCaptureBindings);
   for (const source of requiredRuntimeSources()) {
     if (!fs.existsSync(source)) {
       throw new Error(`Missing bridge runtime source: ${source}`);
@@ -165,6 +272,19 @@ function buildVideoRuntime(destination) {
   try {
     fs.mkdirSync(path.dirname(executable), { recursive: true });
     fs.copyFileSync(videoCaptureInfo, path.join(contents, 'Info.plist'));
+    if (signedBindings) {
+      execFileSync(
+        '/usr/bin/plutil',
+        [
+          '-insert',
+          'AglitCaptureBindings',
+          '-json',
+          JSON.stringify(signedBindings),
+          path.join(contents, 'Info.plist'),
+        ],
+        { stdio: 'inherit' }
+      );
+    }
     execFileSync('/usr/bin/xcrun', ['swiftc', '-O', videoCaptureSource, '-o', executable], {
       stdio: 'inherit',
       timeout: 120_000,
@@ -320,6 +440,9 @@ function updateRemoteHost(targetHost) {
             "'" + argumentValue('--build-video-only').replaceAll("'", "'\\''") + "'",
           ]
         : ['--update-runtime-only']),
+      ...(videoCaptureBindings
+        ? ['--capture-bindings-json', "'" + videoCaptureBindings.replaceAll("'", "'\\''") + "'"]
+        : []),
       ...(captureSigningKeychain
         ? [
             '--capture-signing-keychain',
@@ -434,6 +557,16 @@ function main() {
   }
   if (process.argv.includes('--install-tunneld')) {
     installTunneldLaunchDaemon();
+    return;
+  }
+  if (process.argv.includes('--install-video-only')) {
+    if (argumentValue('--target-host')) {
+      throw new Error('--install-video-only must run explicitly on the physical host');
+    }
+    const target = installVideoCandidate(argumentValue('--install-video-only'), supportDir);
+    console.log(
+      `[host-ios-device-bridge] Added verified capture helper: ${target}; bridge not restarted`
+    );
     return;
   }
   const targetHost = argumentValue('--target-host');
@@ -630,6 +763,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  parseCaptureBindings,
+  installVideoCandidate,
   buildTunneldLaunchDaemonPlist,
   assertCompatiblePreservedVideoRuntime,
   requiredRuntimeSources,
