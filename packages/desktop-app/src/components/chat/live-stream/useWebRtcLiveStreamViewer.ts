@@ -20,7 +20,7 @@ import {
   type WebRtcVideoProgressSample,
 } from './webRtcMediaProgress';
 import {
-  buildWebRtcViewerTargetKey,
+  buildWebRtcViewerBindingKey,
   isWebRtcViewerTransportAuthReady,
   shouldPrimeRemoteSessionAuth,
   shouldBypassWebRtcActiveReconnectCooldown,
@@ -659,7 +659,7 @@ export const useWebRtcLiveStreamViewer = ({
     | null
   >(null);
   const webRtcStartTimerRef = useRef<number | null>(null);
-  const viewerTargetKeyRef = useRef<string | null>(null);
+  const viewerBindingKeyRef = useRef<string | null>(null);
   const viewerReleaseRef = useRef(new WebRtcViewerReleaseQueue());
   const viewerStartAttemptKeyRef = useRef<string | null>(null);
   const transientStartupFailureCountRef = useRef(0);
@@ -3023,7 +3023,7 @@ export const useWebRtcLiveStreamViewer = ({
   ]);
 
   useEffect(() => {
-    const nextTargetKey = buildWebRtcViewerTargetKey({
+    const nextTargetKey = buildWebRtcViewerBindingKey({
       agentId,
       workspaceId,
       browserInteractionWindowId,
@@ -3039,14 +3039,14 @@ export const useWebRtcLiveStreamViewer = ({
       streamType,
       windowId,
     });
-    const previousTargetKey = viewerTargetKeyRef.current;
+    const previousTargetKey = viewerBindingKeyRef.current;
     if (!previousTargetKey) {
-      viewerTargetKeyRef.current = nextTargetKey;
+      viewerBindingKeyRef.current = nextTargetKey;
       webRtcStaleSessionStoppedRef.current = false;
       return;
     }
     if (!nextTargetKey) {
-      viewerTargetKeyRef.current = null;
+      viewerBindingKeyRef.current = null;
       viewerStartAttemptKeyRef.current = null;
       webRtcStaleSessionStoppedRef.current = false;
       stopWebRtcViewer({ reason: 'viewer-target-cleared' });
@@ -3055,7 +3055,7 @@ export const useWebRtcLiveStreamViewer = ({
     if (previousTargetKey === nextTargetKey) {
       return;
     }
-    viewerTargetKeyRef.current = nextTargetKey;
+    viewerBindingKeyRef.current = nextTargetKey;
     viewerStartAttemptKeyRef.current = null;
     webRtcStaleSessionStoppedRef.current = false;
     stopWebRtcViewer({ reason: 'viewer-target-changed' });
@@ -3094,7 +3094,7 @@ export const useWebRtcLiveStreamViewer = ({
       return;
     }
     setWebRtcUnavailableMessage(null);
-    const attemptTargetKey = buildWebRtcViewerTargetKey({
+    const attemptTargetKey = buildWebRtcViewerBindingKey({
       agentId,
       workspaceId,
       browserInteractionWindowId,

@@ -29,6 +29,25 @@ manager is not a fallback owner. Until matching owner metadata arrives, desktop 
 input wait; ordinary chat and application streams retain their existing scope. Input admission
 continues to check the persisted stream's agent, session, and stream binding.
 
+The viewer's authorization binding includes the resolved owner agent even when its media identity
+does not. If that owner changes while the viewer is mounted, close the old viewer and create a
+new authorized viewer session. Reuse the device's existing publisher and capture; never restart
+the publisher or relax input admission to repair a stale viewer binding. The publisher stores
+the new ownership scope per viewer, so another viewer cannot overwrite its input target.
+
+```mermaid
+sequenceDiagram
+  participant Scope as Backend owner context
+  participant UI as Desktop viewer
+  participant API as Authorized realtime API
+  participant Publisher as Shared device publisher
+  Scope->>UI: Resolved owner changes
+  UI->>API: Close old viewer; create viewer for resolved owner
+  API->>Publisher: Attach exact viewer with its ownership scope
+  Note over Publisher: Existing capture and other viewers remain active
+  UI->>Publisher: Input on the new viewer binding
+```
+
 ## Low-latency desktop typing
 
 Browser key events are coalesced for at most 16 ms. Cloudflare Realtime carries them over a

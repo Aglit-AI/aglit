@@ -278,3 +278,11 @@ export const buildWebRtcViewerTargetKey = ({
     viewerMicrophoneEnabled ? 'viewer-mic:on' : 'viewer-mic:off',
   ].join('::');
 };
+
+/** Shared media can survive an owner change; its authorized viewer session cannot. */
+export const buildWebRtcViewerBindingKey = (
+  scope: Parameters<typeof buildWebRtcViewerTargetKey>[0]
+): string | null => {
+  const targetKey = buildWebRtcViewerTargetKey(scope);
+  return targetKey ? JSON.stringify([targetKey, scope.agentId?.trim() || null]) : null;
+};
