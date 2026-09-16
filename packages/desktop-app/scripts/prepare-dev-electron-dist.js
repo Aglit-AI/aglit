@@ -3,6 +3,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 const { resolveLocalMacSigningIdentity } = require('./utils/macos-signing-identity');
+const { prepareManagedMacSigningKeychain } = require('./utils/managed-macos-signing-keychain');
 
 const PACKAGE_DIR = path.resolve(__dirname, '..');
 const resolveElectronPackagePath = () => {
@@ -41,9 +42,19 @@ function signDevAppIfAvailable(appName, bundleId) {
   }
   const identity = resolveLocalMacSigningIdentity();
   if (!identity) return;
+  const keychainPath = prepareManagedMacSigningKeychain();
   execFileSync(
     'codesign',
-    ['--force', '--timestamp=none', '--identifier', bundleId, '--sign', identity, appPath],
+    [
+      '--force',
+      '--timestamp=none',
+      '--identifier',
+      bundleId,
+      '--sign',
+      identity,
+      ...(keychainPath ? ['--keychain', keychainPath] : []),
+      appPath,
+    ],
     { stdio: 'inherit' }
   );
 }
@@ -214,12 +225,16 @@ function ensureDevRuntimeLayout(appName) {
   // Electron loads Resources/app even when an entry is passed on argv. Resolve
   // that explicit entry here so the supervisor and its immutable candidates do
   // not all fall through to the shared main.js symlink.
-  fs.writeFileSync(path.join(appDir, 'dev-entry.cjs'), [
-    "const path = require('path');",
-    "const entry = process.argv.find(arg => path.isAbsolute(arg) && ['main.js', 'runtime-supervisor.js'].includes(path.basename(arg)));",
-    "require(entry || path.join(__dirname, '../app.asar.unpacked/dist-electron/desktop-app/electron/main.js'));",
-    '',
-  ].join('\n'), 'utf8');
+  fs.writeFileSync(
+    path.join(appDir, 'dev-entry.cjs'),
+    [
+      "const path = require('path');",
+      "const entry = process.argv.find(arg => path.isAbsolute(arg) && ['main.js', 'runtime-supervisor.js'].includes(path.basename(arg)));",
+      "require(entry || path.join(__dirname, '../app.asar.unpacked/dist-electron/desktop-app/electron/main.js'));",
+      '',
+    ].join('\n'),
+    'utf8'
+  );
   const entryPackageJson = {
     name: 'aglit-ai-dev-electron-entry',
     private: true,
@@ -422,9 +437,12 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
     // A supervisor restart must reuse the executable retained task processes
     // are using without rewriting its plist, resources, or signature.
     const liveExecutables = execFileSync('/bin/ps', ['-axo', 'comm='], {
-      encoding: 'utf8', timeout: 5000,
+      encoding: 'utf8',
+      timeout: 5000,
     }).split('\n');
-    if (liveExecutables.some(executable => executable.trim().startsWith(`${DEV_ELECTRON_DIST_DIR}/`))) {
+    if (
+      liveExecutables.some(executable => executable.trim().startsWith(`${DEV_ELECTRON_DIST_DIR}/`))
+    ) {
       return { distPath: DEV_ELECTRON_DIST_DIR, updated: false };
     }
     ensureFrameworkLayout(appName);
@@ -443,15 +461,22 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
   let runningExecutables;
   try {
     runningExecutables = execFileSync('/bin/ps', ['-axo', 'comm='], {
-      encoding: 'utf8', timeout: 5000,
+      encoding: 'utf8',
+      timeout: 5000,
     }).split('\n');
   } catch (cause) {
-    const error = new Error('Cannot verify development executable ownership before replacement', { cause });
+    const error = new Error('Cannot verify development executable ownership before replacement', {
+      cause,
+    });
     error.code = 'AGLIT_DEV_DIST_IN_USE';
     throw error;
   }
-  if (runningExecutables.some(executable => executable.trim().startsWith(`${DEV_ELECTRON_DIST_DIR}/`))) {
-    const error = new Error('Development executable bundle is still used by a live runtime or native session');
+  if (
+    runningExecutables.some(executable => executable.trim().startsWith(`${DEV_ELECTRON_DIST_DIR}/`))
+  ) {
+    const error = new Error(
+      'Development executable bundle is still used by a live runtime or native session'
+    );
     error.code = 'AGLIT_DEV_DIST_IN_USE';
     throw error;
   }
