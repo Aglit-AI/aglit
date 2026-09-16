@@ -37,6 +37,12 @@ function shouldUsePackagedDataOwner(env = process.env) {
 
 function resolveDevRemoteAccessOrigin(env = process.env) {
   const shared = shouldUsePackagedDataOwner(env);
+  if (env.AGLIT_DEV_SQUAD_CONFIG || env.AGLIT_DEV_SQUAD_API_ORIGIN) {
+    if (shared) throw new Error('Development Squad requires isolated development data');
+    // Packaged tool terminals may inherit the production origin. Squad mode
+    // derives its listener from the existing explicit dev port setting instead.
+    return `http://127.0.0.1:${env.AGLIT_DEV_REMOTE_ACCESS_SERVER_PORT || ISOLATED_DEV_PORTS.REMOTE_ACCESS_SERVER_PORT}`;
+  }
   const explicitOrigin = String(env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN || '').trim();
   const explicitPort = String(env.AGLIT_LOCAL_REMOTE_ACCESS_PORT || '').trim();
   const defaultPort = shared ? '49118' : ISOLATED_DEV_PORTS.REMOTE_ACCESS_SERVER_PORT;
@@ -102,7 +108,11 @@ function applyDevUserDataIsolation(env = process.env, options = {}) {
     assertIsolatedDevUserDataPath(expandPath(value), packagedUserDataPath);
   }
   const remoteAccessOrigin = resolveDevRemoteAccessOrigin(env);
-  if (shouldUsePackagedDataOwner(env)) {
+  if (
+    shouldUsePackagedDataOwner(env) ||
+    env.AGLIT_DEV_SQUAD_CONFIG ||
+    env.AGLIT_DEV_SQUAD_API_ORIGIN
+  ) {
     env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN = remoteAccessOrigin;
   }
 
@@ -116,6 +126,30 @@ function applyDevUserDataIsolation(env = process.env, options = {}) {
   delete env.AGLIT_MANAGED_DEVICE;
   delete env.AGLIT_IS_PACKAGED;
   env.AGLIT_RUNTIME_MODE = 'development';
+
+  if (env.AGLIT_DEV_SQUAD_CONFIG || env.AGLIT_DEV_SQUAD_API_ORIGIN) {
+    if (shouldUsePackagedDataOwner(env)) {
+      throw new Error('Development Squad requires isolated development data');
+    }
+    const origin = new URL(
+      env.AGLIT_DEV_SQUAD_API_ORIGIN ||
+        `http://127.0.0.1:${env.AGLIT_LOCAL_PUBLIC_API_PORT || '8787'}`
+    );
+    if (
+      origin.protocol !== 'http:' ||
+      origin.hostname !== '127.0.0.1' ||
+      origin.username ||
+      origin.password ||
+      origin.pathname !== '/' ||
+      origin.search ||
+      origin.hash
+    ) {
+      throw new Error(
+        'Development Squad API must use the local Worker or its loopback SSH forward'
+      );
+    }
+    env.AGLIT_PUBLIC_API_URL = origin.origin;
+  }
 
   env.AGLIT_USER_DATA_PATH = userDataPath;
   env.AGLIT_ELECTRON_USER_DATA_PATH = electronUserDataPath;

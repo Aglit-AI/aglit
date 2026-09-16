@@ -37,6 +37,7 @@ interface Env {
   MODELS_PROXY_RESOLVE_OVERRIDE?: string;
   DEV_REMOTE_ACCESS_ORIGIN?: string;
   DEV_REMOTE_ACCESS_DEVICE_ID?: string;
+  DEV_ISOLATED_SQUAD?: string;
   DOMAIN_NAME?: string;
   REMOTE_ACCESS_SERVER_PORT?: string;
   DEBUG?: string;
@@ -907,7 +908,10 @@ app.all('*', async c => {
       const localDeviceId = (c.env as Env).DEV_REMOTE_ACCESS_DEVICE_ID?.trim();
       // Local candidate forwarding is a host transport override only. The same
       // signed request reaches the destination's consolidated identity boundary.
-      const candidate = await c.env.SUBDOMAIN_REGISTRY.get<SubdomainRegistration>(subdomainHash, 'json');
+      const candidate = await c.env.SUBDOMAIN_REGISTRY.get<SubdomainRegistration>(
+        subdomainHash,
+        'json'
+      );
       let candidateOrigin: string | null = null;
       if (candidate) {
         const managedDevice = normalizeManagedDeviceRegistry(managedDevices).find(
@@ -917,14 +921,23 @@ app.all('*', async c => {
         const registeredKey = normalizeKey(candidate.publicKey);
         try {
           const transport = new URL(candidate.mcpServerInfo?.tunnelUrl || '');
-          if (candidate.subdomainHash !== subdomainHash || candidate.status !== 'active' ||
-              candidate.managedByRegistry !== true || candidate.routeKind !== 'tunnel' ||
-              candidate.mcpServerInfo?.tunnelStatus !== 'active' ||
-              managedDevice?.remoteAccess?.enabled === false || !registeredKey ||
-              registeredKey !== normalizeKey(managedDevice?.deviceIdentity?.publicKey) ||
-              transport.protocol !== 'http:' || transport.hostname !== '127.0.0.1' ||
-              transport.username || transport.password || transport.pathname !== '/' ||
-              transport.search || transport.hash) {
+          if (
+            candidate.subdomainHash !== subdomainHash ||
+            candidate.status !== 'active' ||
+            candidate.managedByRegistry !== true ||
+            candidate.routeKind !== 'tunnel' ||
+            candidate.mcpServerInfo?.tunnelStatus !== 'active' ||
+            managedDevice?.remoteAccess?.enabled === false ||
+            !registeredKey ||
+            registeredKey !== normalizeKey(managedDevice?.deviceIdentity?.publicKey) ||
+            transport.protocol !== 'http:' ||
+            transport.hostname !== '127.0.0.1' ||
+            transport.username ||
+            transport.password ||
+            transport.pathname !== '/' ||
+            transport.search ||
+            transport.hash
+          ) {
             return c.json({ error: 'Device transport unavailable' }, 503);
           }
           candidateOrigin = transport.origin;
@@ -932,11 +945,17 @@ app.all('*', async c => {
           return c.json({ error: 'Device transport unavailable' }, 503);
         }
       }
-      const targetOrigin = candidateOrigin || (localDeviceId === deterministicDeviceApiId
-        ? getLocalRemoteAccessOrigin(c.env as Env)
-        : buildDeterministicDeviceApiOrigin(deterministicDeviceApiId, {
-            ENVIRONMENT: 'production', DOMAIN_NAME: (c.env as Env).DOMAIN_NAME,
-          }));
+      if ((c.env as Env).DEV_ISOLATED_SQUAD === '1' && !candidateOrigin) {
+        return c.json({ error: 'Development device is not registered' }, 503);
+      }
+      const targetOrigin =
+        candidateOrigin ||
+        (localDeviceId === deterministicDeviceApiId
+          ? getLocalRemoteAccessOrigin(c.env as Env)
+          : buildDeterministicDeviceApiOrigin(deterministicDeviceApiId, {
+              ENVIRONMENT: 'production',
+              DOMAIN_NAME: (c.env as Env).DOMAIN_NAME,
+            }));
       if (!targetOrigin) return c.json({ error: 'Device transport unavailable' }, 503);
       const proxyUrl = new URL(`${targetOrigin}${url.pathname}`);
       proxyUrl.search = url.search;
@@ -947,11 +966,15 @@ app.all('*', async c => {
         proxyUrl: proxyUrl.toString(),
         responseTime: Date.now() - startTime,
       });
-      const resolvedHost = candidateOrigin || localDeviceId === deterministicDeviceApiId
-        ? requestHostWithPort : proxyUrl.host;
-      const response = await fetch(buildProxyRequest(proxyUrl, c.req.raw, resolvedHost, {
-        headers: { [AGLIT_PROXY_TARGET_HOST_HEADER]: resolvedHost },
-      }));
+      const resolvedHost =
+        candidateOrigin || localDeviceId === deterministicDeviceApiId
+          ? requestHostWithPort
+          : proxyUrl.host;
+      const response = await fetch(
+        buildProxyRequest(proxyUrl, c.req.raw, resolvedHost, {
+          headers: { [AGLIT_PROXY_TARGET_HOST_HEADER]: resolvedHost },
+        })
+      );
       return withDeviceApiCors(response, c.req.raw, c.env as Env);
     }
     logEvent(c, 'DEVICE_API_HOST_BYPASS', {

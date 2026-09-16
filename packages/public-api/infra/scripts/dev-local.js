@@ -36,6 +36,11 @@ const { namespaceDesktopViteResponse } = require('./local-vite-response-namespac
 const { bindHttpProxyLifecycle, bindUpgradeProxyLifecycle } = require('./local-proxy-lifecycle');
 const { assertLocalDevTlsCerts } = require('../../../../scripts/dev/local-aglit-dev-certs');
 const { resolveDevRemoteAccessOrigin } = require('../../../desktop-app/scripts/dev-user-data');
+const {
+  readDevelopmentSquad,
+  registerDevelopmentSquad,
+  startDevelopmentSquadTransports,
+} = require('./development-squad');
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 const DEV_LOCK_DIR = path.join(REPO_ROOT, '.dev-locks');
 const PUBLIC_API_DEV_LOCK_PATH = path.join(DEV_LOCK_DIR, 'public-api-dev.lock.json');
@@ -153,6 +158,29 @@ function resolveLocalRemoteAccessDeviceId() {
   }
 }
 const LOCAL_REMOTE_ACCESS_DEVICE_ID = resolveLocalRemoteAccessDeviceId();
+const developmentSquadRegistry = process.env.AGLIT_DEV_SQUAD_CONFIG
+  ? JSON.parse(
+      fs.readFileSync(
+        path.join(REPO_ROOT, 'packages/public-api/src/worker/managed-device-registry.json'),
+        'utf8'
+      )
+    )
+  : null;
+if (isProdMode && developmentSquadRegistry) {
+  throw new Error('Development Squad cannot use production KV');
+}
+const developmentSquad = readDevelopmentSquad(
+  process.env.AGLIT_DEV_SQUAD_CONFIG,
+  developmentSquadRegistry,
+  LOCAL_REMOTE_ACCESS_DEVICE_ID
+);
+if (
+  developmentSquad &&
+  developmentSquad.devices.find(target => target.deviceId === LOCAL_REMOTE_ACCESS_DEVICE_ID)
+    ?.origin !== LOCAL_REMOTE_ACCESS_ORIGIN
+) {
+  throw new Error('Development Squad coordinator origin must match its isolated local runtime');
+}
 const LOCAL_DEV_BIND_HOST =
   process.env.AGLIT_LOCAL_DEV_BIND_HOST ||
   process.env.PUBLIC_API_LISTEN_IP ||
@@ -273,6 +301,7 @@ const LOCAL_OVERRIDES = {
   DEV_SUBDOMAIN_PROXY_UPSTREAM_ORIGIN: `http://127.0.0.1:${LOCAL_SUBDOMAIN_UPSTREAM_PORT}`,
   DEV_REMOTE_ACCESS_ORIGIN: LOCAL_REMOTE_ACCESS_ORIGIN,
   DEV_REMOTE_ACCESS_DEVICE_ID: LOCAL_REMOTE_ACCESS_DEVICE_ID,
+  DEV_ISOLATED_SQUAD: developmentSquad ? '1' : '0',
   REMOTE_ACCESS_SERVER_PORT: String(LOCAL_REMOTE_ACCESS_PORT),
   APNS_USE_SANDBOX: 'true', // Use sandbox APNs for iOS simulator
 };
@@ -1540,58 +1569,23 @@ function loadAppleSignInKey() {
   return null;
 }
 
-function releaseDevPorts() {
-  console.log(`${YELLOW}Checking local Public API ports...${RESET}`);
-
-  const ports = [8787, 8788, 8789, 9229, 9230];
-  const pids = new Set();
-
-  try {
-    if (process.platform === 'win32') {
-      for (const port of ports) {
-        try {
-          const output = execSync(
-            `powershell -Command "Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique"`,
-            { encoding: 'utf-8', stdio: 'pipe' }
+async function assertDevPortsAvailable() {
+  const ports = new Set([
+    ...WORKERS.flatMap(worker => [worker.port, worker.inspectorPort]),
+    LOCAL_SUBDOMAIN_PROXY_PORT,
+  ]);
+  for (const port of ports) {
+    await new Promise((resolve, reject) => {
+      const probe = net.createServer();
+      probe.once('error', error =>
+        reject(
+          new Error(
+            `Local development port ${port} is unavailable (${error.code}); stop or reuse its owning dev service. No process was terminated by port.`
           )
-            .trim()
-            .split(/\s+/)
-            .filter(Boolean);
-          output.forEach(pid => pids.add(pid));
-        } catch {
-          // An unused port has no owner.
-        }
-      }
-      if (pids.size > 0) {
-        execSync(`powershell -Command "Stop-Process -Id ${[...pids].join(',')}"`, {
-          stdio: 'ignore',
-        });
-      }
-    } else {
-      for (const port of ports) {
-        try {
-          const output = execSync(`lsof -ti:${port}`, {
-            encoding: 'utf-8',
-            stdio: 'pipe',
-          })
-            .trim()
-            .split(/\s+/)
-            .filter(Boolean);
-          output.forEach(pid => pids.add(pid));
-        } catch {
-          // An unused port has no owner.
-        }
-      }
-      pids.forEach(pid => killProcessTree(pid));
-    }
-
-    console.log(
-      pids.size > 0
-        ? `${GREEN}✓ Released ${pids.size} process${pids.size === 1 ? '' : 'es'} from local ports${RESET}`
-        : `${GREEN}✓ Local ports are available${RESET}`
-    );
-  } catch (error) {
-    console.log(`${YELLOW}Warning: Could not release local ports: ${error.message}${RESET}`);
+        )
+      );
+      probe.listen(port, LOCAL_DEV_BIND_HOST, () => probe.close(resolve));
+    });
   }
 }
 
@@ -1779,7 +1773,8 @@ function startLocalSubdomainHostProxy() {
     const forwardedHostname = forwardedHost.replace(/:\d+$/, '').trim().toLowerCase();
     const isLocalAppProxyHost = isLocalAppProxyHostname(forwardedHostname);
     const requestPathname = req.url ? new URL(req.url, 'http://localhost').pathname : '/';
-    if (isLocalDeviceApiHostname(forwardedHostname)) {
+    // Squad device aliases must use their registered transport, not this host's runtime.
+    if (isLocalDeviceApiHostname(forwardedHostname) && !developmentSquad) {
       const proxyStartedAt = Date.now();
       const upstreamPath = resolveLocalProxyRequestPath(req.url);
       const corsHeaders = buildLocalDeviceApiCorsHeaders(req.headers.origin);
@@ -2109,7 +2104,7 @@ function startLocalSubdomainHostProxy() {
     const forwardedHostname = forwardedHost.replace(/:\d+$/, '').trim().toLowerCase();
     const isLocalAppProxyHost = isLocalAppProxyHostname(forwardedHostname);
     const requestPathname = req.url ? new URL(req.url, 'http://localhost').pathname : '/';
-    if (isLocalDeviceApiHostname(forwardedHostname)) {
+    if (isLocalDeviceApiHostname(forwardedHostname) && !developmentSquad) {
       const upstreamSocket = net.connect(LOCAL_REMOTE_ACCESS_PORT, '127.0.0.1', () => {
         const upstreamPath = resolveLocalProxyRequestPath(req.url);
         const lines = [`GET ${upstreamPath} HTTP/1.1`];
@@ -2330,6 +2325,14 @@ async function main() {
   // the healthy local worker; otherwise one failed production-backed test attempt takes every
   // local web/mobile route offline and leaves only a stale tunnel or fallback frame behind.
   verifyRemoteWranglerAuthentication();
+  if (developmentSquad) {
+    registerDevelopmentSquad(
+      developmentSquad,
+      developmentSquadRegistry,
+      PUBLIC_API_PACKAGE_ROOT,
+      '.wrangler/state/dev'
+    );
+  }
   // Authentication preflight precedes ownership transfer. Local authorization KV seeding
   // runs after listeners start so a locked/slow seed cannot strand the hosted origin.
   if (!ensureSinglePublicApiDevInstance()) {
@@ -2372,12 +2375,17 @@ async function main() {
   console.log('='.repeat(60));
   console.log('');
 
-  // Release only this stack's known ports after every startup preflight has passed.
-  releaseDevPorts();
+  // A port's clients can include browsers and active agent runtimes. Never kill
+  // processes by port; prior owned workers are handled by the ownership lock.
+  await assertDevPortsAvailable();
 
   const children = new Set();
   let shuttingDown = false;
   let localSubdomainHostProxy = null;
+  const stopSquadTransports = developmentSquad
+    ? startDevelopmentSquadTransports(developmentSquad, LOCAL_PUBLIC_API_PORT)
+    : () => {};
+  process.once('exit', stopSquadTransports);
 
   const startManagedWorker = worker => {
     const child = startWorker(worker);
@@ -2414,6 +2422,7 @@ async function main() {
   // Handle graceful shutdown
   process.on('SIGINT', () => {
     shuttingDown = true;
+    stopSquadTransports();
     console.log('\nShutting down workers...');
     localSubdomainHostProxy.close();
     children.forEach(child => {
@@ -2425,6 +2434,7 @@ async function main() {
 
   process.on('SIGTERM', () => {
     shuttingDown = true;
+    stopSquadTransports();
     console.log('\nShutting down workers...');
     localSubdomainHostProxy.close();
     children.forEach(child => {
@@ -2439,7 +2449,7 @@ async function main() {
 
 main().catch(error => {
   clearPublicApiDevLock();
-  console.error('\n❌ Dev server failed:', error.message);
+  fs.writeSync(2, `\nDev server failed: ${error.message}\n`);
   process.exit(1);
 });
 

@@ -2,7 +2,6 @@
 
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
@@ -80,10 +79,10 @@ if (!configuredPublicModelProxyUrl || configuredPublicProxyIsUnstartedLocalWorke
 // dev with the same routing id and signing key so a scoped local route does
 // not reject the machine as a different or unknown device. Dev does not
 // inherit enableAnywhereAccess, so it cannot replace the production tunnel.
-if (process.platform === 'darwin') {
-  const appSupport = path.join(os.homedir(), 'Library', 'Application Support');
-  const prodUserData = path.join(appSupport, 'Aglit AI');
-  const devUserData = path.join(appSupport, 'Aglit AI (Dev)');
+{
+  const { getDefaultDevUserDataPath } = require('../packages/desktop-app/scripts/dev-user-data');
+  const devUserData = getDefaultDevUserDataPath({ env: devEnv });
+  const prodUserData = devUserData.replace(/Aglit AI \(Dev\)$/, 'Aglit AI');
   const prodSettingsPath = path.join(prodUserData, 'system-settings.json');
   try {
     const prodSettings = JSON.parse(fs.readFileSync(prodSettingsPath, 'utf8'))?.settings || {};
