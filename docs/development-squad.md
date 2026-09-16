@@ -101,6 +101,15 @@ the launcher does not terminate their owners. Without this option, a participant
 separate local Worker does not share the coordinator's routing or trust merely
 because workspace metadata renders.
 
+Node/Electron publisher requests also need that public CA: system/browser trust
+alone is insufficient. Set the participant's development `NODE_EXTRA_CA_CERTS`
+to a PEM bundle containing the coordinator's public CA and any existing local
+development CAs. Keep private CA keys on their original hosts. This setting is
+loaded when Node starts, so apply it before launching the idle development
+runtime. Verify a Node HTTPS request to `https://app.aglit.dev/` without disabling
+certificate checks, then verify the actual publisher. Never set
+`NODE_TLS_REJECT_UNAUTHORIZED=0` to work around a trust mismatch.
+
 The shared dev-user-data configuration sets the delegation API after dotenv loads
 and rejects packaged-data sharing in Squad mode. The existing model proxy remains
 the inference path; this feature does not change provider credentials or speed.
