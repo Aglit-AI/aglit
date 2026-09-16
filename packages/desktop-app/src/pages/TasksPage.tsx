@@ -438,6 +438,8 @@ const mergeTaskDefinitionWithSessionSummary = (
       todoSummary: taskOwnedContextValue('todoSummary'),
       repairMonitor: taskOwnedContextValue('repairMonitor'),
       repairMonitorSummary: taskOwnedContextValue('repairMonitorSummary'),
+      ticketId: taskOwnedContextValue('ticketId'),
+      ticketNumber: taskOwnedContextValue('ticketNumber'),
       ...(sessionId ? { chatSessionId: sessionId } : {}),
       recentPreviewFirstMessage: preferredFirstMessage || '',
       recentPreviewLatestMessage: preferredLatestMessage || '',
@@ -2511,8 +2513,8 @@ export const TasksPage = React.memo(function TasksPage() {
       if (task?.delegatedExecution) return taskSummary;
       const chatSessionId = getSummaryChatSessionId(taskSummary);
       const matchingSession =
-        sessionSummaryByTaskId.get(taskSummary.id) ??
-        (chatSessionId ? sessionSummaryById.get(chatSessionId) : undefined);
+        (chatSessionId ? sessionSummaryById.get(chatSessionId) : undefined) ??
+        sessionSummaryByTaskId.get(taskSummary.id);
       if (!matchingSession) {
         return taskSummary;
       }

@@ -41,8 +41,24 @@ export const getTaskSummaryFocusCandidates = (summary: P1ChatConversationSummary
   if (context) {
     addCandidate(candidates, context.taskId);
     addCandidate(candidates, context.task_id);
+    addCandidate(candidates, context.ticketId);
+    addCandidate(candidates, context.ticket_id);
+    if (typeof context.ticketNumber === 'number' && Number.isInteger(context.ticketNumber)) {
+      addCandidate(candidates, String(context.ticketNumber));
+    }
     addRecordCandidates(candidates, context.task);
     addRecordCandidates(candidates, context.taskDefinition);
+    const task =
+      context.task && typeof context.task === 'object'
+        ? (context.task as Record<string, unknown>)
+        : null;
+    if (task) {
+      addCandidate(candidates, task.ticketId);
+      addCandidate(candidates, task.ticket_id);
+      if (typeof task.ticketNumber === 'number' && Number.isInteger(task.ticketNumber)) {
+        addCandidate(candidates, String(task.ticketNumber));
+      }
+    }
   }
 
   return candidates;
