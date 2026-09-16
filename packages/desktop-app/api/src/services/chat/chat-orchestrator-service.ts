@@ -6496,7 +6496,7 @@ export class ChatOrchestratorService {
       prompt.length > 0 &&
       (provider === 'codex' || process.platform === 'win32');
     let sanitized = adapter.sanitizeArgs(finalProviderArgs, prompt, {
-      reasoningEffort: additionalEnv?.AGLIT_REASONING_EFFORT,
+      reasoningEffort: request.additionalEnv?.AGLIT_REASONING_EFFORT,
       useStdinForPrompt,
       codexResumeSessionId: provider === 'codex' ? request.codexResumeSessionId : null,
       grokResumeSessionId: provider === 'grok' ? request.grokResumeSessionId : null,
