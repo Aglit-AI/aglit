@@ -8298,32 +8298,31 @@ export const NewChatPage = React.memo(function NewChatPage() {
     workspaceId: embeddedStreamWorkspaceId,
     deviceId: headerSelectorSelectedDeviceId,
   });
-  const defaultCompactDesktopPreview =
-    shouldUseCompactStreamStage && compactDesktopStream?.sessionId ? (
-      <CollapsedStreamPreview
-        sessionId={compactDesktopStream.sessionId}
-        streamId={compactDesktopStream.streamId}
-        stream={compactDesktopStream}
-        workspaceId={embeddedStreamWorkspaceId}
-        deviceId={headerSelectorSelectedDeviceId}
-        previewImageSrc={
-          chatDesktopParticipants.participants.find(
-            participant => participant.deviceId === headerSelectorSelectedDeviceId
-          )?.thumbnailUri
+  const defaultCompactDesktopPreview = compactDesktopStream?.sessionId ? (
+    <CollapsedStreamPreview
+      sessionId={compactDesktopStream.sessionId}
+      streamId={compactDesktopStream.streamId}
+      stream={compactDesktopStream}
+      workspaceId={embeddedStreamWorkspaceId}
+      deviceId={headerSelectorSelectedDeviceId}
+      previewImageSrc={
+        chatDesktopParticipants.participants.find(
+          participant => participant.deviceId === headerSelectorSelectedDeviceId
+        )?.thumbnailUri
+      }
+      emphasized
+      allowLiveWebRtcPreview={false}
+      onExpand={() => {
+        if (stableEmbeddedLiveStream) {
+          handleSelectLiveStreamTile(stableEmbeddedLiveStream.streamId);
+          return;
         }
-        emphasized
-        allowLiveWebRtcPreview={false}
-        onExpand={() => {
-          if (stableEmbeddedLiveStream) {
-            handleSelectLiveStreamTile(stableEmbeddedLiveStream.streamId);
-            return;
-          }
-          void handleFocusedDesktopAction({ focusStream: false }).then(result => {
-            if (result) handleFocusLiveStream(result.sessionId, result.streamId);
-          });
-        }}
-      />
-    ) : null;
+        void handleFocusedDesktopAction({ focusStream: false }).then(result => {
+          if (result) handleFocusLiveStream(result.sessionId, result.streamId);
+        });
+      }}
+    />
+  ) : null;
 
   const selectedDesktopParticipant =
     chatDesktopParticipants.participants.length > 1
