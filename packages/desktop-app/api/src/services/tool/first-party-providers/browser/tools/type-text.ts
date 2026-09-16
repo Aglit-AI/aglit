@@ -248,6 +248,17 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
       throw new Error('text is required and must be a string');
     }
     const selector = typeof args?.selector === 'string' ? args.selector.trim() : '';
+    if (args?.sensitive_text !== undefined && typeof args.sensitive_text !== 'boolean') {
+      throw new Error('sensitive_text must be a boolean');
+    }
+    if (args?.sensitive_text === true) {
+      if (!selector || this.getTabId(args) === undefined) {
+        throw new Error('Sensitive text requires an explicit selector and tabId');
+      }
+      if (!args.text || args.text === '[REDACTED]') {
+        throw new Error('Sensitive text is unavailable; retrieve the authorized credential again');
+      }
+    }
     if (selector && selector.length > MAX_SELECTOR_LENGTH) {
       throw new Error(`selector is too long (max ${MAX_SELECTOR_LENGTH} characters)`);
     }
@@ -370,6 +381,10 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         return { result, sessionId, skipAutomaticCapture: true };
       }
       focusedAtCoordinates = { x, y };
+    }
+
+    if (args.sensitive_text === true && focusedBySelector?.inputType !== 'password') {
+      throw new Error('Sensitive text may only be entered into a password input');
     }
 
     let typeResult: any;

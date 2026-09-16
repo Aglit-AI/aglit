@@ -108,8 +108,23 @@ const sanitizeUrl = (rawValue: string): string => {
   }
 };
 
+const sanitizeSensitiveInputJson = (value: string): string => {
+  if (!value.includes('sensitive_text')) {
+    return value;
+  }
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed && typeof parsed === 'object') {
+      return JSON.stringify(sanitizeInlineToolMedia(parsed));
+    }
+  } catch {
+    return value;
+  }
+  return value;
+};
+
 const sanitizeSensitiveText = (value: string): string =>
-  value
+  sanitizeSensitiveInputJson(value)
     .replace(URL_CANDIDATE_PATTERN, candidate => sanitizeUrl(candidate))
     .replace(SENSITIVE_QUERY_VALUE_PATTERN, `$1${encodeURIComponent(REDACTED_VALUE)}`)
     .replace(
@@ -208,7 +223,10 @@ const sanitizeInlineToolMedia = (
   const next: Record<string, unknown> = {};
   for (const [entryKey, entryValue] of Object.entries(record)) {
     const normalizedKey = normalizeKey(entryKey);
-    if (SENSITIVE_VALUE_KEYS.has(normalizedKey)) {
+    if (
+      SENSITIVE_VALUE_KEYS.has(normalizedKey) ||
+      (record.sensitive_text === true && normalizedKey === 'text')
+    ) {
       next[entryKey] = REDACTED_VALUE;
       continue;
     }

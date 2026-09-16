@@ -1,5 +1,6 @@
 import { withMessageSenderContext } from '../chat/message-sender-context';
 import * as crypto from 'crypto';
+import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import type { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -6609,7 +6610,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               let firstContentEventLogged = false;
               const formatEventPreview = (event: unknown, maxLength = 500): string => {
                 try {
-                  const serialized = JSON.stringify(event, (_key, value) => {
+                  const serialized = JSON.stringify(sanitizeToolResponseForStorage(event), (_key, value) => {
                     if (typeof value === 'string' && value.length > 200) {
                       return `${value.slice(0, 200)}â€¦`;
                     }
