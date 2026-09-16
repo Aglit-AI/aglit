@@ -1155,6 +1155,11 @@ export class CloudflareRealtimeViewer {
     };
     try {
       channel.send(JSON.stringify(packet));
+      // SCTP reliably delivers this request once accepted. A delayed ownership snapshot
+      // must not replay the old user intent and steal control from a later requester.
+      // Only the publisher's state confirms ownership; this flag tracks unsent intent.
+      this.pendingTakeControl = false;
+      this.clearTakeControlRetry();
     } catch (error) {
       // Under load an SCTP channel can briefly report open while rejecting a send. Keep the
       // request pending so the retry loop can recover the control plane instead of losing the

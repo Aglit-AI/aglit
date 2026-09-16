@@ -1097,11 +1097,18 @@ describe('CloudflareRealtimeViewer control plane', () => {
       const api = createViewerSessionApi();
       let releaseVideo!: () => void;
       let releaseInput!: () => void;
-      const videoGate = new Promise<void>(resolve => { releaseVideo = resolve; });
-      const inputGate = new Promise<void>(resolve => { releaseInput = resolve; });
+      const videoGate = new Promise<void>(resolve => {
+        releaseVideo = resolve;
+      });
+      const inputGate = new Promise<void>(resolve => {
+        releaseInput = resolve;
+      });
       const addTracks = api.addTracks.getMockImplementation()!;
       const addDataChannels = api.addDataChannels.getMockImplementation()!;
-      api.addTracks.mockImplementation(async () => { await videoGate; return addTracks(); });
+      api.addTracks.mockImplementation(async () => {
+        await videoGate;
+        return addTracks();
+      });
       api.addDataChannels.mockImplementation(async () => {
         await inputGate;
         return addDataChannels();
@@ -1110,7 +1117,10 @@ describe('CloudflareRealtimeViewer control plane', () => {
         api,
         correlationId: 'viewer:queued-takeover-negotiation',
         createPeer: () => peer as unknown as RTCPeerConnection,
-        getSource: async () => ({ publisherSessionId: 'publisher-media', videoTrackName: 'desktop-video' }),
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
       });
       const connection = viewer.connect();
       viewer.takeControl();
@@ -1129,14 +1139,16 @@ describe('CloudflareRealtimeViewer control plane', () => {
       const channel = getInputChannel(peer)!;
       channel.readyState = 'open';
       channel.emit('open');
-      expect(channel.send.mock.calls.some(([value]) => JSON.parse(value).type === 'takeControl')).toBe(true);
+      expect(
+        channel.send.mock.calls.some(([value]) => JSON.parse(value).type === 'takeControl')
+      ).toBe(true);
       await viewer.close();
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('retries take-control until the publisher acknowledges this viewer', async () => {
+  it('sends takeover once while waiting for the publisher ownership snapshot', async () => {
     jest.useFakeTimers({ now: 1_700_000_000_000 });
     try {
       const peer = makePeer();
@@ -1167,7 +1179,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       expect(takeControlCount()).toBe(1);
 
       await jest.advanceTimersByTimeAsync(750);
-      expect(takeControlCount()).toBe(2);
+      expect(takeControlCount()).toBe(1);
 
       channel.emit('message', {
         data: JSON.stringify({
