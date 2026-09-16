@@ -212,7 +212,7 @@ export class WaitTool extends BaseTool {
     return {
       ...response,
       // Compact chat history stores text; keep the same safe summary as its first paragraph.
-      content: (Array.isArray(response.content) ? response.content : []).map((item, index) =>
+      content: response.content.map((item, index) =>
         index === 0 && item.type === 'text'
           ? { ...item, text: `${statusLabel}\n${statusDetail}\n\n${item.text}` }
           : item
