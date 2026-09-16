@@ -1,7 +1,8 @@
 import { memo } from 'react';
 
-import { AppWindow, XCircle } from 'lucide-react';
+import { AppWindow, Video, XCircle } from 'lucide-react';
 
+import { openExpandableMediaDialog } from '../../../../shared/ExpandableSecureMedia';
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
@@ -97,6 +98,87 @@ export const DesktopListOpenApplicationsResponse = memo(
 );
 DesktopListOpenApplicationsResponse.displayName = 'DesktopListOpenApplicationsResponse';
 
+const firstString = (...values: unknown[]): string | undefined => {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
+};
+
+const firstNumber = (...values: unknown[]): number | undefined => {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return undefined;
+};
+
+export const DesktopStopRecordingResponse = memo(
+  ({ result, isError, _meta }: ToolResponseProps) => {
+    const resultRecord = toRecord(result);
+    const resultMeta = toRecord(resultRecord?._meta);
+    const metadata = { ...(resultMeta ?? {}), ...(_meta ?? {}) };
+    const data = toRecord(metadata.data);
+    const nestedResult = toRecord(metadata.result);
+    const recordingPath = firstString(
+      metadata.sessionAssetUri,
+      metadata.recordingPath,
+      data?.videoUri,
+      data?.recordingPath,
+      resultRecord?.sessionAssetUri,
+      resultRecord?.recordingPath
+    );
+    const thumbnailPath = firstString(metadata.thumbnailPath, data?.thumbnailUri);
+    const durationSeconds =
+      firstNumber(data?.duration, metadata.duration, nestedResult?.duration) ??
+      (() => {
+        const durationMs = firstNumber(metadata.durationMs, data?.durationMs);
+        return durationMs === undefined ? undefined : durationMs / 1000;
+      })();
+    const display = firstNumber(data?.display, metadata.display);
+    const durationLabel =
+      durationSeconds === undefined ? undefined : `${Math.round(durationSeconds)}s`;
+
+    return (
+      <div className="space-y-1.5">
+        <ToolPreviewHeader
+          icon={isError ? <XCircle size={12} /> : <Video size={12} />}
+          title={isError ? 'Recording unavailable' : 'Recording saved'}
+          tone={isError ? 'error' : 'default'}
+        />
+        {!isError && (durationLabel || display !== undefined) ? (
+          <div className="text-[10px] text-muted-foreground">
+            {[durationLabel, display !== undefined ? `Display ${display}` : undefined]
+              .filter(Boolean)
+              .join(' · ')}
+          </div>
+        ) : null}
+        {!isError && recordingPath ? (
+          <button
+            type="button"
+            className="text-[10px] font-medium text-sky-500 underline decoration-sky-500/50 underline-offset-2 hover:text-sky-400"
+            onClick={event => {
+              event.preventDefault();
+              event.stopPropagation();
+              openExpandableMediaDialog({
+                src: recordingPath,
+                kind: 'video',
+                title: 'Desktop recording',
+              });
+            }}
+          >
+            Open recording
+          </button>
+        ) : null}
+        {!isError && !recordingPath ? (
+          <div className="text-[10px] text-muted-foreground">Recording stopped successfully.</div>
+        ) : null}
+        {thumbnailPath ? <span className="sr-only">Recording preview available</span> : null}
+      </div>
+    );
+  }
+);
+DesktopStopRecordingResponse.displayName = 'DesktopStopRecordingResponse';
+
 export const DesktopFocusWindowResponse = memo(
   ({ args, result, isError, _meta }: ToolResponseProps) => {
     const output = extractTypedOutput<{
@@ -145,6 +227,14 @@ export const DesktopFocusWindowResponse = memo(
 );
 DesktopFocusWindowResponse.displayName = 'DesktopFocusWindowResponse';
 
-// p1_desktop now exposes its behavior through the action input. Keep one
-// canonical response export for callers that render the canonical tool ID.
-export const DesktopWindowResponse = DesktopListOpenApplicationsResponse;
+// The central tool renderer intentionally sends unhandled p1_desktop actions
+// through one canonical response. Route by the persisted action here so a
+// recording result cannot be interpreted as an empty application list.
+export const DesktopWindowResponse = memo((props: ToolResponseProps) =>
+  props.args.action === 'stop_recording' ? (
+    <DesktopStopRecordingResponse {...props} />
+  ) : (
+    <DesktopListOpenApplicationsResponse {...props} />
+  )
+);
+DesktopWindowResponse.displayName = 'DesktopWindowResponse';
