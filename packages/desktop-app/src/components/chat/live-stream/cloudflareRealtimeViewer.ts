@@ -114,6 +114,7 @@ export class CloudflareRealtimeViewer {
   private reconnectAttempt = 0;
   private closed = false;
   private inputHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+  private inputHeartbeatChannel: RTCDataChannel | null = null;
   private inputControlHelloTimer: ReturnType<typeof setTimeout> | null = null;
   private inputControlReadyTimer: ReturnType<typeof setTimeout> | null = null;
   private inputChannelOpenTimer: ReturnType<typeof setTimeout> | null = null;
@@ -833,6 +834,7 @@ export class CloudflareRealtimeViewer {
   }
 
   private clearInputHeartbeat(): void {
+    this.inputHeartbeatChannel = null;
     if (this.inputHeartbeatTimer != null) {
       globalThis.clearTimeout(this.inputHeartbeatTimer);
       this.inputHeartbeatTimer = null;
@@ -850,7 +852,11 @@ export class CloudflareRealtimeViewer {
   }
 
   private startInputHeartbeat(channel: RTCDataChannel): void {
+    // Ownership snapshots share the reply channel with pong acknowledgements.
+    // Keep the outstanding nonce and cadence when another snapshot arrives.
+    if (this.inputHeartbeatChannel === channel) return;
     this.clearInputHeartbeat();
+    this.inputHeartbeatChannel = channel;
     const tick = () => {
       if (
         this.closed ||
@@ -858,6 +864,7 @@ export class CloudflareRealtimeViewer {
         channel !== this.inputChannel ||
         channel.readyState !== 'open'
       ) {
+        this.clearInputHeartbeat();
         return;
       }
       const now = Date.now();

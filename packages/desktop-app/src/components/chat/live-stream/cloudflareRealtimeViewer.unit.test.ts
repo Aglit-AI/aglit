@@ -719,6 +719,18 @@ describe('CloudflareRealtimeViewer control plane', () => {
       })
       .filter(payload => payload?.type === 'inputPing')
       .at(-1);
+    const sentBeforeOwnershipSnapshot = getInputChannel(mediaPeer)?.send.mock.calls.length;
+    getInputChannel(mediaPeer)?.emit('message', {
+      data: JSON.stringify({
+        type: 'inputControlState',
+        protocolVersion: 2,
+        connectedEmails: [],
+        connectedViewerCount: 2,
+        ownerViewerSessionId: null,
+        hasControl: false,
+      }),
+    });
+    expect(getInputChannel(mediaPeer)?.send.mock.calls.length).toBe(sentBeforeOwnershipSnapshot);
     getInputChannel(mediaPeer)?.emit('message', {
       data: JSON.stringify({
         type: 'inputPong',
