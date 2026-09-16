@@ -33,6 +33,9 @@ $defs:
       details:
         type: string
         description: 'Optional: Additional context shown in paused UI.'
+      proof:
+        $ref: './session-proof.yaml#/$defs/SessionProofInput'
+        description: Optional explicit evidence showing the unavailable input. Reuses reply proof media and its scoped thumbnail; never include credentials or secrets.
       detect_cutoff:
         type: boolean
         description: 'Optional: Detect if recent speech was cut off (default: false).'
@@ -57,6 +60,9 @@ $defs:
         items:
           type: string
         description: Speech snippets suggesting cutoff.
+      proof:
+        $ref: './session-proof.yaml#/$defs/SessionProofInput'
+        description: Validated scoped media persisted with the clarification and relayed using its thumbnail.
     required:
       - action
       - success

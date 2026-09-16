@@ -2934,7 +2934,26 @@ export class SystemToolsProvider {
                 entryMetadata.hiddenFromConversation !== true &&
                 entryMetadata.hidden_from_conversation !== true &&
                 entryMetadata.messageType === 'message';
-              if (isVisibleFinalMessage) {
+              const previousProof =
+                entryMetadata.proof && typeof entryMetadata.proof === 'object'
+                  ? (entryMetadata.proof as Record<string, unknown>)
+                  : undefined;
+              const hasMatchingProof =
+                !resolvedProofMedia ||
+                (previousProof?.assetUri === resolvedProofMedia.assetUri &&
+                  previousProof?.mimeType === resolvedProofMedia.mimeType &&
+                  previousProof?.thumbnailAssetUri === resolvedProofMedia.thumbnailAssetUri &&
+                  previousProof?.caption ===
+                    (typeof explicitProof?.caption === 'string'
+                      ? explicitProof.caption.trim()
+                      : undefined) &&
+                  JSON.stringify(previousProof?.boundingBox) === JSON.stringify(proofBoundingBox));
+              const hasMatchingAttachments =
+                normalizedAttachments.uiAttachments.length === 0 ||
+                (entryMetadata.fromRespondToUserTool === true &&
+                  JSON.stringify(entryMetadata.attachments) ===
+                    JSON.stringify(normalizedAttachments.uiAttachments));
+              if (isVisibleFinalMessage && hasMatchingProof && hasMatchingAttachments) {
                 const normalizedEntry = entry.content.trim().toLowerCase().replace(/\s+/g, ' ');
                 const minLen = Math.min(normalizedFinal.length, normalizedEntry.length);
                 if (minLen > 50) {
@@ -8027,11 +8046,94 @@ export class SystemToolsProvider {
     if (!context?.agentId || !context.sessionId) {
       return this.createErrorResult('request_clarification requires agent and session context.');
     }
+    const explicitProof =
+      args.proof && typeof args.proof === 'object' && !Array.isArray(args.proof)
+        ? (args.proof as Record<string, unknown>)
+        : null;
+    const proofAssetUri =
+      (typeof explicitProof?.assetUri === 'string' ? explicitProof.assetUri.trim() : '') ||
+      (typeof explicitProof?.imageAssetUri === 'string' ? explicitProof.imageAssetUri.trim() : '');
+    const proofBoundingBox = normalizeProofBoundingBox(explicitProof?.boundingBox);
+    if (
+      (args.proof !== undefined && !proofAssetUri) ||
+      (explicitProof?.boundingBox !== undefined && !proofBoundingBox)
+    ) {
+      return this.createErrorResult(
+        'Clarification proof requires a scoped asset and a valid optional crop.'
+      );
+    }
+    const { sessionPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
+    const resolvedProofResult = proofAssetUri
+      ? await resolveProofMedia({
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+          agentSessionPath: sessionPath,
+          assetUri: proofAssetUri,
+          mimeType:
+            typeof explicitProof?.mimeType === 'string' ? explicitProof.mimeType : undefined,
+          thumbnailAssetUri:
+            typeof explicitProof?.thumbnailAssetUri === 'string'
+              ? explicitProof.thumbnailAssetUri
+              : undefined,
+          boundingBox: proofBoundingBox,
+        })
+      : {};
+    const resolvedProof = resolvedProofResult.proof;
+    if (proofAssetUri && !resolvedProof) {
+      return this.createErrorResult(
+        'The clarification proof could not be validated. Use an existing asset and thumbnail from this agent session.'
+      );
+    }
+    const proof = resolvedProof
+      ? {
+          assetUri: resolvedProof.assetUri,
+          mimeType: resolvedProof.mimeType,
+          thumbnailAssetUri: resolvedProof.thumbnailAssetUri,
+          imageAssetUri: resolvedProof.thumbnailAssetUri,
+          caption:
+            typeof explicitProof?.caption === 'string' ? explicitProof.caption.trim() : undefined,
+          boundingBox: proofBoundingBox,
+        }
+      : undefined;
     const clarificationDisplayMessage = this.buildClarificationDisplayMessage(
       summary,
       details,
       questions
     );
+    const messageMetadata = {
+      messageType: 'message',
+      source: 'request_clarification',
+      fromRequestClarificationTool: true,
+      ...(proof ? { proof } : {}),
+    };
+    const clarificationMessage = {
+      role: 'assistant',
+      content: clarificationDisplayMessage,
+      timestamp: new Date().toISOString(),
+      metadata: messageMetadata,
+    };
+    let shouldEmitClarification = false;
+    try {
+      const recentEntries = hasSessionTimelineEntries(sessionPath)
+        ? readRecentSessionTimelineEntries(sessionPath, { limit: 5 })
+        : [];
+      const alreadyLogged = recentEntries.some(
+        entry =>
+          entry.role === 'assistant' &&
+          entry.content?.trim() === clarificationDisplayMessage &&
+          entry.metadata?.fromRequestClarificationTool === true &&
+          JSON.stringify(entry.metadata?.proof) === JSON.stringify(proof)
+      );
+      if (!alreadyLogged) {
+        appendSessionTimelineEntry(sessionPath, clarificationMessage);
+        shouldEmitClarification = true;
+      }
+    } catch (error) {
+      console.warn('[SystemTools] Failed to persist clarification prompt:', error);
+      return this.createErrorResult(
+        'The clarification could not be persisted. The session remains open for recovery.'
+      );
+    }
 
     try {
       if (context?.sessionId) {
@@ -8062,6 +8164,9 @@ export class SystemToolsProvider {
       context,
       clarificationDisplayMessage || summary
     );
+    if (shouldEmitClarification) {
+      emitEventToSession(sessionId, { type: 'message_added', message: clarificationMessage });
+    }
     await this.postSlackRelayMessage(
       sessionId,
       this.buildSlackClarificationMessage(summary, details)
@@ -8071,7 +8176,24 @@ export class SystemToolsProvider {
     await this.postEmailRelayMessage(
       sessionId,
       this.buildSlackClarificationMessage(summary, details),
-      { agentId: resolvedAgentId, auditLinkLabel: 'Assist' }
+      {
+        agentId: resolvedAgentId,
+        auditLinkLabel: 'Assist',
+        attachments: resolvedProof
+          ? this.buildEmailRelayAttachmentsWithProof(
+              [
+                {
+                  name: proof?.caption || 'Clarification proof',
+                  mimeType: resolvedProof.mimeType,
+                  renderAs: resolvedProof.kind,
+                  localPath: resolvedProof.assetPath,
+                  previewLocalPath: resolvedProof.thumbnailPath,
+                },
+              ],
+              resolvedProof.thumbnailPath
+            )
+          : undefined,
+      }
     ).catch(error => {
       console.warn('[SystemTools] Failed to relay clarification to email:', error);
     });
@@ -8084,55 +8206,8 @@ export class SystemToolsProvider {
       clarificationAgent?.name || resolvedAgentId,
       sessionId,
       summary,
-      undefined
+      resolvedProof?.thumbnailAssetUri
     );
-
-    if (clarificationDisplayMessage && context?.agentId && context?.sessionId) {
-      try {
-        const { sessionPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
-        let alreadyLogged = false;
-        if (hasSessionTimelineEntries(sessionPath)) {
-          const recentEntries = readRecentSessionTimelineEntries(sessionPath, { limit: 5 });
-          for (const entry of recentEntries) {
-            if (
-              entry?.role === 'assistant' &&
-              typeof entry?.content === 'string' &&
-              entry.content.trim() === clarificationDisplayMessage
-            ) {
-              alreadyLogged = true;
-              break;
-            }
-          }
-        }
-
-        if (!alreadyLogged) {
-          const timestamp = new Date().toISOString();
-          appendSessionTimelineEntry(sessionPath, {
-            role: 'assistant',
-            content: clarificationDisplayMessage,
-            timestamp,
-            metadata: {
-              messageType: 'message',
-              fromRequestClarificationTool: true,
-            },
-          });
-          emitEventToSession(sessionId, {
-            type: 'message_added',
-            message: {
-              role: 'assistant',
-              content: clarificationDisplayMessage,
-              timestamp,
-              metadata: {
-                messageType: 'message',
-                fromRequestClarificationTool: true,
-              },
-            },
-          });
-        }
-      } catch (error) {
-        console.warn('[SystemTools] Failed to persist clarification prompt:', error);
-      }
-    }
 
     // Persist the input-needed task state without retaining a provider waiter. The
     // durable interaction remains available to the UI and next native turn.
@@ -8155,6 +8230,7 @@ export class SystemToolsProvider {
         message: 'Question delivered to the user.',
         cutoffSuspected: cutoffSignal.suspected,
         cutoffSnippets: cutoffSignal.entries,
+        ...(proof ? { proof } : {}),
         ...(linkedTask ? { taskId: linkedTask.id } : {}),
       },
     };

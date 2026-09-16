@@ -1,0 +1,56 @@
+$defs:
+  SessionProofInput:
+    type: object
+    description: Explicit media proof from the active agent session. Image-only transports use the supplied or derived thumbnail.
+    anyOf:
+      - required:
+          - assetUri
+      - required:
+          - imageAssetUri
+    properties:
+      assetUri:
+        type: string
+        minLength: 1
+        description: Exact agent/session-scoped /session-assets/... primary proof asset. May be image, video, audio, or another file type.
+      imageAssetUri:
+        type: string
+        minLength: 1
+        description: Deprecated image-only alias for assetUri.
+      mimeType:
+        type: string
+        minLength: 1
+        description: Optional MIME type override for the primary proof asset.
+      thumbnailAssetUri:
+        type: string
+        minLength: 1
+        description: Optional exact scoped image used by image-only notifications and proof cards. Automatically derived when omitted.
+      caption:
+        type: string
+        description: Concise explanation of what the selected media proves.
+      boundingBox:
+        type: object
+        description: Optional normalized crop applied to the image proof or derived notification thumbnail.
+        required:
+          - x
+          - y
+          - width
+          - height
+        properties:
+          x:
+            type: number
+            minimum: 0
+            maximum: 1
+          y:
+            type: number
+            minimum: 0
+            maximum: 1
+          width:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 1
+          height:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 1
+        additionalProperties: false
+    additionalProperties: false
