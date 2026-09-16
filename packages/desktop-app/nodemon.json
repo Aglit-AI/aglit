@@ -1,6 +1,7 @@
 {
   "watch": [
     "electron/**/*",
+    "src/components/chat/live-stream/**/*",
     "./api/src/**/*",
     "./cli/src/**/*",
     "../types/dist/**/*",
