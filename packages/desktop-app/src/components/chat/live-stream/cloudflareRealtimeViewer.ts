@@ -48,6 +48,40 @@ const INPUT_CHANNEL_OPEN_TIMEOUT_MS = 5_000;
 const SESSION_CLEANUP_TIMEOUT_MS = 5_000;
 const NEGOTIATION_PHASE_TIMEOUT_MS = 15_000;
 
+const waitForCloudflareViewerPeerConnection = async (
+  peer: RTCPeerConnection,
+  timeoutMs = NEGOTIATION_PHASE_TIMEOUT_MS
+): Promise<void> => {
+  if (peer.connectionState === 'connected') return;
+
+  await new Promise<void>((resolve, reject) => {
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (timeoutId != null) globalThis.clearTimeout(timeoutId);
+      peer.removeEventListener('connectionstatechange', onConnectionStateChange);
+    };
+    const settle = (error?: Error) => {
+      cleanup();
+      error ? reject(error) : resolve();
+    };
+    const onConnectionStateChange = () => {
+      if (peer.connectionState === 'connected') {
+        settle();
+      } else if (peer.connectionState === 'failed' || peer.connectionState === 'closed') {
+        settle(new Error(`Cloudflare viewer peer ${peer.connectionState} before input setup`));
+      }
+    };
+
+    peer.addEventListener('connectionstatechange', onConnectionStateChange);
+    timeoutId = globalThis.setTimeout(
+      () => settle(new Error('Cloudflare viewer peer did not connect before input setup')),
+      timeoutMs
+    );
+    onConnectionStateChange();
+  });
+};
+
 const isMissingPublisherTrackError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error ?? '');
   const normalized = message.toLowerCase();
@@ -567,7 +601,13 @@ export class CloudflareRealtimeViewer {
     if (inputTransportReady && peer === this.peer && !this.closed) {
       this.inputAttachmentPeer = peer;
       void this.withTimeout(
-        this.establishControlPlane(),
+        (async () => {
+          // Cloudflare rejects /datachannels/new until the viewer's DTLS/ICE peer is connected.
+          // Video can already be healthy here, so wait explicitly before attaching input.
+          await waitForCloudflareViewerPeerConnection(peer);
+          if (peer !== this.peer || this.closed) return;
+          await this.establishControlPlane();
+        })(),
         NEGOTIATION_PHASE_TIMEOUT_MS,
         'attach viewer input channel'
       )
