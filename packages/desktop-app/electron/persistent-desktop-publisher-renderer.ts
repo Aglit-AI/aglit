@@ -602,7 +602,9 @@ const pollOrchestration = async () => {
           publisherSessionId = null;
           attachedViewers.clear();
           attachedViewerScopes.clear();
-          window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
+          // Media is closed, but the bridge remains alive. `booted` is the initial IPC
+          // handshake and replays the process's last desired request, including expired viewers.
+          window.persistentDesktopPublisher.reportStatus({ state: 'closed' });
         });
     }
     if (
