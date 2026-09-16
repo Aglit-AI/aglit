@@ -5,7 +5,7 @@
 
 import type { User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
-import { createHash, createHmac, randomBytes } from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { hasAglitInternalAdminAccess } from './company-scope-access-service';
 
 export interface AuthSession {
@@ -52,6 +52,9 @@ type SessionValidationCacheEntry = {
 // Isolate + Cache API TTL for validated sessions. Logout evicts both layers.
 // 1s was effectively a miss on every poll and drove origin KV reads.
 const SESSION_VALIDATION_CACHE_TTL_MS = 30_000;
+const SIGNED_SESSION_PREFIX = 's1.';
+const SESSION_REVOKE_PREFIX = 'session-revoke:';
+const SESSION_REVOKE_CACHE_TTL_SECONDS = 60;
 const SESSION_VALIDATION_CACHE_MAX_ENTRIES = 256;
 const AUTHORIZATION_KV_METRIC_SAMPLE_RATE = 0.01;
 const GOOGLE_TOKEN_CACHE_TTL_MS = 5 * 60 * 1_000;
@@ -450,8 +453,21 @@ const buildOAuth1AuthorizationHeader = ({
     .join(', ')}`;
 };
 
+export const createAuthorizationService = (env: {
+  USER_SESSIONS: KVNamespace;
+  SESSION_HMAC_SECRET?: string;
+  AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
+}): AuthorizationService =>
+  new AuthorizationService(env.USER_SESSIONS, {
+    sessionSigningKey:
+      env.SESSION_HMAC_SECRET?.trim() ||
+      env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim() ||
+      null,
+  });
+
 export class AuthorizationService {
   private sessions: KVNamespace;
+  private readonly sessionSigningKey: string | null;
   private readonly SESSION_DURATION = 24 * 60 * 60 * 1000; // 24 hours
   private readonly SESSION_COOKIE_NAME = 'aglit_session_id';
   private readonly CSRF_COOKIE_NAME = 'aglit_csrf_token';
@@ -461,8 +477,9 @@ export class AuthorizationService {
   private readonly SPOOF_TOKEN_PREFIX = 'spoof-token:';
   private readonly SPOOF_TOKEN_DURATION = 8 * 60 * 60 * 1000; // 8 hours
 
-  constructor(sessionsKV: KVNamespace) {
+  constructor(sessionsKV: KVNamespace, options: { sessionSigningKey?: string | null } = {}) {
     this.sessions = sessionsKV;
+    this.sessionSigningKey = options.sessionSigningKey?.trim() || null;
   }
 
   /**
@@ -1448,6 +1465,13 @@ export class AuthorizationService {
     return session;
   }
 
+  toSessionCookieValue(session: AuthSession): string {
+    if (!this.sessionSigningKey) {
+      return session.sessionId;
+    }
+    return this.signSession(session);
+  }
+
   /**
    * Validate a session cookie and get session info
    */
@@ -1457,6 +1481,29 @@ export class AuthorizationService {
   ): Promise<AuthSession | null> {
     if (!sessionId) {
       return null;
+    }
+
+    if (this.sessionSigningKey && sessionId.startsWith(SIGNED_SESSION_PREFIX)) {
+      const signedSession = this.verifySignedSession(sessionId);
+      if (!signedSession) {
+        return null;
+      }
+      const cachedSigned = readCachedSessionValidation(
+        this.sessions,
+        signedSession.sessionId,
+        Date.now()
+      );
+      if (cachedSigned) {
+        logAuthorizationKvMetric('isolate');
+        return cachedSigned;
+      }
+      if (await this.isSessionRevoked(signedSession.sessionId, options)) {
+        evictSessionValidation(this.sessions, signedSession.sessionId);
+        return null;
+      }
+      cacheSessionValidation(this.sessions, signedSession);
+      await cacheSharedSessionValidation(signedSession);
+      return signedSession;
     }
 
     const cachedSession = readCachedSessionValidation(this.sessions, sessionId, Date.now());
@@ -1573,6 +1620,9 @@ export class AuthorizationService {
         evictSharedSessionValidation(sessionId),
         this.sessions.delete(`session:${sessionId}`),
         this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${sessionId}`),
+        this.sessions.put(`${SESSION_REVOKE_PREFIX}${sessionId}`, '1', {
+          expirationTtl: Math.floor(this.SESSION_DURATION / 1000),
+        }),
       ]);
       console.log('✅ [AuthService] Session invalidated:', sessionId.substring(0, 8) + '...');
       return true;
@@ -1639,7 +1689,14 @@ export class AuthorizationService {
 
     const pattern = new RegExp(`(?:^|;\\s*)${this.SESSION_COOKIE_NAME}=([^;]+)`);
     const match = cookieHeader.match(pattern);
-    return match ? match[1] : null;
+    if (!match?.[1]) {
+      return null;
+    }
+    try {
+      return decodeURIComponent(match[1]);
+    } catch {
+      return match[1];
+    }
   }
 
   extractCsrfFromCookie(cookieHeader: string | null): string | null {
@@ -1887,6 +1944,108 @@ export class AuthorizationService {
     // for additional cleanup logic if needed
     console.log('🧹 [AuthService] Session cleanup completed (handled by KV TTL)');
     return 0;
+  }
+
+  private encodeSessionSegment(value: string): string {
+    return Buffer.from(value, 'utf8').toString('base64url');
+  }
+
+  private decodeSessionSegment(value: string): string {
+    return Buffer.from(value, 'base64url').toString('utf8');
+  }
+
+  private signSession(session: AuthSession): string {
+    if (!this.sessionSigningKey) {
+      throw new Error('Session signing key is not configured');
+    }
+    const payload = this.encodeSessionSegment(
+      JSON.stringify({
+        sid: session.sessionId,
+        uid: session.userId,
+        email: session.email,
+        iat: session.createdAt,
+        exp: session.expiresAt,
+        csrf: session.csrfToken,
+      })
+    );
+    const signature = createHmac('sha256', this.sessionSigningKey)
+      .update(payload)
+      .digest('base64url');
+    return `${SIGNED_SESSION_PREFIX}${payload}.${signature}`;
+  }
+
+  private verifySignedSession(token: string): AuthSession | null {
+    if (!this.sessionSigningKey || !token.startsWith(SIGNED_SESSION_PREFIX)) {
+      return null;
+    }
+    const signed = token.slice(SIGNED_SESSION_PREFIX.length);
+    const separator = signed.lastIndexOf('.');
+    if (separator <= 0) {
+      return null;
+    }
+    const payload = signed.slice(0, separator);
+    const signature = signed.slice(separator + 1);
+    const expected = createHmac('sha256', this.sessionSigningKey)
+      .update(payload)
+      .digest('base64url');
+    const signatureBytes = Buffer.from(signature);
+    const expectedBytes = Buffer.from(expected);
+    if (
+      signatureBytes.length !== expectedBytes.length ||
+      !timingSafeEqual(signatureBytes, expectedBytes)
+    ) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(this.decodeSessionSegment(payload)) as {
+        sid?: string;
+        uid?: string;
+        email?: string;
+        iat?: string;
+        exp?: string;
+        csrf?: string;
+      };
+      if (
+        !parsed.sid ||
+        !parsed.uid ||
+        !parsed.email ||
+        !parsed.iat ||
+        !parsed.exp ||
+        !parsed.csrf
+      ) {
+        return null;
+      }
+      const session: AuthSession = {
+        sessionId: parsed.sid,
+        userId: parsed.uid,
+        email: parsed.email,
+        createdAt: parsed.iat,
+        expiresAt: parsed.exp,
+        isValid: true,
+        csrfToken: parsed.csrf,
+      };
+      return isUsableSessionValidation(session, Date.now()) ? session : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async isSessionRevoked(
+    sessionId: string,
+    options: { throwOnUnavailable?: boolean } = {}
+  ): Promise<boolean> {
+    try {
+      const revoked = await this.sessions.get(`${SESSION_REVOKE_PREFIX}${sessionId}`, {
+        type: 'text',
+        cacheTtl: SESSION_REVOKE_CACHE_TTL_SECONDS,
+      } as any);
+      return Boolean(revoked);
+    } catch (error) {
+      if (options.throwOnUnavailable) {
+        throw error;
+      }
+      return false;
+    }
   }
 
   /**

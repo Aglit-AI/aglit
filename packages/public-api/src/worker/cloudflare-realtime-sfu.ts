@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 const CLOUDFLARE_REALTIME_API_ORIGIN = 'https://rtc.live.cloudflare.com/v1';
 const REALTIME_SESSION_KEY_PREFIX = 'remote-desktop-realtime-session:';
 const REALTIME_SCOPE_KEY_PREFIX = 'remote-desktop-realtime-scope:';
+const REALTIME_SCOPE_STATE_KEY_PREFIX = 'remote-desktop-realtime-scope-state:';
 const REALTIME_SOURCE_SCOPE_KEY_PREFIX = 'remote-desktop-realtime-source-scope:';
 const REALTIME_SOURCE_ACTIVE_KEY_PREFIX = 'remote-desktop-realtime-source-active:';
 const REALTIME_SESSION_TTL_SECONDS = 86_400;
@@ -252,6 +253,63 @@ const buildLegacyCloudflareRealtimeScopePrefix = (scope: CloudflareRealtimeScope
   return `${REALTIME_SCOPE_KEY_PREFIX}${digest}:`;
 };
 
+const buildCloudflareRealtimeScopeStateKey = (scope: CloudflareRealtimeScope): string => {
+  const prefix = buildCloudflareRealtimeScopePrefix(scope);
+  const digest = prefix.slice(REALTIME_SCOPE_KEY_PREFIX.length).replace(/:$/, '');
+  return `${REALTIME_SCOPE_STATE_KEY_PREFIX}${digest}`;
+};
+
+const parseRealtimeScopeState = (raw: string | null): CloudflareRealtimeSessionRecord[] => {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as { records?: CloudflareRealtimeSessionRecord[] };
+    return Array.isArray(parsed.records) ? parsed.records : [];
+  } catch {
+    return [];
+  }
+};
+
+const writeRealtimeScopeState = async (
+  env: CloudflareRealtimeEnv,
+  scope: CloudflareRealtimeScope,
+  records: CloudflareRealtimeSessionRecord[]
+): Promise<void> => {
+  const bounded = [...records]
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+    .slice(0, REALTIME_SCOPE_READ_LIMIT);
+  await env.USER_SESSIONS.put(
+    buildCloudflareRealtimeScopeStateKey(scope),
+    JSON.stringify({ records: bounded }),
+    { expirationTtl: REALTIME_SESSION_TTL_SECONDS }
+  );
+};
+
+const upsertRealtimeScopeState = async (
+  env: CloudflareRealtimeEnv,
+  record: CloudflareRealtimeSessionRecord
+): Promise<void> => {
+  const key = buildCloudflareRealtimeScopeStateKey(record);
+  const existing = parseRealtimeScopeState(await env.USER_SESSIONS.get(key, 'text'));
+  const records = existing.filter(
+    candidate => candidate.realtimeSessionId !== record.realtimeSessionId
+  );
+  records.push(record);
+  await writeRealtimeScopeState(env, record, records);
+};
+
+const removeRealtimeScopeState = async (
+  env: CloudflareRealtimeEnv,
+  record: CloudflareRealtimeSessionRecord
+): Promise<void> => {
+  const key = buildCloudflareRealtimeScopeStateKey(record);
+  const existing = parseRealtimeScopeState(await env.USER_SESSIONS.get(key, 'text'));
+  await writeRealtimeScopeState(
+    env,
+    record,
+    existing.filter(candidate => candidate.realtimeSessionId !== record.realtimeSessionId)
+  );
+};
+
 export const buildCloudflareRealtimeScopePrefix = (scope: CloudflareRealtimeScope): string => {
   if (!scope.workspaceId || !scope.chatSessionId || !scope.agentId) {
     return buildLegacyCloudflareRealtimeScopePrefix(scope);
@@ -335,12 +393,16 @@ export const storeCloudflareRealtimeSession = async (
       })
     );
   }
-  await Promise.all([...writes, cacheRealtimeSession(record)]);
+  await Promise.all([
+    ...writes,
+    cacheRealtimeSession(record),
+    upsertRealtimeScopeState(env, record),
+  ]);
   logRealtimeKvMetric({
     caller: 'realtime-session-update',
     flow: record.participantRole,
     keyPrefix: REALTIME_SESSION_KEY_PREFIX,
-    writes: writes.length,
+    writes: writes.length + 1,
     cache: 'not_applicable',
   });
 };
@@ -404,12 +466,16 @@ export const createCloudflareRealtimeSession = async (
   // Creating an SFU publisher session does not make it viewable. The active source index is
   // promoted only by storeCloudflareRealtimeSession after a local video track is registered, so
   // a half-started replacement can never hide the last ready publisher during a deploy.
-  await Promise.all([...writes, cacheRealtimeSession(record)]);
+  await Promise.all([
+    ...writes,
+    cacheRealtimeSession(record),
+    upsertRealtimeScopeState(env, record),
+  ]);
   logRealtimeKvMetric({
     caller: 'realtime-session-create',
     flow: record.participantRole,
     keyPrefix: REALTIME_SESSION_KEY_PREFIX,
-    writes: writes.length,
+    writes: writes.length + 1,
     cache: 'not_applicable',
   });
 };
@@ -474,7 +540,11 @@ export const deleteCloudflareRealtimeSession = async (
       }
     }
   }
-  await Promise.all([...deletes, evictCachedRealtimeSession(realtimeSessionId)]);
+  await Promise.all([
+    ...deletes,
+    evictCachedRealtimeSession(realtimeSessionId),
+    record ? removeRealtimeScopeState(env, record) : Promise.resolve(),
+  ]);
   logRealtimeKvMetric({
     caller: 'realtime-session-delete',
     flow: record?.participantRole ?? 'shared',
@@ -489,8 +559,24 @@ export const listCloudflareRealtimeSessionsForScope = async (
   env: CloudflareRealtimeEnv,
   scope: CloudflareRealtimeScope
 ): Promise<CloudflareRealtimeSessionRecord[]> => {
+  const stateKey = buildCloudflareRealtimeScopeStateKey(scope);
+  const snapshotRaw = await env.USER_SESSIONS.get(stateKey, 'text');
+  if (snapshotRaw !== null) {
+    const records = parseRealtimeScopeState(snapshotRaw).filter(record =>
+      scopeMatches(record, scope)
+    );
+    logRealtimeKvMetric({
+      caller: 'realtime-scope-query',
+      flow: 'shared',
+      keyPrefix: REALTIME_SCOPE_STATE_KEY_PREFIX,
+      reads: 1,
+      lists: 0,
+      cache: 'hit',
+    });
+    return records;
+  }
+
   const prefix = buildCloudflareRealtimeScopePrefix(scope);
-  const records: CloudflareRealtimeSessionRecord[] = [];
   const listed = await env.USER_SESSIONS.list({ prefix, limit: 1000 });
   const page = await Promise.all(
     selectRecentMembershipKeys(listed.keys, prefix).map(async key => {
@@ -503,16 +589,19 @@ export const listCloudflareRealtimeSessionsForScope = async (
       return record && scopeMatches(record, scope) ? record : null;
     })
   );
-  records.push(
-    ...page.filter((record): record is CloudflareRealtimeSessionRecord => Boolean(record))
+  const records = page.filter((record): record is CloudflareRealtimeSessionRecord =>
+    Boolean(record)
   );
+  if (records.length > 0) {
+    await writeRealtimeScopeState(env, scope, records);
+  }
   logRealtimeKvMetric({
     caller: 'realtime-scope-query',
     flow: 'shared',
     keyPrefix: REALTIME_SCOPE_KEY_PREFIX,
-    reads: records.length,
+    reads: records.length + 1,
     lists: 1,
-    cache: 'not_applicable',
+    cache: 'miss',
   });
   return records;
 };

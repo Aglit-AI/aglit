@@ -16,6 +16,7 @@ const mockAuthService = {
 jest.mock('../../services/authorization-service', () => {
   return {
     AuthorizationService: jest.fn().mockImplementation(() => mockAuthService),
+    createAuthorizationService: jest.fn(() => mockAuthService),
   };
 });
 

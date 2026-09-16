@@ -7,7 +7,10 @@
 
 import { Hono } from 'hono';
 import { UserInformationService } from '../core/services/user-information-service';
-import { AuthorizationService } from '../services/authorization-service';
+import {
+  AuthorizationService,
+  createAuthorizationService,
+} from '../services/authorization-service';
 import { SubscriptionService } from '../core/services/subscription-service';
 import { Plan, UpgradeSubscriptionRequest, CancelSubscriptionRequest } from '@aglit-ai/types';
 import type { DatadogMetricInput, DatadogMetricsEnv } from '../core/datadog-metrics';
@@ -29,6 +32,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
   USER_SESSIONS: KVNamespace;
+  SESSION_HMAC_SECRET?: string;
+  AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   SUBSCRIPTION_REGISTRY: KVNamespace;
   ENTERPRISE_SEATS?: KVNamespace;
   ENVIRONMENT: string;
@@ -238,7 +243,7 @@ const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 // Initialize services middleware
 app.use('*', async (c, next) => {
   const userService = new UserInformationService(c.env.USER_REGISTRY, c.env.EMAIL_TO_USER_ID);
-  const authService = new AuthorizationService(c.env.USER_SESSIONS);
+  const authService = createAuthorizationService(c.env);
   const subscriptionService = new SubscriptionService(
     c.env.SUBSCRIPTION_REGISTRY,
     c.env.STRIPE_SECRET_KEY,

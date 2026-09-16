@@ -34,7 +34,10 @@ import {
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
 import { SubscriptionService } from '../core/services/subscription-service';
 import { UserInformationService } from '../core/services/user-information-service';
-import { AuthorizationService } from '../services/authorization-service';
+import {
+  AuthorizationService,
+  createAuthorizationService,
+} from '../services/authorization-service';
 import {
   getEmailDomain,
   hasAglitInternalAdminAccess,
@@ -192,6 +195,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
   AGLIT_APP_REVIEW_LOGIN_CODE?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
+  SESSION_HMAC_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?: string;
   // FCM Push Notification configuration (Android)
   FCM_SERVICE_ACCOUNT_JSON?: string;
@@ -2779,7 +2783,7 @@ export const ensureUserManagementAuthServices = (c: WorkerContext): void => {
     return;
   }
   const userService = new UserInformationService(c.env.USER_REGISTRY, c.env.EMAIL_TO_USER_ID);
-  const authService = new AuthorizationService(c.env.USER_SESSIONS);
+  const authService = createAuthorizationService(c.env);
   c.set('userService', userService);
   c.set('authService', authService);
 };
@@ -4504,7 +4508,7 @@ app.post('/auth/email/verify-code', async c => {
       secure: isSecure,
       sameSite: 'Lax',
     });
-    const sessionCookie = `${authService.getSessionCookieName()}=${session.sessionId}; ${hostSessionOptions}`;
+    const sessionCookie = `${authService.getSessionCookieName()}=${authService.toSessionCookieValue(session)}; ${hostSessionOptions}`;
     const csrfCookie = `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${hostCsrfOptions}`;
     c.header('Set-Cookie', sessionCookie);
     c.header('Set-Cookie', csrfCookie, { append: true });
@@ -5664,7 +5668,7 @@ app.post('/create-with-oauth', async c => {
       secure: isSecure,
       sameSite: 'Lax',
     });
-    const sessionCookie = `${authService.getSessionCookieName()}=${session.sessionId}; ${hostSessionOptions}`;
+    const sessionCookie = `${authService.getSessionCookieName()}=${authService.toSessionCookieValue(session)}; ${hostSessionOptions}`;
     const csrfCookie = `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${hostCsrfOptions}`;
 
     infoLog('🍪 [OAuth] Setting session cookie:', sessionCookie);
@@ -5803,7 +5807,7 @@ app.post('/refresh-token', async c => {
       const isSecure = isSecureRequest(c.req.url);
       c.header(
         'Set-Cookie',
-        `${authService.getSessionCookieName()}=${session.sessionId}; ${authService.getSecureCookieOptions({ secure: isSecure, sameSite: 'Lax' })}`
+        `${authService.getSessionCookieName()}=${authService.toSessionCookieValue(session)}; ${authService.getSecureCookieOptions({ secure: isSecure, sameSite: 'Lax' })}`
       );
       c.header(
         'Set-Cookie',

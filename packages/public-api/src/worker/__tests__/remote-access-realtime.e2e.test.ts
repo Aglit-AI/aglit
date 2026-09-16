@@ -53,6 +53,7 @@ const mockAuthService = {
 
 jest.mock('../../services/authorization-service', () => ({
   AuthorizationService: jest.fn().mockImplementation(() => mockAuthService),
+  createAuthorizationService: jest.fn(() => mockAuthService),
 }));
 
 const base64EncodeBytes = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64');

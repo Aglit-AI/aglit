@@ -20,7 +20,10 @@ import {
   matchRemoteBrowserRoute,
 } from '@aglit-ai/types';
 import { UserInformationService } from '../../core/services/user-information-service';
-import { AuthorizationService } from '../../services/authorization-service';
+import {
+  AuthorizationService,
+  createAuthorizationService,
+} from '../../services/authorization-service';
 import {
   AGLIT_INTERNAL_ADMIN_EMAILS,
   hasAglitInternalAdminAccess,
@@ -3608,7 +3611,7 @@ const createScopedServiceMiddleware = (): MiddlewareHandler => {
   return async (c, next) => {
     const env = getRemoteEnv(c);
     const userService = new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID);
-    const authService = new AuthorizationService(env.USER_SESSIONS);
+    const authService = createAuthorizationService(env);
     c.set('userService', userService);
     c.set('authService', authService);
     await next();
@@ -3786,7 +3789,7 @@ const handleSessionSync = async (c: HonoRequestContext) => {
 
     const sameSitePolicy = env.ENVIRONMENT === 'production' ? 'Strict' : 'Lax';
 
-    const sessionCookie = `${authService.getSessionCookieName()}=${session.sessionId}; ${authService.getSecureCookieOptions(
+    const sessionCookie = `${authService.getSessionCookieName()}=${authService.toSessionCookieValue(session)}; ${authService.getSecureCookieOptions(
       {
         secure: isSecure,
         sameSite: sameSitePolicy,

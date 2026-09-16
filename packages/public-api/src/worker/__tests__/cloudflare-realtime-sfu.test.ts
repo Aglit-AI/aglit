@@ -287,7 +287,7 @@ describe('Cloudflare Realtime SFU adapter', () => {
       realtimeSessionId: 'viewer-session',
       participantRole: 'viewer',
     });
-    expect(putSpy).toHaveBeenCalledTimes(1);
+    expect(putSpy).toHaveBeenCalledTimes(2);
 
     putSpy.mockClear();
     await storeCloudflareRealtimeSession(env, {
@@ -298,7 +298,7 @@ describe('Cloudflare Realtime SFU adapter', () => {
       publisherLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
       tracks: [{ location: 'local', trackName: 'desktop' }],
     });
-    expect(putSpy).toHaveBeenCalledTimes(2);
+    expect(putSpy).toHaveBeenCalledTimes(3);
 
     await expect(
       listCloudflareRealtimeSessionsForSourceScope(env, {
@@ -344,8 +344,8 @@ describe('Cloudflare Realtime SFU adapter', () => {
 
     expect(sessions).toHaveLength(32);
     expect(sessions[0]).toMatchObject({ realtimeSessionId: 'viewer-session-59' });
-    expect(getSpy).toHaveBeenCalledTimes(32);
-    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(listSpy).not.toHaveBeenCalled();
+    expect(getSpy).toHaveBeenCalledTimes(1);
   });
 
   it('deletes publisher records and both scope indexes atomically', async () => {
@@ -409,8 +409,7 @@ describe('Cloudflare Realtime SFU adapter', () => {
     await expect(listCloudflareRealtimeSessionsForScope(env, scope)).resolves.toEqual([
       expect.objectContaining({ realtimeSessionId: 'scope-session', chatSessionId: 'chat-a' }),
     ]);
-    expect(listSpy).toHaveBeenCalledWith(expect.objectContaining({ prefix: scopePrefix }));
-    expect(listSpy.mock.calls.every(([options]) => Boolean(options?.prefix))).toBe(true);
+    expect(listSpy).not.toHaveBeenCalled();
     expect(env.USER_SESSIONS.store.has(`${scopePrefix}stale-session`)).toBe(true);
   });
 

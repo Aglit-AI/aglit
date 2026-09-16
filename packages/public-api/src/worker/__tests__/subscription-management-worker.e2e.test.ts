@@ -21,12 +21,15 @@ const subscriptionState = {
 const mockStripeConstructEventAsync = jest.fn<(...args: unknown[]) => Promise<any>>();
 
 jest.mock('../../services/authorization-service', () => {
+  const service = {
+    verifyGoogleApiAccessToken: jest.fn(async (token: string) =>
+      token ? authState.bearerUser : null
+    ),
+    toSessionCookieValue: jest.fn((session: { sessionId: string }) => session.sessionId),
+  };
   return {
-    AuthorizationService: jest.fn().mockImplementation(() => ({
-      verifyGoogleApiAccessToken: jest.fn(async (token: string) =>
-        token ? authState.bearerUser : null
-      ),
-    })),
+    AuthorizationService: jest.fn().mockImplementation(() => service),
+    createAuthorizationService: jest.fn(() => service),
   };
 });
 

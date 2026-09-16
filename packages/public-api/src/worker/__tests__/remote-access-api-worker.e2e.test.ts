@@ -43,6 +43,7 @@ const mockAuthService = {
   validateSession: jest.fn(async () => authState.session),
   validateCsrfToken: jest.fn(() => authState.csrfValid),
   storeSessionTokens: jest.fn(async () => undefined),
+  toSessionCookieValue: jest.fn((session: MockSession) => session.sessionId),
   verifyGoogleApiAccessToken: jest.fn(async (token: string) =>
     token
       ? {
@@ -58,6 +59,7 @@ const mockAuthService = {
 jest.mock('../../services/authorization-service', () => {
   return {
     AuthorizationService: jest.fn().mockImplementation(() => mockAuthService),
+    createAuthorizationService: jest.fn(() => mockAuthService),
   };
 });
 

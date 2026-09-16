@@ -1,4 +1,7 @@
-import { RemoteAuthenticationUnavailableError, remoteAuthenticationUnavailableResponse } from './remote-access/session-validation';
+import {
+  RemoteAuthenticationUnavailableError,
+  remoteAuthenticationUnavailableResponse,
+} from './remote-access/session-validation';
 /**
  * Main Public API Worker - Cloudflare Worker Entry Point
  *
@@ -70,6 +73,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   MODEL_WORKER_CF_ACCESS_CLIENT_ID?: string;
   MODEL_WORKER_CF_ACCESS_CLIENT_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
+  SESSION_HMAC_SECRET?: string;
   DEV_VITE_SERVER_URL?: string;
   DEV_REMOTE_ACCESS_ORIGIN?: string;
   DEV_REMOTE_ACCESS_DEVICE_ID?: string;
@@ -206,7 +210,10 @@ const authenticateManagedDeviceRealtimeRequest = async (
   const isManagedModelRequest =
     (method === 'GET' || method === 'POST') && pathname.startsWith('/api/models/');
   if (
-    (!routeMatch && !isDeviceConnectorRegistration && !isManagedNotificationDelivery && !isManagedModelRequest) ||
+    (!routeMatch &&
+      !isDeviceConnectorRegistration &&
+      !isManagedNotificationDelivery &&
+      !isManagedModelRequest) ||
     !c.req.header('x-aglit-request-signature')?.trim()
   ) {
     return false;
@@ -231,9 +238,10 @@ const authenticateManagedDeviceRealtimeRequest = async (
   const deviceAuth = await verifyThirdPartyDeviceRequest({
     request: c.req.raw,
     bodySha256: createHash('sha256').update(rawBody).digest('hex'),
-    expectedPath: isManagedNotificationDelivery || isManagedModelRequest
-      ? `${pathname}${new URL(c.req.url).search}`
-      : pathname,
+    expectedPath:
+      isManagedNotificationDelivery || isManagedModelRequest
+        ? `${pathname}${new URL(c.req.url).search}`
+        : pathname,
     env: c.env,
   });
   if (!deviceAuth.ok) {
@@ -254,9 +262,9 @@ const authenticateManagedDeviceRealtimeRequest = async (
     if (!c.env.AGLIT_ARTIFACTS) {
       return c.json({ error: 'model_replay_protection_unavailable' }, 503);
     }
-    const nonceKey = createHash('sha256').update(JSON.stringify([
-      deviceAuth.deviceId, c.req.header('x-aglit-request-nonce'),
-    ])).digest('hex');
+    const nonceKey = createHash('sha256')
+      .update(JSON.stringify([deviceAuth.deviceId, c.req.header('x-aglit-request-nonce')]))
+      .digest('hex');
     const claimed = await c.env.AGLIT_ARTIFACTS.put(`managed-model/nonces/${nonceKey}`, '1', {
       onlyIf: { etagDoesNotMatch: '*' },
     });
@@ -291,7 +299,10 @@ const requireParentApiAuth = createDefaultDenyAuthMiddleware(
   async (c, next) => {
     const employee = await authenticateEmployeeRequest(c.req.raw, c.env);
     if (employee instanceof Response) return employee;
-    if (employee) { c.set('employeeDelegation', employee); return next(); }
+    if (employee) {
+      c.set('employeeDelegation', employee);
+      return next();
+    }
     const managedDeviceAuth = await authenticateManagedDeviceRealtimeRequest(c);
     if (managedDeviceAuth instanceof Response) {
       return managedDeviceAuth;
@@ -459,8 +470,8 @@ app.use('*', async (c, next) => {
     // Explicit bootstrap/capability exceptions establish their credentials below.
     // In particular, session sync validates the submitted session + CSRF form before
     // cookies exist. Do not run a user-viewer check before that authentication step.
-    const isExplicitPublicRoute = PARENT_PUBLIC_API_ROUTES.some(route =>
-      route.method === c.req.method.toUpperCase() && route.pattern.test(url.pathname)
+    const isExplicitPublicRoute = PARENT_PUBLIC_API_ROUTES.some(
+      route => route.method === c.req.method.toUpperCase() && route.pattern.test(url.pathname)
     );
     if (!isExplicitPublicRoute && !c.get('employeeDelegation') && !c.get('managedDeviceAuth')) {
       const scopedDeviceIds = url.searchParams.getAll('deviceId');
@@ -475,9 +486,15 @@ app.use('*', async (c, next) => {
           if (separator >= 0) scopedDeviceIds.push(agentId.slice(separator + 1));
         }
         if (scopedDeviceIds.length === 0 && url.pathname.startsWith('/remote-access')) {
-          const deviceCookie = c.req.header('cookie')?.split(';')
-            .map(value => value.trim()).find(value => value.startsWith('aglit_chat_device_id='));
-          if (deviceCookie) scopedDeviceIds.push(decodeURIComponent(deviceCookie.slice('aglit_chat_device_id='.length)));
+          const deviceCookie = c.req
+            .header('cookie')
+            ?.split(';')
+            .map(value => value.trim())
+            .find(value => value.startsWith('aglit_chat_device_id='));
+          if (deviceCookie)
+            scopedDeviceIds.push(
+              decodeURIComponent(deviceCookie.slice('aglit_chat_device_id='.length))
+            );
         }
       } catch {
         deviceAuthorizationDenial = c.json({ error: 'invalid_device_scope' }, 400);
@@ -485,8 +502,13 @@ app.use('*', async (c, next) => {
         return;
       }
       const viewer = (c as Context).get('authenticatedUser') as { email?: string } | undefined;
-      if (scopedDeviceIds.some(deviceId => !isManagedDeviceViewerAuthorized(deviceId, viewer?.email))) {
-        deviceAuthorizationDenial = c.json({ error: 'device_forbidden' }, viewer?.email ? 403 : 401);
+      if (
+        scopedDeviceIds.some(deviceId => !isManagedDeviceViewerAuthorized(deviceId, viewer?.email))
+      ) {
+        deviceAuthorizationDenial = c.json(
+          { error: 'device_forbidden' },
+          viewer?.email ? 403 : 401
+        );
         c.res = deviceAuthorizationDenial;
         return;
       }
@@ -1038,7 +1060,10 @@ app.post('/auth/apple/callback', async c => {
     // The /auth/apple/callback route is handled by this Worker (for Apple's POST)
     // so we need to redirect to a path served by Cloudflare Pages (the SPA)
     const forwardedHost =
-      c.req.header('x-forwarded-host') || c.req.header('x-original-host') || c.req.header('host') || '';
+      c.req.header('x-forwarded-host') ||
+      c.req.header('x-original-host') ||
+      c.req.header('host') ||
+      '';
     const callbackHostname = forwardedHost.split(':')[0]?.trim().toLowerCase() || '';
     const origin = c.req.header('Origin') || c.req.header('Referer') || '';
     let originHostname = '';
@@ -1047,8 +1072,7 @@ app.post('/auth/apple/callback', async c => {
     } catch {
       originHostname = '';
     }
-    const isLocalDev =
-      isLocalDevHostname(callbackHostname) || isLocalDevHostname(originHostname);
+    const isLocalDev = isLocalDevHostname(callbackHostname) || isLocalDevHostname(originHostname);
     const redirectBase = isLocalDev ? getLocalAppPublicOrigin() : 'https://app.aglit.ai';
 
     return c.redirect(`${redirectBase}/?${redirectParams.toString()}`);

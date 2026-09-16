@@ -5,7 +5,10 @@
 import { Hono, type Context, type Next } from 'hono';
 
 import { UserInformationService } from '../core/services/user-information-service';
-import { AuthorizationService } from '../services/authorization-service';
+import {
+  AuthorizationService,
+  createAuthorizationService,
+} from '../services/authorization-service';
 import {
   canManageScopedMembership,
   canReviewJoinRequest,
@@ -57,6 +60,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
+  SESSION_HMAC_SECRET?: string;
+  AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
 }
 
 type WorkerContext = {
@@ -734,7 +739,7 @@ const resolveAuthContextActing = async (c: Context<WorkerContext>, authContext: 
 // Service initialization middleware
 app.use('*', async (c, next) => {
   c.set('userService', new UserInformationService(c.env.USER_REGISTRY, c.env.EMAIL_TO_USER_ID));
-  c.set('authService', new AuthorizationService(c.env.USER_SESSIONS));
+  c.set('authService', createAuthorizationService(c.env));
   await next();
 });
 

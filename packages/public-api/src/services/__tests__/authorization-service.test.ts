@@ -54,6 +54,43 @@ describe('AuthorizationService', () => {
     });
   });
 
+  it('validates signed session cookies without reading the session KV record', async () => {
+    const signingKey = 'test-session-hmac-key';
+    service = new AuthorizationService(kv as any, { sessionSigningKey: signingKey });
+    const user = { id: 'user-1', email: 'user@example.com' } as User;
+    const session = await service.createSession(user);
+    const cookieValue = service.toSessionCookieValue(session);
+    expect(cookieValue.startsWith('s1.')).toBe(true);
+
+    const getSpy = jest.spyOn(kv, 'get');
+    const validated = await service.validateSession(cookieValue);
+    expect(validated?.userId).toBe('user-1');
+    expect(validated?.csrfToken).toBe(session.csrfToken);
+    expect(getSpy).not.toHaveBeenCalledWith(`session:${session.sessionId}`, expect.anything());
+  });
+
+  it('rejects a tampered signed session cookie', async () => {
+    const signingKey = 'test-session-hmac-key';
+    service = new AuthorizationService(kv as any, { sessionSigningKey: signingKey });
+    const user = { id: 'user-1', email: 'user@example.com' } as User;
+    const session = await service.createSession(user);
+    const cookieValue = service.toSessionCookieValue(session);
+    const tampered = `${cookieValue.slice(0, -1)}${cookieValue.endsWith('a') ? 'b' : 'a'}`;
+
+    await expect(service.validateSession(tampered)).resolves.toBeNull();
+  });
+
+  it('rejects a signed session cookie after logout revoke', async () => {
+    const signingKey = 'test-session-hmac-key';
+    service = new AuthorizationService(kv as any, { sessionSigningKey: signingKey });
+    const user = { id: 'user-1', email: 'user@example.com' } as User;
+    const session = await service.createSession(user);
+    const cookieValue = service.toSessionCookieValue(session);
+    await service.invalidateSession(session.sessionId);
+
+    await expect(service.validateSession(cookieValue)).resolves.toBeNull();
+  });
+
   it('reuses the isolate session cache for repeated validations', async () => {
     const getSpy = jest.spyOn(kv, 'get');
     await kv.put(

@@ -137,48 +137,49 @@ const app = new Hono();
 app.route('/', userManagementApp);
 
 jest.mock('../../services/authorization-service', () => {
+  const service = {
+    getSessionCookieName: () => 'aglit_session_id',
+    getCsrfCookieName: () => 'aglit_csrf_token',
+    getCsrfCookieOptions: () => 'Path=/; HttpOnly',
+    getSecureCookieOptions: () => 'Path=/; HttpOnly; Secure',
+    extractSessionFromCookie: () => 'session-123',
+    extractCsrfFromCookie: () => 'csrf-token',
+    toSessionCookieValue: (session: { sessionId: string }) => session.sessionId,
+    validateCsrfToken: (expected: string | null | undefined, provided: string | null | undefined) =>
+      Boolean(expected) && expected === provided,
+    async validateSession() {
+      return {
+        sessionId: 'session-123',
+        userId: currentUserId,
+        email: currentUserEmail,
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        isValid: true,
+        csrfToken: 'csrf-token',
+      };
+    },
+    async invalidateSession() {
+      return true;
+    },
+    async verifyGoogleApiAccessToken() {
+      return null;
+    },
+    async exchangeCodeForToken() {
+      return null;
+    },
+    async refreshAccessToken() {
+      return null;
+    },
+    async storeSessionTokens() {
+      return;
+    },
+    async getSessionTokens() {
+      return null;
+    },
+  };
   return {
-    AuthorizationService: jest.fn().mockImplementation(() => ({
-      getSessionCookieName: () => 'aglit_session_id',
-      getCsrfCookieName: () => 'aglit_csrf_token',
-      getCsrfCookieOptions: () => 'Path=/; HttpOnly',
-      getSecureCookieOptions: () => 'Path=/; HttpOnly; Secure',
-      extractSessionFromCookie: () => 'session-123',
-      extractCsrfFromCookie: () => 'csrf-token',
-      validateCsrfToken: (
-        expected: string | null | undefined,
-        provided: string | null | undefined
-      ) => Boolean(expected) && expected === provided,
-      async validateSession() {
-        return {
-          sessionId: 'session-123',
-          userId: currentUserId,
-          email: currentUserEmail,
-          createdAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 60_000).toISOString(),
-          isValid: true,
-          csrfToken: 'csrf-token',
-        };
-      },
-      async invalidateSession() {
-        return true;
-      },
-      async verifyGoogleApiAccessToken() {
-        return null;
-      },
-      async exchangeCodeForToken() {
-        return null;
-      },
-      async refreshAccessToken() {
-        return null;
-      },
-      async storeSessionTokens() {
-        return;
-      },
-      async getSessionTokens() {
-        return null;
-      },
-    })),
+    AuthorizationService: jest.fn().mockImplementation(() => service),
+    createAuthorizationService: jest.fn(() => service),
   };
 });
 
