@@ -8512,6 +8512,8 @@ async function startManagedDeviceHealthSampler({
         platform: target.platform,
         ok: controllerAvailable,
         statusCode: result.statusCode || 0,
+        healthStatus: result.body?.status || null,
+        generationHealth: result.body?.generationHealth || null,
         buildFingerprint: result.actualBuildFingerprint || null,
         error: result.error || null,
         errorCode: result.errorCode || null,
