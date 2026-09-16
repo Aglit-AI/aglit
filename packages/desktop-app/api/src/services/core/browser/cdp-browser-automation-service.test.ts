@@ -109,6 +109,41 @@ describe('CdpBrowserAutomationService', () => {
     expect(keyEvents).toEqual([]);
   });
 
+  it.each(['Meta', 'Control'])(
+    'dispatches native paste then Escape in order for %s',
+    async modifier => {
+      const events: Array<{ type: string; key: string; commands?: string[] }> = [];
+
+      await CdpBrowserAutomationService.runCdpTypingSequence({
+        text: `<${modifier}+v><Escape>`,
+        dispatchKeyEvent: async params => {
+          events.push({ type: params.type, key: params.key, commands: params.commands });
+        },
+      });
+
+      expect(events).toEqual([
+        { type: 'rawKeyDown', key: 'V', commands: ['paste'] },
+        { type: 'keyUp', key: 'V', commands: undefined },
+        { type: 'rawKeyDown', key: 'Escape', commands: undefined },
+        { type: 'keyUp', key: 'Escape', commands: undefined },
+      ]);
+    }
+  );
+
+  it.each(['v', '<Meta+Shift+v>', '<Control+Alt+v>'])(
+    'does not turn %s into a plain native paste',
+    async text => {
+      const commands: string[][] = [];
+      await CdpBrowserAutomationService.runCdpTypingSequence({
+        text,
+        dispatchKeyEvent: async params => {
+          if (params.commands) commands.push(params.commands);
+        },
+      });
+      expect(commands).toEqual([]);
+    }
+  );
+
   it('sends an explicit CDP selectAll editing command before clearing', async () => {
     const events: Array<{ key: string; commands?: string[] }> = [];
 

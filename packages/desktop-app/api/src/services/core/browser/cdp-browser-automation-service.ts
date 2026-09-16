@@ -100,7 +100,7 @@ export class CdpBrowserAutomationService {
       '!': { code: 'Digit1', keyCode: 49 },
       '@': { code: 'Digit2', keyCode: 50 },
       '#': { code: 'Digit3', keyCode: 51 },
-      '$': { code: 'Digit4', keyCode: 52 },
+      $: { code: 'Digit4', keyCode: 52 },
       '%': { code: 'Digit5', keyCode: 53 },
       '^': { code: 'Digit6', keyCode: 54 },
       '&': { code: 'Digit7', keyCode: 55 },
@@ -527,10 +527,17 @@ export class CdpBrowserAutomationService {
     }
 
     const modifierMask = this.getModifierMask(modifiers);
+    const shortcutKey = keyDef.key.toLowerCase();
+    const editingCommand =
+      shortcutKey === 'a' ? 'selectAll' : shortcutKey === 'v' ? 'paste' : undefined;
+    // CDP key events need an explicit native editing command to produce a
+    // clipboard paste event, just as Select All needs its native command.
     const editingCommands =
-      keyDef.key.toLowerCase() === 'a' &&
-      (modifiers.includes('Meta') || modifiers.includes('Control'))
-        ? ['selectAll']
+      editingCommand &&
+      (modifiers.includes('Meta') || modifiers.includes('Control')) &&
+      (editingCommand === 'selectAll' ||
+        (!modifiers.includes('Alt') && !modifiers.includes('Shift')))
+        ? [editingCommand]
         : undefined;
     await dispatchKeyEvent({
       type: 'rawKeyDown',
