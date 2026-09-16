@@ -3821,6 +3821,27 @@ function buildManagedMacBundleArtifacts({
     if (!fs.existsSync(distIndexHtml)) {
       log('Running build-ui because dist/index.html is missing after clean:dist.');
     }
+    // build:ui runs export:defaults, which imports compiled workspace package entrypoints.
+    // A committed-source tree excludes gitignored dist, so skip-if-unchanged workspace
+    // pruning cannot leave enterprise-workspace without dist/src/index.js.
+    const missingWorkspaceProjects = [
+      {
+        project: '@aglit-ai/aglit-workspace',
+        marker: path.join(REPO_ROOT, 'packages/aglit-workspace/dist/src/index.js'),
+      },
+      {
+        project: '@aglit-ai/enterprise-workspace',
+        marker: path.join(REPO_ROOT, 'packages/enterprise-workspace/dist/src/index.js'),
+      },
+    ]
+      .filter(entry => !fs.existsSync(entry.marker))
+      .map(entry => entry.project);
+    if (missingWorkspaceProjects.length > 0) {
+      log(
+        `Materializing workspace packages required by build-ui because compiled output is missing: ${missingWorkspaceProjects.join(', ')}`
+      );
+      runManagedWorkspacePackageBuilds({ projects: missingWorkspaceProjects, env });
+    }
     runManagedUiBuild({
       env,
       cwd: DESKTOP_APP_DIR,
@@ -11424,9 +11445,14 @@ async function main() {
         verifyManagedBundleIsolation(payloadsByPlatform.mac.sourceApp);
       }
 
+      // Direct SSH host transfer is the default. R2 latest.zip fan-out is opt-in: it adds a
+      // multi-minute upload before hosts can start, and the updater feed is a separate consumer.
       const shouldPublishManagedMacSecureFeed =
-        !managedUnpackedRuntimeOnly ||
-        (process.env.AGLIT_MANAGED_FAST_PUBLISH_SECURE_FEED || '').trim() === '1';
+        (
+          process.env.AGLIT_MANAGED_PUBLISH_SECURE_FEED ||
+          process.env.AGLIT_MANAGED_FAST_PUBLISH_SECURE_FEED ||
+          ''
+        ).trim() === '1';
       let preparedManagedMacSecureArtifact = null;
       if (
         shouldPublishManagedMacSecureFeed &&
@@ -11478,7 +11504,7 @@ async function main() {
         publishManagedMacSecureReleasePointers(preparedManagedMacSecureArtifact);
       } else if (payloadsByPlatform.mac?.sourceApp && !shouldPublishManagedMacSecureFeed) {
         log(
-          'Skipping managed macOS secure update feed publish for fast runtime-only rollout. Set AGLIT_MANAGED_FAST_PUBLISH_SECURE_FEED=1 to publish it.'
+          'Skipping managed macOS R2 latest.zip / update-feed publish. Direct host transfer is the default. Set AGLIT_MANAGED_PUBLISH_SECURE_FEED=1 to upload the private feed.'
         );
       }
       const managedRegistryChanged =
