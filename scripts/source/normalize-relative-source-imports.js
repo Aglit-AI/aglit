@@ -31,6 +31,7 @@ const IGNORED_FILE_SUFFIXES = [
   path.join('packages', 'model-proxy-service', 'src', 'server.ts'),
   path.join('packages', 'model-proxy-service', 'scripts', 'glm-fallback.test.ts'),
   path.join('packages', 'model-proxy-service', 'scripts', 'smoke.ts'),
+  path.join('packages', 'model-proxy-service', 'scripts', 'provider-fallback.test.ts'),
   path.join('packages', 'public-api', 'scripts', 'smoke-model-proxy.ts'),
 ];
 

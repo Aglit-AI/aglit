@@ -32,6 +32,8 @@ processes exit and a newer unpromoted bundle exists. If a selected archive is mi
 or empty, retention stops before deleting any alternatives. This is a containment
 check, not evidence identifying the process that originally removed an archive.
 It does not restore deleted bytes or authorize rollback to another version.
+Generation copies that start from a physical `app.asar` must finish with a nonempty
+physical archive; an incomplete clone retries `ditto` and then fails closed.
 Both managed rollout adapters require `immutableBundleRecoveryVersion >= 2` (physical archive checks under Electron) from
 the existing supervisor capability contract. An older controller remains subject
 to the existing explicit maintenance gate; a runtime-only promotion cannot claim
@@ -49,9 +51,10 @@ flowchart TD
 ```
 
 Validation for this repair uses a focused supervisor typecheck/build and managed
-script syntax checks. Per the task's validation constraint, it adds or changes no
-unit tests. Real crash recovery with an original proxied session remains a separate
-acceptance gate; compiler and syntax checks do not prove that journey.
+script syntax checks plus retention tests for a missing selected archive and for
+current-marker protection after process exit when a newer unpromoted bundle exists.
+Real crash recovery with an original proxied session remains a separate acceptance
+gate; compiler and syntax checks do not prove that journey.
 
 ### Prepared candidates and control authorization
 

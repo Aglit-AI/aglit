@@ -857,6 +857,7 @@ export const countLiveProviderSessionsOwnedByGeneration = (
       return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 0 : 1;
     }
   }
+  const ownerPids = new Set(listProcessTreePids(generation.pid));
   const matchedStreams = new Set<string>();
   for (const rawSessionId of ownedSessionCandidates) {
     const sessionId = rawSessionId.trim();
@@ -876,10 +877,12 @@ export const countLiveProviderSessionsOwnedByGeneration = (
       };
       const ownerProcessPid = Number(record.ownerProcessPid);
       const providerPid = Number(record.pid);
+      const ownerMatches = Number.isFinite(ownerProcessPid) && ownerPids.has(ownerProcessPid);
+      const providerOwned =
+        Number.isFinite(providerPid) && ownerPids.has(providerPid) && isPidAlive(providerPid);
       if (
-        ownerProcessPid === generation.pid &&
-        Number.isFinite(providerPid) &&
-        isPidAlive(providerPid)
+        (ownerMatches && Number.isFinite(providerPid) && isPidAlive(providerPid)) ||
+        providerOwned
       ) {
         matchedStreams.add(
           typeof record.streamId === 'string' && record.streamId.trim()
@@ -904,6 +907,14 @@ export const shouldRetainGenerationForWebRtcReplacement = (
   !force &&
   generation.requiresReplacementWebRtcPeer === true &&
   (generation.connectedWebRtcPeerSessionIds?.length ?? 0) > 0;
+
+export const shouldRetainGenerationForPinnedSessions = (
+  generationId: string,
+  sessionPins: Record<string, string>,
+  force = false
+): boolean =>
+  !force &&
+  Object.values(sessionPins).some(pinnedGenerationId => pinnedGenerationId === generationId);
 
 const isGenerationProcessAlive = (generation: RuntimeGeneration | undefined): boolean => {
   if (!generation) {
@@ -1402,9 +1413,27 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
             fs.existsSync(path.join(sourcePath, relativePath)) &&
             !fs.existsSync(path.join(tempPath, relativePath))
         );
-        if (incompleteClone) {
+        // Electron's patched fs treats a physical app.asar as a directory. Use the
+        // unpatched filesystem so a clone cannot drop the only launchable archive.
+        const diskFs: typeof fs = process.versions.electron ? require('original-fs') : fs;
+        const sourceArchive = path.join(sourcePath, 'Contents', 'Resources', 'app.asar');
+        const destArchive = path.join(tempPath, 'Contents', 'Resources', 'app.asar');
+        const sourceArchiveStat = diskFs.statSync(sourceArchive, { throwIfNoEntry: false });
+        const archiveMissing = (): boolean => {
+          if (!sourceArchiveStat?.isFile() || sourceArchiveStat.size === 0) {
+            return false;
+          }
+          const destArchiveStat = diskFs.statSync(destArchive, { throwIfNoEntry: false });
+          return !destArchiveStat?.isFile() || destArchiveStat.size === 0;
+        };
+        if (incompleteClone || archiveMissing()) {
           await removePathRecursive(tempPath);
           await runProcess('/usr/bin/ditto', [sourcePath, tempPath], { timeoutMs: 300_000 });
+        }
+        if (archiveMissing()) {
+          throw new Error(
+            `Generation application archive is missing or empty after copy: ${destArchive}`
+          );
         }
       }
     } else if (process.platform === 'win32') {
@@ -6566,6 +6595,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         continue;
       }
       if (shouldRetainGenerationForWebRtcReplacement(generation, force)) {
+        continue;
+      }
+      if (shouldRetainGenerationForPinnedSessions(generation.id, this.state.sessionPins, force)) {
+        console.info('[ProviderOwnership] retirement-deferred-pinned-session', {
+          timestamp: new Date().toISOString(),
+          generationId: generation.id,
+          generationPid: generation.pid,
+          pinnedSessionCount: Object.values(this.state.sessionPins).filter(
+            pinnedGenerationId => pinnedGenerationId === generation.id
+          ).length,
+        });
         continue;
       }
 

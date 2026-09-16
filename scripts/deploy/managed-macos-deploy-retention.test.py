@@ -36,6 +36,9 @@ class RetentionTest(unittest.TestCase):
         path = self.root / "generations" / ("deploy-" + date + "-120000-dev-base")
         (path / "Aglit AI.app/Contents/MacOS").mkdir(parents=True)
         (path / "Aglit AI.app/Contents/MacOS/Aglit AI").write_text("binary")
+        resources = path / "Aglit AI.app/Contents/Resources"
+        resources.mkdir(parents=True, exist_ok=True)
+        (resources / "app.asar").write_bytes(b"archive")
         os.utime(path, (mtime, mtime))
         return path
 
@@ -184,6 +187,28 @@ class RetentionTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.run_prune()
         self.assertTrue(self.old.exists())
+
+    def test_missing_or_empty_selected_archive_aborts_without_deleting(self):
+        archive = self.active / "Aglit AI.app/Contents/Resources/app.asar"
+        archive.unlink()
+        with self.assertRaisesRegex(RuntimeError, "Selected deployment archive is missing or empty"):
+            self.run_prune()
+        self.assertTrue(self.old.exists())
+        self.assertTrue(self.active.exists())
+        archive.write_bytes(b"")
+        with self.assertRaisesRegex(RuntimeError, "Selected deployment archive is missing or empty"):
+            self.run_prune()
+        self.assertTrue(self.old.exists())
+
+    def test_current_marker_survives_process_exit_with_newer_unpromoted_bundle(self):
+        newer = self.generation("20260910", 3)
+        result = self.run_prune()
+        reasons = {record["generation"]: record.get("reason") for record in result}
+        self.assertFalse(self.old.exists())
+        self.assertTrue(self.active.exists())
+        self.assertTrue(newer.exists())
+        self.assertEqual(reasons[self.active.name], "current-marker")
+        self.assertEqual(reasons[newer.name], "newest-generation")
 
     def test_deploy_lock_blocks_collection(self):
         (self.root / ".guest-deploy-lock-dev").mkdir()
