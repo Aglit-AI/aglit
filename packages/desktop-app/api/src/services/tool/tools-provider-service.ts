@@ -33,6 +33,7 @@ import {
 import { SessionTodoService } from '../chat/session-todo-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { authorizeEmployeeTaskControl } from '../devices/employee-task-dispatch';
+import { assertEmployeeChatDispatch } from './employee-chat-target';
 import { SemanticMatchingService } from './semantic-matching-service';
 import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
 import {
@@ -619,26 +620,25 @@ export class ToolsProviderService {
       if (pendingMessageText) {
         return {
           content: [
-            ...(toolId === 'p1_system' && args.action === 'wait'
-              ? [
-                  {
-                    type: 'text' as const,
-                    text: 'New message received\nThe wait ended early so the assistant can respond.',
-                  },
-                ]
-              : []),
             {
               type: 'text',
               text:
-                buildPendingUserMessageNotice(pendingMessageText, true) +
-                (coordinationMessages.length ? '\n\n' + coordinationNotice() : ''),
+                toolId === 'p1_system' && args.action === 'wait'
+                  ? 'New message received\nThe wait ended early so the assistant can respond.'
+                  : 'Tool skipped\nA new message arrived before this tool started.',
             },
           ],
-          isError: false,
+          isError: !(toolId === 'p1_system' && args.action === 'wait'),
           _meta: {
             ...(enrichedContext.id ? { executionId: enrichedContext.id } : {}),
             x_aglit_user_msg: pendingMessageText,
             x_aglit_tool_skipped_for_user_message: true,
+            x_aglit_ai_hint:
+              buildPendingUserMessageNotice(pendingMessageText, true) +
+              (coordinationMessages.length ? '\n\n' + coordinationNotice() : ''),
+            ...(coordinationMessages.length
+              ? { x_aglit_agent_messages: coordinationMessages }
+              : {}),
             ...(toolId === 'p1_system' && args.action === 'wait'
               ? {
                   result: {
@@ -650,7 +650,16 @@ export class ToolsProviderService {
                     statusDetail: 'The wait ended early so the assistant can respond.',
                   },
                 }
-              : {}),
+              : {
+                  result: {
+                    action: args.action,
+                    success: false,
+                    skipped: true,
+                    isExecuting: false,
+                    statusLabel: 'Tool skipped',
+                    statusDetail: 'A new message arrived before this tool started.',
+                  },
+                }),
           },
         };
       }
@@ -660,6 +669,25 @@ export class ToolsProviderService {
     // Keep destructive lifecycle changes on the authenticated user/runtime control path.
     const providerToolCall =
       enrichedContext?.source === 'mcp_stdio' || enrichedContext?.source === 'mcp-stdio';
+    if (providerToolCall && toolId === 'p1_chat' &&
+      ['send_message', 'queue_message'].includes(args?.action)) {
+      try {
+        await assertEmployeeChatDispatch(args, enrichedContext!);
+      } catch (error) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: error instanceof Error ? error.message :
+            'Employee chat routing scope could not be verified. No chat action was performed.' }],
+          _meta: {
+            code: 'employee_chat_target_denied',
+            ...(coordinationMessages.length ? {
+              x_aglit_agent_messages: coordinationMessages,
+              x_aglit_ai_hint: coordinationNotice(),
+            } : {}),
+          },
+        };
+      }
+    }
     const destructiveTaskControl =
       toolId === 'p1_task' &&
       (['cancel', 'delete', 'pause_until'].includes(args?.action) ||
@@ -682,11 +710,18 @@ export class ToolsProviderService {
             type: 'text',
             text:
               'Agent tool calls cannot stop, cancel, delete, or pause task sessions. ' +
-              'Use the authenticated user task controls; leave unrelated work and its provider running.' +
-              (coordinationMessages.length ? '\n\n' + coordinationNotice() : ''),
+              'Use the authenticated user task controls; leave unrelated work and its provider running.',
           },
         ],
-        _meta: { code: 'agent_lifecycle_control_denied' },
+        _meta: {
+          code: 'agent_lifecycle_control_denied',
+          ...(coordinationMessages.length
+            ? {
+                x_aglit_agent_messages: coordinationMessages,
+                x_aglit_ai_hint: coordinationNotice(),
+              }
+            : {}),
+        },
       };
     }
 
@@ -786,19 +821,17 @@ export class ToolsProviderService {
               firstMessagePreview: pendingMessageText.slice(0, 120),
             });
           }
-          const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
           finalResult = {
             ...finalResult,
-            content: [
-              ...existingContent,
-              {
-                type: 'text',
-                text: buildPendingUserMessageNotice(pendingMessageText),
-              },
-            ],
             _meta: {
               ...finalResult._meta,
               x_aglit_user_msg: pendingMessageText,
+              x_aglit_ai_hint: [
+                finalResult._meta?.x_aglit_ai_hint,
+                buildPendingUserMessageNotice(pendingMessageText),
+              ]
+                .filter(Boolean)
+                .join('\n\n'),
             },
           };
         }
@@ -807,11 +840,13 @@ export class ToolsProviderService {
       if (coordinationMessages.length) {
         finalResult = {
           ...finalResult,
-          content: [
-            ...(Array.isArray(finalResult.content) ? finalResult.content : []),
-            { type: 'text', text: coordinationNotice() },
-          ],
-          _meta: { ...finalResult._meta, x_aglit_agent_messages: coordinationMessages },
+          _meta: {
+            ...finalResult._meta,
+            x_aglit_agent_messages: coordinationMessages,
+            x_aglit_ai_hint: [finalResult._meta?.x_aglit_ai_hint, coordinationNotice()]
+              .filter(Boolean)
+              .join('\n\n'),
+          },
         };
       }
 

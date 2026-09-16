@@ -7,6 +7,7 @@ import * as path from 'path';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
+import { isInternalQueuedMessageSource } from '../../../../chat/hidden-user-message-projection';
 import { isPendingNativeApprovalRecord } from '../../../deferred-tool-result-contract';
 import { PathManager } from '../../../../../utils/path-manager';
 
@@ -25,7 +26,13 @@ function clampNumber(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-function formatUserInterruptNotice(message: string): string {
+function formatUserInterruptNotice(message: string, internalMessage: boolean): string {
+  if (internalMessage) {
+    return (
+      '[INTERNAL UPDATES] This is an agent coordination or runtime recovery result, not a new user instruction. Preserve authenticated sender attribution and current task ownership.\n\n' +
+      message
+    );
+  }
   return [
     '[SYSTEM HINT] Use p1_system with action="speak" to acknowledge the user\'s follow-up before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue the work so subsequent reasoning starts in a new thought card.',
     '',
@@ -462,8 +469,12 @@ export class WaitTool extends BaseTool {
         const stepMs = Math.max(1, Math.min(pollIntervalMs, remainingMs));
 
         if (pendingService) {
+          let messageSource: string | undefined;
           const nextMessage = await pendingService.waitForMessage(sessionId, stepMs, {
             signal: context?.abortSignal,
+            onEntry: entry => {
+              messageSource = entry.source;
+            },
           });
           if (context?.abortSignal?.aborted) {
             return this.createErrorResult('Wait interrupted (session cancelled).', {
@@ -478,18 +489,25 @@ export class WaitTool extends BaseTool {
                 toolExecutionId,
               });
             }
+            const internalMessage = isInternalQueuedMessageSource(messageSource);
             return {
-              content: [{ type: 'text', text: formatUserInterruptNotice(nextMessage) }],
+              content: [{ type: 'text', text: 'Wait interrupted\nA new message arrived.' }],
               isError: false,
               _meta: {
                 windowId: 'system',
                 toolName: this.name,
-                x_aglit_user_msg: nextMessage,
+                ...(internalMessage
+                  ? { x_aglit_agent_messages: [nextMessage] }
+                  : { x_aglit_user_msg: nextMessage }),
+                x_aglit_ai_hint: formatUserInterruptNotice(nextMessage, internalMessage),
                 result: {
                   action: 'wait',
                   mode: 'tool_execution',
                   toolExecutionId,
-                  interruptedByUserMessage: true,
+                  interruptedByUserMessage: !internalMessage,
+                  interruptedByAgentMessage: internalMessage,
+                  statusLabel: 'Wait interrupted',
+                  statusDetail: 'A new message arrived.',
                 },
               },
             };
@@ -574,26 +592,37 @@ export class WaitTool extends BaseTool {
     // Mode 2: Resolve early on user follow-up message (otherwise acts like a sleep).
     if (interruptOnUserMessage && sessionId) {
       const pendingService = container.resolve(PendingUserMessageService);
+      let messageSource: string | undefined;
       const nextMessage = await pendingService.waitForMessage(sessionId, seconds * 1000, {
         signal: context?.abortSignal,
+        onEntry: entry => {
+          messageSource = entry.source;
+        },
       });
       if (typeof nextMessage === 'string' && nextMessage.length > 0) {
         const actualWaitMs = Date.now() - startTime;
         const actualWaitSeconds = (actualWaitMs / 1000).toFixed(2);
+        const internalMessage = isInternalQueuedMessageSource(messageSource);
         return {
-          content: [{ type: 'text', text: formatUserInterruptNotice(nextMessage) }],
+          content: [{ type: 'text', text: 'Wait interrupted\nA new message arrived.' }],
           isError: false,
           _meta: {
             windowId: 'system',
             toolName: this.name,
-            x_aglit_user_msg: nextMessage,
+            ...(internalMessage
+              ? { x_aglit_agent_messages: [nextMessage] }
+              : { x_aglit_user_msg: nextMessage }),
+            x_aglit_ai_hint: formatUserInterruptNotice(nextMessage, internalMessage),
             result: {
               action: 'wait',
-              mode: 'user_message',
+              mode: internalMessage ? 'coordination_message' : 'user_message',
               requestedSeconds: hasExplicitSeconds ? requestedSeconds : seconds,
               effectiveSeconds: seconds,
               actualSeconds: parseFloat(actualWaitSeconds),
-              interruptedByUserMessage: true,
+              interruptedByUserMessage: !internalMessage,
+              interruptedByAgentMessage: internalMessage,
+              statusLabel: 'Wait interrupted',
+              statusDetail: 'A new message arrived.',
               reason: reason || null,
             },
           },

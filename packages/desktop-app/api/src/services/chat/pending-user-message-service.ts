@@ -251,7 +251,7 @@ interface PendingUserMessageOptions {
 interface PendingUserMessageHMRState {
   pendingMessages: Map<string, PendingUserMessageEntry[]>;
   lastQueuedAt: Map<string, number>;
-  pendingWaiters: Map<string, Set<(message: string) => void>>;
+  pendingWaiters: Map<string, Set<(message: string, entry?: PendingUserMessageEntry) => void>>;
   lastDeliveredAt: Map<string, number>;
   lastDeliveredMessageChars: Map<string, number>;
   lastDeliveredDisplayMessage: Map<string, string>;
@@ -266,7 +266,10 @@ if (!globalAny[HMR_STATE_KEY]) {
   globalAny[HMR_STATE_KEY] = {
     pendingMessages: new Map<string, PendingUserMessageEntry[]>(),
     lastQueuedAt: new Map<string, number>(),
-    pendingWaiters: new Map<string, Set<(message: string) => void>>(),
+    pendingWaiters: new Map<
+      string,
+      Set<(message: string, entry?: PendingUserMessageEntry) => void>
+    >(),
     lastDeliveredAt: new Map<string, number>(),
     lastDeliveredMessageChars: new Map<string, number>(),
     lastDeliveredDisplayMessage: new Map<string, string>(),
@@ -388,14 +391,15 @@ export class PendingUserMessageService {
     if (waiters && waiters.size > 0) {
       this.lastQueuedAt.set(sessionId, queuedAt);
       this.pendingWaiters.delete(sessionId);
-      this.recordDeliveredMeta(sessionId, {
+      const entry: PendingUserMessageEntry = {
         message: trimmed,
         displayMessage: options?.displayMessage,
         hiddenFromConversation: options?.hiddenFromConversation,
         source: options?.source,
         idempotencyKey: options?.idempotencyKey,
-      });
-      waiters.forEach(resolve => resolve(trimmed));
+      };
+      this.recordDeliveredMeta(sessionId, entry);
+      waiters.forEach(resolve => resolve(trimmed, entry));
       console.log(
         `⏱️ [PendingUserMessage] Delivered immediately session=${sessionId} messageChars=${trimmed.length}`
       );
@@ -483,14 +487,15 @@ export class PendingUserMessageService {
       const trimmed = message.trim();
       this.pendingWaiters.delete(sessionId);
       this.lastQueuedAt.set(sessionId, Date.now());
-      this.recordDeliveredMeta(sessionId, {
+      const entry: PendingUserMessageEntry = {
         message: trimmed,
         displayMessage: options?.displayMessage,
         hiddenFromConversation: options?.hiddenFromConversation,
         source: options?.source,
         idempotencyKey: options?.idempotencyKey,
-      });
-      waiters.forEach(resolve => resolve(trimmed));
+      };
+      this.recordDeliveredMeta(sessionId, entry);
+      waiters.forEach(resolve => resolve(trimmed, entry));
       if (DEBUG_REJECTION_REASON && options?.source === 'tool_rejection_reason') {
         console.log('🔎 [RejectionReason] tryDeliverToWaiter delivered', {
           sessionId,
@@ -763,21 +768,24 @@ export class PendingUserMessageService {
   async waitForMessage(
     sessionId: string,
     timeoutMs: number,
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; onEntry?: (entry: PendingUserMessageEntry) => void }
   ): Promise<string | null> {
     if (!sessionId || options?.signal?.aborted) {
       return null;
     }
-    const existing = this.consumePending(sessionId);
+    const existing = this.consumePendingEntry(sessionId);
     if (existing) {
-      return existing;
+      options?.onEntry?.(existing);
+      return existing.message;
     }
 
     return await new Promise<string | null>(resolve => {
       let timeoutHandle: NodeJS.Timeout | null = null;
       let pollHandle: NodeJS.Timeout | null = null;
       let settled = false;
-      const waiters = this.pendingWaiters.get(sessionId) ?? new Set<(message: string) => void>();
+      const waiters =
+        this.pendingWaiters.get(sessionId) ??
+        new Set<(message: string, entry?: PendingUserMessageEntry) => void>();
 
       const finalize = (value: string | null) => {
         if (settled) {
@@ -802,7 +810,11 @@ export class PendingUserMessageService {
       };
 
       const handleAbort = () => finalize(null);
-      const resolver = (message: string) => finalize(message);
+      const resolver = (message: string, entry?: PendingUserMessageEntry) => {
+        if (settled) return;
+        if (entry) options?.onEntry?.(entry);
+        finalize(message);
+      };
       waiters.add(resolver);
       this.pendingWaiters.set(sessionId, waiters);
 
@@ -814,8 +826,8 @@ export class PendingUserMessageService {
 
       if (this.durableStore.enabled) {
         pollHandle = setInterval(() => {
-          const pending = this.consumePending(sessionId);
-          if (pending) finalize(pending);
+          const pending = this.consumePendingEntry(sessionId);
+          if (pending) resolver(pending.message, pending);
         }, DURABLE_POLL_INTERVAL_MS);
         pollHandle.unref?.();
       }
