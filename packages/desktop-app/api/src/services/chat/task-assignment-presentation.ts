@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { projectEmployeeRosterPresentation } from './employee-roster-presentation';
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -15,6 +16,7 @@ const strings = (value: unknown, keys: string[]) =>
 
 /** Bounded backend presentation, excluding nested results, task prompts, and requester data. */
 export function projectTaskAssignmentPresentation(meta: unknown): Record<string, unknown> {
+  const roster = projectEmployeeRosterPresentation(meta);
   const employeeTask = record(record(meta).employeeTask);
   const handoff = strings(employeeTask.handoff, [
     'task_id',
@@ -22,7 +24,7 @@ export function projectTaskAssignmentPresentation(meta: unknown): Record<string,
     'manager_name',
     'employee_name',
   ]);
-  if (!handoff.task_id) return {};
+  if (!handoff.task_id) return roster;
   const employee = strings(employeeTask.employee, [
     'chatPath',
     'agentId',
@@ -44,6 +46,7 @@ export function projectTaskAssignmentPresentation(meta: unknown): Record<string,
     employee.sessionId = legacySessionId;
   }
   return {
+    ...roster,
     employeeTask: {
       handoff,
       employeeDisplayName: strings(employeeTask, ['employeeDisplayName']).employeeDisplayName,
@@ -63,8 +66,9 @@ export async function readTaskAssignmentPresentation(options: {
 }): Promise<Record<string, unknown>> {
   if (
     options.toolName !== 'p1_task' ||
-    !['create', 'run', 'continue'].includes(String(options.arguments.action)) ||
-    typeof options.arguments.employee_id !== 'string' ||
+    (options.arguments.action !== 'list_employees' &&
+      (!['create', 'run', 'continue'].includes(String(options.arguments.action)) ||
+        typeof options.arguments.employee_id !== 'string')) ||
     !options.toolUseFilePath ||
     !/^[A-Za-z0-9_-]+$/.test(options.executionId)
   )

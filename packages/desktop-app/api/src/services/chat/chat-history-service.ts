@@ -3997,10 +3997,15 @@ ${toolsList}
               ? entryMetadata.toolUseFilePath
               : undefined;
           if (
-            !toolRecord.metadata?.employeeTask ||
+            (toolRecord.arguments.action === 'list_employees'
+              ? !toolRecord.metadata?.employeeRoster
+              : !toolRecord.metadata?.employeeTask) ||
             (toolRecord.arguments.action === 'run' &&
-              !(toolRecord.metadata.employeeTask as { employee?: { sessionId?: string } }).employee
-                ?.sessionId)
+              !(
+                toolRecord.metadata?.employeeTask as
+                  | { employee?: { sessionId?: string } }
+                  | undefined
+              )?.employee?.sessionId)
           ) {
             const assignment = await readTaskAssignmentPresentation({
               sessionPath,

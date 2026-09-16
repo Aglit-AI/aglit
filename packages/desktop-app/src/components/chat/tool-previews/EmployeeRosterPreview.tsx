@@ -35,7 +35,12 @@ export function readEmployeeRoster(value: unknown, depth = 0): Record<string, un
   if (depth > 4) return null;
   if (typeof value === 'string') {
     try {
-      return readEmployeeRoster(JSON.parse(value), depth + 1);
+      const prefix = 'Tool execution successful:';
+      const payload = value.trim();
+      return readEmployeeRoster(
+        JSON.parse(payload.startsWith(prefix) ? payload.slice(prefix.length).trim() : payload),
+        depth + 1
+      );
     } catch {
       return null;
     }
@@ -45,6 +50,8 @@ export function readEmployeeRoster(value: unknown, depth = 0): Record<string, un
   if (data.action === 'list_employees' && data.success === true && Array.isArray(data.employees))
     return data;
   const candidates = [
+    data.employeeRoster,
+    record(data._meta)?.result,
     data.result,
     data.data,
     data.structuredContent,
@@ -76,22 +83,22 @@ function EmployeeCard({
   const tasks = records(snapshotTasks ?? employee.delegated_tasks);
   const devices = records(employee.registered_devices);
   return (
-    <article className="min-w-0 rounded-xl border border-slate-700/60 bg-slate-900/40 p-3">
+    <article className="min-w-0 rounded-xl border border-border bg-muted/20 p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h4 className="min-w-0 break-words text-sm font-semibold text-slate-100">
+        <h4 className="min-w-0 break-words text-sm font-semibold text-foreground">
           {text(employee.name) ?? 'Employee name unavailable'}
         </h4>
-        <span className="text-xs text-slate-400">{relationship}</span>
+        <span className="text-xs text-muted-foreground">{relationship}</span>
       </div>
-      <p className="mt-1 line-clamp-3 break-words text-xs text-slate-300">
+      <p className="mt-1 line-clamp-3 break-words text-xs text-foreground">
         {text(employee.description) ?? 'Role not provided'}
       </p>
-      <div className="mt-3 space-y-1 text-xs text-slate-300">
+      <div className="mt-3 space-y-1 text-xs text-foreground">
         {devices.length ? (
           devices.map((assigned, index) => (
             <p key={index} className="break-words">
               {text(assigned.displayName) ?? 'Device name unavailable'}
-              <span className="text-slate-400">
+              <span className="text-muted-foreground">
                 {' '}
                 ·{' '}
                 {assigned.availability === 'online'
@@ -103,28 +110,28 @@ function EmployeeCard({
             </p>
           ))
         ) : (
-          <p className="text-slate-400">Device details unavailable</p>
+          <p className="text-muted-foreground">Device details unavailable</p>
         )}
         <p>
           {slots !== null && timestamp
             ? `Capacity snapshot: ${slots}${maximum !== null ? ` of ${maximum}` : ''} slots available`
             : 'Capacity unknown'}
         </p>
-        <p className="text-slate-500">
+        <p className="text-muted-foreground">
           {timestamp ? `Observed ${timestamp} · not live` : 'Freshness unknown'}
         </p>
       </div>
-      <div className="mt-3 border-t border-slate-700/50 pt-2">
-        <p className="text-xs font-medium text-slate-400">Last reported work</p>
+      <div className="mt-3 border-t border-border pt-2">
+        <p className="text-xs font-medium text-muted-foreground">Last reported work</p>
         {tasks.length ? (
           <ul className="mt-1 space-y-2">
             {tasks.slice(0, 3).map((task, index) => {
               const status = text(records(task.runs)[0]?.state) ?? text(task.status);
               const updated = observed(task.status_updated_at);
               return (
-                <li key={index} className="break-words text-xs text-slate-300">
+                <li key={index} className="break-words text-xs text-foreground">
                   <span className="line-clamp-2">{text(task.name) ?? 'Task name unavailable'}</span>
-                  <span className="text-slate-500">
+                  <span className="text-muted-foreground">
                     {status ? (stateLabels[status] ?? 'Status unknown') : 'Status unknown'}
                     {updated
                       ? ` · observed ${updated}`
@@ -136,11 +143,11 @@ function EmployeeCard({
               );
             })}
             {tasks.length > 3 && (
-              <li className="text-xs text-slate-500">{tasks.length - 3} more reported tasks</li>
+              <li className="text-xs text-muted-foreground">{tasks.length - 3} more reported tasks</li>
             )}
           </ul>
         ) : (
-          <p className="mt-1 text-xs text-slate-500">No work reported · current workload unknown</p>
+          <p className="mt-1 text-xs text-muted-foreground">No work reported · current workload unknown</p>
         )}
       </div>
     </article>
@@ -158,16 +165,16 @@ export function EmployeeRosterPreview({
   isError?: boolean;
   response: boolean;
 }) {
-  if (!response) return <p className="text-sm text-slate-300">View manager and direct reports</p>;
+  if (!response) return <p className="text-sm text-foreground">View manager and direct reports</p>;
   if (isError)
     return (
-      <p role="alert" className="text-sm text-red-300">
+      <p role="alert" className="text-sm text-destructive">
         Employee roster unavailable.
       </p>
     );
   const roster = readEmployeeRoster(result) ?? readEmployeeRoster(metadata);
   if (!roster)
-    return <p className="text-sm text-slate-400">Employee roster details unavailable.</p>;
+    return <p className="text-sm text-muted-foreground">Employee roster details unavailable.</p>;
   const entries = [
     ...records([roster.self]).map(employee => ({ employee, relationship: 'Self' })),
     ...records([roster.manager]).map(employee => ({ employee, relationship: 'Manager' })),
@@ -175,7 +182,7 @@ export function EmployeeRosterPreview({
   ];
   return (
     <section aria-label="Employee roster" className="w-full min-w-0 space-y-3">
-      <h3 className="text-sm font-semibold text-slate-100">Employee roster</h3>
+      <h3 className="text-sm font-semibold text-foreground">Employee roster</h3>
       {entries.length ? (
         <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           {entries.map(({ employee, relationship }, index) => (
@@ -183,9 +190,9 @@ export function EmployeeRosterPreview({
           ))}
         </div>
       ) : (
-        <p className="text-sm text-slate-400">No employee assignments reported.</p>
+        <p className="text-sm text-muted-foreground">No employee assignments reported.</p>
       )}
-      <p className="text-xs text-slate-500">
+      <p className="text-xs text-muted-foreground">
         Reported snapshots do not guarantee current availability or reserve capacity.
       </p>
     </section>
