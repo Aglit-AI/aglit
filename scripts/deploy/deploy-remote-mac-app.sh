@@ -5462,10 +5462,27 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
         time.sleep(1)
     raise RuntimeError(f'supervisor handoff verification failed: {last_error}')
 
-def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
+def supervisor_supports_safe_promotion(vm_name, remote_port, status=None, canonical_preserved=False):
     if status is None:
         status = supervisor_status(vm_name, remote_port)
-    capabilities = ((status or {}).get('supervisor') or {}).get('capabilities') or {}
+    supervisor = (status or {}).get('supervisor') or {}
+    capabilities = supervisor.get('capabilities') or {}
+    active_id = supervisor.get('activeGenerationId')
+    active = (supervisor.get('generations') or {}).get(active_id) or {}
+    health = active.get('lastHealth') or {}
+    # Continuity v1 promotes a separately staged immutable bundle without committing
+    # canonical replacement while a live active generation exists. Recovery v2 remains
+    # mandatory for missing-active recovery or any canonical bundle replacement.
+    live_immutable_promotion = (
+        canonical_preserved
+        and bool(active_id)
+        and active.get('status') == 'ready'
+        and int(active.get('pid') or 0) > 0
+        and bool(active.get('appPath'))
+        and health.get('ok') is True
+        and health.get('mainOk') is True
+        and health.get('remoteOk') is True
+    )
     return (
         capabilities.get('preservesUnpromotedCandidates') is True
         and capabilities.get('protectsInFlightPromotionFromReaping') is True
@@ -5476,7 +5493,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
-        and int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 2
+        and (int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 2 or live_immutable_promotion)
     )
 
 def reap_supervisor(vm_name, remote_port, force=False):
@@ -6996,8 +7013,14 @@ done''',
                     vm_name, candidate_app_path, supervisor_port, active_before_handoff or ''
                 )
                 supervisor_fingerprint_changed = bool(pre_promotion_handoff.get('updateRequired'))
+                canonical_preserved = (
+                    bool(active_before_handoff)
+                    and not supervised_canonical_replaced
+                    and os.path.normpath(candidate_app_path) != os.path.normpath(target_app)
+                    and pre_promotion_handoff.get('installedBundleMatches') is True
+                )
                 supervisor_lacks_safe_promotion = not supervisor_supports_safe_promotion(
-                    vm_name, supervisor_port
+                    vm_name, supervisor_port, canonical_preserved=canonical_preserved
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
@@ -7234,7 +7257,8 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         expected_promoted_supervisor_fingerprint,
                     )
                     if not supervisor_supports_safe_promotion(
-                        vm_name, supervisor_port, status=recovered_status
+                        vm_name, supervisor_port, status=recovered_status,
+                        canonical_preserved=canonical_preserved
                     ):
                         raise RuntimeError(
                             'recovered supervisor does not report the safe-promotion contract'
@@ -10473,10 +10497,27 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
         time.sleep(1)
     raise RuntimeError(f'supervisor handoff verification failed: {last_error}')
 
-def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
+def supervisor_supports_safe_promotion(vm_name, remote_port, status=None, canonical_preserved=False):
     if status is None:
         status = supervisor_status(vm_name, remote_port)
-    capabilities = ((status or {}).get('supervisor') or {}).get('capabilities') or {}
+    supervisor = (status or {}).get('supervisor') or {}
+    capabilities = supervisor.get('capabilities') or {}
+    active_id = supervisor.get('activeGenerationId')
+    active = (supervisor.get('generations') or {}).get(active_id) or {}
+    health = active.get('lastHealth') or {}
+    # Continuity v1 promotes a separately staged immutable bundle without committing
+    # canonical replacement while a live active generation exists. Recovery v2 remains
+    # mandatory for missing-active recovery or any canonical bundle replacement.
+    live_immutable_promotion = (
+        canonical_preserved
+        and bool(active_id)
+        and active.get('status') == 'ready'
+        and int(active.get('pid') or 0) > 0
+        and bool(active.get('appPath'))
+        and health.get('ok') is True
+        and health.get('mainOk') is True
+        and health.get('remoteOk') is True
+    )
     return (
         capabilities.get('preservesUnpromotedCandidates') is True
         and capabilities.get('protectsInFlightPromotionFromReaping') is True
@@ -10487,7 +10528,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
-        and int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 2
+        and (int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 2 or live_immutable_promotion)
     )
 
 def reap_supervisor(vm_name, remote_port, force=False):
@@ -11992,8 +12033,14 @@ done''',
                     vm_name, candidate_app_path, supervisor_port, active_before_handoff or ''
                 )
                 supervisor_fingerprint_changed = bool(pre_promotion_handoff.get('updateRequired'))
+                canonical_preserved = (
+                    bool(active_before_handoff)
+                    and not supervised_canonical_replaced
+                    and os.path.normpath(candidate_app_path) != os.path.normpath(target_app)
+                    and pre_promotion_handoff.get('installedBundleMatches') is True
+                )
                 supervisor_lacks_safe_promotion = not supervisor_supports_safe_promotion(
-                    vm_name, supervisor_port
+                    vm_name, supervisor_port, canonical_preserved=canonical_preserved
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
@@ -12230,7 +12277,8 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         expected_promoted_supervisor_fingerprint,
                     )
                     if not supervisor_supports_safe_promotion(
-                        vm_name, supervisor_port, status=recovered_status
+                        vm_name, supervisor_port, status=recovered_status,
+                        canonical_preserved=canonical_preserved
                     ):
                         raise RuntimeError(
                             'recovered supervisor does not report the safe-promotion contract'
