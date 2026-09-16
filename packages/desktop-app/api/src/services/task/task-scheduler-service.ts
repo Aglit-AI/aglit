@@ -1290,7 +1290,11 @@ function isToolError(result: unknown): boolean {
 }
 
 function isTaskSchedulingDisabled(task: Task): boolean {
-  return task.status === 'paused' || task.status === 'draft';
+  return (
+    task.delegatedExecution?.role === 'manager' ||
+    task.status === 'paused' ||
+    task.status === 'draft'
+  );
 }
 
 function isTaskTerminalForAutomaticScheduling(task: Task): boolean {
@@ -1877,11 +1881,11 @@ export class TaskSchedulerService {
         appendTaskSchedulerDebugLog('durable_runtime.recovered_expired', { source, recovered });
       }
       // Establish the durable priority fence before normal scheduling can reserve a provider.
-      // This is an indexed SQLite projection only; session/task files remain in detached
-      // maintenance. The ordering matters because a newly due task must not steal a slot between
+      // Resolve task ownership before projecting indexed recovery candidates so manager tracking
+      // records cannot reserve recovery priority. A newly due task must not steal a slot between
       // expired-row recovery and recovery admission for an older interrupted run.
       this.updateDurableRecoveryProjection(
-        await this.durableRuntime.listRecoveryCandidates(500, { includeFailed: false })
+        await this.listLocalRecoveryCandidates({ includeFailed: false })
       );
       // Historical recovery may inspect hundreds of rows and wait for a provider to reattach.
       // Never serialize current task admission behind that maintenance pass. Atomic durable claims
@@ -2681,7 +2685,7 @@ export class TaskSchedulerService {
     // runs remain in every pass; repeatedly scanning every historical failure amplified SQLite
     // reads and debug-log writes every 30 seconds on long-lived workspaces.
     const includeFailed = this.includeFailedDurableRecoveryCandidates;
-    const runs = await this.durableRuntime.listRecoveryCandidates(500, { includeFailed });
+    const runs = await this.listLocalRecoveryCandidates({ includeFailed });
     for (let index = 0; index < runs.length; index += 1) {
       runs[index] = await this.rebindRecoveredDelegatedChatSession(runs[index]);
     }
@@ -3266,12 +3270,25 @@ export class TaskSchedulerService {
     // waiting to recover into. Without this fence, detached maintenance and normal scheduling race:
     // the new task can reserve capacity while recovery is resolving its persisted projection,
     // leaving the interrupted run waiting indefinitely despite an observed free slot.
-    const remainingRuns = await this.durableRuntime.listRecoveryCandidates(500);
+    const remainingRuns = await this.listLocalRecoveryCandidates();
     this.updateDurableRecoveryProjection(remainingRuns);
     appendTaskSchedulerDebugLog('durable_runtime.maintenance_finished', {
       candidateCount: runs.length,
       durationMs: Date.now() - maintenanceStartedAt,
     });
+  }
+
+  private async listLocalRecoveryCandidates(
+    options: { includeFailed?: boolean } = {}
+  ): Promise<DurableTaskRun[]> {
+    const candidates = await this.durableRuntime.listRecoveryCandidates(500, options);
+    const runs: DurableTaskRun[] = [];
+    for (const run of candidates) {
+      const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
+      if (task?.delegatedExecution?.role === 'manager') continue;
+      runs.push(run);
+    }
+    return runs;
   }
 
   private updateDurableRecoveryProjection(runs: readonly DurableTaskRun[]): void {
@@ -5670,6 +5687,7 @@ export class TaskSchedulerService {
     const activeScheduledRunsAtTickStart = await this.getActiveRunCount();
 
     for (const task of this.sortTasksForScheduling(tasks, now)) {
+      if (task.delegatedExecution?.role === 'manager') continue;
       if (isTaskTerminalForAutomaticScheduling(task)) {
         if (task.nextRunAt) {
           await this.taskService.updateTask(task.id, { nextRunAt: null });
@@ -6114,6 +6132,9 @@ export class TaskSchedulerService {
     completion: Promise<void>;
     waitingForResource?: string;
   }> {
+    if (task.delegatedExecution?.role === 'manager') {
+      throw new Error(`Manager tracking task ${task.id} cannot execute locally`);
+    }
     const executableNode = task.sequence?.tool as TaskActionNode | undefined;
     if (!executableNode || executableNode.type !== 'call-tool' || !executableNode.config?.toolId) {
       throw new InvalidTaskDefinitionError(task.id, task.name);
