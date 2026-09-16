@@ -7001,7 +7001,10 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
-                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or supervisor_fingerprint_changed:
+                # A compatible live controller can promote application generations while its
+                # own update remains deferred. Only a missing safety contract or drift in
+                # its loaded canonical bundle requires adoption before promotion.
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch:
                     running_capabilities = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('capabilities') or {}
                     if int(running_capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
                         raise RuntimeError(
@@ -7081,8 +7084,9 @@ done''',
                 supervised_promote_attempted = True
                 requested_generation_id = generation_id
                 expected_promoted_supervisor_fingerprint = (
-                    (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    or (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                    (pre_promotion_handoff.get(
+                        'candidateBuild' if supervisor_bootstrap_verified else 'currentBuild'
+                    ) or {}).get('supervisorFingerprint')
                 )
                 result = promote_supervised_generation(
                     vm_name,
@@ -7116,6 +7120,11 @@ done''',
                 handoff = preflight_managed_supervisor_handoff(
                     vm_name, generation_app_path, supervisor_port, generation_id
                 )
+                observed_controller_fingerprint = (
+                    (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                )
+                if observed_controller_fingerprint != expected_promoted_supervisor_fingerprint:
+                    raise RuntimeError('controller identity changed during generation promotion')
                 if handoff.get('updateRequired') and allow_active_webrtc_promotion:
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
                     # Controller replacement closes live sockets. Only the explicitly
@@ -7133,6 +7142,7 @@ done''',
                             'runtime generation is promoted, but controller restart is blocked by '
                             'active work: ' + json.dumps(cutover_evidence, sort_keys=True)
                         )
+                    expected_promoted_supervisor_fingerprint = candidate_fingerprint
                     restart_supervisor(vm_name, supervisor_port)
                     verify_managed_supervisor_handoff(
                         vm_name,
@@ -11987,7 +11997,10 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
-                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or supervisor_fingerprint_changed:
+                # A compatible live controller can promote application generations while its
+                # own update remains deferred. Only a missing safety contract or drift in
+                # its loaded canonical bundle requires adoption before promotion.
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch:
                     running_capabilities = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('capabilities') or {}
                     if int(running_capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
                         raise RuntimeError(
@@ -12067,8 +12080,9 @@ done''',
                 supervised_promote_attempted = True
                 requested_generation_id = generation_id
                 expected_promoted_supervisor_fingerprint = (
-                    (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    or (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                    (pre_promotion_handoff.get(
+                        'candidateBuild' if supervisor_bootstrap_verified else 'currentBuild'
+                    ) or {}).get('supervisorFingerprint')
                 )
                 result = promote_supervised_generation(
                     vm_name,
@@ -12102,6 +12116,11 @@ done''',
                 handoff = preflight_managed_supervisor_handoff(
                     vm_name, generation_app_path, supervisor_port, generation_id
                 )
+                observed_controller_fingerprint = (
+                    (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                )
+                if observed_controller_fingerprint != expected_promoted_supervisor_fingerprint:
+                    raise RuntimeError('controller identity changed during generation promotion')
                 if handoff.get('updateRequired') and allow_active_webrtc_promotion:
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
                     # Controller replacement closes live sockets. Only the explicitly
@@ -12119,6 +12138,7 @@ done''',
                             'runtime generation is promoted, but controller restart is blocked by '
                             'active work: ' + json.dumps(cutover_evidence, sort_keys=True)
                         )
+                    expected_promoted_supervisor_fingerprint = candidate_fingerprint
                     restart_supervisor(vm_name, supervisor_port)
                     verify_managed_supervisor_handoff(
                         vm_name,
