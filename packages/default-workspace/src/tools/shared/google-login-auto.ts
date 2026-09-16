@@ -82,6 +82,23 @@ const parseScriptPayload = (payload: Record<string, unknown>): Record<string, un
     (payload.result as Record<string, unknown>) ||
     payload) as Record<string, unknown>;
 
+const clickResolvedGoogleControl = async (
+  browserCall: BrowserCall,
+  target: Target,
+  toTargetArgs: (target: Target) => Record<string, unknown>,
+  control: Record<string, unknown>,
+  reason: string
+): Promise<boolean> => {
+  if (typeof control.x !== 'number' || typeof control.y !== 'number') return false;
+  const result = await browserCall(
+    'click',
+    { ...toTargetArgs(target), x: control.x, y: control.y },
+    reason,
+    15000
+  ).catch(() => null);
+  return result !== null && result.success !== false && result.isError !== true;
+};
+
 const normalizeUrl = (value: unknown): string | undefined => {
   const text = toNonEmptyString(value);
   return text ? text.trim() : undefined;
@@ -421,7 +438,10 @@ const readAuthProbe = async (
           );
           return label.includes('use another account');
         });
-        const hasChooserOptions = chooserEmails.length > 0 || hasUseAnotherAccountControl;
+        // The consent page also displays the chosen email. It is not an account chooser.
+        const hasChooserOptions = host === 'accounts.google.com' &&
+          (/accountchooser/i.test(location.pathname) || hasUseAnotherAccountControl) &&
+          (chooserEmails.length > 0 || hasUseAnotherAccountControl);
         return {
           host,
           url,
@@ -518,8 +538,9 @@ const clickGoogleAccount = async (
         candidates.sort((a, b) => b.score - a.score);
         const chosen = candidates[0];
         if (!chosen) return { clicked: false };
-        chosen.node.click();
-        return { clicked: true, selectedEmail: chosen.email || '' };
+        chosen.node.scrollIntoView({ block: 'center', inline: 'center' });
+        const rect = chosen.node.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, selectedEmail: chosen.email || '' };
       })()`,
       timeout: 10000,
     },
@@ -529,7 +550,13 @@ const clickGoogleAccount = async (
 
   const parsed = parseScriptPayload(payload);
   return {
-    clicked: parsed.clicked === true,
+    clicked: await clickResolvedGoogleControl(
+      browserCall,
+      target,
+      toTargetArgs,
+      parsed,
+      `${reasonPrefix}: select google account`
+    ),
     selectedEmail: toNonEmptyString(parsed.selectedEmail),
   };
 };
@@ -872,11 +899,10 @@ const clickGoogleConsentControl = async (
           if (typeof asAny.disabled === 'boolean' && asAny.disabled) return false;
           return el.getAttribute('aria-disabled') !== 'true';
         };
-        let checkedAny = false;
         for (const node of Array.from(document.querySelectorAll('input[type="checkbox"]'))) {
           if (!(node instanceof HTMLInputElement) || !visible(node) || !enabled(node) || node.checked) continue;
-          node.click();
-          checkedAny = true;
+          const rect = node.getBoundingClientRect();
+          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
         }
         const candidates = Array.from(document.querySelectorAll('button, a, [role="button"], [role="link"]'))
           .filter((node) => node instanceof HTMLElement && visible(node) && enabled(node))
@@ -908,10 +934,10 @@ const clickGoogleConsentControl = async (
         const chosen = candidates[0];
         if (chosen) {
           try { chosen.node.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-          chosen.node.click();
-          return { clicked: true, checkedAny, label: chosen.label };
+          const rect = chosen.node.getBoundingClientRect();
+          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, label: chosen.label };
         }
-        return { clicked: false, checkedAny };
+        return { clicked: false };
       })()`,
       timeout: 10000,
     },
@@ -920,7 +946,13 @@ const clickGoogleConsentControl = async (
   ).catch(() => ({}) as Record<string, unknown>);
 
   const parsed = parseScriptPayload(payload);
-  return parsed.clicked === true || parsed.checkedAny === true;
+  return clickResolvedGoogleControl(
+    browserCall,
+    target,
+    toTargetArgs,
+    parsed,
+    `${reasonPrefix}: confirm google sign-in`
+  );
 };
 
 export const autoCompleteGoogleSignIn = async (options: {
@@ -984,7 +1016,10 @@ export const autoCompleteGoogleSignIn = async (options: {
     }
 
     const onGoogleHost = probe.host.includes('accounts.google.com');
-    if (onGoogleHost) loginHostSeen = true;
+    if (onGoogleHost) {
+      loginHostSeen = true;
+      openedChooser = true;
+    }
 
     if (probe.authSuccessDetected) {
       if (login.navigateAfterAuthSuccess === false) {
