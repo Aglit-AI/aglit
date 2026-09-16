@@ -1527,6 +1527,10 @@ async function loadPackageManifestUncached(
       const defaultsManifest = await loadManifestFromDefaults(defaultsRoot);
       const fallbackSkills = defaultsManifest.resources.skills;
       const fallbackWidgets = defaultsManifest.resources.widgets;
+      // Refresh must read exported agents, not transitive ESM imports retained by Node.
+      const agents = (await pathExists(path.join(defaultsRoot, 'agents', 'user-agents.json')))
+        ? defaultsManifest.resources.agents
+        : resources.agents;
 
       return {
         source: 'manifest',
@@ -1628,9 +1632,7 @@ async function loadPackageManifestUncached(
             deviceAssignments: Array.isArray(resources.deviceAssignments)
               ? (resources.deviceAssignments as EmployeeDeviceAssignment[])
               : [],
-            agents: Array.isArray(resources.agents)
-              ? (resources.agents as Array<Record<string, unknown>>)
-              : [],
+            agents: Array.isArray(agents) ? (agents as Array<Record<string, unknown>>) : [],
             tasks: normalizeTasks(resources.tasks),
             customTools: Array.isArray(resources.customTools)
               ? (resources.customTools as Array<Record<string, unknown>>)
