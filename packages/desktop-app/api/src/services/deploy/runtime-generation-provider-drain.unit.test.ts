@@ -14,8 +14,11 @@ Object.assign(globalThis, {
   WritableStream,
 });
 
-const { countLiveProviderSessionsOwnedByGeneration, shouldRetainGenerationForWebRtcReplacement } =
-  require('./runtime-generation-supervisor') as typeof import('./runtime-generation-supervisor');
+const {
+  countLiveProviderSessionsOwnedByGeneration,
+  shouldRetainGenerationForWebRtcReplacement,
+  shouldRetainGenerationForPinnedSessions,
+} = require('./runtime-generation-supervisor') as typeof import('./runtime-generation-supervisor');
 
 describe('native provider generation drain', () => {
   let registry: string;
@@ -66,6 +69,20 @@ describe('native provider generation drain', () => {
     process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR = invalidDirectory;
     expect(countLiveProviderSessionsOwnedByGeneration({ pid: 1234 })).toBeGreaterThan(0);
   });
+  it('retains the owner when the live provider pid belongs to the generation tree', () => {
+    fs.writeFileSync(
+      path.join(registry, 'session.json'),
+      JSON.stringify({
+        sessionId: 'session',
+        streamId: 'stream',
+        ownerProcessPid: 9999,
+        pid: process.pid,
+        status: 'active',
+      })
+    );
+    expect(countLiveProviderSessionsOwnedByGeneration({ pid: process.pid })).toBe(1);
+    expect(countLiveProviderSessionsOwnedByGeneration({ pid: 5678 })).toBe(0);
+  });
 });
 
 describe('WebRTC generation drain', () => {
@@ -93,6 +110,27 @@ describe('WebRTC generation drain', () => {
         },
         true
       )
+    ).toBe(false);
+  });
+});
+
+describe('pinned session generation drain', () => {
+  it('retains a draining generation while a session is still pinned to it', () => {
+    expect(
+      shouldRetainGenerationForPinnedSessions('gen-old', {
+        'chat-session': 'gen-old',
+      })
+    ).toBe(true);
+  });
+
+  it('allows retirement after pins move or an explicit force reap', () => {
+    expect(
+      shouldRetainGenerationForPinnedSessions('gen-old', {
+        'chat-session': 'gen-new',
+      })
+    ).toBe(false);
+    expect(
+      shouldRetainGenerationForPinnedSessions('gen-old', { 'chat-session': 'gen-old' }, true)
     ).toBe(false);
   });
 });
