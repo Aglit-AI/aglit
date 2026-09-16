@@ -8288,6 +8288,19 @@ function readLocalDesktopBuildInfo() {
 function fetchManagedHealth(deviceId, timeoutMs = 12_000, expectedBuildFingerprint = null) {
   const url = managedHealthUrl(deviceId);
   const startedAt = performance.now();
+  const transport = {
+    probeId: crypto.randomUUID(),
+    startedAt: new Date().toISOString(),
+    lookupAddress: null,
+    lookupFamily: null,
+    remoteAddress: null,
+    remotePort: null,
+    tlsProtocol: null,
+    cfRay: null,
+    responseRequestId: null,
+    socketTimeoutObserved: false,
+    errorSyscall: null,
+  };
   let phase = 'request';
   const timings = {};
   const reached = name => {
@@ -8298,6 +8311,7 @@ function fetchManagedHealth(deviceId, timeoutMs = 12_000, expectedBuildFingerpri
     phase,
     elapsedMs: Math.round(performance.now() - startedAt),
     timings,
+    transport: { ...transport, finishedAt: new Date().toISOString() },
   });
   return new Promise(resolve => {
     const request = https.get(
@@ -8310,10 +8324,13 @@ function fetchManagedHealth(deviceId, timeoutMs = 12_000, expectedBuildFingerpri
         headers: {
           accept: 'application/json',
           'user-agent': 'aglit-managed-rollout-health-watch/1.0',
+          'x-request-id': transport.probeId,
         },
       },
       response => {
         reached('response');
+        transport.cfRay = response.headers['cf-ray'] || null;
+        transport.responseRequestId = response.headers['x-request-id'] || null;
         let body = '';
         response.setEncoding('utf8');
         response.on('data', chunk => {
@@ -8356,14 +8373,29 @@ function fetchManagedHealth(deviceId, timeoutMs = 12_000, expectedBuildFingerpri
     );
     request.on('socket', socket => {
       reached('socket');
-      socket.once('lookup', () => reached('dns'));
-      socket.once('connect', () => reached('tcp'));
-      socket.once('secureConnect', () => reached('tls'));
+      socket.once('lookup', (error, address, family) => {
+        if (!error) {
+          transport.lookupAddress = address;
+          transport.lookupFamily = family;
+        }
+        reached('dns');
+      });
+      socket.once('connect', () => {
+        transport.remoteAddress = socket.remoteAddress || null;
+        transport.remotePort = socket.remotePort || null;
+        reached('tcp');
+      });
+      socket.once('secureConnect', () => {
+        transport.tlsProtocol = socket.getProtocol?.() || null;
+        reached('tls');
+      });
     });
     request.on('timeout', () => {
+      transport.socketTimeoutObserved = true;
       request.destroy(new Error(`health check timed out after ${timeoutMs}ms`));
     });
     request.on('error', error => {
+      transport.errorSyscall = typeof error?.syscall === 'string' ? error.syscall : null;
       resolve({
         ok: false,
         statusCode: 0,
@@ -8581,6 +8613,7 @@ async function startManagedDeviceHealthSampler({
         phase: result.phase,
         elapsedMs: result.elapsedMs,
         timings: result.timings,
+        transport: result.transport,
         url: result.url,
       };
       samples.push(record);
