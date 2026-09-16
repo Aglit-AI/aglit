@@ -151,6 +151,7 @@ export type PublicApiSecurityAuthenticationResult = {
 
 export type PublicApiSecurityRuntimeContext = {
   getEncryptionStorageKey: () => string;
+  getAuthenticationScopeKey?: () => string;
   getRemoteSessionClientId?: () => string | null | undefined;
   isRemoteUserChat?: () => boolean;
 };
@@ -199,10 +200,27 @@ const hasRequiredAuthenticatedBootstrapMaterial = (
     bootstrap.serverEncryptionPublicKey
   );
 
+class StaleAuthenticationScopeError extends Error {}
+
 export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindings) {
   let authenticateAndCommitInflight: Promise<PublicApiSecurityAuthenticationResult | null> | null =
     null;
-  let authenticateAndCommitInflightClientInstanceId: string | null = null;
+  let authenticateAndCommitInflightScopeKey: string | null = null;
+  let authenticationGeneration = 0;
+  let runtimeContext: PublicApiSecurityRuntimeContext | null = null;
+  const getAuthenticationScopeKey = (): string =>
+    JSON.stringify([
+      runtimeContext?.getEncryptionStorageKey() ?? null,
+      runtimeContext?.getAuthenticationScopeKey?.() ?? null,
+    ]);
+  const captureAuthenticationScope = (): (() => void) => {
+    const scopeKey = getAuthenticationScopeKey();
+    return () => {
+      if (getAuthenticationScopeKey() !== scopeKey) {
+        throw new StaleAuthenticationScopeError('Remote authentication scope changed.');
+      }
+    };
+  };
 
   const generateSigningKeyPair =
     bindings.generateSigningKeyPair ??
@@ -230,6 +248,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
   const hasStoredSigningKey = bindings.hasSigningKey ?? hasSigningKey;
 
   const configureRuntimeSecurity = (context: PublicApiSecurityRuntimeContext): void => {
+    runtimeContext = context;
     configureRemoteSessionEncryptionRuntimeContext({
       getStorageKey: context.getEncryptionStorageKey,
     });
@@ -305,9 +324,11 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
 
   const commitAuthenticatedBootstrap = async (
     payload: PublicApiSecurityBootstrapPayload,
-    options: CommitPublicApiSecurityBootstrapOptions
+    options: CommitPublicApiSecurityBootstrapOptions,
+    assertCurrentScope = captureAuthenticationScope()
   ): Promise<PublicApiSecurityBootstrapResult> =>
     runRemoteSessionCredentialUpdate(async () => {
+      assertCurrentScope();
       const bootstrap = readPublicApiSecurityBootstrapPayload(payload);
       const authenticatedEmail = normalizeEmail(
         options.authenticatedEmail,
@@ -344,6 +365,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
         );
       }
       await Promise.all(storeOperations);
+      assertCurrentScope();
 
       if (options.clearExistingSession !== false) {
         clearSessionState();
@@ -360,18 +382,26 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     options: PublicApiSecurityAuthenticateAndCommitOptions
   ): Promise<PublicApiSecurityAuthenticationResult | null> => {
     const clientInstanceId = options.clientInstanceId.trim();
-    if (
-      authenticateAndCommitInflight &&
-      authenticateAndCommitInflightClientInstanceId === clientInstanceId
-    ) {
+    const scopeKey = JSON.stringify([clientInstanceId, getAuthenticationScopeKey()]);
+    if (authenticateAndCommitInflight && authenticateAndCommitInflightScopeKey === scopeKey) {
       return authenticateAndCommitInflight;
     }
 
-    authenticateAndCommitInflightClientInstanceId = clientInstanceId;
-    authenticateAndCommitInflight = (async () => {
+    authenticateAndCommitInflightScopeKey = scopeKey;
+    const generation = ++authenticationGeneration;
+    const assertCapturedScope = captureAuthenticationScope();
+    const assertCurrentScope = () => {
+      assertCapturedScope();
+      if (generation !== authenticationGeneration) {
+        throw new StaleAuthenticationScopeError('Remote authentication request was superseded.');
+      }
+    };
+    const inflight = (async () => {
       await waitForRemoteSessionCredentialUpdate();
+      assertCurrentScope();
       const externalSigningPublicKey = readTrimmedString(options.externalSigningPublicKey);
       const storedSigningKeyInfo = externalSigningPublicKey ? null : await getSigningKeyInfo();
+      assertCurrentScope();
       const signingKeyPair =
         externalSigningPublicKey || storedSigningKeyInfo
           ? null
@@ -379,9 +409,11 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
               options.signingKeyExtractable,
               options.signingKeyPreferredAlgorithm
             );
-      const encryptionKeyPair =
-        (await getReusableEncryptionKeyPair(options.logPrefix)) ??
-        (await generateEncryptionKeyPair());
+      assertCurrentScope();
+      const storedEncryptionKeyPair = await getReusableEncryptionKeyPair(options.logPrefix);
+      assertCurrentScope();
+      const encryptionKeyPair = storedEncryptionKeyPair ?? (await generateEncryptionKeyPair());
+      assertCurrentScope();
       const payload = await options.request({
         clientInstanceId,
         signingPublicKey:
@@ -395,6 +427,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
         encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
         encryptionKeyAlgorithm: 'ECDH-P256',
       });
+      assertCurrentScope();
       if (!payload || (payload as { authenticated?: unknown }).authenticated !== true) {
         return null;
       }
@@ -413,28 +446,43 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
         return null;
       }
 
-      const bootstrap = await commitAuthenticatedBootstrap(payload, {
-        logPrefix: options.logPrefix,
-        persistChatAuthSession: options.persistChatAuthSession,
-        persistServerEncryptionKey: options.persistServerEncryptionKey,
-        authenticatedEmail: options.authenticatedEmail,
-        clearExistingSession: options.clearExistingSession,
-        signingKeyPair,
-        encryptionKeyPair,
-      });
+      const bootstrap = await commitAuthenticatedBootstrap(
+        payload,
+        {
+          logPrefix: options.logPrefix,
+          persistChatAuthSession: options.persistChatAuthSession,
+          persistServerEncryptionKey: options.persistServerEncryptionKey,
+          authenticatedEmail: options.authenticatedEmail,
+          clearExistingSession: options.clearExistingSession,
+          signingKeyPair,
+          encryptionKeyPair,
+        },
+        assertCurrentScope
+      );
+      assertCurrentScope();
       if (signingKeyPair) {
         await bindings.onGeneratedSigningKeyPair?.(signingKeyPair, {
           sessionId: bootstrap.sessionId,
           payload,
         });
       }
+      assertCurrentScope();
       return { payload, bootstrap };
-    })().finally(() => {
-      authenticateAndCommitInflight = null;
-      authenticateAndCommitInflightClientInstanceId = null;
-    });
-
-    return authenticateAndCommitInflight;
+    })()
+      .catch(error => {
+        if (error instanceof StaleAuthenticationScopeError) {
+          return null;
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (authenticateAndCommitInflight === inflight) {
+          authenticateAndCommitInflight = null;
+          authenticateAndCommitInflightScopeKey = null;
+        }
+      });
+    authenticateAndCommitInflight = inflight;
+    return inflight;
   };
 
   return {

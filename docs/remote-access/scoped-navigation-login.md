@@ -22,6 +22,32 @@ sequenceDiagram
 
 Only GET HTML document navigation receives the redirect. API paths, non-document fetches, downstream failures, and authorization denials preserve their normal JSON/status contract. The redirect has no response body and retains the exact requested path/query rather than selecting a default device. Both the login Location and redirectTo are origin-relative: reverse-proxy transport origins must never become browser destinations. The login page resolves the return path against its own origin before applying destination validation. Identifiers are routing context, never credentials. The existing HomePage post-login flow validates the redirect destination and performs session sync before navigating.
 
+## Device-switch credential ownership
+
+Browser authentication single-flight is keyed by the client instance, encryption storage scope, and explicit device/workspace authentication scope. A browser-wide client ID alone must never coalesce authentication across devices. Starting authentication for a different scope supersedes the prior flight, whose completion cannot clear the new flight.
+
+The manager checks captured scope after asynchronous key reads and authentication, inside the serialized credential update before key storage, and after storage before publishing session state. Crypto storage captures its destination synchronously when storage begins; an in-progress write can finish only in its original scope. A stale request returns no bootstrap and cannot publish credentials or generated-key notifications into the current device.
+
+```mermaid
+sequenceDiagram
+  participant Route as Device/workspace route
+  participant Auth as Authentication manager
+  participant Store as Scoped credential storage
+  Route->>Auth: Authenticate scope A
+  Route->>Auth: Switch and authenticate scope B
+  Auth->>Auth: Supersede A; start separate B request
+  Auth->>Auth: Discard stale A response
+  Auth->>Store: Verify B scope; persist B keys
+  Store-->>Auth: Keys persisted to captured B storage key
+  Auth->>Auth: Recheck B scope; publish B session
+```
+
+These ownership checks do not change server authentication or authorization.
+
+Local product check (2026-09-16): owned background tab `694855063` on `app.aglit.dev` switched the actual Chats employee selector Mike → Agle → Mike → Agle → Mike. Each selected device matched the resulting route and header; filtered authentication diagnostics recorded HTTP 200, matching stored/server encryption keys, and runtime readiness in 515, 688, 324, and 497 ms respectively (execution `e941e7c7-d431-44c0-901a-9c9d90a6f0bc`). The final Mike stream settled to a playing 1440×900 video with no missing-bootstrap error (`7df3e76f-69e4-435a-a159-9786aef3cb95`). A real reload retained the Mike route/header and resumed a playing 1440×900 video without a missing-bootstrap error (`b813bb16-e7cf-40a1-8e80-c2af42f3acf6`); the exact owned tab was then closed (`29f6c866-6bb0-4483-b487-1d57f5241253`). This is real navigation/runtime evidence, not a deterministic reproduction of overlapping authentication requests. No screenshot is claimed: concurrent browser capture metadata was inconsistent, while explicitly targeted JavaScript readback retained the owned tab and correct route.
+
+Tasks employee selection intentionally uses the employee filter within the current device scope (`selectTaskEmployeeDevice`), so clicking its scoped-looking employee link does not exercise device authentication. Use the Chats employee selector for the device-switch gate.
+
 ## Runtime checkpoint (2026-09-08)
 
 Unauthenticated requests to the existing `https://app.aglit.dev` product origin confirmed:

@@ -352,6 +352,11 @@ const requireRuntimePublicApiSecurity = () => {
 };
 
 runtimePublicApiSecurity?.configureRuntimeSecurity({
+  getAuthenticationScopeKey: () =>
+    JSON.stringify([
+      getRemoteDeviceId()?.trim() ?? null,
+      getRemoteWorkspaceIdFromLocation()?.trim() ?? null,
+    ]),
   getEncryptionStorageKey: () => {
     const deviceId = getRemoteDeviceId()?.trim();
     if (deviceId) {
