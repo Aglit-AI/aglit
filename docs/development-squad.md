@@ -28,7 +28,8 @@ development key must match its registry identity. Example for Agle and Mike:
         "jump": "allen@aglit.ai",
         "hostKeyAlias": "mike-managed-guest",
         "remotePort": 55218,
-        "publicApiPort": 58887
+        "publicApiPort": 58887,
+        "webProxyPort": 8788
       }
     }
   ]
@@ -88,9 +89,17 @@ an actual authenticated scoped request must pass the existing Worker identity
 middleware. A mismatch correctly returns `REMOTE_WORKER_IDENTITY_INVALID`.
 
 Use the coordinator's `app.aglit.dev` browser surface for the initial cross-device
-gate. A participant's separate local Worker is not automatically the coordinator;
-its browser must not be assumed to share the coordinator's transport registrations
-or trust just because workspace metadata renders.
+gate. To use a participant's browser, set its optional `ssh.webProxyPort` to the
+local HTTPS proxy port used by its existing `app.aglit.dev` setup (normally 8788).
+First coordinate stopping that participant's idle local Worker/proxy; keep its
+development desktop runtime and production services running. The same SSH
+connection then forwards the browser's HTTPS traffic to the coordinator's
+existing TLS proxy. The participant must trust the coordinator's development TLS
+certificate through the normal local setup. No hostname, authentication, browser
+profile, or application route changes. Occupied forwarding ports fail explicitly;
+the launcher does not terminate their owners. Without this option, a participant's
+separate local Worker does not share the coordinator's routing or trust merely
+because workspace metadata renders.
 
 The shared dev-user-data configuration sets the delegation API after dotenv loads
 and rejects packaged-data sharing in Squad mode. The existing model proxy remains

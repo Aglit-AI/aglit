@@ -2383,7 +2383,11 @@ async function main() {
   let shuttingDown = false;
   let localSubdomainHostProxy = null;
   const stopSquadTransports = developmentSquad
-    ? startDevelopmentSquadTransports(developmentSquad, LOCAL_PUBLIC_API_PORT)
+    ? startDevelopmentSquadTransports(
+        developmentSquad,
+        LOCAL_PUBLIC_API_PORT,
+        LOCAL_SUBDOMAIN_PROXY_PORT
+      )
     : () => {};
   process.once('exit', stopSquadTransports);
 

@@ -44,7 +44,8 @@ function readDevelopmentSquad(filename, registry, localDeviceId) {
     }
     target.origin = url.origin;
     if (target.ssh) {
-      const { destination, jump, hostKeyAlias, remotePort, publicApiPort } = target.ssh;
+      const { destination, jump, hostKeyAlias, remotePort, publicApiPort, webProxyPort } =
+        target.ssh;
       if (
         typeof destination !== 'string' ||
         !/^[\w.@:-]+$/.test(destination) ||
@@ -57,7 +58,13 @@ function readDevelopmentSquad(filename, registry, localDeviceId) {
         remotePort > 65535 ||
         !Number.isInteger(publicApiPort) ||
         publicApiPort < FIRST_DEV_PORT ||
-        publicApiPort > 65535
+        publicApiPort > 65535 ||
+        (webProxyPort !== undefined &&
+          (!Number.isInteger(webProxyPort) ||
+            webProxyPort < 1024 ||
+            webProxyPort > 65535 ||
+            webProxyPort === remotePort ||
+            webProxyPort === publicApiPort))
       ) {
         throw new Error('Invalid development SSH transport configuration');
       }
@@ -138,7 +145,7 @@ function registerDevelopmentSquad(config, registry, packageDir, persistPath) {
   }
 }
 
-function startDevelopmentSquadTransports(config, publicApiPort) {
+function startDevelopmentSquadTransports(config, publicApiPort, webProxyPort) {
   const children = new Set();
   let stopped = false;
   for (const target of config.devices.filter(entry => entry.ssh)) {
@@ -158,9 +165,12 @@ function startDevelopmentSquadTransports(config, publicApiPort) {
       '-L',
       `127.0.0.1:${new URL(target.origin).port}:127.0.0.1:${ssh.remotePort}`,
       '-R',
-      `127.0.0.1:${ssh.publicApiPort}:127.0.0.1:${publicApiPort}`,
-      ssh.destination
+      `127.0.0.1:${ssh.publicApiPort}:127.0.0.1:${publicApiPort}`
     );
+    if (ssh.webProxyPort !== undefined) {
+      args.push('-R', `127.0.0.1:${ssh.webProxyPort}:127.0.0.1:${webProxyPort}`);
+    }
+    args.push(ssh.destination);
     const child = spawn('ssh', args, { stdio: ['ignore', 'ignore', 'pipe'] });
     children.add(child);
     child.stderr.on('data', data => process.stderr.write(`[dev-squad ${target.deviceId}] ${data}`));
