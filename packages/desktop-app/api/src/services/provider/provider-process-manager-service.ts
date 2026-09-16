@@ -343,7 +343,6 @@ export class ProviderProcessManagerService {
               killError
             );
           }
-
         }
       });
     }
@@ -403,6 +402,13 @@ export class ProviderProcessManagerService {
     });
 
     const kill = async (signal?: NodeJS.Signals) => {
+      console.info('[ProviderOwnership] signal-request', {
+        timestamp: new Date().toISOString(),
+        providerPid: child.pid,
+        ownerProcessPid: process.pid,
+        signal: signal ?? 'SIGTERM',
+        caller: new Error('Provider signal request').stack,
+      });
       try {
         if (child.pid && process.platform !== 'win32') {
           tryKillProcessGroup(signal ?? 'SIGTERM', 'kill process group');

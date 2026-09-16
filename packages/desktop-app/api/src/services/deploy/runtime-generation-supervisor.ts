@@ -3440,7 +3440,9 @@ export class RuntimeGenerationSupervisor {
         (await this.spawnGeneration({
           id: `gen-${Date.now().toString(36)}-recovery`,
           appPath: recoveryAppPath,
-          developmentEntryPath: seed ? seed.developmentEntryPath : this.options.developmentEntryPath,
+          developmentEntryPath: seed
+            ? seed.developmentEntryPath
+            : this.options.developmentEntryPath,
           mainPort:
             seed?.mainPort ??
             this.options.firstGenerationMainPort ??
@@ -6561,7 +6563,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // Killing only Electron closes those pipes even without signaling the native PID.
       // New requests already follow the promoted pointer; retain the old owner only until
       // its live native turns (including approval waits) have finished.
-      if (!force && countLiveProviderSessionsOwnedByGeneration(generation) > 0) {
+      const liveProviderSessionCount = force
+        ? null
+        : countLiveProviderSessionsOwnedByGeneration(generation);
+      if (liveProviderSessionCount !== null && liveProviderSessionCount > 0) {
         continue;
       }
       if (shouldRetainGenerationForWebRtcReplacement(generation, force)) {
@@ -6571,6 +6576,18 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       this.retiringGenerationIds.add(generation.id);
       try {
         const generationRootPid = child?.pid || generation.pid;
+        console.info('[ProviderOwnership] retirement-decision', {
+          timestamp: new Date().toISOString(),
+          generationId: generation.id,
+          generationPid: generation.pid,
+          generationRootPid,
+          callerPid: process.pid,
+          force,
+          liveProviderSessionCount,
+          invocationDirectory:
+            process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR?.trim() ||
+            path.join(os.homedir(), '.aglit-ai', 'runtime', 'active-provider-invocations'),
+        });
         const electronExited = await terminateGenerationAppRoot(generationRootPid);
         if (!electronExited && !force) {
           continue;
