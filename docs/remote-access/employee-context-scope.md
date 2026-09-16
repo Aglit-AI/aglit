@@ -34,4 +34,20 @@ This is presentation/routing state isolation, not authorization. Consolidated se
 
 Task-title hydration only queries an explicit linked task ID or a canonical task-run ID. Ordinary chat UUIDs are not task lookup keys. If an old or deleted task lacks optional title metadata, retain the conversation's existing presentation; only that exact missing-task outcome avoids an error toast. Authentication, transport, and unexpected task failures still surface.
 
+When history projects a hidden task launch into a visible request, it retains only the persisted `author` attribution alongside the display-source marker. Internal launch metadata stays hidden. The shared web/mobile message card renders that author independently of the provider's `user` role. A legacy projected request with no saved author is labeled `Unknown sender`; neither the task requester nor the selected device supplies missing authorship. This is a read-time projection and leaves the append-only timeline unchanged.
+
+```mermaid
+sequenceDiagram
+    participant Timeline as Persisted task timeline
+    participant History as History projection
+    participant Card as Shared message card
+    Timeline->>History: Hidden launch, display text, authenticated author
+    History->>Card: Visible request and saved author only
+    alt Saved author exists
+        Card->>Card: Render author display name
+    else Legacy author missing
+        Card->>Card: Render Unknown sender
+    end
+```
+
 Assistant text deduplication is limited to one user turn. Repeating a name-only question can legitimately produce identical answers with separate message IDs and timestamps; the timeline must preserve both answers. An accepted unique user message resets the overlapping-content filter, while duplicate assistant delivery within the same turn remains suppressed. `ChatTimeline.test.tsx` covers this distinction.

@@ -7,12 +7,14 @@ import * as os from 'os';
 import * as path from 'path';
 import { ReadableStream, TransformStream } from 'stream/web';
 import { MessageChannel, MessagePort } from 'worker_threads';
+import { deserialize, serialize } from 'v8';
 
 const testGlobals = globalThis as any;
 testGlobals.ReadableStream ??= ReadableStream;
 testGlobals.TransformStream ??= TransformStream;
 testGlobals.MessageChannel ??= MessageChannel;
 testGlobals.MessagePort ??= MessagePort;
+testGlobals.structuredClone ??= (value: unknown) => deserialize(serialize(value));
 
 const createService = async (tmpRoot: string) => {
   jest.resetModules();
@@ -50,6 +52,52 @@ const createService = async (tmpRoot: string) => {
 };
 
 describe('original user ask hydration', () => {
+  it('preserves a hidden task launch author without exposing internal metadata', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-author-'));
+    try {
+      const agentId = 'aglit-agle-agent';
+      const sessionId = 'session-attributed-original-ask';
+      const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+      fs.mkdirSync(sessionPath, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionPath, 'session-config.json'),
+        JSON.stringify({ agentId, requestedByEmail: 'requester@example.com' })
+      );
+      const { ensureSessionTimeline, appendSessionTimelineEntry } =
+        await import('./session-timeline-log');
+      ensureSessionTimeline(sessionPath);
+      const author = {
+        kind: 'agent',
+        id: 'aglit-mike-agent',
+        displayName: 'Mike',
+        role: 'manager',
+      };
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'user',
+        content: 'User Request:\nCheck the assigned chat.\n\nRespond with the result.',
+        timestamp: '2026-09-09T17:28:32.217Z',
+        hiddenFromConversation: true,
+        metadata: {
+          hiddenFromConversation: true,
+          source: 'p1_chat',
+          author,
+          internalOnly: 'must not be projected',
+        },
+      });
+      const service = await createService(tmpRoot);
+      const conversation = await service.getConversationById(sessionId, agentId, {
+        includeMessages: true,
+        includeToolExecutions: false,
+        messageLimit: 10,
+      });
+      const request = conversation?.messages?.find(message => message.role === 'user');
+      expect(request?.content).toContain('Check the assigned chat.');
+      expect(request?.metadata).toEqual({ source: 'display_user_request', author });
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }, 30000);
+
   it('keeps the original user ask on the first page when later follow-ups fill the window', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'aglit-agle-agent';

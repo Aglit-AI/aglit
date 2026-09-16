@@ -4625,6 +4625,9 @@ ${toolsList}
             hidden: false,
             metadata: {
               source: 'display_user_request',
+              // Project the display text without dropping the authenticated sender.
+              // Never copy hidden prompt metadata or infer authorship from the requester.
+              ...(entry.metadata?.author ? { author: entry.metadata.author } : {}),
             },
           });
           continue;

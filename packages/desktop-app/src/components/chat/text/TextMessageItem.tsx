@@ -796,9 +796,11 @@ export const MessageItem = memo(function MessageItem({
     author?.displayName ||
     (isAssistantMessage
       ? agentName || session.agentName
-      : requesterEmail
-        ? participantDisplayName(requesterEmail)
-        : 'You');
+      : message.metadata?.source === 'display_user_request'
+        ? 'Unknown sender'
+        : requesterEmail
+          ? participantDisplayName(requesterEmail)
+          : 'You');
 
   const messageMetadata =
     message?.metadata && typeof message.metadata === 'object'
