@@ -585,7 +585,12 @@ export class PathManager {
     const ownerRoot = fs.realpathSync(this.getUserDataPath());
     const resolvedSession = fs.realpathSync(sessionPath);
     const relative = path.relative(ownerRoot, resolvedSession);
-    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    if (
+      !relative ||
+      relative === '..' ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    ) {
       throw new Error('Provider session must belong to the current runtime data owner');
     }
   }
@@ -1154,7 +1159,10 @@ export class PathManager {
    * - Prod: dist-electron/... or app.asar.unpacked/dist-electron/... under resources.
    */
   static getMCPStandalonePath(): string {
-    if (process.env.NODE_ENV !== 'production' && process.env.AGLIT_SUPERVISED_GENERATION !== '1') {
+    // Development generations receive their own immutable AGLIT_ELECTRON_DIST_DIR.
+    // The supervisor's emulated runtime root can still point at its original build.
+    // Resolve MCP from the selected generation, including when it is supervised.
+    if (process.env.NODE_ENV !== 'production') {
       const workspaceRoot = this.findWorkspaceRoot();
       if (workspaceRoot) {
         const desktopPackageRoot = path.join(workspaceRoot, 'packages', 'desktop-app');

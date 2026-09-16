@@ -3884,7 +3884,9 @@ function buildManagedMacBundleArtifacts({
     }
     run('pnpm run prepare:runtime', { env, cwd: DESKTOP_APP_DIR });
   } else {
-    log('Skipping prepare-runtime; no relevant tracked changes for managed rollout.');
+    // The changed-file delta does not prove the provenance of retained MCP output.
+    // Rebundle its transitive source inputs before stamping or signing this generation.
+    run('node scripts/build-mcp-stdio-server.js', { env, cwd: DESKTOP_APP_DIR });
   }
   run('node scripts/write-build-info.js', { env, cwd: DESKTOP_APP_DIR });
 }
@@ -4265,6 +4267,41 @@ function readManagedMacBundleMetadata(releaseDir = getReleaseDir()) {
   }
 }
 
+// Bind cache/provenance records to both executable MCP files, not directory mtimes.
+function getManagedMcpArtifactHashes(
+  standaloneDir = path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'standalone')
+) {
+  try {
+    return ['mcp-stdio-server.js', 'mcp-stdio-server.bundle.js'].map(file => ({
+      file,
+      sha256: sha256Path(path.join(standaloneDir, file)),
+    }));
+  } catch {
+    return null;
+  }
+}
+
+function managedMcpArtifactsMatch(expected, standaloneDir) {
+  const actual = getManagedMcpArtifactHashes(standaloneDir);
+  return (
+    Array.isArray(expected) &&
+    actual !== null &&
+    JSON.stringify(expected) === JSON.stringify(actual)
+  );
+}
+
+function getManagedMacMcpDir(appPath) {
+  return path.join(
+    appPath,
+    'Contents',
+    'Resources',
+    'app.asar.unpacked',
+    'dist-electron',
+    'desktop-app',
+    'standalone'
+  );
+}
+
 function writeManagedMacBundleMetadata({
   releaseDir,
   appPath,
@@ -4273,6 +4310,10 @@ function writeManagedMacBundleMetadata({
   checksCompletedAt,
 }) {
   const metadataPath = getManagedMacBundleMetadataPath(releaseDir);
+  const mcpArtifacts = getManagedMcpArtifactHashes();
+  if (!managedMcpArtifactsMatch(mcpArtifacts, getManagedMacMcpDir(appPath))) {
+    throw new Error('Packaged MCP artifacts do not match the freshly built source output.');
+  }
   fs.writeFileSync(
     metadataPath,
     JSON.stringify(
@@ -4281,6 +4322,7 @@ function writeManagedMacBundleMetadata({
         commitSha,
         version,
         checksCompletedAt,
+        mcpArtifacts,
         packagedAt: new Date().toISOString(),
       },
       null,
@@ -4311,7 +4353,10 @@ function tryReuseManagedMacBundle({ forceRebuild = false, allowDirtyWorkingTree 
   }
 
   const metadata = readManagedMacBundleMetadata(releaseDir);
-  if (!metadata && !allowDirtyWorkingTree) {
+  if (
+    !allowDirtyWorkingTree &&
+    !managedMcpArtifactsMatch(metadata?.mcpArtifacts, getManagedMacMcpDir(appPath))
+  ) {
     return null;
   }
 
@@ -4713,7 +4758,9 @@ function buildManagedFastPathArtifacts({
     }
     run('pnpm run prepare:runtime', { env, cwd: DESKTOP_APP_DIR });
   } else {
-    log('Skipping prepare-runtime for managed fast path; no relevant tracked changes.');
+    // MCP imports API, SDK and schema code beyond the prepare-runtime path allowlist.
+    // A retained launcher is not evidence that its adjacent bundle matches this source.
+    run('node scripts/build-mcp-stdio-server.js', { env, cwd: DESKTOP_APP_DIR });
   }
 
   run('node scripts/write-build-info.js', { env, cwd: DESKTOP_APP_DIR });
@@ -5501,7 +5548,15 @@ function writeManagedFastBuildSignature({ changedFiles, skipInterfaceSync }) {
   const temporaryPath = `${MANAGED_FAST_BUILD_STAMP_PATH}.${process.pid}.tmp`;
   fs.writeFileSync(
     temporaryPath,
-    JSON.stringify({ signature, createdAt: new Date().toISOString() }, null, 2),
+    JSON.stringify(
+      {
+        signature,
+        mcpArtifacts: getManagedMcpArtifactHashes(),
+        createdAt: new Date().toISOString(),
+      },
+      null,
+      2
+    ),
     'utf8'
   );
   fs.renameSync(temporaryPath, MANAGED_FAST_BUILD_STAMP_PATH);
@@ -5509,6 +5564,12 @@ function writeManagedFastBuildSignature({ changedFiles, skipInterfaceSync }) {
 
 function canReuseManagedFastPathArtifacts({ changedFiles, forceRebuild, skipInterfaceSync }) {
   if (forceRebuild) {
+    return false;
+  }
+  try {
+    const stamp = JSON.parse(fs.readFileSync(MANAGED_FAST_BUILD_STAMP_PATH, 'utf8'));
+    if (!managedMcpArtifactsMatch(stamp.mcpArtifacts)) return false;
+  } catch {
     return false;
   }
 
@@ -11247,7 +11308,11 @@ async function main() {
           const canReuseBundleWithoutPatch =
             reusedBundle &&
             Array.isArray(managedRolloutChangedFiles) &&
-            managedRolloutChangedFiles.length === 0;
+            managedRolloutChangedFiles.length === 0 &&
+            managedMcpArtifactsMatch(
+              reusedBundle.metadata?.mcpArtifacts,
+              getManagedMacMcpDir(reusedBundle.appPath)
+            );
           const managedBundle = canReuseBundleWithoutPatch
             ? reusedBundle
             : await packageManagedMacBundle({ changedFiles: managedRolloutChangedFiles });

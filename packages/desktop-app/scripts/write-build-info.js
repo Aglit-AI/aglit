@@ -29,7 +29,7 @@ const publisherRuntimeFiles = [
   'electron/persistent-desktop-publisher-renderer.js',
 ];
 
-const trackedRuntimeRoots = ['api', 'electron'];
+const trackedRuntimeRoots = ['api', 'electron', 'standalone'];
 
 const trackedNativeArtifactFiles = [
   path.join('bin', 'screen-capture-helper'),
