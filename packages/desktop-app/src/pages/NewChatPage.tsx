@@ -15,7 +15,10 @@ import { type AttachmentPayload, ROOT_AGENT_ID } from '@/components/chat/dialog/
 import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
 import { CollapsedStreamPreview } from '@/components/chat/live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
-import { useAssignedStreamDevices } from '@/components/chat/live-stream/useAssignedStreamDevices';
+import {
+  useAssignedStreamDevices,
+  useDeviceDesktopAgentId,
+} from '@/components/chat/live-stream/useAssignedStreamDevices';
 import {
   getWebRtcLiveStreamKey,
   requestWebRtcRetryForStream,
@@ -3392,6 +3395,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
   }, [bodyFontStyle, theme, workspaceBranding.backgroundLayer, workspaceBranding.fontFamily]);
 
+  const deviceDesktopAgentId = useDeviceDesktopAgentId({
+    deviceId: effectiveRemoteDeviceId,
+    workspaceId: effectiveRemoteWorkspaceTaskScopeId || selectedWorkspace.id,
+  });
   const streamOnlySessionId = React.useMemo(() => {
     return buildRemoteDesktopStreamSessionId({
       agentId: stableSessionLaunchAgentId,
@@ -3569,11 +3576,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [currentLiveStreams, preservedStreamSessionId, streamSessionId]);
   const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
   const { forceHydrateLiveStreams } = useLiveStreams({
-    agentId: stableSessionLaunchAgentId,
+    agentId: isRemoteScopedRoute ? (deviceDesktopAgentId ?? undefined) : stableSessionLaunchAgentId,
     workspaceId: effectiveRemoteWorkspaceTaskScopeId,
     currentSessionId: streamSessionId,
-    currentSessionAgentId: stableSessionLaunchAgentId,
-    resolvedAgentId: stableSessionLaunchAgentId,
+    currentSessionAgentId: isRemoteScopedRoute
+      ? (deviceDesktopAgentId ?? undefined)
+      : stableSessionLaunchAgentId,
+    resolvedAgentId: isRemoteScopedRoute
+      ? (deviceDesktopAgentId ?? undefined)
+      : stableSessionLaunchAgentId,
     sessionId: streamSessionId,
     sessionIdRef: streamSessionIdRef,
     liveStreamHydrationStateRef,
@@ -5826,6 +5837,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       (canUseWindowedOverlay && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
     if (
       !canStartWorkspaceStreams ||
+      (isRemoteScopedRoute && !deviceDesktopAgentId) ||
       !shouldAutostartDesktopStream ||
       (!isRemoteScopedLocation() && concreteRouteSessionId) ||
       !agentId ||
@@ -5927,11 +5939,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
           releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
           return null;
         }
-        const targetAgentId =
-          getCreatedSessionAgentId(sessionId, sessionLaunchAgentId || agentId) ||
-          routeChatAgentId ||
-          sessionLaunchAgentId ||
-          agentId;
+        const targetAgentId = isRemoteScopedRoute
+          ? deviceDesktopAgentId
+          : getCreatedSessionAgentId(sessionId, sessionLaunchAgentId || agentId) ||
+            routeChatAgentId ||
+            sessionLaunchAgentId ||
+            agentId;
+        if (!targetAgentId) return null;
         markOptimisticRemoteSessionActive(sessionId, targetAgentId, agentDisplayName);
         const desktopStreamLabel = configuredDesktopStream
           ? getConfiguredStreamLabel(configuredDesktopStream)
@@ -6113,6 +6127,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     canUseWindowedOverlay,
     configuredDesktopStream,
     desktopAutostartLeaseRetryVersion,
+    deviceDesktopAgentId,
     desktopLiveStream?.status,
     desktopLiveStream?.streamId,
     ensureDraftSession,
@@ -6184,11 +6199,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
         }
         return null;
       }
-      const targetAgentId =
-        getCreatedSessionAgentId(sessionId, sessionLaunchAgentId || agentId) ||
-        routeChatAgentId ||
-        sessionLaunchAgentId ||
-        agentId;
+      const targetAgentId = isRemoteScopedRoute
+        ? deviceDesktopAgentId
+        : getCreatedSessionAgentId(sessionId, sessionLaunchAgentId || agentId) ||
+          routeChatAgentId ||
+          sessionLaunchAgentId ||
+          agentId;
+      if (!targetAgentId) return null;
       const deviceId = effectiveRemoteDeviceId;
       const workspaceId =
         effectiveRemoteWorkspaceTaskScopeId ||
@@ -6390,6 +6407,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       concreteRouteSessionId,
       configuredDesktopStream,
       desktopLiveStream,
+      deviceDesktopAgentId,
       draftSessionId,
       ensureDraftSession,
       forceHydrateLiveStreams,

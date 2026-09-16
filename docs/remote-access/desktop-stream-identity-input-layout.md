@@ -22,6 +22,13 @@ Registry entries with `runtimeTarget: "host"` are orchestration transports, not 
 They must not be presented as healthy app/stream targets. A user-facing employee needs a guest/app
 device identity with its own managed keypair, runtime registration, last frame, and stream health.
 
+Remote desktop media keeps its shared workspace/device stream identity across chat changes.
+Its source creation, publisher orchestration, and input use the agent resolved by the backend
+for that exact workspace/device, then the returned employee assignment. The conversation's
+manager is not a fallback owner. Until matching owner metadata arrives, desktop creation and
+input wait; ordinary chat and application streams retain their existing scope. Input admission
+continues to check the persisted stream's agent, session, and stream binding.
+
 ## Low-latency desktop typing
 
 Browser key events are coalesced for at most 16 ms. Cloudflare Realtime carries them over a

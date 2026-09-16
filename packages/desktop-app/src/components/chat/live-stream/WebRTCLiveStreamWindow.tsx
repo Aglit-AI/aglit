@@ -38,7 +38,11 @@ import {
   type RemoteDesktopInputControlUiState,
   canDispatchRemoteDesktopInput,
 } from './remoteDesktopInputControl';
-import { AssignedStreamDeviceSelector, useAssignedStreamDevices } from './useAssignedStreamDevices';
+import {
+  AssignedStreamDeviceSelector,
+  useAssignedStreamDevices,
+  useDeviceDesktopAgentId,
+} from './useAssignedStreamDevices';
 import { getVisualStreamType } from './useVisualStreamInteraction';
 import {
   type LocalCursorOverlayState,
@@ -190,7 +194,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const {
     streamId,
     sessionId,
-    agentId,
+    agentId: suppliedAgentId,
     appId,
     appName,
     windowId,
@@ -217,13 +221,23 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const previewBodyHeight = borderless ? containerHeight : containerHeight - PREVIEW_FOOTER_HEIGHT;
 
   const streamType = useMemo(() => getVisualStreamType(appId, event.type), [appId, event.type]);
+  const deviceDesktop = isDeviceScopedRemoteDesktopStream({
+    workspaceId,
+    deviceId,
+    sessionId: webRtcSignalingSessionId,
+    streamType,
+  });
+  const deviceOwnerAgentId = useDeviceDesktopAgentId({ workspaceId, deviceId });
   const assignedDevices = useAssignedStreamDevices({
     enabled: streamType === 'desktop',
     sessionId: webRtcSignalingSessionId,
-    agentId,
+    agentId: deviceDesktop ? deviceOwnerAgentId : suppliedAgentId,
     workspaceId,
     deviceId,
   });
+  const agentId = deviceDesktop
+    ? (assignedDevices.ownerAgentId ?? deviceOwnerAgentId ?? undefined)
+    : suppliedAgentId;
   const registeredDeviceId = assignedDevices.selectedId;
   const mediaScopeKey = JSON.stringify([
     workspaceId,
@@ -606,6 +620,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   });
   const isRtcInteractive =
     shouldAttachOwnedDedicatedWebRtc &&
+    (!deviceDesktop || Boolean(agentId)) &&
     !interactionBlocked &&
     isWebRtcStreamSurfaceInteractive({
       isNativeFullscreen: isNativePlayerFullscreen,
@@ -787,7 +802,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     setRemoteCursorOverlay,
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
-    shouldUseDedicatedWebRtc: shouldAttachOwnedDedicatedWebRtc,
+    shouldUseDedicatedWebRtc:
+      shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(agentId)),
     streamId,
     streamType,
     webRtcConnectTimeoutRef,

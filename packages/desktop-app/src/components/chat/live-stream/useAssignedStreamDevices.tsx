@@ -5,6 +5,21 @@ import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registra
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
+import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+
+/** Backend-resolved device owner, independent of the conversation's agent. */
+export function useDeviceDesktopAgentId(scope: {
+  deviceId?: string | null;
+  workspaceId?: string | null;
+}): string | null {
+  return useRemoteScopeStore(state => {
+    const context = state.activeContext;
+    if (!context) return null;
+    return context?.deviceId === scope.deviceId && context?.workspaceId === scope.workspaceId
+      ? context.resolvedAgentId?.trim() || null
+      : null;
+  });
+}
 
 export function useAssignedStreamDevices(scope: {
   enabled: boolean;
@@ -19,6 +34,7 @@ export function useAssignedStreamDevices(scope: {
     scopeKey: string;
     devices: RegisteredDeviceDescriptor[];
     participants: RuntimeApi.ChatDesktopParticipant[];
+    ownerAgentId?: string;
   }>({ scopeKey, devices: [], participants: [] });
   // A scope change renders before effects run. Never render the previous
   // employee's metadata during that interval.
@@ -65,6 +81,7 @@ export function useAssignedStreamDevices(scope: {
           scopeKey,
           devices: result.devices,
           participants: result.participants ?? [],
+          ownerAgentId: result.assignment?.agentId,
         });
         setError(null);
       } catch {
@@ -90,6 +107,8 @@ export function useAssignedStreamDevices(scope: {
     error,
     participants,
     selectedParticipant,
+    ownerAgentId:
+      enabled && inventory.scopeKey === scopeKey ? (inventory.ownerAgentId ?? null) : null,
     selectParticipant,
   };
 }
