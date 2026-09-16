@@ -10,6 +10,7 @@ import { DesktopService } from '../desktop-automation-service';
 import { PathManager } from '../../../utils/path-manager';
 import { dispatchMacWebRtcInput } from './macos-webrtc-input-worker';
 import { dispatchWinWebRtcInput } from './windows-webrtc-input-worker';
+import { normalizeWindowsWebRtcModifiers } from './remote-desktop-webrtc-modifiers';
 import {
   withGlobalPointerLease,
   releaseGlobalPointerLease,
@@ -1897,7 +1898,7 @@ const tryDispatchDirectWindowsDesktopWebRtcInput = async (
           type: 'key',
           key: message.key,
           keyEvent: message.keyEvent ?? 'press',
-          modifiers: message.modifiers,
+          modifiers: normalizeWindowsWebRtcModifiers(message.modifiers),
         },
         undefined,
         waitForClick
