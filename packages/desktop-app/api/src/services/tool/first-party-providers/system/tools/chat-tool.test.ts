@@ -3316,6 +3316,7 @@ describe('ChatTool', () => {
         sessionId: 'test-session-123',
         message: 'Use the WIP base.',
         unknownIntentBehavior: 'ignore',
+        explicitIntentOnly: true,
       });
       expect(invokeSession).not.toHaveBeenCalled();
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
@@ -3386,6 +3387,38 @@ describe('ChatTool', () => {
       });
 
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
+    it('keeps a pending credential approval when queueing a manager recovery follow-up', async () => {
+      mockAgentService.resolvePendingApprovalFromUserMessage.mockResolvedValue({
+        handled: false,
+        success: false,
+      });
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          session_id: 'test-session-123',
+          message: 'Continue the existing recovery. Restore the authorized credential session.',
+        } as any,
+        { agentId: 'test-agent', sessionId: 'test-session-123' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(mockAgentService.resolvePendingApprovalFromUserMessage).toHaveBeenCalledWith({
+        sessionId: 'test-session-123',
+        message: 'Continue the existing recovery. Restore the authorized credential session.',
+        unknownIntentBehavior: 'ignore',
+        explicitIntentOnly: true,
+      });
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+        'test-session-123',
+        'Continue the existing recovery. Restore the authorized credential session.',
+        {
+          hiddenFromConversation: false,
+          source: 'queued_user_message',
+        }
+      );
     });
 
     it('should require session_id for queue_message', async () => {

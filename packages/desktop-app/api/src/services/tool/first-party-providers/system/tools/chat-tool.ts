@@ -625,12 +625,16 @@ export class ChatTool extends ChatInvocationTool {
       let deliveredToWaitingClarification = false;
       let resumeAfterDeadClarification = false;
       try {
+        // Manager/task follow-ups must not classify as implicit approval rejection.
+        // Literal Approve/Reject and waiting clarification/respond_to_user still resolve;
+        // a pending credential prompt stays until an explicit decision.
         const waitingReply = passiveCoordination
           ? undefined
           : await this.agentService.resolvePendingApprovalFromUserMessage?.({
               sessionId,
               message,
               unknownIntentBehavior: 'ignore',
+              explicitIntentOnly: true,
             });
         if (waitingReply?.action === 'reply' && waitingReply.success) {
           if (waitingReply.handled) {

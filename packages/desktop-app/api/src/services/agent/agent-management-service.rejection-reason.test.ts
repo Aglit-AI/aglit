@@ -25,9 +25,7 @@ import * as chatOrchestratorService from '../chat/chat-orchestrator-service';
 import { PausedToolService, type PendingApprovalEntry } from './paused-tool-service';
 import * as biometricApproval from '../tool/first-party-providers/system/tools/biometric-approval';
 
-function buildPendingApproval(
-  overrides: Partial<PendingApprovalEntry> = {}
-): PendingApprovalEntry {
+function buildPendingApproval(overrides: Partial<PendingApprovalEntry> = {}): PendingApprovalEntry {
   const toolName = overrides.toolName ?? 'p1_system';
   return {
     id: 'tool-exec-test',
@@ -91,23 +89,25 @@ describe('AgentManagementService - rejection reason plumbing', () => {
       .toolApprovalService as PausedToolService;
     (pausedToolService as any).stopStreamsForPendingApproval = jest.fn();
 
-    pausedToolService.registerPendingApproval(buildPendingApproval({
-      id: 'tool-exec-reject-1',
-      agentId,
-      toolName: 'p1_custom',
-      presentation: {
-        resolvedToolId: 'p1_custom',
-        displayName: 'Custom Tool',
-        actionLabel: null,
-        appIcon: null,
-        appId: null,
-      },
-      arguments: {
-        action: 'execute',
-        toolName: 'custom_web_meshy_ai',
-      },
-      sessionId,
-    }));
+    pausedToolService.registerPendingApproval(
+      buildPendingApproval({
+        id: 'tool-exec-reject-1',
+        agentId,
+        toolName: 'p1_custom',
+        presentation: {
+          resolvedToolId: 'p1_custom',
+          displayName: 'Custom Tool',
+          actionLabel: null,
+          appIcon: null,
+          appId: null,
+        },
+        arguments: {
+          action: 'execute',
+          toolName: 'custom_web_meshy_ai',
+        },
+        sessionId,
+      })
+    );
 
     const rejectionReason = 'Use meshy instead.';
     const resolution = await harness.agentManagementService.resolvePendingApprovalFromUserMessage({
@@ -144,15 +144,17 @@ describe('AgentManagementService - rejection reason plumbing', () => {
       .toolApprovalService as PausedToolService;
     (pausedToolService as any).stopStreamsForPendingApproval = jest.fn();
 
-    pausedToolService.registerPendingApproval(buildPendingApproval({
-      id: 'tool-exec-approve-1',
-      agentId,
-      toolName: 'p1_system',
-      arguments: {
-        action: 'wait',
-      },
-      sessionId,
-    }));
+    pausedToolService.registerPendingApproval(
+      buildPendingApproval({
+        id: 'tool-exec-approve-1',
+        agentId,
+        toolName: 'p1_system',
+        arguments: {
+          action: 'wait',
+        },
+        sessionId,
+      })
+    );
 
     const resolution = await harness.agentManagementService.resolvePendingApprovalFromUserMessage({
       sessionId,
@@ -186,13 +188,15 @@ describe('AgentManagementService - rejection reason plumbing', () => {
       error: 'Touch ID is required to approve tools.',
     });
 
-    pausedToolService.registerPendingApproval(buildPendingApproval({
-      id: 'tool-exec-approve-biometric-1',
-      agentId,
-      toolName: 'p1_system',
-      arguments: { action: 'wait' },
-      sessionId,
-    }));
+    pausedToolService.registerPendingApproval(
+      buildPendingApproval({
+        id: 'tool-exec-approve-biometric-1',
+        agentId,
+        toolName: 'p1_system',
+        arguments: { action: 'wait' },
+        sessionId,
+      })
+    );
 
     const resolution = await harness.agentManagementService.resolvePendingApprovalFromUserMessage({
       sessionId,
@@ -214,23 +218,25 @@ describe('AgentManagementService - rejection reason plumbing', () => {
 
     const emitSpy = jest.spyOn(chatOrchestratorService, 'emitEventToSession').mockReturnValue(true);
 
-    pausedToolService.registerPendingApproval(buildPendingApproval({
-      id: 'tool-exec-immediate-reason-1',
-      agentId,
-      toolName: 'p1_custom',
-      presentation: {
-        resolvedToolId: 'p1_custom',
-        displayName: 'Custom Tool',
-        actionLabel: null,
-        appIcon: null,
-        appId: null,
-      },
-      arguments: {
-        action: 'invoke',
-        x_aglit_tool_name: 'custom_web_meshy_ai',
-      },
-      sessionId,
-    }));
+    pausedToolService.registerPendingApproval(
+      buildPendingApproval({
+        id: 'tool-exec-immediate-reason-1',
+        agentId,
+        toolName: 'p1_custom',
+        presentation: {
+          resolvedToolId: 'p1_custom',
+          displayName: 'Custom Tool',
+          actionLabel: null,
+          appIcon: null,
+          appId: null,
+        },
+        arguments: {
+          action: 'invoke',
+          x_aglit_tool_name: 'custom_web_meshy_ai',
+        },
+        sessionId,
+      })
+    );
 
     const rejectionReason = 'Use chatgpt to clean and T-pose first';
     await harness.agentManagementService.rejectPendingTool(
@@ -286,23 +292,25 @@ describe('AgentManagementService - rejection reason plumbing', () => {
       .toolApprovalService as PausedToolService;
     (pausedToolService as any).stopStreamsForPendingApproval = jest.fn();
 
-    pausedToolService.registerPendingApproval(buildPendingApproval({
-      id: 'tool-exec-ambiguous-1',
-      agentId,
-      toolName: 'p1_custom',
-      presentation: {
-        resolvedToolId: 'p1_custom',
-        displayName: 'Custom Tool',
-        actionLabel: null,
-        appIcon: null,
-        appId: null,
-      },
-      arguments: {
-        action: 'invoke',
-        x_aglit_tool_name: 'custom_web_meshy_ai',
-      },
-      sessionId,
-    }));
+    pausedToolService.registerPendingApproval(
+      buildPendingApproval({
+        id: 'tool-exec-ambiguous-1',
+        agentId,
+        toolName: 'p1_custom',
+        presentation: {
+          resolvedToolId: 'p1_custom',
+          displayName: 'Custom Tool',
+          actionLabel: null,
+          appIcon: null,
+          appId: null,
+        },
+        arguments: {
+          action: 'invoke',
+          x_aglit_tool_name: 'custom_web_meshy_ai',
+        },
+        sessionId,
+      })
+    );
 
     const resolution = await harness.agentManagementService.resolvePendingApprovalFromUserMessage({
       sessionId,
@@ -348,23 +356,25 @@ describe('AgentManagementService - rejection reason plumbing', () => {
       .toolApprovalService as PausedToolService;
     (pausedToolService as any).stopStreamsForPendingApproval = jest.fn();
 
-    pausedToolService.registerPendingApproval(buildPendingApproval({
-      id: 'tool-exec-ambiguous-ignored-1',
-      agentId,
-      toolName: 'p1_custom',
-      presentation: {
-        resolvedToolId: 'p1_custom',
-        displayName: 'Custom Tool',
-        actionLabel: null,
-        appIcon: null,
-        appId: null,
-      },
-      arguments: {
-        action: 'invoke',
-        x_aglit_tool_name: 'custom_web_meshy_ai',
-      },
-      sessionId,
-    }));
+    pausedToolService.registerPendingApproval(
+      buildPendingApproval({
+        id: 'tool-exec-ambiguous-ignored-1',
+        agentId,
+        toolName: 'p1_custom',
+        presentation: {
+          resolvedToolId: 'p1_custom',
+          displayName: 'Custom Tool',
+          actionLabel: null,
+          appIcon: null,
+          appId: null,
+        },
+        arguments: {
+          action: 'invoke',
+          x_aglit_tool_name: 'custom_web_meshy_ai',
+        },
+        sessionId,
+      })
+    );
 
     const resolution = await harness.agentManagementService.resolvePendingApprovalFromUserMessage({
       sessionId,
@@ -384,20 +394,22 @@ describe('AgentManagementService - rejection reason plumbing', () => {
       .toolApprovalService as PausedToolService;
     (pausedToolService as any).stopStreamsForPendingApproval = jest.fn();
 
-    pausedToolService.registerPendingApproval(buildPendingApproval({
-      id: 'tool-exec-text-follow-up-1',
-      agentId,
-      toolName: 'p1_terminal',
-      presentation: {
-        resolvedToolId: 'p1_terminal',
-        displayName: 'Terminal',
-        actionLabel: null,
-        appIcon: null,
-        appId: null,
-      },
-      arguments: { action: 'type' },
-      sessionId,
-    }));
+    pausedToolService.registerPendingApproval(
+      buildPendingApproval({
+        id: 'tool-exec-text-follow-up-1',
+        agentId,
+        toolName: 'p1_terminal',
+        presentation: {
+          resolvedToolId: 'p1_terminal',
+          displayName: 'Terminal',
+          actionLabel: null,
+          appIcon: null,
+          appId: null,
+        },
+        arguments: { action: 'type' },
+        sessionId,
+      })
+    );
 
     const resolution = await harness.agentManagementService.resolvePendingApprovalFromUserMessage({
       sessionId,
@@ -408,5 +420,54 @@ describe('AgentManagementService - rejection reason plumbing', () => {
 
     expect(resolution).toEqual({ handled: false, success: false });
     expect(pausedToolService.listPendingApprovalsForSession(sessionId)).toHaveLength(1);
+  });
+
+  it('preserves a pending credential approval when a manager follow-up is not an explicit reject', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const executeToolSpy = jest.spyOn(harness.toolsProviderService, 'executeTool');
+    const pausedToolService = (harness.agentManagementService as any)
+      .toolApprovalService as PausedToolService;
+    (pausedToolService as any).stopStreamsForPendingApproval = jest.fn();
+
+    pausedToolService.registerPendingApproval(
+      buildPendingApproval({
+        id: 'tool-exec-passwords-follow-up-1',
+        agentId,
+        toolName: 'p1_passwords',
+        presentation: {
+          resolvedToolId: 'p1_passwords',
+          displayName: 'Passwords',
+          actionLabel: null,
+          appIcon: null,
+          appId: null,
+        },
+        arguments: { action: 'get' },
+        sessionId,
+      })
+    );
+
+    const followUp =
+      'Continue the existing recovery. Restore the authorized credential session and keep this task open.';
+    const resolution = await harness.agentManagementService.resolvePendingApprovalFromUserMessage({
+      sessionId,
+      message: followUp,
+      unknownIntentBehavior: 'ignore',
+      explicitIntentOnly: true,
+    });
+
+    expect(resolution).toEqual({ handled: false, success: false });
+    expect(pausedToolService.listPendingApprovalsForSession(sessionId)).toHaveLength(1);
+    expect(pausedToolService.getPendingApproval('tool-exec-passwords-follow-up-1')?.status).toBe(
+      'pending'
+    );
+    expect(executeToolSpy).not.toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        agentId: APPROVAL_INTENT_CLASSIFIER_AGENT_ID,
+      }),
+      expect.anything()
+    );
+    expect(container.resolve(PendingUserMessageService).consumeAll(sessionId)).toEqual([]);
   });
 });
