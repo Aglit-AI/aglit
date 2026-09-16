@@ -8298,31 +8298,32 @@ export const NewChatPage = React.memo(function NewChatPage() {
     workspaceId: embeddedStreamWorkspaceId,
     deviceId: headerSelectorSelectedDeviceId,
   });
-  const defaultCompactDesktopPreview = compactDesktopStream?.sessionId ? (
-    <CollapsedStreamPreview
-      sessionId={compactDesktopStream.sessionId}
-      streamId={compactDesktopStream.streamId}
-      stream={compactDesktopStream}
-      workspaceId={embeddedStreamWorkspaceId}
-      deviceId={headerSelectorSelectedDeviceId}
-      previewImageSrc={
-        chatDesktopParticipants.participants.find(
-          participant => participant.deviceId === headerSelectorSelectedDeviceId
-        )?.thumbnailUri
-      }
-      emphasized
-      allowLiveWebRtcPreview={false}
-      onExpand={() => {
-        if (stableEmbeddedLiveStream) {
-          handleSelectLiveStreamTile(stableEmbeddedLiveStream.streamId);
-          return;
+  const defaultCompactDesktopPreview =
+    shouldUseCompactStreamStage && compactDesktopStream?.sessionId ? (
+      <CollapsedStreamPreview
+        sessionId={compactDesktopStream.sessionId}
+        streamId={compactDesktopStream.streamId}
+        stream={compactDesktopStream}
+        workspaceId={embeddedStreamWorkspaceId}
+        deviceId={headerSelectorSelectedDeviceId}
+        previewImageSrc={
+          chatDesktopParticipants.participants.find(
+            participant => participant.deviceId === headerSelectorSelectedDeviceId
+          )?.thumbnailUri
         }
-        void handleFocusedDesktopAction({ focusStream: false }).then(result => {
-          if (result) handleFocusLiveStream(result.sessionId, result.streamId);
-        });
-      }}
-    />
-  ) : null;
+        emphasized
+        allowLiveWebRtcPreview={false}
+        onExpand={() => {
+          if (stableEmbeddedLiveStream) {
+            handleSelectLiveStreamTile(stableEmbeddedLiveStream.streamId);
+            return;
+          }
+          void handleFocusedDesktopAction({ focusStream: false }).then(result => {
+            if (result) handleFocusLiveStream(result.sessionId, result.streamId);
+          });
+        }}
+      />
+    ) : null;
 
   const selectedDesktopParticipant =
     chatDesktopParticipants.participants.length > 1
@@ -9005,7 +9006,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
                 data-stream-count={streamStageStreams.length}
               >
-                {!activeChatSessionId && compactDesktopPreview ? (
+                {!activeChatSessionId && shouldUseCompactStreamStage && compactDesktopPreview ? (
                   <div className="flex gap-2 p-3" data-testid="new-chat-compact-stream-thumbnails">
                     {compactDesktopPreview}
                   </div>
@@ -9179,7 +9180,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       streamOnlySessionId
                     }
                     embeddedPanel={true}
-                    additionalStreamPreview={compactDesktopPreview}
                     chatParticipants={chatDesktopParticipants.participants.map(participant => ({
                       id: participant.agentId,
                       name: participant.displayName,

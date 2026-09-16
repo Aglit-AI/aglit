@@ -248,6 +248,10 @@ describe('NewChatPage stream and composer layout', () => {
       '(shouldUseCompactStreamStage ? null : stableEmbeddedLiveStream)'
     );
     expect(newChatPageSource).toContain('new-chat-compact-stream-thumbnails');
+    expect(newChatPageSource).toContain(
+      '!activeChatSessionId && shouldUseCompactStreamStage && compactDesktopPreview'
+    );
+    expect(newChatPageSource).not.toContain('additionalStreamPreview={compactDesktopPreview}');
     expect(chatDialogSource).toContain('{props.additionalStreamPreview}');
   });
 

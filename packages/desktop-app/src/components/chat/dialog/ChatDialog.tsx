@@ -7047,7 +7047,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ) {
       // Public web/mobile hides the historical WebRTC preview rail, but compact
       // existing chats still need one desktop takeover target plus the files thumbnail.
-      if (isCompactPublicViewport && !isMiniChatDialog && !props.additionalStreamPreview) {
+      if (
+        isCompactPublicViewport &&
+        !isMiniChatDialog &&
+        !props.additionalStreamPreview &&
+        !suppressPublicStreamPaneResolved
+      ) {
         return getCompactPublicCollapsedStreams(orderedStreams, fileActivityStreams);
       }
       return fileActivityStreams;
@@ -7060,7 +7065,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       livePublicPaneStream,
       intendedPublicPaneStream: publicPaneStream,
       includeDesktopStream:
-        isCompactPublicViewport && !isMiniChatDialog && !props.additionalStreamPreview,
+        isCompactPublicViewport &&
+        !isMiniChatDialog &&
+        !props.additionalStreamPreview &&
+        !suppressPublicStreamPaneResolved,
     });
     // The persistent viewer needs a compact destination. Desktop streams are normally filtered
     // from mini-chat thumbnails, so add only the selected stream instead of exposing every
