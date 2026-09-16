@@ -33,6 +33,7 @@ import {
 import { SessionTodoService } from '../chat/session-todo-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { authorizeEmployeeTaskControl } from '../devices/employee-task-dispatch';
+import { assertEmployeeChatDispatch } from './employee-chat-target';
 import { SemanticMatchingService } from './semantic-matching-service';
 import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
 import {
@@ -668,6 +669,25 @@ export class ToolsProviderService {
     // Keep destructive lifecycle changes on the authenticated user/runtime control path.
     const providerToolCall =
       enrichedContext?.source === 'mcp_stdio' || enrichedContext?.source === 'mcp-stdio';
+    if (providerToolCall && toolId === 'p1_chat' &&
+      ['send_message', 'queue_message'].includes(args?.action)) {
+      try {
+        await assertEmployeeChatDispatch(args, enrichedContext!);
+      } catch (error) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: error instanceof Error ? error.message :
+            'Employee chat routing scope could not be verified. No chat action was performed.' }],
+          _meta: {
+            code: 'employee_chat_target_denied',
+            ...(coordinationMessages.length ? {
+              x_aglit_agent_messages: coordinationMessages,
+              x_aglit_ai_hint: coordinationNotice(),
+            } : {}),
+          },
+        };
+      }
+    }
     const destructiveTaskControl =
       toolId === 'p1_task' &&
       (['cancel', 'delete', 'pause_until'].includes(args?.action) ||
