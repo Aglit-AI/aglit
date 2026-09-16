@@ -1670,14 +1670,21 @@ export class ChatHistoryService {
     return totalMessages <= 0 && totalToolCalls <= 0 && !hasPreviewText && !hasPreviewFrame;
   }
 
-  private async loadLinkedTaskTitle(taskId?: string | null): Promise<string | undefined> {
+  private async loadLinkedTaskPresentation(taskId?: string | null): Promise<{
+    title?: string;
+    requestedByEmail?: string;
+  }> {
     const normalizedTaskId = typeof taskId === 'string' ? taskId.trim() : '';
     if (!normalizedTaskId) {
-      return undefined;
+      return {};
     }
     const task = await this.taskService.getTask(normalizedTaskId).catch(() => null);
     const name = typeof task?.name === 'string' ? task.name.trim() : '';
-    return name || undefined;
+    const requestedByEmail = pickNonEmptyString(task?.requestedByEmail)?.toLowerCase();
+    return {
+      ...(name ? { title: name } : {}),
+      ...(requestedByEmail ? { requestedByEmail } : {}),
+    };
   }
 
   private getTaskLinkedConversationIdentity(conversation: SessionConversation): {
@@ -2707,7 +2714,9 @@ export class ChatHistoryService {
         typeof extractedInfo.title === 'string' && extractedInfo.title.trim().length > 0
           ? extractedInfo.title.trim()
           : '';
-      const linkedTaskTitle = await this.loadLinkedTaskTitle(extractedInfo.taskId);
+      const linkedTask = await this.loadLinkedTaskPresentation(extractedInfo.taskId);
+      const linkedTaskTitle = linkedTask.title;
+      const requestedByEmail = extractedInfo.requestedByEmail ?? linkedTask.requestedByEmail;
       const preferredTitle =
         (linkedTaskTitle && !this.isGenericConversationTitle(linkedTaskTitle)
           ? linkedTaskTitle
@@ -2786,9 +2795,7 @@ export class ChatHistoryService {
           ? { blockedByTaskIds: extractedInfo.blockedByTaskIds }
           : {}),
         ...(extractedInfo.remoteAuth ? { remoteAuth: extractedInfo.remoteAuth } : {}),
-        ...(extractedInfo.requestedByEmail
-          ? { requestedByEmail: extractedInfo.requestedByEmail }
-          : {}),
+        ...(requestedByEmail ? { requestedByEmail } : {}),
         ...(extractedInfo.participantEmails && extractedInfo.participantEmails.length > 0
           ? { participantEmails: extractedInfo.participantEmails }
           : {}),
@@ -3556,9 +3563,11 @@ ${toolsList}
         ? titleOverride.trim()
         : '';
     const inferredTaskIdentity = resolveTaskIdentityFromToolExecutions(allToolExecutions);
-    const linkedTaskTitle = await this.loadLinkedTaskTitle(
+    const linkedTask = await this.loadLinkedTaskPresentation(
       extractedInfo.taskId ?? inferredTaskIdentity.taskId
     );
+    const linkedTaskTitle = linkedTask.title;
+    const requestedByEmail = extractedInfo.requestedByEmail ?? linkedTask.requestedByEmail;
     const baseTitle =
       (linkedTaskTitle && !this.isGenericConversationTitle(linkedTaskTitle)
         ? linkedTaskTitle
@@ -3668,9 +3677,7 @@ ${toolsList}
       ...(toolIds ? { toolIds } : {}),
       ...(securitySnapshot ? { securitySnapshot } : {}),
       ...(extractedInfo.remoteAuth ? { remoteAuth: extractedInfo.remoteAuth } : {}),
-      ...(extractedInfo.requestedByEmail
-        ? { requestedByEmail: extractedInfo.requestedByEmail }
-        : {}),
+      ...(requestedByEmail ? { requestedByEmail } : {}),
       ...(extractedInfo.participantEmails && extractedInfo.participantEmails.length > 0
         ? { participantEmails: extractedInfo.participantEmails }
         : {}),

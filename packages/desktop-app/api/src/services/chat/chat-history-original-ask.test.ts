@@ -16,7 +16,10 @@ testGlobals.MessageChannel ??= MessageChannel;
 testGlobals.MessagePort ??= MessagePort;
 testGlobals.structuredClone ??= (value: unknown) => deserialize(serialize(value));
 
-const createService = async (tmpRoot: string) => {
+const createService = async (
+  tmpRoot: string,
+  taskServiceOverrides: Record<string, unknown> = {}
+) => {
   jest.resetModules();
   jest.doMock('../agent/default-agent-service', () => ({
     DefaultAgentService: {
@@ -42,6 +45,7 @@ const createService = async (tmpRoot: string) => {
     syncChatSessionTaskMetadata: jest.fn().mockResolvedValue(null),
     applyChatSessionTaskLifecycleEvent: jest.fn().mockResolvedValue(null),
     getTask: jest.fn().mockResolvedValue(null),
+    ...taskServiceOverrides,
   } as any;
   return new ChatHistoryService(
     storageManager,
@@ -93,6 +97,45 @@ describe('original user ask hydration', () => {
       const request = conversation?.messages?.find(message => message.role === 'user');
       expect(request?.content).toContain('Check the assigned chat.');
       expect(request?.metadata).toEqual({ source: 'display_user_request', author });
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }, 30000);
+
+  it('hydrates requestedByEmail from the linked task when session config omits it', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-requester-'));
+    try {
+      const agentId = 'aglit-eglit-agent';
+      const sessionId = 'session-task-requester';
+      const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+      fs.mkdirSync(sessionPath, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionPath, 'session-config.json'),
+        JSON.stringify({ agentId, taskId: 'et-task-requester' })
+      );
+      const { ensureSessionTimeline, appendSessionTimelineEntry } =
+        await import('./session-timeline-log');
+      ensureSessionTimeline(sessionPath);
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'user',
+        content: 'User Request:\nLabel my messages with my name.',
+        timestamp: '2026-09-09T17:28:32.217Z',
+        hiddenFromConversation: true,
+        metadata: { hiddenFromConversation: true, source: 'p1_chat' },
+      });
+      const service = await createService(tmpRoot, {
+        getTask: jest.fn().mockResolvedValue({
+          id: 'et-task-requester',
+          name: 'Match task tool previews',
+          requestedByEmail: 'Allen@Aglit.AI',
+        }),
+      });
+      const conversation = await service.getConversationById(sessionId, agentId, {
+        includeMessages: true,
+        includeToolExecutions: false,
+        messageLimit: 10,
+      });
+      expect(conversation?.sessionContext?.requestedByEmail).toBe('allen@aglit.ai');
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

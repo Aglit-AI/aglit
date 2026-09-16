@@ -31,10 +31,7 @@ import {
 
 import { useToolPresentationStore } from '../../../stores/toolPresentationStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
-import {
-  participantDisplayName,
-  requesterEmailFromSession,
-} from '../../../utils/sessionParticipants';
+import { requesterEmailFromSession } from '../../../utils/sessionParticipants';
 import MarkdownRenderer, {
   getSessionMediaIdentitiesFromMarkdown,
   getSessionMediaIdentity,
@@ -67,7 +64,7 @@ import {
   collectAssistantMessageAttachments,
   resolveCompletedTodoProofItemsFromMetadata,
 } from './completedTodoProofItems';
-import { getMessageAuthor } from './messageAuthor';
+import { getMessageAuthor, resolveMessageSenderLabel } from './messageAuthor';
 import {
   decodeCodexMarkersForPlainText,
   hasMarkdown,
@@ -792,15 +789,12 @@ export const MessageItem = memo(function MessageItem({
     .join(' ');
 
   const requesterEmail = requesterEmailFromSession(session.sessionContext);
-  const labelText =
-    author?.displayName ||
-    (isAssistantMessage
-      ? agentName || session.agentName
-      : message.metadata?.source === 'display_user_request'
-        ? 'Unknown sender'
-        : requesterEmail
-          ? participantDisplayName(requesterEmail)
-          : 'You');
+  const labelText = resolveMessageSenderLabel({
+    message,
+    isAssistantMessage,
+    agentName: agentName || session.agentName,
+    requesterEmail,
+  });
 
   const messageMetadata =
     message?.metadata && typeof message.metadata === 'object'
