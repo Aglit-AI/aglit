@@ -6290,7 +6290,6 @@ async function prepareManagedMacFastPayload({
   const startedAt = Date.now();
   const managedBundle = await packageManagedMacBundle({
     changedFiles,
-    managedPlainFiles: true,
     reuseManagedFastPathArtifacts: !forceRebuild,
   });
   success(
@@ -8067,6 +8066,10 @@ async function packageManagedMacBundle({
   };
   if (managedPlainFiles) {
     env.AGLIT_MANAGED_PLAIN_FILES = '1';
+  } else {
+    // Managed immutable generations require a real Electron application archive.
+    // An inherited plain-file setting must not change that launch contract.
+    delete env.AGLIT_MANAGED_PLAIN_FILES;
   }
   delete env.CSC_NAME;
   delete env.APPLE_ID;
@@ -11616,6 +11619,7 @@ module.exports = {
   bumpVersion,
   buildApp,
   packageInstallers,
+  packageManagedMacBundle,
   createGitHubRelease,
   generateReleaseNotes,
   publishManagedMacSecureReleaseFeed,
