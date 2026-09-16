@@ -115,7 +115,10 @@ export function buildShellBootstrapFiles(shellKind: TerminalShellKind): ShellBoo
   }
 }
 
-export function getTerminalClearLineSequence(shellBinary: string, platform: NodeJS.Platform = process.platform): string {
+export function getTerminalClearLineSequence(
+  shellBinary: string,
+  platform: NodeJS.Platform = process.platform
+): string {
   const kind = detectTerminalShellKind(shellBinary, platform);
   // Ctrl+Home and Ctrl+End delete both sides of the Windows input line without
   // executing it or generating a new prompt. Ctrl+U can become a section sign;
@@ -125,6 +128,9 @@ export function getTerminalClearLineSequence(shellBinary: string, platform: Node
 
 function buildPowerShellBootstrap(): string {
   return [
+    '$__aglitPathEntries = @($env:Path, [Environment]::GetEnvironmentVariable("Path", "Machine"), [Environment]::GetEnvironmentVariable("Path", "User"))',
+    '$env:Path = (($__aglitPathEntries -join ";") -split ";" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique) -join ";"',
+    'Remove-Variable __aglitPathEntries',
     'Import-Module PSReadLine -ErrorAction Stop',
     '$global:__aglitOriginalReadLine = (Get-Item Function:\\PSConsoleHostReadLine).ScriptBlock',
     '$global:__aglitOriginalPrompt = (Get-Item Function:\\prompt).ScriptBlock',

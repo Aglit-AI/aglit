@@ -966,13 +966,25 @@ export class TerminalService {
 
   private getWindowsPathAugments(): string[] {
     const systemRoot = process.env.SystemRoot || process.env.WINDIR;
-    if (!systemRoot) {
-      return [];
-    }
+    const runtimeHome = os.homedir();
+    const toolsRoot = path.join(runtimeHome, 'Tools', 'AglitDevelopment');
+    const appData = process.env.APPDATA || path.join(runtimeHome, 'AppData', 'Roaming');
+    const developmentTools = [
+      path.join(toolsRoot, 'git', 'cmd', 'git.exe'),
+      path.join(appData, 'Aglit AI (Dev)', 'runtime', 'node.exe'),
+      path.join(toolsRoot, 'bin', 'pnpm.cmd'),
+    ];
     return [
-      path.join(systemRoot, 'System32'),
-      path.join(systemRoot, 'System32', 'Wbem'),
-      path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0'),
+      ...(systemRoot
+        ? [
+            path.join(systemRoot, 'System32'),
+            path.join(systemRoot, 'System32', 'Wbem'),
+            path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0'),
+          ]
+        : []),
+      ...developmentTools
+        .filter(executable => existsSync(executable))
+        .map(executable => path.dirname(executable)),
     ];
   }
 
@@ -3203,7 +3215,9 @@ This README is generated once per session and provides guidance for analyzing te
 
         // Send the input immediately
         console.log(`📥 [TerminalService] Sending input: ${JSON.stringify(input)}`);
-        shellProcess.stdin.write(options?.clearPendingLine && process.platform !== 'win32' ? `\u0015${input}` : input);
+        shellProcess.stdin.write(
+          options?.clearPendingLine && process.platform !== 'win32' ? `\u0015${input}` : input
+        );
 
         // Wait for output if requested
         let output = '';
