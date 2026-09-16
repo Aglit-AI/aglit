@@ -97,6 +97,38 @@ export const createRemoteDesktopRealtimeHandlers = (
   } = dependencies;
 
   const REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL = 'aglit-remote-desktop-viewer-input-v1';
+  const resolvePublisherCallbackBaseUrl = (env: RemoteChatEnv): string => {
+    if ((env.ENVIRONMENT ?? '').trim().toLowerCase() !== 'development') {
+      return `https://app.${trimOptionalString(env.DOMAIN_NAME) || 'aglit.ai'}`;
+    }
+
+    const configuredOrigin = trimOptionalString(env.DEV_PUBLISHER_CALLBACK_ORIGIN);
+    if (!configuredOrigin) {
+      throw new Error(
+        'DEV_PUBLISHER_CALLBACK_ORIGIN is required to wake a remote publisher in development'
+      );
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(configuredOrigin);
+    } catch {
+      throw new Error('DEV_PUBLISHER_CALLBACK_ORIGIN must be a valid HTTPS origin');
+    }
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== '/' ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      throw new Error(
+        'DEV_PUBLISHER_CALLBACK_ORIGIN must be an HTTPS origin without credentials, path, query, or fragment'
+      );
+    }
+    return parsed.href;
+  };
   const PUBLISHER_WAKE_SUCCESS_COOLDOWN_MS = 5_000;
   const PUBLISHER_WAKE_FAILURE_COOLDOWN_MS = 30_000;
   const publisherWakeStateByEnvironment = new WeakMap<
@@ -133,10 +165,7 @@ export const createRemoteDesktopRealtimeHandlers = (
     viewerSessionId?: string;
   }): Promise<void> => {
     const { authenticatedUser, env, record, registeredUserId, targetOrigin } = input;
-    const publicApiBaseUrl =
-      (env.ENVIRONMENT ?? '').trim().toLowerCase() === 'development'
-        ? 'http://127.0.0.1:8787'
-        : `https://app.${trimOptionalString(env.DOMAIN_NAME) || 'aglit.ai'}`;
+    const publicApiBaseUrl = resolvePublisherCallbackBaseUrl(env);
     const orchestrationInput = {
       agentId: record.agentId,
       deviceId: record.deviceId,

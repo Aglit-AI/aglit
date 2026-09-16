@@ -149,6 +149,8 @@ export interface RemoteChatEnv {
   DEV_ALLOWED_ORIGINS?: string;
   /** URL of the Vite dev server to proxy to in development (e.g., http://localhost:5174) */
   DEV_VITE_SERVER_URL?: string;
+  /** HTTPS origin reachable by managed publishers for callbacks into this development worker. */
+  DEV_PUBLISHER_CALLBACK_ORIGIN?: string;
   /** URL of the local remote access server in development (e.g., http://127.0.0.1:49218) */
   DEV_REMOTE_ACCESS_ORIGIN?: string;
   /** Installed managed-key identity bound to the local transport override. */
