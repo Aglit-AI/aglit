@@ -49,7 +49,9 @@ type SessionValidationCacheEntry = {
   cachedAt: number;
 };
 
-const SESSION_VALIDATION_CACHE_TTL_MS = 1_000;
+// Isolate + Cache API TTL for validated sessions. Logout evicts both layers.
+// 1s was effectively a miss on every poll and drove origin KV reads.
+const SESSION_VALIDATION_CACHE_TTL_MS = 30_000;
 const SESSION_VALIDATION_CACHE_MAX_ENTRIES = 256;
 const AUTHORIZATION_KV_METRIC_SAMPLE_RATE = 0.01;
 const GOOGLE_TOKEN_CACHE_TTL_MS = 5 * 60 * 1_000;

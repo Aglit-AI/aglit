@@ -54,6 +54,29 @@ describe('AuthorizationService', () => {
     });
   });
 
+  it('reuses the isolate session cache for repeated validations', async () => {
+    const getSpy = jest.spyOn(kv, 'get');
+    await kv.put(
+      'session:session-cache-reuse',
+      JSON.stringify({
+        sessionId: 'session-cache-reuse',
+        userId: 'user-1',
+        email: 'user@example.com',
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        isValid: true,
+        csrfToken: 'csrf-token',
+      })
+    );
+
+    await service.validateSession('session-cache-reuse');
+    getSpy.mockClear();
+    const validated = await service.validateSession('session-cache-reuse');
+
+    expect(validated?.userId).toBe('user-1');
+    expect(getSpy).not.toHaveBeenCalled();
+  });
+
   it('surfaces session-store failures when the caller requires an authoritative result', async () => {
     jest.spyOn(kv, 'get').mockRejectedValueOnce(new Error('temporary KV failure'));
 

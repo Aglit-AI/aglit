@@ -216,20 +216,34 @@ describe('Remote chat proxy session sync security', () => {
     '/devices/device-a/workspaces/workspace-a/chats/chat-a',
     '/remote-access/api/auth?deviceId=device-a&workspaceId=workspace-a',
     '/remote-access/api/agents?deviceId=device-a&workspaceId=workspace-a',
-  ])('returns 503 without a login redirect or tunnel when session verification is unavailable: %s', async path => {
-    mockAuthService.validateSession.mockRejectedValueOnce(new Error('KV temporarily unavailable'));
-    const fetchSpy = jest.spyOn(globalThis, 'fetch');
-    const response = await createApp().request(`https://app.aglit.ai${path}`, {
-      headers: { Cookie: 'aglit_session_id=valid-browser-session', Accept: 'application/json' },
-    }, createProdEnv());
-    expect(response.status).toBe(503);
-    expect(response.headers.get('location')).toBeNull();
-    expect(response.headers.get('set-cookie')).toBeNull();
-    expect(response.headers.get('retry-after')).toBe('1');
-    expect(await response.json()).toEqual({ error: 'auth_service_unavailable', message: 'Authentication is temporarily unavailable. Retry this request.' });
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(mockAuthService.validateSession).toHaveBeenCalledWith('valid-browser-session', { throwOnUnavailable: true });
-  });
+  ])(
+    'returns 503 without a login redirect or tunnel when session verification is unavailable: %s',
+    async path => {
+      mockAuthService.validateSession.mockRejectedValueOnce(
+        new Error('KV temporarily unavailable')
+      );
+      const fetchSpy = jest.spyOn(globalThis, 'fetch');
+      const response = await createApp().request(
+        `https://app.aglit.ai${path}`,
+        {
+          headers: { Cookie: 'aglit_session_id=valid-browser-session', Accept: 'application/json' },
+        },
+        createProdEnv()
+      );
+      expect(response.status).toBe(503);
+      expect(response.headers.get('location')).toBeNull();
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(response.headers.get('retry-after')).toBe('1');
+      expect(await response.json()).toEqual({
+        error: 'auth_service_unavailable',
+        message: 'Authentication is temporarily unavailable. Retry this request.',
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(mockAuthService.validateSession).toHaveBeenCalledWith('valid-browser-session', {
+        throwOnUnavailable: true,
+      });
+    }
+  );
 
   it('blocks session sync from unapproved origins', async () => {
     const app = createApp();
@@ -407,8 +421,16 @@ describe('Remote chat proxy session sync security', () => {
       'google_123',
       JSON.stringify({
         userId: 'google_123',
-        tunnelUrl: 'https://tunnel.example.com',
         enabled: true,
+        devices: [
+          {
+            deviceId: 'device-1',
+            deviceName: 'Test Mac',
+            tunnelUrl: 'https://tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-03-30T00:00:00.000Z',
+          },
+        ],
       })
     );
 
@@ -460,6 +482,60 @@ describe('Remote chat proxy session sync security', () => {
     );
 
     expect(response.status).toBe(200);
+    fetchSpy.mockRestore();
+  });
+
+  it('does not re-read user KV when a validated session already has the user id', async () => {
+    const env = await createEnvWithRemoteWorkerIdentity();
+    authState.session = {
+      sessionId: 'session-123',
+      userId: 'google_123',
+      email: 'user@example.com',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+    await env.USER_TUNNELS.put(
+      'google_123',
+      JSON.stringify({
+        userId: 'google_123',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-1',
+            deviceName: 'Test Mac',
+            tunnelUrl: 'https://tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-03-30T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+    const emailGet = jest.spyOn(env.EMAIL_TO_USER_ID, 'get');
+    const userGet = jest.spyOn(env.USER_REGISTRY, 'get');
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    const response = await createApp().request(
+      '/remote-access/user/api/chats/active?agentId=agent-1',
+      {
+        method: 'GET',
+        headers: {
+          Cookie: 'aglit_session_id=session-123',
+          Accept: 'application/json',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(emailGet).not.toHaveBeenCalled();
+    expect(userGet).not.toHaveBeenCalledWith('user:google_123', expect.anything());
     fetchSpy.mockRestore();
   });
 

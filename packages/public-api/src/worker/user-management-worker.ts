@@ -45,7 +45,11 @@ import {
 } from '../services/company-scope-access-service';
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
-import { employeeTeamForDevice, employeeProfileForWorkspace, isRetiredEmployeeDevice } from './employee-team-presentation';
+import {
+  employeeTeamForDevice,
+  employeeProfileForWorkspace,
+  isRetiredEmployeeDevice,
+} from './employee-team-presentation';
 import managedDeviceRegistryRaw from './managed-device-registry.json';
 import {
   getManagedDeviceAgentName,
@@ -2405,7 +2409,10 @@ const listManagedRegistryDevicesForUser = (
                           mergedWorkspaceRecord.primaryAssistantExamplePhrases,
                       }
                     : {}),
-                  ...employeeProfileForWorkspace(deviceId, String(mergedWorkspaceRecord.workspaceId ?? '')),
+                  ...employeeProfileForWorkspace(
+                    deviceId,
+                    String(mergedWorkspaceRecord.workspaceId ?? '')
+                  ),
                   ...(Array.isArray(mergedWorkspaceRecord.remoteAccessAllowedEmailPatterns)
                     ? {
                         remoteAccessAllowedEmailPatterns:
@@ -2895,14 +2902,41 @@ const resolveStoredUserByEmail = async (
 };
 
 const AUTH_PROFILE_ENRICHMENT_TIMEOUT_MS = 1_500;
+const AUTH_PROFILE_CACHE_TTL_MS = 30_000;
+const AUTH_PROFILE_CACHE_MAX_ENTRIES = 256;
+
+type AuthProfileCacheEntry = { user: User | null; cachedAt: number };
+
+const authProfileCaches = new WeakMap<object, Map<string, AuthProfileCacheEntry>>();
+
+const getAuthProfileCache = (
+  userService: UserInformationService
+): Map<string, AuthProfileCacheEntry> => {
+  let cache = authProfileCaches.get(userService);
+  if (!cache) {
+    cache = new Map();
+    authProfileCaches.set(userService, cache);
+  }
+  return cache;
+};
 
 const loadOptionalAuthUserProfile = async (
   userService: UserInformationService,
   userId: string
 ): Promise<User | null> => {
+  const now = Date.now();
+  const cache = getAuthProfileCache(userService);
+  const cached = cache.get(userId);
+  if (cached && now - cached.cachedAt <= AUTH_PROFILE_CACHE_TTL_MS) {
+    cache.delete(userId);
+    cache.set(userId, cached);
+    return cached.user;
+  }
+
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
   try {
-    return await Promise.race([
+    const user = await Promise.race([
       userService
         .getUser(userId)
         .then(({ user }) => user)
@@ -2911,9 +2945,22 @@ const loadOptionalAuthUserProfile = async (
           return null;
         }),
       new Promise<null>(resolve => {
-        timeoutId = setTimeout(() => resolve(null), AUTH_PROFILE_ENRICHMENT_TIMEOUT_MS);
+        timeoutId = setTimeout(() => {
+          timedOut = true;
+          resolve(null);
+        }, AUTH_PROFILE_ENRICHMENT_TIMEOUT_MS);
       }),
     ]);
+    if (!timedOut) {
+      cache.delete(userId);
+      cache.set(userId, { user, cachedAt: now });
+      while (cache.size > AUTH_PROFILE_CACHE_MAX_ENTRIES) {
+        const oldestKey = cache.keys().next().value as string | undefined;
+        if (!oldestKey) break;
+        cache.delete(oldestKey);
+      }
+    }
+    return user;
   } finally {
     if (timeoutId !== undefined) {
       clearTimeout(timeoutId);
@@ -7170,21 +7217,22 @@ app.get('/me/devices', requireAuth, async c => {
       });
     }
 
-    const devices = Array.from(visibleDevices.values()).filter(device => !isRetiredEmployeeDevice(device.deviceId)).sort(
-      (left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left)
-    );
+    const devices = Array.from(visibleDevices.values())
+      .filter(device => !isRetiredEmployeeDevice(device.deviceId))
+      .sort((left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left));
 
     return c.json({
       success: true,
       devices: devices.map(d => ({
         deviceId: d.deviceId,
         employeeTeam: employeeTeamForDevice(d.deviceId),
-        attachedDevices: MANAGED_DEVICE_REGISTRY.find(device => device.deviceId === d.deviceId)
-          ?.registeredDevices?.map(device => ({
-            deviceId: device.deviceId,
-            displayName: device.displayName,
-            platform: device.platform,
-          })),
+        attachedDevices: MANAGED_DEVICE_REGISTRY.find(
+          device => device.deviceId === d.deviceId
+        )?.registeredDevices?.map(device => ({
+          deviceId: device.deviceId,
+          displayName: device.displayName,
+          platform: device.platform,
+        })),
         deviceName: d.deviceName,
         agentEmailBoxes: d.agentEmailBoxes,
         platform: d.platform,

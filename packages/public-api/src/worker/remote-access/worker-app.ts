@@ -7139,14 +7139,22 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const forwardedSearch = forwardedSearchSuffix ? `?${forwardedSearchSuffix}` : '';
 
   const userService = c.get('userService') as UserInformationService;
-  let user: Awaited<ReturnType<UserInformationService['getUserByEmail']>> | null = null;
+  let user: { id: string; email: string } | null = null;
   if (proxiedAuthenticatedUser) {
     infoLog('[RemoteChatProxy] Identity context', {
       actorEmail: authenticatedUser?.actorEmail ?? authenticatedUser?.email ?? null,
       forwardedEmail: proxiedAuthenticatedUser.email,
     });
 
-    user = await userService.getUserByEmail(proxiedAuthenticatedUser.email);
+    const registeredUserId = getRegisteredAuthenticatedUserId(proxiedAuthenticatedUser);
+    if (registeredUserId) {
+      // Session/OAuth already proved this internal user id. Do not spend EMAIL_TO_USER_ID
+      // + USER_REGISTRY reads on every proxied poll for the same identity.
+      user = { id: registeredUserId, email: proxiedAuthenticatedUser.email };
+    } else {
+      const loaded = await userService.getUserByEmail(proxiedAuthenticatedUser.email);
+      user = loaded ? { id: loaded.id, email: loaded.email } : null;
+    }
     if (!user) {
       // Authentication may identify only an existing registered user. Creating an account in a
       // scoped proxy handler would turn a routing request into an authorization-side mutation and
