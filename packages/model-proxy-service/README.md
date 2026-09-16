@@ -28,9 +28,11 @@ Useful environment variables:
 - `MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON`: optional JSON object mapping pool ids to account email arrays, for example `{"default":["person@example.com"],"demo":["demo@example.com"]}`. Unknown or missing pools fall back to `default`, which is synthesized from `MODEL_PROXY_CODEX_HOMES` when no JSON pool is configured.
 - `MODEL_PROXY_GROK_HOME`: Grok/xAI auth directory for the service host, default `~/.grok`. The proxy reads `auth.json` (`key` / `refresh_token`) and can refresh the OIDC token against `auth.x.ai`.
 - `MODEL_PROXY_GROK_HOMES`: optional path-list of Grok auth directories. Grok accounts are listed first in `/status` pool account ids, ahead of Codex homes.
-- `MODEL_PROXY_GROK_API_KEY` or `XAI_API_KEY`: optional xAI API key used when `auth.json` is absent.
+- `MODEL_PROXY_GROK_API_KEY` or `XAI_API_KEY`: optional xAI API key used when `auth.json` is absent. When both an API key and `auth.json` exist, the API key still wins; `auth.json` selection prefers `auth.x.ai` issuers and `xai-` keys over grok.com consumer OIDC.
 - `MODEL_PROXY_GROK_API_BASE_URL`: xAI API base URL, default `https://api.x.ai/v1`.
-Requests whose `model` starts with `grok-` are forwarded to xAI. Codex/GPT models continue to use the Codex backend and its account rotation.
+- `MODEL_PROXY_GLM_FALLBACK_SPEND_LIMIT_USD`: Cloudflare GLM spend cap, default `1000`. Combined with the fixed GLM expiry date.
+- `MODEL_PROXY_GLM_FALLBACK_SPEND_PATH`: JSON file that persists observed GLM spend, default `~/.aglit-ai/runtime/model-proxy-glm-spend.json`.
+Requests whose `model` starts with `grok-` are forwarded to xAI. Codex/GPT models start on the Codex backend and its account rotation. After every usable Codex home is quota-exhausted or rate-limited, the same inbound request is rewritten onto `grok-4.6` (stripping ChatGPT continuation state) and retried against configured Grok/xAI credentials. Grok auth prefers `auth.x.ai` / `xai-` API keys over grok.com consumer OIDC. If Grok is also unavailable, the request falls through to the temporary Cloudflare GLM Flash route. GLM is blocked after **2026-10-26T07:36:51.101Z** or **$1000** of observed Workers AI spend, whichever comes first.
 - `MODEL_PROXY_CODEX_BACKEND_BASE_URL`: optional Codex backend base URL override for tests, default `https://chatgpt.com/backend-api/codex`.
 - `MODEL_PROXY_CODEX_REFRESH_TOKEN_URL`: optional Codex OAuth refresh endpoint override for tests.
 - `MODEL_PROXY_CODEX_REFRESH_TIMEOUT_MS`: optional timeout for Codex auth refresh attempts, default `30000`.

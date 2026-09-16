@@ -847,10 +847,28 @@ export const shouldFailoverAglitAttempt = (options: {
   if (!options.hasRemainingCandidates) {
     return false;
   }
-  if (options.assistantOutputObserved) {
+  if (options.userCancelled || options.userInitiatedStop) {
     return false;
   }
-  if (options.userCancelled || options.userInitiatedStop) {
+  const quotaFailover =
+    isAllCodexAccountsExhausted({
+      detail: options.detail,
+      errorMessage: options.errorMessage,
+      details: options.details,
+    }) ||
+    isCodexPublicModelProxyPoolExhausted({
+      providerEventType: options.providerEventType,
+      detail: options.detail,
+      errorMessage: options.errorMessage,
+      details: options.details,
+      currentRouteCandidate: options.currentRouteCandidate,
+    }) ||
+    (options.currentRouteCandidate?.provider === 'grok' &&
+      (options.providerEventType === 'provider_quota_exceeded' ||
+        extractRetryableProviderHttpStatus(options.detail) === 429 ||
+        extractRetryableProviderHttpStatus(options.errorMessage) === 429 ||
+        extractRetryableProviderHttpStatus(options.details) === 429));
+  if (options.assistantOutputObserved && !quotaFailover) {
     return false;
   }
   if (options.currentRouteCandidate?.provider === 'grok') {
@@ -868,6 +886,9 @@ export const shouldFailoverAglitAttempt = (options: {
     if (isMajorProviderOutageStatus(classifiedGrokStatus)) {
       return true;
     }
+    if (options.providerEventType === 'provider_quota_exceeded' || classifiedGrokStatus === 429) {
+      return true;
+    }
     const silentExitText = `${options.errorMessage ?? ''} ${options.detail ?? ''}`;
     return /exited without a response/i.test(silentExitText);
   }
@@ -882,20 +903,7 @@ export const shouldFailoverAglitAttempt = (options: {
   if (options.idleTimeoutTriggered === true) {
     return true;
   }
-  if (
-    isAllCodexAccountsExhausted({
-      detail: options.detail,
-      errorMessage: options.errorMessage,
-      details: options.details,
-    }) ||
-    isCodexPublicModelProxyPoolExhausted({
-      providerEventType: options.providerEventType,
-      detail: options.detail,
-      errorMessage: options.errorMessage,
-      details: options.details,
-      currentRouteCandidate: options.currentRouteCandidate,
-    })
-  ) {
+  if (quotaFailover) {
     return true;
   }
   const classifiedStatus =
@@ -4747,15 +4755,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       if (effectiveProviderForAgent === 'codex' && process.env.AGLIT_MANAGED_DEVICE_ID?.trim()) {
-        // Managed identity owns authentication even when an earlier router branch
-        // supplied a public OAuth token. Never preserve that token as a fallback.
+        // Managed identity owns Codex authentication. Keep any public token on
+        // aglitModelProxyEnv so a later Grok failover can still use the proxy.
         const localBaseUrl = await resolveHealthyLocalCodexSignedProxy();
         if (!localBaseUrl) {
           throw new Error(
             'Managed Codex signer is unavailable; restore the local model gateway before resuming this task.'
           );
         }
-        aglitModelProxyEnv = await buildAglitModelProxyEnv('codex', null, localBaseUrl);
+        aglitCodexModelProxyEnv = await buildAglitModelProxyEnv('codex', null, localBaseUrl);
         selectedProviderRouter = 'aglit';
         selectedProviderTransport = 'public-model-proxy';
       }
@@ -4795,12 +4803,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Keep Codex/GLM signer routing separate from Grok's per-attempt environment.
       // Grok removes local signer flags; subsequent GLM must still use device auth.
       if (aglitRoutedAttempt) {
-        aglitCodexModelProxyEnv = await buildAglitModelProxyEnv(
-          'codex',
-          process.env.AGLIT_MANAGED_DEVICE_ID?.trim()
-            ? null
-            : aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN
-        );
+        aglitCodexModelProxyEnv =
+          aglitCodexModelProxyEnv ??
+          (await buildAglitModelProxyEnv(
+            'codex',
+            process.env.AGLIT_MANAGED_DEVICE_ID?.trim()
+              ? null
+              : aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN
+          ));
       }
 
       // Vision Provider/Model Resolution (same precedence as chat)

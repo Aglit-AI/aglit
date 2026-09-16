@@ -156,7 +156,18 @@ describe('shouldFailoverAglitAttempt', () => {
         providerEventType: 'provider_quota_exceeded',
         currentRouteCandidate: grokProxy,
       })
-    ).toBe(false);
+    ).toBe(true);
+  });
+
+  it('fails over from Grok quota onto GLM', () => {
+    const grokProxy = { provider: 'grok' as const, transport: 'public-model-proxy' as const };
+    expect(
+      shouldFailoverAglitAttempt({
+        ...remaining,
+        providerEventType: 'provider_quota_exceeded',
+        currentRouteCandidate: grokProxy,
+      })
+    ).toBe(true);
   });
 
   it('does not fail over after output, cancellation, or when no candidates remain', () => {
@@ -172,6 +183,14 @@ describe('shouldFailoverAglitAttempt', () => {
         ...remaining,
         errorMessage:
           'All configured Codex homes appear quota exhausted or rate-limited (usage_limit).',
+        assistantOutputObserved: true,
+        currentRouteCandidate: { provider: 'codex', transport: 'public-model-proxy' },
+      })
+    ).toBe(true);
+    expect(
+      shouldFailoverAglitAttempt({
+        ...remaining,
+        errorMessage: 'Bad Gateway',
         assistantOutputObserved: true,
       })
     ).toBe(false);

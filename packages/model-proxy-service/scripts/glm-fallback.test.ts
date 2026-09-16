@@ -5,9 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
+  estimateGlmFallbackCostUsd,
   forwardGlmFallback,
   GLM_FALLBACK_MODEL,
   GLM_FALLBACK_EXPIRES_AT,
+  GLM_FALLBACK_SPEND_LIMIT_USD,
+  isGlmFallbackSpendAvailable,
+  rewriteInferenceBodyForFallback,
 } from '../src/glm-fallback.js';
 import { createModelProxyServer, loadConfigFromEnv } from '../src/server.js';
 
@@ -35,13 +39,69 @@ test('gateway reads an owner-only sidecar key and fails closed on an invalid con
   assert.throws(() => loadConfigFromEnv(env), /credential file/);
 });
 
-test('desktop and gateway agree on the fixed model and expiry', () => {
+test('desktop and gateway agree on the fixed model, expiry, and spend cap', () => {
   const source = readFileSync(
     new URL('../../desktop-app/api/src/services/provider/glm-fallback.ts', import.meta.url),
     'utf8'
   );
   assert.ok(source.includes(`'${GLM_FALLBACK_MODEL}'`));
   assert.ok(source.includes(`'${GLM_FALLBACK_EXPIRES_AT}'`));
+  assert.ok(source.includes(`GLM_FALLBACK_SPEND_LIMIT_USD = ${GLM_FALLBACK_SPEND_LIMIT_USD}`));
+});
+
+test('GLM spend cap uses listed Flash prices and blocks at $1000', () => {
+  assert.equal(GLM_FALLBACK_SPEND_LIMIT_USD, 1000);
+  assert.equal(
+    estimateGlmFallbackCostUsd({
+      inputTokens: 1_000_000,
+      cachedInputTokens: 0,
+      outputTokens: 1_000_000,
+    }).toFixed(2),
+    '0.65'
+  );
+  assert.equal(isGlmFallbackSpendAvailable(999.99), true);
+  assert.equal(isGlmFallbackSpendAvailable(1000), false);
+});
+
+test('rewrites Codex continuation bodies onto the fallback model', () => {
+  const rewritten = rewriteInferenceBodyForFallback(
+    Buffer.from(
+      JSON.stringify({
+        model: 'gpt-5.6-sol',
+        previous_response_id: 'resp_secret',
+        service_tier: 'priority',
+        input: [
+          { type: 'message', role: 'user', content: 'hello' },
+          { type: 'reasoning', encrypted_content: 'opaque' },
+          { type: 'item_reference', id: 'item_other' },
+        ],
+      })
+    ),
+    GLM_FALLBACK_MODEL
+  );
+  assert.equal(rewritten.applied, true);
+  const payload = JSON.parse(rewritten.body.toString()) as {
+    model: string;
+    previous_response_id?: string;
+    service_tier?: string;
+    input: unknown[];
+    store: boolean;
+  };
+  assert.equal(payload.model, GLM_FALLBACK_MODEL);
+  assert.equal(payload.previous_response_id, undefined);
+  assert.equal(payload.service_tier, undefined);
+  assert.equal(payload.store, false);
+  assert.equal(payload.input.length, 1);
+});
+
+test('spend limit is enforced before configuration or network access', async () => {
+  const response = await forwardGlmFallback(body, {}, 'scope', signal(), 0, {
+    spentUsd: GLM_FALLBACK_SPEND_LIMIT_USD,
+    spendLimitUsd: GLM_FALLBACK_SPEND_LIMIT_USD,
+  });
+  assert.equal(response.status, 429);
+  const payload = (await response.json()) as { error?: { code?: string } };
+  assert.equal(payload.error?.code, 'glm_fallback_spend_limit');
 });
 
 test('expiry is enforced before configuration or network access', async () => {

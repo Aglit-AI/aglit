@@ -1,16 +1,146 @@
 import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 // Keep in sync with desktop provider/glm-fallback.ts; the gateway is authoritative.
 export const GLM_FALLBACK_MODEL = 'glm-5.3-flash-cloudflare';
 export const GLM_FALLBACK_EXPIRES_AT = '2026-10-26T07:36:51.101Z';
+export const GLM_FALLBACK_SPEND_LIMIT_USD = 1000;
+export const GROK_FALLBACK_MODEL = 'grok-4.6';
+
+// @cf/zai-org/glm-5.3-flash listed Workers AI prices. Charge unknown token
+// totals as uncached input so the cap is conservative on missing breakdowns.
+export const GLM_FALLBACK_INPUT_USD_PER_MILLION = 0.15;
+export const GLM_FALLBACK_CACHED_INPUT_USD_PER_MILLION = 0.03;
+export const GLM_FALLBACK_OUTPUT_USD_PER_MILLION = 0.5;
 
 export type GlmFallbackConfig = {
   glmFallbackBaseUrl?: string | null;
   glmFallbackApiKey?: string | null;
+  glmFallbackSpendLimitUsd?: number | null;
+  glmFallbackSpendPath?: string | null;
+};
+
+export type GlmFallbackUsage = {
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  totalTokens?: number | null;
+  cachedInputTokens?: number | null;
+};
+
+export type GlmFallbackSpend = {
+  spentUsd?: number;
+  spendLimitUsd?: number;
 };
 
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } }, { status });
+
+export const isGlmFallbackExpired = (now = Date.now()): boolean =>
+  !Number.isFinite(now) || now >= Date.parse(GLM_FALLBACK_EXPIRES_AT);
+
+export const resolveGlmFallbackSpendLimitUsd = (value?: number | null): number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? value
+    : GLM_FALLBACK_SPEND_LIMIT_USD;
+
+export const estimateGlmFallbackCostUsd = (usage: GlmFallbackUsage | null | undefined): number => {
+  if (!usage) {
+    return 0;
+  }
+  const cached = Math.max(0, usage.cachedInputTokens ?? 0);
+  const input = Math.max(0, (usage.inputTokens ?? 0) - cached);
+  const output = Math.max(0, usage.outputTokens ?? 0);
+  if (input === 0 && output === 0 && (usage.totalTokens ?? 0) > 0) {
+    return ((usage.totalTokens ?? 0) / 1_000_000) * GLM_FALLBACK_INPUT_USD_PER_MILLION;
+  }
+  return (
+    (input / 1_000_000) * GLM_FALLBACK_INPUT_USD_PER_MILLION +
+    (cached / 1_000_000) * GLM_FALLBACK_CACHED_INPUT_USD_PER_MILLION +
+    (output / 1_000_000) * GLM_FALLBACK_OUTPUT_USD_PER_MILLION
+  );
+};
+
+export const isGlmFallbackSpendAvailable = (
+  spentUsd: number,
+  spendLimitUsd = GLM_FALLBACK_SPEND_LIMIT_USD
+): boolean => spendLimitUsd <= 0 || spentUsd < spendLimitUsd;
+
+export const readGlmFallbackSpendUsd = (spendPath?: string | null): number => {
+  if (!spendPath?.trim()) {
+    return 0;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(spendPath, 'utf8')) as { spentUsd?: unknown };
+    const spent = typeof parsed.spentUsd === 'number' ? parsed.spentUsd : Number(parsed.spentUsd);
+    return Number.isFinite(spent) && spent > 0 ? spent : 0;
+  } catch {
+    return 0;
+  }
+};
+
+export const writeGlmFallbackSpendUsd = (
+  spendPath: string | null | undefined,
+  spentUsd: number
+): void => {
+  if (!spendPath?.trim()) {
+    return;
+  }
+  const next = Number.isFinite(spentUsd) && spentUsd > 0 ? spentUsd : 0;
+  mkdirSync(dirname(spendPath), { recursive: true, mode: 0o700 });
+  writeFileSync(
+    spendPath,
+    `${JSON.stringify({ spentUsd: next, updatedAt: new Date().toISOString() })}\n`,
+    { encoding: 'utf8', mode: 0o600 }
+  );
+};
+
+export const addGlmFallbackSpendUsd = (
+  spendPath: string | null | undefined,
+  costUsd: number
+): number => {
+  const current = readGlmFallbackSpendUsd(spendPath);
+  const next = current + (Number.isFinite(costUsd) && costUsd > 0 ? costUsd : 0);
+  writeGlmFallbackSpendUsd(spendPath, next);
+  return next;
+};
+
+const isOpaqueFallbackInputItem = (item: unknown): boolean => {
+  if (!item || typeof item !== 'object') {
+    return false;
+  }
+  const record = item as { type?: unknown; encrypted_content?: unknown };
+  return (
+    record.type === 'item_reference' ||
+    (record.type === 'reasoning' && Boolean(record.encrypted_content))
+  );
+};
+
+export const rewriteInferenceBodyForFallback = (
+  body: Buffer,
+  model: string
+): { body: Buffer; applied: boolean; reason: string } => {
+  try {
+    const parsed = JSON.parse(body.toString('utf8')) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { body, applied: false, reason: 'body_not_json_object' };
+    }
+    const record: Record<string, unknown> = { ...(parsed as Record<string, unknown>), model };
+    delete record.previous_response_id;
+    delete record.service_tier;
+    if (Array.isArray(record.input)) {
+      record.input = record.input.filter(item => !isOpaqueFallbackInputItem(item));
+    }
+    record.store = false;
+    return {
+      body: Buffer.from(JSON.stringify(record)),
+      applied: true,
+      reason: 'rewritten_for_provider_fallback',
+    };
+  } catch {
+    return { body, applied: false, reason: 'body_not_json' };
+  }
+};
 
 // Called only after the existing signed dispatch boundary has authenticated the request.
 export async function forwardGlmFallback(
@@ -18,13 +148,25 @@ export async function forwardGlmFallback(
   config: GlmFallbackConfig,
   scope: string,
   signal: AbortSignal,
-  now = Date.now()
+  now = Date.now(),
+  spend: GlmFallbackSpend = {}
 ): Promise<Response> {
-  if (!Number.isFinite(now) || now >= Date.parse(GLM_FALLBACK_EXPIRES_AT)) {
+  if (isGlmFallbackExpired(now)) {
     return failure(
       410,
       'glm_fallback_expired',
       `GLM fallback expired at ${GLM_FALLBACK_EXPIRES_AT}.`
+    );
+  }
+  const spendLimitUsd = resolveGlmFallbackSpendLimitUsd(
+    spend.spendLimitUsd ?? config.glmFallbackSpendLimitUsd
+  );
+  const spentUsd = spend.spentUsd ?? readGlmFallbackSpendUsd(config.glmFallbackSpendPath);
+  if (!isGlmFallbackSpendAvailable(spentUsd, spendLimitUsd)) {
+    return failure(
+      429,
+      'glm_fallback_spend_limit',
+      `GLM fallback reached the $${spendLimitUsd} spending limit.`
     );
   }
   if (!config.glmFallbackBaseUrl || !config.glmFallbackApiKey?.trim()) {
@@ -59,15 +201,7 @@ export async function forwardGlmFallback(
     );
   }
   const input = Array.isArray(payload.input) ? payload.input : [];
-  if (
-    payload.previous_response_id ||
-    input.some(
-      item =>
-        item &&
-        typeof item === 'object' &&
-        (item.type === 'item_reference' || (item.type === 'reasoning' && item.encrypted_content))
-    )
-  ) {
+  if (payload.previous_response_id || input.some(item => isOpaqueFallbackInputItem(item))) {
     return failure(
       409,
       'glm_continuation_unsupported',

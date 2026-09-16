@@ -23,7 +23,21 @@ import http2 from 'node:http2';
 import https from 'node:https';
 import { delimiter as pathDelimiter, dirname, join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
-import { forwardGlmFallback, GLM_FALLBACK_MODEL, type GlmFallbackConfig } from './glm-fallback.js';
+import {
+  addGlmFallbackSpendUsd,
+  estimateGlmFallbackCostUsd,
+  forwardGlmFallback,
+  GLM_FALLBACK_EXPIRES_AT,
+  GLM_FALLBACK_MODEL,
+  GLM_FALLBACK_SPEND_LIMIT_USD,
+  GROK_FALLBACK_MODEL,
+  isGlmFallbackExpired,
+  isGlmFallbackSpendAvailable,
+  readGlmFallbackSpendUsd,
+  resolveGlmFallbackSpendLimitUsd,
+  rewriteInferenceBodyForFallback,
+  type GlmFallbackConfig,
+} from './glm-fallback.js';
 
 type ServiceConfig = GlmFallbackConfig & {
   host: string;
@@ -120,6 +134,7 @@ type UsageEvent = {
   workspaceId: string | null;
   sessionId: string | null;
   requestedModel: string | null;
+  routedModel?: string | null;
   usage: ModelUsageMetrics;
 };
 
@@ -220,6 +235,8 @@ type UpstreamAttemptMetrics = {
   codexHomePoolSize: number | null;
   retriedAfter401: boolean;
   rotatedAfterQuota: boolean;
+  routedModel: string | null;
+  fallbackProvider: string | null;
 };
 
 type ModelRequestShape = {
@@ -700,6 +717,8 @@ const createUpstreamAttemptMetrics = (): UpstreamAttemptMetrics => ({
   codexHomePoolSize: null,
   retriedAfter401: false,
   rotatedAfterQuota: false,
+  routedModel: null,
+  fallbackProvider: null,
 });
 
 const emptyUsageAggregate = (
@@ -1526,17 +1545,95 @@ type GrokAuthRecord = {
   oidc_client_id?: unknown;
 };
 
-const readGrokAuthJson = (grokHome: string): Record<string, GrokAuthRecord> | null => {
+const grokAuthRecordFromUnknown = (value: unknown): GrokAuthRecord | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const tokens =
+    record.tokens && typeof record.tokens === 'object' && !Array.isArray(record.tokens)
+      ? (record.tokens as Record<string, unknown>)
+      : record;
+  return {
+    key: tokens.key ?? tokens.access_token ?? record.key ?? record.access_token,
+    refresh_token: tokens.refresh_token ?? record.refresh_token,
+    expires_at: tokens.expires_at ?? record.expires_at,
+    email: record.email,
+    oidc_client_id: record.oidc_client_id ?? record.client_id,
+  };
+};
+
+const readGrokAuthJson = (grokHome: string): Record<string, unknown> | null => {
   try {
     const raw = readFileSync(join(grokHome, 'auth.json'), 'utf8');
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return null;
     }
-    return parsed as Record<string, GrokAuthRecord>;
+    return parsed as Record<string, unknown>;
   } catch {
     return null;
   }
+};
+
+const isXaiApiIssuer = (issuer: string): boolean =>
+  /auth\.x\.ai|accounts\.x\.ai|api\.x\.ai/i.test(issuer);
+
+const isGrokComIssuer = (issuer: string): boolean => /grok\.com/i.test(issuer);
+
+const isXaiApiKey = (key: string): boolean => key.startsWith('xai-') || key.startsWith('xai_');
+
+export const listGrokAuthEntries = (
+  parsed: Record<string, unknown>
+): Array<{ issuer: string; record: GrokAuthRecord }> => {
+  const entries: Array<{ issuer: string; record: GrokAuthRecord }> = [];
+  for (const [issuer, value] of Object.entries(parsed)) {
+    if (
+      !issuer.startsWith('http://') &&
+      !issuer.startsWith('https://') &&
+      !/x\.ai|grok/i.test(issuer)
+    ) {
+      continue;
+    }
+    const record = grokAuthRecordFromUnknown(value);
+    if (record) {
+      entries.push({ issuer, record });
+    }
+  }
+  if (entries.length === 0) {
+    const topLevel = grokAuthRecordFromUnknown(parsed);
+    const key = typeof topLevel?.key === 'string' ? topLevel.key.trim() : '';
+    const refresh =
+      typeof topLevel?.refresh_token === 'string' ? topLevel.refresh_token.trim() : '';
+    if (topLevel && (key || refresh)) {
+      entries.push({ issuer: 'https://auth.x.ai', record: topLevel });
+    }
+  }
+  return entries;
+};
+
+export const selectPreferredGrokAuthEntry = (
+  entries: Array<{ issuer: string; record: GrokAuthRecord }>
+): { issuer: string; record: GrokAuthRecord } | null => {
+  if (entries.length === 0) {
+    return null;
+  }
+  const score = (entry: { issuer: string; record: GrokAuthRecord }): number => {
+    const issuer = entry.issuer;
+    const key = typeof entry.record.key === 'string' ? entry.record.key.trim() : '';
+    const refresh =
+      typeof entry.record.refresh_token === 'string' ? entry.record.refresh_token.trim() : '';
+    let value = 0;
+    if (isXaiApiIssuer(issuer) && key) value += 400;
+    if (isXaiApiKey(key)) value += 300;
+    if (isXaiApiIssuer(issuer) && refresh) value += 200;
+    if (key && !isGrokComIssuer(issuer)) value += 100;
+    if (key) value += 50;
+    if (refresh && !isGrokComIssuer(issuer)) value += 20;
+    if (isGrokComIssuer(issuer)) value -= 250;
+    return value;
+  };
+  return [...entries].sort((left, right) => score(right) - score(left))[0] ?? null;
 };
 
 const resolveGrokAuthEntry = (
@@ -1546,22 +1643,7 @@ const resolveGrokAuthEntry = (
   if (!parsed) {
     return null;
   }
-  let refreshFallback: { issuer: string; record: GrokAuthRecord } | null = null;
-  for (const [issuer, record] of Object.entries(parsed)) {
-    if (!record || typeof record !== 'object') {
-      continue;
-    }
-    const key = typeof record.key === 'string' ? record.key.trim() : '';
-    const refreshToken =
-      typeof record.refresh_token === 'string' ? record.refresh_token.trim() : '';
-    if (key) {
-      return { issuer, record };
-    }
-    if (!refreshFallback && refreshToken) {
-      refreshFallback = { issuer, record };
-    }
-  }
-  return refreshFallback;
+  return selectPreferredGrokAuthEntry(listGrokAuthEntries(parsed));
 };
 
 const resolveGrokAccessToken = (config: ServiceConfig, grokHome: string): string | null => {
@@ -1583,6 +1665,9 @@ const resolveGrokAccountId = (config: ServiceConfig, grokHome: string): string =
 const grokAccessTokenExpiresSoon = (token: string | null, grokHome: string): boolean => {
   if (!token) {
     return true;
+  }
+  if (isXaiApiKey(token)) {
+    return false;
   }
   const payload = decodeJwtPayload(token);
   const exp = typeof payload?.exp === 'number' ? payload.exp * 1000 : null;
@@ -1608,7 +1693,10 @@ const persistGrokAccessToken = (
   const parsed = readGrokAuthJson(grokHome) || {};
   const entry = resolveGrokAuthEntry(grokHome);
   const issuer = entry?.issuer || 'https://auth.x.ai';
-  const current = parsed[issuer] && typeof parsed[issuer] === 'object' ? parsed[issuer] : {};
+  const current =
+    parsed[issuer] && typeof parsed[issuer] === 'object' && !Array.isArray(parsed[issuer])
+      ? (parsed[issuer] as Record<string, unknown>)
+      : {};
   parsed[issuer] = {
     ...current,
     key: accessToken,
@@ -1682,6 +1770,9 @@ const refreshGrokAuthToken = async (config: ServiceConfig, grokHome: string): Pr
 const resolveGrokApiBaseUrl = (config: ServiceConfig): string =>
   (config.grokApiBaseUrl?.trim() || DEFAULT_GROK_API_BASE_URL).replace(/\/+$/, '');
 
+const isGrokBackendEnabled = (config: ServiceConfig): boolean =>
+  resolveConfiguredGrokHomes(config).length > 0 || Boolean(config.grokApiKey?.trim());
+
 const handleGrokBackendProxyRequest = async (
   req: IncomingMessage,
   res: ServerResponse,
@@ -1689,17 +1780,22 @@ const handleGrokBackendProxyRequest = async (
   config: ServiceConfig,
   runtimeState: RuntimeState,
   responseMetrics: ResponseMetrics,
-  attemptMetrics: UpstreamAttemptMetrics
-) => {
+  attemptMetrics: UpstreamAttemptMetrics,
+  options: { writeFailure?: boolean } = {}
+): Promise<boolean> => {
+  const writeFailure = options.writeFailure !== false;
   const grokHomes = resolveConfiguredGrokHomes(config);
   const grokApiBaseUrl = resolveGrokApiBaseUrl(config);
   attemptMetrics.codexHomePoolSize = grokHomes.length;
   if (grokHomes.length === 0 && !config.grokApiKey?.trim()) {
+    if (!writeFailure) {
+      return false;
+    }
     json(res, 502, {
       error: 'Bad Gateway',
       message: 'Grok auth token is unavailable for the model proxy.',
     });
-    return;
+    return true;
   }
   const homes = grokHomes.length > 0 ? grokHomes : [config.grokHome || `${process.env.HOME}/.grok`];
   const startIndex = 0;
@@ -1801,15 +1897,173 @@ const handleGrokBackendProxyRequest = async (
     }
     if (upstream.status < 400) {
       clearCodexHomeFailure(runtimeState, activeHome);
+      attemptMetrics.routedModel = GROK_FALLBACK_MODEL;
+      res.setHeader('x-aglit-model-route', GROK_FALLBACK_MODEL);
+      await pipeUpstreamResponse(req, res, upstream, responseMetrics);
+      return true;
+    }
+    if (!writeFailure && shouldRotateGrokHomeOnUpstreamStatus(upstream.status)) {
+      lastError = `Grok upstream HTTP ${upstream.status} from home ${activeHome}.`;
+      await upstream.arrayBuffer().catch(() => undefined);
+      continue;
+    }
+    if (upstream.status >= 400 && !writeFailure && attempts >= homes.length - 1) {
+      lastError = `Grok upstream HTTP ${upstream.status} from home ${activeHome}.`;
+      await upstream.arrayBuffer().catch(() => undefined);
+      break;
     }
     await pipeUpstreamResponse(req, res, upstream, responseMetrics);
-    return;
+    return true;
   }
 
+  if (!writeFailure) {
+    return false;
+  }
   json(res, 502, {
     error: 'Bad Gateway',
     message: lastError,
   });
+  return true;
+};
+
+const isGlmFallbackConfigured = (config: ServiceConfig): boolean =>
+  Boolean(config.glmFallbackBaseUrl && config.glmFallbackApiKey?.trim());
+
+const glmFallbackScopeFromRequest = (req: IncomingMessage): string =>
+  JSON.stringify([
+    singleHeader(req.headers, 'x-aglit-authenticated-user-email'),
+    singleHeader(req.headers, 'x-aglit-device-id'),
+    singleHeader(req.headers, 'x-aglit-session-id'),
+  ]);
+
+const currentGlmFallbackSpentUsd = (config: ServiceConfig): number =>
+  readGlmFallbackSpendUsd(config.glmFallbackSpendPath);
+
+const canFallbackToGlm = (config: ServiceConfig, now = Date.now()): boolean =>
+  isGlmFallbackConfigured(config) &&
+  !isGlmFallbackExpired(now) &&
+  isGlmFallbackSpendAvailable(
+    currentGlmFallbackSpentUsd(config),
+    resolveGlmFallbackSpendLimitUsd(config.glmFallbackSpendLimitUsd)
+  );
+
+const pipeGlmFallbackResponse = async (
+  req: IncomingMessage,
+  res: ServerResponse,
+  body: Buffer,
+  config: ServiceConfig,
+  responseMetrics: ResponseMetrics,
+  attemptMetrics: UpstreamAttemptMetrics
+): Promise<boolean> => {
+  if (
+    rewriteGrokProxyPath(new URL(req.url || '/', 'http://model-proxy.local').pathname) !==
+    '/responses'
+  ) {
+    return false;
+  }
+  if (!canFallbackToGlm(config)) {
+    return false;
+  }
+  const rewritten = rewriteInferenceBodyForFallback(body, GLM_FALLBACK_MODEL);
+  if (!rewritten.applied) {
+    return false;
+  }
+  const controller = new AbortController();
+  const onClose = () => controller.abort();
+  req.once('aborted', onClose);
+  res.once('close', onClose);
+  const timeout = setTimeout(() => controller.abort(), 300_000);
+  try {
+    attemptMetrics.upstreamAttempts += 1;
+    const upstream = await forwardGlmFallback(
+      rewritten.body,
+      config,
+      glmFallbackScopeFromRequest(req),
+      controller.signal,
+      Date.now(),
+      {
+        spentUsd: currentGlmFallbackSpentUsd(config),
+        spendLimitUsd: resolveGlmFallbackSpendLimitUsd(config.glmFallbackSpendLimitUsd),
+      }
+    );
+    if (upstream.status >= 400) {
+      await upstream.arrayBuffer().catch(() => undefined);
+      return false;
+    }
+    attemptMetrics.routedModel = GLM_FALLBACK_MODEL;
+    attemptMetrics.fallbackProvider = 'glm';
+    res.setHeader('x-aglit-model-route', GLM_FALLBACK_MODEL);
+    await pipeUpstreamResponse(req, res, upstream, responseMetrics);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+    req.off('aborted', onClose);
+    res.off('close', onClose);
+  }
+};
+
+const fallbackCodexRequestToGrokThenGlm = async (
+  req: IncomingMessage,
+  res: ServerResponse,
+  body: Buffer,
+  config: ServiceConfig,
+  runtimeState: RuntimeState,
+  responseMetrics: ResponseMetrics,
+  attemptMetrics: UpstreamAttemptMetrics
+): Promise<boolean> => {
+  if (res.headersSent || res.destroyed) {
+    return false;
+  }
+  if (isGrokBackendEnabled(config)) {
+    const grokBody = rewriteInferenceBodyForFallback(body, GROK_FALLBACK_MODEL);
+    attemptMetrics.fallbackProvider = 'grok';
+    attemptMetrics.rotatedAfterQuota = true;
+    console.warn('[ModelProxy] Codex quota exhausted; falling back to Grok', {
+      requestedModel: attemptMetrics.routedModel,
+      grokRewrite: grokBody.reason,
+    });
+    const grokWrote = await handleGrokBackendProxyRequest(
+      req,
+      res,
+      grokBody.body,
+      config,
+      runtimeState,
+      responseMetrics,
+      attemptMetrics,
+      { writeFailure: false }
+    );
+    if (grokWrote) {
+      return true;
+    }
+  }
+  const glmWrote = await pipeGlmFallbackResponse(
+    req,
+    res,
+    body,
+    config,
+    responseMetrics,
+    attemptMetrics
+  );
+  if (glmWrote) {
+    return true;
+  }
+  return false;
+};
+
+const shouldFallbackFromCodexUpstream = (
+  upstream: globalThis.Response | null,
+  lastQuotaFailureReason: string | null,
+  errorBody = ''
+): boolean => {
+  if (!upstream) {
+    return Boolean(lastQuotaFailureReason);
+  }
+  if (upstream.status < 400) {
+    return false;
+  }
+  return parseQuotaFailureSignal(upstream.status, errorBody, upstream.statusText).shouldRotate;
 };
 
 const resolveCodexHomeAuthState = (config: ServiceConfig, codexHome: string) => {
@@ -3942,6 +4196,31 @@ const handleCodexBackendProxyRequest = async (
     upstream = lastModelCompatibilityResponse;
   }
 
+  const codexErrorBody =
+    upstream && upstream.status >= 400
+      ? await upstream
+          .clone()
+          .text()
+          .catch(() => '')
+      : '';
+  if (
+    shouldFallbackFromCodexUpstream(upstream, lastQuotaFailureReason, codexErrorBody) &&
+    (await fallbackCodexRequestToGrokThenGlm(
+      req,
+      res,
+      body,
+      config,
+      runtimeState,
+      responseMetrics,
+      attemptMetrics
+    ))
+  ) {
+    if (upstream) {
+      await upstream.arrayBuffer().catch(() => undefined);
+    }
+    return;
+  }
+
   if (!upstream) {
     const status = lastQuotaFailureReason ? 429 : 502;
     json(res, status, {
@@ -3977,6 +4256,20 @@ const handleNativeCodexBackendRelayRequest = async (
     affinityKey
   );
   if ('error' in auth) {
+    if (
+      auth.quotaReason &&
+      (await fallbackCodexRequestToGrokThenGlm(
+        req,
+        res,
+        body,
+        config,
+        runtimeState,
+        responseMetrics,
+        attemptMetrics
+      ))
+    ) {
+      return;
+    }
     json(res, auth.quotaReason ? 429 : 502, {
       error: auth.quotaReason ? 'Quota Exceeded' : 'Bad Gateway',
       message: auth.error,
@@ -4020,6 +4313,20 @@ const handleNativeCodexBackendRelayRequest = async (
         affinityKey
       );
       if ('error' in retriedAuth) {
+        if (
+          retriedAuth.quotaReason &&
+          (await fallbackCodexRequestToGrokThenGlm(
+            req,
+            res,
+            body,
+            config,
+            runtimeState,
+            responseMetrics,
+            attemptMetrics
+          ))
+        ) {
+          return;
+        }
         json(res, retriedAuth.quotaReason ? 429 : 502, {
           error: retriedAuth.quotaReason ? 'Quota Exceeded' : 'Bad Gateway',
           message: retriedAuth.error,
@@ -4209,6 +4516,19 @@ const handleNativeCodexBackendRelayRequest = async (
   }
 
   if (!upstream) {
+    if (
+      await fallbackCodexRequestToGrokThenGlm(
+        req,
+        res,
+        body,
+        config,
+        runtimeState,
+        responseMetrics,
+        attemptMetrics
+      )
+    ) {
+      return;
+    }
     json(res, 502, {
       error: 'Bad Gateway',
       message: 'No upstream response available for Native Codex backend request.',
@@ -4226,6 +4546,29 @@ const handleNativeCodexBackendRelayRequest = async (
     recordResponseChunk(responseMetrics, responseBody);
     finalizeResponseMetrics(responseMetrics);
     res.end(responseBody);
+    return;
+  }
+
+  const nativeErrorBody =
+    upstream.status >= 400
+      ? await upstream
+          .clone()
+          .text()
+          .catch(() => '')
+      : '';
+  if (
+    shouldFallbackFromCodexUpstream(upstream, null, nativeErrorBody) &&
+    (await fallbackCodexRequestToGrokThenGlm(
+      req,
+      res,
+      body,
+      config,
+      runtimeState,
+      responseMetrics,
+      attemptMetrics
+    ))
+  ) {
+    await upstream.arrayBuffer().catch(() => undefined);
     return;
   }
 
@@ -4705,6 +5048,13 @@ const handleProxyRequest = async (
       return;
     }
     if (responseMetrics.usage) {
+      const routedModel = attemptMetrics.routedModel || requestedModel;
+      if (routedModel === GLM_FALLBACK_MODEL && res.statusCode < 400) {
+        addGlmFallbackSpendUsd(
+          config.glmFallbackSpendPath,
+          estimateGlmFallbackCostUsd(responseMetrics.usage)
+        );
+      }
       recordUsageEvent(runtimeState, {
         atMs: requestStartedAt,
         statusCode: res.statusCode,
@@ -4716,6 +5066,7 @@ const handleProxyRequest = async (
         workspaceId,
         sessionId,
         requestedModel,
+        routedModel,
         usage: responseMetrics.usage,
       });
     }
@@ -4768,6 +5119,8 @@ const handleProxyRequest = async (
       codexHomePoolSize: attemptMetrics.codexHomePoolSize,
       retriedAfter401: attemptMetrics.retriedAfter401 || undefined,
       rotatedAfterQuota: attemptMetrics.rotatedAfterQuota || undefined,
+      routedModel: attemptMetrics.routedModel || undefined,
+      fallbackProvider: attemptMetrics.fallbackProvider || undefined,
       startedAt: new Date(requestStartedAt).toISOString(),
       durationMs: Date.now() - requestStartedAt,
     };
@@ -4788,6 +5141,16 @@ const handleProxyRequest = async (
       trustedWorkerPublicKeyFingerprint: trustedWorkerPublicKeyFingerprint(config),
       grokHomePoolSize: grokHomes.length,
       grokEnabled: grokHomes.length > 0 || Boolean(config.grokApiKey?.trim()),
+      glmFallbackExpiresAt: GLM_FALLBACK_EXPIRES_AT,
+      glmFallbackSpendLimitUsd: resolveGlmFallbackSpendLimitUsd(config.glmFallbackSpendLimitUsd),
+      glmFallbackSpentUsd: currentGlmFallbackSpentUsd(config),
+      glmFallbackActive:
+        isGlmFallbackConfigured(config) &&
+        !isGlmFallbackExpired() &&
+        isGlmFallbackSpendAvailable(
+          currentGlmFallbackSpentUsd(config),
+          resolveGlmFallbackSpendLimitUsd(config.glmFallbackSpendLimitUsd)
+        ),
       codexHomePoolSize: codexHomes.length,
       codexHomeSelectionStrategy: 'session_affinity',
       activeCodexHomeIndex:
@@ -4871,11 +5234,17 @@ const handleProxyRequest = async (
     const timeout = setTimeout(() => controller.abort(), 300_000);
     try {
       attemptMetrics.upstreamAttempts += 1;
+      attemptMetrics.routedModel = GLM_FALLBACK_MODEL;
       const upstream = await forwardGlmFallback(
         body,
         config,
         JSON.stringify([authenticatedUserEmail, deviceId, sessionId]),
-        controller.signal
+        controller.signal,
+        Date.now(),
+        {
+          spentUsd: currentGlmFallbackSpentUsd(config),
+          spendLimitUsd: resolveGlmFallbackSpendLimitUsd(config.glmFallbackSpendLimitUsd),
+        }
       );
       res.setHeader('x-aglit-model-route', GLM_FALLBACK_MODEL);
       await pipeUpstreamResponse(req, res, upstream, responseMetrics);
@@ -5028,11 +5397,14 @@ const handleProxyRequest = async (
   await pipeUpstreamResponse(req, res, upstream, responseMetrics);
 };
 
+const withModelProxyRuntimeDefaults = (config: ServiceConfig): ServiceConfig => ({
+  ...config,
+  codexRetryAfterQuotaRotation: config.codexRetryAfterQuotaRotation !== false,
+  glmFallbackSpendLimitUsd: resolveGlmFallbackSpendLimitUsd(config.glmFallbackSpendLimitUsd),
+});
+
 export const createModelProxyServer = (config: ServiceConfig) => {
-  const normalizedConfig: ServiceConfig = {
-    ...config,
-    codexRetryAfterQuotaRotation: config.codexRetryAfterQuotaRotation !== false,
-  };
+  const normalizedConfig: ServiceConfig = withModelProxyRuntimeDefaults(config);
   const runtimeState: RuntimeState = {
     activeCodexHomeIndex: 0,
     activeCodexHomeIndexesByPool: new Map(),
@@ -5074,10 +5446,7 @@ export const createModelProxyServer = (config: ServiceConfig) => {
 };
 
 export const createModelProxyHttp2Server = (config: ServiceConfig) => {
-  const normalizedConfig: ServiceConfig = {
-    ...config,
-    codexRetryAfterQuotaRotation: config.codexRetryAfterQuotaRotation !== false,
-  };
+  const normalizedConfig: ServiceConfig = withModelProxyRuntimeDefaults(config);
   const runtimeState: RuntimeState = {
     activeCodexHomeIndex: 0,
     activeCodexHomeIndexesByPool: new Map(),
@@ -5204,6 +5573,13 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
     grokApiKey: env.MODEL_PROXY_GROK_API_KEY?.trim() || env.XAI_API_KEY?.trim() || null,
     glmFallbackBaseUrl: env.MODEL_PROXY_GLM_FALLBACK_BASE_URL?.trim() || null,
     glmFallbackApiKey,
+    glmFallbackSpendLimitUsd: (() => {
+      const parsed = Number.parseFloat(env.MODEL_PROXY_GLM_FALLBACK_SPEND_LIMIT_USD || '');
+      return Number.isFinite(parsed) && parsed >= 0 ? parsed : GLM_FALLBACK_SPEND_LIMIT_USD;
+    })(),
+    glmFallbackSpendPath:
+      env.MODEL_PROXY_GLM_FALLBACK_SPEND_PATH?.trim() ||
+      join(process.env.HOME || '.', '.aglit-ai', 'runtime', 'model-proxy-glm-spend.json'),
     codexExtraPath: env.MODEL_PROXY_CODEX_EXTRA_PATH?.trim() || null,
     codexBackendBaseUrl:
       env.MODEL_PROXY_CODEX_BACKEND_BASE_URL?.trim() || 'https://chatgpt.com/backend-api/codex',

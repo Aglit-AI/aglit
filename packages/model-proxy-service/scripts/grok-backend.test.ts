@@ -8,10 +8,12 @@ import {
   GROK_PROXY_MODEL_IDS,
   isGrokProxyPostPath,
   isGrokRequestedModel,
+  listGrokAuthEntries,
   loadConfigFromEnv,
   resolveConfiguredGrokHomes,
   resolveGrokUpstreamUrl,
   rewriteGrokProxyPath,
+  selectPreferredGrokAuthEntry,
   shouldRotateGrokHomeOnUpstreamStatus,
 } from '../src/server.ts';
 
@@ -23,6 +25,17 @@ test('rotates Grok homes on gateway and quota failures', () => {
   assert.equal(shouldRotateGrokHomeOnUpstreamStatus(200), false);
   assert.equal(shouldRotateGrokHomeOnUpstreamStatus(400), false);
   assert.equal(shouldRotateGrokHomeOnUpstreamStatus(401), false);
+});
+
+test('prefers xAI API OAuth over grok.com consumer tokens', () => {
+  const selected = selectPreferredGrokAuthEntry(
+    listGrokAuthEntries({
+      'https://grok.com': { key: 'grok-com-oidc', refresh_token: 'grok-refresh' },
+      'https://auth.x.ai::user': { key: 'xai-live-key', email: 'grok@example.com' },
+    })
+  );
+  assert.equal(selected?.issuer, 'https://auth.x.ai::user');
+  assert.equal(selected?.record.key, 'xai-live-key');
 });
 
 test('identifies Grok model ids', () => {
