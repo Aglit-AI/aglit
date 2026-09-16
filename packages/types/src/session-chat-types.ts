@@ -1,6 +1,6 @@
 import type { LiveStream, WindowIdentity } from './live-stream-types';
 import type { GlobalMemoryOperation } from './memory/entity-memory-types';
-import type { ProviderModelSettings } from './provider-types';
+import type { ProviderModelSettings, ProviderReasoningEffort } from './provider-types';
 import type { MessageAuthor } from './generated/runtime-api-types';
 
 // ============================================================================
@@ -54,9 +54,7 @@ export const AGENT_LEARNING_AGENT_PREFIX = 'agent-learning-';
 export function isHiddenSessionId(sessionId: string | null | undefined): boolean {
   if (!sessionId) return sessionId === '';
   return (
-    sessionId === HIDDEN_SESSION_ID ||
-    sessionId === '' ||
-    sessionId.startsWith('proof-verifier-')
+    sessionId === HIDDEN_SESSION_ID || sessionId === '' || sessionId.startsWith('proof-verifier-')
   );
 }
 
@@ -250,6 +248,8 @@ export interface SessionRecording {
  */
 
 export interface SessionContext {
+  /** Explicit session reasoning choice; null resets inheritance to the current agent default. */
+  reasoningEffortOverride?: ProviderReasoningEffort | null;
   /** Provenance for the displayed conversation title. Only `explicit` was persisted intentionally. */
   titleSource?: 'explicit' | 'first_message' | 'external_mcp' | 'tool' | 'session_id';
   workspaceId?: string; // Workspace reference this session was started under

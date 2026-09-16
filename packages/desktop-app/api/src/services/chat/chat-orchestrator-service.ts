@@ -227,6 +227,8 @@ export interface ProviderInvocationRequest {
   sessionId: string;
   sessionPath: string;
   prompt?: string;
+  /** Runtime instructions kept separate from the user's native conversation. */
+  developerInstructions?: string;
   model?: string | null;
   launchInteractiveTerminal?: boolean;
   agentConfig?: AgentConfig | null;
@@ -6810,6 +6812,7 @@ export class ChatOrchestratorService {
         continue;
       }
       adapter.writeConfigToHost({
+        developerInstructions: request.developerInstructions,
         agentId,
         sessionId,
         sessionPath,

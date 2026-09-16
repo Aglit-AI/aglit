@@ -672,6 +672,7 @@ const truncateDisplayUserRequestText = (value: string, maxLength = 800): string 
 
 type ExtractedLLMInfo = {
   providerSettings: ProviderModelSettings;
+  reasoningEffortOverride?: ProviderModelSettings['reasoningEffort'] | null;
   workspaceId?: string;
   taskId?: string;
   ticketId?: string;
@@ -2764,6 +2765,9 @@ export class ChatHistoryService {
         totalToolCalls: logScan.totalToolCalls,
         hasError: logScan.hasToolError,
         providerSettings,
+        ...(Object.prototype.hasOwnProperty.call(extractedInfo, 'reasoningEffortOverride')
+          ? { reasoningEffortOverride: extractedInfo.reasoningEffortOverride }
+          : {}),
         ...(todoSummaryContext ? { todoSummary: todoSummaryContext } : {}),
         ...(agentVersion ? { agentVersion } : {}),
         ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
@@ -3638,6 +3642,9 @@ ${toolsList}
       nextToolExecutionOffset,
       hasError: allToolExecutions.some(t => t.isError),
       providerSettings,
+      ...(Object.prototype.hasOwnProperty.call(extractedInfo, 'reasoningEffortOverride')
+        ? { reasoningEffortOverride: extractedInfo.reasoningEffortOverride }
+        : {}),
       ...(todoSummaryContext ? { todoSummary: todoSummaryContext } : {}),
       ...(agentVersion ? { agentVersion } : {}),
       ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
@@ -5865,6 +5872,12 @@ ${toolsList}
    */
   private async extractLLMInfo(sessionPath: string): Promise<ExtractedLLMInfo> {
     const sessionConfig = await readSessionConfigAsync(sessionPath);
+    const reasoningOverrideContext = Object.prototype.hasOwnProperty.call(
+      sessionConfig ?? {},
+      'reasoningEffortOverride'
+    )
+      ? { reasoningEffortOverride: sessionConfig?.reasoningEffortOverride ?? null }
+      : {};
     const configProfiles = sessionConfig?.profiles;
     const configToolIds = Array.isArray(sessionConfig?.toolIds)
       ? (sessionConfig?.toolIds as string[]).filter(id => typeof id === 'string' && id.trim())
@@ -5992,8 +6005,12 @@ ${toolsList}
           typeof sessionConfig.agentVersion === 'number' ? sessionConfig.agentVersion : undefined;
 
         return {
+          ...reasoningOverrideContext,
           providerSettings: {
             chatProvider: normalizedProvider,
+            ...(sessionConfig?.providerSettings?.reasoningEffort
+              ? { reasoningEffort: sessionConfig.providerSettings.reasoningEffort }
+              : {}),
             ...(model ? { chatModel: model } : {}),
             ...(visionProvider ? { visionProvider } : {}),
             ...(visionModel ? { visionModel } : {}),
@@ -6074,6 +6091,7 @@ ${toolsList}
                 });
               }
               return {
+                ...reasoningOverrideContext,
                 providerSettings: {
                   chatProvider: normalizedProvider,
                   chatModel: metaModel,
@@ -6118,6 +6136,7 @@ ${toolsList}
 
         if (detectedSource) {
           return {
+            ...reasoningOverrideContext,
             providerSettings: {
               chatProvider: undefined,
               ...(visionProvider ? { visionProvider } : {}),
@@ -6160,6 +6179,7 @@ ${toolsList}
 
     // Fallback to defaults if provider/model metadata not found
     return {
+      ...reasoningOverrideContext,
       providerSettings: {
         chatProvider: undefined,
         ...(visionProvider ? { visionProvider } : {}),
@@ -6752,6 +6772,7 @@ export interface SessionConfigProfiles {
 
 export interface SessionConfigPayload {
   providerSettings?: ProviderModelSettings;
+  reasoningEffortOverride?: ProviderModelSettings['reasoningEffort'] | null;
   agentVersion?: number | string | null;
   agentName?: string | null;
   agentFilePath?: string | null;
@@ -6953,6 +6974,7 @@ export async function updateSessionProviderSettings(
     }
     if (Object.prototype.hasOwnProperty.call(providerSettings, 'reasoningEffort')) {
       nextProviderSettings.reasoningEffort = providerSettings.reasoningEffort ?? null;
+      config.reasoningEffortOverride = providerSettings.reasoningEffort ?? null;
     }
     if (Object.prototype.hasOwnProperty.call(providerSettings, 'visionProvider')) {
       nextProviderSettings.visionProvider = providerSettings.visionProvider ?? null;

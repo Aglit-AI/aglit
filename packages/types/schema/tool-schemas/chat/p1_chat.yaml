@@ -38,6 +38,10 @@ $defs:
     type: object
     additionalProperties: true
     properties:
+      reasoningEffortOverride:
+        type: [string, 'null']
+        enum: [low, medium, high, xhigh, null]
+        description: Explicit session reasoning override. Null resets inheritance to the current agent default; effective providerSettings.reasoningEffort is presentation state.
       titleSource:
         type: string
         enum:

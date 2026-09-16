@@ -8,7 +8,16 @@ An Aglit chat session and a Codex native thread are related but distinct identit
 The first Codex turn starts with `codex exec`. The provider's `thread.started` event is persisted in
 the session's `codex-cli.log`. Every later `p1_system_chat` follow-up for that Aglit session resolves
 the latest usable native thread and invokes `codex exec resume <thread_id>`. The follow-up sends the
-new user message and attachment context only; Codex retains the earlier conversation in its thread.
+new user message and attachment context; Codex retains the earlier conversation in its thread.
+Current code-owned runtime instructions travel separately through the generated per-launch
+`developer_instructions` config, together with the fixed subagent handoff policy. Native resume
+and retry do not replay the transcript or append the full instructions as a user message.
+Live follow-ups through the provider handler and `p1_chat` mailbox contain only the attributed
+message and attachments. Sending the full system prompt through a tool-result mailbox can
+truncate the actual request, so changed instructions are adopted at the next native invocation
+boundary through the generated config. An already running process keeps its current instructions
+until that boundary. Caller CLI overrides of `developer_instructions` are rejected so they cannot
+replace the current agent instructions or fixed handoff policy.
 
 Provider workspace artifacts may still use a legacy global session directory, but MCP tool requests
 must persist their timeline and tool-use records to the existing agent-scoped chat directory. The
@@ -51,8 +60,35 @@ access token nor the local signed-proxy credential is available. There is no pro
 opt-out or personal Codex authentication fallback. Session preparation removes session-local
 `auth.json` files and never links personal authentication from another Codex home.
 
+Launch argument sanitization rejects conflicting `model_provider` settings, provider table
+overrides, and profile/local-provider selection before launch. Endpoint and authentication
+routing come only from the generated Aglit config; ordinary model, reasoning, and feature
+overrides remain available. Errors never echo override values, which may contain credentials.
+
 Validation requires a real turn in the original session using the proxy; a healthy standalone
 proxy probe or a committed source change does not prove that a managed runtime adopted it.
+
+## Reasoning inheritance
+
+`providerSettings.reasoningEffort` records effective presentation state. The optional session
+`reasoningEffortOverride` records a deliberate user or task choice; setting reasoning to null
+through session settings clears that choice and restores agent inheritance. Invocation resolution
+uses explicit request/task reasoning, then the explicit session override, then the current agent
+default. Chat tools never forward an inherited effective value as an explicit request override.
+
+Unmarked managed-workspace sessions adopt the current code defaults (managers medium, ICs low)
+on their next invocation, including sessions whose old snapshot recorded low for a manager.
+Unmarked custom sessions retain their legacy snapshot because its original intent is unknown.
+An explicit reset or new override removes that ambiguity. Models, native thread identities, and
+provider routing do not change as part of this migration.
+
+```mermaid
+flowchart LR
+    Request[Explicit request or task complexity] --> Resolve[Resolve reasoning]
+    Override[Explicit session override] --> Resolve
+    Agent[Current code agent default] --> Resolve
+    Resolve --> Effective[Effective presentation state and provider invocation]
+```
 
 ## Native file execution with Aglit previews
 

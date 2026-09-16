@@ -447,8 +447,10 @@ function withWorkspaceTimeout<T>(
 
 function markPackageReferenceLoadFailed(
   storageManager: FileStorageManager,
-  reference: PackageReferenceRecord
+  reference: PackageReferenceRecord,
+  expectedCache: Map<string, FailedReferenceCacheEntry> | undefined
 ): void {
+  if (failedReferenceCache.get(storageManager) !== expectedCache) return;
   const failedReferenceKey =
     typeof reference.id === 'string' && reference.id.trim().length > 0 ? reference.id.trim() : null;
   if (!failedReferenceKey) {
@@ -1492,7 +1494,9 @@ async function loadPackageManifest(
   }
 
   const result = loadPackageManifestUncached(packageRoot, defaultsRoot).catch(error => {
-    packageManifestLoadCache.delete(cacheKey);
+    if (packageManifestLoadCache.get(cacheKey)?.result === result) {
+      packageManifestLoadCache.delete(cacheKey);
+    }
     throw error;
   });
   packageManifestLoadCache.set(cacheKey, {
@@ -1521,16 +1525,38 @@ async function loadPackageManifestUncached(
 
       const resources =
         rawManifest && typeof rawManifest.resources === 'object'
-          ? (rawManifest.resources as Record<string, unknown>)
+          ? { ...(rawManifest.resources as Record<string, unknown>) }
           : {};
 
       const defaultsManifest = await loadManifestFromDefaults(defaultsRoot);
-      const fallbackSkills = defaultsManifest.resources.skills;
-      const fallbackWidgets = defaultsManifest.resources.widgets;
-      // Refresh must read exported agents, not transitive ESM imports retained by Node.
-      const agents = (await pathExists(path.join(defaultsRoot, 'agents', 'user-agents.json')))
-        ? defaultsManifest.resources.agents
-        : resources.agents;
+      // Exported resources are reloadable data; transitive ESM imports remain cached
+      // even when the manifest entry URL changes. Prefer each available export.
+      const exportedFiles = {
+        agents: 'agents/user-agents.json',
+        tasks: 'tasks/tasks.json',
+        customTools: 'tools/custom-tools.json',
+        skills: 'skills/skills.json',
+        widgets: 'widgets/widgets.json',
+      } as const;
+      for (const [key, relativePath] of Object.entries(exportedFiles)) {
+        if (await pathExists(path.join(defaultsRoot, relativePath))) {
+          resources[key] = defaultsManifest.resources[key as keyof typeof exportedFiles];
+        }
+      }
+      const metadataPath = path.join(defaultsRoot, 'metadata.json');
+      if (await pathExists(metadataPath)) {
+        const metadata = JSON.parse(await fs.readFile(metadataPath, 'utf8'));
+        for (const key of [
+          'toolHints',
+          'employeeTeams',
+          'employeeIds',
+          'deviceAssignments',
+        ] as const) {
+          if (Object.prototype.hasOwnProperty.call(metadata, key)) {
+            resources[key] = defaultsManifest.resources[key];
+          }
+        }
+      }
 
       return {
         source: 'manifest',
@@ -1632,17 +1658,19 @@ async function loadPackageManifestUncached(
             deviceAssignments: Array.isArray(resources.deviceAssignments)
               ? (resources.deviceAssignments as EmployeeDeviceAssignment[])
               : [],
-            agents: Array.isArray(agents) ? (agents as Array<Record<string, unknown>>) : [],
+            agents: Array.isArray(resources.agents)
+              ? (resources.agents as Array<Record<string, unknown>>)
+              : [],
             tasks: normalizeTasks(resources.tasks),
             customTools: Array.isArray(resources.customTools)
               ? (resources.customTools as Array<Record<string, unknown>>)
               : [],
             skills: Array.isArray(resources.skills)
               ? normalizeSkills(resources.skills)
-              : fallbackSkills,
+              : defaultsManifest.resources.skills,
             widgets: Array.isArray(resources.widgets)
               ? normalizeWidgets(resources.widgets)
-              : fallbackWidgets,
+              : defaultsManifest.resources.widgets,
           },
         },
       };
@@ -1782,7 +1810,9 @@ async function loadPackageContextFromReference(
       nextFailedReferences.set(failedReferenceKey, {
         expiresAt: Date.now() + FAILED_REFERENCE_RETRY_TTL_MS,
       });
-      failedReferenceCache.set(storageManager, nextFailedReferences);
+      if (failedReferenceCache.get(storageManager) === failedReferences) {
+        failedReferenceCache.set(storageManager, nextFailedReferences);
+      }
     }
     return null;
   }
@@ -2318,6 +2348,7 @@ async function resolveEffectiveWorkspaceReference(
   const references = await listPackageReferences(storageManager);
   for (const reference of references) {
     let context: LoadedPackageContext | null = null;
+    const failureCache = failedReferenceCache.get(storageManager);
     try {
       context = await withWorkspaceTimeout(
         loadPackageContextFromReference(storageManager, reference),
@@ -2325,7 +2356,7 @@ async function resolveEffectiveWorkspaceReference(
         `Timed out loading workspace package reference ${reference.id} after ${PACKAGE_CONTEXT_LOAD_TIMEOUT_MS}ms.`
       );
     } catch (error) {
-      markPackageReferenceLoadFailed(storageManager, reference);
+      markPackageReferenceLoadFailed(storageManager, reference, failureCache);
       console.warn('[WorkspaceService] Skipping workspace package reference after load failure', {
         workspaceId: reference.id,
         sourceType: reference.sourceType,
@@ -2460,7 +2491,19 @@ export async function getManagedResourcesSnapshot(
   const computation = computeManagedResourcesSnapshot(storageManager, options);
   snapshotInFlight.set(storageManager, computation);
   try {
-    return await computation;
+    const snapshot = await computation;
+    // A refresh can supersede this read while package files are still loading.
+    // Only the current computation may publish; its callers also receive fresh data.
+    if (snapshotInFlight.get(storageManager) !== computation) {
+      return getManagedResourcesSnapshot(storageManager);
+    }
+    if (snapshotCache.get(storageManager)?.snapshot !== snapshot) {
+      snapshotCache.set(storageManager, {
+        snapshot,
+        expiresAt: Date.now() + SNAPSHOT_CACHE_TTL_MS,
+      });
+    }
+    return snapshot;
   } finally {
     if (snapshotInFlight.get(storageManager) === computation) {
       snapshotInFlight.delete(storageManager);
@@ -2474,10 +2517,9 @@ async function computeManagedResourcesSnapshot(
 ): Promise<ManagedResourcesSnapshot> {
   const now = Date.now();
   const cached = snapshotCache.get(storageManager);
-  // Workspace package resources are code-backed and cache invalidation is explicit. Serving the
-  // last complete snapshot after its freshness window is safer than rebuilding it synchronously
-  // on task launch, where concurrent UI/task callers can otherwise stampede package loading.
-  if (!options?.bustCache && cached) {
+  // Refresh expired code-owned resources. getManagedResourcesSnapshot coalesces concurrent
+  // callers, so refreshing does not require serving stale agent settings indefinitely.
+  if (!options?.bustCache && cached && cached.expiresAt > now) {
     return cached.snapshot;
   }
 
@@ -2768,14 +2810,13 @@ async function computeManagedResourcesSnapshot(
     conflicts,
   };
 
-  snapshotCache.set(storageManager, {
-    snapshot,
-    expiresAt: now + SNAPSHOT_CACHE_TTL_MS,
-  });
   return snapshot;
 }
 
 export function invalidateManagedResourcesSnapshotCache(storageManager: FileStorageManager): void {
+  // Replace rather than clear so pre-refresh failures cannot suppress recovered packages.
+  failedReferenceCache.set(storageManager, new Map());
+  snapshotInFlight.delete(storageManager);
   snapshotCache.delete(storageManager);
   packageManifestLoadCache.clear();
   bundledPackageReferencesCache = null;

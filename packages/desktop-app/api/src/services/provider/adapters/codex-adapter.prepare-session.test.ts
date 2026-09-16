@@ -560,11 +560,15 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('agents.max_depth=1');
     expect(sanitized.cliArgs).not.toContain('agents.interrupt_message=false');
     expect(sanitized.cliArgs).toContain('features.multi_agent=false');
-    expect(
-      sanitized.cliArgs.some(
-        arg => arg.startsWith('developer_instructions=') && arg.includes('do not spawn subagents')
-      )
-    ).toBe(true);
+    expect(sanitized.cliArgs.some(arg => arg.startsWith('developer_instructions='))).toBe(false);
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: __filename,
+      projectPath: '/tmp/project',
+      env: { AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token' },
+    });
+    expect(config).toContain('do not spawn subagents');
   });
 
   it('disables the generic Aglit MCP alias with a valid transport', () => {
@@ -586,19 +590,27 @@ describe('CodexAdapter prepareSession', () => {
   it('injects the shared-checkout policy even when an agent prompt is contradictory', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'create an isolated checkout');
-    const developerInstructions = sanitized.cliArgs.find(arg =>
-      arg.startsWith('developer_instructions=')
-    );
+    expect(sanitized.cliArgs.some(arg => arg.startsWith('developer_instructions='))).toBe(false);
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: __filename,
+      projectPath: '/tmp/project',
+      developerInstructions: 'Create an isolated git worktree for this task.',
+      env: { AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token' },
+    });
+    const developerInstructions = JSON.parse(
+      config.match(/^developer_instructions = (.+)$/m)![1]
+    ) as string;
+    expect(developerInstructions).toContain('Create an isolated git worktree for this task.');
 
     expect(developerInstructions).toContain('work only in the current checkout');
     expect(developerInstructions).toContain('Never create or reuse a git worktree');
     expect(developerInstructions).toContain('never repoint or share node_modules');
-    expect(developerInstructions).toContain('Never start a duplicate repository dev server');
-    expect(developerInstructions).toContain('must not start Vite, Metro, Wrangler');
-    expect(developerInstructions).toContain(
-      'use the existing service or the deployed product route'
-    );
-    expect(developerInstructions).toContain('stop the complete process tree before finalizing');
+    expect(developerInstructions).toContain('Reuse a healthy compatible dev server');
+    expect(developerInstructions).toContain('use distinct ports and explicit process ownership');
+    expect(developerInstructions).toContain('Do not restart another task service');
+    expect(developerInstructions).toContain('Stop your owned temporary process tree when finished');
     expect(developerInstructions).toContain('Never run a package install as an implicit repair');
   });
 

@@ -2849,13 +2849,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
         let deliveredToWaiter = false;
         try {
+          const deliveryMessage = attributeHumanMessage(trimmedQuery);
           deliveredToWaiter = pendingUserMessageService.tryDeliverToWaiter(
             targetSessionId,
-            attributeHumanMessage(trimmedQuery),
+            deliveryMessage,
             { displayMessage: trimmedQuery }
           );
           if (!deliveredToWaiter) {
-            pendingUserMessageService.queue(targetSessionId, attributeHumanMessage(trimmedQuery), {
+            pendingUserMessageService.queue(targetSessionId, deliveryMessage, {
               displayMessage: trimmedQuery,
             });
           }
@@ -2864,6 +2865,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             'âš ï¸ [ProviderInvocationRouter] Failed to queue follow-up message:',
             error
           );
+          throw error;
         }
 
         if (!suppressUserMessageLog) {
@@ -4132,6 +4134,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionPersistedProvider: Provider | undefined;
       let sessionConfigModel: string | undefined;
       let sessionConfigReasoningEffort: ProviderReasoningEffort | null = null;
+      let sessionReasoningEffortOverride: ProviderReasoningEffort | null = null;
+      let hasSessionReasoningEffortOverride = false;
       let sessionConfigProviderSource: string | undefined;
       let sessionConfigProviderRouter: 'aglit' | undefined;
       let sessionConfigProviderTransport: 'local' | 'public-model-proxy' | undefined;
@@ -4151,6 +4155,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               reasoningEffort?: string | null;
             };
             providerSource?: string;
+            reasoningEffortOverride?: ProviderReasoningEffort | null;
             providerRouter?: string;
             providerTransport?: string;
             project?: string;
@@ -4166,6 +4171,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           };
           sessionConfigProviderSource =
             typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
+          hasSessionReasoningEffortOverride = Object.prototype.hasOwnProperty.call(
+            parsed,
+            'reasoningEffortOverride'
+          );
+          sessionReasoningEffortOverride = normalizeProviderReasoningEffort(
+            parsed.reasoningEffortOverride
+          );
           sessionConfigProviderRouter = parsed.providerRouter === 'aglit' ? 'aglit' : undefined;
           sessionConfigProviderTransport =
             parsed.providerTransport === 'public-model-proxy' ||
@@ -4246,6 +4258,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // projection and may still contain a prior deployment generation's owner.
       sessionConfigTaskId ??= resolveTaskIdFromTaskSessionId(actualSessionId);
 
+      if (sessionAglitReferenceId) {
+        agentConfig =
+          (await agentManagementService.getManagedAgentForWorkspace(
+            sessionAglitReferenceId,
+            agentId
+          )) ?? agentConfig;
+      }
       const effectiveAgentProviderSettings =
         agentConfig?.providerSettings ?? persistedProviderSettings ?? undefined;
       const taskBackedInvocation =
@@ -4465,7 +4484,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       effectiveModelForAgent = preferredChatModel;
       const effectiveReasoningEffort =
         normalizedRequestBodyReasoningEffort ??
-        sessionConfigReasoningEffort ??
+        sessionReasoningEffortOverride ??
+        (!hasSessionReasoningEffortOverride &&
+        !(agentConfig as (AgentConfig & { managedSource?: unknown }) | undefined)?.managedSource
+          ? sessionConfigReasoningEffort
+          : null) ??
         agentReasoningEffort ??
         systemDefaultReasoningEffort;
 
@@ -5186,6 +5209,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 : {}),
             },
             providerSource: initialPersistSource,
+            ...(normalizedRequestBodyReasoningEffort
+              ? { reasoningEffortOverride: normalizedRequestBodyReasoningEffort }
+              : {}),
             ...(selectedProviderRouter ? { providerRouter: selectedProviderRouter } : {}),
             ...(initialPersistProvider === 'aglit'
               ? {}
@@ -5530,7 +5556,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const buildAttemptPrompt = (provider: Provider | undefined): string =>
         buildProviderInvocationPrompt({
           provider,
-          systemPrompt: systemPromptForSession,
+          systemPrompt: provider === 'codex' ? undefined : systemPromptForSession,
           conversationPrefill,
           attachmentPromptSection,
           userQuery,
@@ -5538,7 +5564,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const effectivePrompt = buildAttemptPrompt(effectiveProviderForAgent);
       const boundedFreshRecoveryPrompt = buildProviderInvocationPrompt({
         provider: effectiveProviderForAgent,
-        systemPrompt: systemPromptForSession,
+        systemPrompt: effectiveProviderForAgent === 'codex' ? undefined : systemPromptForSession,
         attachmentPromptSection,
         userQuery,
       });
@@ -5563,6 +5589,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         (effectiveProviderForAgent === 'grok' && hasSessionTimelineEntries(sessionPath)
           ? extractLatestGrokSessionId(sessionPath)
           : null);
+      // Codex adopts current runtime instructions through its per-launch config,
+      // without appending them to user history or tool-result mailboxes.
       const nativeResumePrompt = buildCodexNativeRecoveryResumePrompt({
         attachmentPromptSection,
         userQuery,
@@ -5909,7 +5937,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           invocationPromptForAttempt =
             (invocationProvider === 'codex' && codexResumeSessionIdForAttempt) ||
             (invocationProvider === 'grok' && grokResumeSessionIdForAttempt)
-              ? nativeResumePrompt
+              ? buildProviderInvocationPrompt({
+                  provider: invocationProvider,
+                  systemPrompt: invocationProvider === 'codex' ? undefined : systemPromptForSession,
+                  attachmentPromptSection,
+                  userQuery,
+                })
               : buildAttemptPrompt(invocationProvider);
           const invocationModel = invocationProvider
             ? resolveModelForReasoningEffort(invocationProvider, effectiveModelForAgent)
@@ -5976,6 +6009,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               sessionId: actualSessionId,
               sessionPath,
               prompt: invocationPromptForAttempt,
+              developerInstructions:
+                invocationProvider === 'codex' ? systemPromptForSession : undefined,
               model: invocationModel ?? null,
               agentConfig,
               workingDirectory: invocationWorkingDirectory,
@@ -6345,7 +6380,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               if (typeof adapter.handleInvocationStart === 'function') {
                 try {
                   adapter.handleInvocationStart(
-                    { prompt: effectivePrompt, conversationPrefill },
+                    {
+                      prompt: invocationPromptForAttempt,
+                      conversationPrefill:
+                        codexResumeSessionIdForAttempt || grokResumeSessionIdForAttempt
+                          ? null
+                          : conversationPrefill,
+                    },
                     adapterContext
                   );
                 } catch (adapterError) {

@@ -9,6 +9,7 @@ import type { Request, Response } from 'express';
 import { container } from 'tsyringe';
 
 import { ApiKeyService } from '../services/auth/api-key-service';
+import { clearResolvedAgentCache } from '../services/agent/agent-management-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
   OAuthStorageHelper,
@@ -305,6 +306,7 @@ async function refreshManagedToolRuntimeCaches(
       container.resolve<LocalToolsProviderService>(LocalToolsProviderService);
     const toolsProvider = container.resolve<ToolsProviderService>(ToolsProviderService);
     invalidateManagedResourcesSnapshotCache(storageManager);
+    clearResolvedAgentCache();
     localToolsProvider.reloadActionToolRoots(reason);
     toolsProvider.invalidateToolCache();
     await toolsProvider.refreshToolCache();

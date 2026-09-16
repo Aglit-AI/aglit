@@ -7504,7 +7504,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     });
   });
 
-  it('reopens the exact completed run when its existing chat receives an explicit follow-up', async () => {
+  it('preserves a completed run when its existing chat receives a conversational follow-up', async () => {
     const service = createService() as any;
     const task = {
       id: 'task-completed-follow-up',
@@ -7532,14 +7532,9 @@ describe('TaskSchedulerService chat task session routing', () => {
     service.resumeTaskRun = jest.fn(async () => resumedRun);
     service.leaseOwnerId = 'test-owner';
 
-    await expect(service.resumePausedTaskRunForSession(completedRun.sessionId)).resolves.toEqual({
-      taskId: task.id,
-      runId: completedRun.id,
-      ownerId: 'test-owner',
-    });
-    expect(service.resumeTaskRun).toHaveBeenCalledWith(task, completedRun.id, {
-      deferTick: true,
-    });
+    await expect(service.resumePausedTaskRunForSession(completedRun.sessionId)).resolves.toBeNull();
+    expect(service.resumeTaskRun).not.toHaveBeenCalled();
+    expect(service.durableRuntime.claim).not.toHaveBeenCalled();
   });
 
   it('retains the same scheduler lease when a direct reply races its queued launch', async () => {

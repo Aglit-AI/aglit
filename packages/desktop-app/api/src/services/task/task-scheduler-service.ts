@@ -4388,11 +4388,10 @@ export class TaskSchedulerService {
   }
 
   /**
-   * Reopen the exact durable run bound to a chat before a direct chat follow-up launches its
-   * provider. A follow-up is an explicit lifecycle event: even if the prior turn completed, the
-   * same task/run/session must become active before the provider owns the continuation. Publishing
-   * the durable state and owner identity first also prevents a paused row from rejecting the new
-   * provider during attachment.
+   * Resume unfinished task work before a direct chat follow-up launches its provider.
+   * A conversation after successful task completion does not reopen task execution;
+   * explicitly running/resuming the task owns that separate lifecycle transition.
+   * Publish unfinished work's durable owner before provider attachment.
    */
   public async resumePausedTaskRunForSession(sessionId: string): Promise<{
     taskId: string;
@@ -4429,6 +4428,11 @@ export class TaskSchedulerService {
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!run) return null;
+    // A completed task may still receive ordinary conversation in its existing chat.
+    // Reopening it here makes a clean assistant reply without a task handoff look like
+    // a dead task provider, causing recovery to relaunch it on every scheduler tick.
+    // Explicit task run/resume continues through resumeTaskRun instead.
+    if (run.state === 'succeeded') return null;
     const task = await this.taskService.getTask(run.taskId);
     if (!task) return null;
     const resumedRun =

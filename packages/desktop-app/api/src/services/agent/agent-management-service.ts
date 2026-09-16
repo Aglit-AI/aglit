@@ -1199,14 +1199,15 @@ interface CachedResolvedAgent {
   config: AgentConfig;
   cachedAt: number;
 }
-const resolvedAgentCache = new Map<string, CachedResolvedAgent>();
+let resolvedAgentCache = new Map<string, CachedResolvedAgent>();
 
 /**
  * Clear the resolved agent cache so fresh agent configs are loaded after HMR.
  */
 export function clearResolvedAgentCache(): void {
   const count = resolvedAgentCache.size;
-  resolvedAgentCache.clear();
+  // Replacing the map also prevents pending hydration from restoring old entries.
+  resolvedAgentCache = new Map();
   console.log(`[AgentManagement] Cleared resolved agent cache (${count} entries)`);
 }
 
@@ -1329,7 +1330,14 @@ export class AgentManagementService {
       (options?.sessionId
         ? this.resolveNotificationSessionScope(agentId, options.sessionId).workspaceId?.trim()
         : undefined);
-    if (!workspaceId) return fallbackName;
+    if (!workspaceId) {
+      return (await this.getAgent(agentId))?.name?.trim() || fallbackName;
+    }
+
+    // Progress emitters need not carry a display name. Resolve the actual scoped
+    // employee before considering primary-assistant branding or caller snapshots.
+    const scopedAgent = await getManagedWorkspaceAgent(this.storageManager, workspaceId, agentId);
+    if (scopedAgent?.name?.trim()) return scopedAgent.name.trim();
 
     const snapshot = await this.getManagedSnapshotSafely(
       `resolveNotificationAgentName:${agentId}:${workspaceId}`
@@ -3143,7 +3151,9 @@ export class AgentManagementService {
 
     // Check short-lived cache first to avoid redundant hydration
     const now = Date.now();
-    const cached = resolvedAgentCache.get(agentId);
+    const cache = resolvedAgentCache;
+    const useCache = !options?.skipProviderHydration;
+    const cached = useCache ? cache.get(agentId) : undefined;
     if (cached && now - cached.cachedAt < AGENT_CONFIG_CACHE_TTL_MS) {
       return cached.config;
     }
@@ -3157,7 +3167,9 @@ export class AgentManagementService {
         })
       );
       const result = this.ensureAlwaysEnabledTools(hydrated);
-      resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
+      if (useCache && cache === resolvedAgentCache) {
+        cache.set(agentId, { config: result, cachedAt: now });
+      }
       return result;
     }
 
@@ -3188,7 +3200,7 @@ export class AgentManagementService {
       })
     );
     const result = this.ensureAlwaysEnabledTools(hydrated);
-    resolvedAgentCache.set(agentId, { config: result, cachedAt: Date.now() });
+    // Workspace-scoped resolution must not populate the unscoped agent cache.
     return result;
   }
 

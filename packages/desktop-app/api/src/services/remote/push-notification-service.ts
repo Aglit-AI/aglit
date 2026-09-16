@@ -1258,13 +1258,17 @@ export class PushNotificationService {
     );
     // In-app attention is independent of OS push subscription/preferences. Keep
     // those policies in the unchanged relay path below, not on the chat stream.
-    const attention = await publishChatAttention(payload, sensitivePayload, data =>
-      this.appendNotificationAuditRecord({
-        timestamp: data.createdAt,
-        mode: 'in_app',
-        chatAttention: data,
-        attentionAudience: { recipientEmails },
-      }), recipientEmails
+    const attention = await publishChatAttention(
+      payload,
+      sensitivePayload,
+      data =>
+        this.appendNotificationAuditRecord({
+          timestamp: data.createdAt,
+          mode: 'in_app',
+          chatAttention: data,
+          attentionAudience: { recipientEmails },
+        }),
+      recipientEmails
     );
     if (attention) {
       payload = {
@@ -1736,7 +1740,10 @@ export class PushNotificationService {
     };
 
     const results = await this.sendToUser(accessToken, payload, sensitivePayload);
-    if (!results.some(result => result.success) && !this.persistedAttentionDeliveries.has(results)) {
+    if (
+      !results.some(result => result.success) &&
+      !this.persistedAttentionDeliveries.has(results)
+    ) {
       await this.releaseNotificationDedupe(
         approvalDedupe.storageKey,
         this.recentApprovalNotifications
@@ -1852,7 +1859,10 @@ export class PushNotificationService {
       sensitivePayload,
       { recipientEmails: options?.allowedNotificationRecipientEmails }
     );
-    if (!results.some(result => result.success) && !this.persistedAttentionDeliveries.has(results)) {
+    if (
+      !results.some(result => result.success) &&
+      !this.persistedAttentionDeliveries.has(results)
+    ) {
       await this.releaseNotificationDedupe(
         clarificationDedupe.storageKey,
         this.recentClarificationNotifications
@@ -1971,7 +1981,10 @@ export class PushNotificationService {
     const results = await this.sendToUser(accessToken, payload, sensitivePayload, {
       recipientEmails: options.allowedNotificationRecipientEmails,
     });
-    if (!results.some(result => result.success) && !this.persistedAttentionDeliveries.has(results)) {
+    if (
+      !results.some(result => result.success) &&
+      !this.persistedAttentionDeliveries.has(results)
+    ) {
       await this.releaseNotificationDedupe(
         taskCreatedDedupe.storageKey,
         this.recentTaskCreatedNotifications
@@ -2016,17 +2029,16 @@ export class PushNotificationService {
     const preferenceCategory: 'taskCompleted' | 'taskUpdates' = isCompleted
       ? 'taskCompleted'
       : 'taskUpdates';
-    const taskIdentity = notificationTaskIdentity(options.ticketId, options.taskName);
     const taskPublicId = options.ticketId?.trim();
     const taskTitle = notificationFallbackBody(options.taskName, 'Task');
     const progressMessage = notificationFallbackBody(options.progressMessage, '');
     const title = isCompleted
       ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskPublicId ? ` (${taskPublicId})` : ''}`
       : options.attentionKind === 'speak'
-        ? `${agentLabel} says${taskIdentity ? ` (${taskIdentity})` : ''}`
+        ? `${agentLabel} says${taskPublicId ? ` (${taskPublicId})` : ''}`
         : progressMessage
-        ? `${agentLabel} task update${taskPublicId ? ` (${taskPublicId})` : ''}: ${taskTitle}`
-        : taskLabel;
+          ? `${agentLabel} task update${taskPublicId ? ` (${taskPublicId})` : ''}: ${taskTitle}`
+          : taskLabel;
     const body = isCompleted
       ? completionMessage
       : notificationFallbackBody(progressMessage, `${agentLabel} updated this task`);
@@ -2130,9 +2142,9 @@ export class PushNotificationService {
       );
       return [];
     }
-    const genericTitle = `${agentLabel} ${isSpeak ? 'says' : 'replied'}${
-      taskIdentity ? ` (${taskIdentity})` : ''
-    }`;
+    const genericTitle = isSpeak
+      ? `${agentLabel} says${taskPublicId ? ` (${taskPublicId})` : ''}`
+      : `${agentLabel} replied`;
     const genericBody = notificationFallbackBody(
       options?.finalMessage,
       isSpeak ? 'Open the chat for an update' : 'Your task is complete'
@@ -2144,12 +2156,13 @@ export class PushNotificationService {
     const followUpData = Object.fromEntries(
       followUpSuggestions.map((suggestion, index) => [`followUp${index + 1}`, suggestion])
     ) as { followUp1?: string; followUp2?: string; followUp3?: string };
-    const completionDedupeValue = !isSpeak && taskIdentity
-      ? `task:${sessionId}:${taskPublicId ?? taskIdentity}`
-      : `chat:${sessionId}:${crypto
-          .createHash('sha256')
-          .update(`${genericTitle}\0${genericBody}\0${options?.imageUrl ?? ''}`)
-          .digest('hex')}`;
+    const completionDedupeValue =
+      !isSpeak && taskIdentity
+        ? `task:${sessionId}:${taskPublicId ?? taskIdentity}`
+        : `chat:${sessionId}:${crypto
+            .createHash('sha256')
+            .update(`${genericTitle}\0${genericBody}\0${options?.imageUrl ?? ''}`)
+            .digest('hex')}`;
     const completionDedupe = await this.reserveNotificationDedupe(
       isSpeak ? 'session-speak' : 'session-completed',
       completionDedupeValue,
@@ -2219,8 +2232,12 @@ export class PushNotificationService {
         deepLink,
         attentionKind: isSpeak ? 'speak' : 'reply',
         preferenceCategory: isSpeak
-          ? (options?.taskName ? 'taskUpdates' : 'chatReplies')
-          : (options?.taskName ? 'taskCompleted' : 'chatReplies'),
+          ? options?.taskName
+            ? 'taskUpdates'
+            : 'chatReplies'
+          : options?.taskName
+            ? 'taskCompleted'
+            : 'chatReplies',
         ...followUpData,
         ...(options?.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
       },
@@ -2230,7 +2247,10 @@ export class PushNotificationService {
     const results = await this.sendToUser(accessToken, payload, sensitivePayload, {
       recipientEmails: options?.allowedNotificationRecipientEmails,
     });
-    if (!results.some(result => result.success) && !this.persistedAttentionDeliveries.has(results)) {
+    if (
+      !results.some(result => result.success) &&
+      !this.persistedAttentionDeliveries.has(results)
+    ) {
       await this.releaseNotificationDedupe(
         completionDedupe.storageKey,
         this.recentSessionCompletionNotifications

@@ -33,6 +33,8 @@ export interface CommandSpec {
 }
 
 export interface ConfigParams {
+  /** Current runtime instructions delivered through the provider's developer channel. */
+  developerInstructions?: string;
   agentId: string;
   sessionId: string;
   commandPath: string;
@@ -42,6 +44,8 @@ export interface ConfigParams {
 }
 
 export interface HostConfigParams {
+  /** Current runtime instructions delivered through the provider's developer channel. */
+  developerInstructions?: string;
   agentId: string;
   sessionId: string;
   sessionPath: string;

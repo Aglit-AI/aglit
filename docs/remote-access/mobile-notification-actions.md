@@ -1,9 +1,11 @@
 # Mobile notification navigation and actions
 
-Speech and reply notifications use distinct backend titles: `<Agent> says
-(<TASK-ID>: <Task title>)` and `<Agent> replied (<TASK-ID>: <Task title>)`.
-Both include the existing task identity whenever the session is task-linked. Plain
-chats omit the task suffix. The speech/reply text remains the body and existing
+Speech notifications use `<Agent> says (<TASK-ID>)` when a public ticket exists;
+reply notifications use `<Agent> replied`. Resolve the sender name from the
+code-owned agent in the event's workspace, including employees who are not the
+workspace's primary assistant. A progress emitter may omit its display-name hint;
+that must not replace an available scoped employee name with application branding.
+The speech/reply text remains the body and existing
 session-scoped proof remains attached. Task-status completion notifications retain
 their separate `finished task` convention. Speech deduplication includes its content
 rather than reserving the entire task's completion key.

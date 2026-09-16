@@ -1238,11 +1238,23 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     if (sessionPath) {
+      const sessionConfig = readSessionConfig(sessionPath);
       const sessionReasoning = normalizeReasoningEffortInput(
-        readSessionConfig(sessionPath)?.providerSettings?.reasoningEffort
+        sessionConfig?.reasoningEffortOverride
       );
       if (sessionReasoning) {
         return sessionReasoning;
+      }
+      // Unmarked custom sessions retain their historical choice. Managed agents
+      // inherit current code defaults unless an explicit override was recorded.
+      if (
+        !Object.prototype.hasOwnProperty.call(sessionConfig ?? {}, 'reasoningEffortOverride') &&
+        !(agentConfig as (AgentConfig & { managedSource?: unknown }) | null)?.managedSource
+      ) {
+        const legacyReasoning = normalizeReasoningEffortInput(
+          sessionConfig?.providerSettings?.reasoningEffort
+        );
+        if (legacyReasoning) return legacyReasoning;
       }
     }
 
@@ -1304,6 +1316,7 @@ export class ChatTool extends ChatInvocationTool {
       | undefined) ?? providerForSession) as Provider;
     const visionModelForSession = resolvedAgentProviderSettings.visionModel;
     const reasoningEffortForSession = this.resolveReasoningEffort(args, agentConfig);
+    const requestReasoningEffort = normalizeReasoningEffortInput(args.reasoning_effort);
 
     await this.persistSessionContext(
       sessionPath,
@@ -1314,7 +1327,8 @@ export class ChatTool extends ChatInvocationTool {
       visionModelForSession,
       agentConfig.version ?? null,
       normalizeExplicitToolIds(agentConfig.toolIds),
-      reasoningEffortForSession
+      reasoningEffortForSession,
+      requestReasoningEffort
     );
     await this.persistTaskRuntimeIdentity(sessionPath, context);
     await this.persistTaskRequesterIdentity(sessionPath, context);
@@ -1429,7 +1443,7 @@ export class ChatTool extends ChatInvocationTool {
             query: prompt,
             provider: providerForSession,
             model: modelForSession,
-            reasoningEffort: reasoningEffortForSession,
+            reasoningEffort: requestReasoningEffort,
             disableTools: context?.metadata?.completionProofVerifier === true,
             requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
             suppressUserMessageLog: true,
@@ -1518,7 +1532,7 @@ export class ChatTool extends ChatInvocationTool {
             query: prompt,
             provider: providerForSession,
             model: modelForSession,
-            reasoningEffort: reasoningEffortForSession,
+            reasoningEffort: requestReasoningEffort,
             disableTools: context?.metadata?.completionProofVerifier === true,
             requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
             suppressUserMessageLog: true,
@@ -1596,7 +1610,7 @@ export class ChatTool extends ChatInvocationTool {
       prompt,
       provider: providerForSession,
       model: modelForSession,
-      reasoningEffort: reasoningEffortForSession,
+      reasoningEffort: requestReasoningEffort,
       agentConfig,
       context,
       imageAttachment,
@@ -1676,6 +1690,10 @@ export class ChatTool extends ChatInvocationTool {
     const awaitFinalMessage = completionMode === 'finalized';
     const awaitResponse = completionMode !== 'queued';
     const reasoningEffort = this.resolveReasoningEffort(args, agentConfig, sessionPath);
+    const requestReasoningEffort = normalizeReasoningEffortInput(args.reasoning_effort);
+    if (requestReasoningEffort) {
+      await updateSessionProviderSettings(sessionPath, { reasoningEffort: requestReasoningEffort });
+    }
     const explicitModel =
       typeof args.chat_model === 'string' && args.chat_model.trim().length > 0
         ? args.chat_model.trim()
@@ -1838,7 +1856,7 @@ export class ChatTool extends ChatInvocationTool {
             query: prompt,
             provider,
             model,
-            reasoningEffort,
+            reasoningEffort: requestReasoningEffort,
             disableTools: context?.metadata?.completionProofVerifier === true,
             requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
             suppressUserMessageLog: true,
@@ -1922,7 +1940,7 @@ export class ChatTool extends ChatInvocationTool {
           context,
           taskRunIdentity,
           imageAttachment,
-          reasoningEffort,
+          reasoningEffort: requestReasoningEffort,
           codexResumeSessionId,
           grokResumeSessionId,
         });
@@ -1974,7 +1992,7 @@ export class ChatTool extends ChatInvocationTool {
           query: prompt,
           provider,
           model,
-          reasoningEffort,
+          reasoningEffort: requestReasoningEffort,
           disableTools: context?.metadata?.completionProofVerifier === true,
           requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
           suppressUserMessageLog: true,
@@ -2794,7 +2812,7 @@ export class ChatTool extends ChatInvocationTool {
     // and exclude from conversation lists. Using exact 'hidden' matches the pattern checks
     // in agent-management-service.ts (e.g., sessionPath.endsWith('/hidden'))
     const ephemeralSessionId = 'hidden';
-    const reasoningEffort = this.resolveReasoningEffort(args, agentConfig);
+    const reasoningEffort = normalizeReasoningEffortInput(args.reasoning_effort);
     const explicitImageAttachment = args.image_attachment?.path
       ? {
           path: args.image_attachment.path,
@@ -3964,7 +3982,8 @@ export class ChatTool extends ChatInvocationTool {
     visionModel?: string | null,
     agentVersion?: number | null,
     toolIds?: string[] | null,
-    reasoningEffort?: ProviderReasoningEffort | null
+    reasoningEffort?: ProviderReasoningEffort | null,
+    reasoningEffortOverride?: ProviderReasoningEffort | null
   ): Promise<void> {
     const configPath = path.join(sessionPath, 'session-config.json');
     const timestamp = new Date().toISOString();
@@ -3995,6 +4014,7 @@ export class ChatTool extends ChatInvocationTool {
     const nextConfig: Record<string, unknown> = {
       ...(existing ?? {}),
       providerSettings: nextProviderSettings,
+      ...(reasoningEffortOverride ? { reasoningEffortOverride } : {}),
       providerSource: 'session',
       visionProviderSource: 'session',
       createdAt: existing?.createdAt ?? timestamp,
@@ -4441,7 +4461,9 @@ export class ChatTool extends ChatInvocationTool {
     const cleanedSettings: ProviderModelSettings = {
       chatProvider: normalizedChatProvider ?? undefined,
       chatModel: normalizeModelValue(updates.chatModel) ?? undefined,
-      reasoningEffort: normalizeReasoningEffortInput(updates.reasoningEffort) ?? undefined,
+      ...(Object.prototype.hasOwnProperty.call(updates, 'reasoningEffort')
+        ? { reasoningEffort: normalizeReasoningEffortInput(updates.reasoningEffort) }
+        : {}),
       visionProvider: normalizedVisionProvider ?? undefined,
       visionModel: normalizeModelValue(updates.visionModel) ?? undefined,
     };

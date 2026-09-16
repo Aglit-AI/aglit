@@ -627,6 +627,61 @@ export class CodexAdapter implements ProviderAdapter {
         typeof rawCurrent === 'string' && rawCurrent.includes('\u0000')
           ? stripNullBytes(rawCurrent)
           : rawCurrent;
+      // Provider routing and credentials belong to the generated session config. CLI
+      // config/profile overrides otherwise take precedence over that proxy boundary.
+      if (
+        current === '--oss' ||
+        current.startsWith('--oss=') ||
+        current === '--local-provider' ||
+        current.startsWith('--local-provider=') ||
+        current === '--profile' ||
+        current.startsWith('--profile=') ||
+        current === '-p' ||
+        (current.startsWith('-p') && !current.startsWith('--'))
+      ) {
+        throw new Error(
+          'Codex provider routing and profiles are managed by the Aglit model proxy.'
+        );
+      }
+      const separateConfig = current === '-c' || current === '--config';
+      const configOverride = separateConfig
+        ? providerArgs[i + 1]
+        : current.startsWith('--config=')
+          ? current.slice('--config='.length)
+          : current.startsWith('-c') && !current.startsWith('--')
+            ? current.slice(2).replace(/^=/, '')
+            : undefined;
+      if (separateConfig || configOverride !== undefined) {
+        const override = stripNullBytes(configOverride ?? '');
+        const equalsIndex = override.indexOf('=');
+        const rawKey = override.slice(0, equalsIndex).trim();
+        // Reject escaped keys rather than interpreting a second TOML spelling of a
+        // protected key. Ordinary dotted/quoted config keys remain supported.
+        if (equalsIndex < 1 || rawKey.includes('\\')) {
+          throw new Error('Codex config overrides require an unescaped key=value assignment.');
+        }
+        const key = rawKey.replace(/[\s"']/g, '');
+        const value = override.slice(equalsIndex + 1).trim();
+        if (key === 'developer_instructions' || key.startsWith('developer_instructions.')) {
+          throw new Error('Codex developer instructions are managed by the Aglit session config.');
+        }
+        if (
+          (key === 'model_provider' && !/^(?:aglit|"aglit"|'aglit')$/.test(value)) ||
+          key.startsWith('model_provider.') ||
+          key === 'model_providers' ||
+          key.startsWith('model_providers.') ||
+          key === 'profile' ||
+          key === 'profiles' ||
+          key.startsWith('profiles.')
+        ) {
+          throw new Error(
+            'Codex model provider, endpoint, and authentication routing are managed by Aglit.'
+          );
+        }
+        sanitizedProviderArgs.push('-c', override);
+        if (separateConfig) i += 1;
+        continue;
+      }
       if (current === '--aglit-disable-tools') {
         disableAllTools = true;
         continue;
@@ -795,10 +850,6 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push('-c', 'features.hooks=true');
       sanitizedProviderArgs.push('--dangerously-bypass-hook-trust');
     }
-    sanitizedProviderArgs.push(
-      '-c',
-      `developer_instructions=${JSON.stringify(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS)}`
-    );
     sanitizedProviderArgs.push('-c', `agents.max_threads=${CODEX_SUBAGENT_MAX_THREADS}`);
     sanitizedProviderArgs.push('-c', `agents.max_depth=${CODEX_SUBAGENT_MAX_DEPTH}`);
     // Do not emit agents.interrupt_message. Older bundled Codex CLIs interpret an unknown
@@ -1043,6 +1094,12 @@ enabled = true
     const serviceTierConfigLine = defaultSettings.serviceTier
       ? `service_tier = "${defaultSettings.serviceTier}"\n`
       : '';
+    const developerInstructions = [
+      params.developerInstructions?.trim(),
+      CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
     const envSection = envEntries
       .filter(([, value]) => value !== undefined && value !== null && value !== '')
@@ -1056,7 +1113,7 @@ ${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallo
 include_apply_patch_tool = false
 web_search = "disabled"
 tools_view_image = true
-developer_instructions = ${JSON.stringify(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS)}
+developer_instructions = ${JSON.stringify(developerInstructions)}
 
 [features]
 fast_mode = true
@@ -1123,7 +1180,7 @@ ${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallo
 include_apply_patch_tool = false
 web_search = "disabled"
 tools_view_image = true
-developer_instructions = ${JSON.stringify(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS)}
+developer_instructions = ${JSON.stringify(developerInstructions)}
 
 [features]
 fast_mode = true
@@ -1189,6 +1246,7 @@ ${aglitModelProviderConfig}`;
       : PathManager.getCodexXdgConfigDir();
 
     const configContent = this.buildConfig({
+      developerInstructions: params.developerInstructions,
       agentId: params.agentId,
       sessionId: params.sessionId,
       commandPath: params.mcpStandalonePath,
