@@ -7,6 +7,13 @@ $defs:
         const: type_text
       text:
         type: string
+      sensitive_text:
+        type: boolean
+        default: false
+        description: Mark secret text before execution so approval previews, tool records, and UI events redact it. Requires an explicit selector resolving to a password input. Redacted replay values are rejected; retrieve the authorized credential again after a lost execution owner. Does not grant credential or domain access.
+      selector:
+        type: string
+        description: CSS selector for the target editable element. Required for sensitive_text.
       tabId:
         oneOf:
           - type: integer

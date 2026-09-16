@@ -5547,6 +5547,9 @@ export class AgentManagementService {
           args,
           previewPayload: pendingToolPreviewPayload,
         });
+        if (args.sensitive_text === true) {
+          argsWithPreview = sanitizeToolResponseForStorage(argsWithPreview);
+        }
         const pendingEntry: PendingApprovalEntry = {
           // Persist ownership with the initial pending record, before notification can expose it.
           executionOwnerPid: process.pid,
@@ -5964,7 +5967,7 @@ export class AgentManagementService {
           type: eventType,
           provider: llmProvider,
           model: llmModel,
-          data,
+          data: args.sensitive_text === true ? sanitizeToolResponseForStorage(data) : data,
         });
         // Don't warn for 'hidden' sessions - this is expected behavior
         if (!emitted && requestSessionId !== 'hidden') {
@@ -6121,7 +6124,7 @@ export class AgentManagementService {
             toolName,
             toolDisplayName: toolDisplayName,
             toolDescription: tool?.description,
-            toolArgs: args,
+            toolArgs: args.sensitive_text === true ? sanitizeToolResponseForStorage(args) : args,
             errorMessage: deferredErrorMessage,
             toolReason: normalizedToolReason,
           });
@@ -6156,7 +6159,7 @@ export class AgentManagementService {
             toolName,
             toolDisplayName: toolDisplayName,
             toolDescription: tool.description,
-            toolArgs: args,
+            toolArgs: args.sensitive_text === true ? sanitizeToolResponseForStorage(args) : args,
             errorMessage: deferredErrorMessage,
             toolReason: normalizedToolReason,
           });
@@ -6639,7 +6642,7 @@ export class AgentManagementService {
           toolName,
           toolDisplayName: toolDisplayName,
           toolDescription: tool?.description,
-          toolArgs: args,
+          toolArgs: args.sensitive_text === true ? sanitizeToolResponseForStorage(args) : args,
           errorMessage,
           toolReason: normalizedToolReason,
         });
@@ -6750,7 +6753,7 @@ export class AgentManagementService {
           toolName,
           toolDisplayName: toolDisplayNameForError,
           toolDescription: tool.description,
-          toolArgs: args,
+          toolArgs: args.sensitive_text === true ? sanitizeToolResponseForStorage(args) : args,
           errorMessage,
           toolReason: normalizedToolReason,
         });

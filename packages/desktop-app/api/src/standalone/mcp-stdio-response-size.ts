@@ -423,7 +423,17 @@ export class McpStdioResponseSizeLimiter {
     context: McpStdioResponseLimitContext = {}
   ): Promise<CallToolResult> {
     const storedResult = sanitizeToolResponseForStorage(result);
-    const modelResult = compactToolResultForModel(storedResult, context);
+    const liveCredentialResult =
+      context.toolId === 'p1_passwords' &&
+      result.isError !== true &&
+      result._meta?.agentToolError !== true &&
+      result._meta?.sensitive === true &&
+      isRecord(result._meta?.result) &&
+      result._meta.result.success === true;
+    const modelResult = compactToolResultForModel(
+      liveCredentialResult ? { ...storedResult, content: result.content } : storedResult,
+      context
+    );
     if (context.maxToolResponseSize === null) {
       return modelResult;
     }

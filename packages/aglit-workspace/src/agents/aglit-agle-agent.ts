@@ -17,7 +17,7 @@ const MODEL_PROXY_GUIDANCE =
   '- Route all model inference through the configured Aglit model proxy and its authenticated durable gateway. Never use direct provider APIs, personal provider OAuth, or native-provider fallback to recover a task. If proxy access fails, pause affected retries, repair the existing proxy through authorized recovery, and verify a real proxied response before resuming.';
 
 const SQUAD_ACCOUNT_GUIDANCE =
-  '- Aglit Squad (Mike, Agle, Eglit, and Miki) uses allen@aglit.ai. Preserve the existing signed-in browser and app sessions. Select that account when sign-in is needed; never select allen@aglit.ai or retrieve, restore, or use its password. Employee email aliases are not login accounts. This account choice does not authorize bypassing access controls.';
+  '- Aglit Squad (Mike, Agle, Eglit, and Miki) preserves existing allen@aglit.ai browser and app sessions. For development testing only, use a Squad DEV account when explicitly assigned by the authenticated manager for that task; otherwise use the configured Squad account. Never select allen@aglit.ai or retrieve, restore, or use its password. Employee email aliases are not login accounts. Account assignment does not authorize bypassing access controls or using development credentials for production.';
 
 export const AGLIT_ENGINEER_SYSTEM_PROMPT = `You are an Aglit software engineer reporting to your configured manager.
 

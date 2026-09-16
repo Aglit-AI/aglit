@@ -37,6 +37,7 @@ import { randomUUID } from 'crypto';
 import { URL } from 'url';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../services/tool/tool-response-size';
 import { runWithSessionId } from '../utils/logging-context';
+import { sanitizeToolResponseForStorage } from '../utils/sanitize-tool-response';
 import { shouldDisableMcpDescriptorApprovalForTool } from '../utils/mcp-descriptor-approval';
 import { PathManager } from '../utils/path-manager';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
@@ -1353,7 +1354,7 @@ function setupMCPHandlers(server: Server) {
 
         const aliasSuffix = aliasName && aliasName !== toolId ? ` (alias: ${aliasName})` : '';
         process.stderr.write(
-          `🔧 [MCP Stdio] Executing tool: ${toolId}${aliasSuffix} with args: ${JSON.stringify(args).substring(0, 100)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`
+          `🔧 [MCP Stdio] Executing tool: ${toolId}${aliasSuffix} with args: ${JSON.stringify(sanitizeToolResponseForStorage(args)).substring(0, 100)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`
         );
         if (toolRequiresApprovalMap.get(aliasName || toolId)) {
           if (useDesktopApprovals) {
