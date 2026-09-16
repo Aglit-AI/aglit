@@ -22,6 +22,8 @@ describe('secure media tab and scope recovery', () => {
     );
     expect(streamingMediaSource).not.toContain('if (src === currentUrlRef.current && dataSrc)');
     expect(streamingMediaSource).not.toMatch(/\[\s*src,\s*onSignedUrlReady,\s*dataSrc,/);
+    expect(streamingMediaSource).toContain('if (!loadRequested)');
+    expect(streamingMediaSource).toContain("dataSrcRef.current?.startsWith('blob:')");
   });
 
   it('canonicalizes persisted asset URIs before loading video and audio', () => {

@@ -2221,6 +2221,10 @@ export const SecureVideo = memo(function SecureVideo({
   onSignedUrlReady,
   children,
   onError: onVideoError,
+  autoPlay,
+  preload,
+  className,
+  poster,
   ...props
 }: SecureVideoProps) {
   const isDocumentVisible = useDocumentVisibility();
@@ -2229,8 +2233,13 @@ export const SecureVideo = memo(function SecureVideo({
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteScopeApiBasePath = useRemoteScopeStore(state => state.apiBasePath);
   const workspaceMediaAuthReady = isWorkspaceMediaRequestReady();
+  // Timeline/session recordings are fetched as authenticated blobs. Loading every
+  // visible player on mount keeps multiple 1440x900 movies in Chrome's media
+  // decoder and eventually blanks the tab with no JS error.
+  const loadEagerly = autoPlay === true || preload === 'auto';
+  const [loadRequested, setLoadRequested] = useState(loadEagerly);
   const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(loadEagerly);
   const mountedRef = useRef(true);
   const currentUrlRef = useRef<string | undefined>(undefined);
   const dataSrcRef = useRef<string | undefined>(undefined);
@@ -2238,6 +2247,12 @@ export const SecureVideo = memo(function SecureVideo({
   const onSignedUrlReadyRef = useRef(onSignedUrlReady);
   dataSrcRef.current = dataSrc;
   onSignedUrlReadyRef.current = onSignedUrlReady;
+
+  useEffect(() => {
+    if (loadEagerly) {
+      setLoadRequested(true);
+    }
+  }, [loadEagerly]);
 
   const replaceDataSrc = useCallback((nextSrc: string | undefined) => {
     setDataSrc(currentSrc => {
@@ -2299,9 +2314,21 @@ export const SecureVideo = memo(function SecureVideo({
       return;
     }
 
-    // Preserve the last decoded frame while hidden. Becoming visible reruns this effect and
-    // deliberately revalidates the signed URL, because browsers may evict background media.
+    if (!loadRequested) {
+      return;
+    }
+
+    // Hidden tabs must drop decoded video and blob object URLs. Keeping 1440x900
+    // session recordings resident is what blanks production Chrome with no error.
     if (!isDocumentVisible) {
+      if (dataSrcRef.current?.startsWith('blob:')) {
+        URL.revokeObjectURL(dataSrcRef.current);
+      }
+      if (dataSrcRef.current) {
+        replaceDataSrc(undefined);
+      }
+      authenticatedFallbackSourceRef.current = undefined;
+      setIsLoading(true);
       return;
     }
 
@@ -2372,6 +2399,7 @@ export const SecureVideo = memo(function SecureVideo({
     void resolveVideoSource();
   }, [
     src,
+    loadRequested,
     isDocumentVisible,
     remoteScopeAuthReady,
     remoteScopeWorkspaceId,
@@ -2382,17 +2410,50 @@ export const SecureVideo = memo(function SecureVideo({
     resolveWithAuthenticatedFetch,
   ]);
 
-  if (isLoading) {
-    return fallback ? <>{fallback}</> : null;
+  if (!loadRequested) {
+    const posterIsDirect =
+      typeof poster === 'string' &&
+      (poster.startsWith('http://') ||
+        poster.startsWith('https://') ||
+        poster.startsWith('blob:') ||
+        poster.startsWith('data:'));
+    return (
+      <button
+        type="button"
+        className={[
+          'relative flex min-h-36 w-full items-center justify-center overflow-hidden bg-black text-white',
+          className,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        onClick={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          setLoadRequested(true);
+        }}
+        aria-label="Play video"
+      >
+        {posterIsDirect ? (
+          <img src={poster} alt="" className="absolute inset-0 h-full w-full object-contain" />
+        ) : null}
+        <span className="relative z-10 rounded-full bg-white/90 px-3 py-1.5 text-sm font-medium text-neutral-950">
+          Play
+        </span>
+      </button>
+    );
   }
 
-  if (!dataSrc) {
-    return null;
+  if (isLoading || !dataSrc) {
+    return fallback ? <>{fallback}</> : null;
   }
 
   return (
     <video
       src={dataSrc}
+      autoPlay={autoPlay || !loadEagerly}
+      preload={preload}
+      className={className}
+      poster={poster}
       {...props}
       onError={event => {
         onVideoError?.(event);

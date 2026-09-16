@@ -816,6 +816,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                 src={recordingDialog.url}
                 poster={recordingDialog.thumbnail ?? undefined}
                 controls
+                preload="auto"
                 className="h-full w-full"
               />
             </div>

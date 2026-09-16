@@ -4,10 +4,10 @@ import path from 'node:path';
 const mainSource = fs.readFileSync(path.resolve(__dirname, './main.tsx'), 'utf8');
 
 describe('remote tab entrypoint dormancy', () => {
-  it('gates the heavyweight app import behind document visibility', () => {
+  it('keeps the remote app mounted instead of replacing it with an empty dormant root', () => {
     expect(mainSource).toContain("const App = lazy(() => import('./App'));");
     expect(mainSource).toContain('const RemoteAppLoader = () => {');
-    expect(mainSource).toContain('if (!isDocumentVisible)');
+    expect(mainSource).not.toContain('data-aglit-dormant-remote-tab="true"');
     expect(mainSource).toContain('<RemoteAppLoader />');
   });
 

@@ -1514,7 +1514,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
               src={latestVideoSrc}
               controls
               playsInline
-              preload="metadata"
+              preload="auto"
               className="max-h-full max-w-full rounded"
             >
               {(event.subtitleTracks ?? [])
