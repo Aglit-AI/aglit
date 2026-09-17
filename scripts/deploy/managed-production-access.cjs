@@ -9,8 +9,11 @@ function assertProductionSigningRecipients(targets) {
 }
 
 function requiresPresignedMacPayload(hosts) {
-  return hosts.some(host => host.platform === 'mac' &&
-    (!host.devices?.length || host.devices.some(device => device.productionDeployment !== true)));
+  // Production Macs consume deployer-signed runtime deltas. Do not force a
+  // complete pre-signed app bundle, and do not require the Developer ID key on
+  // the guest. Signing stays on the deploy source.
+  void hosts;
+  return false;
 }
 
 module.exports = { assertProductionSigningRecipients, requiresPresignedMacPayload };

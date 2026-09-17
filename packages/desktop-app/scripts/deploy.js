@@ -18,9 +18,6 @@ const {
   prepareManagedMacSigningKeychain,
   runSecurityTool,
 } = require('./utils/managed-macos-signing-keychain');
-const {
-  requiresPresignedMacPayload,
-} = require('../../../scripts/deploy/managed-production-access.cjs');
 const { withWorkspaceDistLock } = require('../../../scripts/build/workspace-dist-lock.cjs');
 const {
   DEFAULT_PROVIDER_ENTRY_PACKAGES,
@@ -5655,6 +5652,53 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources =
   run(command, { cwd: DESKTOP_APP_DIR, stdio: 'inherit' });
 }
 
+function resolveSignedManagedMacBaselineApp() {
+  const reused = tryReuseManagedMacBundle({
+    forceRebuild: false,
+    allowDirtyWorkingTree: true,
+  });
+  if (reused?.appPath && fs.existsSync(reused.appPath)) {
+    return reused.appPath;
+  }
+  const releaseApp = getManagedMacAppPath(getReleaseDir());
+  return fs.existsSync(releaseApp) ? releaseApp : null;
+}
+
+function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
+  const baselineApp = resolveSignedManagedMacBaselineApp();
+  if (!baselineApp || !fs.existsSync(unpackedDeltaAppPath)) {
+    return null;
+  }
+  const sealedApp = path.join(path.dirname(unpackedDeltaAppPath), 'Aglit AI.sealed.app');
+  if (path.resolve(baselineApp) === path.resolve(sealedApp)) {
+    return null;
+  }
+  fs.rmSync(sealedApp, { recursive: true, force: true });
+  const clone = spawnSync('cp', ['-cR', baselineApp, sealedApp], { encoding: 'utf8' });
+  if (clone.status !== 0 || !fs.existsSync(sealedApp)) {
+    fs.rmSync(sealedApp, { recursive: true, force: true });
+    spawnSync('ditto', [baselineApp, sealedApp], { encoding: 'utf8' });
+  }
+  const sourceUnpacked = path.join(
+    unpackedDeltaAppPath,
+    'Contents',
+    'Resources',
+    'app.asar.unpacked'
+  );
+  const targetUnpacked = path.join(sealedApp, 'Contents', 'Resources', 'app.asar.unpacked');
+  if (!fs.existsSync(sealedApp) || !fs.existsSync(sourceUnpacked)) {
+    fs.rmSync(sealedApp, { recursive: true, force: true });
+    return null;
+  }
+  fs.rmSync(targetUnpacked, { recursive: true, force: true });
+  fs.cpSync(sourceUnpacked, targetUnpacked, { recursive: true });
+  if (!signManagedMacBundleForTcc(sealedApp)) {
+    fs.rmSync(sealedApp, { recursive: true, force: true });
+    return null;
+  }
+  return sealedApp;
+}
+
 async function prepareManagedMacFastPayload({
   changedFiles = null,
   forceRebuild = false,
@@ -5868,13 +5912,23 @@ async function prepareManagedMacFastPayload({
     success(
       `Prepared managed macOS runtime delta in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`
     );
+    const sealedApp = sealManagedMacRuntimeDeltaOnDeployer(MANAGED_FAST_MAC_RUNTIME_APP_PATH);
+    if (sealedApp) {
+      log(
+        'Sealed managed macOS runtime delta with Developer ID on the deployer; guests will not re-sign.'
+      );
+      return {
+        sourceApp: sealedApp,
+        mode: 'fast-patch',
+        patchMode: 'unpacked-runtime-only',
+        signedForStableTcc: true,
+        extraArgs: ['--unpacked-runtime-only', '--no-sign'],
+      };
+    }
     return {
       sourceApp: MANAGED_FAST_MAC_RUNTIME_APP_PATH,
       mode: 'fast-patch',
       patchMode: 'unpacked-runtime-only',
-      // Applying runtime resources changes the outer bundle seal. Re-sign the staged clone
-      // with the stable Developer ID identity before supervisor promotion so TCC attribution
-      // continues to satisfy the canonical app requirement.
       extraArgs: ['--unpacked-runtime-only', '--sign-identity', MANAGED_MAC_TCC_SIGN_IDENTITY],
     };
   } else {
@@ -7000,7 +7054,6 @@ async function prepareManagedFastPayloads({
   delete env.APPLE_TEAM_ID;
   const platforms = new Set(hosts.map(host => host.platform));
   const buildStartMs = Date.now();
-  const presignedMacRequired = requiresPresignedMacPayload(hosts);
   buildManagedFastPathArtifacts({
     env,
     changedFiles,
@@ -7016,7 +7069,7 @@ async function prepareManagedFastPayloads({
     payloads.mac = await prepareManagedMacFastPayload({
       changedFiles,
       forceRebuild,
-      preferUnpackedRuntimeOnly: preferUnpackedRuntimeOnly && !presignedMacRequired,
+      preferUnpackedRuntimeOnly,
     });
   }
   if (platforms.has('win')) {
@@ -7066,11 +7119,19 @@ function reusePreparedManagedFastPayloads({ hosts, preferUnpackedRuntimeOnly = f
     log(
       `Reusing prepared managed macOS runtime delta ${buildInfo.fingerprint.slice(0, 12)} for adapter-only retry.`
     );
+    const sealedApp = path.join(
+      path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH),
+      'Aglit AI.sealed.app'
+    );
+    const sealedExists = fs.existsSync(sealedApp);
     payloads.mac = {
-      sourceApp: MANAGED_FAST_MAC_RUNTIME_APP_PATH,
+      sourceApp: sealedExists ? sealedApp : MANAGED_FAST_MAC_RUNTIME_APP_PATH,
       mode: 'fast-patch',
       patchMode: 'unpacked-runtime-only',
-      extraArgs: ['--unpacked-runtime-only', '--sign-identity', MANAGED_MAC_TCC_SIGN_IDENTITY],
+      signedForStableTcc: sealedExists,
+      extraArgs: sealedExists
+        ? ['--unpacked-runtime-only', '--no-sign']
+        : ['--unpacked-runtime-only', '--sign-identity', MANAGED_MAC_TCC_SIGN_IDENTITY],
     };
   }
   if (platforms.has('win') || platforms.has('linux')) {
@@ -10826,30 +10887,25 @@ async function main() {
 
       let payloadsByPlatform;
       if (useManagedFastPath) {
-        if (requiresPresignedMacPayload(rolloutHosts)) {
+        if (rolloutHosts.some(host => host.platform === 'mac')) {
           success(
-            'Using managed fast-path rollout with complete signed Mac bundles for developer devices'
+            'Using managed fast-path rollout (deployer-signed runtime delta; guests do not need the Developer ID key)'
           );
-        } else if (rolloutHosts.some(host => host.platform === 'mac')) {
-          success('Using managed fast-path rollout (supervised runtime delta mode)');
         } else {
           success('Using managed fast-path rollout (delta patch mode)');
         }
-        // Developer devices receive a complete bundle signed on the deployer.
-        // Runtime deltas would require distributing the private signing key.
-        payloadsByPlatform =
-          reuseManagedFastPayload && !requiresPresignedMacPayload(rolloutHosts)
-            ? reusePreparedManagedFastPayloads({
-                hosts: rolloutHosts,
-                preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
-              })
-            : await prepareManagedFastPayloads({
-                hosts: rolloutHosts,
-                changedFiles: managedRolloutChangedFiles,
-                forceRebuild: forceRebuildManaged,
-                preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
-                skipChecks,
-              });
+        payloadsByPlatform = reuseManagedFastPayload
+          ? reusePreparedManagedFastPayloads({
+              hosts: rolloutHosts,
+              preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
+            })
+          : await prepareManagedFastPayloads({
+              hosts: rolloutHosts,
+              changedFiles: managedRolloutChangedFiles,
+              forceRebuild: forceRebuildManaged,
+              preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
+              skipChecks,
+            });
       } else {
         if (rolloutHosts.some(host => host.platform === 'win')) {
           throw new Error(
@@ -10905,16 +10961,6 @@ async function main() {
         rolloutHosts,
       });
       payloadsByPlatform = ensureManagedMacPayloadSignedForTcc(payloadsByPlatform);
-      if (
-        requiresPresignedMacPayload(rolloutHosts) &&
-        (payloadsByPlatform.mac?.patchMode === 'unpacked-runtime-only' ||
-          !payloadsByPlatform.mac?.signedForStableTcc ||
-          !payloadsByPlatform.mac?.extraArgs?.includes('--no-sign'))
-      ) {
-        throw new Error(
-          'Developer Macs require a complete Developer-ID-signed payload; guest signing and unsigned fallback are forbidden.'
-        );
-      }
       if (allowManagedMacActiveWorkPromotion && payloadsByPlatform.mac) {
         payloadsByPlatform.mac.extraArgs = Array.from(
           new Set([

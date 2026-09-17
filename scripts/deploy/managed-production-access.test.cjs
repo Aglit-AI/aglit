@@ -16,14 +16,14 @@ test('only the explicit sole Agle recipient can receive production signing keys'
   }
 });
 
-test('code registry designates exactly Agle and developer Macs require pre-signed payloads', () => {
+test('code registry designates exactly Agle as the production signing recipient; Macs do not require full pre-signed bundles', () => {
   const registry = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../packages/public-api/src/worker/managed-device-registry.json')));
   assert.deepEqual(registry.filter(device => device.productionDeployment === true).map(device => device.deviceId), [PRODUCTION_DEPLOYER_DEVICE_ID]);
   assert.equal(requiresPresignedMacPayload([{ platform: 'mac', devices: [{ productionDeployment: true }] }]), false);
-  assert.equal(requiresPresignedMacPayload([{ platform: 'mac', devices: [{}] }]), true);
-  assert.equal(requiresPresignedMacPayload([{ platform: 'mac', devices: [] }]), true);
+  assert.equal(requiresPresignedMacPayload([{ platform: 'mac', devices: [{}] }]), false);
+  assert.equal(requiresPresignedMacPayload([{ platform: 'mac', devices: [] }]), false);
   assert.equal(requiresPresignedMacPayload([{ platform: 'win', devices: [{}] }]), false);
-  assert.equal(requiresPresignedMacPayload([{ platform: 'mac', devices: [{ productionDeployment: true }, {}] }]), true);
+  assert.equal(requiresPresignedMacPayload([{ platform: 'mac', devices: [{ productionDeployment: true }, {}] }]), false);
 });
 
 test('actual deploy payload builder denies mixed recipients before reading signing bytes', () => {
@@ -42,7 +42,7 @@ test('actual deploy payload builder denies mixed recipients before reading signi
   assert.equal(fileReads, 0);
 });
 
-test('existing fast deploy prepares full Mac bundles for developers while retaining Windows deltas', async () => {
+test('existing fast deploy prepares Mac and Windows runtime deltas without a full Mac bundle', async () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../../packages/desktop-app/scripts/deploy.js'), 'utf8');
   const start = source.indexOf('async function prepareManagedFastPayloads(');
   const end = source.indexOf('\nfunction reusePreparedManagedFastPayloads(', start);
@@ -58,7 +58,7 @@ test('existing fast deploy prepares full Mac bundles for developers while retain
     hosts: [{ platform: 'mac', devices: [{}] }, { platform: 'win', devices: [{}] }],
     preferUnpackedRuntimeOnly: true,
   });
-  assert.deepEqual(calls, [['mac', false], ['win', true]]);
+  assert.deepEqual(calls, [['mac', true], ['win', true]]);
   calls.length = 0;
   await context.prepareManagedFastPayloads({
     hosts: [{ platform: 'mac', devices: [{ productionDeployment: true }] }],

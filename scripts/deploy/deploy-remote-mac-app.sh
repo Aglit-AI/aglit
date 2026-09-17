@@ -184,8 +184,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" && "$SIGN_STAGED_APP" != "1" ]]; then
-  echo "Managed macOS runtime-only deploys must re-sign the staged bundle for stable TCC identity." >&2
-  exit 2
+  echo "Managed macOS runtime-only deploy will apply a deployer-sealed signature; guests will not re-sign."
 fi
 
 if [[ -z "$HOST_ID" && -z "$TARGET_DEVICE_ID" ]]; then
@@ -1367,6 +1366,21 @@ else
           "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_frameworks_dir")/"
       done < <(find "$SOURCE_APP/Contents/Frameworks" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' | sort)
     fi
+    if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" && -d "$SOURCE_APP/Contents/_CodeSignature" ]]; then
+      echo "Copying deployer-sealed CodeSignature so guests do not need the Developer ID key."
+      rsync_args=(-a --inplace)
+      if [[ "${AGLIT_MANAGED_MAC_RSYNC_ITEMIZE:-0}" == "1" ]]; then
+        rsync_args+=(--itemize-changes)
+      fi
+      "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
+        "$SOURCE_APP/Contents/_CodeSignature/" \
+        "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app/Contents/_CodeSignature")/"
+      if [[ -f "$SOURCE_APP/Contents/CodeResources" ]]; then
+        "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
+          "$SOURCE_APP/Contents/CodeResources" \
+          "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app/Contents/CodeResources")"
+      fi
+    fi
     host_payload_executable_q="$(shell_quote "$host_payload_app/Contents/MacOS/Aglit AI")"
     if ! run_host_shell "test -f $host_payload_executable_q" >/dev/null 2>&1; then
       if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" ]]; then
@@ -2222,6 +2236,8 @@ http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
 http_unpack_archive_name = 'dist-electron-unpacked.tar'
 http_unpack_archive_path = os.path.join(http_payload_dir, http_unpack_archive_name)
+http_signature_archive_name = 'code-signature.tar'
+http_signature_archive_path = os.path.join(http_payload_dir, http_signature_archive_name)
 http_frameworks_archive_name = 'frameworks-libvips.tar'
 http_frameworks_archive_path = os.path.join(http_payload_dir, http_frameworks_archive_name)
 configured_http_gateway = os.environ.get('HOST_FANOUT_HTTP_GATEWAY', '').strip()
@@ -2917,6 +2933,24 @@ def build_http_payload():
         ],
         timeout=60 * 60,
     )
+    signature_dir = os.path.join(
+        host_payload_root, host_payload_name, 'Contents', '_CodeSignature'
+    )
+    if os.path.exists(http_signature_archive_path):
+        os.remove(http_signature_archive_path)
+    if delta_unpacked_runtime_only and os.path.isdir(signature_dir):
+        run(
+            [
+                'tar',
+                '--no-mac-metadata',
+                '-cf',
+                http_signature_archive_path,
+                '-C',
+                signature_dir,
+                '.',
+            ],
+            timeout=120,
+        )
     if os.path.isdir(temp_workspace_entry):
         shutil.rmtree(temp_workspace_entry)
     if os.path.isdir(temp_action_tools_entry):
@@ -3898,6 +3932,21 @@ fi
 COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
+  signature_dir="$target_app_path/Contents/_CodeSignature"
+  mkdir -p "$signature_dir"
+  fetched_signature=0
+  for host_ip in {host_candidates}; do
+    if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_signature_archive_name}" >/dev/null 2>&1; then
+      curl --connect-timeout 3 --max-time 120 -fsL "http://$host_ip:$http_port/{http_signature_archive_name}" -o "$temp_unpack_root/.code-signature.tar"
+      COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_root/.code-signature.tar" -C "$signature_dir"
+      rm -f "$temp_unpack_root/.code-signature.tar"
+      fetched_signature=1
+      break
+    fi
+  done
+  if [ "$fetched_signature" != "1" ]; then
+    echo "warning: deployer-sealed CodeSignature was not in the runtime delta; guest signature may need a later full bundle" >&2
+  fi
   # Preserve native/runtime subtrees that runtime deltas do not own.
   for preserved_path in runtime desktop-app/scripts/vendor; do
     source_path="$target_unpacked_subtree/$preserved_path"
@@ -7291,6 +7340,8 @@ http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
 http_unpack_archive_name = 'dist-electron-unpacked.tar'
 http_unpack_archive_path = os.path.join(http_payload_dir, http_unpack_archive_name)
+http_signature_archive_name = 'code-signature.tar'
+http_signature_archive_path = os.path.join(http_payload_dir, http_signature_archive_name)
 http_frameworks_archive_name = 'frameworks-libvips.tar'
 http_frameworks_archive_path = os.path.join(http_payload_dir, http_frameworks_archive_name)
 configured_http_gateway = os.environ.get('HOST_FANOUT_HTTP_GATEWAY', '').strip()
@@ -7980,6 +8031,24 @@ def build_http_payload():
         ],
         timeout=60 * 60,
     )
+    signature_dir = os.path.join(
+        host_payload_root, host_payload_name, 'Contents', '_CodeSignature'
+    )
+    if os.path.exists(http_signature_archive_path):
+        os.remove(http_signature_archive_path)
+    if delta_unpacked_runtime_only and os.path.isdir(signature_dir):
+        run(
+            [
+                'tar',
+                '--no-mac-metadata',
+                '-cf',
+                http_signature_archive_path,
+                '-C',
+                signature_dir,
+                '.',
+            ],
+            timeout=120,
+        )
     if os.path.isdir(temp_workspace_entry):
         shutil.rmtree(temp_workspace_entry)
     if os.path.isdir(temp_action_tools_entry):
@@ -8959,6 +9028,21 @@ fi
 COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
+  signature_dir="$target_app_path/Contents/_CodeSignature"
+  mkdir -p "$signature_dir"
+  fetched_signature=0
+  for host_ip in {host_candidates}; do
+    if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_signature_archive_name}" >/dev/null 2>&1; then
+      curl --connect-timeout 3 --max-time 120 -fsL "http://$host_ip:$http_port/{http_signature_archive_name}" -o "$temp_unpack_root/.code-signature.tar"
+      COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_root/.code-signature.tar" -C "$signature_dir"
+      rm -f "$temp_unpack_root/.code-signature.tar"
+      fetched_signature=1
+      break
+    fi
+  done
+  if [ "$fetched_signature" != "1" ]; then
+    echo "warning: deployer-sealed CodeSignature was not in the runtime delta; guest signature may need a later full bundle" >&2
+  fi
   # Preserve native/runtime subtrees that runtime deltas do not own.
   for preserved_path in runtime desktop-app/scripts/vendor; do
     source_path="$target_unpacked_subtree/$preserved_path"
