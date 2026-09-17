@@ -7041,11 +7041,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [selectedDesktopParticipant, selectedEmployeeDesktop, participantBaseStream]);
   const compactDesktopPreview =
     chatDesktopParticipants.participants.length > 0 ? (
-      <div
-        role="group"
-        aria-label="Participant desktops"
-        className="flex max-w-full gap-2 overflow-x-auto"
-      >
+      <>
         {chatDesktopParticipants.participants.map(participant => (
           <CollapsedStreamPreview
             key={participant.deviceId}
@@ -7073,7 +7069,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             }}
           />
         ))}
-      </div>
+      </>
     ) : (
       defaultCompactDesktopPreview
     );
@@ -7634,8 +7630,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
                 data-stream-count={streamStageStreams.length}
               >
-                {(!activeChatSessionId && shouldUseCompactStreamStage && compactDesktopPreview) ||
-                (activeChatSessionId && compactDesktopPreview && !showConversationTextOnly) ? (
+                {!activeChatSessionId && shouldUseCompactStreamStage && compactDesktopPreview ? (
                   <div className="flex gap-2 p-3" data-testid="new-chat-compact-stream-thumbnails">
                     {compactDesktopPreview}
                   </div>

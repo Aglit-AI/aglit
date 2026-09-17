@@ -767,6 +767,8 @@ export const isMajorProviderOutageStatus = (statusCode: number | null | undefine
 const ALL_CODEX_ACCOUNTS_EXHAUSTED_RE =
   /all configured codex homes appear quota exhausted|no usable codex home remained after rotation/i;
 const CODEX_RETRY_LIMIT_429_RE = /exceeded retry limit[\s\S]*\b429\b/i;
+const SIGNED_PROXY_AUTH_FAILURE_RE =
+  /missing signed dispatch headers|unexpected status 401|status 401 unauthorized/i;
 
 const collectProviderFailureText = (value: unknown, depth: number = 0): string => {
   if (depth > 3 || value === null || value === undefined) {
@@ -805,6 +807,12 @@ export const isAllCodexAccountsExhausted = (options: {
   const haystack = collectProviderFailureHaystack(options);
   return ALL_CODEX_ACCOUNTS_EXHAUSTED_RE.test(haystack) || CODEX_RETRY_LIMIT_429_RE.test(haystack);
 };
+
+export const isAglitSignedProxyAuthFailure = (options: {
+  detail?: string | null;
+  errorMessage?: string | null;
+  details?: Record<string, unknown> | null;
+}): boolean => SIGNED_PROXY_AUTH_FAILURE_RE.test(collectProviderFailureHaystack(options));
 
 export const isCodexPublicModelProxyPoolExhausted = (options: {
   providerEventType?: string | null;
@@ -861,8 +869,16 @@ export const shouldFailoverAglitAttempt = (options: {
         extractRetryableProviderHttpStatus(options.detail) === 429 ||
         extractRetryableProviderHttpStatus(options.errorMessage) === 429 ||
         extractRetryableProviderHttpStatus(options.details) === 429));
-  if (options.assistantOutputObserved && !quotaFailover) {
+  const signedProxyAuthFailure = isAglitSignedProxyAuthFailure({
+    detail: options.detail,
+    errorMessage: options.errorMessage,
+    details: options.details,
+  });
+  if (options.assistantOutputObserved && !quotaFailover && !signedProxyAuthFailure) {
     return false;
+  }
+  if (signedProxyAuthFailure) {
+    return true;
   }
   if (options.currentRouteCandidate?.provider === 'grok') {
     // Grok CLI already retries transient 502s in-process and often never prints
@@ -6323,12 +6339,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 ) {
                   const failedProvider = effectiveProviderForAgent;
                   const nextProvider = aglitRouteCandidates[aglitRouteCandidateIndex + 1]?.provider;
-                  emitAglitFailoverThought({
-                    failedProvider,
-                    nextProvider,
-                    providerEventType: failoverEventType,
-                  });
                   if (advanceAglitRouteCandidate()) {
+                    emitAglitFailoverThought({
+                      failedProvider,
+                      nextProvider,
+                      providerEventType: failoverEventType,
+                    });
                     markAglitProviderFailoverInProgress(actualSessionId);
                     const delayMs = Math.min(
                       5_000,

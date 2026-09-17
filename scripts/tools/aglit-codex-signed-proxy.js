@@ -12,7 +12,7 @@ const tls = require('tls');
 
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 49281;
-const DEFAULT_TARGET_BASE_URL = 'https://models.aglit.ai';
+const DEFAULT_TARGET_BASE_URL = 'https://app.aglit.ai';
 const DEFAULT_WORKER_ID = 'mike';
 const DEFAULT_MAX_CONCURRENT_STREAMS = 32;
 const DEFAULT_MAX_QUEUED_REQUESTS = 256;
@@ -106,23 +106,6 @@ function resolveEnvFile(configEnv) {
   return candidates.find(Boolean) || '';
 }
 
-function normalizeModelWorkerBaseUrl(value) {
-  const trimmed = String(value || '').trim().replace(/\/+$/, '');
-  if (!trimmed) {
-    return DEFAULT_TARGET_BASE_URL;
-  }
-  try {
-    const url = new URL(trimmed);
-    // The web app origin is not the model gateway. Cloudflare serves HTML 403 there.
-    if (url.hostname === 'app.aglit.ai' || url.hostname === 'app.aglit.dev') {
-      return DEFAULT_TARGET_BASE_URL;
-    }
-  } catch {
-    return DEFAULT_TARGET_BASE_URL;
-  }
-  return trimmed;
-}
-
 function resolveConfig() {
   const configEnv = parseEnvFile(CONFIG_FILE);
   const envFile = resolveEnvFile(configEnv);
@@ -143,8 +126,25 @@ function resolveConfig() {
     return typeof fileValue === 'string' && fileValue.trim() ? fileValue.trim() : '';
   };
 
-  const privateKey = get('AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY');
-  const authMode = get('AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE') || 'worker';
+  const managedDeviceKeyPath =
+    get('AGLIT_MANAGED_DEVICE_PRIVATE_KEY_PATH') ||
+    (process.platform === 'win32'
+      ? path.join(
+          process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+          'Aglit AI',
+          'app-rsa-key.pem'
+        )
+      : path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI', 'app-rsa-key.pem'));
+  const managedDeviceKey = fs.existsSync(managedDeviceKeyPath)
+    ? fs.readFileSync(managedDeviceKeyPath, 'utf8').trim()
+    : '';
+  const authMode =
+    get('AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE') ||
+    (managedDeviceKey ? 'managed-device' : 'worker');
+  const privateKey =
+    authMode === 'managed-device' && managedDeviceKey
+      ? managedDeviceKey
+      : get('AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY') || managedDeviceKey;
   if (!['worker', 'managed-device'].includes(authMode)) throw new Error('Invalid proxy authentication mode');
   if (!privateKey) {
     throw new Error(
@@ -215,9 +215,7 @@ function resolveConfig() {
     authMode,
     responsesBodyCacheDir:
       get('AGLIT_CODEX_SIGNED_PROXY_RESPONSES_CACHE_DIR') || DEFAULT_RESPONSES_BODY_CACHE_DIR,
-    targetBaseUrl: normalizeModelWorkerBaseUrl(
-      get('MODEL_WORKER_BASE_URL') || DEFAULT_TARGET_BASE_URL
-    ),
+    targetBaseUrl: (get('MODEL_WORKER_BASE_URL') || DEFAULT_TARGET_BASE_URL).replace(/\/+$/, ''),
     forceHttp2: get('AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2') === '1',
     workerId: get('AGLIT_CODEX_SIGNED_PROXY_WORKER_ID') || DEFAULT_WORKER_ID,
   };
@@ -946,7 +944,26 @@ function rememberResponsesTransportBody(cache, entry, cacheDir) {
   persistResponsesBodyCacheEntry(cacheDir, entry);
 }
 
-function rewriteResponsesRequestPathForUpstream(requestPath, method) {
+function isAglitPublicModelOrigin(targetBaseUrl) {
+  try {
+    const host = new URL(targetBaseUrl).hostname;
+    return host === 'app.aglit.ai' || host === 'app.aglit.dev' || host === 'models.aglit.ai';
+  } catch {
+    return false;
+  }
+}
+
+function rewriteResponsesRequestPathForUpstream(requestPath, method, targetBaseUrl) {
+  if (isAglitPublicModelOrigin(targetBaseUrl)) {
+    const suffix = requestPath.replace(/^\/backend-api\/codex(?=\/|$)/, '/v1');
+    if (suffix.startsWith('/api/models')) {
+      return suffix;
+    }
+    if (suffix.startsWith('/v1')) {
+      return `/api/models${suffix}`;
+    }
+    return `/api/models/v1${suffix.startsWith('/') ? suffix : `/${suffix}`}`;
+  }
   if (method !== 'POST') {
     return requestPath;
   }
@@ -1118,9 +1135,11 @@ async function handleRequest(req, res, config, sharedTransport) {
   const method = req.method || 'GET';
   const originalBody = await readBody(req);
   const body = forceResponsesStoreFalse(originalBody, requestPath, method);
-  const upstreamRequestPath = config.authMode === 'managed-device'
-    ? '/api/models' + requestPath.replace(/^\/backend-api\/codex(?=\/|$)/, '/v1')
-    : rewriteResponsesRequestPathForUpstream(requestPath, method);
+  const upstreamRequestPath = rewriteResponsesRequestPathForUpstream(
+    requestPath,
+    method,
+    config.targetBaseUrl
+  );
 
   if (sharedTransport.http2Pools && config.authMode !== 'managed-device') {
     const prepared = prepareResponsesTransport(

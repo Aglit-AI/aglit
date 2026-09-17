@@ -47,6 +47,18 @@ describe('shouldFailoverAglitAttempt', () => {
     ).toBe(true);
   });
 
+  it('rotates off Codex after signed-proxy 401 even if an error thought was shown', () => {
+    expect(
+      shouldFailoverAglitAttempt({
+        hasRemainingCandidates: true,
+        assistantOutputObserved: true,
+        errorMessage:
+          'unexpected status 401 Unauthorized: {"error":"Unauthorized","message":"Missing signed dispatch headers."}, url: http://127.0.0.1:49281/backend-api/codex/responses',
+        currentRouteCandidate: { provider: 'codex', transport: 'public-model-proxy' },
+      })
+    ).toBe(true);
+  });
+
   it('fails over to Grok after Codex public-proxy retry-limit 429', () => {
     expect(
       shouldFailoverAglitAttempt({

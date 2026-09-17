@@ -251,7 +251,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain(
       '!activeChatSessionId && shouldUseCompactStreamStage && compactDesktopPreview'
     );
-    expect(newChatPageSource).toContain(
+    expect(newChatPageSource).not.toContain(
       'activeChatSessionId && compactDesktopPreview && !showConversationTextOnly'
     );
     expect(newChatPageSource).toContain(

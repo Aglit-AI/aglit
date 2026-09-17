@@ -479,11 +479,7 @@ const MiniChat = memo(function MiniChat({
         : [];
   const additionalStreamPreview =
     desktopPreviewParticipants.length > 0 ? (
-      <div
-        role="group"
-        aria-label="Participant desktops"
-        className="flex max-w-full gap-2 overflow-x-auto"
-      >
+      <>
         {desktopPreviewParticipants.map(participant => (
           <CollapsedStreamPreview
             key={participant.deviceId}
@@ -505,7 +501,7 @@ const MiniChat = memo(function MiniChat({
             }}
           />
         ))}
-      </div>
+      </>
     ) : undefined;
 
   return (
