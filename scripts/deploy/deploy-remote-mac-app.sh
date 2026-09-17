@@ -910,7 +910,9 @@ shell_quote() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
-HOST_TRANSFER_TIMEOUT_SECONDS="${AGLIT_MANAGED_HOST_TRANSFER_TIMEOUT_SECONDS:-300}"
+# Three parallel Tailscale runtime-delta tars routinely exceed 5 minutes.
+# Bound the copy, but give the host transfer a Windows-class 30 minute budget.
+HOST_TRANSFER_TIMEOUT_SECONDS="${AGLIT_MANAGED_HOST_TRANSFER_TIMEOUT_SECONDS:-1800}"
 
 run_host_transfer_ssh() {
   # ServerAlive detects dead transports, but not an SSH channel that remains connected without
