@@ -83,6 +83,34 @@ describe('AuthorizationService', () => {
     await expect(service.validateSession(cookieValue)).resolves.toBeNull();
   });
 
+  it('revokes HMAC cookies when logout receives the signed cookie value', async () => {
+    const user = { id: 'user-1', email: 'user@example.com' } as User;
+    const session = await service.createSession(user);
+    const cookieValue = service.toSessionCookieValue(session);
+    await service.invalidateSession(cookieValue);
+
+    await expect(service.validateSession(cookieValue)).resolves.toBeNull();
+  });
+
+  it('stores and reads OAuth tokens under the inner session id when given a signed cookie', async () => {
+    const user = { id: 'user-1', email: 'user@example.com' } as User;
+    const session = await service.createSession(user);
+    const cookieValue = service.toSessionCookieValue(session);
+    await service.storeSessionTokens(cookieValue, {
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      expiresInSeconds: 60,
+    });
+
+    await expect(service.getSessionTokens(session.sessionId)).resolves.toMatchObject({
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+    });
+    await expect(service.getSessionTokens(cookieValue)).resolves.toMatchObject({
+      accessToken: 'access-token',
+    });
+  });
+
   it('reuses the isolate session cache for repeated validations', async () => {
     const user = { id: 'user-1', email: 'user@example.com' } as User;
     const session = await service.createSession(user);

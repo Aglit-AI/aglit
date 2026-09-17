@@ -9,7 +9,10 @@ import { createInMemoryKV } from './helpers/in-memory-kv';
 const managedDeviceId = '6ff440cb793a8849';
 const managedWorkspaceId = '5c380cb04542b8c3a1d56ae108cd7c7d';
 
-const createSignedManagedDeviceHeaders = (requestUrl: string): Record<string, string> => {
+const createSignedManagedDeviceHeaders = (
+  requestUrl: string,
+  options: { method?: string; body?: string } = {}
+): Record<string, string> => {
   const privateKey = fs.readFileSync(
     path.resolve(
       __dirname,
@@ -22,9 +25,11 @@ const createSignedManagedDeviceHeaders = (requestUrl: string): Record<string, st
   const url = new URL(requestUrl);
   const timestamp = new Date().toISOString();
   const nonce = nodeCrypto.randomUUID();
-  const bodySha256 = nodeCrypto.createHash('sha256').update('').digest('hex');
+  const method = (options.method ?? 'GET').toUpperCase();
+  const body = options.body ?? '';
+  const bodySha256 = nodeCrypto.createHash('sha256').update(body).digest('hex');
   const canonical = [
-    'method=GET',
+    `method=${method}`,
     `path=${url.pathname}`,
     `timestamp=${timestamp}`,
     `nonce=${nonce}`,
@@ -140,6 +145,30 @@ describe('Public API worker security and CORS', () => {
     await expect(response.json()).resolves.toMatchObject({ error: 'invalid_signature' });
   });
 
+  it('does not ask device-signed agent requests for a human HMAC session cookie', async () => {
+    const env = createEnv();
+    const requestUrl =
+      'https://app.aglit.ai/remote-access/api/agents/aglit-agle-agent/tools/execute';
+    const body = JSON.stringify({ method: 'tools/call', params: { name: 'p1_task' } });
+    const response = await app.request(
+      requestUrl,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...createSignedManagedDeviceHeaders(requestUrl, { method: 'POST', body }),
+        },
+        body,
+      },
+      env
+    );
+
+    const payload = (await response.json()) as { error?: string; message?: string };
+    expect(response.status).not.toBe(200);
+    expect(JSON.stringify(payload)).not.toMatch(/session cookie/i);
+    expect(payload.error).not.toBe('Unauthorized');
+  });
+
   it('routes the production app root through authenticated remote bootstrap', async () => {
     const env = {
       ...createEnv(),
@@ -225,6 +254,104 @@ describe('Public API worker security and CORS', () => {
       );
     }
   );
+
+  it('syncs HMAC-signed login session ids without a session KV record', async () => {
+    const env = createEnv();
+    const authService = new AuthorizationService(env.USER_SESSIONS as any, {
+      sessionSigningKey: env.SESSION_HMAC_SECRET,
+    });
+    const session = await authService.createSession({
+      id: 'user-session-sync',
+      email: 'sync@example.com',
+    } as any);
+    const signedSessionId = authService.toSessionCookieValue(session);
+    expect(signedSessionId.startsWith('s1.')).toBe(true);
+    expect(await env.USER_SESSIONS.get(`session:${session.sessionId}`, 'text')).toBeNull();
+
+    const response = await app.request(
+      'https://app.aglit.ai/remote-access/api/session/sync',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Origin: 'https://app.aglit.ai',
+        },
+        body: new URLSearchParams({
+          sessionId: signedSessionId,
+          csrfToken: session.csrfToken,
+        }).toString(),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true });
+    expect(response.headers.get('set-cookie') ?? '').toContain('aglit_session_id=s1.');
+  });
+
+  it('syncs an opaque login session id when the signed cookie is already present', async () => {
+    const env = createEnv();
+    const authService = new AuthorizationService(env.USER_SESSIONS as any, {
+      sessionSigningKey: env.SESSION_HMAC_SECRET,
+    });
+    const session = await authService.createSession({
+      id: 'user-session-sync-cookie',
+      email: 'sync-cookie@example.com',
+    } as any);
+    const signedSessionId = authService.toSessionCookieValue(session);
+
+    const response = await app.request(
+      'https://app.aglit.ai/remote-access/api/session/sync',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://app.aglit.ai',
+          Cookie: `aglit_session_id=${signedSessionId}`,
+        },
+        body: JSON.stringify({
+          sessionId: session.sessionId,
+          csrfToken: session.csrfToken,
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true });
+  });
+
+  it('returns a transferable HMAC session from /me/session-transfer', async () => {
+    const env = createEnv();
+    const authService = new AuthorizationService(env.USER_SESSIONS as any, {
+      sessionSigningKey: env.SESSION_HMAC_SECRET,
+    });
+    const session = await authService.createSession({
+      id: 'user-session-transfer',
+      email: 'transfer@example.com',
+    } as any);
+    const signedSessionId = authService.toSessionCookieValue(session);
+
+    const response = await app.request(
+      'https://app.aglit.ai/me/session-transfer',
+      {
+        method: 'GET',
+        headers: {
+          Cookie: `aglit_session_id=${signedSessionId}`,
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as { sessionId?: string; csrfToken?: string };
+    expect(payload.sessionId?.startsWith('s1.')).toBe(true);
+    expect(payload.csrfToken).toBe(session.csrfToken);
+    await expect(authService.validateSession(payload.sessionId ?? '')).resolves.toMatchObject({
+      userId: 'user-session-transfer',
+      email: 'transfer@example.com',
+    });
+  });
 
   it.each([
     ['/api/companies/me/roles', 'mounted company route'],

@@ -297,6 +297,9 @@ const authenticateManagedDeviceRealtimeRequest = async (
 const requireParentApiAuth = createDefaultDenyAuthMiddleware(
   PARENT_PUBLIC_API_ROUTES,
   async (c, next) => {
+    const hasManagedDeviceSignature =
+      Boolean(c.req.header('x-aglit-device-id')?.trim()) &&
+      Boolean(c.req.header('x-aglit-request-signature')?.trim());
     const employee = await authenticateEmployeeRequest(c.req.raw, c.env);
     if (employee instanceof Response) return employee;
     if (employee) {
@@ -309,6 +312,18 @@ const requireParentApiAuth = createDefaultDenyAuthMiddleware(
     }
     if (managedDeviceAuth) {
       return next();
+    }
+    // Agent-to-agent and other managed-device calls authenticate with the device
+    // private key. Never ask those requests for a human HMAC session cookie.
+    if (hasManagedDeviceSignature) {
+      return c.json(
+        {
+          error: 'device_signature_unrecognized',
+          message:
+            'Device-signed requests authenticate with the managed device private key, not a user session cookie.',
+        },
+        401
+      );
     }
     ensureUserManagementAuthServices(c as never);
     return requireAuth(c as never, next);

@@ -3757,7 +3757,15 @@ const handleSessionSync = async (c: HonoRequestContext) => {
     }
 
     const normalizedSessionId = sessionId.trim();
-    const session = await validateRemotePublicSession(authService, normalizedSessionId);
+    let session = await validateRemotePublicSession(authService, normalizedSessionId);
+    if (!session) {
+      const cookieToken = authService.extractSessionFromCookie(
+        c.req.header('cookie') ?? c.req.header('Cookie') ?? null
+      );
+      if (cookieToken && cookieToken !== normalizedSessionId) {
+        session = await validateRemotePublicSession(authService, cookieToken);
+      }
+    }
     if (!session) {
       return respondWithError(
         c,
@@ -3818,7 +3826,7 @@ const handleSessionSync = async (c: HonoRequestContext) => {
     });
 
     if (accessToken || refreshToken || accessTokenExpiresAt) {
-      await authService.storeSessionTokens(normalizedSessionId, {
+      await authService.storeSessionTokens(session.sessionId, {
         accessToken: accessToken ?? undefined,
         refreshToken: refreshToken ?? undefined,
         expiresAt: accessTokenExpiresAt ?? undefined,

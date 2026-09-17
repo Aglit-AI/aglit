@@ -1439,14 +1439,18 @@ export class AuthorizationService {
     }
 
     try {
-      evictSessionValidation(this.sessions, sessionId);
+      const canonicalSessionId = this.canonicalSessionId(sessionId);
+      evictSessionValidation(this.sessions, canonicalSessionId);
       await Promise.all([
-        this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${sessionId}`),
-        this.sessions.put(`${SESSION_REVOKE_PREFIX}${sessionId}`, '1', {
+        this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${canonicalSessionId}`),
+        this.sessions.put(`${SESSION_REVOKE_PREFIX}${canonicalSessionId}`, '1', {
           expirationTtl: Math.floor(this.SESSION_DURATION / 1000),
         }),
       ]);
-      console.log('✅ [AuthService] Session invalidated:', sessionId.substring(0, 8) + '...');
+      console.log(
+        '✅ [AuthService] Session invalidated:',
+        canonicalSessionId.substring(0, 8) + '...'
+      );
       return true;
     } catch (error) {
       console.error('Error invalidating session:', error);
@@ -1578,14 +1582,23 @@ export class AuthorizationService {
 
     const ttlMillis = expiresAt ? expiresAt.getTime() - Date.now() : this.SESSION_DURATION;
     const ttlSeconds = Math.max(1, Math.floor(ttlMillis / 1000));
+    const canonicalSessionId = this.canonicalSessionId(sessionId);
 
-    await this.sessions.put(`${this.SESSION_TOKEN_PREFIX}${sessionId}`, JSON.stringify(record), {
-      expirationTtl: ttlSeconds,
-    });
+    await this.sessions.put(
+      `${this.SESSION_TOKEN_PREFIX}${canonicalSessionId}`,
+      JSON.stringify(record),
+      {
+        expirationTtl: ttlSeconds,
+      }
+    );
   }
 
   async getSessionTokens(sessionId: string): Promise<SessionTokenRecord | null> {
-    const data = await this.sessions.get(`${this.SESSION_TOKEN_PREFIX}${sessionId}`, 'text');
+    const canonicalSessionId = this.canonicalSessionId(sessionId);
+    const data = await this.sessions.get(
+      `${this.SESSION_TOKEN_PREFIX}${canonicalSessionId}`,
+      'text'
+    );
     if (!data) {
       return null;
     }
@@ -1594,7 +1607,7 @@ export class AuthorizationService {
       return record;
     } catch (error) {
       console.error('❌ [AuthService] Failed to parse session tokens:', error);
-      await this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${sessionId}`);
+      await this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${canonicalSessionId}`);
       return null;
     }
   }
@@ -1775,6 +1788,10 @@ export class AuthorizationService {
     return Buffer.from(value, 'base64url').toString('utf8');
   }
 
+  private canonicalSessionId(sessionId: string): string {
+    return this.verifySignedSession(sessionId)?.sessionId ?? sessionId;
+  }
+
   private signSession(session: AuthSession): string {
     if (!this.sessionSigningKey) {
       throw new Error('Session signing key is not configured');
@@ -1856,7 +1873,8 @@ export class AuthorizationService {
     options: { throwOnUnavailable?: boolean } = {}
   ): Promise<boolean> {
     try {
-      const revoked = await this.sessions.get(`${SESSION_REVOKE_PREFIX}${sessionId}`, {
+      const canonicalSessionId = this.canonicalSessionId(sessionId);
+      const revoked = await this.sessions.get(`${SESSION_REVOKE_PREFIX}${canonicalSessionId}`, {
         type: 'text',
         cacheTtl: SESSION_REVOKE_CACHE_TTL_SECONDS,
       } as any);

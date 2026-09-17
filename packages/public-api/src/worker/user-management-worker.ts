@@ -4515,7 +4515,7 @@ app.post('/auth/email/verify-code', async c => {
     return c.json(
       {
         user,
-        sessionId: session.sessionId,
+        sessionId: authService.toSessionCookieValue(session),
         csrfToken: session.csrfToken,
         refreshToken: emailRefresh.refreshToken,
         message: 'User authenticated successfully',
@@ -5721,7 +5721,7 @@ app.post('/create-with-oauth', async c => {
 
     const response: CreateUserWithOAuthResponse = {
       user,
-      sessionId: session.sessionId,
+      sessionId: authService.toSessionCookieValue(session),
       message: 'User authenticated successfully',
       accessToken: effectiveAccessToken, // Include access token for desktop app
       refreshToken: effectiveRefreshToken, // Include refresh token for automatic refresh
@@ -5815,7 +5815,7 @@ app.post('/refresh-token', async c => {
       );
       return c.json({
         success: true,
-        sessionId: session.sessionId,
+        sessionId: authService.toSessionCookieValue(session),
         csrfToken: session.csrfToken,
         refreshToken: rotated.refreshToken,
         expiresIn: 24 * 60 * 60,
@@ -6418,7 +6418,7 @@ app.get('/me/session-transfer', requireAuth, async c => {
     const tokens = await authService.getSessionTokens(session.sessionId);
 
     return c.json({
-      sessionId: session.sessionId,
+      sessionId: authService.toSessionCookieValue(session),
       csrfToken: session.csrfToken,
       accessToken: tokens?.accessToken ?? null,
       refreshToken: tokens?.refreshToken ?? null,

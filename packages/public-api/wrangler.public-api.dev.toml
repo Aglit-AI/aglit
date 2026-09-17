@@ -63,6 +63,9 @@ GOOGLE_LOGIN_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.goo
 GOOGLE_LOGIN_IOS_CLIENT_ID = "457287340016-t3q5764gajh0ra0rs3psj9tosltjpn92.apps.googleusercontent.com"
 GOOGLE_LOGIN_ANDROID_CLIENT_ID = "457287340016-3omr0jf3lfoeja2164ismgq2974531dg.apps.googleusercontent.com"
 FACEBOOK_APP_ID = "1457037565868722"
+# Optional dedicated HMAC key for signed session cookies. If unset, production
+# falls back to AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY. Set with:
+#   wrangler secret put SESSION_HMAC_SECRET
 # Datadog (logs/metrics) - set AGLIT_DATADOG_API_KEY via `wrangler secret put`
 AGLIT_DATADOG_SITE = "us5.datadoghq.com"
 AGLIT_DATADOG_SERVICE = "aglit-public-api"

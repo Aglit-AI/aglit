@@ -1320,6 +1320,7 @@ paths:
                 properties:
                   sessionId:
                     type: string
+                    description: HMAC-signed session cookie value (`s1.`). Pass this to `/remote-access/api/session/sync`. Opaque session UUIDs cannot be validated after KV session records were removed.
                   csrfToken:
                     type: string
                   accessToken:
@@ -2024,6 +2025,7 @@ paths:
                 properties:
                   sessionId:
                     type: string
+                    description: HMAC-signed session cookie value (`s1.`). Pass this to `/remote-access/api/session/sync`. Opaque session UUIDs cannot be validated after KV session records were removed.
                   csrfToken:
                     type: string
                   accessToken:
@@ -3586,6 +3588,7 @@ components:
           $ref: '#/components/schemas/PublicApiUser'
         sessionId:
           type: string
+          description: HMAC-signed session cookie value (`s1.`). Use this for cookie writes and `/remote-access/api/session/sync`. Opaque inner session UUIDs cannot be validated without KV.
         message:
           type: string
         accessToken:
