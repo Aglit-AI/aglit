@@ -7256,6 +7256,7 @@ function toManagedRolloutHostsFromFlatDevice(entry) {
 function resolveManagedRolloutHosts({
   managedHostId = null,
   managedDeviceId = null,
+  managedDeviceIds = [],
   managedTags = [],
   managedOs = null,
   managedAll = false,
@@ -7271,19 +7272,26 @@ function resolveManagedRolloutHosts({
     throw new Error(`No desktop rollout hosts are enabled in ${MANAGED_DEVICE_REGISTRY_PATH}.`);
   }
 
-  if (managedDeviceId) {
-    const host = rolloutHosts.find(entry =>
-      entry.devices.some(device => device.deviceId === managedDeviceId)
-    );
-    if (!host) {
-      throw new Error(`Managed device not enabled for rollout: ${managedDeviceId}`);
-    }
-    return [
-      {
+  const deviceIds = [
+    ...new Set(
+      [...(Array.isArray(managedDeviceIds) ? managedDeviceIds : []), managedDeviceId]
+        .map(value => normalizeOptionalString(value))
+        .filter(Boolean)
+    ),
+  ];
+  if (deviceIds.length > 0) {
+    return deviceIds.map(deviceId => {
+      const host = rolloutHosts.find(entry =>
+        entry.devices.some(device => device.deviceId === deviceId)
+      );
+      if (!host) {
+        throw new Error(`Managed device not enabled for rollout: ${deviceId}`);
+      }
+      return {
         ...host,
-        targetDeviceId: managedDeviceId,
-      },
-    ];
+        targetDeviceId: deviceId,
+      };
+    });
   }
 
   if (Array.isArray(managedTags) && managedTags.length > 0) {
@@ -7773,10 +7781,11 @@ function buildManagedDeployCommand({
 }
 
 function parseManagedRolloutConcurrency(hostCount) {
-  // Host staging is independent, but compression, signing, and transport share the
-  // interactive source machine. Keep rollout work serial unless explicitly increased.
-  const defaultConcurrency = 1;
+  // Distinct physical hosts stage independently. Default to three concurrent host
+  // queues so fleet rollouts are not serialized on the source machine. Set
+  // AGLIT_MANAGED_ROLLOUT_CONCURRENCY=1 for a bandwidth-constrained serial run.
   const configured = (process.env.AGLIT_MANAGED_ROLLOUT_CONCURRENCY || '').trim();
+  const defaultConcurrency = Math.min(3, Math.max(1, hostCount));
   if (!configured) {
     return defaultConcurrency;
   }
@@ -10426,9 +10435,13 @@ async function main() {
   const managedHostIndex = args.indexOf('--managed-host');
   const managedHostId =
     managedHostIndex >= 0 ? normalizeOptionalString(args[managedHostIndex + 1]) : null;
-  const managedDeviceIndex = args.indexOf('--managed-device');
-  const managedDeviceId =
-    managedDeviceIndex >= 0 ? normalizeOptionalString(args[managedDeviceIndex + 1]) : null;
+  const managedDeviceIds = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] !== '--managed-device') continue;
+    const deviceId = normalizeOptionalString(args[i + 1]);
+    if (deviceId) managedDeviceIds.push(deviceId);
+  }
+  const managedDeviceId = managedDeviceIds[0] || null;
   const managedTagsIndex = args.indexOf('--tags');
   const managedTags =
     managedTagsIndex >= 0
@@ -10751,6 +10764,7 @@ async function main() {
       const rolloutHosts = resolveManagedRolloutHosts({
         managedHostId,
         managedDeviceId,
+        managedDeviceIds,
         managedTags,
         managedOs,
         managedAll,
