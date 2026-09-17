@@ -578,18 +578,23 @@ function buildCanonical({ method, requestPath, timestamp, nonce, workerId, bodyS
   ].join('\n');
 }
 
-function signCanonical(privateKeyBase64, canonical) {
+function signCanonical(privateKeyMaterial, canonical) {
   const signer = createSign('RSA-SHA256');
   signer.update(canonical, 'utf8');
   signer.end();
 
   // Managed registry identities encode the complete PEM; older signer setups
-  // encode PKCS#8 DER. Parse both representations as keys, without rewriting
-  // the identity material used by other managed authentication boundaries.
-  const decoded = Buffer.from(privateKeyBase64, 'base64');
-  const key = decoded.toString('utf8').startsWith('-----BEGIN ')
-    ? createPrivateKey(decoded)
-    : createPrivateKey({ key: decoded, format: 'der', type: 'pkcs8' });
+  // encode PKCS#8 DER or a base64 PEM. Parse all three without rewriting the
+  // identity material used by other managed authentication boundaries.
+  const trimmed = String(privateKeyMaterial).trim();
+  const key = trimmed.startsWith('-----BEGIN ')
+    ? createPrivateKey(trimmed)
+    : (() => {
+        const decoded = Buffer.from(trimmed, 'base64');
+        return decoded.toString('utf8').startsWith('-----BEGIN ')
+          ? createPrivateKey(decoded)
+          : createPrivateKey({ key: decoded, format: 'der', type: 'pkcs8' });
+      })();
   return signer.sign(key).toString('base64');
 }
 
