@@ -1442,8 +1442,20 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
       // same native copy path as the Windows installer. Robocopy codes 0–7 succeed.
       await runProcess(
         'robocopy.exe',
-        [sourcePath, tempPath, '/E', '/XJ', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS'],
-        { timeoutMs: 300_000, successExitCodes: [0, 1, 2, 3, 4, 5, 6, 7] }
+        [
+          sourcePath,
+          tempPath,
+          '/E',
+          '/XJ',
+          '/MT:8',
+          '/R:2',
+          '/W:2',
+          '/NFL',
+          '/NDL',
+          '/NJH',
+          '/NJS',
+        ],
+        { timeoutMs: 1_800_000, successExitCodes: [0, 1, 2, 3, 4, 5, 6, 7] }
       );
     } else {
       await runProcess(cpPath, ['-R', sourcePath, tempPath], { timeoutMs: 300_000 });
@@ -3871,7 +3883,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (!path.relative(sourceRoot, targetRoot).startsWith('..')) {
         throw new Error('A generation source must not contain its deployment destination');
       }
-      await copyPathRecursive(sourceRoot, targetRoot);
+      const isolatedManagedStageRoot = path.join(deployRoot, `${safeGenerationId}.stage`);
+      const canConsumeIsolatedManagedStage =
+        options.preserveCanonicalApp === true &&
+        normalizePathForCompare(sourceRoot) ===
+          normalizePathForCompare(isolatedManagedStageRoot);
+      if (canConsumeIsolatedManagedStage) {
+        await this.movePathReplacing(sourceRoot, targetRoot);
+      } else {
+        await copyPathRecursive(sourceRoot, targetRoot);
+      }
       return {
         appPath: path.join(targetRoot, path.basename(requestedAppPath)),
         commit: async () => {},
