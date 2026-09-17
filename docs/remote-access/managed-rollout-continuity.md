@@ -79,11 +79,9 @@ Operational invariants:
   0.75 per logical CPU waits rather than competing with a serving canary runtime.
 - Managed UI builds allow 20 minutes by default so governor pause time cannot turn a protected,
   throttled build into an avoidable eight-minute timeout.
-- Fleet rollouts stage and promote up to three independent managed hosts concurrently by default.
-  Set `AGLIT_MANAGED_ROLLOUT_CONCURRENCY=1` for a bandwidth-constrained serial rollout, or raise it
-  deliberately when the deploy source and target links can sustain more parallel full-bundle
-  transfers. Targets sharing one physical host remain serialized behind that host's deploy lock;
-  each host retains its own supervisor health gates and rollback boundary.
+- Fleet rollouts stage and promote every distinct physical host in parallel. Targets sharing one
+  physical host remain serialized behind that host's deploy lock; each host retains its own
+  supervisor health gates and rollback boundary.
 - A full-fleet rollout uploads a full bundle only once per physical host. That host fans the same
   staged payload out to every rollout-enabled guest or host-runtime target registered behind it;
   device-specific and tag-scoped rollouts retain their narrower target selection.

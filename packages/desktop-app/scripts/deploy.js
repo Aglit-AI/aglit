@@ -7881,22 +7881,6 @@ function buildManagedDeployCommand({
   return parts.join(' ');
 }
 
-function parseManagedRolloutConcurrency(hostCount) {
-  // Distinct physical hosts stage independently. Default to three concurrent host
-  // queues so fleet rollouts are not serialized on the source machine. Set
-  // AGLIT_MANAGED_ROLLOUT_CONCURRENCY=1 for a bandwidth-constrained serial run.
-  const configured = (process.env.AGLIT_MANAGED_ROLLOUT_CONCURRENCY || '').trim();
-  const defaultConcurrency = Math.min(3, Math.max(1, hostCount));
-  if (!configured) {
-    return defaultConcurrency;
-  }
-  const raw = Number.parseInt(configured, 10);
-  if (!Number.isFinite(raw) || raw < 1) {
-    return defaultConcurrency;
-  }
-  return Math.max(1, Math.min(raw, hostCount));
-}
-
 function sleepMs(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -8593,9 +8577,9 @@ async function deployManagedHosts({
     hostQueuesByKey.set(hostKey, queue);
   });
   const hostQueues = [...hostQueuesByKey.values()];
-  const concurrency = parseManagedRolloutConcurrency(hostQueues.length);
+  const concurrency = Math.max(1, hostQueues.length);
   log(
-    `Deploying ${hosts.length} managed target(s) across ${hostQueues.length} host(s) with host-level concurrency=${concurrency}`
+    `Deploying ${hosts.length} managed target(s) across ${hostQueues.length} host(s) in parallel (host-level concurrency=${concurrency})`
   );
   let cursor = 0;
   const failures = [];
