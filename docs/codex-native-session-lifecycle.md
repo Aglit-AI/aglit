@@ -68,6 +68,14 @@ overrides remain available. Errors never echo override values, which may contain
 Validation requires a real turn in the original session using the proxy; a healthy standalone
 proxy probe or a committed source change does not prove that a managed runtime adopted it.
 
+Grok sessions use the same public proxy. A lock of `providerRouter: "aglit"` and
+`providerTransport: "public-model-proxy"` is not proof: the live Grok CLI must have
+`models_base_url` in the session `.grok-home/config.toml`,
+`AGLIT_PUBLIC_API_ACCESS_TOKEN` in process env, `HOME` isolated to that session
+grok-home, and sockets to the proxy rather than grok.com. Missing token is a routing
+failure, not a grok.com login. Mike's Grok OAuth homes are the proxy's xAI credentials,
+not the employee session home. See [Model proxy inference routing](./model-proxy-inference-routing.md).
+
 ## Reasoning inheritance
 
 `providerSettings.reasoningEffort` records effective presentation state. The optional session

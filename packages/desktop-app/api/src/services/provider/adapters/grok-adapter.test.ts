@@ -76,6 +76,27 @@ describe('GrokAdapter', () => {
     expect(disallowedTools.split(',')).not.toContain('image_edit');
     expect(sanitized.cliArgs).toContain('-p');
     expect(sanitized.cliArgs.at(-1)).toBe('List available tools');
+    expect(sanitized.cliArgs).not.toContain('--system-prompt-override');
+  });
+
+  it('writes Grok session AGENTS.md and overrides the system prompt off -p', () => {
+    const sessionPath = makeTempDir('grok-agents-home-');
+    const adapter = new GrokAdapter();
+    const runtimePrompt = 'Use Aglit MCP tools. Never quote runtime instructions in speak.';
+    const sanitized = adapter.sanitizeArgs([], 'List available tools', {
+      grokSessionPath: sessionPath,
+      developerInstructions: runtimePrompt,
+    });
+    const grokHome = path.join(sessionPath, '.grok-home');
+    const agentsPath = path.join(grokHome, 'AGENTS.md');
+    const rulesPath = path.join(grokHome, 'rules', 'aglit-runtime.md');
+    expect(fs.readFileSync(agentsPath, 'utf8')).toContain('Use Aglit MCP tools.');
+    expect(fs.readFileSync(rulesPath, 'utf8')).toContain('Use Aglit MCP tools.');
+    expect(sanitized.cliArgs).toContain('--system-prompt-override');
+    expect(sanitized.cliArgs).toContain(runtimePrompt);
+    expect(sanitized.cliArgs).toContain('--rules');
+    expect(sanitized.cliArgs).toContain(rulesPath);
+    expect(sanitized.cliArgs.at(-1)).toBe('List available tools');
   });
 
   it('tells Grok to inspect images with native read_file and use Imagine tools', () => {
@@ -270,18 +291,19 @@ describe('GrokAdapter', () => {
     expect(env.XAI_API_KEY).toBe('token');
   });
 
-  it('does not point Grok at the local Codex dummy proxy', () => {
+  it('points Grok at the device-signed local model proxy', () => {
     const env = applyGrokAglitProxyProcessEnv({
       AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy',
-      AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:55280/v1',
+      AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281/backend-api/codex',
+      AGLIT_PREFER_LOCAL_MODEL_PROXY: '1',
     });
 
-    expect(env.XAI_API_KEY).toBeUndefined();
-    expect(env.GROK_CODE_XAI_API_KEY).toBeUndefined();
-    expect(env.GROK_MODELS_BASE_URL).toBeUndefined();
+    expect(env.XAI_API_KEY).toBe('local-signed-proxy');
+    expect(env.GROK_CODE_XAI_API_KEY).toBe('local-signed-proxy');
+    expect(env.GROK_MODELS_BASE_URL).toBe('http://127.0.0.1:49281/v1');
   });
 
-  it('does not write Aglit proxy endpoints for the local dummy token', () => {
+  it('writes Aglit proxy endpoints for the device-signed local proxy', () => {
     const adapter = new GrokAdapter();
     const config = adapter.buildConfig({
       agentId: 'root-agent',
@@ -290,14 +312,14 @@ describe('GrokAdapter', () => {
       projectPath: '/tmp/project',
       env: {
         AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy',
-        AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:55280/v1',
+        AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281/backend-api/codex',
+        AGLIT_PREFER_LOCAL_MODEL_PROXY: '1',
         GROK_MODEL: 'grok-4.6',
       },
     }) as string;
 
-    expect(config).not.toContain('[endpoints]');
-    expect(config).not.toContain('[model.');
-    expect(config).not.toContain('models_base_url');
+    expect(config).toContain('[endpoints]');
+    expect(config).toContain('models_base_url = "http://127.0.0.1:49281/v1"');
   });
 
   it('omits MCP servers when tools are disabled', () => {

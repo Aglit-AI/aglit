@@ -524,6 +524,19 @@ describe('buildAglitFailoverThought', () => {
       })
     ).toBe('Aglit hit a provider limit and is retrying with another provider.');
   });
+
+  it('names the session that already started work when switching providers', () => {
+    expect(
+      buildAglitFailoverThought({
+        failedProvider: 'codex',
+        nextProvider: 'grok',
+        providerEventType: 'provider_quota_exceeded',
+        sessionId: '1fea2ca2-d742-49df-9e37-beb419df52ae',
+      })
+    ).toBe(
+      'Aglit hit a provider limit and is retrying with another provider. Session 1fea2ca2-d742-49df-9e37-beb419df52ae already started this work.'
+    );
+  });
 });
 
 describe('buildAglitFailoverThoughtMetadata', () => {

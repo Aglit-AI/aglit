@@ -15,9 +15,7 @@ const trimOrEmpty = (value: string | null | undefined): string =>
  * executing the user's actual request. Put the user request first for Grok; keep System-then-User
  * for other providers.
  */
-export const buildProviderInvocationPrompt = (
-  input: ProviderInvocationPromptInput
-): string => {
+export const buildProviderInvocationPrompt = (input: ProviderInvocationPromptInput): string => {
   const provider = trimOrEmpty(input.provider).toLowerCase();
   const systemPrompt = trimOrEmpty(input.systemPrompt);
   const conversationPrefill = trimOrEmpty(input.conversationPrefill);
@@ -25,15 +23,14 @@ export const buildProviderInvocationPrompt = (
   const userQuery = String(input.userQuery ?? '');
 
   if (provider === 'grok') {
+    // Grok wraps `-p` in `<user_query>`. Session runtime instructions belong in
+    // GROK_HOME/AGENTS.md, rules, and `--system-prompt-override`, not this payload.
     const parts = [`User request:\n${userQuery}`];
     if (conversationPrefill) {
       parts.push(conversationPrefill);
     }
     if (attachmentPromptSection) {
       parts.push(attachmentPromptSection);
-    }
-    if (systemPrompt) {
-      parts.push(`Runtime instructions (not the user request):\n${systemPrompt}`);
     }
     return parts.join('\n\n');
   }

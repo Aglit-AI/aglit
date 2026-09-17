@@ -22,11 +22,11 @@ describe('buildProviderInvocationPrompt', () => {
       userQuery,
     });
     const wrapped = `<user_query>\n${grokPrompt}\n</user_query>`;
-    expect(wrapped.indexOf(userQuery)).toBeLessThan(wrapped.indexOf('Use Aglit MCP tools.'));
     expect(wrapped.startsWith(`<user_query>\nUser request:\n${userQuery}`)).toBe(true);
+    expect(wrapped).not.toContain('Use Aglit MCP tools.');
   });
 
-  it('puts the Grok user request before runtime instructions so it is not buried in <user_query>', () => {
+  it('keeps the Grok -p payload free of runtime system instructions', () => {
     const prompt = buildProviderInvocationPrompt({
       provider: 'grok',
       systemPrompt,
@@ -34,9 +34,8 @@ describe('buildProviderInvocationPrompt', () => {
     });
 
     expect(prompt.startsWith(`User request:\n${userQuery}`)).toBe(true);
-    expect(prompt).toContain('Runtime instructions (not the user request):');
-    expect(prompt).toContain(systemPrompt);
-    expect(prompt.indexOf(userQuery)).toBeLessThan(prompt.indexOf(systemPrompt));
+    expect(prompt).not.toContain('Runtime instructions (not the user request):');
+    expect(prompt).not.toContain(systemPrompt);
   });
 
   it('rebuilds a Codex-style system-first prompt when failing over to Grok', () => {
@@ -54,6 +53,7 @@ describe('buildProviderInvocationPrompt', () => {
     expect(codexPrompt.startsWith(`System: ${systemPrompt}`)).toBe(true);
     expect(codexPrompt.endsWith(userQuery)).toBe(true);
     expect(grokPrompt.startsWith(`User request:\n${userQuery}`)).toBe(true);
+    expect(grokPrompt).not.toContain(systemPrompt);
   });
 
   it('keeps conversation prefill and attachments after the Grok user request', () => {
@@ -69,6 +69,6 @@ describe('buildProviderInvocationPrompt', () => {
       prompt.indexOf('You are resuming an ongoing Aglit Grok session.')
     );
     expect(prompt.indexOf(userQuery)).toBeLessThan(prompt.indexOf('ATTACHMENT CONTEXT:'));
-    expect(prompt.indexOf('ATTACHMENT CONTEXT:')).toBeLessThan(prompt.indexOf(systemPrompt));
+    expect(prompt).not.toContain(systemPrompt);
   });
 });

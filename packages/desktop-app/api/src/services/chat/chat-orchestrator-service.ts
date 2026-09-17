@@ -6517,6 +6517,8 @@ export class ChatOrchestratorService {
       useStdinForPrompt,
       codexResumeSessionId: provider === 'codex' ? request.codexResumeSessionId : null,
       grokResumeSessionId: provider === 'grok' ? request.grokResumeSessionId : null,
+      grokSessionPath: provider === 'grok' ? sessionPath : null,
+      developerInstructions: provider === 'grok' ? request.developerInstructions : null,
     });
     let promptStdinContent: string | null = null;
     if (useStdinForPrompt) {

@@ -360,6 +360,22 @@ function resolveSessionGrokHome(sessionPath: string): string {
   return path.join(sessionPath, '.grok-home');
 }
 
+export const GROK_SESSION_AGENTS_FILENAME = 'AGENTS.md';
+export const GROK_SESSION_RULES_RELATIVE = path.join('rules', 'aglit-runtime.md');
+
+export function writeGrokSessionSystemPrompt(
+  grokHome: string,
+  prompt: string
+): { agentsPath: string; rulesPath: string } {
+  const trimmed = prompt.trim();
+  const agentsPath = path.join(grokHome, GROK_SESSION_AGENTS_FILENAME);
+  const rulesPath = path.join(grokHome, GROK_SESSION_RULES_RELATIVE);
+  fs.mkdirSync(path.dirname(rulesPath), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(agentsPath, `${trimmed}\n`, { encoding: 'utf8', mode: 0o600 });
+  fs.writeFileSync(rulesPath, `${trimmed}\n`, { encoding: 'utf8', mode: 0o600 });
+  return { agentsPath, rulesPath };
+}
+
 const GROK_NATIVE_SESSION_ID_PATTERN =
   /^[0-9a-z]{8}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{12}$/i;
 
@@ -438,15 +454,29 @@ type GrokAglitProxyConfig = {
   baseUrl: string;
 };
 
+const grokBaseUrlFromLocalSignedProxy = (localCodexBaseUrl: string): string =>
+  localCodexBaseUrl
+    .trim()
+    .replace(/\/backend-api\/codex\/?$/, '/v1')
+    .replace(/\/+$/, '');
+
 export const resolveGrokAglitProxyConfig = (
   env?: Record<string, string | undefined> | NodeJS.ProcessEnv | null
 ): GrokAglitProxyConfig | null => {
+  const localBaseUrl = env?.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
+  const preferLocalSignedProxy =
+    env?.AGLIT_PREFER_LOCAL_MODEL_PROXY === '1' || Boolean(env?.AGLIT_PROXY_DUMMY_TOKEN?.trim());
+  if (preferLocalSignedProxy && localBaseUrl) {
+    return {
+      token: env?.AGLIT_PROXY_DUMMY_TOKEN?.trim() || 'local-signed-proxy',
+      envKey: 'AGLIT_PUBLIC_API_ACCESS_TOKEN',
+      baseUrl: grokBaseUrlFromLocalSignedProxy(localBaseUrl),
+    };
+  }
   const publicToken = env?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
   if (!publicToken) {
     return null;
   }
-  // The local Codex dummy signer is not a Grok backend. Only the public Aglit
-  // model proxy can refresh xAI OIDC and route grok-* models.
   return {
     token: publicToken,
     envKey: 'AGLIT_PUBLIC_API_ACCESS_TOKEN',
@@ -609,6 +639,15 @@ export class GrokAdapter implements ProviderAdapter {
       GROK_NATIVE_DISALLOWED_TOOLS,
       ...modelArgs,
     ];
+    const runtimePrompt = options?.developerInstructions?.trim();
+    const grokSessionPath = options?.grokSessionPath?.trim();
+    if (runtimePrompt && grokSessionPath) {
+      const written = writeGrokSessionSystemPrompt(
+        resolveSessionGrokHome(grokSessionPath),
+        runtimePrompt
+      );
+      headlessFlags.push('--rules', written.rulesPath, '--system-prompt-override', runtimePrompt);
+    }
 
     const isInteractive = typeof prompt === 'undefined';
     const promptText = prompt?.replace(/\0/g, '') ?? '';
@@ -745,6 +784,10 @@ ${mcpServers}`.trimStart();
       env: params.env,
     });
     ensureFileWithContent(path.join(grokHome, 'config.toml'), configContent);
+    const runtimePrompt = params.developerInstructions?.trim();
+    if (runtimePrompt) {
+      writeGrokSessionSystemPrompt(grokHome, runtimePrompt);
+    }
     console.log(
       `✅ [GrokAdapter] Updated Grok config for session ${params.sessionId} at ${grokHome}`
     );

@@ -1,0 +1,158 @@
+# Model proxy inference routing
+
+Status: current contract. This is the product PRD for “is this session using the
+Aglit provider?” Every managed device (Agle, Mike, Miki, Milly, Brian, Eglit,
+Iris) must satisfy it. Session labels and a running Grok/Codex process are not
+proof.
+
+Related: [Codex native session lifecycle](./codex-native-session-lifecycle.md),
+[Temporary GLM fallback](./glm-temporary-fallback.md),
+[Model proxy service](../packages/model-proxy-service/README.md),
+`codex-skills/aglit-model-proxy-rollout/SKILL.md`.
+
+## Required path
+
+All employee and manager inference uses the authenticated Aglit public model
+proxy. The desktop Grok or Codex CLI is a local runtime. It is not allowed to
+call grok.com, api.x.ai, or ChatGPT with a personal OAuth file as a recovery
+path.
+
+```mermaid
+sequenceDiagram
+    participant Session as Employee or manager session
+    participant Adapter as Desktop Grok or Codex adapter
+    participant Token as Public API access token
+    participant Ingress as models.aglit.ai
+    participant Mike as Mike model proxy
+    participant Upstream as Codex, xAI, or GLM
+    Session->>Adapter: Locked router aglit, transport public-model-proxy
+    Adapter->>Token: Require AGLIT_PUBLIC_API_ACCESS_TOKEN
+    Adapter->>Adapter: Write models_base_url and isolate GROK_HOME or Codex home
+    Adapter->>Ingress: Signed or bearer-authenticated model request
+    Ingress->>Mike: Trusted worker dispatch
+    Mike->>Upstream: Codex homes, then Grok auth.x.ai, then GLM Flash
+    Note over Adapter: grok.com sockets or missing models_base_url are a bypass
+```
+
+`providerRouter: "aglit"` and `providerTransport: "public-model-proxy"` in
+`session-config.json` are the intended lock. They do not prove the live process
+is on the proxy.
+
+## Proof that a device is on the proxy
+
+All of the following must be true on that device’s live session. Any one miss
+is a Fail for “using the Aglit provider”:
+
+1. `session-config.json` has `providerRouter: "aglit"` and
+   `providerTransport: "public-model-proxy"`.
+2. The session provider home config contains the public proxy base URL:
+   - Grok: `agents/<agentId>/sessions/<sessionId>/.grok-home/config.toml` has
+     `[endpoints] models_base_url` (and matching `base_url` on the grok model).
+   - Codex: generated `model_provider = "aglit"` with the Aglit endpoint, not a
+     personal ChatGPT provider.
+3. The provider process environment has `AGLIT_PUBLIC_API_ACCESS_TOKEN` (length
+   only in reports) and `GROK_MODELS_BASE_URL` or the Codex equivalent. Do not
+   print the token.
+4. Grok `HOME` / `GROK_HOME` is the session `.grok-home`, not the host
+   `~/.grok`. Host `HOME=/Users/<operator>` lets `~/.grok/auth.json` override
+   the proxy.
+5. Live TCP from that PID goes to the public model proxy / Mike origin, not to
+   grok.com Cloudflare (`104.18.28.234`, `104.18.29.234`) or a personal xAI
+   consumer host.
+6. `provider-routing-debug.jsonl` for that session shows `hasModelProxyEnv: true`
+   and does not end the spawn with
+   `provider_locked_proxy_credential_missing`.
+7. Mike’s model-proxy request log records a `grok-*` or Codex request from that
+   device around the same timestamp.
+
+A Grok PID, a speak/chat reply, or a hosted “Send follow-up” click is not
+sufficient.
+
+## Credential miss is not a grok.com fallback
+
+When the session is locked to `public-model-proxy` and the public API token is
+missing, the spawn is a routing failure. Typical debug reasons:
+
+- `missing_request_scoped_model_proxy_token`
+- `missing_aglit_public_api_access_token_env`
+- `missing_active_desktop_oauth_session`
+- `managed_device_identity_is_not_model_proxy_credential`
+
+Do not “fix” that by logging into grok.com on the employee laptop, copying a
+consumer `~/.grok/auth.json` into the session home, or pointing `models_base_url`
+at api.x.ai. Restore the public API access token (desktop OAuth session or
+`AGLIT_PUBLIC_API_ACCESS_TOKEN`) and regenerate the session provider config so
+`models_base_url` is the Aglit proxy.
+
+Managed device identity keys authenticate devices. They are never the model-proxy
+HMAC secret.
+
+## Mike Grok OAuth vs employee Grok home
+
+These are different files. Mixing them is the usual source of “is it using the
+Aglit provider?” confusion.
+
+| File | Owner | Role |
+| --- | --- | --- |
+| Employee `agents/<agent>/sessions/<sid>/.grok-home/` | That device’s Aglit session | Local Grok CLI runtime. Must isolate `HOME` here and send inference to the public proxy. |
+| Operator `~/.grok/` on Dev-Box / Agle | Human Grok TUI on the checkout host | Source of a fresh **auth.x.ai** `auth.json` when Mike’s proxy Grok OAuth is expired. Not an employee inference backend. |
+| Mike `/Users/aglit/grok-shiki` and `/Users/aglit/.grok` | Model proxy process | xAI credentials the proxy uses after a signed `grok-*` dispatch. `MODEL_PROXY_GROK_HOMES` lists both. |
+
+Mike currently sets
+`MODEL_PROXY_GROK_HOME=/Users/aglit/grok-shiki` and
+`MODEL_PROXY_GROK_HOMES=/Users/aglit/grok-shiki:/Users/aglit/.grok`.
+Inspect JWT `exp` on `auth.json` `key` without printing tokens. Prefer
+`auth.x.ai` issuers and `xai-` keys. grok.com consumer OIDC is rejected by
+`api.x.ai`.
+
+### Refresh expired proxy Grok OAuth
+
+If a Mike Grok home JWT is expired:
+
+1. Confirm the live Dev-Box / Agle `~/.grok/auth.json` is `auth.x.ai` and not
+   expired. Report issuer, `exp`, and whether `refresh_token` exists. Never
+   print the token.
+2. Backup the expired Mike file in place
+   (`auth.json.bak-<UTC date>-expired`).
+3. Copy the Dev-Box `~/.grok/auth.json` onto that expired Mike home only.
+   `chmod 600`. Do not overwrite a Mike home whose `exp` is later than the
+   source file.
+4. Do not copy employee session `.grok-home/auth.json` onto Mike, and do not
+   copy Mike’s proxy auth onto employee laptops.
+5. Re-check `/health` `grokEnabled` and that a `grok-*` smoke through the
+   public ingress uses the refreshed home. Restart is unnecessary if the
+   proxy reads `auth.json` per request; verify with a real grok request, not
+   health alone.
+
+Other devices never need a personal grok.com login to “reach” the proxy. They
+need the public API token plus the generated `models_base_url`.
+
+## Hosted follow-ups vs proxy routing
+
+A hosted chat on `app.aglit.ai` / `app.aglit.dev` that can *view* another
+employee’s session but gets `401` on `tools/execute` is a remote-auth failure,
+not proof that Grok OAuth is expired. After HMAC-only public sessions, login
+and `/me/session-transfer` must carry the signed `s1.` cookie value into
+`/remote-access/api/session/sync`. An opaque session UUID cannot be looked up
+in KV and returns `session_invalid`. Restore the signed public session cookie
+and the device alias path. Do not treat Google AccountChooser loops as
+model-proxy repair.
+
+ICs cannot `p1_task continue` other employees
+(“Task management belongs to your manager”). Peer coordination goes through the
+manager and the authenticated task continuation path, not through another
+device’s hosted composer as a substitute provider.
+
+## Pass / fail for devices
+
+| Check | Pass | Fail |
+| --- | --- | --- |
+| Session lock | `aglit` + `public-model-proxy` | Native provider with no Aglit router |
+| Session config.toml / Codex config | Proxy `models_base_url` or `model_provider=aglit` | Missing endpoints, grok.com, or personal ChatGPT provider |
+| Process env | Public API token present; `HOME` is session grok-home | Token missing; `HOME` is the operator home |
+| Sockets | Public proxy / Mike | grok.com `104.18.28.234` / `104.18.29.234` |
+| Routing log | `hasModelProxyEnv: true` | `provider_locked_proxy_credential_missing` then a spawn |
+| Mike Grok homes | auth.x.ai JWT unexpired or refreshed from Dev-Box `~/.grok` | Expired home left in the pool; grok.com OIDC copied in |
+
+Do not report a device as using the Aglit provider until the live process on
+that device passes this table.

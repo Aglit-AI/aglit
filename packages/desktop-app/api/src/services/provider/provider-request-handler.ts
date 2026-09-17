@@ -513,11 +513,15 @@ export const buildAglitFailoverThought = (options: {
   failedProvider: Provider | undefined;
   nextProvider: Provider | undefined;
   providerEventType?: string | null;
+  sessionId?: string | null;
 }): string => {
+  const sessionHint = options.sessionId?.trim()
+    ? ` Session ${options.sessionId.trim()} already started this work.`
+    : '';
   if (options.providerEventType === 'provider_quota_exceeded') {
-    return 'Aglit hit a provider limit and is retrying with another provider.';
+    return `Aglit hit a provider limit and is retrying with another provider.${sessionHint}`;
   }
-  return 'Aglit hit a provider error and is retrying with another provider.';
+  return `Aglit hit a provider error and is retrying with another provider.${sessionHint}`;
 };
 
 export const buildAglitFailoverThoughtMetadata = (providerEventType?: string | null) => ({
@@ -549,6 +553,9 @@ export const shouldUseAglitModelProviderForAttempt = (options: {
     options.aglitModelProxyEnv.AGLIT_PROXY_DUMMY_TOKEN?.trim() &&
     options.aglitModelProxyEnv.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim()
   ) {
+    if (options.aglitRoutedAttempt && options.currentRouteCandidate?.transport === 'local') {
+      return false;
+    }
     return true;
   }
   if (!options.aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()) {
@@ -565,7 +572,13 @@ export const shouldUseAglitModelProviderForAttempt = (options: {
     return true;
   }
 
-  return options.invocationProvider === 'codex';
+  if (options.invocationProvider !== 'codex') {
+    return false;
+  }
+  if (options.aglitRoutedAttempt) {
+    return options.currentRouteCandidate?.transport === 'public-model-proxy';
+  }
+  return process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER === '1';
 };
 
 export const isAglitNonRetriableProviderError = (options: {
@@ -1139,7 +1152,7 @@ const buildAglitModelProxyEnv = async (
     AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
     ...(publicAccessToken ? { AGLIT_PUBLIC_API_ACCESS_TOKEN: publicAccessToken } : {}),
   };
-  if (provider !== 'codex') {
+  if (provider !== 'codex' && provider !== 'grok') {
     return env;
   }
   const localBaseUrl =
@@ -1154,7 +1167,7 @@ const buildAglitModelProxyEnv = async (
     AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy',
     AGLIT_LOCAL_MODEL_PROXY_BASE_URL: localBaseUrl,
     AGLIT_PREFER_LOCAL_MODEL_PROXY: '1',
-    AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: '1',
+    ...(provider === 'codex' ? { AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: '1' } : {}),
   };
 };
 
@@ -4781,11 +4794,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 allowDesktopTokenFallback: !isRemoteAccessProviderRequest,
               }
             );
-        if (grokProxyTokenResolution.token) {
+        const localGrokSignedProxyBaseUrl = await resolveHealthyLocalCodexSignedProxy();
+        if (grokProxyTokenResolution.token || localGrokSignedProxyBaseUrl) {
           aglitModelProxyEnv = await buildAglitModelProxyEnv(
             'grok',
             grokProxyTokenResolution.token,
-            null
+            localGrokSignedProxyBaseUrl
           );
           selectedProviderTransport = 'public-model-proxy';
           if (aglitRoutedAttempt && aglitRouteCandidates[aglitRouteCandidateIndex]) {
@@ -4794,9 +4808,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               transport: 'public-model-proxy',
             };
           }
-          verboseLog(
-            'ℹ️ [ProviderInvocationRouter] Routing Grok through the Aglit public model proxy'
-          );
+          verboseLog('ℹ️ [ProviderInvocationRouter] Routing Grok through the Aglit model proxy');
         }
       }
 
@@ -5827,11 +5839,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             nextCandidate.provider,
             nextCandidate.transport
           );
-          if (nextCandidate.provider === 'grok' && aglitModelProxyEnv) {
-            delete aglitModelProxyEnv.AGLIT_PROXY_DUMMY_TOKEN;
-            delete aglitModelProxyEnv.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
-            delete aglitModelProxyEnv.AGLIT_PREFER_LOCAL_MODEL_PROXY;
-          }
           resetAglitAttemptState();
           // Do not persist the next provider until it actually produces output.
           // Writing Grok here is what trapped follow-ups on a 502 that never answered.
@@ -5845,7 +5852,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           nextProvider: Provider | undefined;
           providerEventType?: string | null;
         }): void => {
-          const thought = buildAglitFailoverThought(options);
+          const thought = buildAglitFailoverThought({
+            ...options,
+            sessionId: actualSessionId,
+          });
           if (wasSessionFinalized(actualSessionId)) {
             return;
           }
@@ -6073,7 +6083,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               sessionPath,
               prompt: invocationPromptForAttempt,
               developerInstructions:
-                invocationProvider === 'codex' ? systemPromptForSession : undefined,
+                invocationProvider === 'codex' || invocationProvider === 'grok'
+                  ? systemPromptForSession
+                  : undefined,
               model: invocationModel ?? null,
               agentConfig,
               workingDirectory: invocationWorkingDirectory,
@@ -6620,12 +6632,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               let firstContentEventLogged = false;
               const formatEventPreview = (event: unknown, maxLength = 500): string => {
                 try {
-                  const serialized = JSON.stringify(sanitizeToolResponseForStorage(event), (_key, value) => {
-                    if (typeof value === 'string' && value.length > 200) {
-                      return `${value.slice(0, 200)}â€¦`;
+                  const serialized = JSON.stringify(
+                    sanitizeToolResponseForStorage(event),
+                    (_key, value) => {
+                      if (typeof value === 'string' && value.length > 200) {
+                        return `${value.slice(0, 200)}â€¦`;
+                      }
+                      return value;
                     }
-                    return value;
-                  });
+                  );
                   if (!serialized) {
                     return '';
                   }

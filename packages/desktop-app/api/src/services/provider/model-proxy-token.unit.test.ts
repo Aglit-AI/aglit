@@ -83,6 +83,7 @@ describe('resolveAglitPublicModelProxyAccessToken credential boundaries', () => 
       { mode: 0o600 }
     );
     process.env.AGLIT_CODEX_SIGNED_PROXY_ENV_FILE = secretPath;
+    process.env.AGLIT_MANAGED_DEVICE = '1';
     const readSpy = jest.spyOn(jest.requireActual('node:fs'), 'readFileSync');
     const openSpy = jest.spyOn(jest.requireActual('node:fs'), 'openSync');
     try {
@@ -91,7 +92,7 @@ describe('resolveAglitPublicModelProxyAccessToken credential boundaries', () => 
       expect(resolution.diagnostics.unavailableReasons).toContain(
         'missing_active_desktop_oauth_session'
       );
-      expect(resolution.diagnostics.unavailableReasons).toContain(
+      expect(resolution.diagnostics.unavailableReasons).not.toContain(
         'managed_device_identity_is_not_model_proxy_credential'
       );
       expect(readSpy).not.toHaveBeenCalled();

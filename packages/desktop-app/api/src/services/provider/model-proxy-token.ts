@@ -186,15 +186,14 @@ export const resolveAglitPublicModelProxyAccessToken = async (
 
   const managedDeviceId = resolveManagedModelProxyDeviceId();
   diagnostics.managedDeviceId = managedDeviceId;
-  // The managed proxy env file (and its exported key variable) contains a
-  // device identity key, not the worker signing secret. Never read it or let a
-  // managed runtime fall through to the local-development signer.
-  if (process.env.AGLIT_MANAGED_DEVICE === '1' || managedDeviceId) {
-    diagnostics.unavailableReasons.push('managed_device_identity_is_not_model_proxy_credential');
-    return { token: null, source: null, diagnostics };
-  }
+  // Managed devices authenticate the model proxy with the device RSA key via
+  // the local signed proxy. Do not mint HMAC worker tokens from that key.
 
-  if (process.env.NODE_ENV !== 'production') {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    !managedDeviceId &&
+    process.env.AGLIT_MANAGED_DEVICE !== '1'
+  ) {
     const workerIdentitySecret = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
     diagnostics.hasLocalDevWorkerIdentityKey = Boolean(workerIdentitySecret);
     if (!workerIdentitySecret) {

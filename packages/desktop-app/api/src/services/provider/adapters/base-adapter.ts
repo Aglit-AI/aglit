@@ -25,6 +25,10 @@ export interface SanitizeArgsOptions {
   useStdinForPrompt?: boolean;
   codexResumeSessionId?: string | null;
   grokResumeSessionId?: string | null;
+  /** Session directory used to write Grok GROK_HOME AGENTS.md / rules. */
+  grokSessionPath?: string | null;
+  /** Runtime instructions for Codex developer_instructions or Grok AGENTS.md. */
+  developerInstructions?: string | null;
 }
 
 export interface CommandSpec {

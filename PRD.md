@@ -100,6 +100,7 @@ Keep the primary web and mobile product experiences production-ready and behavio
 - Persistent visual session/audit frames must be action-bound. Store before/after frames only around explicit `p1_desktop` and `p1_browser` actions, and do not run background, periodic, or continuous desktop/browser screenshot capture for live-stream thumbnails. Live thumbnails may retain the last decoded WebRTC video frame in the frontend for continuity, but that retained frame must not trigger new desktop capture work or replace native WebRTC as the active live path.
 - Managed browser/OAuth flows must use a real installed Chrome/Chromium browser profile. Playwright-managed Chromium, bundled test browsers, and Linux snap placeholder launchers are not acceptable for managed-device setup, OAuth, or browser tool execution.
 - Email-triggered assistant polling must be shared per registered OAuth Gmail mailbox, not per alias/task. A single desktop instance may have multiple Gmail OAuth accounts registered; the relay must poll each eligible mailbox once per scheduler window, then route messages locally by recipient alias, thread/session mapping, access policy, and task trigger. Alias-specific Gmail queries are not the primary reliability path because they multiply latency, hide cross-alias delivery issues, and do not scale to multiple Gmail accounts in one instance.
+- Employee and manager inference uses the authenticated Aglit public model proxy. `providerRouter: "aglit"` and `providerTransport: "public-model-proxy"` in session-config are the intended lock, not proof. A live Grok or Codex process that talks to grok.com, api.x.ai, or personal ChatGPT OAuth is a Fail. Proof is session `models_base_url` / `model_provider=aglit`, process `AGLIT_PUBLIC_API_ACCESS_TOKEN` (report presence only), session-isolated `GROK_HOME`/`HOME`, sockets to the public proxy rather than grok.com (`104.18.28.234` / `104.18.29.234`), and `hasModelProxyEnv: true` in that session’s routing log. Missing public API token is a routing failure, not permission to log into grok.com on the employee laptop. Mike Grok OAuth (`/Users/aglit/grok-shiki` and `/Users/aglit/.grok`) is a different file from employee session `.grok-home`; if a Mike home JWT is expired, copy Dev-Box `~/.grok/auth.json` only when it is a newer `auth.x.ai` credential, backup the expired file, and never overwrite a fresher home. Full contract: `docs/model-proxy-inference-routing.md`.
 
 ## Dedicated Stream Surface Requirements
 
@@ -168,6 +169,7 @@ Use this matrix as the expected behavior checklist and as the template for the f
 | Google Sheets | Creates a sheet with multiple sections or tabs, formulas, formatting, and a chart or summary table. | Mobile can open/view the created sheet proof. | Sheet URL, spreadsheet ID, formula/chart evidence, and an inline screenshot of the opened spreadsheet showing the canary marker and formula/chart or summary evidence. |
 | Recent chats | Authenticated recent chats render after cold load and route refresh for the signed-in user. Owner email filtering is case-insensitive and does not hide valid chats when public auth is restored. | Mobile recents render after cold app launch/session restore. | Screenshot of populated recents plus redacted auth/filter debug state if empty. |
 | Assets/HMR | Local `https://app.aglit.dev` serves public worker routes and correct MIME types for `/remote-access/assets/*`, `/devices/assets/*`, JS, CSS, and fonts. | Mobile static shell assets load from remote asset routes without HTML-as-JS failures. | Network status or verification JSON. |
+| Aglit model proxy | Chat/task inference on the selected Demo device uses the public Aglit model proxy. Session lock `aglit` + `public-model-proxy` is paired with live `models_base_url`, a public API access token on the provider process, session-isolated Grok/Codex home, and sockets to the proxy rather than grok.com. | Same routing contract after cold restore; a speak/reply on mobile does not count if the device CLI is on grok.com. | Redacted routing log (`hasModelProxyEnv`, no `provider_locked_proxy_credential_missing`), config.toml/`model_provider` snippet without secrets, process env key presence, and destination hosts. See `docs/model-proxy-inference-routing.md`. |
 
 ## Ordered Canary Tasks
 
@@ -411,6 +413,7 @@ Each managed device passes only when:
 - The final summary and feature evidence include separate `GitHub PR`, `Vercel Verify`, `Google Docs`, `Gmail Send`, `Assistant Email`, and `Google Sheets` statuses. Do not collapse these into a single generic Google, email, or integrations row.
 - Tool approval behavior is scoped to risky actions.
 - No secret, token, OAuth credential, managed private key, or raw password is exposed.
+- Chat/task inference on each Demo device uses the Aglit public model proxy. A running Grok/Codex process, a hosted follow-up click, or a session-config lock without `models_base_url` / public API token / proxy sockets is not a pass. grok.com sockets or `provider_locked_proxy_credential_missing` are a Fail. Mike Grok OAuth expiry is repaired from Dev-Box `~/.grok/auth.json` (`auth.x.ai` only), not by logging employees into grok.com.
 - The final result includes the resolved Demo device label, workspace, surface, task IDs, artifact links, screenshots, and pass/fail status.
 
 ## Failure Capture
@@ -427,6 +430,7 @@ For any failure, save:
 - For frame-storage or thumbnail failures: prove whether the visible thumbnail came from a retained decoded WebRTC frame or an action-scoped `p1_desktop`/`p1_browser` before/after asset. Treat periodic backend screenshot refreshes, continuous desktop frame capture, or repeated screen-capture-helper work without an explicit action as a failure.
 - For Demo Mac protected permission-dialog failures: capture the visible permission prompt, clicked/tapped coordinates, before/after screenshots, decoded WebRTC continuity, input helper logs, TCC grant state for Accessibility/PostEvent/ScreenCapture when available, and whether the prompt dismissed, advanced, or ignored input.
 - For chat/task failures: the target agent timeline proving whether real user and assistant turns exist.
+- For model-proxy / “Aglit provider” failures: session-config router/transport, whether session `.grok-home/config.toml` has `models_base_url`, process env key presence (never values), destination IPs/hosts, `provider-routing-debug.jsonl` `hasModelProxyEnv` and `unavailableReasons`, and Mike Grok home JWT `exp` (issuer only). Distinguish a hosted `tools/execute` 401 from a grok.com bypass.
 - For integration failures: created artifact IDs/URLs, approval prompts, and the safest cleanup recommendation.
 
 ## Related Skills
@@ -436,4 +440,4 @@ For any failure, save:
 - `aglit-managed-windows-rollout`: managed Windows rollout and validation.
 - `aglit-remote-auth-debug`: email-code auth, public API auth, remote bootstrap, and retry loops.
 - `aglit-webrtc-debug`: WebRTC offer/answer, ICE, decoded frames, and input routing.
-- `aglit-model-proxy-rollout`: model proxy health and trusted worker checks.
+- `aglit-model-proxy-rollout`: model proxy health, trusted worker checks, proving a device is on the public proxy, and refreshing Mike Grok `auth.json` from Dev-Box `~/.grok`. Contract: `docs/model-proxy-inference-routing.md`.
