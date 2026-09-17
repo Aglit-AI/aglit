@@ -21,6 +21,9 @@ import {
   ALWAYS_ENABLED_TOOL_IDS,
   CallToolResult,
   CARTESIA_VOICE_AGENT_VOICE_IDS,
+  DEFAULT_TTS_MODEL,
+  DEFAULT_TTS_PROVIDER,
+  DEFAULT_TTS_VOICE,
   getToolSchema,
   isFinalizationTool,
   JSONRPCResponse,
@@ -7024,7 +7027,7 @@ export class AgentManagementService {
         (existingProviderSettings.chatProvider as string | undefined) ||
         agentConfig.providerSettings?.chatProvider ||
         systemChatProvider ||
-        'claude';
+        'aglit';
       const resolvedChatModel =
         (existingProviderSettings.chatModel as string | undefined) ||
         agentConfig.providerSettings?.chatModel ||
@@ -7134,6 +7137,18 @@ export class AgentManagementService {
           ...(existingProviderSettings ?? {}),
           chatProvider: resolvedChatProvider,
           chatModel: resolvedChatModel,
+          ttsProvider:
+            (existingProviderSettings.ttsProvider as string | undefined) ||
+            agentConfig.providerSettings?.ttsProvider ||
+            DEFAULT_TTS_PROVIDER,
+          ttsModel:
+            (existingProviderSettings.ttsModel as string | undefined) ||
+            agentConfig.providerSettings?.ttsModel ||
+            DEFAULT_TTS_MODEL,
+          ttsVoice:
+            (existingProviderSettings.ttsVoice as string | undefined) ||
+            agentConfig.providerSettings?.ttsVoice ||
+            DEFAULT_TTS_VOICE,
           visionProvider:
             (existingProviderSettings.visionProvider as string | undefined) ??
             agentConfig.providerSettings?.visionProvider ??

@@ -1,4 +1,4 @@
-import type { AgentConfig } from '@aglit-ai/types';
+import { DEFAULT_CHAT_PROVIDER, type AgentConfig } from '@aglit-ai/types';
 
 export interface ResolvedAgentProviderSettings {
   chatProvider: string | null;
@@ -23,7 +23,8 @@ export function resolveAgentProviderSettings(
 
   const chatProvider =
     normalizeSetting(providerSettings?.chatProvider) ??
-    normalizeSetting(providerModelSettings?.chatProvider);
+    normalizeSetting(providerModelSettings?.chatProvider) ??
+    DEFAULT_CHAT_PROVIDER;
   const chatModel =
     normalizeSetting(providerSettings?.chatModel) ??
     normalizeSetting(providerModelSettings?.chatModel);

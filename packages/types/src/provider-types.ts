@@ -408,6 +408,23 @@ export const CARTESIA_VOICE_AGENT_VOICE_IDS = {
   masculine: '228fca29-3a0a-435c-8728-5cb483251068',
 } as const;
 
+export const DEFAULT_CHAT_PROVIDER = 'aglit' as const;
+export const DEFAULT_TTS_PROVIDER: TTSProvider = 'cartesia';
+export const DEFAULT_TTS_MODEL = 'sonic-3.5';
+export const DEFAULT_TTS_VOICE = CARTESIA_VOICE_AGENT_VOICE_IDS.feminine;
+
+export function withAglitProviderDefaults(
+  settings?: ProviderModelSettings | null
+): ProviderModelSettings {
+  return {
+    chatProvider: DEFAULT_CHAT_PROVIDER,
+    ttsProvider: DEFAULT_TTS_PROVIDER,
+    ttsModel: DEFAULT_TTS_MODEL,
+    ttsVoice: DEFAULT_TTS_VOICE,
+    ...(settings ?? {}),
+  };
+}
+
 export const TTS_MODELS: Record<Exclude<TTSProvider, 'custom'>, TTSModelInfo[]> = {
   cartesia: [
     {
