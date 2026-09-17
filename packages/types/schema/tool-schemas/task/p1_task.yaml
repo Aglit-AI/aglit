@@ -1,8 +1,7 @@
 p1_task:
   displayName: Task
-  description: Unified automation task management. Use list_employees to discover your manager and direct reports. Split large objectives into smaller independently useful outcomes that fit a context window. Give each a concise self-contained handoff, acceptance criteria, and dependencies; do not copy full parent history. Set complexity to low by default (straightforward features and multi-site summaries), medium for complicated reasoning (difficult bugs or proofs), and high only for frontier research or novel concepts. Urgency and project size do not raise complexity. Delegate substantial work with create plus employee_id, then run the returned task on that employee with employee_id. Create records work; only the run result confirms started or queued. Include your own delegation_message and an estimated_duration_minutes value only when grounded. Ask workers for estimates or actionable revisions with continue, and pause_until/resume their existing tasks when priorities change. Workers use p1_system speak for progress, respond_to_user for completion, and request_clarification for genuinely required input in their existing task chat. Managers review those chats and actual task/run state between bounded waits. Ordinary tools execute locally. Continue the task already linked to this chat. To track the current chat, use p1_system set_chat_title with createTask=true instead of creating a separate task. Use action="continue" to find overlapping existing work. Create a child task only for a substantial, independently useful subtask with a distinct outcome, linked by parentTaskId. Ordinary steps, recovery, validation, and reviewer follow-ups remain in the current task; do not recursively create tasks for the same objective. Use action="get_active_count" before starting additional concurrent work; when it reports no available provider slots, enqueue additional work. Admission uses resident task-provider owners and pending launch reservations; priority never bypasses capacity.
+  description: Local automation task management on this laptop. Split large objectives into smaller independently useful outcomes that fit a context window. Give each a concise self-contained handoff, acceptance criteria, and dependencies; do not copy full parent history. Set complexity to low by default (straightforward features and multi-site summaries), medium for complicated reasoning (difficult bugs or proofs), and high only for frontier research or novel concepts. Urgency and project size do not raise complexity. Create records work; only the run result confirms started or queued. Ordinary tools execute locally. Continue the task already linked to this chat. To track the current chat, use p1_system set_chat_title with createTask=true instead of creating a separate task. Use action="continue" to find overlapping existing local work. Create a child task only for a substantial, independently useful subtask with a distinct outcome, linked by parentTaskId. Ordinary steps, recovery, validation, and reviewer follow-ups remain in the current task; do not recursively create tasks for the same objective. Use action="get_active_count" before starting additional concurrent work; when it reports no available provider slots, enqueue additional work. Admission uses resident task-provider owners and pending launch reservations; priority never bypasses capacity. Roster, delegation, and teammate follow-ups use p1_employee, not this tool.
   x_aglit_ai_autoexecute:
-    - list_employees
     - get
     - get_active_count
     - list
@@ -230,7 +229,6 @@ p1_task:
                 description: Config.
             additionalProperties: false
     oneOf:
-      - $ref: ./list_employees.yaml#/$defs/P1TaskListEmployeesInput
       - $ref: ./create.yaml#/$defs/P1TaskCreateInput
       - $ref: ./update.yaml#/$defs/P1TaskUpdateInput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteInput
@@ -260,7 +258,6 @@ p1_task:
     discriminator:
       propertyName: action
       mapping:
-        list_employees: ./list_employees.yaml#/$defs/P1TaskListEmployeesInput
         create: ./create.yaml#/$defs/P1TaskCreateInput
         update: ./update.yaml#/$defs/P1TaskUpdateInput
         delete: ./delete.yaml#/$defs/P1TaskDeleteInput
@@ -444,7 +441,6 @@ p1_task:
             description: Action snapshot.
         additionalProperties: false
     oneOf:
-      - $ref: ./list_employees.yaml#/$defs/P1TaskListEmployeesOutput
       - $ref: ./create.yaml#/$defs/P1TaskCreateOutput
       - $ref: ./update.yaml#/$defs/P1TaskUpdateOutput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteOutput

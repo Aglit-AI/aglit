@@ -1,0 +1,37 @@
+$defs:
+  P1EmployeePauseUntilInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id, reason, condition]
+    properties:
+      action:
+        type: string
+        const: pause_until
+      employee_id:
+        type: string
+        minLength: 1
+      task_id:
+        type: string
+      run_id:
+        type: string
+      session_id:
+        type: string
+      reason:
+        type: string
+        minLength: 1
+      resource:
+        type: object
+        additionalProperties: false
+        required: [kind, id]
+        properties:
+          kind:
+            type: string
+            enum: [physical_iphone]
+          id:
+            type: string
+            minLength: 1
+      condition:
+        type: object
+        additionalProperties: true
+  P1EmployeePauseUntilOutput:
+    $ref: ../task/pause_until.yaml#/$defs/P1TaskPauseUntilOutput

@@ -107,18 +107,26 @@ export async function fetchEmployeeCapacity(
       entry => entry.agentId === managerAgentId && entry.primaryLaptopDeviceId === sourceDeviceId
     );
     if (managers.length !== 1) throw new Error('Manager assignment unavailable');
+    const caller = managers[0];
     const reports = assignments.filter(
-      entry => entry.employeeId === employeeId && entry.managerEmployeeId === managers[0].employeeId
+      entry => entry.employeeId === employeeId && entry.managerEmployeeId === caller.employeeId
     );
-    if (reports.length !== 1 || reports[0].primaryLaptopDeviceId === sourceDeviceId)
+    const peers = assignments.filter(
+      entry =>
+        entry.employeeId === employeeId &&
+        Boolean(caller.managerEmployeeId) &&
+        entry.managerEmployeeId === caller.managerEmployeeId &&
+        entry.employeeId !== caller.employeeId
+    );
+    const employee = reports.length === 1 ? reports[0] : peers.length === 1 ? peers[0] : null;
+    if (!employee || employee.primaryLaptopDeviceId === sourceDeviceId)
       throw new Error('Direct report assignment unavailable');
-    const employee = reports[0];
     const identity = readManagedDeviceIdentity(storage.userDataPath, sourceDeviceId);
     const body: EmployeeCapacityRequest = {
       method: 'employee/capacity',
       delegation: {
         version: 1,
-        managerEmployeeId: managers[0].employeeId,
+        managerEmployeeId: caller.managerEmployeeId ?? caller.employeeId,
         employeeId,
         sourceDeviceId,
         targetDeviceId: employee.primaryLaptopDeviceId,

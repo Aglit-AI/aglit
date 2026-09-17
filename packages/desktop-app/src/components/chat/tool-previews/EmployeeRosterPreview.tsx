@@ -47,7 +47,11 @@ export function readEmployeeRoster(value: unknown, depth = 0): Record<string, un
   }
   const data = record(value);
   if (!data) return null;
-  if (data.action === 'list_employees' && data.success === true && Array.isArray(data.employees))
+  if (
+    (data.action === 'list' || data.action === 'list_employees') &&
+    data.success === true &&
+    Array.isArray(data.employees)
+  )
     return data;
   const candidates = [
     data.employeeRoster,
@@ -143,11 +147,15 @@ function EmployeeCard({
               );
             })}
             {tasks.length > 3 && (
-              <li className="text-xs text-muted-foreground">{tasks.length - 3} more reported tasks</li>
+              <li className="text-xs text-muted-foreground">
+                {tasks.length - 3} more reported tasks
+              </li>
             )}
           </ul>
         ) : (
-          <p className="mt-1 text-xs text-muted-foreground">No work reported · current workload unknown</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            No work reported · current workload unknown
+          </p>
         )}
       </div>
     </article>

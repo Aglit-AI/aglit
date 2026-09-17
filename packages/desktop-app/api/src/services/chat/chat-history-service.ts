@@ -4003,8 +4003,11 @@ ${toolsList}
             typeof entryMetadata?.toolUseFilePath === 'string'
               ? entryMetadata.toolUseFilePath
               : undefined;
+          const isEmployeeRosterRow =
+            (entryToolName === 'p1_employee' && toolRecord.arguments.action === 'list') ||
+            (entryToolName === 'p1_task' && toolRecord.arguments.action === 'list_employees');
           if (
-            (toolRecord.arguments.action === 'list_employees'
+            (isEmployeeRosterRow
               ? !toolRecord.metadata?.employeeRoster
               : !toolRecord.metadata?.employeeTask) ||
             (toolRecord.arguments.action === 'run' &&

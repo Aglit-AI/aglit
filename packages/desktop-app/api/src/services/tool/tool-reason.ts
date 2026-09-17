@@ -52,6 +52,13 @@ const TOOL_ACTION_REASONS: Record<string, Record<string, string>> = {
     list_runs: 'Listing task runs',
     summarize_workspace: 'Summarizing workspace tasks',
   },
+  p1_employee: {
+    list: 'Listing employees',
+    get: 'Getting an employee task',
+    get_run: 'Getting an employee task run',
+    list_runs: 'Listing employee task runs',
+    continue: 'Following up with an employee',
+  },
   p1_todo: {
     add: 'Adding todo',
     mark_done: 'Completing a todo',

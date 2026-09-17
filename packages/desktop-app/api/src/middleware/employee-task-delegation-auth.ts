@@ -8,7 +8,9 @@ import {
   parseEmployeeCapacityRequest,
   decodeEmployeeFileTransferManifestHeader,
   isEmployeeTaskDelegationAuthorized,
+  isEmployeePeerCoordinationAuthorized,
   resolveEmployeeDelegationAssignments,
+  resolveEmployeePeerAssignments,
   type EmployeeTaskDelegation,
   type EmployeeFileTransferManifest,
 } from '@aglit-ai/types/employee-task-delegation';
@@ -129,17 +131,24 @@ export async function authenticateEmployeeTaskDelegation(
     });
     if (!localDer.equals(targetDer)) return deny(403, 'Employee destination identity mismatch');
     const assignments = await getManagedWorkspaceDeviceAssignments(storage, authScope.workspaceId);
+    const deviceCatalog = normalizeRegisteredDeviceCatalog(catalog);
     const relationship = resolveEmployeeDelegationAssignments(authScope, assignments);
-    if (
-      !relationship ||
-      !isEmployeeTaskDelegationAuthorized(
+    const peer = resolveEmployeePeerAssignments(authScope, assignments);
+    const managerAuthorized =
+      Boolean(relationship) &&
+      isEmployeeTaskDelegationAuthorized(authScope, assignments, deviceCatalog) &&
+      route[1] === (reverse ? relationship!.manager.agentId : relationship!.employee.agentId);
+    const peerAuthorized =
+      !reverse &&
+      Boolean(peer) &&
+      isEmployeePeerCoordinationAuthorized(
         authScope,
         assignments,
-        normalizeRegisteredDeviceCatalog(catalog)
-      ) ||
-      route[1] !== (reverse ? relationship.manager.agentId : relationship.employee.agentId)
-    )
-      return deny(403, 'Employee relationship denied');
+        deviceCatalog,
+        capacity ? 'capacity' : args?.action
+      ) &&
+      route[1] === peer!.recipient.agentId;
+    if (!managerAuthorized && !peerAuthorized) return deny(403, 'Employee relationship denied');
     if (capacity) {
       // Relationship/owner/signature/destination proof above is the full read-only boundary.
       // Claim the request before exposing metadata; never create a synthetic control session.

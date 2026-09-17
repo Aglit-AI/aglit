@@ -115,6 +115,7 @@ test('manager roster exposes only explicit assigned hardware without private tra
     result.employees.map((e: any) => e.employee_id),
     ['worker', 'peer']
   );
+  assert.deepEqual(result.teammates, []);
   assert.deepEqual(
     result.employees[0].registered_devices.map((d: any) => d.deviceId),
     ['worker-laptop', 'phone']
@@ -130,17 +131,24 @@ test('manager roster exposes only explicit assigned hardware without private tra
     assert.equal(JSON.stringify(result).includes(forbidden), false);
 });
 
-test('employee sees self and manager hardware but no sibling employee inventory', async () => {
+test('employee sees self, manager, and teammate hardware without report inventory', async () => {
   const result = normalize(
     await roster('worker-laptop')({ agentId: 'worker-agent', sessionId: 'existing' })
   );
   assert.deepEqual(result.employees, []);
   assert.equal(result.manager.employee_id, 'manager');
   assert.deepEqual(
+    result.teammates.map((e: any) => e.employee_id),
+    ['peer']
+  );
+  assert.deepEqual(
+    result.teammates[0].registered_devices.map((d: any) => d.deviceId),
+    ['peer-laptop']
+  );
+  assert.deepEqual(
     result.self.registered_devices.map((d: any) => d.deviceId),
     ['worker-laptop', 'phone']
   );
-  assert.equal(JSON.stringify(result).includes('peer-laptop'), false);
 });
 
 test('missing, default, mismatched agent/device and cross-workspace scopes fail closed', async () => {

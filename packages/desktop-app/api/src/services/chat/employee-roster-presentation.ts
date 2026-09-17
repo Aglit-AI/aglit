@@ -47,18 +47,19 @@ const employee = (value: unknown) => {
 export function projectEmployeeRosterPresentation(meta: unknown): Record<string, unknown> {
   const result = record(record(meta).result);
   if (
-    result.action !== 'list_employees' ||
+    (result.action !== 'list' && result.action !== 'list_employees') ||
     result.success !== true ||
     !Array.isArray(result.employees)
   )
     return {};
   return {
     employeeRoster: {
-      action: 'list_employees',
+      action: result.action,
       success: true,
       ...(result.self ? { self: employee(result.self) } : {}),
       ...(result.manager ? { manager: employee(result.manager) } : {}),
       employees: result.employees.map(employee),
+      ...(Array.isArray(result.teammates) ? { teammates: result.teammates.map(employee) } : {}),
     },
   };
 }

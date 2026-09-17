@@ -2810,6 +2810,55 @@ function FormattedToolRequestAndResponseComponent({
       return showResponse ? fallbackResponse : fallbackRequest;
     }
 
+    case 'p1_employee': {
+      const employeeAction = (args as { action?: string }).action;
+      if (employeeAction === 'list' || employeeAction === 'list_employees') {
+        return (
+          <EmployeeRosterPreview
+            result={result}
+            metadata={componentPreviewMeta}
+            isError={execution.isError}
+            response={showResponse}
+          />
+        );
+      }
+      if (isTaskAssignment(execution)) {
+        return (
+          <TaskAssignmentPreview
+            args={args}
+            result={result}
+            _meta={componentPreviewMeta}
+            isError={execution.isError}
+            response={showResponse}
+          />
+        );
+      }
+      if (employeeAction === 'pause_until') {
+        return (
+          <PauseUntilTaskPreview
+            args={args}
+            result={result}
+            isError={execution.isError}
+            _meta={componentPreviewMeta}
+            response={showResponse}
+            agentId={executionAgentId}
+            sessionId={executionSessionId}
+            workspaceId={
+              typeof execution.metadata?.workspaceId === 'string'
+                ? execution.metadata.workspaceId
+                : undefined
+            }
+            deviceId={
+              typeof execution.metadata?.deviceId === 'string'
+                ? execution.metadata.deviceId
+                : undefined
+            }
+          />
+        );
+      }
+      return showResponse ? fallbackResponse : fallbackRequest;
+    }
+
     // System - Task (unified: create, update, delete, clone, list, get)
     case 'p1_task': {
       const taskAction = (args as { action?: string }).action;

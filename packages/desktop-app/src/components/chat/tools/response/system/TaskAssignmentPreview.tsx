@@ -13,7 +13,9 @@ const text = (value: unknown): string | undefined =>
 const isTaskUpdate = (action: unknown): boolean =>
   action === 'update' || action === 'continue' || action === 'pause_until';
 export const isTaskAssignment = (tool: ToolExecutionRecord): boolean =>
-  normalizeToolIdentifier(String(tool.toolId ?? tool.toolName)) === 'p1_task' &&
+  ['p1_task', 'p1_employee'].includes(
+    normalizeToolIdentifier(String(tool.toolId ?? tool.toolName))
+  ) &&
   (isTaskUpdate(tool.arguments?.action)
     ? !tool.isError && Boolean(assignmentKey(tool))
     : typeof tool.arguments?.employee_id === 'string' &&

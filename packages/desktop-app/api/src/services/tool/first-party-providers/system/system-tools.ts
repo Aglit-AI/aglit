@@ -175,6 +175,7 @@ import { TranscribeAudioTool } from './tools/transcribe-audio-tool';
 import { PasswordsTool } from './tools/passwords-tool';
 import { ProfileTool } from './tools/profile-tool';
 import { TaskTool } from './tools/task-tool';
+import { EmployeeTool } from './tools/employee-tool';
 import { openWindowedChats } from './tools/open-windowed-chats';
 import { TodoTool } from './tools/todo-tool';
 import { AglitTool } from './tools/aglit-tool';
@@ -371,6 +372,7 @@ export class SystemToolsProvider {
   private todoTool: TodoTool;
   private approvalsTool: ApprovalsTool;
   private taskTool: TaskTool;
+  private employeeTool: EmployeeTool;
   private aglitTool: AglitTool;
   private publicChatTool: PublicChatTool;
   private desktopSessionTool: DesktopSessionTool;
@@ -487,6 +489,7 @@ export class SystemToolsProvider {
       this.systemSettingsService
     );
     this.taskTool = new TaskTool(this.taskService, this.taskWebhookService, this.agentService);
+    this.employeeTool = new EmployeeTool();
     this.aglitTool = new AglitTool();
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
     this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);
@@ -538,6 +541,7 @@ export class SystemToolsProvider {
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
       { ...this.toProviderTool(this.approvalsTool), categories: ['System'] },
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
+      { ...this.toProviderTool(this.employeeTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.aglitTool), categories: ['Builder'] },
       // NOTE: publicChatTool is NOT registered separately - its publish/unpublish actions
       // are handled by chatTool which delegates to publicChatTool internally
@@ -795,6 +799,9 @@ export class SystemToolsProvider {
 
       case 'p1_task':
         return this.taskTool.execute(args, context);
+
+      case 'p1_employee':
+        return this.employeeTool.execute(args, context);
 
       case 'p1_workspaces':
         return this.aglitTool.execute(args, context);

@@ -1,0 +1,20 @@
+$defs:
+  P1EmployeeResumeInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id, task_id]
+    properties:
+      action:
+        type: string
+        const: resume
+      employee_id:
+        type: string
+        minLength: 1
+      task_id:
+        type: string
+      run_id:
+        type: string
+      workspace_id:
+        type: string
+  P1EmployeeResumeOutput:
+    $ref: ../task/resume.yaml#/$defs/P1TaskResumeOutput

@@ -1,0 +1,24 @@
+$defs:
+  P1EmployeeRunInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id, taskId]
+    properties:
+      action:
+        type: string
+        const: run
+        description: Start or queue the delegated task on the employee's assigned laptop.
+      employee_id:
+        type: string
+        minLength: 1
+      workspaceId:
+        type: string
+      taskId:
+        type: string
+        description: Delegated employee task ID returned by create.
+      sessionId:
+        type: string
+      provider:
+        type: string
+  P1EmployeeRunOutput:
+    $ref: ../task/run.yaml#/$defs/P1TaskRunOutput

@@ -99,6 +99,47 @@ test('capacity contract rejects task/tool injection, unknown aliases and indirec
     assert.throws(() => contract.parseEmployeeCapacityRequest(invalid));
   }
   assert.ok(contract.isEmployeeTaskDelegationAuthorized(scope, assignments as any, catalog as any));
+  const peerScope = {
+    ...scope,
+    sourceDeviceId: 'peer-laptop',
+  };
+  const peerAssignments = [
+    ...assignments,
+    {
+      employeeId: 'peer',
+      agentId: 'peer-agent',
+      primaryLaptopDeviceId: 'peer-laptop',
+      managerEmployeeId: 'manager',
+    },
+  ];
+  const peerCatalog = {
+    ...catalog,
+    devices: [
+      ...catalog.devices,
+      {
+        descriptor: { deviceId: 'peer-laptop', kind: 'laptop' },
+        workspaceIds: ['workspace'],
+      },
+    ],
+  };
+  assert.equal(
+    contract.isEmployeePeerCoordinationAuthorized(
+      peerScope,
+      peerAssignments as any,
+      peerCatalog as any,
+      'continue'
+    ),
+    true
+  );
+  assert.equal(
+    contract.isEmployeePeerCoordinationAuthorized(
+      peerScope,
+      peerAssignments as any,
+      peerCatalog as any,
+      'create'
+    ),
+    false
+  );
   for (const invalid of [
     { ...scope, employeeId: 'manager' },
     { ...scope, sourceDeviceId: 'target' },

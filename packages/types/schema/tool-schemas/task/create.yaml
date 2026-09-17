@@ -28,26 +28,7 @@ $defs:
     required:
       - action
       - name
-    allOf:
-      - if:
-          required: [employee_id]
-        then:
-          not:
-            required: [blockedByTaskIds]
     properties:
-      employee_id:
-        type: string
-        minLength: 1
-        description: Optional direct-report employee ID. The manager delegates this task operation to that employee’s assigned laptop; subsequent task tools run locally there. Omit for your own tasks.
-      delegation_message:
-        type: string
-        minLength: 1
-        maxLength: 20000
-        description: Manager-written handoff message shown verbatim with the employee task. Does not imply that execution has started.
-      estimated_duration_minutes:
-        type: number
-        minimum: 1
-        description: Optional manager estimate of work duration, not a promised start time. Omit when unknown.
       action:
         type: string
         const: create
@@ -74,9 +55,7 @@ $defs:
         format: email
         description: >-
           Email of the user who initiated a local task and should receive task notifications.
-          The value is normalized before persistence. When employee_id is set, omit this field:
-          delegation inherits the original requester from the authenticated manager session,
-          separately from manager message authorship.
+          The value is normalized before persistence. Delegation to another employee uses p1_employee, not this field.
       allowedNotificationRecipientEmails:
         type: array
         items:
@@ -104,7 +83,7 @@ $defs:
         type: array
         items:
           type: string
-        description: Task or ticket ids that must complete before this local task should run. Not supported with employee_id; cross-device dependencies are not implemented. Managers keep delegated tasks as drafts and explicitly run them when prerequisites are satisfied.
+        description: Task or ticket ids that must complete before this local task should run. Cross-device employee dependencies are not implemented on p1_task.
       required_resources:
         type: array
         description: Exclusive resources that must be acquired before provider launch.

@@ -6,10 +6,6 @@ $defs:
       - action
       - taskId
     properties:
-      employee_id:
-        type: string
-        minLength: 1
-        description: Optional direct-report employee ID. The manager delegates this task operation to that employee’s assigned laptop; subsequent task tools run locally there. Omit for your own tasks.
       action:
         type: string
         const: run
@@ -41,7 +37,7 @@ $defs:
       requestedByEmail:
         type: string
         format: email
-        description: Optional initiating user and notification recipient for a local run. Overrides the email persisted on the task. Omit when employee_id is set; delegated runs retain the original requester automatically.
+        description: Optional initiating user and notification recipient for a local run. Overrides the email persisted on the task. Delegated employee runs use p1_employee.
       allowedNotificationRecipientEmails:
         type: array
         items:

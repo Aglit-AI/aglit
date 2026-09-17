@@ -5,7 +5,9 @@ import {
   parseEmployeeCapacityRequest,
   decodeEmployeeFileTransferManifestHeader,
   isEmployeeTaskDelegationAuthorized,
+  isEmployeePeerCoordinationAuthorized,
   resolveEmployeeDelegationAssignments,
+  resolveEmployeePeerAssignments,
   type EmployeeTaskDelegation,
   type EmployeeCapacityScope,
 } from '@aglit-ai/types/employee-task-delegation';
@@ -48,6 +50,7 @@ export async function authenticateEmployeeRequest(
       rawBody: string,
       byteCount: number | undefined;
     let capacity = false;
+    let taskAction: string | undefined;
     let actualSourceDeviceId: string, targetDeviceId: string, targetAgentId: string;
     let direction: 'to_employee' | 'to_manager' = 'to_employee';
     try {
@@ -83,6 +86,7 @@ export async function authenticateEmployeeRequest(
           scope = parsed.delegation;
           direction = 'to_employee';
           targetAgentId = scope.agentId;
+          taskAction = String(parsed.params.arguments.action ?? '');
           if (parsed.params.arguments.action === 'create') {
             const expected =
               'et-' +
@@ -138,17 +142,23 @@ export async function authenticateEmployeeRequest(
     const workspace = workspaces.workspaces.find(entry => entry.workspaceId === scope.workspaceId);
     const assignments =
       workspace && 'deviceAssignments' in workspace ? (workspace.deviceAssignments ?? []) : [];
+    const catalog = normalizeRegisteredDeviceCatalog(devices);
     const relationship = resolveEmployeeDelegationAssignments(scope, assignments);
-    if (
-      !relationship ||
-      !isEmployeeTaskDelegationAuthorized(
-        scope,
-        assignments,
-        normalizeRegisteredDeviceCatalog(devices)
-      ) ||
-      targetAgentId !==
-        (direction === 'to_manager' ? relationship.manager.agentId : relationship.employee.agentId)
-    ) {
+    const peer = resolveEmployeePeerAssignments(scope, assignments);
+    const managerAuthorized =
+      Boolean(relationship) &&
+      isEmployeeTaskDelegationAuthorized(scope, assignments, catalog) &&
+      targetAgentId ===
+        (direction === 'to_manager'
+          ? relationship!.manager.agentId
+          : relationship!.employee.agentId);
+    const peerAction = capacity ? 'capacity' : taskAction;
+    const peerAuthorized =
+      direction === 'to_employee' &&
+      Boolean(peer) &&
+      isEmployeePeerCoordinationAuthorized(scope, assignments, catalog, peerAction) &&
+      targetAgentId === peer!.recipient.agentId;
+    if (!managerAuthorized && !peerAuthorized) {
       return deny(403, 'Manager employee relationship denied');
     }
     if (!env.AGLIT_ARTIFACTS) return deny(503, 'Employee replay protection unavailable');

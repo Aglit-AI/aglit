@@ -1,17 +1,17 @@
 $defs:
-  P1TaskListEmployeesInput:
+  P1EmployeeListInput:
     type: object
     additionalProperties: false
     required: [action]
     properties:
       action:
         type: string
-        const: list_employees
-        description: Discover your code-owned manager and direct reports, with last-known delegated task status. Does not poll remote employees unless include_capacity is explicitly true.
+        const: list
+        description: Discover your code-owned manager, teammates who share that manager, and direct reports, with last-known delegated task status. Does not poll remote employees unless include_capacity is explicitly true. Teammates can continue existing work; they cannot create tasks for each other.
       include_capacity:
         type: boolean
         default: false
-        description: Fetch a bounded fresh task queue, available provider slots, and CPU/memory/disk snapshot from each code-owned direct report before allocating work. Unreachable or stale capacity is unknown, never idle. UI roster reads should omit this.
+        description: Fetch a bounded fresh task queue, available provider slots, and CPU/memory/disk snapshot from each code-owned direct report or teammate before allocating or coordinating work. Unreachable or stale capacity is unknown, never idle. UI roster reads should omit this.
       workspace_id:
         type: string
         minLength: 1
@@ -45,13 +45,13 @@ $defs:
       delegated_tasks:
         type: array
         items: { type: object, additionalProperties: true }
-  P1TaskListEmployeesOutput:
+  P1EmployeeListOutput:
     type: object
     additionalProperties: false
     required: [success, action, self, employees]
     properties:
       success: { type: boolean, const: true }
-      action: { type: string, const: list_employees }
+      action: { type: string, const: list }
       self:
         oneOf:
           - { $ref: '#/$defs/TaskEmployeeDirectoryEntry' }
@@ -60,4 +60,9 @@ $defs:
       manager: { $ref: '#/$defs/TaskEmployeeDirectoryEntry' }
       employees:
         type: array
+        description: Code-owned direct reports. Empty for individual contributors.
+        items: { $ref: '#/$defs/TaskEmployeeDirectoryEntry' }
+      teammates:
+        type: array
+        description: Code-owned siblings who share your manager. Use p1_employee continue with employee_id and task_id to follow up on their existing task chat. Does not authorize creating, running, or accepting their tasks.
         items: { $ref: '#/$defs/TaskEmployeeDirectoryEntry' }

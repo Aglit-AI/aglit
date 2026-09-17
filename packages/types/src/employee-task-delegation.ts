@@ -150,6 +150,8 @@ export function assertEmployeeTaskArguments(
       'session_id',
       'objective',
       'message',
+      'user_summary',
+      'employee_instructions',
       'focus',
       'send_follow_up',
     ],
@@ -228,6 +230,55 @@ export function isEmployeeTaskDelegationAuthorized(
   catalog: RegisteredDeviceCatalog
 ): boolean {
   if (!resolveEmployeeDelegationAssignments(scope, assignments)) return false;
+  return employeeDevicesAreAssignedLaptops(scope, catalog);
+}
+
+const PEER_COORDINATION_ACTIONS = new Set(['continue', 'get', 'get_run', 'list_runs']);
+
+export function isEmployeePeerCoordinationAction(action: string | undefined): boolean {
+  return typeof action === 'string' && PEER_COORDINATION_ACTIONS.has(action);
+}
+
+/** Siblings who share a manager; signer is sourceDeviceId, recipient is employeeId. */
+export function resolveEmployeePeerAssignments(
+  scope: EmployeeTaskDelegation | EmployeeCapacityScope,
+  assignments: readonly EmployeeDeviceAssignment[]
+) {
+  const sender = assignments.find(entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId);
+  const recipient = assignments.find(entry => entry.employeeId === scope.employeeId);
+  if (
+    !sender ||
+    !recipient ||
+    sender.employeeId === recipient.employeeId ||
+    sender.primaryLaptopDeviceId === recipient.primaryLaptopDeviceId ||
+    !sender.managerEmployeeId ||
+    sender.managerEmployeeId !== recipient.managerEmployeeId ||
+    scope.managerEmployeeId !== sender.managerEmployeeId ||
+    scope.targetDeviceId !== recipient.primaryLaptopDeviceId ||
+    scope.agentId !== recipient.agentId
+  ) {
+    return null;
+  }
+  return { sender, recipient };
+}
+
+export function isEmployeePeerCoordinationAuthorized(
+  scope: EmployeeTaskDelegation | EmployeeCapacityScope,
+  assignments: readonly EmployeeDeviceAssignment[],
+  catalog: RegisteredDeviceCatalog,
+  action?: string
+): boolean {
+  if (action !== 'capacity' && !isEmployeePeerCoordinationAction(action)) {
+    return false;
+  }
+  if (!resolveEmployeePeerAssignments(scope, assignments)) return false;
+  return employeeDevicesAreAssignedLaptops(scope, catalog);
+}
+
+function employeeDevicesAreAssignedLaptops(
+  scope: { sourceDeviceId: string; targetDeviceId: string; workspaceId: string },
+  catalog: RegisteredDeviceCatalog
+): boolean {
   return [scope.sourceDeviceId, scope.targetDeviceId].every(id => {
     const matches = catalog.devices.filter(entry => entry.descriptor.deviceId === id);
     return (

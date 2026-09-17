@@ -48,7 +48,7 @@ describe('task employee directory scope', () => {
       success: true,
       data: {
         success: true,
-        action: 'list_employees',
+        action: 'list',
         ...(deviceId === 'mike-device'
           ? { self: mike, manager, employees: [] }
           : { self: manager, employees: [mike] }),
@@ -80,14 +80,14 @@ describe('task employee directory scope', () => {
         request.args,
       ])
     ).toEqual([
-      ['mike-device', 'workspace-a', { action: 'list_employees', workspace_id: 'workspace-a' }],
-      ['manager-device', 'workspace-a', { action: 'list_employees', workspace_id: 'workspace-a' }],
+      ['mike-device', 'workspace-a', { action: 'list', workspace_id: 'workspace-a' }],
+      ['manager-device', 'workspace-a', { action: 'list', workspace_id: 'workspace-a' }],
     ]);
   });
   it('fails closed when the manager directory is inaccessible', async () => {
     mockExecute.mockImplementation(async ({ deviceId }) =>
       deviceId === 'mike-device'
-        ? { success: true, data: { action: 'list_employees', self: mike, manager, employees: [] } }
+        ? { success: true, data: { action: 'list', self: mike, manager, employees: [] } }
         : { success: false, error: 'Forbidden' }
     );
     const { result } = renderHook(
@@ -105,7 +105,7 @@ describe('task employee directory scope', () => {
   it('does not carry the previous directory across workspace changes', async () => {
     mockExecute.mockImplementation(async ({ workspaceId }) =>
       workspaceId === 'workspace-a'
-        ? { success: true, data: { action: 'list_employees', self: manager, employees: [mike] } }
+        ? { success: true, data: { action: 'list', self: manager, employees: [mike] } }
         : { success: false, error: 'Forbidden' }
     );
     const { result, rerender } = renderHook(
@@ -125,7 +125,7 @@ describe('task employee directory scope', () => {
   it('preserves a backend-declared workspace without employee assignments', async () => {
     mockExecute.mockResolvedValue({
       success: true,
-      data: { action: 'list_employees', self: null, employees: [] },
+      data: { action: 'list', self: null, employees: [] },
     });
     const scope = {
       deviceId: 'personal-device',

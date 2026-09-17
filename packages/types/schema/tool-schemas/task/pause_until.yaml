@@ -4,10 +4,6 @@ $defs:
     additionalProperties: false
     required: [action, reason, condition]
     properties:
-      employee_id:
-        type: string
-        minLength: 1
-        description: Optional direct-report employee ID. An exact task_id is required; the manager pauses or follows up in the same delegated task and existing employee chat session.
       action:
         type: string
         const: pause_until

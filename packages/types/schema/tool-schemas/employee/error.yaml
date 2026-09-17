@@ -1,0 +1,16 @@
+$defs:
+  P1EmployeeErrorOutput:
+    type: object
+    required: [success, action]
+    properties:
+      action:
+        type: string
+        const: error
+      success:
+        type: boolean
+        const: false
+      error:
+        type: string
+      message:
+        type: string
+    additionalProperties: false

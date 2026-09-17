@@ -30,7 +30,6 @@ const EXPECTED_TOOL_IDS = [
   'p1_workspaces', // package resources and publishing operations
   'p1_approvals', // approval requests
   'p1_agent', // agent management
-  'p1_avatar', // avatar control and animation
   'p1_camera', // camera streams
   'p1_chat', // chat + config + public chat
   'p1_code', // launch Claude/Codex/Gemini coding CLIs
@@ -46,7 +45,8 @@ const EXPECTED_TOOL_IDS = [
   'p1_profile', // profile management (browser/terminal/desktop)
   'p1_remote', // remote access management
   'p1_system', // core utilities + update
-  'p1_task', // task management
+  'p1_task', // local task management
+  'p1_employee', // roster and employee delegation
   'p1_todo', // todo operations
   'p1_tool', // tool discovery/execution
   // Terminal tools (1)

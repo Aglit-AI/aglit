@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import type {
-  P1TaskListEmployeesOutput,
+  P1EmployeeListOutput,
   TaskEmployeeDirectoryEntry,
 } from '@aglit-ai/types/generated/tool-schemas';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -24,22 +24,23 @@ const employeeFromResponse = (entry: TaskEmployeeDirectoryEntry): TaskDirectoryE
   deviceId: entry.device_id,
 });
 
-export const taskDirectoryFromResponse = (response: P1TaskListEmployeesOutput) => ({
+export const taskDirectoryFromResponse = (response: P1EmployeeListOutput) => ({
   self: response.self ? employeeFromResponse(response.self) : null,
   manager: response.manager ? employeeFromResponse(response.manager) : null,
   employees: response.employees.map(employeeFromResponse),
+  teammates: (response.teammates ?? []).map(employeeFromResponse),
 });
 
 async function loadDirectory(scope: TaskCollectionScope) {
   const result = await executeTool({
-    toolName: 'p1_task',
-    args: { action: 'list_employees', workspace_id: scope.workspaceId },
+    toolName: 'p1_employee',
+    args: { action: 'list', workspace_id: scope.workspaceId },
     ...scope,
     persistExecution: false,
     x_aglit_ai_tool_reason: 'Load task employees',
     x_aglit_ai_risk_score: 0,
   });
-  if (!result.success || !result.data || result.data.action !== 'list_employees') {
+  if (!result.success || !result.data || result.data.action !== 'list') {
     throw new Error(result.error || 'Could not load task employees');
   }
   return taskDirectoryFromResponse(result.data);

@@ -1,0 +1,18 @@
+$defs:
+  P1EmployeeListRunsInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id, taskId]
+    properties:
+      action:
+        type: string
+        const: list_runs
+      employee_id:
+        type: string
+        minLength: 1
+      workspaceId:
+        type: string
+      taskId:
+        type: string
+  P1EmployeeListRunsOutput:
+    $ref: ../task/list_runs.yaml#/$defs/P1TaskListRunsOutput

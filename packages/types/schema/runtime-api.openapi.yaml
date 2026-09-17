@@ -212,13 +212,18 @@ components:
         requestId:
           $ref: '#/components/schemas/EmployeeDelegationId'
       description: >-
-        Origin-approved manager task operation for a code-owned direct report. sourceDeviceId
-        is the manager computer and targetDeviceId is the employee computer. agentId is
-        the employee agent. For create, employeeTaskId is et- plus the first 40 hexadecimal
-        SHA-256 characters of JSON.stringify([workspaceId,managerEmployeeId,employeeId,
-        sourceDeviceId,targetDeviceId,agentId,originSessionId,requestId]). Later operations
-        require the task's persisted immutable relationship to match, excluding requestId.
-        Ordinary tools execute locally; this principal never grants general remote tool access.
+        Origin-approved manager task operation for a code-owned direct report, or a
+        teammate continue/get on that employee's existing task. For manager operations,
+        sourceDeviceId is the manager computer. For teammate continue/get/list_runs,
+        sourceDeviceId is the calling teammate computer; managerEmployeeId remains the
+        shared manager; the signer must be a sibling of employeeId. targetDeviceId is
+        the employee computer. agentId is the employee agent. For create, employeeTaskId
+        is et- plus the first 40 hexadecimal SHA-256 characters of JSON.stringify(
+        [workspaceId,managerEmployeeId,employeeId,sourceDeviceId,targetDeviceId,agentId,
+        originSessionId,requestId]). Later manager operations require the task's persisted
+        immutable relationship to match, excluding requestId. Teammate continue does not
+        rewrite that ownership; it follows up in the existing chat. Ordinary tools execute
+        locally; this principal never grants general remote tool access.
     EmployeeCapacityScope:
       type: object
       additionalProperties: false

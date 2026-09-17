@@ -1,0 +1,32 @@
+$defs:
+  P1EmployeeUpdateInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id, taskId]
+    properties:
+      action:
+        type: string
+        const: update
+        description: Managers can update name, description, priority, complexity, or pause a delegated employee task.
+      employee_id:
+        type: string
+        minLength: 1
+      workspaceId:
+        type: string
+      taskId:
+        type: string
+      name:
+        type: string
+      description:
+        type: string
+      complexity:
+        type: string
+        enum: [low, medium, high]
+      priority:
+        type: string
+        enum: [p0, p1, p2]
+      status:
+        type: string
+        enum: [paused]
+  P1EmployeeUpdateOutput:
+    $ref: ../task/update.yaml#/$defs/P1TaskUpdateOutput

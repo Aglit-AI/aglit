@@ -1,0 +1,52 @@
+$defs:
+  P1EmployeeContinueInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id, objective]
+    properties:
+      action:
+        type: string
+        const: continue
+        description: Follow up in an existing employee or teammate task chat. Signed with this laptop's managed device private key.
+        x_aglit_ai_action_presentation:
+          continue:
+            actionLabel: Continue Employee Task
+            resolvedToolId: p1_employee
+      employee_id:
+        type: string
+        minLength: 1
+        description: Direct report or teammate who shares your manager. Teammates may continue existing tasks only.
+      workspace_id:
+        type: string
+        minLength: 1
+      objective:
+        type: string
+        description: Current user objective or follow-up request.
+      message:
+        type: string
+        description: Legacy follow-up body queued to the employee chat. Prefer employee_instructions for technical detail.
+      user_summary:
+        type: string
+        minLength: 1
+        maxLength: 500
+        description: One-sentence director-visible status. Do not include tool IDs, deploy generations, PIDs, hashes, or HTTP diagnostics.
+      employee_instructions:
+        type: string
+        minLength: 1
+        maxLength: 20000
+        description: Technical follow-up queued only to the existing employee session.
+      task_id:
+        type: string
+        description: Exact task UUID or ticket ID. Required for teammate follow-up.
+      session_id:
+        type: string
+      run_id:
+        type: string
+      send_follow_up:
+        type: boolean
+        default: true
+      focus:
+        type: boolean
+        default: false
+  P1EmployeeContinueOutput:
+    $ref: ../task/continue.yaml#/$defs/P1TaskContinueOutput

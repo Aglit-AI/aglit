@@ -6,10 +6,6 @@ $defs:
       - action
       - taskId
     properties:
-      employee_id:
-        type: string
-        minLength: 1
-        description: Optional direct-report employee ID. The manager delegates this task operation to that employee’s assigned laptop; subsequent task tools run locally there. Omit for your own tasks.
       action:
         type: string
         const: get

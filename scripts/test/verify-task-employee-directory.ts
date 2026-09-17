@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { createDesktopClient } from '../../packages/sdk/src/desktop-client';
-import type { P1TaskListEmployeesOutput } from '../../packages/types/src/generated/tool-schemas';
+import type { P1EmployeeListOutput } from '../../packages/types/src/generated/tool-schemas';
 
 // Read-only verification through the real candidate tool boundary, without creating a chat.
 async function main() {
@@ -35,9 +35,9 @@ async function main() {
       context: { agentId },
       _meta: { persistExecution: false },
       params: {
-        name: 'p1_task',
+        name: 'p1_employee',
         arguments: {
-          action: 'list_employees',
+          action: 'list',
           workspace_id: workspaceId,
           x_aglit_ai_tool_reason: 'Verify task directory',
           x_aglit_ai_risk_score: 0,
@@ -50,7 +50,7 @@ async function main() {
         error?: unknown;
         result?: {
           isError?: boolean;
-          _meta?: { result?: P1TaskListEmployeesOutput };
+          _meta?: { result?: P1EmployeeListOutput };
           content?: Array<{ text?: string }>;
         };
       }
@@ -61,13 +61,17 @@ async function main() {
     );
   }
   const directory = payload.result._meta?.result;
-  assert.equal(directory?.action, 'list_employees');
+  assert.equal(directory?.action, 'list');
   assert.equal(directory?.self?.employee_id, expectedEmployeeId);
   for (const entry of [directory?.self, directory?.manager, ...(directory?.employees || [])].filter(
     Boolean
   )) {
     assert.ok(
-      entry?.employee_id && entry.agent_id && entry.device_id && entry.name && entry.description?.trim(),
+      entry?.employee_id &&
+        entry.agent_id &&
+        entry.device_id &&
+        entry.name &&
+        entry.description?.trim(),
       'Directory must expose explicit routing, employee names, and code-owned descriptions'
     );
   }

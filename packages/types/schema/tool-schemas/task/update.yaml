@@ -6,10 +6,6 @@ $defs:
       - action
       - taskId
     properties:
-      employee_id:
-        type: string
-        minLength: 1
-        description: Optional direct-report employee ID. Managers can update the name, description, priority, or complexity of their delegated employee tasks, or pause them. Use resume to continue a paused task.
       action:
         type: string
         const: update
