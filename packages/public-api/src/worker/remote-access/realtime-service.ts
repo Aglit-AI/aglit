@@ -1652,7 +1652,7 @@ export const createRemoteDesktopRealtimeHandlers = (
         status: 'pending',
         error: 'publisher_not_ready',
         message: 'The persistent publisher is starting for this stream scope.',
-        retryAfterMs: 700,
+        retryAfterMs: 3_000,
       },
       200
     );

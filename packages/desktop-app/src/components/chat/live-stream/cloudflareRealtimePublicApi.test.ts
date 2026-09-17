@@ -52,21 +52,31 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
     [404, 'not_found', false],
     [403, 'scope_mismatch', false],
     [503, 'unavailable', false],
-  ])('handles viewer release status %s / %s without hiding other failures', async (status, error, complete) => {
-    const client = createPublicApiClient({
-      baseUrl: 'https://app.aglit.ai',
-      fetch: async () => new Response(JSON.stringify({ error }), {
-        status: Number(status), headers: { 'Content-Type': 'application/json' },
-      }),
-    });
-    const result = createCloudflareRealtimeViewerInvoker(client)({
-      action: 'close-session', agentId: 'agent-1', deviceId: 'device-1',
-      role: 'viewer', sessionId: 'chat-1', streamId: 'stream-1',
-      workspaceId: 'workspace-1', realtimeSessionId: 'closed-viewer',
-    });
-    if (complete) await expect(result).resolves.toEqual({});
-    else await expect(result).rejects.toMatchObject({ status });
-  });
+  ])(
+    'handles viewer release status %s / %s without hiding other failures',
+    async (status, error, complete) => {
+      const client = createPublicApiClient({
+        baseUrl: 'https://app.aglit.ai',
+        fetch: async () =>
+          new Response(JSON.stringify({ error }), {
+            status: Number(status),
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      });
+      const result = createCloudflareRealtimeViewerInvoker(client)({
+        action: 'close-session',
+        agentId: 'agent-1',
+        deviceId: 'device-1',
+        role: 'viewer',
+        sessionId: 'chat-1',
+        streamId: 'stream-1',
+        workspaceId: 'workspace-1',
+        realtimeSessionId: 'closed-viewer',
+      });
+      if (complete) await expect(result).resolves.toEqual({});
+      else await expect(result).rejects.toMatchObject({ status });
+    }
+  );
 
   it('uses the generated scoped session route and generated JSON body', async () => {
     const requests: Array<{ body: unknown; headers: Headers; method?: string; url: string }> = [];
@@ -167,7 +177,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
           status: 'pending',
           error: 'publisher_not_ready',
           message: 'The persistent publisher is starting for this stream scope.',
-          retryAfterMs: 700,
+          retryAfterMs: 3000,
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       )) as typeof fetch;
@@ -192,7 +202,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
     try {
       await expect(bindings.getViewerSource(scope)).rejects.toMatchObject({
         code: 'publisher_not_ready',
-        retryAfterMs: 700,
+        retryAfterMs: 3000,
       });
     } finally {
       globalThis.fetch = originalFetch;

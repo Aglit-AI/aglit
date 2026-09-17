@@ -7,7 +7,6 @@ import { getRemoteRuntime } from '../config/remote-runtime';
 import { DEFAULT_WORKSPACE_ID } from '../stores/selectedWorkspaceStore';
 import { useDocumentVisibility } from './useDocumentVisibility';
 
-const LIVE_HOME_PERSONALIZATION_POLL_MS = 1500;
 const terminalNotFoundScopes = new Set<string>();
 
 const shouldSkipRemoteChatSurfacePersonalization = (): boolean => {
@@ -87,21 +86,15 @@ export function useHomePersonalization(
     }
 
     let active = true;
-    const runImmediate = async () => {
+    void (async () => {
       if (!active) {
         return;
       }
       await refreshPersonalization();
-    };
-    void runImmediate();
-
-    const intervalId = window.setInterval(() => {
-      void refreshPersonalization();
-    }, LIVE_HOME_PERSONALIZATION_POLL_MS);
+    })();
 
     return () => {
       active = false;
-      window.clearInterval(intervalId);
     };
   }, [enabled, isDocumentVisible, refreshPersonalization]);
 

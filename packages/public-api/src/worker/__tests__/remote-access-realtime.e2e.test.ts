@@ -1502,7 +1502,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       await expect(response.json()).resolves.toMatchObject({
         status: 'pending',
         error: 'publisher_not_ready',
-        retryAfterMs: 700,
+        retryAfterMs: 3000,
       });
       await Promise.all(backgroundPromises);
       expect(fetchSpy).toHaveBeenCalledTimes(1);

@@ -35,8 +35,8 @@ import { viewerHasRemoteDesktopControl } from './remoteDesktopInputControl';
 
 const RECONNECT_DELAY_MS = 1_500;
 const RECONNECT_MAX_DELAY_MS = 15_000;
-const SOURCE_RETRY_DELAYS_MS = [0, 150, 350, 700, 1_400, 2_800, 5_000, 8_000] as const;
-const MISSING_TRACK_RETRY_DELAYS_MS = [250, 750, 1_500, 3_000, 6_000, 10_000] as const;
+const SOURCE_RETRY_DELAYS_MS = [0, 2_000, 3_000, 5_000, 8_000] as const;
+const MISSING_TRACK_RETRY_DELAYS_MS = [1_500, 3_000, 6_000, 10_000] as const;
 const INPUT_HEARTBEAT_INTERVAL_MS = 1_000;
 const RELIABLE_INPUT_ACK_TIMEOUT_MS = 750;
 const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
