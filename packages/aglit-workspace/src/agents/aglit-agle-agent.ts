@@ -93,7 +93,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
   providerSettings: {
-    chatProvider: 'codex',
+    chatProvider: 'aglit',
     chatModel: 'gpt-6-astra',
     reasoningEffort: 'low',
   },

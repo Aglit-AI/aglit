@@ -4552,14 +4552,22 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let selectedModelForSession = effectiveModelForAgent;
       const inferredLegacyAglitRouter =
         sessionPersistedProvider === 'aglit' && effectiveProviderForAgent !== 'aglit';
+      const isManagedRuntime = Boolean(
+        process.env.AGLIT_MANAGED_DEVICE === '1' ||
+        process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
+        process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim()
+      );
       let selectedProviderRouter: 'aglit' | undefined =
-        sessionConfigProviderRouter ?? (inferredLegacyAglitRouter ? 'aglit' : undefined);
+        sessionConfigProviderRouter ??
+        (inferredLegacyAglitRouter || (isManagedRuntime && !normalizedRequestBodyProvider)
+          ? 'aglit'
+          : undefined);
       let selectedProviderTransport: 'local' | 'public-model-proxy' | undefined =
         resolveLockedProviderTransport(
           effectiveProviderForAgent,
           sessionConfigProviderTransport ??
-            (inferredLegacyAglitRouter
-              ? effectiveProviderForAgent === 'codex'
+            (inferredLegacyAglitRouter || (isManagedRuntime && !normalizedRequestBodyProvider)
+              ? effectiveProviderForAgent === 'codex' || effectiveProviderForAgent === 'grok'
                 ? 'public-model-proxy'
                 : 'local'
               : undefined)
