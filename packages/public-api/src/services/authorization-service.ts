@@ -1444,15 +1444,10 @@ export class AuthorizationService {
       csrfToken,
     };
 
-    // Store session in KV with expiration
-    const ttl = Math.floor(this.SESSION_DURATION / 1000); // Convert to seconds
-    await this.sessions.put(`session:${sessionId}`, JSON.stringify(session), {
-      expirationTtl: ttl,
-    });
+    if (!this.sessionSigningKey) {
+      throw new Error('Session signing key is not configured');
+    }
 
-    // KV is eventually consistent. Make a session usable immediately in this
-    // isolate and colo so the first navigation (or a second tab) cannot race the
-    // write and get redirected back to login.
     cacheSessionValidation(this.sessions, session);
     await cacheSharedSessionValidation(session);
 
@@ -1466,9 +1461,6 @@ export class AuthorizationService {
   }
 
   toSessionCookieValue(session: AuthSession): string {
-    if (!this.sessionSigningKey) {
-      return session.sessionId;
-    }
     return this.signSession(session);
   }
 
@@ -1483,127 +1475,30 @@ export class AuthorizationService {
       return null;
     }
 
-    if (this.sessionSigningKey && sessionId.startsWith(SIGNED_SESSION_PREFIX)) {
-      const signedSession = this.verifySignedSession(sessionId);
-      if (!signedSession) {
-        return null;
-      }
-      const cachedSigned = readCachedSessionValidation(
-        this.sessions,
-        signedSession.sessionId,
-        Date.now()
-      );
-      if (cachedSigned) {
-        logAuthorizationKvMetric('isolate');
-        return cachedSigned;
-      }
-      if (await this.isSessionRevoked(signedSession.sessionId, options)) {
-        evictSessionValidation(this.sessions, signedSession.sessionId);
-        return null;
-      }
-      cacheSessionValidation(this.sessions, signedSession);
-      await cacheSharedSessionValidation(signedSession);
-      return signedSession;
-    }
-
-    const cachedSession = readCachedSessionValidation(this.sessions, sessionId, Date.now());
-    if (cachedSession) {
-      logAuthorizationKvMetric('isolate');
-      return cachedSession;
-    }
-
-    try {
-      const sharedCachedSession = await readSharedSessionValidation(sessionId, Date.now());
-      if (sharedCachedSession) {
-        cacheSessionValidation(this.sessions, sharedCachedSession);
-        logAuthorizationKvMetric('edge');
-        return sharedCachedSession;
-      }
-
-      const readStoredSession = () =>
-        this.sessions.get(`session:${sessionId}`, {
-          type: 'text',
-          cacheTtlBypass: true,
-        } as any);
-      let sessionData = await readStoredSession();
-      logAuthorizationKvMetric('miss');
-
-      // A single KV read can transiently miss a valid, shared session. Retry
-      // once before treating the cookie as unauthenticated and redirecting.
-      if (!sessionData) {
-        await new Promise(resolve => setTimeout(resolve, 100));
-        sessionData = await readStoredSession();
-      }
-
-      if (!sessionData) {
-        evictSessionValidation(this.sessions, sessionId);
-        console.log('❌ [AuthService] Session not found:', sessionId.substring(0, 8) + '...');
-        return null;
-      }
-
-      let sessionRecord: AuthSession;
-      try {
-        sessionRecord = JSON.parse(sessionData) as AuthSession;
-      } catch (error) {
-        evictSessionValidation(this.sessions, sessionId);
-        console.error('❌ [AuthService] Failed to parse session JSON:', error);
-        await this.sessions.delete(`session:${sessionId}`);
-        return null;
-      }
-
-      const now = new Date();
-      const expiresAt = new Date(sessionRecord.expiresAt);
-
-      if (!sessionRecord.csrfToken) {
-        sessionRecord.csrfToken = this.generateCsrfToken();
-        const remainingSeconds = Math.max(
-          1,
-          Math.floor((expiresAt.getTime() - now.getTime()) / 1000)
-        );
-        await this.sessions.put(`session:${sessionId}`, JSON.stringify(sessionRecord), {
-          expirationTtl: remainingSeconds,
-        });
-      }
-
-      if (now > expiresAt || !sessionRecord.isValid) {
-        evictSessionValidation(this.sessions, sessionId);
-        console.log('❌ [AuthService] Session expired or invalid:', {
-          sessionId: sessionId.substring(0, 8) + '...',
-          expired: now > expiresAt,
-          valid: sessionRecord.isValid,
-        });
-
-        // Clean up expired session
-        await this.sessions.delete(`session:${sessionId}`);
-        return null;
-      }
-
-      console.log('✅ [AuthService] Session validated:', {
-        sessionId: sessionId.substring(0, 8) + '...',
-        userId: sessionRecord.userId,
-      });
-
-      cacheSessionValidation(this.sessions, sessionRecord);
-      await cacheSharedSessionValidation(sessionRecord);
-      return sessionRecord;
-    } catch (error) {
-      if (error instanceof Error) {
-        console.error('Error validating session:', {
-          message: error.message,
-          stack: error.stack,
-        });
-      } else {
-        console.error('Error validating session:', error);
-      }
-      // Authentication boundaries must distinguish an unavailable backing store
-      // from a definitively missing or expired session. Returning null for both
-      // turns transient KV failures into authoritative 401 responses and causes
-      // signed-in browsers to be redirected to login.
-      if (options.throwOnUnavailable) {
-        throw error;
-      }
+    const signedSession = this.verifySignedSession(sessionId);
+    if (!signedSession) {
       return null;
     }
+    const cachedSigned = readCachedSessionValidation(
+      this.sessions,
+      signedSession.sessionId,
+      Date.now()
+    );
+    if (cachedSigned) {
+      logAuthorizationKvMetric('isolate');
+      return cachedSigned;
+    }
+    if (await this.isSessionRevoked(signedSession.sessionId, options)) {
+      evictSessionValidation(this.sessions, signedSession.sessionId);
+      return null;
+    }
+    cacheSessionValidation(this.sessions, signedSession);
+    await cacheSharedSessionValidation(signedSession);
+    return signedSession;
+  }
+
+  async sessionIsRevoked(sessionId: string): Promise<boolean> {
+    return this.isSessionRevoked(sessionId);
   }
 
   /**
@@ -1909,8 +1804,7 @@ export class AuthorizationService {
         return null;
       }
       if (typeof record.actorSessionId === 'string' && record.actorSessionId.trim().length > 0) {
-        const actorSession = await this.validateSession(record.actorSessionId.trim());
-        if (!actorSession || actorSession.email.trim().toLowerCase() !== actorEmail) {
+        if (await this.isSessionRevoked(record.actorSessionId.trim())) {
           await this.invalidateSpoofToken(normalized);
           return null;
         }

@@ -2,6 +2,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 import * as nodeCrypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { AuthorizationService } from '../../services/authorization-service';
 import app from '../public-api-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
 
@@ -91,6 +92,7 @@ const createEnv = () => ({
   STRIPE_ENTERPRISE_PRICE_ID: 'price_enterprise',
   STRIPE_WEBHOOK_SECRET: 'whsec_test',
   DOMAIN_NAME: 'example.aglit.ai',
+  SESSION_HMAC_SECRET: 'test-session-hmac-key',
 });
 
 describe('Public API worker security and CORS', () => {
@@ -109,7 +111,9 @@ describe('Public API worker security and CORS', () => {
 
     const responseBody = await response.clone().text();
     if (response.status !== 200) {
-      throw new Error(`Expected managed-device orchestration success, received ${response.status}: ${responseBody}`);
+      throw new Error(
+        `Expected managed-device orchestration success, received ${response.status}: ${responseBody}`
+      );
     }
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
@@ -193,31 +197,34 @@ describe('Public API worker security and CORS', () => {
     expect(await response.json()).not.toEqual(expect.objectContaining({ error: 'Unauthorized' }));
   });
 
-  it.each(['', '?deviceId=17c125cde5b5f413'])('validates session-sync credentials before viewer scoping (%s)', async query => {
-    const response = await app.request(
-      `https://app.aglit.ai/remote-access/api/session/sync${query}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          Origin: 'https://app.aglit.ai',
+  it.each(['', '?deviceId=17c125cde5b5f413'])(
+    'validates session-sync credentials before viewer scoping (%s)',
+    async query => {
+      const response = await app.request(
+        `https://app.aglit.ai/remote-access/api/session/sync${query}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Origin: 'https://app.aglit.ai',
+          },
+          body: new URLSearchParams({
+            sessionId: 'missing-session',
+            csrfToken: 'submitted-csrf-token',
+          }).toString(),
         },
-        body: new URLSearchParams({
-          sessionId: 'missing-session',
-          csrfToken: 'submitted-csrf-token',
-        }).toString(),
-      },
-      createEnv()
-    );
+        createEnv()
+      );
 
-    expect(response.status).toBe(401);
-    expect(response.headers.get('content-type')).toContain('application/json');
-    expect(await response.json()).toEqual(
-      expect.objectContaining({
-        error: 'session_invalid',
-      })
-    );
-  });
+      expect(response.status).toBe(401);
+      expect(response.headers.get('content-type')).toContain('application/json');
+      expect(await response.json()).toEqual(
+        expect.objectContaining({
+          error: 'session_invalid',
+        })
+      );
+    }
+  );
 
   it.each([
     ['/api/companies/me/roles', 'mounted company route'],
@@ -283,16 +290,20 @@ describe('Public API worker security and CORS', () => {
         ),
       },
     };
-    await env.USER_SESSIONS.put(
-      'session:session-boundary-test',
+    const authService = new AuthorizationService(env.USER_SESSIONS as any, {
+      sessionSigningKey: env.SESSION_HMAC_SECRET,
+    });
+    const session = await authService.createSession({
+      id: 'user-boundary-test',
+      email: 'boundary@example.com',
+    } as any);
+    await env.USER_REGISTRY.put(
+      'user:user-boundary-test',
       JSON.stringify({
-        sessionId: 'session-boundary-test',
-        userId: 'user-boundary-test',
+        id: 'user-boundary-test',
         email: 'boundary@example.com',
-        csrfToken: 'csrf-boundary-test',
-        isValid: true,
-        createdAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        firstName: 'Boundary',
+        lastName: 'Test',
       })
     );
 
@@ -300,7 +311,7 @@ describe('Public API worker security and CORS', () => {
       '/api/unknown-authenticated-boundary-probe',
       {
         method: 'GET',
-        headers: { Cookie: 'aglit_session_id=session-boundary-test' },
+        headers: { Cookie: `aglit_session_id=${authService.toSessionCookieValue(session)}` },
       },
       env
     );

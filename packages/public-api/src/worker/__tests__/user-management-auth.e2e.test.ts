@@ -180,6 +180,7 @@ const mockAuthService = {
   verifyGoogleApiAccessToken: jest.fn(async () => authState.bearerUser),
   verifyGoogleLoginIdentityToken: jest.fn(async () => authState.bearerUser),
   invalidateSession: jest.fn(async () => true),
+  sessionIsRevoked: jest.fn(async () => false),
   toSessionCookieValue: jest.fn((session: MockSession) => session.sessionId),
   createSession: jest.fn(async () => {
     if (authState.session) {

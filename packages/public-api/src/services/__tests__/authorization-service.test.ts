@@ -13,25 +13,27 @@ describe('AuthorizationService', () => {
   let kv: ReturnType<typeof createInMemoryKV>;
   let service: AuthorizationService;
 
+  const signingKey = 'test-session-hmac-key';
+
   beforeEach(() => {
     kv = createInMemoryKV();
-    service = new AuthorizationService(kv as any);
+    service = new AuthorizationService(kv as any, { sessionSigningKey: signingKey });
     jest.restoreAllMocks();
   });
 
-  it('creates and validates sessions stored in KV', async () => {
+  it('creates signed cookies and validates them without a session KV record', async () => {
     const user = { id: 'user-1', email: 'user@example.com' } as User;
     const session = await service.createSession(user);
+    const cookieValue = service.toSessionCookieValue(session);
+    expect(cookieValue.startsWith('s1.')).toBe(true);
+    expect(await kv.get(`session:${session.sessionId}`, 'text')).toBeNull();
 
-    const stored = await kv.get(`session:${session.sessionId}`, 'text');
-    expect(stored).not.toBeNull();
-
-    const validated = await service.validateSession(session.sessionId);
+    const validated = await service.validateSession(cookieValue);
     expect(validated?.userId).toBe('user-1');
-    expect(validated?.csrfToken).toBeDefined();
+    expect(validated?.csrfToken).toBe(session.csrfToken);
   });
 
-  it('bypasses KV cache when validating sessions', async () => {
+  it('rejects opaque legacy session cookies', async () => {
     const getSpy = jest.spyOn(kv, 'get');
     await kv.put(
       'session:session-cache-test',
@@ -46,17 +48,11 @@ describe('AuthorizationService', () => {
       })
     );
 
-    await service.validateSession('session-cache-test');
-
-    expect(getSpy).toHaveBeenCalledWith('session:session-cache-test', {
-      type: 'text',
-      cacheTtlBypass: true,
-    });
+    await expect(service.validateSession('session-cache-test')).resolves.toBeNull();
+    expect(getSpy).not.toHaveBeenCalledWith('session:session-cache-test', expect.anything());
   });
 
   it('validates signed session cookies without reading the session KV record', async () => {
-    const signingKey = 'test-session-hmac-key';
-    service = new AuthorizationService(kv as any, { sessionSigningKey: signingKey });
     const user = { id: 'user-1', email: 'user@example.com' } as User;
     const session = await service.createSession(user);
     const cookieValue = service.toSessionCookieValue(session);
@@ -70,8 +66,6 @@ describe('AuthorizationService', () => {
   });
 
   it('rejects a tampered signed session cookie', async () => {
-    const signingKey = 'test-session-hmac-key';
-    service = new AuthorizationService(kv as any, { sessionSigningKey: signingKey });
     const user = { id: 'user-1', email: 'user@example.com' } as User;
     const session = await service.createSession(user);
     const cookieValue = service.toSessionCookieValue(session);
@@ -81,8 +75,6 @@ describe('AuthorizationService', () => {
   });
 
   it('rejects a signed session cookie after logout revoke', async () => {
-    const signingKey = 'test-session-hmac-key';
-    service = new AuthorizationService(kv as any, { sessionSigningKey: signingKey });
     const user = { id: 'user-1', email: 'user@example.com' } as User;
     const session = await service.createSession(user);
     const cookieValue = service.toSessionCookieValue(session);
@@ -92,132 +84,96 @@ describe('AuthorizationService', () => {
   });
 
   it('reuses the isolate session cache for repeated validations', async () => {
+    const user = { id: 'user-1', email: 'user@example.com' } as User;
+    const session = await service.createSession(user);
+    const cookieValue = service.toSessionCookieValue(session);
+    await service.validateSession(cookieValue);
     const getSpy = jest.spyOn(kv, 'get');
-    await kv.put(
-      'session:session-cache-reuse',
-      JSON.stringify({
-        sessionId: 'session-cache-reuse',
-        userId: 'user-1',
-        email: 'user@example.com',
-        createdAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-        isValid: true,
-        csrfToken: 'csrf-token',
-      })
-    );
-
-    await service.validateSession('session-cache-reuse');
-    getSpy.mockClear();
-    const validated = await service.validateSession('session-cache-reuse');
+    const validated = await service.validateSession(cookieValue);
 
     expect(validated?.userId).toBe('user-1');
     expect(getSpy).not.toHaveBeenCalled();
   });
 
-  it('surfaces session-store failures when the caller requires an authoritative result', async () => {
-    jest.spyOn(kv, 'get').mockRejectedValueOnce(new Error('temporary KV failure'));
+  it('surfaces revoke-store failures when the caller requires an authoritative result', async () => {
+    const user = { id: 'user-1', email: 'user@example.com' } as User;
+    const session = await service.createSession(user);
+    const cookieValue = service.toSessionCookieValue(session);
+    const isolatedKv = createInMemoryKV();
+    const isolated = new AuthorizationService(isolatedKv as any, { sessionSigningKey: signingKey });
+    jest.spyOn(isolatedKv, 'get').mockRejectedValueOnce(new Error('temporary KV failure'));
 
     await expect(
-      service.validateSession('session-store-failure', { throwOnUnavailable: true })
+      isolated.validateSession(cookieValue, { throwOnUnavailable: true })
     ).rejects.toThrow('temporary KV failure');
   });
 
-  it('preserves the nullable compatibility behavior for non-authoritative callers', async () => {
-    jest.spyOn(kv, 'get').mockRejectedValueOnce(new Error('temporary KV failure'));
-
-    await expect(service.validateSession('session-store-failure-legacy')).resolves.toBeNull();
+  it('returns null for unsigned cookies without consulting session KV', async () => {
+    const getSpy = jest.spyOn(kv, 'get');
+    await expect(service.validateSession('opaque-legacy-cookie')).resolves.toBeNull();
+    expect(getSpy).not.toHaveBeenCalled();
   });
 
-  it('invalidates spoof tokens when the actor session no longer exists', async () => {
+  it('does not treat an unrevoked actor session id as missing', async () => {
     const { token } = await service.createSpoofToken({
       actorUserId: 'employee-1',
       actorEmail: 'allen@aglit.ai',
-      actorSessionId: 'missing-session',
+      actorSessionId: 'never-issued-session',
       subjectUserId: 'subject-1',
       subjectEmail: 'customer@example.com',
     });
 
     const validated = await service.validateSpoofToken(token);
-    expect(validated).toBeNull();
-
-    const stored = await kv.get(
-      `spoof-token:${await (async () => {
-        const encoder = new TextEncoder();
-        const data = encoder.encode(token);
-        const digest = await crypto.subtle.digest('SHA-256', data);
-        return Array.from(new Uint8Array(digest))
-          .map(byte => byte.toString(16).padStart(2, '0'))
-          .join('');
-      })()}`,
-      'text'
-    );
-    expect(stored).toBeNull();
+    expect(validated?.actorSessionId).toBe('never-issued-session');
   });
 
-  it('keeps spoof tokens valid when the bound actor session is still active', async () => {
-    await kv.put(
-      'session:session-employee',
-      JSON.stringify({
-        sessionId: 'session-employee',
-        userId: 'employee-1',
-        email: 'allen@aglit.ai',
-        createdAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-        isValid: true,
-        csrfToken: 'csrf-token',
-      })
-    );
+  it('keeps spoof tokens valid when the bound actor session is not revoked', async () => {
+    const actor = await service.createSession({
+      id: 'employee-1',
+      email: 'allen@aglit.ai',
+    } as User);
 
     const { token } = await service.createSpoofToken({
       actorUserId: 'employee-1',
       actorEmail: 'allen@aglit.ai',
-      actorSessionId: 'session-employee',
+      actorSessionId: actor.sessionId,
       subjectUserId: 'subject-1',
       subjectEmail: 'customer@example.com',
     });
 
     const validated = await service.validateSpoofToken(token);
     expect(validated?.actorEmail).toBe('allen@aglit.ai');
-    expect(validated?.actorSessionId).toBe('session-employee');
+    expect(validated?.actorSessionId).toBe(actor.sessionId);
   });
 
-  it('refreshes missing CSRF tokens when validating', async () => {
-    const expiresAt = new Date(Date.now() + 60_000).toISOString();
-    const record = {
-      sessionId: 'session-123',
-      userId: 'user-1',
-      email: 'user@example.com',
-      createdAt: new Date().toISOString(),
-      expiresAt,
-      isValid: true,
-      csrfToken: '',
-    };
-    await kv.put('session:session-123', JSON.stringify(record));
+  it('invalidates spoof tokens when the bound actor session is revoked', async () => {
+    const actor = await service.createSession({
+      id: 'employee-1',
+      email: 'allen@aglit.ai',
+    } as User);
+    const { token } = await service.createSpoofToken({
+      actorUserId: 'employee-1',
+      actorEmail: 'allen@aglit.ai',
+      actorSessionId: actor.sessionId,
+      subjectUserId: 'subject-1',
+      subjectEmail: 'customer@example.com',
+    });
+    await service.invalidateSession(actor.sessionId);
 
-    const validated = await service.validateSession('session-123');
-    expect(validated?.csrfToken).toBeTruthy();
-
-    const stored = await kv.get('session:session-123', 'text');
-    const parsed = JSON.parse(stored as string) as typeof record;
-    expect(parsed.csrfToken).toBeTruthy();
+    await expect(service.validateSpoofToken(token)).resolves.toBeNull();
   });
 
-  it('removes expired sessions', async () => {
-    const record = {
-      sessionId: 'expired',
-      userId: 'user-1',
-      email: 'user@example.com',
+  it('rejects expired signed session cookies', async () => {
+    const user = { id: 'user-1', email: 'user@example.com' } as User;
+    const session = await service.createSession(user);
+    const expired = {
+      ...session,
       createdAt: new Date(Date.now() - 120_000).toISOString(),
       expiresAt: new Date(Date.now() - 60_000).toISOString(),
-      isValid: true,
-      csrfToken: 'csrf-token',
     };
-    await kv.put('session:expired', JSON.stringify(record));
+    const cookieValue = service.toSessionCookieValue(expired);
 
-    const validated = await service.validateSession('expired');
-    expect(validated).toBeNull();
-    const stored = await kv.get('session:expired', 'text');
-    expect(stored).toBeNull();
+    await expect(service.validateSession(cookieValue)).resolves.toBeNull();
   });
 
   it('extracts session and csrf cookies', () => {

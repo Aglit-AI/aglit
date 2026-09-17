@@ -2870,13 +2870,12 @@ const resolveSpoofActorSession = async (
   if (typeof actorSessionId !== 'string' || actorSessionId.trim().length === 0) {
     return {};
   }
-  const session = await authService.validateSession(actorSessionId.trim());
-  if (!session) {
+  if (await authService.sessionIsRevoked(actorSessionId.trim())) {
     return {};
   }
   return {
-    sessionId: session.sessionId,
-    csrfToken: session.csrfToken ?? null,
+    sessionId: actorSessionId.trim(),
+    csrfToken: null,
   };
 };
 
