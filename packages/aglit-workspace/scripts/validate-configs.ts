@@ -61,6 +61,10 @@ function run(): void {
   }
   assert.ok(!assignments.some(entry => entry.agentId === 'aglit-lucas-agent'));
   assert.equal(resources.employeeTeams?.length, 2);
+  assert.equal(
+    resources.employeeTeams?.find(team => team.id === 'demo-team')?.name,
+    'Support & Demo Squad'
+  );
   const squadAgentIds = [
     'aglit-mike-agent',
     'aglit-agle-agent',

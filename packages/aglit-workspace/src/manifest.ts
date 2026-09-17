@@ -45,7 +45,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       },
       {
         id: 'demo-team',
-        name: 'Demo Team',
+        name: 'Support & Demo Squad',
         managerDeviceId: '6ff440cb793a8849',
         icDeviceIds: ['591197d57223499c', '7ff0961a4b103a28'],
       },
