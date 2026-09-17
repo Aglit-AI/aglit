@@ -3575,6 +3575,22 @@ find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
         timeout=900,
     )
 
+def reclaim_guest_generations_for_space(vm_name):
+    # Pre-stage reclaim: the post-success prune never runs if the free-space gate
+    # fails first. Keep current/live generations; skip the guest-deploy-lock refusal.
+    retention_command = (
+        "import base64; exec(compile(base64.b64decode("
+        + repr(managed_macos_retention_script_b64)
+        + "), '<managed-macos-deploy-retention>', 'exec'))"
+    )
+    tart_shell(
+        vm_name,
+        f'''set -e
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --during-deploy --keep {q(str(max(1, int(os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "1")))))} --min-age-seconds 60
+''',
+        timeout=900,
+    )
+
 def schedule_guest_deploy_cache_prune(vm_name):
     retention_command = (
         "import base64; exec(compile(base64.b64decode("
@@ -6581,8 +6597,15 @@ try:
                 if free_kib < required_free_kib:
                     print(
                         f'guest free space remains low after transient cache pruning '
-                        f'({free_kib} KiB available); immutable generations are retained'
+                        f'({free_kib} KiB available); reclaiming unused generations before staging'
                     )
+                    try:
+                        reclaim_guest_generations_for_space(vm_name)
+                    except Exception as reclaim_exc:
+                        print(
+                            f'warning: generation reclaim failed; continuing with current free space: {reclaim_exc}'
+                        )
+                    free_kib = guest_free_kib(vm_name)
                 if free_kib < required_free_kib:
                     raise RuntimeError(
                         f'guest free space is too low for an isolated managed rollout '
@@ -8609,6 +8632,22 @@ current_stage_dir={q(current_stage_dir)}
 mkdir -p "$deploy_root/backups"
 find "$deploy_root" -maxdepth 1 -type d \\( -name 'deploy-*.stage' -o -name 'manual-canonical-repair-*' \\) ! -path "$current_stage_dir" -exec rm -rf {{}} +
 find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
+''',
+        timeout=900,
+    )
+
+def reclaim_guest_generations_for_space(vm_name):
+    # Pre-stage reclaim: the post-success prune never runs if the free-space gate
+    # fails first. Keep current/live generations; skip the guest-deploy-lock refusal.
+    retention_command = (
+        "import base64; exec(compile(base64.b64decode("
+        + repr(managed_macos_retention_script_b64)
+        + "), '<managed-macos-deploy-retention>', 'exec'))"
+    )
+    tart_shell(
+        vm_name,
+        f'''set -e
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --during-deploy --keep {q(str(max(1, int(os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "1")))))} --min-age-seconds 60
 ''',
         timeout=900,
     )
@@ -11603,8 +11642,15 @@ try:
                 if free_kib < required_free_kib:
                     print(
                         f'guest free space remains low after transient cache pruning '
-                        f'({free_kib} KiB available); immutable generations are retained'
+                        f'({free_kib} KiB available); reclaiming unused generations before staging'
                     )
+                    try:
+                        reclaim_guest_generations_for_space(vm_name)
+                    except Exception as reclaim_exc:
+                        print(
+                            f'warning: generation reclaim failed; continuing with current free space: {reclaim_exc}'
+                        )
+                    free_kib = guest_free_kib(vm_name)
                 if free_kib < required_free_kib:
                     raise RuntimeError(
                         f'guest free space is too low for an isolated managed rollout '

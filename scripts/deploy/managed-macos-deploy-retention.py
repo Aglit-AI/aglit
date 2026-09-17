@@ -189,7 +189,8 @@ def references_path(references, candidate):
 
 
 def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
-          get_references=runtime_references, now=None, source_audit=None):
+          get_references=runtime_references, now=None, source_audit=None,
+          during_deploy=False):
     root = Path(root).absolute()
     generations = root / "generations"
     if root.is_symlink() or generations.is_symlink() or root.resolve() != root:
@@ -197,9 +198,11 @@ def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
     if keep < 1 or min_age_seconds < 60:
         raise ValueError("Keep at least one generation and a minimum age of 60 seconds")
     now = time.time() if now is None else now
-    # The deploy path schedules us only after releasing this lock. Manual invocations
-    # must not race candidate staging/promotion either.
-    if list(root.glob(".guest-deploy-lock-*")):
+    # Default: wait until the guest deploy lock is gone so we cannot collect a
+    # generation that promotion is still writing. Pre-stage reclaim passes
+    # during_deploy when the lock is held but the candidate stage does not exist
+    # yet; current-marker and live-process checks still protect the serving app.
+    if not during_deploy and list(root.glob(".guest-deploy-lock-*")):
         raise RuntimeError("Guest deployment in progress; retry after it releases its lock")
     markers = current_references(root)
     references = get_references()
@@ -260,7 +263,7 @@ def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
         if reason is None and apply:
             # Inventory again immediately before each destructive operation. Never signal
             # processes or change session pins to make a generation eligible.
-            if list(root.glob(".guest-deploy-lock-*")):
+            if not during_deploy and list(root.glob(".guest-deploy-lock-*")):
                 raise RuntimeError("A deployment started; stopping cleanup")
             if references_path(current_references(root), candidate):
                 reason = "current-marker-recheck"
@@ -284,6 +287,11 @@ def main():
     parser.add_argument("--keep", type=int, default=1)
     parser.add_argument("--min-age-seconds", type=int, default=3600)
     parser.add_argument("--demo-source-audit-base64")
+    parser.add_argument(
+        "--during-deploy",
+        action="store_true",
+        help="Allow collection while the guest deploy lock is held (pre-stage reclaim only)",
+    )
     args = parser.parse_args()
     # flock is crash-safe and separate from the scheduler's coalescing lock.
     root = Path(args.deploy_root).absolute()
@@ -298,7 +306,7 @@ def main():
             exec(compile(base64.b64decode(args.demo_source_audit_base64), '<demo-audit>', 'exec'), namespace)
             source_audit = namespace['audit_bundle']
         results = prune(root, apply=args.apply, keep=args.keep, min_age_seconds=args.min_age_seconds,
-                        source_audit=source_audit)
+                        source_audit=source_audit, during_deploy=args.during_deploy)
         if source_audit is not None and any(record['action'] != 'removed' for record in results):
             raise SystemExit('Demo isolation pending: retained source bundle still has protected references or is too recent')
 
