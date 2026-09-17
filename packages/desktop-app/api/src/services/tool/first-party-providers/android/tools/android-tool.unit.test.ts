@@ -14,21 +14,44 @@ const resultPayload = (result: Awaited<ReturnType<AndroidTool['execute']>>) =>
 
 describe('AndroidTool', () => {
   it('foregrounds the resolved native launcher activity without Monkey or force-stop', async () => {
-    const runAdb = jest.spyOn(AndroidTool.prototype as any, 'runAdb')
+    const runAdb = jest
+      .spyOn(AndroidTool.prototype as any, 'runAdb')
       .mockResolvedValueOnce(bufferResult('List of devices attached\nphone-1 device\n'))
       .mockResolvedValueOnce(bufferResult('ai.aglit.mobile/.MainActivity\n'))
       .mockResolvedValueOnce(bufferResult('Status: ok\nActivity: ai.aglit.mobile/.MainActivity'));
-    const result = await new AndroidTool().execute({action:'launch',serial:'phone-1',packageName:'ai.aglit.mobile'});
+    const result = await new AndroidTool().execute({
+      action: 'launch',
+      serial: 'phone-1',
+      packageName: 'ai.aglit.mobile',
+    });
     expect(result.isError).toBe(false);
-    expect(runAdb).toHaveBeenLastCalledWith(['-s','phone-1','shell','am','start','-W','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-n','ai.aglit.mobile/.MainActivity']);
+    expect(runAdb).toHaveBeenLastCalledWith([
+      '-s',
+      'phone-1',
+      'shell',
+      'am',
+      'start',
+      '-W',
+      '-a',
+      'android.intent.action.MAIN',
+      '-c',
+      'android.intent.category.LAUNCHER',
+      '-n',
+      'ai.aglit.mobile/.MainActivity',
+    ]);
     expect(JSON.stringify(runAdb.mock.calls)).not.toMatch(/monkey|force-stop/);
   });
 
   it('does not launch a different package returned by activity resolution', async () => {
-    const runAdb = jest.spyOn(AndroidTool.prototype as any, 'runAdb')
+    const runAdb = jest
+      .spyOn(AndroidTool.prototype as any, 'runAdb')
       .mockResolvedValueOnce(bufferResult('List of devices attached\nphone-1 device\n'))
       .mockResolvedValueOnce(bufferResult('other.package/.MainActivity\n'));
-    const result = await new AndroidTool().execute({action:'launch',serial:'phone-1',packageName:'ai.aglit.mobile'});
+    const result = await new AndroidTool().execute({
+      action: 'launch',
+      serial: 'phone-1',
+      packageName: 'ai.aglit.mobile',
+    });
     expect(result.isError).toBe(true);
     expect(runAdb).toHaveBeenCalledTimes(2);
   });
@@ -140,7 +163,12 @@ describe('AndroidTool', () => {
       } as any);
       const payload = resultPayload(result);
       expect(result.isError).toBe(false);
-      expect(payload.outputPath).toContain(path.join('sessions', 'session-1', 'android'));
+      expect(payload.outputPath).toContain(
+        path.join('agents', 'root-agent', 'sessions', 'session-1', 'android')
+      );
+      expect(payload.sessionAssetUri).toBe(
+        '/session-assets/root-agent/session-1/android/' + path.basename(payload.outputPath)
+      );
       expect(fs.readFileSync(payload.outputPath)).toEqual(png);
     } finally {
       fs.rmSync(userData, { recursive: true, force: true });

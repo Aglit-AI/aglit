@@ -113,17 +113,39 @@ export class AndroidTool extends BaseTool {
     const serverPath = process.env.AGLIT_ANDROID_SCRCPY_SERVER_PATH?.trim();
     const serverVersion = process.env.AGLIT_ANDROID_SCRCPY_SERVER_VERSION?.trim();
     if (!serverPath || !serverVersion || !fs.existsSync(serverPath)) {
-      throw new Error('Continuous Android video requires a configured scrcpy 3.x server artifact and version');
+      throw new Error(
+        'Continuous Android video requires a configured scrcpy 3.x server artifact and version'
+      );
     }
-    return Readable.toWeb(openAndroidVideoStream({
-      ...connection, signal, adbPath: this.adbPath(), serverPath, serverVersion,
-    })) as ReadableStream<Uint8Array>;
+    return Readable.toWeb(
+      openAndroidVideoStream({
+        ...connection,
+        signal,
+        adbPath: this.adbPath(),
+        serverPath,
+        serverVersion,
+      })
+    ) as ReadableStream<Uint8Array>;
   }
 
   /** Private runtime capture; the registered host and serial are always explicit. */
-  async captureRegisteredScreen(connection: { host: string; port: number; serial: string }): Promise<Buffer> {
+  async captureRegisteredScreen(connection: {
+    host: string;
+    port: number;
+    serial: string;
+  }): Promise<Buffer> {
     const capture = await this.runAdb(
-      ['-H', connection.host, '-P', String(connection.port), '-s', connection.serial, 'exec-out', 'screencap', '-p'],
+      [
+        '-H',
+        connection.host,
+        '-P',
+        String(connection.port),
+        '-s',
+        connection.serial,
+        'exec-out',
+        'screencap',
+        '-p',
+      ],
       { timeoutMs: 60000, maxBuffer: 32 * 1024 * 1024 }
     );
     if (capture.stdout.length < 8 || capture.stdout.subarray(1, 4).toString('ascii') !== 'PNG') {
@@ -183,13 +205,20 @@ export class AndroidTool extends BaseTool {
           capture.stderr.toString('utf8').trim() || 'ADB did not return a valid PNG screenshot.'
         );
       }
-      const outputPath = this.screenshotOutputPath(args.outputPath, context);
-      if (!outputPath) {
+      const screenshotTarget = this.screenshotOutputPath(args.outputPath, context);
+      if (!screenshotTarget) {
         throw new Error('outputPath is required when no visible agent session is available.');
       }
-      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-      fs.writeFileSync(outputPath, capture.stdout);
-      return { serial, outputPath, byteLength: capture.stdout.length, backend: 'adb-screencap' };
+      fs.mkdirSync(path.dirname(screenshotTarget.outputPath), { recursive: true });
+      fs.writeFileSync(screenshotTarget.outputPath, capture.stdout);
+      return {
+        serial,
+        outputPath: screenshotTarget.outputPath,
+        sessionAssetUri: screenshotTarget.sessionAssetUri,
+        screenshotPath: screenshotTarget.sessionAssetUri,
+        byteLength: capture.stdout.length,
+        backend: 'adb-screencap',
+      };
     }
 
     if (action === 'stream') {
@@ -230,15 +259,35 @@ export class AndroidTool extends BaseTool {
         command = ['shell', 'am', 'start', '-W', '-n', args.activity.trim()];
       } else {
         const resolved = await this.runAdb([
-          '-s', serial, 'shell', 'cmd', 'package', 'resolve-activity', '--brief',
-          '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', packageName,
+          '-s',
+          serial,
+          'shell',
+          'cmd',
+          'package',
+          'resolve-activity',
+          '--brief',
+          '-a',
+          'android.intent.action.MAIN',
+          '-c',
+          'android.intent.category.LAUNCHER',
+          packageName,
         ]);
         const component = resolved.stdout.toString('utf8').trim().split(/\r?\n/).at(-1)?.trim();
         if (!component || !component.startsWith(`${packageName}/`) || /\s/.test(component)) {
           throw new Error('Android did not resolve a launcher activity for the requested package.');
         }
-        command = ['shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN',
-          '-c', 'android.intent.category.LAUNCHER', '-n', component];
+        command = [
+          'shell',
+          'am',
+          'start',
+          '-W',
+          '-a',
+          'android.intent.action.MAIN',
+          '-c',
+          'android.intent.category.LAUNCHER',
+          '-n',
+          component,
+        ];
       }
       const result = await this.runAdb(['-s', serial, ...command]);
       return { serial, packageName, launched: true, output: result.stdout.toString('utf8').trim() };
@@ -580,21 +629,32 @@ export class AndroidTool extends BaseTool {
     return executable;
   }
 
-  private screenshotOutputPath(value: unknown, context?: ToolExecutionContext): string | null {
-    if (typeof value === 'string' && value.trim()) return path.resolve(value.trim());
+  private screenshotOutputPath(
+    value: unknown,
+    context?: ToolExecutionContext
+  ): { outputPath: string; sessionAssetUri?: string } | null {
+    if (typeof value === 'string' && value.trim())
+      return { outputPath: path.resolve(value.trim()) };
     const sessionId = typeof context?.sessionId === 'string' ? context.sessionId.trim() : '';
-    if (!sessionId || sessionId === 'hidden') return null;
-    const agent =
-      typeof context?.agentId === 'string' && context.agentId.trim()
-        ? `${sanitizePathPart(context.agentId.trim())}-`
-        : '';
-    return path.join(
-      defaultUserDataPath(),
-      'sessions',
-      sanitizePathPart(sessionId),
-      'android',
-      `${agent}android-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`
-    );
+    const agentId = typeof context?.agentId === 'string' ? context.agentId.trim() : '';
+    if (!sessionId || sessionId === 'hidden' || !agentId) return null;
+    const safeAgentId = sanitizePathPart(agentId);
+    const safeSessionId = sanitizePathPart(sessionId);
+    const fileName = `android-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
+    return {
+      outputPath: path.join(
+        defaultUserDataPath(),
+        'agents',
+        safeAgentId,
+        'sessions',
+        safeSessionId,
+        'android',
+        fileName
+      ),
+      sessionAssetUri:
+        `/session-assets/${encodeURIComponent(safeAgentId)}/${encodeURIComponent(safeSessionId)}` +
+        `/android/${encodeURIComponent(fileName)}`,
+    };
   }
 
   private requiredString(value: unknown, field: string): string {
@@ -638,7 +698,11 @@ export class AndroidTool extends BaseTool {
       const count = Array.isArray(payload.devices) ? payload.devices.length : 0;
       return `Android ${action} completed. ${count} device${count === 1 ? '' : 's'} available.`;
     }
-    if (action === 'screenshot') return `Android screenshot captured at ${payload.outputPath}.`;
+    if (action === 'screenshot') {
+      const uri =
+        typeof payload.sessionAssetUri === 'string' ? payload.sessionAssetUri : payload.outputPath;
+      return `Android screenshot captured at ${uri}.`;
+    }
     if (action === 'stream') return `Android stream ready in the scrcpy window.`;
     return `Android ${action} completed.`;
   }

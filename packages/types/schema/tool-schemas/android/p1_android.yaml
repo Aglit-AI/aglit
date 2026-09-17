@@ -1,6 +1,6 @@
 p1_android:
   displayName: Android
-  description: Control an ADB-connected Android phone for real-device mobile testing. Supports device discovery, screenshots, a visible scrcpy stream, lock/wake/unlock, app install/launch, touch and text input, hardware-key presses, and accessibility source capture.
+  description: Control an ADB-connected Android phone over USB or Wi-Fi debugging, not the Mac webcam. Call action=status before asking the user to reconnect USB or grant Camera. Camera TCC and p1_camera are unrelated. Zero adb devices means USB debugging is disconnected or unauthorized, not a Camera prompt. Screenshot proof URIs are /session-assets/<agentId>/<sessionId>/android/....
   x_aglit_ai_autoexecute:
     - status
     - list
@@ -68,7 +68,7 @@ $defs:
             const: screenshot
           outputPath:
             type: string
-            description: Optional PNG destination. Defaults to a session-scoped Android proof path.
+            description: Optional PNG destination. Defaults to agents/<agentId>/sessions/<sessionId>/android/ with a matching /session-assets/<agentId>/<sessionId>/android/... URI. Do not write global sessions/<sessionId>/ paths.
         required: [action]
   P1AndroidStreamInput:
     allOf:
@@ -216,6 +216,9 @@ $defs:
           type: object
           additionalProperties: true
       outputPath: { type: string }
+      sessionAssetUri:
+        type: string
+        description: Agent/session-scoped /session-assets/<agentId>/<sessionId>/android/... URI for completion and speak proof.
       source: { type: string }
       streamType: { type: string }
       processId: { type: integer }

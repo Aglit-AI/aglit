@@ -25,6 +25,9 @@ $defs:
         type: boolean
       outputPath:
         type: string
+      sessionAssetUri:
+        type: string
+        description: Agent/session-scoped /session-assets/<agentId>/<sessionId>/iphone/... URI for completion and speak proof.
       pngBase64:
         type: string
       device:

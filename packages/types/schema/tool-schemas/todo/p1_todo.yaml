@@ -86,11 +86,11 @@ $defs:
           assetUri:
             type: string
             minLength: 1
-            description: Exact agent/session-scoped /session-assets/... primary proof asset.
+            description: Exact /session-assets/<agentId>/<sessionId>/... primary proof asset. Do not collapse to /session-assets/sessions/....
           imageAssetUri:
             type: string
             minLength: 1
-            description: Deprecated image-only alias for assetUri.
+            description: Deprecated image-only alias for assetUri. Same agent/session-scoped URI rules as assetUri.
           mimeType:
             type: string
             minLength: 1

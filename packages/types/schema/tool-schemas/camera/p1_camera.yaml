@@ -1,6 +1,6 @@
 p1_camera:
   displayName: Camera
-  description: Access the user's camera to see their physical environment — objects they are holding, their surroundings, or anything in the real world. Use 'capture' to start a camera feed. Use 'view' to retrieve the latest captured frame. Use this tool when the user asks about something physical (e.g. 'what is this?', 'look at this', 'what am I holding?').
+  description: Access a Mac/PC webcam to see the user's physical environment (objects they are holding or the room). This is not iPhone or Android screen capture and does not use USB debugging. Camera TCC approval does not connect a phone. For a phone screen or input, use p1_iphone or p1_android status first. Use capture to start a webcam feed and view for the latest frame.
   x_aglit_ai_autoexecute:
     - list
     - view
