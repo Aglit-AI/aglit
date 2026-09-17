@@ -2422,6 +2422,7 @@ const loadManagedDevicePublicKeys = (): Map<string, string> => {
   const keys = new Map<string, string>();
   const candidates = [
     process.env.AGLIT_MANAGED_DEVICE_REGISTRY_PATH?.trim(),
+    join(process.cwd(), 'managed-device-registry.json'),
     join(
       process.cwd(),
       'packages/public-api/src/worker/managed-device-registry.json'
