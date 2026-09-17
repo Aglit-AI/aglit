@@ -10,8 +10,6 @@ export const compactTaskForList = (task: Task): Task => {
   if (!task.latestRun) return task;
   const { latestRun, ...summary } = task;
   const run = latestRun as Record<string, unknown>;
-  if (!run.proof && !run.proofFramePath && !run.proofThumbnailPath) return summary as Task;
-  // Completion proof belongs in the list response; workflow snapshots and logs do not.
   return {
     ...summary,
     latestRun: {
@@ -20,9 +18,9 @@ export const compactTaskForList = (task: Task): Task => {
       status: run.status,
       startedAt: run.startedAt,
       finishedAt: run.finishedAt,
-      proof: run.proof,
-      proofFramePath: run.proofFramePath,
-      proofThumbnailPath: run.proofThumbnailPath,
+      ...(run.proof ? { proof: run.proof } : {}),
+      ...(run.proofFramePath ? { proofFramePath: run.proofFramePath } : {}),
+      ...(run.proofThumbnailPath ? { proofThumbnailPath: run.proofThumbnailPath } : {}),
     },
   } as Task;
 };

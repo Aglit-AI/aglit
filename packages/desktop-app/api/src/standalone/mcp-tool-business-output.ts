@@ -6,21 +6,21 @@ const RESOURCE_KEYS = new Set(['sessionResourceUri', 'sessionResourceMarkdown'])
 /** Some MCP clients prefer structuredContent over native content and hide _meta. */
 export function normalizeMcpBusinessOutput<T extends Record<string, unknown>>(result: T): T {
   const metadata = isRecord(result._meta) ? result._meta : null;
-  // Follow-ups are delivered in native content. A structured status/result masks
-  // that content in Codex, consuming the mailbox without showing its messages.
-  if (
-    (typeof metadata?.x_aglit_user_msg === 'string' && metadata.x_aglit_user_msg.trim()) ||
-    (Array.isArray(metadata?.x_aglit_agent_messages) && metadata.x_aglit_agent_messages.length > 0)
-  ) {
+  // Human follow-ups must stay model-visible in native content. Coordination
+  // hints stay in `_meta` so CLIs do not echo [INSTRUCTIONS] wrappers into speak.
+  const userFollowUp =
+    typeof metadata?.x_aglit_user_msg === 'string' ? metadata.x_aglit_user_msg.trim() : '';
+  const hasAgentMessages =
+    Array.isArray(metadata?.x_aglit_agent_messages) && metadata.x_aglit_agent_messages.length > 0;
+  if (userFollowUp || hasAgentMessages) {
     const { structuredContent: _structured, ...nativeResult } = result;
-    const notice = metadata?.x_aglit_ai_hint;
     return {
       ...nativeResult,
-      ...(typeof notice === 'string' && notice.trim()
+      ...(userFollowUp
         ? {
             content: [
               ...(Array.isArray(nativeResult.content) ? nativeResult.content : []),
-              { type: 'text', text: notice },
+              { type: 'text', text: userFollowUp },
             ],
           }
         : {}),
