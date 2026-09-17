@@ -77,7 +77,7 @@ $effectiveInstallTimeoutSeconds = if ($InstallTimeoutSeconds -gt 0) {
 } elseif ($env:AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS) {
   [int]$env:AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS
 } else {
-  900
+  1800
 }
 $effectiveGuestHealthWaitSeconds = if ($GuestHealthWaitSeconds -gt 0) { $GuestHealthWaitSeconds } else { 60 }
 if ($effectiveGuestHealthWaitSeconds -lt 5 -or $effectiveGuestHealthWaitSeconds -gt 900) {

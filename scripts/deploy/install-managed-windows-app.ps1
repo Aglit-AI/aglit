@@ -1022,7 +1022,8 @@ try {
       try {
         $temporaryAccountsPath = "$managedAccountsPath.$PID.tmp"
         [System.IO.File]::WriteAllBytes($temporaryAccountsPath, $managedAccountsBytes)
-        Move-Item -LiteralPath $temporaryAccountsPath -Destination $managedAccountsPath -Force
+        Copy-Item -LiteralPath $temporaryAccountsPath -Destination $managedAccountsPath -Force
+        Remove-Item -LiteralPath $temporaryAccountsPath -Force -ErrorAction SilentlyContinue
         $wroteAccounts = $true
         break
       } catch {
@@ -2539,7 +2540,7 @@ const path = require('path');
     New-Item -ItemType Directory -Path $stagedResourcesDir -ErrorAction Stop | Out-Null
     $baselineResourcesDir = Join-Path $generationBaselineRoot 'resources'
     if (Test-Path -LiteralPath $baselineResourcesDir) {
-      & robocopy.exe $baselineResourcesDir $stagedResourcesDir /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+      & robocopy.exe $baselineResourcesDir $stagedResourcesDir /E /XJ /MT:8 /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS | Out-Null
       if ($LASTEXITCODE -gt 7) {
         throw "Failed to stage existing Windows resources (robocopy $LASTEXITCODE); live installation unchanged. stage=$stagedResourcesDir"
       }
@@ -2763,7 +2764,7 @@ const path = require('path');
       $generationStage = Join-Path $appRoot ('.aglit-deploys\' + $generationId + '.stage')
       New-Item -ItemType Directory -Path $generationStage -ErrorAction Stop | Out-Null
       $excludedResources = @((Join-Path $generationBaselineRoot 'resources'), $liveResourcesDir, $stagedResourcesDir, (Join-Path $appRoot '.aglit-deploys')) + @($previousResourcesToRetire)
-      & robocopy.exe $generationBaselineRoot $generationStage /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NC /NS /XD $excludedResources /XF "$liveResourcesDir.managed-install.lock" | Out-Null
+      & robocopy.exe $generationBaselineRoot $generationStage /E /XJ /MT:8 /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS /XD $excludedResources /XF "$liveResourcesDir.managed-install.lock" | Out-Null
       if ($LASTEXITCODE -gt 7) { throw "Failed to stage the Windows executable and DLLs (robocopy $LASTEXITCODE); serving runtime preserved." }
       [System.IO.Directory]::Move($stagedResourcesDir, (Join-Path $generationStage 'resources'))
       $candidateExe = Join-Path $generationStage (Split-Path -Leaf $exePath)
@@ -3618,7 +3619,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $hostGuestInstallScriptPath -GuestTempPath $guestInstallScriptTemp | Out-Null
     # Health and browser readiness have separate budgets. Reserve time for staging
     # and rollback as well, so remoting cannot interrupt an in-progress recovery.
-    $guestInstallTimeoutSeconds = [Math]::Max(10, $LaunchWaitSeconds) + (2 * $GuestHealthWaitSeconds) + 360
+    # Iris-class guests (12GB) take much longer than Eglit (32GB) to robocopy Electron
+    # resources into an isolated generation stage. Do not SIGTERM that copy.
+    $guestInstallTimeoutSeconds = [Math]::Max(1800, [Math]::Max(10, $LaunchWaitSeconds) + (2 * $GuestHealthWaitSeconds) + 1200)
     $installInvokeOutput = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
       param($scriptPath, $payloadPath)
 
