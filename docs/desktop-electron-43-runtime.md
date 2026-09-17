@@ -67,7 +67,7 @@ sequenceDiagram
   CI->>Guest: Soak and monitor health
 ```
 
-The default canary is managed device `6274c588cc041450`. Do not broaden the
+The default canary is the demo-tagged managed cohort (`--tags canary`, currently Milly). Do not broaden the
 rollout until the canary has:
 
 - completed startup with the expected Electron version and device identity;

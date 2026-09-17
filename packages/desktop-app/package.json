@@ -124,7 +124,7 @@
     "deploy:managed": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label desktop-managed -- node scripts/deploy.js --managed-rollout",
     "deploy:managed:runtime": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label desktop-managed-runtime -- node scripts/deploy.js --managed-rollout --managed-unpacked-runtime-only",
     "deploy:managed:fast": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label desktop-managed-fast -- node scripts/deploy.js --managed-rollout --managed-unpacked-runtime-only --skip-checks --no-pull",
-    "deploy:managed:fast:canary": "pnpm run deploy:managed:fast -- --managed-device 6274c588cc041450",
+    "deploy:managed:fast:canary": "pnpm run deploy:managed:fast -- --tags canary",
     "deploy:managed:fast:linux": "pnpm run deploy:managed:fast -- --os linux",
     "deploy:managed:email-groups:check": "node ../../scripts/deploy/check-managed-email-groups.mjs",
     "deploy:managed:access:add-email": "node ../../scripts/deploy/add-managed-remote-access-email.mjs",

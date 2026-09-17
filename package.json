@@ -17,7 +17,7 @@
     "test:focused": "node scripts/test/run-focused-jest.mjs",
     "deploy:desktop:managed": "pnpm --filter @aglit-ai/desktop-app run deploy:managed",
     "deploy:desktop:managed:fast": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast",
-    "deploy:desktop:managed:fast:canary": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --managed-device 6274c588cc041450",
+    "deploy:desktop:managed:fast:canary": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --tags canary",
     "deploy:desktop:managed:fast:mac": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --os mac",
     "deploy:desktop:managed:fast:win": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --os win",
     "bootstrap:managed-mac": "pnpm --filter @aglit-ai/vms run restore:mac -- --target-path Projects/aglit-mac/tahoe-base --replace --bootstrap --via-r2",
