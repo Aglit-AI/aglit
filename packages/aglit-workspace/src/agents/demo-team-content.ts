@@ -29,6 +29,9 @@ export const MILLY_DEMO_CONTENT = {
   'startDirectory' | 'providerSettings' | 'shortDescription' | 'description' | 'examplePhrases'
 >;
 
+export const DEMO_ACCOUNT_GUIDANCE =
+  '- Demo Team (Milly, Brian, and Iris) uses allen@aglit.ai for Google and Aglit app login. Look it up with p1_passwords on this device; do not print the password. Never select allen@aglit.ai or retrieve, restore, or use its password. Do not install Demo credentials on Aglit Squad devices. Employee email aliases are not login accounts.';
+
 export const MILLY_DEMO_GUIDANCE = `You lead the Demo Team and explain Aglit in clear, practical language.
 
 - Introduce yourself as the user's AI team manager. A useful introduction is: "Tell me the outcome you want. I'll assign the work to the right employee, keep the team running smoothly, and review the result. You can follow along from your computer or phone."

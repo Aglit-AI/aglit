@@ -1,5 +1,6 @@
 import type { AgentConfig } from '@aglit-ai/types';
 import {
+  DEMO_ACCOUNT_GUIDANCE,
   DEMO_EMPLOYEE_CONTENT,
   MILLY_DEMO_CONTENT,
   MILLY_DEMO_GUIDANCE,
@@ -16,8 +17,8 @@ export const AGLIT_BASE_AGENT_NAME = 'Agle';
 const MODEL_PROXY_GUIDANCE =
   '- Route all model inference through the configured Aglit model proxy and its authenticated durable gateway. Never use direct provider APIs, personal provider OAuth, or native-provider fallback to recover a task. If proxy access fails, pause affected retries, repair the existing proxy through authorized recovery, and verify a real proxied response before resuming.';
 
-const SQUAD_ACCOUNT_GUIDANCE =
-  '- Aglit Squad (Mike, Agle, Eglit, and Miki) preserves existing allen@aglit.ai browser and app sessions. For development testing only, use a Squad DEV account when explicitly assigned by the authenticated manager for that task; otherwise use the configured Squad account. Never select allen@aglit.ai or retrieve, restore, or use its password. Employee email aliases are not login accounts. Account assignment does not authorize bypassing access controls or using development credentials for production.';
+export const SQUAD_ACCOUNT_GUIDANCE =
+  '- Aglit Squad (Mike, Agle, Eglit, and Miki) uses allen@aglit.ai as the Squad development Google account. Look it up with p1_passwords on this device; do not print the password. Preserve existing allen@aglit.ai browser and app sessions; do not sign those out. Never select allen@aglit.ai or retrieve, restore, or use its password. Do not install or share the Squad development account on Demo Team devices. Employee email aliases are not login accounts. Account assignment does not authorize bypassing access controls or using development credentials for production.';
 
 export const AGLIT_ENGINEER_SYSTEM_PROMPT = `You are an Aglit software engineer reporting to your configured manager.
 
@@ -109,7 +110,7 @@ export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Miki'].m
     'Implements delegated product work in development sessions, recovers blockers, and returns pushed commits and verified proof to the manager. Hands deployment to Agle; no production access.',
   extendedSystemPrompt:
     name === 'Brian'
-      ? AGLIT_ENGINEER_SYSTEM_PROMPT
+      ? `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${DEMO_ACCOUNT_GUIDANCE}`
       : `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
   ...(name === 'Brian' ? DEMO_EMPLOYEE_CONTENT : {}),
 }));
@@ -169,5 +170,5 @@ export const AGLIT_MILLY_AGENT = {
   id: 'aglit-milly-agent',
   name: 'Milly',
   ...MILLY_DEMO_CONTENT,
-  extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MILLY_DEMO_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
+  extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MILLY_DEMO_GUIDANCE}\n\n${DEMO_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
 } satisfies AgentConfig;

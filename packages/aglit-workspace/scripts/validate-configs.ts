@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { AGLIT_AGLIT_PACKAGE, AGLIT_BASE_SYSTEM_PROMPT } from '../src/index.ts';
+import { AGLIT_AGLIT_PACKAGE } from '../src/index.ts';
 import {
   AGLIT_ENGINEER_SYSTEM_PROMPT,
   MANAGER_RELIABILITY_GUIDANCE,
+  SQUAD_ACCOUNT_GUIDANCE,
 } from '../src/agents/aglit-agle-agent.ts';
+import { DEMO_ACCOUNT_GUIDANCE } from '../src/agents/demo-team-content.ts';
 
 function run(): void {
   const { resources } = AGLIT_AGLIT_PACKAGE;
@@ -59,10 +61,37 @@ function run(): void {
   }
   assert.ok(!assignments.some(entry => entry.agentId === 'aglit-lucas-agent'));
   assert.equal(resources.employeeTeams?.length, 2);
-  assert.equal(
-    agent?.extendedSystemPrompt,
-    `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MANAGER_RELIABILITY_GUIDANCE}`
-  );
+  const squadAgentIds = [
+    'aglit-mike-agent',
+    'aglit-agle-agent',
+    'aglit-eglit-agent',
+    'aglit-miki-agent',
+  ];
+  const demoAgentIds = ['aglit-milly-agent', 'aglit-brian-agent'];
+  for (const agentId of squadAgentIds) {
+    const prompt =
+      resources.agents.find(candidate => candidate.id === agentId)?.extendedSystemPrompt ?? '';
+    assert.ok(
+      prompt.includes(SQUAD_ACCOUNT_GUIDANCE),
+      `${agentId} must use the Squad development account.`
+    );
+    assert.ok(
+      !prompt.includes(DEMO_ACCOUNT_GUIDANCE),
+      `${agentId} must not receive Demo account credentials guidance.`
+    );
+  }
+  for (const agentId of demoAgentIds) {
+    const prompt =
+      resources.agents.find(candidate => candidate.id === agentId)?.extendedSystemPrompt ?? '';
+    assert.ok(
+      prompt.includes(DEMO_ACCOUNT_GUIDANCE),
+      `${agentId} must use the Demo Google account.`
+    );
+    assert.ok(
+      !prompt.includes(SQUAD_ACCOUNT_GUIDANCE),
+      `${agentId} must not receive Squad development-account guidance.`
+    );
+  }
   for (const managerId of ['aglit-mike-agent', 'aglit-milly-agent']) {
     assert.ok(
       resources.agents
