@@ -2,7 +2,7 @@ import type {
   HomeBackgroundPersonalization,
   HomeMusicPersonalization,
   HomePersonalization,
-} from '@aglit-ai/types';
+} from './homePersonalizationSourceDisplay';
 import type { LucideIcon } from 'lucide-react-native';
 import { Music4, Newspaper, Sparkles } from 'lucide-react-native';
 

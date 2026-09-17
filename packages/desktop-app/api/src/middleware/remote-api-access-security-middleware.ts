@@ -7,12 +7,7 @@ import {
   PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM,
   PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER,
 } from '@aglit-ai/public-api-client';
-import {
-  EncryptionKeyAlgorithm,
-  HOME_PERSONALIZATION_SESSION_ID,
-  RemoteClientSession,
-  matchRoute,
-} from '@aglit-ai/types';
+import { EncryptionKeyAlgorithm, RemoteClientSession, matchRoute } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import registeredDeviceCatalogSource from '../../../../public-api/src/worker/registered-device-catalog.json';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
@@ -37,10 +32,6 @@ import {
   getManagedWorkspaceDeviceAssignments,
   resolveManagedWorkspacePrimaryAgentId,
 } from '../services/workspace/workspace-service';
-import {
-  DEFAULT_HOME_PERSONALIZATION_SCOPE_ID,
-  HOME_PERSONALIZATION_REFERENCE_SCOPE_PREFIX,
-} from '../utils/home-personalization-scope';
 import {
   verifyRemoteWorkerEmailIdentity,
   verifyRemoteWorkerIdentity,
@@ -322,39 +313,6 @@ const extractExplicitBodyAgentId = (req: RemoteAccessRequest): string | null => 
   }
   return sanitizeAgentIdCandidate((body as { agentId?: unknown }).agentId);
 };
-
-function isHomePersonalizationScopeId(agentId: string): boolean {
-  return (
-    agentId === DEFAULT_HOME_PERSONALIZATION_SCOPE_ID ||
-    agentId.startsWith(HOME_PERSONALIZATION_REFERENCE_SCOPE_PREFIX)
-  );
-}
-
-function isHomePersonalizationSessionAssetRequest(
-  req: SubdomainRequest,
-  agentId: string,
-  mode: RemoteAccessSecurityMode
-): boolean {
-  if (mode !== 'remote' || !isHomePersonalizationScopeId(agentId)) {
-    return false;
-  }
-
-  const rawPath = typeof req.path === 'string' ? req.path.trim() : '';
-  if (!rawPath) {
-    return false;
-  }
-
-  const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-  const segments = normalizedPath.split('/').filter(Boolean);
-  if (segments.length < 2) {
-    return false;
-  }
-
-  return (
-    segments[0] === agentId &&
-    decodeURIComponent(segments[1] ?? '').trim() === HOME_PERSONALIZATION_SESSION_ID
-  );
-}
 
 function extractRemoteUserEmail(req: SubdomainRequest): string | null {
   for (const header of REMOTE_USER_EMAIL_HEADERS) {
@@ -1479,20 +1437,10 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
       }
 
-      const isHomePersonalizationAssetScope =
-        agentId && isHomePersonalizationSessionAssetRequest(req, agentId, mode);
-
       // Step 2: Get agent config (with caching)
-      let agent =
-        agentId && !isHomePersonalizationAssetScope ? await getCachedAgentConfig(agentId) : null;
+      let agent = agentId ? await getCachedAgentConfig(agentId) : null;
 
-      if (
-        agentId &&
-        !agent &&
-        !isHomePersonalizationAssetScope &&
-        mode === 'remote' &&
-        requestedWorkspaceId
-      ) {
+      if (agentId && !agent && mode === 'remote' && requestedWorkspaceId) {
         try {
           const managedWorkspaceAgent = await resolveManagedWorkspaceAgentConfig(
             agentId,
@@ -1513,13 +1461,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
       }
 
-      if (
-        agentId &&
-        !agent &&
-        !isHomePersonalizationAssetScope &&
-        mode === 'remote' &&
-        requestedWorkspaceId
-      ) {
+      if (agentId && !agent && mode === 'remote' && requestedWorkspaceId) {
         try {
           const workspaceResources = await loadChatResources(agentId);
           if (workspaceResources?.fullAgentConfig) {
@@ -1537,7 +1479,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
       }
 
-      if (agentId && !agent && !isHomePersonalizationAssetScope) {
+      if (agentId && !agent) {
         console.warn(`⚠️ [RemoteAccessSec] [${requestId}] Agent not found: ${agentId}`);
         return res.status(404).json({
           error: 'Not Found',
@@ -2198,9 +2140,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       }
 
       // Step 5: Attach agent info to request and proceed
-      if (agentId && (agent || isHomePersonalizationAssetScope)) {
+      if (agentId && agent) {
         req.agentId = agentId;
-        req.agent = agent ?? { id: agentId, syntheticHomePersonalizationScope: true };
+        req.agent = agent;
         // Also set resolvedAgent for handlers that expect it (like session-live-streams)
         // Use agentId as subdomainHash since we resolved via query param not subdomain
         req.resolvedAgent = { agentId, subdomainHash: agentId, isVerified: true };

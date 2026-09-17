@@ -1,5 +1,4 @@
 // Additional system request components - inline for efficiency
-import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
@@ -30,7 +29,6 @@ import {
   XCircle,
 } from 'lucide-react';
 
-import { SecureImage } from '../../../../shared/SecureMedia';
 import {
   ExecuteToolsBatchIcons,
   buildExecuteToolsBatchIconItems,
@@ -135,87 +133,6 @@ const extractToolScript = (args: Record<string, unknown>): string | null => {
     value => typeof value === 'string' && value.trim().length > 0
   );
   return typeof firstScript === 'string' ? firstScript : null;
-};
-
-const toNonEmptyString = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-
-const inferMediaTypeFromPath = (path: string | null): 'image' | 'video' | null => {
-  if (!path) {
-    return null;
-  }
-  const normalized = path.toLowerCase();
-  if (/\.(mp4|mov|webm|m4v|avi)($|[?#])/.test(normalized)) {
-    return 'video';
-  }
-  if (/\.(png|jpe?g|webp|gif|bmp|svg|heic|heif|avif)($|[?#])/.test(normalized)) {
-    return 'image';
-  }
-  return null;
-};
-
-type UpdateHomeBackgroundPreview = {
-  src: string | null;
-  mediaType: 'image' | 'video';
-  additionalItemCount: number;
-};
-
-const resolveUpdateHomeBackgroundPreview = ({
-  args,
-  agentId,
-  sessionId,
-}: Pick<
-  ToolRequestProps,
-  'args' | 'agentId' | 'sessionId'
->): UpdateHomeBackgroundPreview | null => {
-  const items = Array.isArray(args.items) ? args.items : [];
-  if (items.length === 0) {
-    return null;
-  }
-
-  const firstItem =
-    items.find(item => item && typeof item === 'object') ?? (items[0] as Record<string, unknown>);
-  if (!firstItem || typeof firstItem !== 'object') {
-    return null;
-  }
-
-  const record = firstItem as Record<string, unknown>;
-  const filePath = toNonEmptyString(record.filePath);
-  const thumbnailFilePath = toNonEmptyString(record.thumbnailFilePath);
-  const assetUrl = toNonEmptyString(record.assetUrl);
-  const declaredMediaType = toNonEmptyString(record.mediaType)?.toLowerCase();
-  const mediaType =
-    declaredMediaType === 'video'
-      ? 'video'
-      : declaredMediaType === 'image'
-        ? 'image'
-        : (inferMediaTypeFromPath(thumbnailFilePath ?? filePath ?? assetUrl) ?? 'image');
-
-  const hostFileContext =
-    typeof agentId === 'string' &&
-    agentId.trim().length > 0 &&
-    typeof sessionId === 'string' &&
-    sessionId.trim().length > 0
-      ? { agentId: agentId.trim(), sessionId: sessionId.trim() }
-      : undefined;
-
-  const resolvedSrc =
-    resolveSessionAssetSrc([thumbnailFilePath, filePath, assetUrl], { hostFileContext }) ??
-    thumbnailFilePath ??
-    filePath ??
-    assetUrl ??
-    null;
-
-  return {
-    src: resolvedSrc,
-    mediaType,
-    additionalItemCount: Math.max(0, items.length - 1),
-  };
 };
 
 // p1_system respond_to_user
@@ -679,42 +596,10 @@ export const CreateOrUpdateAgentRequest = memo(({ args }: ToolRequestProps) => {
 CreateOrUpdateAgentRequest.displayName = 'CreateOrUpdateAgentRequest';
 
 // p1_system_update_system
-export const UpdateSystemRequest = memo(({ args, agentId, sessionId }: ToolRequestProps) => {
+export const UpdateSystemRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
-  const isUpdateHomeBackground = action === 'update_home_background';
-  const backgroundPreview = isUpdateHomeBackground
-    ? resolveUpdateHomeBackgroundPreview({ args, agentId, sessionId })
-    : null;
-
-  if (isUpdateHomeBackground) {
-    return (
-      <div className="space-y-1.5">
-        <RequestHeader title="Update Home Background" reason={reason} />
-        {backgroundPreview?.src ? (
-          <div className="overflow-hidden rounded-lg border border-slate-700/60 bg-slate-950/70">
-            {backgroundPreview.mediaType === 'video' ? (
-              <video
-                src={backgroundPreview.src}
-                className="h-auto max-h-[200px] w-full object-contain bg-slate-950"
-                muted
-                playsInline
-                controls
-              />
-            ) : (
-              <SecureImage
-                src={backgroundPreview.src}
-                alt="New home background preview"
-                className="h-auto max-h-[200px] w-full object-contain bg-slate-950"
-                loading="lazy"
-              />
-            )}
-          </div>
-        ) : null}
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-2">

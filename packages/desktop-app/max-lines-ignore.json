@@ -172,7 +172,6 @@
   "src/components/chat/dialog/AgentMemoryDialog.tsx",
   "src/components/chat/dialog/ChatDialog.tsx",
   "src/components/chat/dialog/DesktopChatHeader.tsx",
-  "src/components/chat/dialog/HomePersonalizationPanel.tsx",
   "src/components/chat/dialog/useChatDialogController.ts",
   "src/components/chat/dialog/useChatInputStream.ts",
   "src/components/chat/dialog/useLiveStreamUI.ts",

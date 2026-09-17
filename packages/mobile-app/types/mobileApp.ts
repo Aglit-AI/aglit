@@ -1,5 +1,5 @@
 import type { components } from '@aglit-ai/types';
-import type { ChatModeParam, HomePersonalization, SessionConversation } from '@aglit-ai/types';
+import type { ChatModeParam, SessionConversation } from '@aglit-ai/types';
 
 export type HomeScopeKind = 'all' | 'team' | 'organization' | 'company';
 
@@ -46,7 +46,6 @@ export type MobileChatLandingFeedTaskItem = {
 export type MobileChatLandingFeedResponse = {
   success?: boolean;
   useWorkspaceTaskRailOnly?: boolean;
-  personalization?: HomePersonalization | null;
   taskItems?: MobileChatLandingFeedTaskItem[];
 };
 

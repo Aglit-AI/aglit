@@ -205,9 +205,6 @@ const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
   'respond_to_user',
   'request_user_input',
   'set_chat_title',
-  'get_home_background_history',
-  'get_current_home_background',
-  'get_home_backgrounds',
   'view_action_input_schema',
   'view_tool_result',
   'list_tools',
@@ -12237,14 +12234,6 @@ export class AgentManagementService {
       return true;
     }
     if (toolName === 'p1_system' && action === 'view_tool_result') {
-      return true;
-    }
-    if (
-      toolName === 'p1_system' &&
-      (action === 'get_home_background_history' ||
-        action === 'get_current_home_background' ||
-        action === 'get_home_backgrounds')
-    ) {
       return true;
     }
     if (toolName === 'p1_custom' && (action === 'describe' || action === 'get_schema')) {

@@ -185,7 +185,6 @@ export * from './message-types';
 // Computer metrics types
 export * from './computer-metrics-types';
 export * from './aglit-widget-types';
-export * from './home-personalization';
 export * from './personalization-inspirations';
 export * from './local-dev-origins';
 export * from './mobile-remote-route-types';

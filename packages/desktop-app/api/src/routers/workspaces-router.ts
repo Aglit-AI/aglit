@@ -24,15 +24,10 @@ import {
   createRemotePackageArtifactZip,
   resolveRemoteZipPackageRoots,
 } from '../services/package/remote-workspace-package-cache';
-import { PersonalizationService } from '../services/home/personalization-service';
 import { TaskService } from '../services/task/task-service';
 import { LocalToolsProviderService } from '../services/tool/local-tools-provider-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
-import {
-  buildHomePersonalizationScopeId,
-  DEFAULT_HOME_PERSONALIZATION_SCOPE_ID,
-} from '../utils/home-personalization-scope';
 import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-admin';
 import { createDesktopPublicApiClient } from '../utils/public-api-client';
 import { resolveToolIcon } from '@aglit-ai/types';
@@ -6458,56 +6453,13 @@ export function createWorkspaceRouter(
       container.registerInstance('FileStorageManager', storageManager);
     }
   }
-  const personalizationService = container.resolve(PersonalizationService);
   const taskService = container.resolve(TaskService);
-  const DEFAULT_WORKSPACE_ROUTE_ID = 'default';
 
   const baseRouter = new BaseRouter({
     ...config,
     prefix: config?.prefix ?? 'workspaces',
     vmProxyDefault: false,
   });
-
-  const workspaceHomePersonalizationHandler = async (req: Request, res: Response) => {
-    const workspaceId = (req.params.workspaceId || '').trim();
-    if (!workspaceId) {
-      res.status(400).json({
-        success: false,
-        personalization: null,
-        error: 'workspaceId is required.',
-      });
-      return;
-    }
-
-    const explicitScopeId =
-      typeof req.query?.scopeId === 'string' && req.query.scopeId.trim().length > 0
-        ? req.query.scopeId.trim()
-        : '';
-    const normalizedWorkspaceId = workspaceId.toLowerCase();
-    const scopeId =
-      explicitScopeId ||
-      (normalizedWorkspaceId === DEFAULT_WORKSPACE_ROUTE_ID || normalizedWorkspaceId === 'personal'
-        ? DEFAULT_HOME_PERSONALIZATION_SCOPE_ID
-        : buildHomePersonalizationScopeId(workspaceId));
-
-    try {
-      const personalization = await personalizationService.read(scopeId);
-      res.json({
-        success: true,
-        scopeId,
-        workspaceId,
-        personalization,
-      });
-    } catch (error) {
-      res.status(500).json({
-        success: false,
-        scopeId,
-        workspaceId,
-        personalization: null,
-        error: error instanceof Error ? error.message : 'Failed to load home personalization.',
-      });
-    }
-  };
 
   const workspaceRailFeedHandler = async (req: Request, res: Response) => {
     const workspaceId = (req.params.workspaceId || '').trim();
@@ -6516,20 +6468,14 @@ export function createWorkspaceRouter(
         success: false,
         scopeId: '',
         workspaceId: '',
-        personalization: null,
         taskItems: [],
         error: 'workspaceId is required.',
       });
       return;
     }
 
-    const scopeId = buildHomePersonalizationScopeId(workspaceId);
-
     try {
-      const [personalization, snapshot] = await Promise.all([
-        personalizationService.read(scopeId),
-        getManagedResourcesSnapshot(storageManager, { bustCache: true }),
-      ]);
+      const snapshot = await getManagedResourcesSnapshot(storageManager, { bustCache: true });
       const scopedTasks = snapshot.tasks.filter(entry => entry.source.workspaceId === workspaceId);
       const taskItems = scopedTasks.map(entry => {
         const task = entry.task;
@@ -6550,7 +6496,6 @@ export function createWorkspaceRouter(
       });
       console.log('[workspace rail feed] resolved task items', {
         workspaceId,
-        scopeId,
         snapshotTaskCount: snapshot.tasks.length,
         scopedTaskCount: scopedTasks.length,
         sampleTaskItems: taskItems.slice(0, 5).map(item => ({
@@ -6562,18 +6507,16 @@ export function createWorkspaceRouter(
 
       res.json({
         success: true,
-        scopeId,
+        scopeId: workspaceId,
         workspaceId,
         useWorkspaceTaskRailOnly: true,
-        personalization,
         taskItems,
       });
     } catch (error) {
       res.status(500).json({
         success: false,
-        scopeId,
+        scopeId: workspaceId,
         workspaceId,
-        personalization: null,
         taskItems: [],
         error: error instanceof Error ? error.message : 'Failed to load rail feed.',
       });
@@ -7628,16 +7571,6 @@ export function createWorkspaceRouter(
           },
         });
       },
-    },
-    {
-      path: '/:workspaceId/home-personalization',
-      method: 'GET',
-      handler: workspaceHomePersonalizationHandler,
-    },
-    {
-      path: '/:workspaceId/home-personalization',
-      method: 'GET',
-      handler: workspaceHomePersonalizationHandler,
     },
     {
       path: '/:workspaceId/rail-feed',

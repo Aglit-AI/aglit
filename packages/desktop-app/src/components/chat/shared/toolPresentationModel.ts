@@ -55,9 +55,6 @@ const formatOperationLabel = (operation: string): string => {
   if (normalizedOperation === 'get_random_photos') {
     return 'View Random Photos';
   }
-  if (normalizedOperation === 'get_home_background_history') {
-    return 'Get Home Backgrounds';
-  }
 
   return operation
     .replace(/_/g, ' ')
@@ -327,16 +324,6 @@ export const resolveToolAppIcon = (
       isPhotosToolNameForDebug(pendingApproval?.tool?.name));
   const args = toRecord(execution.arguments);
   const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
-  const normalizedExecutionToolName = normalizeToolIdentifier(execution.toolName);
-  const isUpdateHomeBackgroundAction =
-    action === 'update_home_background' ||
-    resolvedToolId === 'p1_system_update_home_background' ||
-    normalizedExecutionToolName === 'p1_system_update_home_background';
-  const isSystemActionContext =
-    resolvedToolId === 'p1_system' || resolvedToolId === 'p1_system_update_home_background';
-  if (isSystemActionContext && isUpdateHomeBackgroundAction) {
-    return '/logo.png';
-  }
   if (shouldPreferCoreToolGlyph(resolvedToolId) || shouldPreferCoreToolGlyph(execution.toolName)) {
     return null;
   }

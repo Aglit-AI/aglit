@@ -58,13 +58,6 @@ p1_system:
       - $ref: ./end_audio_recording.yaml#/$defs/P1SystemEndAudioRecordingInput
       - $ref: ./transcribe_audio.yaml#/$defs/P1SystemTranscribeAudioInput
       - $ref: ./play_video.yaml#/$defs/P1SystemPlayVideoInput
-      - $ref: ./update_home_background.yaml#/$defs/P1SystemUpdateHomeBackgroundInput
-      - $ref: ./remove_home_background.yaml#/$defs/P1SystemRemoveHomeBackgroundInput
-      - $ref: ./get_home_background_history.yaml#/$defs/P1SystemGetHomeBackgroundHistoryInput
-      - $ref: ./get_current_home_background.yaml#/$defs/P1SystemGetCurrentHomeBackgroundInput
-      - $ref: ./update_home_music.yaml#/$defs/P1SystemUpdateHomeMusicInput
-      - $ref: ./remove_home_music.yaml#/$defs/P1SystemRemoveHomeMusicInput
-      - $ref: ./update_home_theme.yaml#/$defs/P1SystemUpdateHomeThemeInput
     discriminator:
       propertyName: action
       mapping:
@@ -105,13 +98,6 @@ p1_system:
         end_audio_recording: ./end_audio_recording.yaml#/$defs/P1SystemEndAudioRecordingInput
         transcribe_audio: ./transcribe_audio.yaml#/$defs/P1SystemTranscribeAudioInput
         play_video: ./play_video.yaml#/$defs/P1SystemPlayVideoInput
-        update_home_background: ./update_home_background.yaml#/$defs/P1SystemUpdateHomeBackgroundInput
-        remove_home_background: ./remove_home_background.yaml#/$defs/P1SystemRemoveHomeBackgroundInput
-        get_home_background_history: ./get_home_background_history.yaml#/$defs/P1SystemGetHomeBackgroundHistoryInput
-        get_current_home_background: ./get_current_home_background.yaml#/$defs/P1SystemGetCurrentHomeBackgroundInput
-        update_home_music: ./update_home_music.yaml#/$defs/P1SystemUpdateHomeMusicInput
-        remove_home_music: ./remove_home_music.yaml#/$defs/P1SystemRemoveHomeMusicInput
-        update_home_theme: ./update_home_theme.yaml#/$defs/P1SystemUpdateHomeThemeInput
   outputSchema:
     oneOf:
       - $ref: ./speak.yaml#/$defs/P1SystemSpeakOutput
@@ -150,12 +136,5 @@ p1_system:
       - $ref: ./list_speech_clips.yaml#/$defs/P1SystemListSpeechClipsOutput
       - $ref: ./view_tool_result.yaml#/$defs/P1SystemViewToolResultOutput
       - $ref: ./play_video.yaml#/$defs/P1SystemPlayVideoOutput
-      - $ref: ./update_home_background.yaml#/$defs/P1SystemUpdateHomeBackgroundOutput
-      - $ref: ./remove_home_background.yaml#/$defs/P1SystemRemoveHomeBackgroundOutput
-      - $ref: ./get_home_background_history.yaml#/$defs/P1SystemGetHomeBackgroundHistoryOutput
-      - $ref: ./get_current_home_background.yaml#/$defs/P1SystemGetCurrentHomeBackgroundOutput
-      - $ref: ./update_home_music.yaml#/$defs/P1SystemUpdateHomeMusicOutput
-      - $ref: ./remove_home_music.yaml#/$defs/P1SystemRemoveHomeMusicOutput
-      - $ref: ./update_home_theme.yaml#/$defs/P1SystemUpdateHomeThemeOutput
     discriminator:
       propertyName: action
