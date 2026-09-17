@@ -6,8 +6,9 @@ export const resolveDesktopControlBannerTopClassName = (mobileClient: boolean): 
 
 export const resolveDesktopControlBannerPointerEventsClassName = (input: {
   canTakeControl: boolean;
+  hasActionCta?: boolean;
 }): 'pointer-events-auto' | 'pointer-events-none' =>
-  input.canTakeControl ? 'pointer-events-auto' : 'pointer-events-none';
+  input.canTakeControl || input.hasActionCta ? 'pointer-events-auto' : 'pointer-events-none';
 
 export const shouldRequestDesktopControlForActivation = (input: {
   phase: 'click' | 'pointer-down' | 'touch-start';

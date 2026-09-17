@@ -55,12 +55,6 @@ import {
   getManagedWorkspaceDeviceAssignments,
   getManagedWorkspaceAgent,
 } from '../../../../workspace/workspace-service';
-import {
-  executeEmployeeTaskOperation,
-  listManagedEmployees,
-  type EmployeeTaskReference,
-} from '../../../../devices/employee-task-dispatch';
-import { scopeEmployeeTaskResult } from '../../../../devices/employee-task-result';
 import { delegatedTaskExecution } from '../../../../devices/canonical-employee-task';
 import { assertEmployeeTaskBinding } from '../../../../devices/employee-task-binding';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
@@ -729,7 +723,7 @@ export class TaskTool extends BaseTool {
         !context?.employeeTaskDelegation &&
         context?.agentId &&
         context.sessionId &&
-        !['get', 'get_run', 'list', 'list_runs', 'list_employees', 'get_active_count'].includes(
+        !['get', 'get_run', 'list', 'list_runs', 'get_active_count'].includes(
           action
         )
       ) {
@@ -743,10 +737,15 @@ export class TaskTool extends BaseTool {
           const employee = assignments.find(entry => entry.agentId === context.agentId);
           if (employee?.managerEmployeeId) {
             return this.createErrorResult(
-              'Task management belongs to your manager. Report progress on the assigned task instead.'
+              'Local task management belongs to your manager. Report progress on the assigned task. Roster and teammate follow-ups use p1_employee.'
             );
           }
         }
+      }
+      if (action === 'list_employees' || args.employee_id !== undefined) {
+        return this.createErrorResult(
+          'Employee roster and delegation moved to p1_employee. Use p1_employee action="list" for the roster, and p1_employee with employee_id for create/continue/run/get on another laptop. p1_task is local tasks only.'
+        );
       }
       if (
         !context?.employeeTaskDelegation &&
@@ -788,16 +787,6 @@ export class TaskTool extends BaseTool {
             args = { ...args, employee_id: task.delegatedExecution.employeeId };
           }
         }
-      }
-      if (args.employee_id !== undefined) {
-        const result = await executeEmployeeTaskOperation(args, context);
-        const reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
-        if (!reference || !context?.agentId) throw new Error('Delegated task receipt is missing');
-        const managerTask = await this.taskService.getTaskForExecution(
-          reference.delegation.employeeTaskId
-        );
-        if (!managerTask) throw new Error('Canonical manager task is unavailable');
-        return scopeEmployeeTaskResult(result, reference, managerTask, context.agentId);
       }
       if (context?.employeeTaskDelegation) {
         const delegation = context.employeeTaskDelegation;
@@ -862,7 +851,24 @@ export class TaskTool extends BaseTool {
                 (args.run_id === undefined || args.run_id === entry.id) &&
                 (args.session_id === undefined || args.session_id === entry.chatSessionId)
             );
-            if (typeof run?.chatSessionId !== 'string' || !run.chatSessionId)
+            const fallbackSessionId =
+              (typeof run?.chatSessionId === 'string' && run.chatSessionId) ||
+              parseOptionalNonEmptyString(args.session_id) ||
+              getTaskChatSessionIdForOutput(task);
+            if (action === 'continue' && !fallbackSessionId) {
+              return await this.runTask({
+                ...args,
+                action: 'run',
+                taskId: task.id,
+                message:
+                  parseOptionalNonEmptyString(
+                    (args as Record<string, unknown>).employee_instructions
+                  ) ??
+                  parseOptionalNonEmptyString(args.message) ??
+                  parseOptionalNonEmptyString(args.objective),
+              });
+            }
+            if (typeof fallbackSessionId !== 'string' || !fallbackSessionId)
               return this.createErrorResult(
                 'The delegated task has no matching existing run session'
               );
@@ -903,8 +909,8 @@ export class TaskTool extends BaseTool {
               const continued = await container
                 .resolve(TaskSchedulerService)
                 .continueTaskRun(task, {
-                  sessionId: run.chatSessionId,
-                  runId: run.id,
+                  sessionId: fallbackSessionId,
+                  ...(run?.id ? { runId: run.id } : {}),
                   message,
                   focus: args.focus === true,
                   author: { kind: 'agent', id: manager.agentId, displayName: managerProfile.name },
@@ -916,7 +922,7 @@ export class TaskTool extends BaseTool {
                   decision: continued ? 'continued' : 'needs_review',
                   candidates: [],
                   selectedTaskId: task.id,
-                  selectedChatSessionId: run.chatSessionId,
+                  selectedChatSessionId: fallbackSessionId,
                   followUpQueued: Boolean(continued),
                   task: await this.taskService.getTaskForExecution(task.id),
                   ...(continued ? { runId: continued.runId } : {}),
@@ -927,8 +933,8 @@ export class TaskTool extends BaseTool {
               );
             }
             // The control request's audit session is never the employee task run.
-            args.session_id = run.chatSessionId;
-            args.run_id = run.id;
+            args.session_id = fallbackSessionId;
+            if (run?.id) args.run_id = run.id;
           }
         } else if (action !== 'create') {
           return this.createErrorResult('The delegated employee task has not been created');
@@ -974,14 +980,6 @@ export class TaskTool extends BaseTool {
 
       // Exhaustive switch ensures all actions are handled
       switch (typedAction) {
-        case 'list_employees':
-          return this.createSuccessResult(
-            await listManagedEmployees(
-              context,
-              typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
-              args.include_capacity === true
-            )
-          );
         case 'create':
           return await this.createTask(scopedArgs);
         case 'create_ephemeral_browser_link_task':

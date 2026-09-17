@@ -74,6 +74,45 @@ describe('persisted task definition contract', () => {
     });
   });
 
+  it('rewrites legacy manager p1_task run+employee_id sequences to p1_employee', () => {
+    const legacy = {
+      id: 'et-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      ticketId: 'AGLI-103',
+      name: 'Restore command output',
+      status: 'paused',
+      trigger: [{ type: 'time', frequency: 'once', startDate: '2026-09-16T00:00:00.000Z' }],
+      sequence: {
+        tool: {
+          id: 'delegate-et-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          type: 'call-tool',
+          config: {
+            agentId: 'aglit-mike-agent',
+            toolId: 'p1_task',
+            arguments: {
+              action: 'run',
+              employee_id: 'employee-ecc0ab8810cb1ebf',
+              taskId: 'et-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            },
+          },
+        },
+      },
+      createdAt: '2026-09-16T00:00:00.000Z',
+      updatedAt: '2026-09-16T00:00:00.000Z',
+      schemaVersion: 1,
+    };
+
+    const admission = migrateAndValidatePersistedTaskDefinition(legacy);
+
+    expect(admission.accepted).toBe(true);
+    if (!admission.accepted) return;
+    expect(admission.task.sequence.tool.config.toolId).toBe('p1_employee');
+    expect(admission.task.sequence.tool.config.arguments).toEqual({
+      action: 'run',
+      employee_id: 'employee-ecc0ab8810cb1ebf',
+      taskId: 'et-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    });
+  });
+
   it('does not stamp v1 when migrated arguments fail the generated action schema', () => {
     const admission = migrateAndValidatePersistedTaskDefinition(
       baseTask({

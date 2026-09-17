@@ -183,7 +183,7 @@ export async function ensureCanonicalManagerTask(
             label: 'Run delegated task',
             description: 'Run the existing execution on the assigned employee.',
             config: {
-              toolId: 'p1_task',
+              toolId: 'p1_employee',
               agentId: managerAgentId,
               arguments: {
                 action: 'run',

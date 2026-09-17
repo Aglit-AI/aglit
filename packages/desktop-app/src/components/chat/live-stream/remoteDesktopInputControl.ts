@@ -306,3 +306,32 @@ export const resolveRemoteDesktopControlBanner = (input: {
   }
   return { showTakeControl: false, warning: null };
 };
+
+export const DEMO_DEVICE_SENSITIVE_INFO_WARNING =
+  "Don't enter sensitive information on this demo device.";
+export const DEMO_DEVICE_HIRE_TEAM_CTA_LABEL = 'Ask Milly about hiring a team';
+export const DEMO_DEVICE_WARNING_DURATION_MS = 8_000;
+
+export type PrimaryDesktopStreamBanner = {
+  showTakeControl: boolean;
+  warning: string | null;
+  showAskMillyCta: boolean;
+};
+
+export const resolvePrimaryDesktopStreamBanner = (input: {
+  canTakeControl: boolean;
+  connected: boolean;
+  state?: RemoteDesktopInputControlUiState;
+  isDemoComputer: boolean;
+  demoWarningVisible: boolean;
+}): PrimaryDesktopStreamBanner => {
+  const control = resolveRemoteDesktopControlBanner(input);
+  if (input.isDemoComputer && input.demoWarningVisible) {
+    return {
+      warning: DEMO_DEVICE_SENSITIVE_INFO_WARNING,
+      showTakeControl: false,
+      showAskMillyCta: true,
+    };
+  }
+  return { ...control, showAskMillyCta: false };
+};

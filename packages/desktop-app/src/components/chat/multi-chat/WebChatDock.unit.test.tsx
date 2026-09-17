@@ -1,4 +1,4 @@
-import { useLayoutEffect } from 'react';
+import { type ReactNode, useLayoutEffect } from 'react';
 
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 
@@ -16,9 +16,38 @@ let mockCachedConversation: Record<string, unknown> | undefined = { messages: [{
 let mockStoredAgentName = 'Agent';
 const mockUpdateConversation = jest.fn();
 const mockMarkConversationHydrated = jest.fn();
-let mockChatParticipants: Array<{ agentId: string; displayName: string; isActive?: boolean }> = [];
+let mockChatParticipants: Array<{
+  agentId: string;
+  deviceId: string;
+  sessionId: string;
+  displayName: string;
+  desktopLabel: string;
+  thumbnailUri?: string;
+  isActive?: boolean;
+}> = [];
+const mockSelectParticipant = jest.fn();
 jest.mock('../live-stream/useAssignedStreamDevices', () => ({
-  useAssignedStreamDevices: () => ({ participants: mockChatParticipants }),
+  useAssignedStreamDevices: () => ({
+    participants: mockChatParticipants,
+    selectedParticipant: mockChatParticipants[0] ?? null,
+    selectParticipant: mockSelectParticipant,
+  }),
+}));
+jest.mock('../live-stream/CollapsedStreamPreview', () => ({
+  CollapsedStreamPreview: (props: {
+    displayName?: string | null;
+    deviceId?: string | null;
+    onExpand?: () => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="mini-chat-desktop-thumbnail"
+      data-device-id={props.deviceId}
+      onClick={() => props.onExpand?.()}
+    >
+      {props.displayName}
+    </button>
+  ),
 }));
 
 jest.mock('../dialog/ChatDialog', () => ({
@@ -28,6 +57,7 @@ jest.mock('../dialog/ChatDialog', () => ({
     layout?: string;
     onAutoLaunchComplete?: () => void;
     suppressPublicStreamPane?: boolean;
+    additionalStreamPreview?: ReactNode;
     windowed?: boolean;
     preserveLiveStreamOnPresentationChange?: boolean;
   }) => {
@@ -46,9 +76,11 @@ jest.mock('../dialog/ChatDialog', () => ({
         data-testid="chat-dialog-probe"
         data-layout={props.layout}
         data-stream-pane-suppressed={String(props.suppressPublicStreamPane)}
+        data-has-desktop-thumbnails={String(Boolean(props.additionalStreamPreview))}
         data-windowed={String(props.windowed)}
         data-preserve-stream={String(props.preserveLiveStreamOnPresentationChange)}
       >
+        {props.additionalStreamPreview}
         <video data-testid="stream-video-probe" />
       </div>
     );
@@ -138,8 +170,43 @@ describe('WebChatDock presentation handoff', () => {
     mockCachedConversation = { messages: [{}] };
     mockStoredAgentName = 'Agent';
     mockChatParticipants = [];
+    mockSelectParticipant.mockReset();
     window.sessionStorage.clear();
     useRemoteNewChatLaunchStore.setState({ pendingBySessionId: {} });
+  });
+
+  it('shows employee desktop thumbnails in mini chats and expands the selected employee', () => {
+    mockConversation = { messages: [{}] };
+    mockChatParticipants = [
+      {
+        agentId: 'agent-1',
+        deviceId: 'device-1',
+        sessionId: 'session-1',
+        displayName: 'Milly',
+        desktopLabel: 'Milly’s computer',
+        thumbnailUri: '/thumb-milly.png',
+      },
+      {
+        agentId: 'agent-2',
+        deviceId: 'device-2',
+        sessionId: 'session-2',
+        displayName: 'Brian',
+        desktopLabel: 'Brian’s computer',
+        thumbnailUri: '/thumb-brian.png',
+      },
+    ];
+    const onExpand = jest.fn();
+    const { getByTestId, getAllByTestId } = render(
+      <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={onExpand} />
+    );
+    expect(getByTestId('chat-dialog-probe').getAttribute('data-has-desktop-thumbnails')).toBe(
+      'true'
+    );
+    const thumbs = getAllByTestId('mini-chat-desktop-thumbnail');
+    expect(thumbs).toHaveLength(2);
+    fireEvent.click(thumbs[1]);
+    expect(mockSelectParticipant).toHaveBeenCalledWith('device-2');
+    expect(onExpand).toHaveBeenCalledWith(expect.objectContaining({ sessionId: chat.sessionId }));
   });
 
   it.each([undefined, { viewed: false, canClose: false, closed: false }])(

@@ -144,6 +144,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   fullBleed,
   showDesktopActionControls,
   showAppPickerControl,
+  isDemoComputer,
+  onAskMillyAboutHiring,
 }: LiveStreamWindowProps) {
   const liveTargetEvent = useLiveStreamStore(
     useCallback(
@@ -483,6 +485,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           fullBleed={fullBleed}
           showDesktopActionControls={showDesktopActionControls}
           showAppPickerControl={showAppPickerControl}
+          isDemoComputer={isDemoComputer}
+          onAskMillyAboutHiring={onAskMillyAboutHiring}
         />
       ) : (
         <VisualLiveStreamWindow

@@ -185,6 +185,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     fullBleed = false,
     showDesktopActionControls = true,
     showAppPickerControl = true,
+    isDemoComputer = false,
+    onAskMillyAboutHiring,
     workspaceId,
     deviceId,
     onRetryConnection,
@@ -1371,6 +1373,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
               }
             : undefined
         }
+        isDemoComputer={isDemoComputer}
+        onAskMillyAboutHiring={onAskMillyAboutHiring}
         interactionBlocked={interactionBlocked || appControlPickerOpen}
         suppressInteractionBlockedNotice={suppressInteractionBlockedNotice}
         localCursorOverlay={cursorOverlay}

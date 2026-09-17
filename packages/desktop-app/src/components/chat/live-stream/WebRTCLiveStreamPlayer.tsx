@@ -34,7 +34,9 @@ import {
   shouldRequestDesktopControlForActivation,
 } from './mobileStreamControlLayout';
 import {
-  resolveRemoteDesktopControlBanner,
+  DEMO_DEVICE_HIRE_TEAM_CTA_LABEL,
+  DEMO_DEVICE_WARNING_DURATION_MS,
+  resolvePrimaryDesktopStreamBanner,
   shouldShowRemoteDesktopControlBanner,
 } from './remoteDesktopInputControl';
 import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
@@ -86,6 +88,8 @@ type WebRTCLiveStreamPlayerProps = {
   isInteractive: boolean;
   desktopInputControl?: RemoteDesktopInputControlUiState;
   onTakeDesktopControl?: () => void;
+  isDemoComputer?: boolean;
+  onAskMillyAboutHiring?: () => void;
   localCursorOverlay?: LocalCursorOverlayState;
   interactionBlocked?: boolean;
   suppressInteractionBlockedNotice?: boolean;
@@ -312,6 +316,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   isInteractive,
   desktopInputControl,
   onTakeDesktopControl,
+  isDemoComputer = false,
+  onAskMillyAboutHiring,
   localCursorOverlay,
   interactionBlocked = false,
   suppressInteractionBlockedNotice = false,
@@ -444,14 +450,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [mobileLandscapeActionRailSide, setMobileLandscapeActionRailSide] = useState<
     'left' | 'right'
   >(resolveMobileLandscapeActionRailSide);
-  const desktopControlBanner =
-    streamType === 'desktop'
-      ? resolveRemoteDesktopControlBanner({
-          canTakeControl: Boolean(onTakeDesktopControl),
-          connected: Boolean(webRtcConnected),
-          state: desktopInputControl,
-        })
-      : { showTakeControl: false, warning: null };
+  const [demoWarningExpired, setDemoWarningExpired] = useState(false);
   const [webRtcVideoElement, setWebRtcVideoElement] = useState<HTMLVideoElement | null>(null);
   const [lastDecodedFrameDataUrl, setLastDecodedFrameDataUrl] = useState<string | null>(
     () => readPreservedWebRtcFrame(preservedFrameKey)?.dataUrl ?? null
@@ -1232,6 +1231,45 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ? resolveStableDesktopSurfaceAspectRatio(renderSurfaceAspectRatio, effectiveRenderSurfaceSize)
       : undefined;
   const isFullscreenLike = isFullscreen || isFullscreenOverride;
+  const demoWarningVisible =
+    isDemoComputer &&
+    streamType === 'desktop' &&
+    Boolean(webRtcConnected) &&
+    !(mobileClient && !isFullscreenLike) &&
+    !demoWarningExpired;
+  const desktopControlBanner =
+    streamType === 'desktop'
+      ? resolvePrimaryDesktopStreamBanner({
+          canTakeControl: Boolean(onTakeDesktopControl),
+          connected: Boolean(webRtcConnected),
+          state: desktopInputControl,
+          isDemoComputer,
+          demoWarningVisible,
+        })
+      : { showTakeControl: false, warning: null, showAskMillyCta: false };
+  useEffect(() => {
+    if (!isDemoComputer || streamType !== 'desktop' || !webRtcConnected) {
+      setDemoWarningExpired(false);
+      return;
+    }
+    if (mobileClient && !isFullscreenLike) {
+      return;
+    }
+    setDemoWarningExpired(false);
+    const timeoutId = window.setTimeout(() => {
+      setDemoWarningExpired(true);
+    }, DEMO_DEVICE_WARNING_DURATION_MS);
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [
+    isDemoComputer,
+    isFullscreenLike,
+    mobileClient,
+    stream.streamId,
+    streamType,
+    webRtcConnected,
+  ]);
   useEffect(() => {
     if (!isFullscreenLike || typeof document === 'undefined') {
       return;
@@ -1922,6 +1960,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           <div
             className={`${resolveDesktopControlBannerPointerEventsClassName({
               canTakeControl: Boolean(desktopControlBanner.showTakeControl && onTakeDesktopControl),
+              hasActionCta: Boolean(
+                desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring
+              ),
             })} absolute inset-x-4 z-40 flex justify-center ${resolveDesktopControlBannerTopClassName(
               mobileClient
             )}`}
@@ -1939,6 +1980,26 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           >
             <div className="flex max-w-[min(36rem,calc(100vw-2rem))] items-center gap-3 rounded-full border border-white/20 bg-black/70 px-3 py-1.5 text-center text-[12px] font-medium text-white shadow-lg backdrop-blur-sm">
               <span className="truncate">{desktopControlBanner.warning}</span>
+              {desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring ? (
+                <button
+                  type="button"
+                  className="pointer-events-auto shrink-0 rounded-full border border-white/30 bg-white/15 px-2.5 py-0.5 text-[12px] font-semibold text-white transition hover:bg-white/25"
+                  onClick={event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onAskMillyAboutHiring();
+                    setDemoWarningExpired(true);
+                  }}
+                  onPointerDown={event => {
+                    event.stopPropagation();
+                  }}
+                  onPointerUp={event => {
+                    event.stopPropagation();
+                  }}
+                >
+                  {DEMO_DEVICE_HIRE_TEAM_CTA_LABEL}
+                </button>
+              ) : null}
               {desktopControlBanner.showTakeControl && onTakeDesktopControl ? (
                 <button
                   type="button"

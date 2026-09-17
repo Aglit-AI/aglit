@@ -12,6 +12,7 @@ import path from 'node:path';
 import { container } from 'tsyringe';
 import type { CallToolResult } from '@aglit-ai/types';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
+import { isEmployeePeerCoordinationAction } from '@aglit-ai/types/employee-task-delegation';
 import {
   readManagedDeviceIdentity,
   signedManagedDeviceRequest,
@@ -51,6 +52,8 @@ export interface EmployeeTaskReference {
   latestResult?: Record<string, unknown>;
   lastKnownStatus?: { status: string; observedAt: string };
   handoff?: EmployeeTaskHandoffMetadata;
+  /** Teammate follow-up; not a manager outbound receipt. */
+  peerCoordination?: boolean;
   updatedAt: string;
 }
 
@@ -238,7 +241,7 @@ export async function listManagedEmployees(
     getDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
   if (assignments.length === 0)
-    return { success: true, action: 'list_employees', self: null, employees: [] };
+    return { success: true, action: 'list', self: null, employees: [], teammates: [] };
   const self = assignments.find(
     entry => entry.agentId === context.agentId && entry.primaryLaptopDeviceId === sourceDeviceId
   );
@@ -265,6 +268,12 @@ export async function listManagedEmployees(
     };
   };
   const reports = assignments.filter(entry => entry.managerEmployeeId === self.employeeId);
+  const teammates = assignments.filter(
+    entry =>
+      Boolean(self.managerEmployeeId) &&
+      entry.managerEmployeeId === self.managerEmployeeId &&
+      entry.employeeId !== self.employeeId
+  );
   const references: EmployeeTaskReference[] = [];
   const directory = path.dirname(referencePath(storage, self.agentId, 'et-' + '0'.repeat(40)));
   let filenames: string[] = [];
@@ -318,6 +327,19 @@ export async function listManagedEmployees(
         )
       )
     : [];
+  const teammateCapacities = includeCapacity
+    ? await Promise.all(
+        teammates.map(teammate =>
+          fetchEmployeeCapacity(
+            workspace.workspaceId!,
+            self.agentId,
+            sourceDeviceId,
+            teammate.employeeId,
+            context
+          )
+        )
+      )
+    : [];
   const employees = [];
   for (const [index, report] of reports.entries()) {
     employees.push({
@@ -349,13 +371,21 @@ export async function listManagedEmployees(
         }),
     });
   }
+  const teammateEntries = [];
+  for (const [index, teammate] of teammates.entries()) {
+    teammateEntries.push({
+      ...(await describe(teammate)),
+      ...(includeCapacity ? { capacity: teammateCapacities[index] } : {}),
+    });
+  }
   const manager = assignments.find(entry => entry.employeeId === self.managerEmployeeId);
   return {
     success: true,
-    action: 'list_employees',
+    action: 'list',
     self: await describe(self),
     ...(manager ? { manager: await describe(manager) } : {}),
     employees,
+    teammates: teammateEntries,
   };
 }
 
@@ -423,8 +453,24 @@ export async function executeEmployeeTaskOperation(
   const reports = assignments.filter(
     entry => entry.employeeId === args.employee_id && entry.managerEmployeeId === manager.employeeId
   );
-  if (reports.length !== 1) throw new Error('The employee is not a direct report of this manager');
-  const employee = reports[0];
+  const peerReports = assignments.filter(
+    entry =>
+      entry.employeeId === args.employee_id &&
+      Boolean(manager.managerEmployeeId) &&
+      entry.managerEmployeeId === manager.managerEmployeeId &&
+      entry.employeeId !== manager.employeeId
+  );
+  const peerCoordination =
+    reports.length !== 1 &&
+    peerReports.length === 1 &&
+    isEmployeePeerCoordinationAction(String(args.action));
+  if (reports.length !== 1 && !peerCoordination)
+    throw new Error(
+      peerReports.length === 1
+        ? 'Teammates can only continue or read existing tasks; creating and running work stays with the manager'
+        : 'The employee is not a direct report of this manager'
+    );
+  const employee = reports.length === 1 ? reports[0] : peerReports[0];
   const devices = normalizeRegisteredDeviceCatalog(registeredDevices).devices;
   const target = devices.find(
     entry =>
@@ -443,7 +489,31 @@ export async function executeEmployeeTaskOperation(
   const identity = readManagedDeviceIdentity(storage.userDataPath, sourceDeviceId);
   const requestId = createHash('sha256').update(context.id).digest('hex');
   let reference: EmployeeTaskReference;
-  if (args.action === 'create') {
+  if (peerCoordination) {
+    const taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
+    if (typeof taskId !== 'string')
+      throw new Error('An exact task identifier is required to continue a teammate task');
+    if (!manager.managerEmployeeId)
+      throw new Error('Teammate coordination requires a shared manager');
+    reference = {
+      delegation: {
+        version: 1,
+        managerEmployeeId: manager.managerEmployeeId,
+        employeeId: employee.employeeId,
+        sourceDeviceId,
+        targetDeviceId: employee.primaryLaptopDeviceId,
+        workspaceId: workspace.workspaceId,
+        agentId: employee.agentId,
+        originSessionId: context.sessionId,
+        employeeTaskId: taskId,
+        requestId,
+      },
+      parentTaskId: taskId,
+      employeeDisplayName: employeeProfile.name,
+      peerCoordination: true,
+      updatedAt: new Date().toISOString(),
+    };
+  } else if (args.action === 'create') {
     const parent = await container.resolve(TaskService).resolveTaskBySessionId(context.sessionId);
     if (!parent || parent.workspaceId !== workspace.workspaceId)
       throw new Error('Delegate from an existing task in the current workspace');
@@ -516,9 +586,16 @@ export async function executeEmployeeTaskOperation(
     // Publish the recoverable identity before sending a mutating request.
     await saveEmployeeTaskReference(storage, context.agentId, reference);
   } else {
-    const taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
+    let taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
     if (typeof taskId !== 'string')
       throw new Error('An exact task identifier is required for the delegated employee task');
+    if (!/^et-[a-f0-9]{40}$/.test(taskId)) {
+      const resolved = await container.resolve(TaskService).getTaskForExecution(taskId);
+      if (!resolved?.id || !/^et-[a-f0-9]{40}$/.test(resolved.id)) {
+        throw new Error('Invalid employee task reference');
+      }
+      taskId = resolved.id;
+    }
     reference = await readEmployeeTaskReference(storage, context.agentId, taskId);
     const scope = reference.delegation;
     if (
@@ -541,16 +618,18 @@ export async function executeEmployeeTaskOperation(
     reference.handoff = { ...reference.handoff, manager_name: managerProfile.name };
   }
   const taskService = container.resolve(TaskService);
-  const canonicalTask = await ensureCanonicalManagerTask(
-    taskService,
-    reference,
-    context.agentId,
-    args
-  );
-  await saveEmployeeTaskReference(storage, context.agentId, reference);
-  if (args.action === 'run') {
-    const blocked = await taskService.getIncompleteDependencyIds(canonicalTask);
-    if (blocked.length) throw new Error('The canonical manager task has incomplete dependencies');
+  if (!peerCoordination) {
+    const canonicalTask = await ensureCanonicalManagerTask(
+      taskService,
+      reference,
+      context.agentId,
+      args
+    );
+    await saveEmployeeTaskReference(storage, context.agentId, reference);
+    if (args.action === 'run') {
+      const blocked = await taskService.getIncompleteDependencyIds(canonicalTask);
+      if (blocked.length) throw new Error('The canonical manager task has incomplete dependencies');
+    }
   }
   const baseUrl = getPublicApiBaseUrl();
   const invoke = async (action: string, input: Record<string, unknown>, id: string) => {
@@ -616,6 +695,8 @@ export async function executeEmployeeTaskOperation(
                     'session_id',
                     'objective',
                     'message',
+                    'user_summary',
+                    'employee_instructions',
                     'focus',
                     'send_follow_up',
                   ]
@@ -709,13 +790,15 @@ export async function executeEmployeeTaskOperation(
     }
   }
   reference.updatedAt = new Date().toISOString();
-  await saveEmployeeTaskReference(storage, context.agentId, reference);
-  if (!result.isError)
-    await syncCanonicalManagerTaskResult(
-      container.resolve(TaskService),
-      reference,
-      context.agentId
-    );
+  if (!peerCoordination) {
+    await saveEmployeeTaskReference(storage, context.agentId, reference);
+    if (!result.isError)
+      await syncCanonicalManagerTaskResult(
+        container.resolve(TaskService),
+        reference,
+        context.agentId
+      );
+  }
   return {
     ...result,
     content: [

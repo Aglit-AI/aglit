@@ -39,6 +39,7 @@ import {
   requesterEmailFromSession,
 } from '../../../utils/sessionParticipants';
 import { ChatDialog } from '../dialog/ChatDialog';
+import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
@@ -455,6 +456,57 @@ const MiniChat = memo(function MiniChat({
 
   const shouldMountRuntimeSurface =
     !minimized && (isDocumentVisible ? isRuntimeSurfaceVisible : keepRuntimeMountedWhileHidden);
+  const desktopPreviewParticipants =
+    participantInventory.participants.length > 0
+      ? participantInventory.participants
+      : chat.deviceId
+        ? [
+            {
+              agentId: chat.agentId,
+              deviceId: chat.deviceId,
+              sessionId: chat.sessionId,
+              displayName: storedAgentName || 'Desktop',
+              desktopLabel: storedAgentName ? `${storedAgentName}’s computer` : 'Desktop',
+              thumbnailUri: `/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png?${new URLSearchParams(
+                {
+                  deviceId: chat.deviceId,
+                  ...(chat.workspaceId ? { workspaceId: chat.workspaceId } : {}),
+                  captureMode: 'cached',
+                }
+              ).toString()}`,
+            },
+          ]
+        : [];
+  const additionalStreamPreview =
+    desktopPreviewParticipants.length > 0 ? (
+      <div
+        role="group"
+        aria-label="Participant desktops"
+        className="flex max-w-full gap-2 overflow-x-auto"
+      >
+        {desktopPreviewParticipants.map(participant => (
+          <CollapsedStreamPreview
+            key={participant.deviceId}
+            sessionId={participant.sessionId}
+            streamId={`participant-desktop:${participant.deviceId}`}
+            workspaceId={chat.workspaceId}
+            deviceId={participant.deviceId}
+            displayName={participant.desktopLabel}
+            previewImageSrc={participant.thumbnailUri}
+            emphasized
+            selected={
+              (participantInventory.selectedParticipant?.deviceId ?? chat.deviceId) ===
+              participant.deviceId
+            }
+            allowLiveWebRtcPreview={false}
+            onExpand={() => {
+              participantInventory.selectParticipant?.(participant.deviceId);
+              onExpand(renderedChat);
+            }}
+          />
+        ))}
+      </div>
+    ) : undefined;
 
   return (
     <article
@@ -522,6 +574,7 @@ const MiniChat = memo(function MiniChat({
             allowAgentNavigation={false}
             suppressHeaderBorder={true}
             suppressPublicStreamPane={true}
+            additionalStreamPreview={additionalStreamPreview}
             onRequestExpand={() => onExpand(renderedChat)}
           />
         ) : !minimized ? (

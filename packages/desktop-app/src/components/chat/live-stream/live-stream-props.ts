@@ -155,6 +155,10 @@ export interface LiveStreamWindowBaseProps {
   showDesktopActionControls?: boolean;
   /** Whether to show the app picker button in desktop interaction controls */
   showAppPickerControl?: boolean;
+  /** Device isDemoComputer flag; primary desktop stream shows a prioritized demo warning */
+  isDemoComputer?: boolean;
+  /** CTA from the demo-device warning banner */
+  onAskMillyAboutHiring?: () => void;
 }
 
 // ============================================================================

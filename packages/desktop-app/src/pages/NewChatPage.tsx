@@ -1137,6 +1137,8 @@ type NewChatFocusedStreamStageProps = {
   onOpenStream: (targetSessionId: string, streamId: string) => void;
   onOpenComputer: () => void;
   onRetry: () => void;
+  isDemoComputer?: boolean;
+  onAskMillyAboutHiring?: () => void;
 };
 
 const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage({
@@ -1159,6 +1161,8 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
   onOpenStream,
   onOpenComputer,
   onRetry,
+  isDemoComputer = false,
+  onAskMillyAboutHiring,
 }: NewChatFocusedStreamStageProps) {
   const normalizedStreamControlSessionId =
     typeof streamControlSessionId === 'string' && streamControlSessionId.trim().length > 0
@@ -1268,6 +1272,8 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
             onOpenStream={onOpenStream}
             availableVisualStreams={allStreams}
             onOpenComputer={onOpenComputer}
+            isDemoComputer={isDemoComputer}
+            onAskMillyAboutHiring={onAskMillyAboutHiring}
           />
         </div>
       ) : primaryConfiguredStream ? (
@@ -1352,7 +1358,9 @@ function areEqualNewChatFocusedStreamStageProps(
     previous.onClose === next.onClose &&
     previous.onOpenStream === next.onOpenStream &&
     previous.onOpenComputer === next.onOpenComputer &&
-    previous.onRetry === next.onRetry
+    previous.onRetry === next.onRetry &&
+    previous.isDemoComputer === next.isDemoComputer &&
+    previous.onAskMillyAboutHiring === next.onAskMillyAboutHiring
   );
 }
 
@@ -6732,6 +6740,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ]
   );
 
+  const handleAskMillyAboutHiring = React.useCallback(() => {
+    const message = 'I want to hire a team.';
+    if (concreteRouteSessionId) {
+      void runtimeAPI.sendMessage(message, agentId, concreteRouteSessionId, {
+        workspaceId:
+          effectiveRemoteWorkspaceTaskScopeId ||
+          (!isDefaultSelectedWorkspace ? selectedWorkspace.id : null),
+      });
+      return;
+    }
+    void handleSubmit(message);
+  }, [
+    agentId,
+    concreteRouteSessionId,
+    effectiveRemoteWorkspaceTaskScopeId,
+    handleSubmit,
+    isDefaultSelectedWorkspace,
+    selectedWorkspace.id,
+  ]);
+
   const handleStartVoice = React.useCallback(async () => {
     if (!canUseWindowedOverlay) {
       setLaunchingVoice(true);
@@ -7609,7 +7637,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
                 data-stream-count={streamStageStreams.length}
               >
-                {!activeChatSessionId && shouldUseCompactStreamStage && compactDesktopPreview ? (
+                {(!activeChatSessionId && shouldUseCompactStreamStage && compactDesktopPreview) ||
+                (activeChatSessionId &&
+                  chatDesktopParticipants.participants.length > 1 &&
+                  compactDesktopPreview &&
+                  !showConversationTextOnly) ? (
                   <div className="flex gap-2 p-3" data-testid="new-chat-compact-stream-thumbnails">
                     {compactDesktopPreview}
                   </div>
@@ -7659,6 +7691,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   }}
                   onOpenStream={handleOpenStreamFromStage}
                   onOpenComputer={handleOpenComputerFromStreamStage}
+                  isDemoComputer={isDemoComputer === true}
+                  onAskMillyAboutHiring={handleAskMillyAboutHiring}
                   onRetry={() => {
                     if (participantDesktopOpen && participantPrimaryStream?.sessionId) {
                       requestWebRtcRetryForStream(
@@ -7782,6 +7816,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       streamOnlySessionId
                     }
                     embeddedPanel={true}
+                    additionalStreamPreview={
+                      showConversationTextOnly &&
+                      chatDesktopParticipants.participants.length > 1
+                        ? compactDesktopPreview
+                        : undefined
+                    }
                     chatParticipants={chatDesktopParticipants.participants.map(participant => ({
                       id: participant.agentId,
                       name: participant.displayName,

@@ -249,15 +249,42 @@ export function validateTaskDefinition(
       'task definition has no executable call-tool entry point'
     );
   }
-  const args = isRecord(config.arguments) ? config.arguments : {};
-  const validation = validateGeneratedToolInput(toolId, args);
+  let effectiveToolId = toolId;
+  const args = isRecord(config.arguments) ? { ...config.arguments } : {};
+  // Manager tracking records used to store p1_task run + employee_id. That
+  // sequence is now p1_employee; leaving it in place makes getTaskForExecution
+  // return null, so continue thinks the task is missing and create 500s.
+  if (
+    toolId === 'p1_task' &&
+    args.action === 'run' &&
+    typeof args.employee_id === 'string' &&
+    args.employee_id.trim().length > 0
+  ) {
+    const delegatedTaskId =
+      (typeof args.taskId === 'string' && args.taskId.trim()) ||
+      (typeof args.task_id === 'string' && args.task_id.trim()) ||
+      '';
+    effectiveToolId = 'p1_employee';
+    config.toolId = 'p1_employee';
+    const migratedArgs: Record<string, unknown> = {
+      action: 'run',
+      employee_id: args.employee_id.trim(),
+      ...(delegatedTaskId ? { taskId: delegatedTaskId } : {}),
+    };
+    Object.keys(args).forEach(key => {
+      delete args[key];
+    });
+    Object.assign(args, migratedArgs);
+    config.arguments = args;
+  }
+  const validation = validateGeneratedToolInput(effectiveToolId, args);
   if (!validation.ok) {
     return reject(
       source,
       'invalid_tool_arguments',
-      `task tool arguments do not match generated ${toolId}${validation.action ? `/${validation.action}` : ''} schema`,
+      `task tool arguments do not match generated ${effectiveToolId}${validation.action ? `/${validation.action}` : ''} schema`,
       {
-        toolId,
+        toolId: effectiveToolId,
         ...(validation.action ? { action: validation.action } : {}),
         unknownFields: validation.unknownFields,
         issues: validation.issues,

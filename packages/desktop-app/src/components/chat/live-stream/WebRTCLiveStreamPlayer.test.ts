@@ -39,6 +39,15 @@ describe('resolveDesktopControlBannerPointerEventsClassName', () => {
       'pointer-events-none'
     );
   });
+
+  it('keeps the demo hiring CTA hit-testable', () => {
+    expect(
+      resolveDesktopControlBannerPointerEventsClassName({
+        canTakeControl: false,
+        hasActionCta: true,
+      })
+    ).toBe('pointer-events-auto');
+  });
 });
 
 describe('shouldRequestDesktopControlForActivation', () => {
