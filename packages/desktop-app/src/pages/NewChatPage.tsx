@@ -6978,10 +6978,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       />
     ) : null;
 
-  const selectedDesktopParticipant =
-    chatDesktopParticipants.participants.length > 1
-      ? chatDesktopParticipants.selectedParticipant
-      : null;
+  const selectedDesktopParticipant = chatDesktopParticipants.selectedParticipant;
   const participantDesktopScope = JSON.stringify([
     activeChatSessionId,
     activeChatAgentId,
@@ -7043,7 +7040,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     } as LiveStream;
   }, [selectedDesktopParticipant, selectedEmployeeDesktop, participantBaseStream]);
   const compactDesktopPreview =
-    chatDesktopParticipants.participants.length > 1 ? (
+    chatDesktopParticipants.participants.length > 0 ? (
       <div
         role="group"
         aria-label="Participant desktops"
@@ -7638,10 +7635,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 data-stream-count={streamStageStreams.length}
               >
                 {(!activeChatSessionId && shouldUseCompactStreamStage && compactDesktopPreview) ||
-                (activeChatSessionId &&
-                  chatDesktopParticipants.participants.length > 1 &&
-                  compactDesktopPreview &&
-                  !showConversationTextOnly) ? (
+                (activeChatSessionId && compactDesktopPreview && !showConversationTextOnly) ? (
                   <div className="flex gap-2 p-3" data-testid="new-chat-compact-stream-thumbnails">
                     {compactDesktopPreview}
                   </div>
@@ -7816,12 +7810,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       streamOnlySessionId
                     }
                     embeddedPanel={true}
-                    additionalStreamPreview={
-                      showConversationTextOnly &&
-                      chatDesktopParticipants.participants.length > 1
-                        ? compactDesktopPreview
-                        : undefined
-                    }
+                    additionalStreamPreview={compactDesktopPreview ?? undefined}
                     chatParticipants={chatDesktopParticipants.participants.map(participant => ({
                       id: participant.agentId,
                       name: participant.displayName,

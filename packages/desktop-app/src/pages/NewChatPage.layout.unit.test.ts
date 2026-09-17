@@ -252,11 +252,10 @@ describe('NewChatPage stream and composer layout', () => {
       '!activeChatSessionId && shouldUseCompactStreamStage && compactDesktopPreview'
     );
     expect(newChatPageSource).toContain(
-      'activeChatSessionId &&\n                  chatDesktopParticipants.participants.length > 1'
+      'activeChatSessionId && compactDesktopPreview && !showConversationTextOnly'
     );
-    expect(newChatPageSource).toContain('additionalStreamPreview={');
     expect(newChatPageSource).toContain(
-      'showConversationTextOnly &&\n                      chatDesktopParticipants.participants.length > 1'
+      'additionalStreamPreview={compactDesktopPreview ?? undefined}'
     );
     expect(chatDialogSource).toContain('{props.additionalStreamPreview}');
   });
