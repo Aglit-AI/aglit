@@ -93,7 +93,8 @@ const MOBILE_WEBRTC_CREATE_SESSION_TIMEOUT_MS = 60_000;
 const WEBRTC_CREATE_OFFER_TIMEOUT_MS = 8_000;
 const WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS = 35_000;
 const MOBILE_WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS = 45_000;
-const WEBRTC_SIGNALING_POLL_MS = 250;
+const WEBRTC_SIGNALING_POLL_MS = 2_000;
+const WEBRTC_EMPTY_POLL_HOLD_MS = 2_000;
 const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
 const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
@@ -115,7 +116,7 @@ const WEBRTC_MEDIA_PROGRESS_POLL_MS = 2_000;
 const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 8;
 const WEBRTC_MEDIA_TRANSPORT_STALL_MS = 30_000;
 const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 180_000;
-const MOBILE_WEBRTC_SIGNALING_POLL_MS = 250;
+const MOBILE_WEBRTC_SIGNALING_POLL_MS = 2_000;
 const MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS = 3_000;
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
   sdp.replace(/^a=max-message-size:.*(?:\r?\n)?/gm, '');
@@ -2450,6 +2451,7 @@ export const useWebRtcLiveStreamViewer = ({
         const activeWebRtcSessionId = webRtcSessionIdRef.current;
         let shouldScheduleNextPoll = true;
         let nextPollDelayMs = getWebRtcSignalingPollMs();
+        const pollStartedAt = Date.now();
         try {
           const payload = await withWebRtcTimeout(
             signal =>
@@ -2464,7 +2466,10 @@ export const useWebRtcLiveStreamViewer = ({
                     since: webRtcSinceRef.current,
                     waitMs: 25_000,
                   },
-                  query: signalingQuery,
+                  query: {
+                    ...signalingQuery,
+                    since: webRtcSinceRef.current,
+                  },
                   cache: 'no-store',
                   signal,
                   transport: 'http',
@@ -2634,7 +2639,11 @@ export const useWebRtcLiveStreamViewer = ({
             peer.connectionState === 'connected' ||
             peer.iceConnectionState === 'connected' ||
             peer.iceConnectionState === 'completed';
-          if (connectionEstablished && events.length === 0) {
+          const pollElapsedMs = Date.now() - pollStartedAt;
+          if (connectionEstablished) {
+            // After media is up, ICE trickle must not keep a 250ms HTTP busy-wait.
+            nextPollDelayMs = WEBRTC_HEARTBEAT_POLL_MS;
+          } else if (events.length === 0 && pollElapsedMs < WEBRTC_EMPTY_POLL_HOLD_MS) {
             nextPollDelayMs = WEBRTC_HEARTBEAT_POLL_MS;
           }
         } catch (error) {

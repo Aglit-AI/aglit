@@ -244,7 +244,9 @@ const HOST_EVENT_POLL_FAILURE_LIMIT = 24;
 const HOST_EVENT_POLL_FAILURE_BASE_DELAY_MS = 500;
 const HOST_EVENT_POLL_FAILURE_MAX_DELAY_MS = 5_000;
 const HOST_EVENT_HTTP_LONG_POLL_WAIT_MS = 25_000;
-const HOST_EVENT_HTTP_POLL_GAP_MS = 250;
+const HOST_EVENT_HTTP_POLL_GAP_MS = 2_000;
+const HOST_EVENT_HTTP_HEARTBEAT_GAP_MS = 5_000;
+const HOST_EVENT_EMPTY_POLL_HOLD_MS = 2_000;
 // A single desktop/app capture can be viewed from multiple clients. Existing
 // viewers must not be evicted when another viewer joins; longer-term large
 // fanout should move to an SFU/WHEP path instead of host-side peer fanout.
@@ -3813,6 +3815,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           const useElectronBridge = canUseElectronWebRtcSignalingBridge();
           let nextPollDelayMs = useElectronBridge ? 80 : HOST_EVENT_HTTP_POLL_GAP_MS;
+          const pollStartedAt = Date.now();
           try {
             const payload = useElectronBridge
               ? ((await (async () => {
@@ -3858,6 +3861,19 @@ export function RemoteDesktopWebRtcHostProvider({
             const eventsPayload = payload as LocalWebRtcEventsResult | null | undefined;
             const events = Array.isArray(eventsPayload?.events) ? eventsPayload.events : [];
             consecutiveHostEventPollFailures = 0;
+            if (!useElectronBridge) {
+              const pollElapsedMs = Date.now() - pollStartedAt;
+              const connectionEstablished =
+                peer.connectionState === 'connected' ||
+                peer.iceConnectionState === 'connected' ||
+                peer.iceConnectionState === 'completed';
+              if (
+                connectionEstablished ||
+                (events.length === 0 && pollElapsedMs < HOST_EVENT_EMPTY_POLL_HOLD_MS)
+              ) {
+                nextPollDelayMs = HOST_EVENT_HTTP_HEARTBEAT_GAP_MS;
+              }
+            }
             const viewerLastSeenAt =
               typeof eventsPayload?.session?.viewerLastSeenAt === 'number'
                 ? eventsPayload.session.viewerLastSeenAt
