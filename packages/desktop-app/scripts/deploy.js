@@ -5664,6 +5664,45 @@ function resolveSignedManagedMacBaselineApp() {
   return fs.existsSync(releaseApp) ? releaseApp : null;
 }
 
+function rewriteExternalResourceSymlinks(appPath) {
+  const resourcesDir = path.join(appPath, 'Contents', 'Resources');
+  if (!fs.existsSync(resourcesDir)) {
+    return;
+  }
+  const resourcesRoot = fs.realpathSync(resourcesDir);
+  const visit = dir => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) {
+        let target;
+        try {
+          target = fs.readlinkSync(fullPath);
+        } catch {
+          continue;
+        }
+        const resolved = path.resolve(path.dirname(fullPath), target);
+        if (resolved === resourcesRoot || resolved.startsWith(`${resourcesRoot}${path.sep}`)) {
+          continue;
+        }
+        if (entry.name === 'Debug') {
+          const releasePath = path.join(path.dirname(fullPath), 'Release');
+          if (fs.existsSync(releasePath)) {
+            fs.rmSync(fullPath, { force: true });
+            fs.symlinkSync('Release', fullPath);
+            continue;
+          }
+        }
+        fs.rmSync(fullPath, { force: true });
+        continue;
+      }
+      if (entry.isDirectory()) {
+        visit(fullPath);
+      }
+    }
+  };
+  visit(resourcesDir);
+}
+
 function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
   const baselineApp = resolveSignedManagedMacBaselineApp();
   if (!baselineApp || !fs.existsSync(unpackedDeltaAppPath)) {
@@ -5691,13 +5730,8 @@ function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
     return null;
   }
   fs.rmSync(targetUnpacked, { recursive: true, force: true });
-  fs.cpSync(sourceUnpacked, targetUnpacked, { recursive: true });
-  const nodePtyRelease = path.join(targetUnpacked, 'node_modules', 'node-pty', 'build', 'Release');
-  const nodePtyDebug = path.join(targetUnpacked, 'node_modules', 'node-pty', 'build', 'Debug');
-  if (fs.existsSync(nodePtyRelease)) {
-    fs.rmSync(nodePtyDebug, { recursive: true, force: true });
-    fs.symlinkSync('Release', nodePtyDebug);
-  }
+  fs.cpSync(sourceUnpacked, targetUnpacked, { recursive: true, verbatimSymlinks: true });
+  rewriteExternalResourceSymlinks(sealedApp);
   if (!signManagedMacBundleForTcc(sealedApp)) {
     fs.rmSync(sealedApp, { recursive: true, force: true });
     return null;

@@ -301,7 +301,9 @@ process.stdout.write(String([...(host.guestTargets || []), ...(host.hostTargets 
   .some(target => target.sourceAccess === "demo-only")));
 ')" == "true" ]]; then
   python3 "$ROOT_DIR/scripts/deploy/managed-demo-isolation.py" --bundle-only "$SOURCE_APP"
-  if [[ "$DELTA_JS_ONLY" != "0" || "$DELTA_UNPACKED_RUNTIME_ONLY" != "0" || "$SIGN_STAGED_APP" != "0" ]]; then
+  # Unsigned JS-only patches are forbidden. A deployer-sealed runtime delta with
+  # --no-sign is allowed: the guest does not re-sign and isolation already passed.
+  if [[ "$DELTA_JS_ONLY" != "0" || ( "$DELTA_UNPACKED_RUNTIME_ONLY" != "0" && "$SIGN_STAGED_APP" != "0" ) ]]; then
     echo "Demo source remediation requires a complete locally signed replacement with --no-sign." >&2
     exit 1
   fi
