@@ -2418,6 +2418,50 @@ const codexEventErrorMessage = (event: Record<string, unknown>): string | null =
   }
 };
 
+const loadManagedDevicePublicKeys = (): Map<string, string> => {
+  const keys = new Map<string, string>();
+  const candidates = [
+    process.env.AGLIT_MANAGED_DEVICE_REGISTRY_PATH?.trim(),
+    join(
+      process.cwd(),
+      'packages/public-api/src/worker/managed-device-registry.json'
+    ),
+    '/Users/admin/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json',
+  ].filter((value): value is string => Boolean(value));
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(readFileSync(candidate, 'utf8')) as Array<{
+        deviceId?: string;
+        deviceIdentity?: { publicKey?: string };
+      }>;
+      for (const entry of parsed) {
+        const deviceId = entry.deviceId?.trim();
+        const publicKey = entry.deviceIdentity?.publicKey?.trim();
+        if (deviceId && publicKey) {
+          keys.set(deviceId, publicKey);
+        }
+      }
+      if (keys.size > 0) {
+        return keys;
+      }
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return keys;
+};
+
+const managedDevicePublicKeys = loadManagedDevicePublicKeys();
+
+const normalizeDispatchSignature = (signature: string): string => {
+  const restored = signature.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = restored.length % 4 === 0 ? '' : '='.repeat(4 - (restored.length % 4));
+  return `${restored}${pad}`;
+};
+
 const verifyDispatch = (
   req: IncomingMessage,
   body: Buffer,
@@ -2426,12 +2470,13 @@ const verifyDispatch = (
   const timestamp = singleHeader(req.headers, 'x-aglit-request-timestamp');
   const nonce = singleHeader(req.headers, 'x-aglit-request-nonce');
   const workerId = singleHeader(req.headers, 'x-aglit-worker-id');
+  const deviceId = singleHeader(req.headers, 'x-aglit-device-id');
   const suppliedBodySha = singleHeader(req.headers, 'x-aglit-body-sha256');
   const signedPath = singleHeader(req.headers, 'x-aglit-signed-path');
   const signature = singleHeader(req.headers, 'x-aglit-request-signature');
   const algorithm = singleHeader(req.headers, 'x-aglit-signature-algorithm');
   const version = singleHeader(req.headers, 'x-aglit-signature-version');
-  if (!timestamp || !nonce || !workerId || !suppliedBodySha || !signature) {
+  if (!timestamp || !nonce || !suppliedBodySha || !signature || (!workerId && !deviceId)) {
     return { ok: false, status: 401, message: 'Missing signed dispatch headers.' };
   }
 
@@ -2453,19 +2498,40 @@ const verifyDispatch = (
   if (signedPath && signedPath !== requestUrl) {
     return { ok: false, status: 401, message: 'Dispatch signed path mismatch.' };
   }
-  const canonical = buildCanonicalDispatch({
-    method: req.method || 'GET',
-    path: signedPath ?? requestUrl,
-    timestamp,
-    nonce,
-    workerId,
-    bodySha256: actualBodySha,
-  });
-
   if (version !== 'v1' || algorithm !== 'RSA-SHA256') {
     return { ok: false, status: 401, message: 'Unsupported dispatch signature algorithm.' };
   }
-  if (!verifyRsaSha256(trustedWorkerPublicKey(config), canonical, signature)) {
+
+  const path = signedPath ?? requestUrl;
+  const normalizedSignature = normalizeDispatchSignature(signature);
+  if (deviceId && !workerId) {
+    const devicePublicKey = managedDevicePublicKeys.get(deviceId);
+    if (!devicePublicKey) {
+      return { ok: false, status: 401, message: 'Unknown managed device.' };
+    }
+    const deviceCanonical = [
+      `method=${req.method || 'GET'}`,
+      `path=${path}`,
+      `timestamp=${timestamp}`,
+      `nonce=${nonce}`,
+      `deviceId=${deviceId}`,
+      `bodySha256=${actualBodySha}`,
+    ].join('\n');
+    if (!verifyRsaSha256(devicePublicKey, deviceCanonical, normalizedSignature)) {
+      return { ok: false, status: 401, message: 'Invalid device dispatch signature.' };
+    }
+    return { ok: true };
+  }
+
+  const canonical = buildCanonicalDispatch({
+    method: req.method || 'GET',
+    path,
+    timestamp,
+    nonce,
+    workerId: workerId as string,
+    bodySha256: actualBodySha,
+  });
+  if (!verifyRsaSha256(trustedWorkerPublicKey(config), canonical, normalizedSignature)) {
     return { ok: false, status: 401, message: 'Invalid dispatch signature.' };
   }
 

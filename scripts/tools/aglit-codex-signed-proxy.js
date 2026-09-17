@@ -1138,6 +1138,19 @@ async function handleRequest(req, res, config, sharedTransport) {
 
   const requestPath = req.url || '/';
   const method = req.method || 'GET';
+  if (
+    method === 'POST' &&
+    (requestPath === '/backend-api/codex/preflight' ||
+      requestPath.startsWith('/backend-api/codex/preflight?') ||
+      requestPath === '/api/models/v1/preflight' ||
+      requestPath.startsWith('/api/models/v1/preflight?') ||
+      requestPath === '/v1/preflight' ||
+      requestPath.startsWith('/v1/preflight?'))
+  ) {
+    res.writeHead(204, { 'x-aglit-model-gateway-preflight': 'ready' });
+    res.end();
+    return;
+  }
   const originalBody = await readBody(req);
   const body = forceResponsesStoreFalse(originalBody, requestPath, method);
   const upstreamRequestPath = rewriteResponsesRequestPathForUpstream(
