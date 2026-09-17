@@ -768,7 +768,7 @@ const ALL_CODEX_ACCOUNTS_EXHAUSTED_RE =
   /all configured codex homes appear quota exhausted|no usable codex home remained after rotation/i;
 const CODEX_RETRY_LIMIT_429_RE = /exceeded retry limit[\s\S]*\b429\b/i;
 const SIGNED_PROXY_AUTH_FAILURE_RE =
-  /missing signed dispatch headers|unexpected status 401|status 401 unauthorized/i;
+  /missing signed dispatch headers|unexpected status 401|status 401 unauthorized|unexpected status 422|failed to deserialize the json body|unknown item type/i;
 
 const collectProviderFailureText = (value: unknown, depth: number = 0): string => {
   if (depth > 3 || value === null || value === undefined) {
