@@ -50,7 +50,6 @@ import { useDocumentVisibility } from '@/hooks/useDocumentVisibility';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
 import { type Task as UITask, useTasks } from '@/hooks/useTasks';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { useWorkspaceBranding, useWorkspaceThemeStyle } from '@/hooks/useWorkspaceBranding';
 import { useWorkspaceReferenceResources } from '@/hooks/useWorkspaceReferenceResources';
 import { MYRA_PERSONALIZATION_AGENT_ID } from '@/personalization/personalization-tasks';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
@@ -2850,23 +2849,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     []
   );
 
-  const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
-  const workspaceThemeStyle = useWorkspaceThemeStyle(selectedWorkspace);
   const themeSurfaceClassName =
     "before:absolute before:inset-0 before:bg-[radial-gradient(circle_at_top_right,rgba(23,23,23,0.05),transparent_34%),radial-gradient(circle_at_bottom_left,rgba(115,115,115,0.08),transparent_28%)] before:content-['']";
-  const pageSurfaceStyle = React.useMemo<React.CSSProperties | undefined>(() => {
-    const baseFontFamily = workspaceBranding.fontFamily;
-    const workspaceBackgroundLayer = workspaceBranding.backgroundLayer;
-    if (!baseFontFamily && !workspaceBackgroundLayer) {
-      return undefined;
-    }
-    return {
-      ...(baseFontFamily ? { fontFamily: baseFontFamily } : {}),
-      ...(workspaceBackgroundLayer
-        ? { backgroundImage: workspaceBackgroundLayer, backgroundAttachment: 'fixed' }
-        : {}),
-    };
-  }, [workspaceBranding.backgroundLayer, workspaceBranding.fontFamily]);
 
   const deviceDesktopAgentId = useDeviceDesktopAgentId({
     deviceId: effectiveRemoteDeviceId,
@@ -7344,7 +7328,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return (
       <div
         className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}
-        style={{ WebkitAppRegion: 'no-drag', ...pageSurfaceStyle } as React.CSSProperties}
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
         <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4">
@@ -7417,7 +7401,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return (
       <div
         className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}
-        style={{ WebkitAppRegion: 'no-drag', ...pageSurfaceStyle } as React.CSSProperties}
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
         <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4">
@@ -7496,12 +7480,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName} ${
           isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
         }`}
-        style={
-          {
-            WebkitAppRegion: 'no-drag',
-            ...pageSurfaceStyle,
-          } as React.CSSProperties
-        }
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
         <div
@@ -7547,13 +7526,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName} ${
         isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
       }`}
-      style={
-        {
-          WebkitAppRegion: 'no-drag',
-          ...workspaceThemeStyle,
-          ...pageSurfaceStyle,
-        } as React.CSSProperties
-      }
+      style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
     >
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
       <div
