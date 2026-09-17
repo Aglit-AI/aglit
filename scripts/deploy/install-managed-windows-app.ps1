@@ -2534,13 +2534,28 @@ const path = require('path');
           -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
         } | Select-Object -ExpandProperty FullName
     )
+    $deploysRoot = Join-Path $appRoot '.aglit-deploys'
+    if (Test-Path -LiteralPath $deploysRoot) {
+      Get-ChildItem -LiteralPath $deploysRoot -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like '*.stage' } |
+        ForEach-Object {
+          Write-Output "Removing leftover Windows generation stage $($_.FullName)"
+          Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Get-ChildItem -LiteralPath (Split-Path -Parent $liveResourcesDir) -Force -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -like 'resources.managed-*' } |
+      ForEach-Object {
+        Write-Output "Removing leftover Windows resources copy $($_.FullName)"
+        Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+      }
     if (Test-Path -LiteralPath $stagedResourcesDir) {
       Remove-Item -LiteralPath $stagedResourcesDir -Recurse -Force -ErrorAction Stop
     }
     New-Item -ItemType Directory -Path $stagedResourcesDir -ErrorAction Stop | Out-Null
     $baselineResourcesDir = Join-Path $generationBaselineRoot 'resources'
     if (Test-Path -LiteralPath $baselineResourcesDir) {
-      & robocopy.exe $baselineResourcesDir $stagedResourcesDir /E /XJ /MT:8 /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+      & robocopy.exe $baselineResourcesDir $stagedResourcesDir /E /XJ /MT:8 /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS /XD 'resources.managed-failed' 'resources.managed-previous-*' | Out-Null
       if ($LASTEXITCODE -gt 7) {
         throw "Failed to stage existing Windows resources (robocopy $LASTEXITCODE); live installation unchanged. stage=$stagedResourcesDir"
       }
