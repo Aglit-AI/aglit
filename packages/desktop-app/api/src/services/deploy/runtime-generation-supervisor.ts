@@ -18,6 +18,7 @@ import { pipeline } from 'stream';
 
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
 import { isRetiredGenerationProfile } from './generation-profile-retention';
+import { isMcpHttpHealthReady } from '../../standalone/mcp-http-discovery';
 import { waitForManagedChromeExtensionReadiness } from './managed-chrome-extension-readiness';
 import { createCandidateDesktopClient } from './candidate-desktop-client';
 import { getRemoteInfraConfig } from '../../config/remote-config';
@@ -4644,8 +4645,29 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         );
         if (!result.ok) throw new Error(`MCP canary target health failed for ${id}`);
         assertMcpCanaryGeneration(result.data, id);
+        return result.data;
       };
-      await assertTargetGeneration();
+      const deadline = now() + MCP_CANARY_VERIFY_TIMEOUT_MS;
+      let lastReadyError = `MCP canary target on ${mcpTargetPort} is not SDK-ready`;
+      while (now() < deadline) {
+        try {
+          const health = await assertTargetGeneration();
+          if (isMcpHttpHealthReady(200, health)) break;
+          lastReadyError = `MCP canary target on ${mcpTargetPort} is not SDK-ready`;
+        } catch (error) {
+          lastReadyError = error instanceof Error ? error.message : String(error);
+        }
+        if (now() >= deadline) break;
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+      try {
+        const health = await assertTargetGeneration();
+        if (!isMcpHttpHealthReady(200, health)) {
+          throw new Error(lastReadyError);
+        }
+      } catch (error) {
+        throw error instanceof Error ? error : new Error(lastReadyError);
+      }
 
       const child = spawn(
         nodePath,

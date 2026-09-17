@@ -14,11 +14,7 @@ import {
   executeTool,
   resolveLocalSdkConfigPath,
 } from '@aglit-ai/sdk';
-import type {
-  AgentToolContext,
-  ExtendedJSONSchema,
-  P1Agent_GetOutput,
-} from '@aglit-ai/types';
+import type { AgentToolContext, ExtendedJSONSchema, P1Agent_GetOutput } from '@aglit-ai/types';
 import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types/tool-types';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -291,7 +287,12 @@ async function discoverServerPort(): Promise<{ port: string; generationChanged: 
     // With no published endpoint, use the explicitly configured/stable target only.
   }
   const targetPort = publishedPort ?? STABLE_SUPERVISOR_PORT;
-  const probe = await probeServerPort(targetPort);
+  const deadline = Date.now() + 60_000;
+  let probe = await probeServerPort(targetPort);
+  while (!probe.healthy && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    probe = await probeServerPort(targetPort);
+  }
   if (!probe.healthy) {
     throw new Error(
       `Local SDK endpoint on port ${targetPort} is not SDK-ready; remote-access health alone is insufficient`
@@ -322,9 +323,7 @@ async function refreshActiveServerPort(): Promise<boolean> {
     process.env.SERVER_PORT = discovery.port;
     process.env.AGLIT_SDK_HTTP_BASE_URL = `http://${SERVER_HOST}:${discovery.port}`;
     updateApiBaseAfterDiscovery();
-    process.stderr.write(
-      `🔄 [MCP Stdio] Confirmed local SDK target on port ${SERVER_PORT}\n`
-    );
+    process.stderr.write(`🔄 [MCP Stdio] Confirmed local SDK target on port ${SERVER_PORT}\n`);
     return discovery.generationChanged;
   })().finally(() => {
     portRefreshPromise = null;
