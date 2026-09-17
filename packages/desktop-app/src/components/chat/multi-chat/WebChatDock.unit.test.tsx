@@ -238,8 +238,20 @@ describe('WebChatDock presentation handoff', () => {
 
   it('persists manager and employee circles from the authenticated participant inventory', () => {
     mockChatParticipants = [
-      { agentId: 'agent-1', displayName: 'Mike' },
-      { agentId: 'employee-1', displayName: 'Agle' },
+      {
+        agentId: 'agent-1',
+        deviceId: 'device-1',
+        sessionId: 'session-1',
+        displayName: 'Mike',
+        desktopLabel: 'Mike’s computer',
+      },
+      {
+        agentId: 'employee-1',
+        deviceId: 'device-2',
+        sessionId: 'session-2',
+        displayName: 'Agle',
+        desktopLabel: 'Agle’s computer',
+      },
     ];
     render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
     expect(mockUpdateChat).toHaveBeenCalledWith('session-1', {
