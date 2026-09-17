@@ -80,9 +80,12 @@ let bound = withUnsafePointer(to: &address) {
 guard bound == 0, listen(listener, 1) == 0 else {
     close(listener); try? FileManager.default.removeItem(atPath: directory); exit(1)
 }
-var application: NSRunningApplication?
 func finish(_ code: Int32) -> Never {
-    application?.terminate()
+    for app in NSRunningApplication.runningApplications(
+        withBundleIdentifier: "ai.aglit.iphone-video-capture"
+    ) where app.processIdentifier != 0 {
+        app.terminate()
+    }
     close(listener)
     try? FileManager.default.removeItem(atPath: directory)
     exit(code)
@@ -96,17 +99,23 @@ termination.resume()
 let interruption = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
 interruption.setEventHandler { finish(1) }
 interruption.resume()
-let config = NSWorkspace.OpenConfiguration()
-config.activates = false
-config.hides = true
-config.createsNewApplicationInstance = true
-config.arguments = captureArguments + ["--bridge-socket", socketPath]
-NSWorkspace.shared.openApplication(at: bundle, configuration: config) { app, error in
-    guard let app, error == nil else {
-        fputs("Cannot launch capture app: \(String(describing: error))\n", stderr)
+// Launch Services (`open -n -a --args`) keeps Camera TCC on the notarized
+// Aglit iPhone Video app identity and actually forwards --udid/--bridge-socket.
+// NSWorkspace.openApplication was launching the app without those arguments.
+let opener = Process()
+opener.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+opener.arguments =
+    ["-n", "-a", bundle.path, "--args"] + captureArguments + ["--bridge-socket", socketPath]
+do {
+    try opener.run()
+    opener.waitUntilExit()
+    if opener.terminationStatus != 0 {
+        fputs("Cannot launch capture app (open exit \(opener.terminationStatus))\n", stderr)
         finish(1)
     }
-    application = app
+} catch {
+    fputs("Cannot launch capture app: \(error)\n", stderr)
+    finish(1)
 }
 DispatchQueue.global().async {
     var pending = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)

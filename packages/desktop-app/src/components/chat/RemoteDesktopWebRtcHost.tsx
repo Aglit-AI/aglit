@@ -2682,16 +2682,26 @@ export function RemoteDesktopWebRtcHostProvider({
           normalizedRequest.registeredDeviceId &&
           normalizedRequest.registeredDeviceId !== normalizedRequest.primaryLaptopDeviceId
         ) {
-          const capture = await createRegisteredDeviceWebRtcCapture({
-            registeredDeviceId: normalizedRequest.registeredDeviceId,
-            workspaceId: normalizedRequest.workspaceId ?? '',
-            primaryLaptopDeviceId: normalizedRequest.primaryLaptopDeviceId ?? '',
-            agentId: normalizedRequest.agentId ?? '',
-            chatSessionId: normalizedRequest.chatSessionId ?? '',
-            webrtcSessionId: normalizedRequest.webrtcSessionId,
-          });
-          displayStream = capture.mediaStream;
-          mediaCleanup = capture.cleanup;
+          try {
+            const capture = await createRegisteredDeviceWebRtcCapture({
+              registeredDeviceId: normalizedRequest.registeredDeviceId,
+              workspaceId: normalizedRequest.workspaceId ?? '',
+              primaryLaptopDeviceId: normalizedRequest.primaryLaptopDeviceId ?? '',
+              agentId: normalizedRequest.agentId ?? '',
+              chatSessionId: normalizedRequest.chatSessionId ?? '',
+              webrtcSessionId: normalizedRequest.webrtcSessionId,
+            });
+            displayStream = capture.mediaStream;
+            mediaCleanup = capture.cleanup;
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            await reportHostError({
+              message: `Registered device native video failed: ${message}`,
+              code: 'registered_native_video_failed',
+              recoverable: true,
+            });
+            throw error;
+          }
         }
 
         if (!displayStream && canUseLocalMediaCapture()) {
