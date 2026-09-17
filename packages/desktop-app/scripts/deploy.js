@@ -5692,6 +5692,12 @@ function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
   }
   fs.rmSync(targetUnpacked, { recursive: true, force: true });
   fs.cpSync(sourceUnpacked, targetUnpacked, { recursive: true });
+  const nodePtyRelease = path.join(targetUnpacked, 'node_modules', 'node-pty', 'build', 'Release');
+  const nodePtyDebug = path.join(targetUnpacked, 'node_modules', 'node-pty', 'build', 'Debug');
+  if (fs.existsSync(nodePtyRelease)) {
+    fs.rmSync(nodePtyDebug, { recursive: true, force: true });
+    fs.symlinkSync('Release', nodePtyDebug);
+  }
   if (!signManagedMacBundleForTcc(sealedApp)) {
     fs.rmSync(sealedApp, { recursive: true, force: true });
     return null;
