@@ -34,9 +34,11 @@ sequenceDiagram
     Note over Adapter: grok.com sockets or missing models_base_url are a bypass
 ```
 
-`providerRouter: "aglit"` and `providerTransport: "public-model-proxy"` in
-`session-config.json` are the intended lock. They do not prove the live process
-is on the proxy.
+`providerRouter: "aglit"` means Codex and Grok always go through the Aglit
+model proxy. Managed laptops use the device-signed local signer
+(`AGLIT_LOCAL_MODEL_PROXY_BASE_URL`); a human `AGLIT_PUBLIC_API_ACCESS_TOKEN`
+is not required. Do not spawn grok.com or native ChatGPT because a prefer-local
+flag or public token was missing.
 
 ## Proof that a device is on the proxy
 

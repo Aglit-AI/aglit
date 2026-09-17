@@ -464,9 +464,7 @@ export const resolveGrokAglitProxyConfig = (
   env?: Record<string, string | undefined> | NodeJS.ProcessEnv | null
 ): GrokAglitProxyConfig | null => {
   const localBaseUrl = env?.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
-  const preferLocalSignedProxy =
-    env?.AGLIT_PREFER_LOCAL_MODEL_PROXY === '1' || Boolean(env?.AGLIT_PROXY_DUMMY_TOKEN?.trim());
-  if (preferLocalSignedProxy && localBaseUrl) {
+  if (localBaseUrl) {
     return {
       token: env?.AGLIT_PROXY_DUMMY_TOKEN?.trim() || 'local-signed-proxy',
       envKey: 'AGLIT_PUBLIC_API_ACCESS_TOKEN',

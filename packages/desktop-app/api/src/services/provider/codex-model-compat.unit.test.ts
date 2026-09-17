@@ -5,16 +5,17 @@ import {
 
 describe('Codex model compatibility', () => {
   it('falls back before launch when a configured model is unknown to Codex', () => {
-    expect(DEFAULT_CODEX_COMPATIBLE_MODEL).toBe('gpt-5.6-sol');
-    expect(normalizeCodexCompatibleModel('codex', 'gpt-unknown')).toBe('gpt-5.6-sol');
+    expect(DEFAULT_CODEX_COMPATIBLE_MODEL).toBe('gpt-6-astra');
+    expect(normalizeCodexCompatibleModel('codex', 'gpt-unknown')).toBe('gpt-6-astra');
   });
 
   it('preserves supported Codex and non-Codex selections', () => {
     expect(normalizeCodexCompatibleModel('codex', 'gpt-6-astra')).toBe('gpt-6-astra');
-    expect(normalizeCodexCompatibleModel('codex', 'gpt-5.6')).toBe('gpt-5.6-sol');
-    expect(normalizeCodexCompatibleModel('codex', 'gpt-5.6-terra')).toBe('gpt-5.6-sol');
-    expect(normalizeCodexCompatibleModel('codex', 'gpt-5.6-luna')).toBe('gpt-5.6-sol');
-    expect(normalizeCodexCompatibleModel('codex', 'gpt-5.4')).toBe('gpt-5.6-sol');
+    expect(normalizeCodexCompatibleModel('codex', 'gpt-5.6')).toBe('gpt-6-astra');
+    expect(normalizeCodexCompatibleModel('codex', 'gpt-5.6-sol')).toBe('gpt-6-astra');
+    expect(normalizeCodexCompatibleModel('codex', 'gpt-5.6-terra')).toBe('gpt-6-astra');
+    expect(normalizeCodexCompatibleModel('codex', 'gpt-5.6-luna')).toBe('gpt-6-astra');
+    expect(normalizeCodexCompatibleModel('codex', 'gpt-5.4')).toBe('gpt-6-astra');
     expect(normalizeCodexCompatibleModel('anthropic', 'claude-sonnet')).toBe('claude-sonnet');
   });
 

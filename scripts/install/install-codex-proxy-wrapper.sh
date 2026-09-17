@@ -63,7 +63,7 @@ import_proxy_secrets() {
 }
 
 write_proxy_config() {
-  local default_model_worker_base_url="${AGLIT_CODEX_MODEL_WORKER_BASE_URL:-https://mike.tailnet.ts.net}"
+  local default_model_worker_base_url="${AGLIT_CODEX_MODEL_WORKER_BASE_URL:-https://models.aglit.ai}"
   local config_tmp
   config_tmp="$(mktemp "$config_file.XXXXXX")"
   {

@@ -547,38 +547,18 @@ export const shouldUseAglitModelProviderForAttempt = (options: {
   aglitRoutedAttempt: boolean;
   currentRouteCandidate?: AglitResolvedCandidate;
 }): boolean => {
-  if (
-    options.invocationProvider === 'codex' &&
-    options.aglitModelProxyEnv?.AGLIT_PREFER_LOCAL_MODEL_PROXY === '1' &&
-    options.aglitModelProxyEnv.AGLIT_PROXY_DUMMY_TOKEN?.trim() &&
-    options.aglitModelProxyEnv.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim()
-  ) {
-    if (options.aglitRoutedAttempt && options.currentRouteCandidate?.transport === 'local') {
-      return false;
-    }
-    return true;
-  }
-  if (!options.aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()) {
+  if (options.invocationProvider !== 'codex' && options.invocationProvider !== 'grok') {
     return false;
   }
-
-  if (options.invocationProvider === 'grok') {
-    if (options.aglitRoutedAttempt) {
-      return (
-        !options.currentRouteCandidate ||
-        options.currentRouteCandidate.transport === 'public-model-proxy'
-      );
-    }
-    return true;
-  }
-
-  if (options.invocationProvider !== 'codex') {
+  const env = options.aglitModelProxyEnv;
+  if (!env) {
     return false;
   }
-  if (options.aglitRoutedAttempt) {
-    return options.currentRouteCandidate?.transport === 'public-model-proxy';
-  }
-  return process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER === '1';
+  const hasLocalSigner = Boolean(env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim());
+  const hasPublicToken = Boolean(env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim());
+  // Aglit always proxies Codex/Grok. Device-signed local signer is enough;
+  // a human public API token is not required.
+  return hasLocalSigner || hasPublicToken;
 };
 
 export const isAglitNonRetriableProviderError = (options: {
@@ -4696,10 +4676,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           requestScopedModelProxyToken,
           { allowDesktopTokenFallback: !isRemoteAccessProviderRequest }
         );
-        const localCodexSignedProxyBaseUrl =
-          effectiveProviderForAgent === 'codex'
-            ? await resolveHealthyLocalCodexSignedProxy()
-            : null;
+        const localCodexSignedProxyBaseUrl = await resolveHealthyLocalCodexSignedProxy();
         selectedProviderTransport = resolveLockedProviderTransport(
           effectiveProviderForAgent,
           selectedProviderTransport

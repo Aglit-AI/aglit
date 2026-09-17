@@ -106,6 +106,23 @@ function resolveEnvFile(configEnv) {
   return candidates.find(Boolean) || '';
 }
 
+function normalizeModelWorkerBaseUrl(value) {
+  const trimmed = String(value || '').trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return DEFAULT_TARGET_BASE_URL;
+  }
+  try {
+    const url = new URL(trimmed);
+    // The web app origin is not the model gateway. Cloudflare serves HTML 403 there.
+    if (url.hostname === 'app.aglit.ai' || url.hostname === 'app.aglit.dev') {
+      return DEFAULT_TARGET_BASE_URL;
+    }
+  } catch {
+    return DEFAULT_TARGET_BASE_URL;
+  }
+  return trimmed;
+}
+
 function resolveConfig() {
   const configEnv = parseEnvFile(CONFIG_FILE);
   const envFile = resolveEnvFile(configEnv);
@@ -198,7 +215,9 @@ function resolveConfig() {
     authMode,
     responsesBodyCacheDir:
       get('AGLIT_CODEX_SIGNED_PROXY_RESPONSES_CACHE_DIR') || DEFAULT_RESPONSES_BODY_CACHE_DIR,
-    targetBaseUrl: (get('MODEL_WORKER_BASE_URL') || DEFAULT_TARGET_BASE_URL).replace(/\/+$/, ''),
+    targetBaseUrl: normalizeModelWorkerBaseUrl(
+      get('MODEL_WORKER_BASE_URL') || DEFAULT_TARGET_BASE_URL
+    ),
     forceHttp2: get('AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2') === '1',
     workerId: get('AGLIT_CODEX_SIGNED_PROXY_WORKER_ID') || DEFAULT_WORKER_ID,
   };
@@ -1140,13 +1159,19 @@ async function handleRequest(req, res, config, sharedTransport) {
 
   const upstreamUrl = new URL(upstreamRequestPath, config.targetBaseUrl);
   const headers = buildSignedHeaders({ req, config, body, requestPath: upstreamRequestPath });
-
-  const upstream = await fetch(upstreamUrl, {
-    body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
-    duplex: 'half',
-    headers,
-    method: req.method || 'GET',
-  });
+  const upstream = config.http2ConnectHost
+    ? await requestViaConnectHost(config, {
+        method,
+        url: upstreamUrl,
+        headers,
+        body: method === 'GET' || method === 'HEAD' ? undefined : body,
+      })
+    : await fetch(upstreamUrl, {
+        body: method === 'GET' || method === 'HEAD' ? undefined : body,
+        duplex: 'half',
+        headers,
+        method,
+      });
 
   const responseHeaders = {};
   upstream.headers.forEach((value, key) => {
@@ -1159,6 +1184,50 @@ async function handleRequest(req, res, config, sharedTransport) {
 
   res.writeHead(upstream.status, responseHeaders);
   await pipeResponseBody(upstream, res);
+}
+
+function requestViaConnectHost(config, options) {
+  const targetUrl = options.url;
+  const connectHost = config.http2ConnectHost;
+  const connectPort =
+    config.http2ConnectPort || Number(targetUrl.port) || (targetUrl.protocol === 'https:' ? 443 : 80);
+  const transport = targetUrl.protocol === 'http:' ? http : https;
+  const headers = { ...options.headers, Host: targetUrl.host };
+  return new Promise((resolve, reject) => {
+    const upstreamReq = transport.request(
+      {
+        hostname: connectHost,
+        port: connectPort,
+        servername: targetUrl.hostname,
+        method: options.method || 'GET',
+        path: `${targetUrl.pathname}${targetUrl.search}`,
+        headers,
+      },
+      upstreamRes => {
+        resolve({
+          status: upstreamRes.statusCode || 502,
+          headers: {
+            forEach(fn) {
+              for (const [key, value] of Object.entries(upstreamRes.headers || {})) {
+                if (value === undefined) continue;
+                if (Array.isArray(value)) {
+                  for (const entry of value) fn(entry, key);
+                } else {
+                  fn(value, key);
+                }
+              }
+            },
+          },
+          body: upstreamRes,
+        });
+      }
+    );
+    upstreamReq.on('error', reject);
+    if (options.body && options.body.length) {
+      upstreamReq.write(options.body);
+    }
+    upstreamReq.end();
+  });
 }
 
 function handleUpgrade(req, socket, head, config) {

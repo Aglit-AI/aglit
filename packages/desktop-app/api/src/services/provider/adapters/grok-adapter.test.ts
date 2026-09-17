@@ -293,9 +293,7 @@ describe('GrokAdapter', () => {
 
   it('points Grok at the device-signed local model proxy', () => {
     const env = applyGrokAglitProxyProcessEnv({
-      AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy',
       AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281/backend-api/codex',
-      AGLIT_PREFER_LOCAL_MODEL_PROXY: '1',
     });
 
     expect(env.XAI_API_KEY).toBe('local-signed-proxy');
@@ -311,9 +309,7 @@ describe('GrokAdapter', () => {
       commandPath: '/tmp/mcp-stdio-server.js',
       projectPath: '/tmp/project',
       env: {
-        AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy',
         AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281/backend-api/codex',
-        AGLIT_PREFER_LOCAL_MODEL_PROXY: '1',
         GROK_MODEL: 'grok-4.6',
       },
     }) as string;

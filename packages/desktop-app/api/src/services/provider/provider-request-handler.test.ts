@@ -685,6 +685,24 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
     ).toBe(true);
   });
 
+  it('uses the device-signed local proxy for Grok without a public API token', () => {
+    expect(
+      shouldUseAglitModelProviderForAttempt({
+        invocationProvider: 'grok',
+        aglitModelProxyEnv: {
+          AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281/backend-api/codex',
+          AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy',
+        },
+        aglitRoutedAttempt: true,
+        currentRouteCandidate: {
+          provider: 'grok',
+          model: 'grok-4.6',
+          transport: 'public-model-proxy',
+        },
+      })
+    ).toBe(true);
+  });
+
   it('uses proxy env for the active public-model-proxy candidate when explicitly forced', () => {
     process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER = '1';
     expect(
@@ -701,7 +719,7 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
     ).toBe(true);
   });
 
-  it('does not leak proxy env into local Aglit fallback attempts', () => {
+  it('keeps Codex on the Aglit proxy even for a local-transport candidate', () => {
     expect(
       shouldUseAglitModelProviderForAttempt({
         invocationProvider: 'codex',
@@ -713,17 +731,17 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
           transport: 'local',
         },
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 
-  it('does not use model provider env for direct Codex recovery attempts by default', () => {
+  it('uses the Aglit proxy for Codex whenever proxy env is present', () => {
     expect(
       shouldUseAglitModelProviderForAttempt({
         invocationProvider: 'codex',
         aglitModelProxyEnv: proxyEnv,
         aglitRoutedAttempt: false,
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it('uses model provider env for direct Codex recovery attempts when explicitly forced', () => {
