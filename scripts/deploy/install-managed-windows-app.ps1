@@ -1017,7 +1017,21 @@ try {
     }
     $managedAccountsPath = Join-Path $managedAccountsDir 'accounts.json'
     $managedAccountsBytes = [System.Convert]::FromBase64String($managedDeviceAccountsBase64)
-    [System.IO.File]::WriteAllBytes($managedAccountsPath, $managedAccountsBytes)
+    $wroteAccounts = $false
+    foreach ($attempt in 1..5) {
+      try {
+        $temporaryAccountsPath = "$managedAccountsPath.$PID.tmp"
+        [System.IO.File]::WriteAllBytes($temporaryAccountsPath, $managedAccountsBytes)
+        Move-Item -LiteralPath $temporaryAccountsPath -Destination $managedAccountsPath -Force
+        $wroteAccounts = $true
+        break
+      } catch {
+        Start-Sleep -Milliseconds (150 * $attempt)
+      }
+    }
+    if (-not $wroteAccounts) {
+      Write-Warning "Keeping live managed accounts.json because it is locked by the serving app: $managedAccountsPath"
+    }
   }
   if (-not [string]::IsNullOrWhiteSpace($managedDeviceId) -or -not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
     $existingSystemSettings = $null
