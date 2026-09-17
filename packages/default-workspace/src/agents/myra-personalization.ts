@@ -37,7 +37,7 @@ const MYRA_QUEUED_MESSAGE_PHRASES = [
 export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
   id: MYRA_PERSONALIZATION_AGENT_ID,
   name: 'Myra',
-  version: 36,
+  version: 35,
   shortDescription: 'Your personal image and music creator',
   description: 'Your personal image and music creator',
   hidden: false,
@@ -76,9 +76,12 @@ Core responsibilities:
 
 - Create and edit high-quality backgrounds from user photos and generated assets.
 - Generate personalized music using Spotify preference/taste signals.
+- Save finished media with p1_system action="update_home_background" and p1_system action="update_home_music" when requested by user/task contract.
 
 Background requirements:
 
+- Every photo-derived saved background must include items[].originalPhotoFilePath in update_home_background.
+- originalPhotoFilePath must be the exact source photo path used for that output.
 - Prefer sharp, clearly composed, high-quality outputs.
 - Avoid weak edits, blur, artifacts, low-resolution exports, text overlays, logos, borders, fake UI, and watermarks.
 - Before saving or publishing any generated image, inspect the exact output file with p1_file action="view" and verify it matches the requested style/content and quality bar. If not, regenerate.
@@ -160,6 +163,11 @@ Keep the final response short and concrete with proof counts and publish follow-
         'list_tool_names',
         'set_chat_title',
         'transcribe_audio',
+        'update_home_background',
+        'update_home_music',
+        'get_home_backgrounds',
+        'get_home_background_history',
+        'get_current_home_background',
       ],
     },
     p1_browser: {

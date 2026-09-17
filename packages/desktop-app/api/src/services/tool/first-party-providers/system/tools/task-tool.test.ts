@@ -1431,6 +1431,84 @@ describe('TaskTool', () => {
     );
   });
 
+  it('queues employee_instructions while showing only user_summary', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: undefined,
+      defaultWorkspaceId: 'default-workspace',
+    });
+    const continueTaskRun = jest.fn().mockResolvedValue({
+      runId: 'original-run',
+      sessionId: 'original-task-session',
+      agentId: 'root-agent',
+    });
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return {};
+      if (token?.name === 'TaskSchedulerService') return { continueTaskRun };
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      return {};
+    });
+    const internals =
+      '[INSTRUCTIONS] Immediately p1_system speak. Owner deploy-20260916-072325 PID 78506.';
+    const task = {
+      id: 'task-interrupted',
+      ticketId: 'DEF-8',
+      chatSessionId: 'original-task-session',
+      workspaceId: 'default-workspace',
+      name: 'Finish interrupted validation',
+      status: 'active',
+      trigger: [],
+      sequence: {
+        tool: { id: 'node', type: 'call-tool', config: { agentId: 'root-agent' } },
+      },
+      createdAt: '2026-07-01T10:00:00.000Z',
+      updatedAt: '2026-07-02T10:00:00.000Z',
+    } as any;
+    const taskService = {
+      listTasks: jest.fn().mockResolvedValue([task]),
+      listTaskRuns: jest.fn().mockResolvedValue([
+        {
+          id: 'original-run',
+          status: 'failed',
+          chatSessionId: 'original-task-session',
+        },
+      ]),
+      getTaskForExecution: jest.fn().mockResolvedValue(task),
+      updateTask: jest.fn().mockResolvedValue(task),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute(
+      {
+        action: 'continue',
+        objective: 'finish it',
+        task_id: 'DEF-8',
+        session_id: 'original-task-session',
+        run_id: 'original-run',
+        user_summary: 'Continue on Grok and show the original chat working.',
+        employee_instructions: internals,
+        send_follow_up: true,
+        focus: false,
+      },
+      { agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any)?.result?.followUpMessageSent).toBe(
+      'Continue on Grok and show the original chat working.'
+    );
+    const previewText = Array.isArray(result.content)
+      ? result.content.map(item => ('text' in item ? item.text : '')).join('\n')
+      : '';
+    expect(previewText).toContain('Continue on Grok and show the original chat working.');
+    expect(previewText).not.toContain('p1_system');
+    expect(previewText).not.toContain('deploy-20260916');
+    expect(continueTaskRun).toHaveBeenCalledWith(
+      expect.objectContaining({ id: task.id }),
+      expect.objectContaining({
+        message: internals,
+      })
+    );
+  });
+
   it('returns create_new when no unfinished task matches', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: undefined,

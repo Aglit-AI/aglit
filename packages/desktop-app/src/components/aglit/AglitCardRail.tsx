@@ -1,4 +1,8 @@
 import { AnchoredDialog } from '@/components/AnchoredDialog';
+import {
+  HOME_PERSONALIZATION_PLAY_MUSIC_EVENT,
+  type HomePersonalizationPlayMusicDetail,
+} from '@/components/chat/dialog/homePersonalizationEvents';
 import { SecureAudio, SecureImage } from '@/components/shared/SecureMedia';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
@@ -555,6 +559,23 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
             type="button"
             onClick={event =>
               handleItemClick(event, () => {
+                if (item.isPersonalized) {
+                  const personalizedPlayEvent = new CustomEvent<HomePersonalizationPlayMusicDetail>(
+                    HOME_PERSONALIZATION_PLAY_MUSIC_EVENT,
+                    {
+                      cancelable: true,
+                      detail: {
+                        audioUrl: musicPreview.audioUrl,
+                        title: musicPreview.title,
+                      },
+                    }
+                  );
+                  const handledByHomePanel = !window.dispatchEvent(personalizedPlayEvent);
+                  logCardMusicDebug('personalized_play_event_dispatched', { handledByHomePanel });
+                  if (handledByHomePanel) {
+                    return;
+                  }
+                }
                 if (isMusicPreviewOpen) {
                   void handleTogglePlayback();
                   return;

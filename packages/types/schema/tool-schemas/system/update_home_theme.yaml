@@ -1,0 +1,92 @@
+$defs:
+  P1SystemUpdateHomeThemeInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - theme
+    properties:
+      action:
+        type: string
+        const: update_home_theme
+        description: Save dynamic home-page theme values for an agent.
+      agentId:
+        type: string
+        description: Target agent ID (defaults to current context).
+      theme:
+        type: object
+        additionalProperties: false
+        properties:
+          accentGradient:
+            type: array
+            items:
+              type: string
+          buttonGradient:
+            type: array
+            items:
+              type: string
+          surfaceTint:
+            type: string
+          borderColor:
+            type: string
+          titleColor:
+            type: string
+          subtitleColor:
+            type: string
+          composerBackground:
+            type: string
+          composerBorderColor:
+            type: string
+          titleFontFamily:
+            type: string
+          bodyFontFamily:
+            type: string
+          accentPreset:
+            type: string
+            enum:
+              - blue-sky
+              - ocean-mint
+              - sunrise
+          tintPreset:
+            type: string
+            enum:
+              - blue
+              - amber
+              - rose
+              - emerald
+          titleFont:
+            type: string
+            enum:
+              - default
+              - script
+              - sans
+          bodyFont:
+            type: string
+            enum:
+              - default
+              - script
+              - sans
+  P1SystemUpdateHomeThemeOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update_home_theme
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      agentId:
+        type: string
+        description: Agent ID.
+      theme:
+        type: object
+        additionalProperties: true
+      personalization:
+        type: object
+        additionalProperties: true
+    required:
+      - action
+      - success
+      - agentId
+    additionalProperties: false

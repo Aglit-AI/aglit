@@ -69,6 +69,7 @@ import {
   getAgentSessionPath,
   readSessionAgentIdFromPath,
 } from '../services/chat/session-path-resolver';
+import { PersonalizationService } from '../services/home/personalization-service';
 import { resolveManagedWorkspacePrimaryAgentId } from '../services/workspace/workspace-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { readRecentChatAttention } from '../services/remote/chat-attention-events';
@@ -84,6 +85,10 @@ import { createTypedHandler } from '../utils/typed-handler';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../utils/chat-session-focus';
+import {
+  buildHomePersonalizationScopeId,
+  DEFAULT_HOME_PERSONALIZATION_SCOPE_ID,
+} from '../utils/home-personalization-scope';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import {
   applyRemoteSseHeaders,
@@ -469,6 +474,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const systemSettingsService = container.resolve(SystemSettingsService);
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
   const agentLearningService = container.resolve(AgentLearningService);
+  const personalizationService = container.resolve(PersonalizationService);
   const taskService = container.resolve(TaskService);
 
   const resolveInstalledAgentId = async (agentId: string): Promise<string | null> => {

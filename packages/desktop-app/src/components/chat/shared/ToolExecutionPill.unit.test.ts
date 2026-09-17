@@ -79,6 +79,26 @@ describe('isToolExecutionHiddenFromPill', () => {
     expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
   });
 
+  it('hides p1_system get_home_background_history executions', () => {
+    const tool = {
+      toolName: 'p1_system',
+      toolId: 'p1_system',
+      arguments: { action: 'get_home_background_history' },
+    } as unknown as ToolExecutionRecord;
+
+    expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
+  });
+
+  it('hides normalized p1_system_get_home_background_history tool id executions', () => {
+    const tool = {
+      toolName: 'p1_system_get_home_background_history',
+      toolId: 'p1_system_get_home_background_history',
+      arguments: {},
+    } as unknown as ToolExecutionRecord;
+
+    expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
+  });
+
   it('hides p1_system respond_to_user executions', () => {
     const tool = {
       toolName: 'p1_system',

@@ -2,11 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   type ExamplePhraseWithTags,
+  type HomePersonalization,
+  buildHomePersonalizationScopeId,
   examplePhrasesToStrings,
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
 import type { AgentSummary, HomeTrackedReference, MobileManagedSource } from '../types/mobileApp';
+import { normalizeHomePersonalizationSources } from '../components/home/homePersonalizationSourceDisplay';
 import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
 
 import { useMobilePhotoSuggestionLibrary } from '../components/home/useMobilePhotoSuggestionLibrary';
@@ -201,6 +204,53 @@ const matchesAgentId = (agentId: string, candidateId: string): boolean => {
   return parseCompositeAgentId(normalizedCandidateId).agentId === normalizedAgentId;
 };
 
+const parseHomePersonalizationPayload = (value: unknown): HomePersonalization | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const candidate = value as Record<string, unknown>;
+  const updatedAt =
+    typeof candidate.updatedAt === 'string' && candidate.updatedAt.trim().length > 0
+      ? candidate.updatedAt
+      : null;
+  const version =
+    typeof candidate.version === 'number'
+      ? candidate.version
+      : typeof candidate.version === 'string' && candidate.version.trim().length > 0
+        ? Number(candidate.version)
+        : null;
+  if (updatedAt === null && version === null && !Array.isArray(candidate.backgrounds)) {
+    return null;
+  }
+  return normalizeHomePersonalizationSources(candidate as unknown as HomePersonalization);
+};
+
+const parseHomePersonalizationText = (text: string): HomePersonalization | null => {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    return parseHomePersonalizationPayload(JSON.parse(trimmed));
+  } catch {
+    const firstBrace = trimmed.indexOf('{');
+    const lastBrace = trimmed.lastIndexOf('}');
+    if (firstBrace < 0 || lastBrace <= firstBrace) {
+      return null;
+    }
+    try {
+      return parseHomePersonalizationPayload(JSON.parse(trimmed.slice(firstBrace, lastBrace + 1)));
+    } catch {
+      return null;
+    }
+  }
+};
+
+const isMissingRemoteWorkerIdentityConfigError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return message.includes('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY is not configured');
+};
+
 export function useMobileChatLandingSelection(props: any) {
   const {
     agents,
@@ -227,6 +277,7 @@ export function useMobileChatLandingSelection(props: any) {
     selectedChatLandingAgentIdRef,
     selectedWorkspaceIdRef,
     chatLandingFeedRequestIdRef,
+    executeFileTool,
     appendRemoteAccessDeviceId,
     remoteAccessApiUrl,
     fetchWithRetry,
@@ -238,6 +289,7 @@ export function useMobileChatLandingSelection(props: any) {
     decryptResponseData,
     parseRemoteJsonResponse,
     mobileMyraPersonalizationAgentId,
+    homePersonalizationSessionId,
     getRemoteSessionErrorReason,
     isEncryptionKeyMismatchError,
     remoteCredentialResetReasons,
@@ -409,6 +461,7 @@ export function useMobileChatLandingSelection(props: any) {
     setChatLandingUseWorkspaceTaskRailOnly,
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
+    executeFileTool,
     appendRemoteAccessDeviceId,
     remoteAccessApiUrl,
     fetchWithRetry,
@@ -419,6 +472,7 @@ export function useMobileChatLandingSelection(props: any) {
     handleAccountDeleted,
     decryptResponseData,
     parseRemoteJsonResponse,
+    homePersonalizationSessionId,
     defaultWorkspaceId,
     getRemoteSessionErrorReason,
     isEncryptionKeyMismatchError,
@@ -631,6 +685,73 @@ export function useMobileChatLandingSelection(props: any) {
     selectedChatLandingAglit.id,
     selectedChatLandingAglit.kind,
     workspaceAgents.length,
+  ]);
+
+  useEffect(() => {
+    if (!hasSession || !rootAgentId || selectedChatLandingAglit.kind !== 'default') {
+      setDefaultChatLandingBackgroundPersonalization(null);
+      return;
+    }
+    if (activeRemoteDeviceIdRef.current && !hasActiveRemoteSessionContext) {
+      setDefaultChatLandingBackgroundPersonalization(null);
+      return;
+    }
+
+    let cancelled = false;
+    const loadDefaultBackgroundPersonalization = async () => {
+      const personalizationScopeId = buildHomePersonalizationScopeId(null);
+      const filePath = `/session-assets/${encodeURIComponent(
+        personalizationScopeId
+      )}/${encodeURIComponent(homePersonalizationSessionId)}/home-personalization.json`;
+      try {
+        const result = await executeFileTool(
+          {
+            action: 'view',
+            file_path: filePath,
+          },
+          `UI: Load default mobile background personalization for ${personalizationScopeId}`
+        );
+        if (cancelled) {
+          return;
+        }
+        const contentArray = Array.isArray(result.content)
+          ? (result.content as Array<Record<string, unknown>>)
+          : [];
+        const firstText = contentArray.find(
+          item => item?.type === 'text' && typeof item.text === 'string'
+        ) as { text?: string } | undefined;
+        const parsed =
+          parseHomePersonalizationPayload(result) ??
+          (firstText?.text ? parseHomePersonalizationText(firstText.text) : null);
+        if (cancelled) {
+          return;
+        }
+        setDefaultChatLandingBackgroundPersonalization(parsed);
+      } catch (error) {
+        if (!cancelled) {
+          if (__DEV__ && !isMissingRemoteWorkerIdentityConfigError(error)) {
+            console.warn(
+              '[mobile chat landing] failed to load default background personalization',
+              error
+            );
+          }
+          setDefaultChatLandingBackgroundPersonalization(null);
+        }
+      }
+    };
+
+    void loadDefaultBackgroundPersonalization();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    executeFileTool,
+    hasSession,
+    hasActiveRemoteSessionContext,
+    homePersonalizationSessionId,
+    rootAgentId,
+    activeRemoteDeviceIdRef,
+    selectedChatLandingAglit.kind,
   ]);
 
   return {

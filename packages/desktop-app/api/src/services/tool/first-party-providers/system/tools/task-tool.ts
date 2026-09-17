@@ -46,6 +46,7 @@ import {
 } from '../../../../task/task-image-context';
 
 import { compactTasksForList } from '../../../../task/task-list-output';
+import { compactDirectorSummary } from '../../../../chat/director-speak-sanitizer';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
 import { container } from 'tsyringe';
 import { ToolsProviderService } from '../../../tools-provider-service';
@@ -869,9 +870,15 @@ export class TaskTool extends BaseTool {
               return this.createErrorResult('The delegated task agent does not match its employee');
             }
             if (action === 'continue') {
-              const message =
+              const rawContinue = args as Record<string, unknown>;
+              const employeeInstructions =
+                parseOptionalNonEmptyString(rawContinue.employee_instructions) ??
                 parseOptionalNonEmptyString(args.message) ??
                 parseOptionalNonEmptyString(args.objective);
+              const userSummary =
+                parseOptionalNonEmptyString(rawContinue.user_summary) ??
+                compactDirectorSummary(employeeInstructions ?? '');
+              const message = employeeInstructions;
               if (!message)
                 return this.createErrorResult(
                   'An actionable follow-up objective or message is required'
@@ -915,7 +922,7 @@ export class TaskTool extends BaseTool {
                   ...(continued ? { runId: continued.runId } : {}),
                 },
                 continued
-                  ? `${managerProfile.name} updated task: ${message}`
+                  ? `${managerProfile.name} updated task: ${userSummary}`
                   : 'The existing employee task session could not be continued.'
               );
             }
@@ -2049,7 +2056,12 @@ export class TaskTool extends BaseTool {
     }
 
     const followUpMessage =
-      parseOptionalNonEmptyString((args as Record<string, unknown>).message) ?? objective;
+      parseOptionalNonEmptyString((args as Record<string, unknown>).employee_instructions) ??
+      parseOptionalNonEmptyString((args as Record<string, unknown>).message) ??
+      objective;
+    const userSummary =
+      parseOptionalNonEmptyString((args as Record<string, unknown>).user_summary) ??
+      compactDirectorSummary(followUpMessage);
     const categories = readStringList((args as Record<string, unknown>).categories) ?? [];
     const rawArgs = args as Record<string, unknown>;
     const taskId = readTaskScopedIdentifier(rawArgs, 'task_id', 'taskId');
@@ -2143,7 +2155,7 @@ export class TaskTool extends BaseTool {
             }
           : {}),
         followUpQueued,
-        ...(followUpQueued ? { followUpMessageSent: followUpMessage } : {}),
+        ...(followUpQueued ? { followUpMessageSent: userSummary } : {}),
         ...(continuationRun
           ? {
               durableRunId: continuationRun.runId,
@@ -2163,7 +2175,7 @@ export class TaskTool extends BaseTool {
       `${this.formatContinuationSummary(decision, candidates, rationale)}${
         decision === 'continued' && top
           ? `\nMatched task: ${top.name}\nTask ID: ${top.taskId}${
-              followUpQueued ? `\nFollow-up sent: ${JSON.stringify(followUpMessage)}` : ''
+              followUpQueued ? `\nFollow-up sent: ${JSON.stringify(userSummary)}` : ''
             }`
           : ''
       }${scopeGuidance ? `\n${scopeGuidance}` : ''}`

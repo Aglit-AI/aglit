@@ -2303,6 +2303,68 @@ function createRemoteAccessScopedChatRouters(options = {}) {
       }
     })
   );
+  apiRouter.get(
+    '/chats/home-personalization',
+    _remoteapiaccesssecuritymiddleware.remoteChatSecurity,
+    scopedPublicChatCryptoMiddleware,
+    withMetrics('GET /chats/home-personalization', async (req, res) => {
+      try {
+        const agentId = req.agentId;
+        if (!agentId || agentId.trim().length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'Agent ID is required',
+          });
+        }
+        const { chatConfig } =
+          await _remoteaccesschatpageservice.RemoteAccessChatPageService.loadChatResources(agentId);
+        const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
+        if (!authResult) {
+          return;
+        }
+        const scopeId = getTrimmedQueryParam(req, 'scopeId');
+        const requestedWorkspaceId = getTrimmedQueryParam(req, 'workspaceId');
+        const expectedWorkspaceId = extractExpectedAglitReferenceId(req);
+        const scopedWorkspaceId = requestedWorkspaceId ?? expectedWorkspaceId ?? undefined;
+        const searchParams = new URLSearchParams();
+        searchParams.set('agentId', agentId);
+        if (scopeId) {
+          searchParams.set('scopeId', scopeId);
+        }
+        if (scopedWorkspaceId) {
+          searchParams.set('workspaceId', scopedWorkspaceId);
+        }
+        const targetUrl = `${getMainServerUrl()}/chats/home-personalization?${searchParams.toString()}`;
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+          },
+        });
+        const contentType = response.headers.get('content-type') ?? '';
+        let data;
+        if (contentType.includes('application/json')) {
+          data = await response.json().catch(() => ({}));
+        } else {
+          const text = await response.text().catch(() => '');
+          data = {
+            success: false,
+            error: text || 'Unexpected response format',
+          };
+        }
+        if (!response.ok) {
+          return res.status(response.status).json(data);
+        }
+        res.json(data);
+      } catch (error) {
+        console.error('❌ [PublicChat] Failed to proxy home personalization:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to fetch home personalization',
+        });
+      }
+    })
+  );
   apiRouter.post(
     '/chats/:sessionId/audit-link/refresh',
     _remoteapiaccesssecuritymiddleware.remoteChatSecurity,

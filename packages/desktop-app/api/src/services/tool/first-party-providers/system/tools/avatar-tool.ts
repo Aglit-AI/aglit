@@ -25,6 +25,7 @@ import { getCanonicalSessionPath } from '../../../../chat/session-path-resolver'
 import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
 import { resolveUserGivenName } from '../../../../agent/user-display-name';
 import { resolveSessionScopedApprovalImage } from '../../../../agent/approval-image-policy';
+import { sanitizeDirectorSpeakText } from '../../../../chat/director-speak-sanitizer';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
 import { TaskService } from '../../../../task/task-service';
@@ -1048,7 +1049,10 @@ export class AvatarTool extends BaseTool {
             action,
             emotion,
             animation,
-            text,
+            text:
+              action === 'speak' && typeof text === 'string'
+                ? sanitizeDirectorSpeakText(text)
+                : text,
             target,
             blend_shapes,
             duration,
@@ -1091,7 +1095,7 @@ export class AvatarTool extends BaseTool {
           break;
         case 'speak': {
           // Substitute variables in text (e.g., ${name} -> "John Doe", ${firstName || 'there'} -> "John")
-          const processedText = await substituteVariables(text!);
+          const processedText = sanitizeDirectorSpeakText(await substituteVariables(text!));
           // Avatar speech is UI/audio output only. Email-bound sessions are delivered by
           // respond_to_user or final-message fallback so progress acknowledgements do not
           // become duplicate outbound emails.

@@ -11,11 +11,11 @@ $defs:
       assetUri:
         type: string
         minLength: 1
-        description: Exact agent/session-scoped /session-assets/... primary proof asset. May be image, video, audio, or another file type.
+        description: Exact /session-assets/<agentId>/<sessionId>/... primary proof asset. Do not use /session-assets/sessions/... unless the file truly lives in global session storage. May be image, video, audio, or another file type.
       imageAssetUri:
         type: string
         minLength: 1
-        description: Deprecated image-only alias for assetUri.
+        description: Deprecated image-only alias for assetUri. Same agent/session-scoped URI rules as assetUri.
       mimeType:
         type: string
         minLength: 1

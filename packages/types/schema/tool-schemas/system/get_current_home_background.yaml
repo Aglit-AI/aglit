@@ -1,0 +1,41 @@
+$defs:
+  P1SystemGetCurrentHomeBackgroundInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: get_current_home_background
+        description: Read the current primary home background and its original-photo metadata.
+      agentId:
+        type: string
+        description: Target agent ID (defaults to current context).
+  P1SystemGetCurrentHomeBackgroundOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_current_home_background
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      agentId:
+        type: string
+        description: Agent ID.
+      hasBackground:
+        type: boolean
+        description: Whether a current home background exists.
+      background:
+        anyOf:
+          - type: object
+            additionalProperties: true
+          - type: "null"
+    required:
+      - action
+      - success
+      - agentId
+      - hasBackground
+    additionalProperties: false

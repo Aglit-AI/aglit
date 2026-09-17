@@ -138,6 +138,7 @@ module.exports = [
       'src/components/chat/ChatTimeline.tsx',
       'src/components/chat/dialog/AgentMemoryDialog.tsx',
       'src/components/chat/dialog/ChatDialog.tsx',
+      'src/components/chat/dialog/HomePersonalizationPanel.tsx',
       'src/components/chat/dialog/useChatDialogController.ts',
       'src/components/chat/FormattedToolRequestAndResponse.tsx',
       'src/components/chat/live-stream/FileLiveStreamWindow.tsx',

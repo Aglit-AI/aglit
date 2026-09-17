@@ -126,6 +126,9 @@ const formatOperationLabel = (operation: string): string => {
   if (normalizedOperation === 'get_random_photos') {
     return 'View Random Photos';
   }
+  if (normalizedOperation === 'get_home_background_history') {
+    return 'Get Home Backgrounds';
+  }
   return operation
     .replace(/_/g, ' ')
     .replace(/([a-z])([A-Z])/g, '$1 $2')

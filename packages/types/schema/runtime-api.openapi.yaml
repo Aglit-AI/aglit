@@ -711,6 +711,26 @@ components:
           type: string
       required: [success, sessionId, agentId, phrases]
 
+    HomePersonalizationPayload:
+      type: object
+      additionalProperties: true
+      nullable: true
+
+    HomePersonalizationResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        scopeId:
+          type: string
+        workspaceId:
+          type: string
+        personalization:
+          $ref: '#/components/schemas/HomePersonalizationPayload'
+        error:
+          type: string
+      required: [success, personalization]
+
     RailFeedTaskItem:
       type: object
       properties:
@@ -737,13 +757,15 @@ components:
           type: string
         useWorkspaceTaskRailOnly:
           type: boolean
+        personalization:
+          $ref: '#/components/schemas/HomePersonalizationPayload'
         taskItems:
           type: array
           items:
             $ref: '#/components/schemas/RailFeedTaskItem'
         error:
           type: string
-      required: [success, scopeId, taskItems]
+      required: [success, scopeId, personalization, taskItems]
 
     AgentModeUpdateRequest:
       type: object
@@ -1164,10 +1186,41 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /workspaces/{workspaceId}/home-personalization:
+    get:
+      operationId: getWorkspaceHomePersonalization
+      summary: Load home personalization for a workspace-scoped landing context
+      tags: [Workspace]
+      x-remote-access: true
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: scopeId
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Home personalization loaded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomePersonalizationResponse'
+        '500':
+          description: Failed to load home personalization
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomePersonalizationResponse'
+
   /workspaces/{workspaceId}/rail-feed:
     get:
       operationId: getWorkspaceRailFeed
-      summary: Load workspace-filtered task rail items
+      summary: Load personalization plus workspace-filtered task rail items
       tags: [Workspace]
       x-remote-access: true
       parameters:

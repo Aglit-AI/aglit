@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import type { HomeMusicPersonalization } from '../components/home/homePersonalizationSourceDisplay';
+import type { HomeMusicPersonalization } from '@aglit-ai/types';
 
 import type { MobileChatLandingMusicPreview } from '../components/home/chatLandingSuggestions';
 

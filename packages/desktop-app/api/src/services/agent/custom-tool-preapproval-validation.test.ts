@@ -624,6 +624,18 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
 
     expect(
       service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'all', {
+        action: 'get_home_background_history',
+      })
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'all', {
+        action: 'get_current_home_background',
+      })
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'all', {
         action: 'view_tool_result',
         toolExecutionId: 'tool-123',
         sessionId: 'different-session-123',

@@ -296,6 +296,7 @@ function createProviderWithStubs(options?: {
     {} as any, // ComputerMetricsService
     pausedToolService as any, // PausedToolService
     (options?.systemSettingsService ?? {}) as any, // SystemSettingsService
+    {} as any, // PersonalizationService
     {} as any // AgentLearningService
   ) as TestSystemToolsProvider;
 }
