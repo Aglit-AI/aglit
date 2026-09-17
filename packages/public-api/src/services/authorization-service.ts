@@ -76,78 +76,9 @@ const cacheGoogleTokenVerification = (key: string, userInfo: GoogleUserInfo): vo
   }
 };
 
-type SharedSessionValidationCache = {
-  match(request: Request): Promise<Response | undefined>;
-  put(request: Request, response: Response): Promise<void>;
-  delete(request: Request): Promise<boolean>;
-};
-
-const getSharedSessionValidationCache = (): SharedSessionValidationCache | null => {
-  const cacheStorage = (
-    globalThis as typeof globalThis & {
-      caches?: { default?: SharedSessionValidationCache };
-    }
-  ).caches;
-  return cacheStorage?.default ?? null;
-};
-
-const sharedSessionValidationRequest = (sessionId: string): Request => {
-  const digest = createHash('sha256').update(sessionId).digest('hex');
-  return new Request(`https://session-validation.internal/${digest}`);
-};
-
 const isUsableSessionValidation = (session: AuthSession, now: number): boolean => {
   const recordExpiresAt = Date.parse(session.expiresAt);
   return session.isValid && Number.isFinite(recordExpiresAt) && recordExpiresAt > now;
-};
-
-const readSharedSessionValidation = async (
-  sessionId: string,
-  now: number
-): Promise<AuthSession | null> => {
-  const cache = getSharedSessionValidationCache();
-  if (!cache) return null;
-  const request = sharedSessionValidationRequest(sessionId);
-  try {
-    const response = await cache.match(request);
-    if (!response) return null;
-    const session = (await response.json()) as AuthSession;
-    if (session.sessionId === sessionId && isUsableSessionValidation(session, now)) {
-      return session;
-    }
-    await cache.delete(request);
-  } catch (error) {
-    console.warn('[AuthService] Shared session cache read failed:', error);
-  }
-  return null;
-};
-
-const cacheSharedSessionValidation = async (session: AuthSession): Promise<void> => {
-  const cache = getSharedSessionValidationCache();
-  if (!cache || !isUsableSessionValidation(session, Date.now())) return;
-  try {
-    await cache.put(
-      sharedSessionValidationRequest(session.sessionId),
-      new Response(JSON.stringify(session), {
-        headers: {
-          'Cache-Control': `public, max-age=${Math.ceil(SESSION_VALIDATION_CACHE_TTL_MS / 1000)}`,
-          'Content-Type': 'application/json',
-        },
-      })
-    );
-  } catch (error) {
-    console.warn('[AuthService] Shared session cache write failed:', error);
-  }
-};
-
-const evictSharedSessionValidation = async (sessionId: string): Promise<void> => {
-  const cache = getSharedSessionValidationCache();
-  if (!cache) return;
-  try {
-    await cache.delete(sharedSessionValidationRequest(sessionId));
-  } catch (error) {
-    console.warn('[AuthService] Shared session cache eviction failed:', error);
-  }
 };
 
 const getSessionValidationCache = (
@@ -1449,7 +1380,6 @@ export class AuthorizationService {
     }
 
     cacheSessionValidation(this.sessions, session);
-    await cacheSharedSessionValidation(session);
 
     console.log('✅ [AuthService] Created session:', {
       sessionId: sessionId.substring(0, 8) + '...',
@@ -1493,7 +1423,6 @@ export class AuthorizationService {
       return null;
     }
     cacheSessionValidation(this.sessions, signedSession);
-    await cacheSharedSessionValidation(signedSession);
     return signedSession;
   }
 
@@ -1512,8 +1441,6 @@ export class AuthorizationService {
     try {
       evictSessionValidation(this.sessions, sessionId);
       await Promise.all([
-        evictSharedSessionValidation(sessionId),
-        this.sessions.delete(`session:${sessionId}`),
         this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${sessionId}`),
         this.sessions.put(`${SESSION_REVOKE_PREFIX}${sessionId}`, '1', {
           expirationTtl: Math.floor(this.SESSION_DURATION / 1000),
