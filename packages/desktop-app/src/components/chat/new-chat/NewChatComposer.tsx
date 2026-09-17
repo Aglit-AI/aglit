@@ -4,7 +4,6 @@ import { normalizePendingAttachments, useAttachmentStore } from '@/stores/attach
 import React from 'react';
 import { flushSync } from 'react-dom';
 
-import type { HomePersonalizationTheme } from '@aglit-ai/types';
 import { Send } from 'lucide-react';
 
 import { PastedContentInput } from '../PastedContentInput';
@@ -34,7 +33,6 @@ interface NewChatComposerProps {
   initializingSession: boolean;
   activeSessionLaunch?: boolean;
   canSend: boolean;
-  theme?: HomePersonalizationTheme;
   autoFocus?: boolean;
 }
 
@@ -52,7 +50,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   initializingSession,
   activeSessionLaunch = false,
   canSend,
-  theme,
   autoFocus = false,
 }: NewChatComposerProps) {
   const inputRef = React.useRef<HTMLDivElement | null>(null);
@@ -241,43 +238,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     [pendingAttachments]
   );
 
-  const containerClassName = React.useMemo(() => {
-    switch (theme?.accentPreset) {
-      case 'ocean-mint':
-        return 'border-neutral-300 bg-white focus-within:border-teal-300 focus-within:ring-teal-300/25';
-      case 'sunrise':
-        return 'border-neutral-300 bg-white focus-within:border-orange-300 focus-within:ring-orange-300/25';
-      case 'blue-sky':
-      default:
-        return 'border-neutral-300 bg-white focus-within:border-neutral-500 focus-within:ring-neutral-900/10';
-    }
-  }, [theme?.accentPreset]);
-
-  const containerStyle = React.useMemo<React.CSSProperties | undefined>(() => {
-    if (!theme) {
-      return undefined;
-    }
-    return {
-      background: '#ffffff',
-      ...(theme.composerBorderColor
-        ? { borderColor: theme.composerBorderColor }
-        : theme.borderColor
-          ? { borderColor: theme.borderColor }
-          : {}),
-      ...(theme.bodyFontFamily ? { fontFamily: theme.bodyFontFamily } : {}),
-    };
-  }, [theme]);
-
-  const inputStyle = React.useMemo<React.CSSProperties | undefined>(() => {
-    if (!theme) {
-      return undefined;
-    }
-    return {
-      ...(theme.bodyFontFamily ? { fontFamily: theme.bodyFontFamily } : {}),
-      ...(theme.titleColor ? { color: theme.titleColor } : {}),
-      ...(theme.subtitleColor ? { caretColor: theme.subtitleColor } : {}),
-    };
-  }, [theme]);
+  const containerClassName =
+    'border-neutral-300 bg-white focus-within:border-neutral-500 focus-within:ring-neutral-900/10';
 
   const handlePasteFiles = React.useCallback(
     (files: File[]) => {
@@ -351,24 +313,9 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     [handleDroppedFiles]
   );
 
-  const sendButtonStyle = React.useMemo<React.CSSProperties | undefined>(() => {
-    if (!theme) {
-      return undefined;
-    }
-    const gradient =
-      Array.isArray(theme.buttonGradient) && theme.buttonGradient.length >= 2
-        ? `linear-gradient(135deg, ${theme.buttonGradient.join(', ')})`
-        : undefined;
-    return {
-      ...(gradient ? { backgroundImage: gradient } : {}),
-      ...(theme.borderColor ? { boxShadow: `0 0 28px ${theme.borderColor}` } : {}),
-    };
-  }, [theme]);
-
   return (
     <div
       className={`aglit-new-chat-composer relative min-h-[68px] rounded-[26px] border px-3 py-2 shadow-[0_22px_62px_-34px_rgba(15,23,42,0.5),0_0_0_1px_rgba(255,255,255,0.82),inset_0_1px_0_rgba(255,255,255,0.95)] transition-colors focus-within:ring-2 ${containerClassName}`}
-      style={containerStyle}
       onDragOver={handleComposerDragOver}
       onDrop={handleComposerDrop}
     >
@@ -407,7 +354,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         }
         placeholderMaxLines={2}
         className="aglit-new-chat-composer-input min-h-[52px] max-h-[8rem] w-full resize-none overflow-y-auto bg-transparent py-[13px] pl-4 pr-[11.25rem] text-[15px] leading-6 text-neutral-950 outline-none transition-colors placeholder:text-neutral-500"
-        style={inputStyle}
       />
 
       <div className="aglit-new-chat-composer-actions absolute bottom-3 right-3 flex items-center gap-2">
@@ -444,17 +390,16 @@ export const NewChatComposer = React.memo(function NewChatComposer({
                 ? 'cursor-not-allowed border border-neutral-200 bg-neutral-100 text-neutral-400 opacity-70'
                 : 'bg-neutral-950 text-white shadow-[0_12px_28px_-14px_rgba(0,0,0,0.78)] ring-2 ring-neutral-950/10'
             }`}
-            style={{
-              ...(primaryDisabled ? undefined : sendButtonStyle),
-              ...((primaryDisabled
+            style={
+              primaryDisabled
                 ? undefined
                 : {
                     boxShadow:
                       '0 18px 32px -18px rgba(0,0,0,0.82), inset 0 1px 0 rgba(255,255,255,0.18)',
                     borderColor: 'rgba(0,0,0,0.08)',
                     ['--tw-ring-color' as any]: 'rgba(0,0,0,0.12)',
-                  }) ?? {}),
-            }}
+                  }
+            }
             aria-label="Send message"
           >
             <Send className="shrink-0" size={14} />

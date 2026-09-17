@@ -1,11 +1,46 @@
 import type { ImageSourcePropType, StyleProp, TextStyle, ViewStyle } from 'react-native';
 import { Image, StyleSheet, Text, View } from 'react-native';
 
-import type {
-  HomeBackgroundPersonalization,
-  HomeMusicPersonalization,
-  HomePersonalization,
-} from '@aglit-ai/types';
+export type HomeBackgroundPersonalization = {
+  filePath?: string;
+  assetUrl?: string;
+  prompt?: string;
+  provider?: string;
+  sourceTypes?: string[];
+  mediaType?: string;
+  thumbnailAssetUrl?: string;
+  thumbnailFilePath?: string;
+  imageGenProvider?: string;
+  locationLabel?: string;
+  originalPhotoAssetUrl?: string;
+  originalPhotoFilePath?: string;
+  source?: string;
+};
+
+export type HomeMusicPersonalization = {
+  filePath?: string;
+  assetUrl?: string;
+  prompt?: string;
+  provider?: string;
+  sourceTypes?: string[];
+  title?: string;
+  artist?: string;
+  source?: string;
+  spotifyTrackUrl?: string;
+  albumArtFilePath?: string;
+  albumArtAssetUrl?: string;
+  albumArtUrl?: string;
+  originalAudioFilePath?: string;
+  originalAudioAssetUrl?: string;
+};
+
+export type HomePersonalization = {
+  version?: number;
+  updatedAt?: string;
+  backgrounds?: HomeBackgroundPersonalization[];
+  music?: HomeMusicPersonalization[];
+  theme?: Record<string, unknown>;
+};
 
 export type MobileHomePersonalizationSourceDescriptor = {
   id: string;

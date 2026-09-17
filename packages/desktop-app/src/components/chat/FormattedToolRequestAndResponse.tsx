@@ -2124,25 +2124,6 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <UpdateSystemRequest args={args} />;
-        case 'update_home_background':
-          if (showResponse) {
-            return (
-              <UpdateSystemResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return (
-            <UpdateSystemRequest
-              args={args}
-              _meta={componentPreviewMeta}
-              agentId={executionAgentId}
-              sessionId={executionSessionId}
-            />
-          );
         case 'create_api_key':
           if (showResponse) {
             return (

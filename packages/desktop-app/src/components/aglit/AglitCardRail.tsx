@@ -1,8 +1,4 @@
 import { AnchoredDialog } from '@/components/AnchoredDialog';
-import {
-  HOME_PERSONALIZATION_PLAY_MUSIC_EVENT,
-  type HomePersonalizationPlayMusicDetail,
-} from '@/components/chat/dialog/homePersonalizationEvents';
 import { SecureAudio, SecureImage } from '@/components/shared/SecureMedia';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
@@ -22,8 +18,7 @@ const isOversizedInlineCardMediaUrl = (value: string): boolean =>
   /^data:image\//i.test(value) && value.length > MAX_INLINE_CARD_MEDIA_URL_CHARS;
 
 const isInvalidCardMediaUrl = (value: string): boolean =>
-  /\/live-streams\/state\.json(?:[?#]|$)/i.test(value) ||
-  /\/events\/stream(?:[?#]|$)/i.test(value);
+  /\/live-streams\/state\.json(?:[?#]|$)/i.test(value) || /\/events\/stream(?:[?#]|$)/i.test(value);
 
 const isDocumentActive = (): boolean => {
   if (typeof document === 'undefined') {
@@ -560,23 +555,6 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
             type="button"
             onClick={event =>
               handleItemClick(event, () => {
-                if (item.isPersonalized) {
-                  const personalizedPlayEvent = new CustomEvent<HomePersonalizationPlayMusicDetail>(
-                    HOME_PERSONALIZATION_PLAY_MUSIC_EVENT,
-                    {
-                      cancelable: true,
-                      detail: {
-                        audioUrl: musicPreview.audioUrl,
-                        title: musicPreview.title,
-                      },
-                    }
-                  );
-                  const handledByHomePanel = !window.dispatchEvent(personalizedPlayEvent);
-                  logCardMusicDebug('personalized_play_event_dispatched', { handledByHomePanel });
-                  if (handledByHomePanel) {
-                    return;
-                  }
-                }
                 if (isMusicPreviewOpen) {
                   void handleTogglePlayback();
                   return;

@@ -73,7 +73,6 @@ import {
   RUNTIME_API_ROUTE_DEFS,
 } from '@aglit-ai/types';
 import * as publicApiClient from '@aglit-ai/public-api-client';
-import type { HomePersonalization } from '@aglit-ai/types';
 import type { ApiAgent } from '../types/api';
 import { isElectronDesktopContext } from '../config/app-execution-context';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -522,14 +521,6 @@ type RuntimeSendMessageRequestBody = Omit<ProviderStreamPublicInput, 'attachment
   message: string;
   attachments?: SendMessageAttachmentInput[];
 };
-
-export interface HomePersonalizationResponse {
-  success: boolean;
-  scopeId?: string;
-  workspaceId?: string;
-  personalization: HomePersonalization | null;
-  error?: string;
-}
 
 export interface GetAgentChatConfigResponse {
   success?: boolean;
@@ -3376,23 +3367,6 @@ export class RuntimeAPI {
     );
   }
 
-  async getHomePersonalization(
-    workspaceId?: string | null,
-    options?: { scopeId?: string | null }
-  ): Promise<HomePersonalizationResponse> {
-    const normalizedReferenceId = (workspaceId ?? '').trim();
-    const normalizedScopeId = (options?.scopeId ?? '').trim();
-    const routePath = this.getRoutePath(RuntimeApiEndpoint.GET_WORKSPACE_HOME_PERSONALIZATION, {
-      workspaceId: normalizedReferenceId || 'default',
-    });
-    const query = new URLSearchParams();
-    if (normalizedScopeId) {
-      query.set('scopeId', normalizedScopeId);
-    }
-    const path = query.size > 0 ? `${routePath}?${query.toString()}` : routePath;
-    return makeRequest<HomePersonalizationResponse>(this.context, 'GET', path);
-  }
-
   async listAgents(workspaceId?: string): Promise<ListAgentsOutput> {
     const routePath = this.getRoutePath(RuntimeApiEndpoint.LIST_AGENTS);
     const queryParams = new URLSearchParams();
@@ -4778,13 +4752,6 @@ export const runtimeAPI = {
     voiceMode: boolean
   ): Promise<UpdateVoiceModeResponse> {
     return getRuntimeAPI().updateVoiceMode(agentId, sessionId, voiceMode);
-  },
-
-  getHomePersonalization(
-    workspaceId?: string | null,
-    options?: { scopeId?: string | null }
-  ): Promise<HomePersonalizationResponse> {
-    return getRuntimeAPI().getHomePersonalization(workspaceId, options);
   },
 
   listAgents(workspaceId?: string): Promise<ListAgentsOutput> {
