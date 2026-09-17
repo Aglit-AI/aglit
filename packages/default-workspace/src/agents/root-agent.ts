@@ -13,7 +13,6 @@ import {
   DEFAULT_BROWSER_PROFILE_IDS,
   CARTESIA_VOICE_AGENT_VOICE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
-  DEFAULT_AGLIT_MODEL,
   DEFAULT_TERMINAL_PROFILE_IDS,
   getAllToolIds,
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
@@ -794,8 +793,6 @@ export const ROOT_AGENT: AgentConfig = {
   },
   providerSettings: {
     chatProvider: 'aglit',
-    chatModel: DEFAULT_AGLIT_MODEL,
-    reasoningEffort: 'low',
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
     ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,

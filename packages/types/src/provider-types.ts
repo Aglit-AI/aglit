@@ -17,7 +17,7 @@ export interface ProviderModelInfo {
  * Stored in settings/UI state and resolved to a concrete model at runtime.
  */
 export const PROVIDER_DEFAULT_MODEL_SELECTION = 'default';
-export const DEFAULT_AGLIT_MODEL = 'gpt-5.6';
+export const DEFAULT_AGLIT_MODEL = 'gpt-6-astra';
 export const PROVIDER_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
 export type ProviderReasoningEffort = (typeof PROVIDER_REASONING_EFFORTS)[number];
 

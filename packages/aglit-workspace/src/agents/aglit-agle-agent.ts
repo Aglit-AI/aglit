@@ -94,8 +94,6 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   },
   providerSettings: {
     chatProvider: 'aglit',
-    chatModel: 'gpt-6-astra',
-    reasoningEffort: 'low',
   },
   extendedSystemPrompt: `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
 };
