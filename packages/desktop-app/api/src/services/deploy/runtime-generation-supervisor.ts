@@ -13,7 +13,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { spawn, spawnSync, type ChildProcess } from 'child_process';
+import { execFile, spawn, spawnSync, type ChildProcess } from 'child_process';
 import { pipeline } from 'stream';
 
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
@@ -551,12 +551,12 @@ const isExpectedProxyDisconnectError = (error: unknown): boolean => {
   );
 };
 
-const getCommandForPid = (pid: number): string => {
+const getCommandForPid = async (pid: number): Promise<string> => {
   if (!Number.isFinite(pid) || pid <= 0) {
     return '';
   }
   if (process.platform === 'win32') {
-    return parseProcessList().find(entry => entry.pid === pid)?.command ?? '';
+    return (await parseProcessList()).find(entry => entry.pid === pid)?.command ?? '';
   }
   const result = spawnSync('/bin/ps', ['-p', String(pid), '-o', 'command='], {
     encoding: 'utf8',
@@ -718,21 +718,34 @@ const buildManagedGenerationLaunchCommand = (
   };
 };
 
-const parseProcessList = (): Array<{ pid: number; ppid: number; command: string }> => {
+const parseProcessList = async (): Promise<
+  Array<{ pid: number; ppid: number; command: string }>
+> => {
   if (process.platform === 'win32') {
-    const result = spawnSync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        '$ErrorActionPreference="Stop"; @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine) | ConvertTo-Json -Compress',
-      ],
-      { encoding: 'utf8', windowsHide: true, timeout: 10000 }
-    );
-    if (result.status !== 0)
-      throw new Error('Cannot inspect Windows process ownership; preserving running generations');
-    const records = JSON.parse(String(result.stdout).trim());
+    // Ownership queries must not block the stable SDK's HTTP event loop.
+    // Always query fresh state, and reject failures rather than declaring owners idle.
+    const stdout = await new Promise<string>((resolve, reject) => {
+      execFile(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          '$ErrorActionPreference="Stop"; @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine) | ConvertTo-Json -Compress',
+        ],
+        { encoding: 'utf8', windowsHide: true, timeout: 10000, maxBuffer: 16 * 1024 * 1024 },
+        (error, output) => {
+          if (error) {
+            reject(
+              new Error('Cannot inspect Windows process ownership; preserving running generations')
+            );
+          } else {
+            resolve(output);
+          }
+        }
+      );
+    });
+    const records = JSON.parse(stdout.trim());
     if (!Array.isArray(records)) throw new Error('Windows process inventory is invalid');
     return records.map(record => ({
       pid: Number(record.ProcessId),
@@ -779,8 +792,8 @@ const isRetiredGenerationHelperCommand = (command: string, generationAppPath: st
   );
 };
 
-const reapRetiredGenerationHelpers = (generationAppPath: string): void => {
-  for (const entry of parseProcessList()) {
+const reapRetiredGenerationHelpers = async (generationAppPath: string): Promise<void> => {
+  for (const entry of await parseProcessList()) {
     if (!isRetiredGenerationHelperCommand(entry.command, generationAppPath)) {
       continue;
     }
@@ -812,8 +825,8 @@ export const isAglitAppRootCommand = (command: string): boolean => {
   );
 };
 
-const listAglitAppRootPids = (): number[] =>
-  parseProcessList()
+const listAglitAppRootPids = async (): Promise<number[]> =>
+  (await parseProcessList())
     .filter(entry => entry.pid !== process.pid && isAglitAppRootCommand(entry.command))
     .map(entry => entry.pid);
 
@@ -843,10 +856,10 @@ const isPidAlive = (pid: number | undefined): boolean => {
 const sanitizeProviderInvocationIdForFilename = (value: string): string =>
   value.replace(/[^a-zA-Z0-9_-]+/g, '_');
 
-export const countLiveProviderSessionsOwnedByGeneration = (
+export const countLiveProviderSessionsOwnedByGeneration = async (
   generation: Pick<RuntimeGeneration, 'pid'>,
   sessionIds?: readonly string[]
-): number => {
+): Promise<number> => {
   if (!generation.pid) {
     return 0;
   }
@@ -863,7 +876,7 @@ export const countLiveProviderSessionsOwnedByGeneration = (
       return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 0 : 1;
     }
   }
-  const ownerPids = new Set(listProcessTreePids(generation.pid));
+  const ownerPids = new Set(await listProcessTreePids(generation.pid));
   const matchedStreams = new Set<string>();
   for (const rawSessionId of ownedSessionCandidates) {
     const sessionId = rawSessionId.trim();
@@ -945,8 +958,8 @@ const isSameRecoveryRelease = (
     candidate.developmentEntryPath === selected.developmentEntryPath
   );
 
-const listProcessTreePids = (rootPid: number): number[] => {
-  const processList = parseProcessList();
+const listProcessTreePids = async (rootPid: number): Promise<number[]> => {
+  const processList = await parseProcessList();
   const childrenByParent = new Map<number, number[]>();
   for (const processEntry of processList) {
     const children = childrenByParent.get(processEntry.ppid) ?? [];
@@ -996,7 +1009,7 @@ const terminateProcessTree = async (
     return;
   }
   const forceAfterMs = options.forceAfterMs ?? 1500;
-  const pids = listProcessTreePids(rootPid)
+  const pids = (await listProcessTreePids(rootPid))
     .filter(pid => !options.preservePids?.has(pid))
     .reverse();
   for (const pid of pids) {
@@ -1019,11 +1032,12 @@ const terminateCloudflaredDescendants = async (rootPid: number | undefined): Pro
   if (!rootPid || !isPidAlive(rootPid)) {
     return;
   }
-  const tunnelPids = listProcessTreePids(rootPid).filter(pid => {
+  const commands = new Map((await parseProcessList()).map(entry => [entry.pid, entry.command]));
+  const tunnelPids = (await listProcessTreePids(rootPid)).filter(pid => {
     if (pid === rootPid) {
       return false;
     }
-    const command = getCommandForPid(pid).toLowerCase();
+    const command = (commands.get(pid) ?? '').toLowerCase();
     return command.includes('cloudflared') && command.includes(' tunnel ');
   });
   if (tunnelPids.length === 0) {
@@ -1055,18 +1069,17 @@ const isCloudflaredTunnelRunCommand = (command: string): boolean => {
   );
 };
 
-const listDirectSupervisorCloudflaredConnectorPids = (): number[] =>
-  parseProcessList()
-    .filter(processEntry => processEntry.ppid === process.pid)
-    .map(processEntry => processEntry.pid)
-    .filter(pid => isCloudflaredTunnelRunCommand(getCommandForPid(pid)));
+const listDirectSupervisorCloudflaredConnectorPids = async (): Promise<number[]> =>
+  (await parseProcessList())
+    .filter(entry => entry.ppid === process.pid && isCloudflaredTunnelRunCommand(entry.command))
+    .map(entry => entry.pid);
 
-const listCloudflaredConnectorPidsForToken = (token: string): number[] => {
+const listCloudflaredConnectorPidsForToken = async (token: string): Promise<number[]> => {
   const trimmedToken = token.trim();
   if (!trimmedToken) {
     return [];
   }
-  return parseProcessList()
+  return (await parseProcessList())
     .filter(
       entry => entry.command.includes(trimmedToken) && isCloudflaredTunnelRunCommand(entry.command)
     )
@@ -1099,9 +1112,9 @@ const terminateStaleSupervisorCloudflareConnectors = async (options: {
   connectorToken?: string | null;
 }): Promise<number> => {
   const keepPid = options.keepPid ?? null;
-  const candidatePids = new Set<number>(listDirectSupervisorCloudflaredConnectorPids());
+  const candidatePids = new Set<number>(await listDirectSupervisorCloudflaredConnectorPids());
   if (options.connectorToken?.trim()) {
-    for (const pid of listCloudflaredConnectorPidsForToken(options.connectorToken)) {
+    for (const pid of await listCloudflaredConnectorPidsForToken(options.connectorToken)) {
       candidatePids.add(pid);
     }
   }
@@ -2322,7 +2335,12 @@ export class RuntimeGenerationSupervisor {
     }
 
     if (this.options.startTunnel !== false) {
-      void this.ensureCloudflareTunnel('startup');
+      void this.ensureCloudflareTunnel('startup').catch(error => {
+        console.warn(
+          '[DeploySupervisor] Tunnel ownership inspection failed; retrying on monitor:',
+          error
+        );
+      });
       this.tunnelMonitorTimer = setInterval(() => {
         void this.monitorCloudflareTunnel();
       }, CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS);
@@ -2330,7 +2348,12 @@ export class RuntimeGenerationSupervisor {
     }
 
     this.reapTimer = setInterval(() => {
-      void this.reapDrainedGenerations();
+      void this.reapDrainedGenerations().catch(error => {
+        console.warn(
+          '[DeploySupervisor] Retirement failed; preserving running generations:',
+          error
+        );
+      });
     }, 10_000);
     this.reapTimer.unref?.();
   }
@@ -2343,7 +2366,7 @@ export class RuntimeGenerationSupervisor {
       if (!isAddressInUseError(error)) {
         throw error;
       }
-      const existingSupervisorPids = this.listRuntimeSupervisorPortOwners();
+      const existingSupervisorPids = await this.listRuntimeSupervisorPortOwners();
       if (existingSupervisorPids.length > 0) {
         throw new RuntimeSupervisorAlreadyRunningError(
           this.stableRemotePort,
@@ -2470,17 +2493,16 @@ export class RuntimeGenerationSupervisor {
     return this.managedChromeExtensionRefreshPromise;
   }
 
-  private listRuntimeSupervisorPortOwners(): number[] {
-    return listListeningPidsForPort(this.stableRemotePort).filter(pid => {
-      if (pid === process.pid) {
-        return false;
-      }
-      return isAglitRuntimeSupervisorCommand(getCommandForPid(pid));
-    });
+  private async listRuntimeSupervisorPortOwners(): Promise<number[]> {
+    const candidates = listListeningPidsForPort(this.stableRemotePort).filter(
+      pid => pid !== process.pid
+    );
+    const commands = await Promise.all(candidates.map(getCommandForPid));
+    return candidates.filter((_, index) => isAglitRuntimeSupervisorCommand(commands[index]!));
   }
 
   private async reclaimStaleSupervisorPortOwner(): Promise<boolean> {
-    const stalePids = this.listRuntimeSupervisorPortOwners();
+    const stalePids = await this.listRuntimeSupervisorPortOwners();
     if (stalePids.length === 0) {
       return false;
     }
@@ -3522,7 +3544,12 @@ export class RuntimeGenerationSupervisor {
       }
       await this.promoteGeneration(generation.id);
       await this.retireSupersededBootstrapCandidates(generation.id);
-      void this.reapDrainedGenerations();
+      void this.reapDrainedGenerations().catch(error => {
+        console.warn(
+          '[DeploySupervisor] Retirement failed; preserving running generations:',
+          error
+        );
+      });
       console.warn(
         `[DeploySupervisor] Recovered missing active generation for ${reason}: ${generation.id}`
       );
@@ -3769,7 +3796,12 @@ export class RuntimeGenerationSupervisor {
       // Promotion demotes the previous runtime and gives its already in-flight connections the
       // same fixed swap grace used by every deployment transition.
       this.persistState();
-      void this.reapDrainedGenerations();
+      void this.reapDrainedGenerations().catch(error => {
+        console.warn(
+          '[DeploySupervisor] Retirement failed; preserving running generations:',
+          error
+        );
+      });
       console.warn(
         `[DeploySupervisor] Restarted active generation ${failedGeneration.id} as ${replacement.id}`
       );
@@ -4343,7 +4375,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
     if (previous && previous.id !== id) {
       setTimeout(() => {
-        void this.reapDrainedGenerations();
+        void this.reapDrainedGenerations().catch(error => {
+          console.warn(
+            '[DeploySupervisor] Retirement failed; preserving running generations:',
+            error
+          );
+        });
       }, GENERATION_SWAP_GRACE_MS).unref?.();
     }
   }
@@ -5105,6 +5142,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     this.tunnelMonitorInFlight = true;
     try {
       await this.monitorCloudflareTunnelOnce();
+    } catch (error) {
+      console.warn('[DeploySupervisor] Tunnel repair failed; preserving current connector:', error);
     } finally {
       this.tunnelMonitorInFlight = false;
     }
@@ -5125,7 +5164,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (this.tunnelStartupPromise) {
       return this.tunnelStartupPromise;
     }
-    const directConnectorPids = listDirectSupervisorCloudflaredConnectorPids();
+    const directConnectorPids = await listDirectSupervisorCloudflaredConnectorPids();
     if (directConnectorPids.length > 1) {
       const currentPid =
         this.tunnelProcess?.pid && directConnectorPids.includes(this.tunnelProcess.pid)
@@ -5138,7 +5177,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       );
     }
     if (!this.tunnelProcess?.pid) {
-      const existingConnectorPids = listDirectSupervisorCloudflaredConnectorPids();
+      const existingConnectorPids = await listDirectSupervisorCloudflaredConnectorPids();
       if (existingConnectorPids.length === 1) {
         this.adoptedTunnelPid = existingConnectorPids[0]!;
         this.cloudflarePublicAliasFailures = null;
@@ -5177,7 +5216,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const connectorToken = await this.requestCloudflareConnectorToken(deviceId, deviceName);
       // A managed connector outlives its launching controller. Reattach by the
       // current device's signed connector identity, never by an arbitrary cloudflared PID.
-      const existingPids = listCloudflaredConnectorPidsForToken(connectorToken);
+      const existingPids = await listCloudflaredConnectorPidsForToken(connectorToken);
       if (existingPids.length > 0) {
         const keepPid = Math.max(...existingPids);
         this.adoptedTunnelPid = keepPid;
@@ -6574,7 +6613,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return 0;
     }
     const trackedPids = this.getTrackedAppRootPids();
-    const stalePids = listAglitAppRootPids().filter(pid => !trackedPids.has(pid));
+    const stalePids = (await listAglitAppRootPids()).filter(pid => !trackedPids.has(pid));
     if (stalePids.length === 0) {
       return 0;
     }
@@ -6673,7 +6712,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // its live native turns (including approval waits) have finished.
       const liveProviderSessionCount = force
         ? null
-        : countLiveProviderSessionsOwnedByGeneration(generation);
+        : await countLiveProviderSessionsOwnedByGeneration(generation);
       if (liveProviderSessionCount !== null && liveProviderSessionCount > 0) {
         continue;
       }
@@ -6691,6 +6730,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         });
         continue;
       }
+
+      // The fresh process inventory yields; promotion/rollback may have selected
+      // this generation while ownership inspection was outstanding.
+      if (
+        this.state.activeGenerationId === generation.id ||
+        this.isClosing ||
+        this.state.generations[generation.id] !== generation
+      )
+        continue;
 
       this.retiringGenerationIds.add(generation.id);
       try {
@@ -6711,7 +6759,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         }
         // Local generations share an Electron executable; path-wide helper cleanup
         // would also match the active generation and stable publisher.
-        if (!generation.developmentEntryPath) reapRetiredGenerationHelpers(generation.appPath);
+        if (!generation.developmentEntryPath)
+          await reapRetiredGenerationHelpers(generation.appPath);
         this.children.delete(generation.id);
         generation.status = 'stopped';
         generation.stoppedAt = now();

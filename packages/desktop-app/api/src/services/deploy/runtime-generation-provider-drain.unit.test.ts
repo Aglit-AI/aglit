@@ -3,6 +3,8 @@ import 'reflect-metadata';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
+import childProcess from 'child_process';
 import { ReadableStream, TransformStream, WritableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 
@@ -141,7 +143,7 @@ describe('native provider generation drain', () => {
   });
   it.each(['active', 'paused', 'completed'])(
     'retains the owner while its native PID lives (%s)',
-    status => {
+    async status => {
       fs.writeFileSync(
         path.join(registry, 'session.json'),
         JSON.stringify({
@@ -152,11 +154,11 @@ describe('native provider generation drain', () => {
           status,
         })
       );
-      expect(countLiveProviderSessionsOwnedByGeneration({ pid: 1234 })).toBe(1);
-      expect(countLiveProviderSessionsOwnedByGeneration({ pid: 5678 })).toBe(0);
+      expect(await countLiveProviderSessionsOwnedByGeneration({ pid: 1234 })).toBe(1);
+      expect(await countLiveProviderSessionsOwnedByGeneration({ pid: 5678 })).toBe(0);
     }
   );
-  it('releases the owner after its native process exits or record is removed', () => {
+  it('releases the owner after its native process exits or record is removed', async () => {
     fs.writeFileSync(
       path.join(registry, 'session.json'),
       JSON.stringify({
@@ -166,17 +168,17 @@ describe('native provider generation drain', () => {
         status: 'active',
       })
     );
-    expect(countLiveProviderSessionsOwnedByGeneration({ pid: 1234 })).toBe(0);
+    expect(await countLiveProviderSessionsOwnedByGeneration({ pid: 1234 })).toBe(0);
     fs.unlinkSync(path.join(registry, 'session.json'));
-    expect(countLiveProviderSessionsOwnedByGeneration({ pid: 1234 })).toBe(0);
+    expect(await countLiveProviderSessionsOwnedByGeneration({ pid: 1234 })).toBe(0);
   });
-  it('does not mistake an unreadable registry for a drained generation', () => {
+  it('does not mistake an unreadable registry for a drained generation', async () => {
     const invalidDirectory = path.join(registry, 'not-a-directory');
     fs.writeFileSync(invalidDirectory, '');
     process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR = invalidDirectory;
-    expect(countLiveProviderSessionsOwnedByGeneration({ pid: 1234 })).toBeGreaterThan(0);
+    expect(await countLiveProviderSessionsOwnedByGeneration({ pid: 1234 })).toBeGreaterThan(0);
   });
-  it('retains the owner when the live provider pid belongs to the generation tree', () => {
+  it('retains the owner when the live provider pid belongs to the generation tree', async () => {
     fs.writeFileSync(
       path.join(registry, 'session.json'),
       JSON.stringify({
@@ -187,8 +189,64 @@ describe('native provider generation drain', () => {
         status: 'active',
       })
     );
-    expect(countLiveProviderSessionsOwnedByGeneration({ pid: process.pid })).toBe(1);
-    expect(countLiveProviderSessionsOwnedByGeneration({ pid: 5678 })).toBe(0);
+    expect(await countLiveProviderSessionsOwnedByGeneration({ pid: process.pid })).toBe(1);
+    expect(await countLiveProviderSessionsOwnedByGeneration({ pid: 5678 })).toBe(0);
+  });
+});
+
+describe('Windows ownership query availability', () => {
+  it('serves HTTP while ownership inspection is pending and rejects inspection failure', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'windows-provider-drain-'));
+    const priorRegistry = process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR;
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    fs.writeFileSync(path.join(directory, 'session.json'), '{}');
+    process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR = directory;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    let finishInspection:
+      | ((error: Error | null, output: string, stderr: string) => void)
+      | undefined;
+    const inspection = jest.spyOn(childProcess, 'execFile').mockImplementation(((
+      ...args: unknown[]
+    ) => {
+      finishInspection = args.at(-1) as typeof finishInspection;
+      return {};
+    }) as any);
+    const server = http.createServer((_, response) => response.end('available'));
+    let pending: Promise<number> | undefined;
+    try {
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      pending = countLiveProviderSessionsOwnedByGeneration({ pid: 1234 });
+      const rejected = expect(pending).rejects.toThrow('preserving running generations');
+      expect(inspection).toHaveBeenCalledTimes(1);
+      const address = server.address() as { port: number };
+      const response = await new Promise<string>((resolve, reject) => {
+        http
+          .get(`http://127.0.0.1:${address.port}/`, response => {
+            let body = '';
+            response.on('data', chunk => {
+              body += chunk;
+            });
+            response.on('end', () => resolve(body));
+          })
+          .on('error', reject);
+      });
+      expect(response).toBe('available');
+      finishInspection!(new Error('inspection timed out'), '', '');
+      await rejected;
+      // A failure is not cached as an empty inventory on the next drain attempt.
+      const retry = countLiveProviderSessionsOwnedByGeneration({ pid: 1234 });
+      const retryRejected = expect(retry).rejects.toThrow('preserving running generations');
+      expect(inspection).toHaveBeenCalledTimes(2);
+      finishInspection!(new Error('inspection failed'), '', '');
+      await retryRejected;
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      inspection.mockRestore();
+      Object.defineProperty(process, 'platform', platform);
+      if (priorRegistry === undefined) delete process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR;
+      else process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR = priorRegistry;
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 
