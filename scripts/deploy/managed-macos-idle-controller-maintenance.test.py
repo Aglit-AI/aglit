@@ -16,7 +16,7 @@ def functions():
     result = []
     source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
     for block in re.findall(r"<<'PY'\n(.*?)\nPY(?:\n|$)", source, re.S):
-        nodes = [node for node in ast.parse(block).body if isinstance(node, ast.FunctionDef) and node.name in ('managed_controller_idle_probe_source', 'reload_managed_supervisor_launch_agent', 'recover_unhealthy_supervisor_with_staged_app', 'generation_promotion_payload', 'promote_supervised_generation', 'supervisor_python', 'sanitized_deploy_failure', 'promotion_requires_recovery')]
+        nodes = [node for node in ast.parse(block).body if isinstance(node, ast.FunctionDef) and node.name in ('managed_controller_idle_probe_source', 'reload_managed_supervisor_launch_agent', 'recover_unhealthy_supervisor_with_staged_app', 'generation_promotion_payload', 'promote_supervised_generation', 'supervisor_python', 'sanitized_deploy_failure', 'promotion_requires_recovery', 'promotion_failure_classifier_source')]
         if nodes:
             scope = {'json': json, 'base64': base64, 'shlex': shlex}
             exec(compile(ast.Module(body=nodes, type_ignores=[]), '<maintenance>', 'exec'), scope)
@@ -120,6 +120,28 @@ class IdleControllerMaintenanceTest(unittest.TestCase):
             self.assertEqual(len(calls), 2)
             self.assertIn('print("aglit-readonly-transport-ready")', calls[0])
             self.assertNotIn('print("aglit-readonly-transport-ready")', calls[1])
+
+    def test_http_error_classifier_outputs_only_fixed_gate_phase_and_status(self):
+        cases = [
+            ({'message': 'MCP verification failed SECRET (post-promotion, agent=SECRET)'}, 500, 'mcp', 'post-promotion'),
+            ({'generation': {'lastError': 'MCP verification failed (candidate, agent=SECRET)'}}, 500, 'mcp', 'candidate'),
+            ({'message': 'desktop capture failed SECRET'}, 500, 'capture', 'unknown'),
+            ({'message': 'Candidate extension status endpoint failed SECRET'}, 500, 'extension', 'unknown'),
+            ({'message': 'did not pass stable routed verification: SECRET'}, 500, 'routing', 'unknown'),
+            ('SECRET malformed body', None, 'unknown', 'unknown'),
+            ({'message': {'token': 'SECRET'}, 'generation': 'SECRET'}, 'SECRET', 'unknown', 'unknown'),
+        ]
+        for scope in functions():
+            guest = {}
+            exec(scope['promotion_failure_classifier_source'](), guest)
+            for body, status, gate, phase in cases:
+                classified = guest['classify_promotion_failure'](body, status)
+                code = status if type(status) is int else 'unknown'
+                self.assertEqual(classified, f'promotion_gate={gate} promotion_phase={phase} status={code}')
+                summary = scope['sanitized_deploy_failure'](RuntimeError(classified))
+                self.assertIn(f'gate={gate}', summary)
+                self.assertIn(f'phase={phase}', summary)
+                self.assertNotIn('SECRET', summary)
 
     def supervisor(self):
         return {'activeGenerationId': 'old', 'process': {'pid': 101},

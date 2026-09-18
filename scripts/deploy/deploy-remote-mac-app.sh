@@ -4559,6 +4559,34 @@ def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):
     output = result.stdout.decode('utf-8', errors='replace').strip()
     print(f'managed macOS TCC repair for {vm_name}: {output}')
 
+def promotion_failure_classifier_source():
+    return r'''def classify_promotion_failure(body, status):
+    if not isinstance(body, dict):
+        body = {}
+    generation = body.get("generation")
+    generation = generation if isinstance(generation, dict) else {}
+    detail = " ".join(value for value in (body.get("message"), generation.get("lastError")) if isinstance(value, str))
+    gate = "unknown"
+    for needles, label in (
+        (("MCP verification failed", "Candidate MCP", "Candidate packaged SDK", "Cannot find module"), "mcp"),
+        (("desktop capture", "Desktop capture", "capture readiness", "capture became ready"), "capture"),
+        (("extension", "browser bundle identity"), "extension"),
+        (("routed verification", "candidate verification", "generation routing"), "routing"),
+        (("invalid_generation_lifecycle_request",), "lifecycle"),
+    ):
+        if any(needle in detail for needle in needles):
+            gate = label
+            break
+    phase = "unknown"
+    if "post-promotion" in detail:
+        phase = "post-promotion"
+    elif "(candidate," in detail or "before promotion" in detail:
+        phase = "candidate"
+    code = status if type(status) is int and 100 <= status <= 599 else "unknown"
+    return f"promotion_gate={gate} promotion_phase={phase} status={code}"
+'''
+
+
 def sanitized_deploy_failure(exc):
     # Never echo run()'s command/encoded script, environment, or arbitrary response body.
     detail = str(exc)
@@ -4576,6 +4604,12 @@ def sanitized_deploy_failure(exc):
     for code in (400, 401, 403, 404, 409, 500, 502, 503, 504):
         if f'status={code}' in detail or f'HTTP Error {code}:' in detail:
             labels.append(f'HTTP {code}')
+    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'unknown'):
+        if f'promotion_gate={gate}' in detail:
+            labels.append(f'gate={gate}')
+    for phase in ('post-promotion', 'candidate', 'unknown'):
+        if f'promotion_phase={phase}' in detail:
+            labels.append(f'phase={phase}')
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
 
 
@@ -4615,7 +4649,7 @@ def generation_promotion_payload(app_path, generation_id):
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     payload = generation_promotion_payload(app_path, generation_id)
-    script = r'''
+    script = (promotion_failure_classifier_source() + r'''
 import ctypes
 import json
 import os
@@ -4773,15 +4807,11 @@ for attempt in attempts:
         with urllib.request.urlopen(req, timeout=promote_timeout) as response:
             text = response.read().decode()
             if response.status != 200:
-                raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+                raise RuntimeError(classify_promotion_failure({}, response.status))
             parsed = json.loads(text)
             active_generation_id = parsed.get("activeGenerationId")
             if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
-                raise RuntimeError(
-                    "supervisor returned promotion success without activating requested generation "
-                    f"{payload.get('generationId')!r}; activeGenerationId={active_generation_id!r}; "
-                    f"body={text[:4000]!r}"
-                )
+                raise RuntimeError("promotion_gate=routing promotion_phase=unknown status=200")
             print(text)
             success = True
             break
@@ -4809,36 +4839,16 @@ for attempt in attempts:
                 response_body = json.loads(text)
             except Exception:
                 response_body = {}
-            response_generation = response_body.get("generation") or {}
-            print(json.dumps({
-                "promotionClientError": {
-                    "type": type(error).__name__,
-                    "message": str(error),
-                    "status": error.code,
-                    "responseSummary": {
-                        "message": response_body.get("message"),
-                        "activeGenerationId": response_body.get("activeGenerationId"),
-                        "generationId": response_generation.get("id"),
-                        "generationStatus": response_generation.get("status"),
-                        "generationLastError": response_generation.get("lastError"),
-                    },
-                    "body": text[:4000],
-                    "statusSnapshot": snapshot,
-                }
-            }))
-            raise RuntimeError(f"status={error.code} body={text[:4000]!r}")
-        print(json.dumps({
-            "promotionClientError": {
-                "type": type(error).__name__,
-                "message": str(error),
-                "statusSnapshot": snapshot,
-            }
-        }))
-        raise
+            summary = classify_promotion_failure(response_body, error.code)
+            print(json.dumps({"promotionClientError": {"classification": summary}}), flush=True)
+            raise RuntimeError(summary) from None
+        summary = classify_promotion_failure({"message": str(error)}, None)
+        print(json.dumps({"promotionClientError": {"classification": summary}}), flush=True)
+        raise RuntimeError(summary) from None
 if not success and last_err:
     raise last_err
 # success if we broke without raising
-'''.encode('utf-8')
+''').encode('utf-8')
     promote_timeout = max(30, int(PROMOTE_TIMEOUT_SECONDS))
     result = supervisor_python(
         vm_name,
@@ -9848,6 +9858,34 @@ def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):
     output = result.stdout.decode('utf-8', errors='replace').strip()
     print(f'managed macOS TCC repair for {vm_name}: {output}')
 
+def promotion_failure_classifier_source():
+    return r'''def classify_promotion_failure(body, status):
+    if not isinstance(body, dict):
+        body = {}
+    generation = body.get("generation")
+    generation = generation if isinstance(generation, dict) else {}
+    detail = " ".join(value for value in (body.get("message"), generation.get("lastError")) if isinstance(value, str))
+    gate = "unknown"
+    for needles, label in (
+        (("MCP verification failed", "Candidate MCP", "Candidate packaged SDK", "Cannot find module"), "mcp"),
+        (("desktop capture", "Desktop capture", "capture readiness", "capture became ready"), "capture"),
+        (("extension", "browser bundle identity"), "extension"),
+        (("routed verification", "candidate verification", "generation routing"), "routing"),
+        (("invalid_generation_lifecycle_request",), "lifecycle"),
+    ):
+        if any(needle in detail for needle in needles):
+            gate = label
+            break
+    phase = "unknown"
+    if "post-promotion" in detail:
+        phase = "post-promotion"
+    elif "(candidate," in detail or "before promotion" in detail:
+        phase = "candidate"
+    code = status if type(status) is int and 100 <= status <= 599 else "unknown"
+    return f"promotion_gate={gate} promotion_phase={phase} status={code}"
+'''
+
+
 def sanitized_deploy_failure(exc):
     # Never echo run()'s command/encoded script, environment, or arbitrary response body.
     detail = str(exc)
@@ -9865,6 +9903,12 @@ def sanitized_deploy_failure(exc):
     for code in (400, 401, 403, 404, 409, 500, 502, 503, 504):
         if f'status={code}' in detail or f'HTTP Error {code}:' in detail:
             labels.append(f'HTTP {code}')
+    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'unknown'):
+        if f'promotion_gate={gate}' in detail:
+            labels.append(f'gate={gate}')
+    for phase in ('post-promotion', 'candidate', 'unknown'):
+        if f'promotion_phase={phase}' in detail:
+            labels.append(f'phase={phase}')
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
 
 
@@ -9904,7 +9948,7 @@ def generation_promotion_payload(app_path, generation_id):
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     payload = generation_promotion_payload(app_path, generation_id)
-    script = r'''
+    script = (promotion_failure_classifier_source() + r'''
 import ctypes
 import json
 import os
@@ -10061,15 +10105,11 @@ for attempt in attempts:
         with urllib.request.urlopen(req, timeout=promote_timeout) as response:
             text = response.read().decode()
             if response.status != 200:
-                raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+                raise RuntimeError(classify_promotion_failure({}, response.status))
             parsed = json.loads(text)
             active_generation_id = parsed.get("activeGenerationId")
             if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
-                raise RuntimeError(
-                    "supervisor returned promotion success without activating requested generation "
-                    f"{payload.get('generationId')!r}; activeGenerationId={active_generation_id!r}; "
-                    f"body={text[:4000]!r}"
-                )
+                raise RuntimeError("promotion_gate=routing promotion_phase=unknown status=200")
             print(text)
             success = True
             break
@@ -10097,36 +10137,16 @@ for attempt in attempts:
                 response_body = json.loads(text)
             except Exception:
                 response_body = {}
-            response_generation = response_body.get("generation") or {}
-            print(json.dumps({
-                "promotionClientError": {
-                    "type": type(error).__name__,
-                    "message": str(error),
-                    "status": error.code,
-                    "responseSummary": {
-                        "message": response_body.get("message"),
-                        "activeGenerationId": response_body.get("activeGenerationId"),
-                        "generationId": response_generation.get("id"),
-                        "generationStatus": response_generation.get("status"),
-                        "generationLastError": response_generation.get("lastError"),
-                    },
-                    "body": text[:4000],
-                    "statusSnapshot": snapshot,
-                }
-            }))
-            raise RuntimeError(f"status={error.code} body={text[:4000]!r}")
-        print(json.dumps({
-            "promotionClientError": {
-                "type": type(error).__name__,
-                "message": str(error),
-                "statusSnapshot": snapshot,
-            }
-        }))
-        raise
+            summary = classify_promotion_failure(response_body, error.code)
+            print(json.dumps({"promotionClientError": {"classification": summary}}), flush=True)
+            raise RuntimeError(summary) from None
+        summary = classify_promotion_failure({"message": str(error)}, None)
+        print(json.dumps({"promotionClientError": {"classification": summary}}), flush=True)
+        raise RuntimeError(summary) from None
 if not success and last_err:
     raise last_err
 # success if we broke without raising
-'''.encode('utf-8')
+''').encode('utf-8')
     promote_timeout = max(30, int(PROMOTE_TIMEOUT_SECONDS))
     result = supervisor_python(
         vm_name,
