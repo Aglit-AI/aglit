@@ -345,7 +345,7 @@ const toolIdToTypeName = toolId => {
     .join('');
 };
 
-// Schema flattening helpers live inside generateToolSchemas to keep runtime-only logic local.
+// Runtime schemas resolve references while retaining union constraints.
 
 /**
  * Convert JSON Schema to TypeScript type string
@@ -363,9 +363,13 @@ const isRequiredOnlyObjectConstraint = schema => {
   if (!Array.isArray(schema.required) || schema.required.length === 0) return false;
   return (
     schema.type === undefined &&
-    (schema.properties === undefined || Object.values(schema.properties).every(
-      property => property && typeof property === 'object' && Object.keys(property).every(key => key === 'const')
-    )) &&
+    (schema.properties === undefined ||
+      Object.values(schema.properties).every(
+        property =>
+          property &&
+          typeof property === 'object' &&
+          Object.keys(property).every(key => key === 'const')
+      )) &&
     schema.$ref === undefined &&
     schema.oneOf === undefined &&
     schema.anyOf === undefined &&
@@ -680,246 +684,23 @@ const generateToolSchemas = () => {
     }
   };
 
-  const isObjectSchema = schema => {
-    if (!schema || typeof schema !== 'object') return false;
-    return schema.type === 'object' || !!schema.properties || !!schema.additionalProperties;
-  };
-
-  const mergeRequiredSets = (schemas, mode) => {
-    const requiredSets = schemas.map(schema => new Set(schema.required || []));
-    if (requiredSets.length === 0) return [];
-    if (mode === 'allOf') {
-      const union = new Set();
-      requiredSets.forEach(set => set.forEach(value => union.add(value)));
-      return Array.from(union);
-    }
-    const intersection = new Set(requiredSets[0]);
-    for (const set of requiredSets.slice(1)) {
-      for (const value of Array.from(intersection)) {
-        if (!set.has(value)) {
-          intersection.delete(value);
-        }
-      }
-    }
-    return Array.from(intersection);
-  };
-
-  const mergePropertySchemas = (schemas, mode) => {
-    const cloneExtensionValue = value => {
-      if (Array.isArray(value) || (value && typeof value === 'object')) {
-        return JSON.parse(JSON.stringify(value));
-      }
-      return value;
-    };
-
-    const mergeExtensionValue = (target, source) => {
-      if (source === undefined) {
-        return target;
-      }
-      if (target === undefined) {
-        return cloneExtensionValue(source);
-      }
-      if (Array.isArray(target) && Array.isArray(source)) {
-        const merged = [...target];
-        source.forEach(item => {
-          const serialized = JSON.stringify(item);
-          if (!merged.some(existing => JSON.stringify(existing) === serialized)) {
-            merged.push(cloneExtensionValue(item));
-          }
-        });
-        return merged;
-      }
-      if (
-        target &&
-        typeof target === 'object' &&
-        !Array.isArray(target) &&
-        source &&
-        typeof source === 'object' &&
-        !Array.isArray(source)
-      ) {
-        const merged = { ...target };
-        for (const [key, value] of Object.entries(source)) {
-          merged[key] = mergeExtensionValue(merged[key], value);
-        }
-        return merged;
-      }
-      return cloneExtensionValue(source);
-    };
-
-    const mergeAglitExtensions = items => {
-      const merged = {};
-      items.forEach(schema => {
-        if (!schema || typeof schema !== 'object') {
-          return;
-        }
-        for (const [key, value] of Object.entries(schema)) {
-          if (!key.startsWith('x_aglit_ai_')) {
-            continue;
-          }
-          merged[key] = mergeExtensionValue(merged[key], value);
-        }
-      });
-      return merged;
-    };
-
-    if (!schemas.length) return {};
-    const serialized = schemas.map(schema => JSON.stringify(schema));
-    const unique = new Set(serialized);
-    if (unique.size === 1) return schemas[0];
-
-    const types = schemas.map(schema => schema.type).filter(Boolean);
-    const uniqueTypes = new Set(types);
-    if (types.length === schemas.length && uniqueTypes.size === 1) {
-      const sharedType = types[0];
-      if (sharedType === 'string') {
-        const mergedEnums = [];
-        const descriptions = [];
-        const aglitExtensions = mergeAglitExtensions(schemas);
-        schemas.forEach(schema => {
-          if (schema.const !== undefined) {
-            mergedEnums.push(schema.const);
-          }
-          if (Array.isArray(schema.enum)) {
-            mergedEnums.push(...schema.enum);
-          }
-          if (schema.description) {
-            descriptions.push(schema.description);
-          }
-        });
-        if (mergedEnums.length > 0) {
-          const mergedSchema = {
-            type: 'string',
-            enum: [...new Set(mergedEnums)],
-            ...aglitExtensions,
-          };
-          if (descriptions.length > 0) {
-            mergedSchema.description = descriptions[0];
-          }
-          return mergedSchema;
-        }
-      }
-      return schemas[0];
-    }
-
-    if (schemas.every(schema => schema && schema.type === 'array')) {
-      const items = schemas.map(schema => schema.items).filter(Boolean);
-      const mergedItems = items.length ? mergePropertySchemas(items, mode) : undefined;
-      return {
-        type: 'array',
-        ...(mergedItems ? { items: mergedItems } : {}),
-      };
-    }
-
-    if (schemas.every(schema => isObjectSchema(schema))) {
-      return mergeObjectSchemas(schemas, mode, {});
-    }
-
-    return {};
-  };
-
-  const mergeObjectSchemas = (schemas, mode, base = {}) => {
-    // Remove discriminator and $defs from base - these are JSON Schema constructs that LLMs don't understand
-    const { discriminator: _d, $defs: _defs, ...cleanBase } = base;
-    const merged = {
-      type: 'object',
-      ...cleanBase,
-    };
-
-    const propertiesMap = new Map();
-    let allowAdditional = false;
-    let disallowAdditional = false;
-
-    schemas.forEach(schema => {
-      if (schema.additionalProperties === true) {
-        allowAdditional = true;
-      } else if (schema.additionalProperties === false) {
-        disallowAdditional = true;
-      } else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
-        allowAdditional = true;
-      }
-
-      const props = schema.properties || {};
-      for (const [key, value] of Object.entries(props)) {
-        if (!propertiesMap.has(key)) {
-          propertiesMap.set(key, []);
-        }
-        propertiesMap.get(key).push(value);
-      }
-    });
-
-    if (propertiesMap.size > 0) {
-      merged.properties = {};
-      for (const [key, values] of propertiesMap.entries()) {
-        merged.properties[key] = mergePropertySchemas(values, mode);
-      }
-    }
-
-    const required = mergeRequiredSets(schemas, mode);
-    if (required.length > 0) {
-      merged.required = required;
-    }
-
-    if (allowAdditional) {
-      merged.additionalProperties = true;
-    } else if (disallowAdditional) {
-      merged.additionalProperties = false;
-    }
-
-    return merged;
-  };
-
-  const flattenUnions = schema => {
-    if (!schema || typeof schema !== 'object') return schema;
-
-    if (Array.isArray(schema)) {
-      return schema.map(item => flattenUnions(item));
-    }
-
-    const { oneOf, anyOf, allOf, ...rest } = schema;
-    const union = oneOf || anyOf || allOf;
-    if (Array.isArray(union) && union.length > 0) {
-      const mode = oneOf ? 'oneOf' : anyOf ? 'anyOf' : 'allOf';
-      const flattenedVariants = union.map(item => flattenUnions(item)).filter(Boolean);
-      // Flatten sibling properties before merging so nested primitive unions
-      // (for example `display: number | string` next to `anyOf` required keys)
-      // cannot leak `oneOf` into Gemini-facing runtime schemas.
-      const flattenedRest = flattenUnions(rest);
-      if (flattenedVariants.every(item => isObjectSchema(item))) {
-        return mergeObjectSchemas(flattenedVariants, mode, flattenedRest);
-      }
-      return flattenedRest;
-    }
-
-    const result = {};
-    for (const [key, value] of Object.entries(rest)) {
-      // Skip $defs and discriminator - these are JSON Schema constructs that LLMs don't understand
-      if (key === '$defs' || key === 'discriminator') continue;
-      if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
-        const props = {};
-        for (const [propKey, propValue] of Object.entries(value)) {
-          props[propKey] = flattenUnions(propValue);
-        }
-        result[key] = props;
-      } else if (key === 'items') {
-        result[key] = flattenUnions(value);
-      } else if (key === 'additionalProperties' && value && typeof value === 'object') {
-        result[key] = flattenUnions(value);
-      } else {
-        result[key] = flattenUnions(value);
-      }
-    }
-    return result;
-  };
-
-  const flattenSchemaForRuntime = (schema, defs, toolId = null) => {
+  const exactSchemaForRuntime = (schema, defs, toolId = null) => {
     const resolved = resolveRefs(schema, defs, new Set(), toolId);
-    return flattenUnions(resolved);
+    const branches = resolved.oneOf || resolved.anyOf;
+    // MCP requires an object at the root; preserve every branch constraint.
+    return !resolved.type &&
+      Array.isArray(branches) &&
+      branches.every(branch => branch.type === 'object')
+      ? { type: 'object', ...resolved }
+      : resolved;
   };
 
   // First pass: collect all definitions (top-level and inline)
   // Local variant types (like CreateInput, ListOutput) get prefixed with tool name
   const schemaDocuments = new Map();
-  const collectExternalComponents = require('./tool-schema-components').createComponentCollector(allDefs);
+  const collectExternalComponents = require('./tool-schema-components').createComponentCollector(
+    allDefs
+  );
   for (const filePath of schemaFiles) {
     const content = fs.readFileSync(filePath, 'utf-8');
     const parsed = yaml.parse(content);
@@ -977,10 +758,10 @@ const generateToolSchemas = () => {
       const inputSchema = toolDef.inputSchema || null;
       const outputSchema = toolDef.outputSchema || null;
       const runtimeInputSchema = inputSchema
-        ? flattenSchemaForRuntime(inputSchema, allDefs, toolId)
+        ? exactSchemaForRuntime(inputSchema, allDefs, toolId)
         : null;
       const runtimeOutputSchema = outputSchema
-        ? flattenSchemaForRuntime(outputSchema, allDefs, toolId)
+        ? exactSchemaForRuntime(outputSchema, allDefs, toolId)
         : null;
       const actionInputSchemas = {};
       const actionMapping = inputSchema?.discriminator?.mapping;
@@ -1201,7 +982,7 @@ const generateToolSchemas = () => {
     '  description?: string;',
     '  categories?: string[];',
     '  isReadOnly?: boolean | string[];',
-    '  /** Input schema for MCP (flattened, no unions) */',
+    '  /** Exact resolved input schema for MCP, preserving action unions and constraints. */',
     '  inputSchema: Record<string, any> | null;',
     '  /** Exact generated input schema for each discriminated action. */',
     '  actionInputSchemas?: Record<string, Record<string, any>>;',
@@ -1221,10 +1002,11 @@ const generateToolSchemas = () => {
     ' * Schema map organized by provider.',
     ' */',
     'export const TOOL_SCHEMAS_BY_PROVIDER: Record<string, Record<string, ToolSchemaDefinition>> = {',
-    ...Object.entries(providerSchemas).map(([provider, tools]) =>
-      `  ${JSON.stringify(provider)}: { ${Object.keys(tools)
-        .map(toolId => `${JSON.stringify(toolId)}: TOOL_SCHEMAS[${JSON.stringify(toolId)}]`)
-        .join(', ')} },`
+    ...Object.entries(providerSchemas).map(
+      ([provider, tools]) =>
+        `  ${JSON.stringify(provider)}: { ${Object.keys(tools)
+          .map(toolId => `${JSON.stringify(toolId)}: TOOL_SCHEMAS[${JSON.stringify(toolId)}]`)
+          .join(', ')} },`
     ),
     '};',
     '',

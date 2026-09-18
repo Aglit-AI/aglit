@@ -26,3 +26,17 @@ test('provider indexes resolve every tool and action to the canonical schema', (
   assert.equal(getToolSchema('unknown-tool'), undefined);
   assert.equal(getToolSchemasByProvider('unknown-provider'), undefined);
 });
+
+test('shared runtime contracts preserve action-specific requirements', () => {
+  for (const [id, action, required] of [
+    ['p1_file', 'search_paths', 'file_pattern'],
+    ['p1_system', 'view_tool_result', 'toolExecutionId'],
+  ]) {
+    const schema = getToolSchema(id)!.inputSchema!;
+    const branch = schema.oneOf.find((entry: any) => entry.properties?.action?.const === action);
+    assert.ok(branch, `${id}/${action} must retain its own branch`);
+    assert.ok(branch.required.includes(required));
+    assert.equal(branch.additionalProperties, false);
+    assert.deepEqual(branch, getToolActionInputSchema(id, action));
+  }
+});

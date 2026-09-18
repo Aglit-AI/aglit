@@ -1,4 +1,6 @@
 import type { AgentConfig } from '@aglit-ai/types';
+import { CODEX_MCP_ONLY_GUARD } from './codex-mcp-only-guard';
+import { GLM_CODEX_TOOL_INSTRUCTIONS, isGlmModel } from './glm-codex-policy';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as crypto from 'crypto';
@@ -910,8 +912,20 @@ export class CodexAdapter implements ProviderAdapter {
     if (bypassApprovals) {
       sanitizedProviderArgs.push(bypassFlag);
     }
+    if (!enableProviderNativeSearch) {
+      const bypassIndex = sanitizedProviderArgs.indexOf(bypassFlag);
+      if (bypassIndex >= 0) sanitizedProviderArgs.splice(bypassIndex, 1);
+      sanitizedProviderArgs.push(
+        '-c',
+        'features.hooks=true',
+        '--dangerously-bypass-hook-trust',
+        '-c',
+        'sandbox_mode="read-only"'
+      );
+    }
 
-    const sandboxBehavior: 'bypass' | 'sandbox' = 'bypass';
+    const sandboxBehavior: 'bypass' | 'sandbox' =
+      enableProviderNativeSearch && bypassApprovals ? 'bypass' : 'sandbox';
     const isInteractive = typeof normalizedPrompt === 'undefined';
     const codexResumeSessionId =
       typeof options?.codexResumeSessionId === 'string' &&
@@ -1066,6 +1080,11 @@ http_headers = { ${attributionHeaderConfig} }
     const nativeSearchHookCommand = nativeSearchHookPath
       ? `"${PathManager.getShortPath(nodeExecutable)}" "${PathManager.getShortPath(nativeSearchHookPath)}"`
       : '';
+    const mcpOnlyGuardPath = path.join(
+      env.CODEX_HOME || codexHomeDir || params.projectPath || '.',
+      'mcp-only-guard.cjs'
+    );
+    const mcpOnlyGuardCommand = `"${PathManager.getShortPath(nodeExecutable)}" "${PathManager.getShortPath(mcpOnlyGuardPath)}"`;
     const nativeSearchHookConfig = nativeSearchEnabled
       ? `
 [[hooks.PreToolUse]]
@@ -1077,7 +1096,14 @@ command = "${escapeTomlString(nativeSearchHookCommand)}"
 timeout = 5
 statusMessage = "Validating read-only repository search"
 `
-      : '';
+      : `
+[[hooks.PreToolUse]]
+matcher = ".*"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "${escapeTomlString(mcpOnlyGuardCommand)}"
+timeout = 5
+`;
     const projectTrustLevel = nativeSearchEnabled ? 'untrusted' : 'trusted';
     const bundledMarketplaceSource = codexHomeDir
       ? path.join(codexHomeDir, '.tmp', 'bundled-marketplaces', 'openai-bundled')
@@ -1136,6 +1162,7 @@ enabled = true
       : '';
     const developerInstructions = [
       params.developerInstructions?.trim(),
+      isGlmModel(env.AGLIT_MODEL ?? env.OPENAI_MODEL) ? GLM_CODEX_TOOL_INSTRUCTIONS : undefined,
       CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS,
     ]
       .filter(Boolean)
@@ -1160,7 +1187,7 @@ developer_instructions = ${JSON.stringify(developerInstructions)}
 fast_mode = true
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
-hooks = ${nativeSearchEnabled ? 'true' : 'false'}
+hooks = true
 image_generation = true
 memories = false
 multi_agent = false
@@ -1227,7 +1254,7 @@ developer_instructions = ${JSON.stringify(developerInstructions)}
 fast_mode = true
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
-hooks = ${nativeSearchEnabled ? 'true' : 'false'}
+hooks = true
 image_generation = true
 memories = false
 multi_agent = false
@@ -1292,11 +1319,15 @@ ${aglitModelProviderConfig}`;
       sessionId: params.sessionId,
       commandPath: params.mcpStandalonePath,
       projectPath: params.sessionPath,
-      env: params.env,
+      env: { ...params.env, CODEX_HOME: params.env?.CODEX_HOME || codexConfigDir },
     });
 
     ensureFileWithContent(path.join(codexHome, 'config.toml'), configContent);
     ensureFileWithContent(path.join(codexConfigDir, 'config.toml'), configContent);
+    ensureFileWithContent(
+      path.join(params.env?.CODEX_HOME || codexConfigDir, 'mcp-only-guard.cjs'),
+      CODEX_MCP_ONLY_GUARD
+    );
     console.log(`✅ [CodexAdapter] Updated host Codex config for session ${params.sessionId}`);
   }
 
@@ -2150,8 +2181,9 @@ class CodexInvocationRuntime {
       if (
         normalizedItemType === 'mcp_tool_call' &&
         item.server === `aglit-${this.context.agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}` &&
-        item.tool === 'p1_system' &&
-        item.arguments?.action === 'respond_to_user' &&
+        ((item.tool === 'p1_system' && item.arguments?.action === 'respond_to_user') ||
+          (item.tool === 'p1_system__respond_to_user' &&
+            (!item.arguments?.action || item.arguments.action === 'respond_to_user'))) &&
         item.status === 'completed' &&
         !item.error &&
         item.result?.isError !== true &&
@@ -2297,6 +2329,7 @@ class CodexInvocationRuntime {
       }
 
       if (isAssistantMessage && typeof item.text === 'string') {
+        if (!item.text.trim()) return { handled: true };
         if (this.terminalResponseDelivered) {
           // The tool already persisted and streamed the authoritative final answer.
           // Codex may emit a paraphrase without a phase before exiting; it is not a thought.

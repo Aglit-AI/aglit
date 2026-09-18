@@ -17,6 +17,8 @@ import {
   resolveLocalSdkConfigPath,
 } from '@aglit-ai/sdk';
 import type { AgentToolContext, ExtendedJSONSchema, P1Agent_GetOutput } from '@aglit-ai/types';
+import { getToolSchema } from '@aglit-ai/types';
+import { exactActionSchema } from './mcp-exact-action-schema';
 import { getRoleToolActions, resolveOrgRole } from '../../../../types/src/roles';
 import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types/tool-types';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -1299,7 +1301,29 @@ function setupMCPHandlers(server: Server) {
             ? ['x_aglit_ai_tool_reason', 'x_aglit_ai_approval_request']
             : ['x_aglit_ai_tool_reason'],
         };
-        const inputSchema = addFrameworkParamsToSchema(actionFilteredSchema, frameworkParams);
+        const exactSchemas = getToolSchema(stableId)?.actionInputSchemas;
+        const catalogActions = listSchemaActionNames(actionFilteredSchema).filter(action => {
+          try {
+            assertLongHorizonRoleCall(process.env.AGLIT_LONG_HORIZON_ROLE, stableId, { action });
+            return true;
+          } catch {
+            return false;
+          }
+        });
+        const exactActions = exactSchemas
+          ? catalogActions.filter(action => !!exactSchemas[action])
+          : [];
+        if (exactSchemas && exactActions.length !== catalogActions.length) {
+          process.stderr.write(
+            `⚠️ [MCP Stdio] Omitting actions without exact contracts for ${stableId}: ${catalogActions.filter(action => !exactSchemas[action]).join(',')}\n`
+          );
+        }
+        if (exactSchemas && !exactActions.length) return [];
+        const inputSchema = exactSchemas
+          ? exactActionSchema(exactActions, exactSchemas, schema =>
+              addFrameworkParamsToSchema(schema, frameworkParams)
+            )
+          : addFrameworkParamsToSchema(actionFilteredSchema, frameworkParams);
         const descriptor = {
           description: decoratedDescription,
           metadata: {
@@ -1307,12 +1331,14 @@ function setupMCPHandlers(server: Server) {
             requires_approval: effectiveRequiresApproval,
           },
         };
-        const actionNames = compressedTools ? [] : listSchemaActionNames(actionFilteredSchema);
+        const actionNames = compressedTools ? [] : exactSchemas ? exactActions : catalogActions;
         if (!compressedTools && actionNames.length > 1) {
           return actionNames.map(action => {
-            const actionSchema = unwrapSingletonActionSchema(
-              filterInputSchemaByAllowedActions(baseSchema, [action], { propertiesByAction })
-            );
+            const actionSchema =
+              exactSchemas?.[action] ??
+              unwrapSingletonActionSchema(
+                filterInputSchemaByAllowedActions(baseSchema, [action], { propertiesByAction })
+              );
             const expandedName = registerToolAlias(
               `${stableId}${EXPANDED_TOOL_ACTION_SEPARATOR}${action}`
             );

@@ -487,7 +487,8 @@ describe('CodexAdapter prepareSession', () => {
 
     expect(sanitized.cliArgs).toContain('features.shell_tool=false');
     expect(sanitized.cliArgs).toContain('exec_command.enabled=false');
-    expect(sanitized.cliArgs).not.toContain('--dangerously-bypass-hook-trust');
+    expect(sanitized.cliArgs).toContain('--dangerously-bypass-hook-trust');
+    expect(sanitized.cliArgs).toContain('sandbox_mode="read-only"');
   });
 
   it('strips null bytes from prompt and provider args before spawn', () => {
@@ -523,11 +524,14 @@ describe('CodexAdapter prepareSession', () => {
     expect(unsupported.cliArgs).not.toContain('gpt-unknown');
   });
 
-  it('bypasses Codex internal approvals for desktop MCP sessions by default', () => {
+  it('keeps native writes sandboxed while desktop MCP owns mutations', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'hello');
 
-    expect(sanitized.cliArgs).toContain('--dangerously-bypass-approvals-and-sandbox');
+    expect(sanitized.cliArgs).not.toContain('--dangerously-bypass-approvals-and-sandbox');
+    expect(sanitized.cliArgs).toContain('features.hooks=true');
+    expect(sanitized.cliArgs).toContain('sandbox_mode="read-only"');
+    expect(sanitized.sandboxBehavior).toBe('sandbox');
   });
 
   it('uses the default Codex service tier by default', () => {
@@ -586,6 +590,42 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).not.toContain('mcp_servers.aglit.enabled=false');
     expect(config).toContain('[mcp_servers.aglit]');
     expect(config).toContain('enabled = false');
+  });
+
+  it.each(['glm-5.3-flash-cloudflare', '@cf/zai-org/glm-5.3-flash'])(
+    'keeps grouped action schemas and typed tool instructions for %s',
+    model => {
+      const config = new CodexAdapter().buildConfig({
+        agentId: 'agent-test',
+        sessionId: 'session-test',
+        commandPath: __filename,
+        projectPath: '/tmp/project',
+        developerInstructions: 'Keep existing runtime instructions.',
+        env: {
+          AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token',
+          AGLIT_MODEL: model,
+          AGLIT_CODEX_COMPRESSED_TOOLS: '1',
+        },
+      });
+      expect(config).toContain('"--compressed-tools", "true"');
+      const instructions = JSON.parse(config.match(/^developer_instructions = (.+)$/m)![1]);
+      expect(instructions).toContain('Keep existing runtime instructions.');
+      expect(instructions).toContain('Tool calling instructions for GLM');
+      expect(instructions).toContain('Never repeat an identical rejected call.');
+      expect(instructions).toContain('proof.assetUri');
+    }
+  );
+
+  it('keeps GLM tool instructions out of Sol sessions', () => {
+    const config = new CodexAdapter().buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: __filename,
+      projectPath: '/tmp/project',
+      env: { AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token', AGLIT_MODEL: 'gpt-5.6-sol' },
+    });
+    expect(config).toContain('"--compressed-tools", "true"');
+    expect(config).not.toContain('Tool calling instructions for GLM');
   });
 
   it('injects the shared-checkout policy even when an agent prompt is contradictory', () => {
@@ -1617,9 +1657,14 @@ describe('CodexAdapter prepareSession', () => {
     );
   });
 
-  it.each([false, true])(
-    'only suppresses a provider postscript after successful terminal delivery (failed=%s)',
-    failed => {
+  it.each([
+    [false, 'p1_system'],
+    [true, 'p1_system'],
+    [false, 'p1_system__respond_to_user'],
+    [true, 'p1_system__respond_to_user'],
+  ])(
+    'only suppresses a provider postscript after successful terminal delivery (failed=%s, tool=%s)',
+    (failed, tool) => {
       const adapter = new CodexAdapter();
       const context = {
         agentId: 'agent-test',
@@ -1640,9 +1685,12 @@ describe('CodexAdapter prepareSession', () => {
           item: {
             type: 'mcp_tool_call',
             server: 'aglit-agent-test',
-            tool: 'p1_system',
+            tool,
             status: 'completed',
-            arguments: { action: 'respond_to_user', finalMessage: 'Verified result.' },
+            arguments: {
+              ...(tool === 'p1_system' ? { action: 'respond_to_user' } : {}),
+              finalMessage: 'Verified result.',
+            },
             result: {
               isError: failed,
               _meta: { toolName: 'p1_system', action: 'respond_to_user' },

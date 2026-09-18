@@ -1,5 +1,9 @@
 import { ExtendedJSONSchema } from '@aglit-ai/types';
 
+type ObjectSchemaWithProperties = ExtendedJSONSchema & {
+  properties: NonNullable<ExtendedJSONSchema['properties']>;
+};
+
 const DEFAULT_REASON_DESCRIPTION =
   'Short generic user-facing activity label (2-4 words), such as "Searching files" or "Checking tasks". Describe only the visible action. Never include model reasoning, implementation details, internal architecture, file paths, identifiers, or debugging strategy.';
 const DEFAULT_APPROVAL_REQUEST_DESCRIPTION =
@@ -46,10 +50,17 @@ interface FrameworkParamOptions {
 export function addOptionalReasonToSchema(
   schema: ExtendedJSONSchema | undefined,
   customDescription?: string
-): ExtendedJSONSchema {
+): ObjectSchemaWithProperties {
   const clonedSchema: ExtendedJSONSchema = schema
     ? (JSON.parse(JSON.stringify(schema)) as ExtendedJSONSchema)
     : ({ type: 'object' } as ExtendedJSONSchema);
+  for (const union of ['oneOf', 'anyOf'] as const) {
+    if (Array.isArray(clonedSchema[union])) {
+      clonedSchema[union] = clonedSchema[union]!.map(branch =>
+        addOptionalReasonToSchema(branch, customDescription)
+      );
+    }
+  }
 
   const normalizedSchema: ExtendedJSONSchema = {
     type: clonedSchema.type ?? 'object',
@@ -88,7 +99,7 @@ export function addOptionalReasonToSchema(
   if (normalizedSchema.required?.includes('x_aglit_ai_tool_reason')) {
     markReasonRequired(normalizedSchema);
   }
-  return normalizedSchema;
+  return normalizedSchema as ObjectSchemaWithProperties;
 }
 
 /**
@@ -98,10 +109,17 @@ export function addOptionalReasonToSchema(
 export function enforceReasonRequirementOnSchema(
   schema: ExtendedJSONSchema | undefined,
   customDescription?: string
-): ExtendedJSONSchema {
+): ObjectSchemaWithProperties {
   const clonedSchema: ExtendedJSONSchema = schema
     ? (JSON.parse(JSON.stringify(schema)) as ExtendedJSONSchema)
     : ({ type: 'object' } as ExtendedJSONSchema);
+  for (const union of ['oneOf', 'anyOf'] as const) {
+    if (Array.isArray(clonedSchema[union])) {
+      clonedSchema[union] = clonedSchema[union]!.map(branch =>
+        enforceReasonRequirementOnSchema(branch, customDescription)
+      );
+    }
+  }
 
   // Always operate on object schemas – fall back to an object wrapper when type is missing
   const normalizedSchema: ExtendedJSONSchema = {
@@ -168,7 +186,7 @@ export function enforceReasonRequirementOnSchema(
   if (normalizedSchema.required?.includes('x_aglit_ai_tool_reason')) {
     markReasonRequired(normalizedSchema);
   }
-  return normalizedSchema;
+  return normalizedSchema as ObjectSchemaWithProperties;
 }
 
 /**
@@ -178,10 +196,17 @@ export function enforceReasonRequirementOnSchema(
 export function addFrameworkParamsToSchema(
   schema: ExtendedJSONSchema | undefined,
   options: FrameworkParamOptions = {}
-): ExtendedJSONSchema {
+): ObjectSchemaWithProperties {
   const clonedSchema: ExtendedJSONSchema = schema
     ? (JSON.parse(JSON.stringify(schema)) as ExtendedJSONSchema)
     : ({ type: 'object' } as ExtendedJSONSchema);
+
+  for (const union of ['oneOf', 'anyOf'] as const) {
+    const branches = clonedSchema[union];
+    if (Array.isArray(branches)) {
+      clonedSchema[union] = branches.map(branch => addFrameworkParamsToSchema(branch, options));
+    }
+  }
 
   const normalizedSchema: ExtendedJSONSchema = {
     type: clonedSchema.type ?? 'object',
@@ -260,5 +285,5 @@ export function addFrameworkParamsToSchema(
   if (normalizedSchema.required?.includes('x_aglit_ai_tool_reason')) {
     markReasonRequired(normalizedSchema);
   }
-  return normalizedSchema;
+  return normalizedSchema as ObjectSchemaWithProperties;
 }
