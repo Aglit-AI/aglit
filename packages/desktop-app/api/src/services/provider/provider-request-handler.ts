@@ -123,7 +123,7 @@ import {
 } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
 import { resolveHermesModelPolicy, resolveHermesSelectedModel } from '../harness/hermes/policies';
-import { resolveInvocationHarnessId } from '../harness/harness';
+import { resolveModelInvocationHarnessId } from '../harness/harness';
 import { getHarness, runHarnessTurn } from '../harness/run-harness-turn';
 
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
@@ -4647,7 +4647,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
 
       const useHermesModelGateway = Boolean(
-        resolveInvocationHarnessId(
+        resolveModelInvocationHarnessId(
+          effectiveModelForAgent,
           (req.body as { harness?: unknown } | undefined)?.harness,
           sessionConfigHarness,
           agentConfig
@@ -5359,7 +5360,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             // A browser follow-up must resume the harness selected for this chat,
             // including an explicit experiment that differs from employee defaults.
             harness:
-              resolveInvocationHarnessId(
+              resolveModelInvocationHarnessId(
+                effectiveModelForAgent,
                 (req.body as { harness?: unknown } | undefined)?.harness,
                 sessionConfigHarness,
                 agentConfig
@@ -5729,7 +5731,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         ? `(This is a voice transcription and may be misheard. Please use common sense to assess what the actual phrase/spelling was, e.g., "Aglett" â†’ "Aglit".)\n\n${String(query)}`
         : String(query);
       const userQuery = attributeHumanMessage(rawUserQuery);
-      const harnessId = resolveInvocationHarnessId(
+      const harnessId = resolveModelInvocationHarnessId(
+        effectiveModelForAgent,
         (req.body as { harness?: unknown } | undefined)?.harness,
         sessionConfigHarness,
         agentConfig

@@ -5014,7 +5014,7 @@ components:
 
     Harness:
       type: string
-      enum: [codex, hermes, long-horizon-hermes]
+      enum: [codex, hermes, long-horizon-hermes, long-horizon-codex]
       description: Agent loop used instead of a provider adapter. When set on an agent or session, Aglit runs this harness and skips Codex/Grok adapter recovery.
 
     Provider:

@@ -1,5 +1,6 @@
 import type { ChildProcess } from 'child_process';
-export const HARNESS_IDS = ['hermes', 'long-horizon-hermes'] as const;
+import { isGlmModel } from '../provider/adapters/glm-codex-policy';
+export const HARNESS_IDS = ['hermes', 'long-horizon-hermes', 'long-horizon-codex'] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
 export const DEFAULT_HARNESS_ID: HarnessId = 'hermes';
 
@@ -37,6 +38,13 @@ export const resolveInvocationHarnessId = (
   }
   return DEFAULT_HARNESS_ID;
 };
+
+export const resolveModelInvocationHarnessId = (
+  model: unknown,
+  requested: unknown,
+  ...defaults: unknown[]
+): HarnessId | null =>
+  isGlmModel(model) ? null : resolveInvocationHarnessId(requested, ...defaults);
 
 export type HarnessEvent =
   | { type: 'started' }

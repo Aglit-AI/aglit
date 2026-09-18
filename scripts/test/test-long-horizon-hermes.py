@@ -16,6 +16,8 @@ FAKE = '''
 import json, sys
 from pathlib import Path
 role, root, mode = sys.argv[1:4]
+codex = mode.startswith('codex:')
+mode = mode.removeprefix('codex:')
 root = Path(root)
 countfile = root / (role + '-count')
 count = int(countfile.read_text()) + 1 if countfile.exists() else 1
@@ -39,7 +41,19 @@ elif role == 'handoff':
     text = 'Delivered'
 else:
     text = 'The verified task is complete.'
-print(json.dumps({'type':'result','text':text,'exit_code':0}))
+if codex:
+    if mode == 'reconnect':
+        print(json.dumps({'type':'error','message':'Reconnecting... 1/5'}))
+    print(json.dumps({'type':'thread.started','thread_id':'private-role-thread'}))
+    print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'Internal progress'}}))
+    print(json.dumps({'type':'item.started','item':{'id':'tool-1','type':'mcp_tool_call','tool':'verify','arguments':{}}}))
+    print(json.dumps({'type':'item.completed','item':{'id':'tool-1','type':'mcp_tool_call','status':'completed'}}))
+    print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':text}}))
+    print(json.dumps({'type':'turn.completed','usage':{}}))
+    if mode == 'turnfail':
+        print(json.dumps({'type':'turn.failed','error':{'message':'Native turn failed despite zero process exit'}}))
+else:
+    print(json.dumps({'type':'result','text':text,'exit_code':0}))
 '''
 
 class LongHorizonIntegration(unittest.TestCase):
@@ -53,15 +67,52 @@ class LongHorizonIntegration(unittest.TestCase):
                      ['manager', 'executor', 'auditor', 'final_response', 'handoff']}
             spec = root / 'invocation.json'
             spec.write_text(json.dumps({'root': temp, 'workspace': temp, 'task': 'Produce a verified result',
-                                        'max_rounds': 4, 'roles': roles}))
+                                        'max_rounds': 4, 'roles': roles,
+                                        'native_format': 'codex' if mode.startswith('codex:') else 'hermes'}))
             result = subprocess.run([sys.executable, '-c', BOOTSTRAP, str(spec)],
                                     capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
             report = json.loads((root / 'logs' / 'role_orchestration' / 'report.json').read_text())
+            if mode.startswith('codex:'):
+                native_files = list((root / 'logs').rglob('*.native.jsonl'))
+                self.assertTrue(native_files)
+                native_events = [json.loads(line) for file in native_files for line in file.read_text().splitlines()]
+                self.assertTrue(any(event['type'] == 'thread.started' for event in native_events))
             return report, (root / 'handed-off').exists(), result.stdout
 
     def test_audited_completion_delivers_reply(self):
         report, handed_off, _ = self.run_mode('success')
+        self.assertTrue(report['completion_satisfied'])
+        self.assertTrue(handed_off)
+
+    def test_codex_json_completion_delivers_only_after_audit(self):
+        report, handed_off, output = self.run_mode('codex:success')
+        self.assertTrue(report['completion_satisfied'])
+        self.assertTrue(handed_off)
+        self.assertIn('"type": "tool_result"', output)
+        self.assertNotIn('Internal progress', output)
+        self.assertNotIn('private-role-thread', output)
+
+    def test_codex_native_crash_recovers_from_ledger(self):
+        report, handed_off, _ = self.run_mode('codex:crash')
+        self.assertTrue(report['completion_satisfied'])
+        self.assertTrue(handed_off)
+        self.assertEqual(report['rounds'][0]['manager_status']['status'], 'error')
+
+    def test_codex_premature_done_and_rejected_proof_cannot_handoff(self):
+        for mode in ['codex:premature', 'codex:reject']:
+            with self.subTest(mode=mode):
+                report, handed_off, _ = self.run_mode(mode)
+                self.assertFalse(report['completion_satisfied'])
+                self.assertFalse(handed_off)
+
+    def test_codex_failed_turn_is_not_success_with_zero_process_exit(self):
+        report, handed_off, _ = self.run_mode('codex:turnfail')
+        self.assertFalse(report['completion_satisfied'])
+        self.assertFalse(handed_off)
+
+    def test_codex_reconnecting_notice_does_not_discard_successful_turn(self):
+        report, handed_off, _ = self.run_mode('codex:reconnect')
         self.assertTrue(report['completion_satisfied'])
         self.assertTrue(handed_off)
 

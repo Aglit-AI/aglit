@@ -11,6 +11,6 @@ export const AGLIT_HARNESS_CONFIG: WorkspaceHarnessConfig = {
   },
   roleDefaults: {
     ic: { model: 'gpt-5.6-sol', reasoningEffort: 'low' },
-    manager: { model: 'gpt-5.6-sol', reasoningEffort: 'low' },
+    manager: { model: 'gpt-5.6-sol', reasoningEffort: 'high' },
   },
 };

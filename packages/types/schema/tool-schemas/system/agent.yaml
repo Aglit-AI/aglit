@@ -1539,7 +1539,7 @@ p1_agent:
             description: Tool ID to agent specific tool context.
           harness:
             type: string
-            enum: [codex, hermes, long-horizon-hermes]
+            enum: [codex, hermes, long-horizon-hermes, long-horizon-codex]
             description: "When set, use this harness instead of a provider adapter."
           providerSettings:
             $ref: '#/$defs/ProviderModelSettings'

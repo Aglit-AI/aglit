@@ -3,7 +3,7 @@ const READ_ACTIONS: Record<string, readonly string[]> = {
   p1_todo: ['view'],
   p1_employee: ['list', 'list_runs', 'get_run'],
   p1_task: ['list', 'get', 'list_runs', 'get_run'],
-  p1_file: ['view', 'search', 'search_paths', 'search_content', 'image_analyze'],
+  p1_file: ['view', 'search', 'search_paths', 'search_content', 'image_to_text'],
   p1_browser: ['view', 'list_tabs'],
   p1_desktop: ['view', 'list', 'list_windows'],
   p1_terminal: ['view', 'list'],
@@ -31,13 +31,18 @@ export function assertLongHorizonRoleCall(
     if (READ_ACTIONS[toolId]?.includes(action)) return;
   } else if (role === 'executor') {
     // System dispatch wrappers could otherwise bypass the handoff restriction.
-    if (toolId !== 'p1_system') return;
+    if (toolId === 'p1_todo') {
+      if (action === 'view') return;
+    } else if (toolId !== 'p1_system') return;
     if (
-      READ_ACTIONS.p1_system.includes(action) ||
-      ['wait', 'set_chat_title', 'speak'].includes(action)
+      toolId === 'p1_system' &&
+      (READ_ACTIONS.p1_system.includes(action) ||
+        ['wait', 'set_chat_title', 'speak'].includes(action))
     )
       return;
   } else if (['manager', 'auditor', 'final_response'].includes(role)) {
+    if (toolId === 'p1_todo' && role === 'manager' && action === 'add') return;
+    if (toolId === 'p1_todo' && role === 'auditor' && action === 'mark_done') return;
     if (role === 'manager' && toolId === 'p1_system' && action === 'speak') return;
     if (READ_ACTIONS[toolId]?.includes(action)) return;
   }

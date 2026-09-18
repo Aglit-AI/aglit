@@ -808,6 +808,7 @@ p1_agent:
               - codex
               - hermes
               - long-horizon-hermes
+              - long-horizon-codex
             description: When set, use this harness instead of a provider adapter.
           providerSettings:
             $ref: '#/$defs/ProviderModelSettings'

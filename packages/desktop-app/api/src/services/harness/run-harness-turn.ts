@@ -8,10 +8,12 @@ import { DEFAULT_HERMES_MODEL } from './hermes/policies';
 import type { Harness, HarnessEvent, HarnessProcess, HarnessTurnInput } from './harness';
 import { HermesHarness } from './hermes/hermes-harness';
 import { LongHorizonHermesHarness } from './long-horizon-hermes/long-horizon-hermes-harness';
+import { LongHorizonCodexHarness } from './long-horizon-hermes/long-horizon-codex-harness';
 
 const harnesses: Record<string, Harness> = {
   hermes: new HermesHarness(),
   'long-horizon-hermes': new LongHorizonHermesHarness(),
+  'long-horizon-codex': new LongHorizonCodexHarness(),
 };
 
 export const getHarness = (id: string): Harness => {
@@ -113,7 +115,7 @@ const runOneHarnessAttempt = async (
       }
       if (code !== 0) {
         const message =
-          stderr.trim() || `Hermes exited with code ${code}${signal ? ` (${signal})` : ''}`;
+          stderr.trim() || `${harness.id} exited with code ${code}${signal ? ` (${signal})` : ''}`;
         onEvent({ type: 'error', message });
         finish({ ok: false, error: message });
         return;
@@ -142,6 +144,6 @@ export const runHarnessTurn = async (
     },
     onSpawn
   );
-  if (!attempt.ok) onEvent({ type: 'error', message: attempt.error || 'Hermes failed' });
+  if (!attempt.ok) onEvent({ type: 'error', message: attempt.error || `${harness.id} failed` });
   onEvent({ type: 'done' });
 };

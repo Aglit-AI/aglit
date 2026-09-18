@@ -152,6 +152,10 @@ describe('explicit invocation harness selection', () => {
     expect(resolveInvocationHarnessId(undefined, 'codex', { harness: 'hermes' })).toBeNull();
     expect(resolveInvocationHarnessId(undefined, undefined, { harness: 'codex' })).toBeNull();
     expect(resolveInvocationHarnessId('hermes', 'codex')).toBe('hermes');
+    expect(resolveInvocationHarnessId('long-horizon-codex', 'codex')).toBe('long-horizon-codex');
+    expect(resolveInvocationHarnessId(undefined, { harness: 'long-horizon-codex' })).toBe(
+      'long-horizon-codex'
+    );
     expect(resolveInvocationHarnessId(undefined, 'hermes')).toBe('hermes');
     expect(resolveInvocationHarnessId('hermes')).toBe('hermes');
     expect(resolveInvocationHarnessId(undefined, 'long-horizon-hermes')).toBe(

@@ -8,7 +8,12 @@ export type { Provider, ProviderModelSettings };
 export type WorkspaceHarnessConfig = components['schemas']['WorkspaceHarnessConfig'];
 export type HarnessModelPolicy = components['schemas']['HarnessModelPolicy'];
 
-export const HARNESS_IDS = ['codex', 'hermes', 'long-horizon-hermes'] as const;
+export const HARNESS_IDS = [
+  'codex',
+  'hermes',
+  'long-horizon-hermes',
+  'long-horizon-codex',
+] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
 export const DEFAULT_HARNESS_ID: HarnessId = 'hermes';
 
