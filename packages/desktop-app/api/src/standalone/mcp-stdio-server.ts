@@ -39,6 +39,10 @@ import { sanitizeToolResponseForStorage } from '../utils/sanitize-tool-response'
 import { shouldDisableMcpDescriptorApprovalForTool } from '../utils/mcp-descriptor-approval';
 import { PathManager } from '../utils/path-manager';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
+import {
+  assertDeployCanaryCall,
+  resolveMcpCatalogToolIds,
+} from '../utils/mcp-deploy-canary-policy';
 import { McpRuntimeGenerationTracker } from './mcp-runtime-generation';
 import { isMcpHttpHealthReady, readPublishedMcpHttpPort } from './mcp-http-discovery';
 import { normalizeMcpBusinessOutput } from './mcp-tool-business-output';
@@ -611,6 +615,7 @@ let sessionPath: string | undefined;
 let sessionIdArg: string | undefined;
 let useDesktopApprovals = false;
 let compressedTools = false;
+let deployCanary = false;
 
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--agent-id' && i + 1 < args.length) {
@@ -621,6 +626,8 @@ for (let i = 0; i < args.length; i++) {
     sessionPath = args[i + 1];
   } else if (args[i] === '--session-id' && i + 1 < args.length) {
     sessionIdArg = args[i + 1];
+  } else if (args[i] === '--deploy-canary') {
+    deployCanary = true;
   } else if (args[i] === '--use-desktop-approvals') {
     useDesktopApprovals = true;
   } else if (args[i] === '--compressed-tools' && i + 1 < args.length) {
@@ -628,6 +635,9 @@ for (let i = 0; i < args.length; i++) {
     i += 1;
   }
 }
+
+if (deployCanary && agentId === 'root-agent')
+  throw new Error('Deployment verification requires a configured non-root employee');
 
 process.stderr.write(
   `🔵 [MCP Stdio] Parsed args - Agent: ${agentId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}, UseDesktopApprovals: ${useDesktopApprovals}, CompressedTools: ${compressedTools}\n`
@@ -901,7 +911,7 @@ function startToolsPrefetch() {
   const config = cachedAgentConfig;
   if (!config?.toolIds?.length) return; // No config yet
 
-  const toolIds = [...new Set<string>([...config.toolIds, ...ALWAYS_ENABLED_TOOL_IDS])];
+  const toolIds = resolveMcpCatalogToolIds(config.toolIds, ALWAYS_ENABLED_TOOL_IDS, deployCanary);
   process.stderr.write(`🚀 [MCP Stdio] Pre-fetching ${toolIds.length} tools...\n`);
   const startTime = Date.now();
 
@@ -928,6 +938,8 @@ function startToolsPrefetch() {
 }
 
 async function getAgentConfig() {
+  if (deployCanary)
+    throw new Error('Deploy canary cannot fetch configuration through a root SDK tool');
   try {
     // Fetch agent config via p1_agent tool using SDK (type-safe)
     const effectiveSessionPath = await ensureSessionPath();
@@ -1106,7 +1118,9 @@ function setupMCPHandlers(server: Server) {
       // Extract tools from agent configuration and include always-enabled tools
       const agentToolIds = agentResponse.toolIds || [];
       // Always include core tools (respond_to_user, todo tools) that cannot be disabled
-      const toolIdSet = new Set<string>([...agentToolIds, ...ALWAYS_ENABLED_TOOL_IDS]);
+      const toolIdSet = new Set<string>(
+        resolveMcpCatalogToolIds(agentToolIds, ALWAYS_ENABLED_TOOL_IDS, deployCanary)
+      );
       // Type the tool contexts map properly for access to AgentToolContext properties
       const toolContexts: Partial<Record<string, Partial<AgentToolContext>>> =
         agentResponse.toolIdToAgentSpecificToolContext || {};
@@ -1240,16 +1254,18 @@ function setupMCPHandlers(server: Server) {
             properties: {},
             required: [],
           } as any);
-        const allowedActions = applyAlwaysAllowedActionsForTool(
-          stableId,
-          resolveAllowedActionsFromToolContexts(context, defaultContext) ??
-            getRoleToolActions(
-              resolveOrgRole({
-                orgRole: (cachedAgentConfig as { orgRole?: string | null } | null)?.orgRole,
-              }),
-              stableId
-            )
-        );
+        const allowedActions = deployCanary
+          ? ['computer_metrics']
+          : applyAlwaysAllowedActionsForTool(
+              stableId,
+              resolveAllowedActionsFromToolContexts(context, defaultContext) ??
+                getRoleToolActions(
+                  resolveOrgRole({
+                    orgRole: (cachedAgentConfig as { orgRole?: string | null } | null)?.orgRole,
+                  }),
+                  stableId
+                )
+            );
         if (Array.isArray(allowedActions) && allowedActions.length === 0) {
           return [];
         }
@@ -1353,6 +1369,7 @@ function setupMCPHandlers(server: Server) {
         if (expanded && (typeof args.action !== 'string' || !args.action.trim())) {
           args.action = expanded.action;
         }
+        if (deployCanary) assertDeployCanaryCall(toolId, args, expanded?.action);
         assertLongHorizonRoleCall(process.env.AGLIT_LONG_HORIZON_ROLE, toolId, args);
         const buildFriendlyReason = (toolName: string, toolArgs: Record<string, any>): string => {
           const action = typeof toolArgs.action === 'string' ? toolArgs.action.toLowerCase() : '';
@@ -1607,6 +1624,8 @@ async function main() {
     }
 
     // Only fetch from SDK if env var wasn't available
+    if (!cachedAgentConfig && deployCanary)
+      throw new Error('Deploy canary requires supplied agent configuration');
     if (!cachedAgentConfig) {
       process.stderr.write(
         `🔍 [MCP Stdio] No env config, fetching agent config (non-blocking)...\n`

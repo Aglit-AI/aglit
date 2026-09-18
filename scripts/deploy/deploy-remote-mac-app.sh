@@ -5169,10 +5169,81 @@ raise SystemExit(0)
     )
     return json.loads(result.stdout.decode('utf-8'))
 
-def reload_managed_supervisor_launch_agent(vm_name):
-    script = r'''
+def managed_controller_idle_probe_source():
+    return r'''
+import hashlib
+import json
+import os
+import plistlib
+import urllib.request
+
+def idle_snapshot(remote_port):
+    config_path = os.environ.get('AGLIT_API_SDK_IPC_CONFIG_PATH') or os.environ.get('AGLIT_SDK_IPC_CONFIG_PATH') or os.path.join(os.environ.get('AGLIT_SDK_IPC_DIR') or os.path.expanduser('~/Library/Application Support/Aglit AI/ipc'), 'sdk-ipc.json')
+    with open(config_path) as handle:
+        token = json.load(handle)['token']
+    def get(port, path):
+        headers = {'Connection': 'close'}
+        if not path.startswith('/__aglit/deploy/'):
+            headers['x-aglit-sdk-authorization'] = token
+        request = urllib.request.Request(f'http://127.0.0.1:{port}{path}', headers=headers)
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.load(response)
+    supervisor = get(remote_port, '/__aglit/deploy/status')['supervisor']
+    publisher = supervisor.get('persistentPublisher')
+    # An unready publisher is required: generation drain cannot prove that a
+    # separately owned, ready publisher has no attached viewers.
+    if not isinstance(publisher, dict) or publisher.get('ready') is not False:
+        return {'safe': False, 'reason': 'publisher-viewer-state-not-idle'}
+    active = supervisor.get('activeGenerationId')
+    if not active:
+        return {'safe': False, 'reason': 'active-generation-missing'}
+    owners = []
+    for generation in supervisor['generations'].values():
+        pid = generation.get('pid')
+        if not pid:
+            continue
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            continue
+        port = generation.get('mainPort')
+        if not port:
+            return {'safe': False, 'reason': 'live-generation-drain-missing'}
+        drain = get(port, '/system/deploy/drain-status')
+        if (drain.get('success') is not True or drain.get('activeTaskRuns') != [] or
+            any(type(drain.get(key)) is not int or drain[key] != 0 for key in
+                ('activeProviderInvocations', 'activeWebRtcSessions', 'unknownProviderLinkages'))):
+            return {'safe': False, 'reason': 'live-generation-work-or-unknown'}
+        owners.append([generation['id'], pid, port])
+    if not owners or not any(owner[0] == active for owner in owners):
+        return {'safe': False, 'reason': 'active-owner-unverified'}
+    plist_path = os.path.expanduser('~/Library/LaunchAgents/ai.aglit.desktop.managed.plist')
+    with open(plist_path, 'rb') as handle:
+        raw = handle.read()
+    return {'safe': True, 'activeGenerationId': active,
+            'controllerPid': supervisor['process']['pid'], 'owners': sorted(owners),
+            'launchConfigSha256': hashlib.sha256(raw).hexdigest()}
+'''
+
+def managed_controller_idle_snapshot(vm_name, remote_port):
+    source = managed_controller_idle_probe_source() + '\nimport sys\nprint(json.dumps(idle_snapshot(int(sys.argv[1]))))\n'
+    try:
+        result = supervisor_python(vm_name, [str(remote_port)], source.encode('utf-8'), timeout=60)
+        return json.loads(result.stdout.decode('utf-8'))
+    except Exception:
+        # Unknown state preserves the existing controller and live listeners.
+        return {'safe': False, 'reason': 'idle-drain-unavailable'}
+
+def reload_managed_supervisor_launch_agent(vm_name, idle_evidence=None, remote_port=None):
+    script = managed_controller_idle_probe_source() + r'''
 import os
 import subprocess
+import sys
+if len(sys.argv) > 1:
+    expected = json.loads(sys.argv[2])
+    observed = idle_snapshot(int(sys.argv[1]))
+    if not observed.get('safe') or observed != expected:
+        raise RuntimeError('controller owner, active generation, configuration, or work changed before idle reload')
 
 uid = str(os.getuid())
 label = 'ai.aglit.desktop.managed'
@@ -5188,8 +5259,10 @@ if result.returncode != 0:
     if loaded.returncode != 0:
         raise RuntimeError(f'launchctl bootstrap failed: {result.stderr.strip()}')
 subprocess.run(['launchctl', 'kickstart', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-'''.encode('utf-8')
-    supervisor_python(vm_name, [], script, timeout=20)
+'''
+    script = script.encode('utf-8')
+    arguments = [str(remote_port), json.dumps(idle_evidence)] if idle_evidence is not None else []
+    supervisor_python(vm_name, arguments, script, timeout=80)
 
 def read_loaded_managed_supervisor_identity(vm_name):
     script = r'''
@@ -5234,7 +5307,7 @@ raise RuntimeError(f'build-info.json is missing or invalid under {app_path}')
     result = supervisor_python(vm_name, [], script, timeout=10)
     return json.loads(result.stdout.decode('utf-8'))
 
-def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, expected_fingerprint):
+def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, expected_fingerprint, allow_kickstart=False):
     # A cold Electron supervisor must hydrate the preserved generation, tunnel, and publisher.
     # Keep the identity/continuity gates strict while allowing realistic managed-VM startup time.
     deadline = time.time() + 180
@@ -5275,7 +5348,7 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
             )
         except Exception as error:
             last_error = error
-            if time.time() - last_kickstart_at >= 8:
+            if allow_kickstart and time.time() - last_kickstart_at >= 8:
                 tart_shell(
                     vm_name,
                     'launchctl kickstart -k "gui/$(id -u)/ai.aglit.desktop.managed" >/dev/null 2>&1 || true',
@@ -6855,6 +6928,49 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
+                # Old controllers may advertise a readiness contract while still dropping
+                # failed live owners. Upgrade a genuinely idle controller before its next
+                # candidate; keep the normal preserving path whenever idle is unproven.
+                if supervisor_fingerprint_changed and active_before_handoff:
+                    idle = managed_controller_idle_snapshot(vm_name, supervisor_port)
+                    if idle.get('safe'):
+                        previous_supervisor_app = pre_promotion_handoff['currentAppPath']
+                        previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                        candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+                        if idle.get('activeGenerationId') != active_before_handoff or idle.get('controllerPid') != ((supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('process') or {}).get('pid'):
+                            raise RuntimeError('controller changed before idle maintenance')
+                        if managed_controller_idle_snapshot(vm_name, supervisor_port) != idle:
+                            raise RuntimeError('work or controller configuration changed before staging idle maintenance')
+                        if os.path.normpath(candidate_app_path) != os.path.normpath(target_app):
+                            install_staged_app_for_supervised_promotion(vm_name, candidate_app_path, target_app, backup_app)
+                            supervised_canonical_replaced = True
+                        set_managed_supervisor_app_path(vm_name, target_app)
+                        staged_idle = managed_controller_idle_snapshot(vm_name, supervisor_port)
+                        unchanged = {key: value for key, value in idle.items() if key != 'launchConfigSha256'}
+                        if not staged_idle.get('safe') or {key: value for key, value in staged_idle.items() if key != 'launchConfigSha256'} != unchanged:
+                            restore_supervised_canonical_app(vm_name, target_app, backup_app)
+                            set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
+                            raise RuntimeError('work or owner changed before idle controller reload')
+                        try:
+                            reload_managed_supervisor_launch_agent(vm_name, staged_idle, supervisor_port)
+                            handoff_status = verify_managed_supervisor_handoff(vm_name, supervisor_port, active_before_handoff, candidate_fingerprint, allow_kickstart=False)
+                        except Exception as maintenance_error:
+                            rollback_idle = managed_controller_idle_snapshot(vm_name, supervisor_port)
+                            if not rollback_idle.get('safe') or rollback_idle.get('activeGenerationId') != active_before_handoff:
+                                raise RuntimeError('idle controller upgrade failed; rollback blocked by unknown or newly active work; preserving bundles and owners') from maintenance_error
+                            restore_supervised_canonical_app(vm_name, target_app, backup_app)
+                            set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
+                            rollback_staged = managed_controller_idle_snapshot(vm_name, supervisor_port)
+                            if not rollback_staged.get('safe') or any(rollback_staged.get(key) != rollback_idle.get(key) for key in ('controllerPid', 'activeGenerationId', 'owners')):
+                                raise RuntimeError('controller changed before rollback reload') from maintenance_error
+                            reload_managed_supervisor_launch_agent(vm_name, rollback_staged, supervisor_port)
+                            verify_managed_supervisor_handoff(vm_name, supervisor_port, active_before_handoff, previous_fingerprint, allow_kickstart=False)
+                            raise RuntimeError('idle controller upgrade failed and prior controller was restored') from maintenance_error
+                        supervisor_bootstrap_verified = True
+                        promotion_app_path = target_app
+                        supervisor_lacks_safe_promotion = not supervisor_supports_safe_promotion(vm_name, supervisor_port, status=handoff_status)
+                        supervisor_bundle_mismatch = False
+                        print('idle controller upgraded before promotion; preserved previous active generation and capture')
                 # A compatible live controller can promote application generations while its
                 # own update remains deferred. Only a missing safety contract or drift in
                 # its loaded canonical bundle requires adoption before promotion.
@@ -10262,10 +10378,81 @@ raise SystemExit(0)
     )
     return json.loads(result.stdout.decode('utf-8'))
 
-def reload_managed_supervisor_launch_agent(vm_name):
-    script = r'''
+def managed_controller_idle_probe_source():
+    return r'''
+import hashlib
+import json
+import os
+import plistlib
+import urllib.request
+
+def idle_snapshot(remote_port):
+    config_path = os.environ.get('AGLIT_API_SDK_IPC_CONFIG_PATH') or os.environ.get('AGLIT_SDK_IPC_CONFIG_PATH') or os.path.join(os.environ.get('AGLIT_SDK_IPC_DIR') or os.path.expanduser('~/Library/Application Support/Aglit AI/ipc'), 'sdk-ipc.json')
+    with open(config_path) as handle:
+        token = json.load(handle)['token']
+    def get(port, path):
+        headers = {'Connection': 'close'}
+        if not path.startswith('/__aglit/deploy/'):
+            headers['x-aglit-sdk-authorization'] = token
+        request = urllib.request.Request(f'http://127.0.0.1:{port}{path}', headers=headers)
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.load(response)
+    supervisor = get(remote_port, '/__aglit/deploy/status')['supervisor']
+    publisher = supervisor.get('persistentPublisher')
+    # An unready publisher is required: generation drain cannot prove that a
+    # separately owned, ready publisher has no attached viewers.
+    if not isinstance(publisher, dict) or publisher.get('ready') is not False:
+        return {'safe': False, 'reason': 'publisher-viewer-state-not-idle'}
+    active = supervisor.get('activeGenerationId')
+    if not active:
+        return {'safe': False, 'reason': 'active-generation-missing'}
+    owners = []
+    for generation in supervisor['generations'].values():
+        pid = generation.get('pid')
+        if not pid:
+            continue
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            continue
+        port = generation.get('mainPort')
+        if not port:
+            return {'safe': False, 'reason': 'live-generation-drain-missing'}
+        drain = get(port, '/system/deploy/drain-status')
+        if (drain.get('success') is not True or drain.get('activeTaskRuns') != [] or
+            any(type(drain.get(key)) is not int or drain[key] != 0 for key in
+                ('activeProviderInvocations', 'activeWebRtcSessions', 'unknownProviderLinkages'))):
+            return {'safe': False, 'reason': 'live-generation-work-or-unknown'}
+        owners.append([generation['id'], pid, port])
+    if not owners or not any(owner[0] == active for owner in owners):
+        return {'safe': False, 'reason': 'active-owner-unverified'}
+    plist_path = os.path.expanduser('~/Library/LaunchAgents/ai.aglit.desktop.managed.plist')
+    with open(plist_path, 'rb') as handle:
+        raw = handle.read()
+    return {'safe': True, 'activeGenerationId': active,
+            'controllerPid': supervisor['process']['pid'], 'owners': sorted(owners),
+            'launchConfigSha256': hashlib.sha256(raw).hexdigest()}
+'''
+
+def managed_controller_idle_snapshot(vm_name, remote_port):
+    source = managed_controller_idle_probe_source() + '\nimport sys\nprint(json.dumps(idle_snapshot(int(sys.argv[1]))))\n'
+    try:
+        result = supervisor_python(vm_name, [str(remote_port)], source.encode('utf-8'), timeout=60)
+        return json.loads(result.stdout.decode('utf-8'))
+    except Exception:
+        # Unknown state preserves the existing controller and live listeners.
+        return {'safe': False, 'reason': 'idle-drain-unavailable'}
+
+def reload_managed_supervisor_launch_agent(vm_name, idle_evidence=None, remote_port=None):
+    script = managed_controller_idle_probe_source() + r'''
 import os
 import subprocess
+import sys
+if len(sys.argv) > 1:
+    expected = json.loads(sys.argv[2])
+    observed = idle_snapshot(int(sys.argv[1]))
+    if not observed.get('safe') or observed != expected:
+        raise RuntimeError('controller owner, active generation, configuration, or work changed before idle reload')
 
 uid = str(os.getuid())
 label = 'ai.aglit.desktop.managed'
@@ -10281,8 +10468,10 @@ if result.returncode != 0:
     if loaded.returncode != 0:
         raise RuntimeError(f'launchctl bootstrap failed: {result.stderr.strip()}')
 subprocess.run(['launchctl', 'kickstart', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-'''.encode('utf-8')
-    supervisor_python(vm_name, [], script, timeout=20)
+'''
+    script = script.encode('utf-8')
+    arguments = [str(remote_port), json.dumps(idle_evidence)] if idle_evidence is not None else []
+    supervisor_python(vm_name, arguments, script, timeout=80)
 
 def read_loaded_managed_supervisor_identity(vm_name):
     script = r'''
@@ -10327,7 +10516,7 @@ raise RuntimeError(f'build-info.json is missing or invalid under {app_path}')
     result = supervisor_python(vm_name, [], script, timeout=10)
     return json.loads(result.stdout.decode('utf-8'))
 
-def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, expected_fingerprint):
+def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, expected_fingerprint, allow_kickstart=False):
     # A cold Electron supervisor must hydrate the preserved generation, tunnel, and publisher.
     # Keep the identity/continuity gates strict while allowing realistic managed-VM startup time.
     deadline = time.time() + 180
@@ -10368,7 +10557,7 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
             )
         except Exception as error:
             last_error = error
-            if time.time() - last_kickstart_at >= 8:
+            if allow_kickstart and time.time() - last_kickstart_at >= 8:
                 tart_shell(
                     vm_name,
                     'launchctl kickstart -k "gui/$(id -u)/ai.aglit.desktop.managed" >/dev/null 2>&1 || true',
@@ -11933,6 +12122,49 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
+                # Old controllers may advertise a readiness contract while still dropping
+                # failed live owners. Upgrade a genuinely idle controller before its next
+                # candidate; keep the normal preserving path whenever idle is unproven.
+                if supervisor_fingerprint_changed and active_before_handoff:
+                    idle = managed_controller_idle_snapshot(vm_name, supervisor_port)
+                    if idle.get('safe'):
+                        previous_supervisor_app = pre_promotion_handoff['currentAppPath']
+                        previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                        candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+                        if idle.get('activeGenerationId') != active_before_handoff or idle.get('controllerPid') != ((supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('process') or {}).get('pid'):
+                            raise RuntimeError('controller changed before idle maintenance')
+                        if managed_controller_idle_snapshot(vm_name, supervisor_port) != idle:
+                            raise RuntimeError('work or controller configuration changed before staging idle maintenance')
+                        if os.path.normpath(candidate_app_path) != os.path.normpath(target_app):
+                            install_staged_app_for_supervised_promotion(vm_name, candidate_app_path, target_app, backup_app)
+                            supervised_canonical_replaced = True
+                        set_managed_supervisor_app_path(vm_name, target_app)
+                        staged_idle = managed_controller_idle_snapshot(vm_name, supervisor_port)
+                        unchanged = {key: value for key, value in idle.items() if key != 'launchConfigSha256'}
+                        if not staged_idle.get('safe') or {key: value for key, value in staged_idle.items() if key != 'launchConfigSha256'} != unchanged:
+                            restore_supervised_canonical_app(vm_name, target_app, backup_app)
+                            set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
+                            raise RuntimeError('work or owner changed before idle controller reload')
+                        try:
+                            reload_managed_supervisor_launch_agent(vm_name, staged_idle, supervisor_port)
+                            handoff_status = verify_managed_supervisor_handoff(vm_name, supervisor_port, active_before_handoff, candidate_fingerprint, allow_kickstart=False)
+                        except Exception as maintenance_error:
+                            rollback_idle = managed_controller_idle_snapshot(vm_name, supervisor_port)
+                            if not rollback_idle.get('safe') or rollback_idle.get('activeGenerationId') != active_before_handoff:
+                                raise RuntimeError('idle controller upgrade failed; rollback blocked by unknown or newly active work; preserving bundles and owners') from maintenance_error
+                            restore_supervised_canonical_app(vm_name, target_app, backup_app)
+                            set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
+                            rollback_staged = managed_controller_idle_snapshot(vm_name, supervisor_port)
+                            if not rollback_staged.get('safe') or any(rollback_staged.get(key) != rollback_idle.get(key) for key in ('controllerPid', 'activeGenerationId', 'owners')):
+                                raise RuntimeError('controller changed before rollback reload') from maintenance_error
+                            reload_managed_supervisor_launch_agent(vm_name, rollback_staged, supervisor_port)
+                            verify_managed_supervisor_handoff(vm_name, supervisor_port, active_before_handoff, previous_fingerprint, allow_kickstart=False)
+                            raise RuntimeError('idle controller upgrade failed and prior controller was restored') from maintenance_error
+                        supervisor_bootstrap_verified = True
+                        promotion_app_path = target_app
+                        supervisor_lacks_safe_promotion = not supervisor_supports_safe_promotion(vm_name, supervisor_port, status=handoff_status)
+                        supervisor_bundle_mismatch = False
+                        print('idle controller upgraded before promotion; preserved previous active generation and capture')
                 # A compatible live controller can promote application generations while its
                 # own update remains deferred. Only a missing safety contract or drift in
                 # its loaded canonical bundle requires adoption before promotion.

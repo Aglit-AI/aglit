@@ -24,6 +24,7 @@ import { createCandidateDesktopClient } from './candidate-desktop-client';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
+import { selectDeployCanaryAgent } from '../../utils/mcp-deploy-canary-policy';
 import { isProviderCliCommand } from '../../utils/provider-cli-process';
 import { configureRemoteAccessServerTimeouts } from '../../utils/remote-access-server-timeouts';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
@@ -1173,7 +1174,8 @@ const fetchOk = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<bool
 
 const fetchJsonResult = async <T>(
   url: string,
-  timeoutMs = HEALTH_TIMEOUT_MS
+  timeoutMs = HEALTH_TIMEOUT_MS,
+  headers: Record<string, string> = {}
 ): Promise<{ ok: boolean; status: number | null; data: T | null; error?: string }> => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -1181,7 +1183,7 @@ const fetchJsonResult = async <T>(
   try {
     const response = await fetch(url, {
       signal: controller.signal,
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', ...headers },
     });
     const text = await response.text().catch(() => '');
     let data: T | null = null;
@@ -2287,9 +2289,11 @@ export class RuntimeGenerationSupervisor {
     // to a fresh generation using 'immediate' mode. This prevents the "app unresponsive" state
     // (remoteOk false while publicAlias may pass) after supervisor cycles or restarts.
     const activeOnStart = this.getActiveGeneration();
+    // A cold controller upgrade retains the previous API generation, but its
+    // independently owned publisher must execute the new controller's artifacts.
     const initialPublisherRelease = resolvePersistentPublisherRelease(
-      activeOnStart?.appPath ?? this.appPath,
-      activeOnStart ? activeOnStart.developmentEntryPath : this.options.developmentEntryPath
+      this.appPath,
+      this.options.developmentEntryPath
     );
     if (initialPublisherRelease && this.options.persistentPublisherLifecycle) {
       await this.options.persistentPublisherLifecycle.reconcile(initialPublisherRelease);
@@ -4598,12 +4602,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     targetPort?: number,
     phase: 'candidate' | 'post-promotion' = 'candidate'
   ): Promise<void> {
-    await this.verifyCandidateMcpForAgent(id, 'root-agent', targetPort, phase);
+    await this.verifyCandidateMcpForAgent(id, undefined, targetPort, phase);
   }
 
   private async verifyCandidateMcpForAgent(
     id: string,
-    agentId: string,
+    agentId: string | undefined,
     targetPort?: number,
     phase: 'candidate' | 'post-promotion' = 'candidate'
   ): Promise<void> {
@@ -4698,6 +4702,21 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         throw error instanceof Error ? error : new Error(lastReadyError);
       }
 
+      if (!agentId) {
+        const token = JSON.parse(fs.readFileSync(probeConfig.configPath, 'utf8')).token;
+        const metadata = await fetchJsonResult<unknown>(
+          `http://127.0.0.1:${mcpTargetPort}/agents`,
+          MCP_CANARY_VERIFY_TIMEOUT_MS,
+          { 'x-aglit-sdk-authorization': token }
+        );
+        if (!metadata.ok)
+          throw new Error('Authenticated candidate employee metadata is unavailable');
+        await assertTargetGeneration();
+        agentId = selectDeployCanaryAgent(metadata.data);
+      }
+      if (agentId === 'root-agent')
+        throw new Error('Deployment verification cannot use root agent');
+
       const child = spawn(
         nodePath,
         [
@@ -4711,6 +4730,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         {
           env: {
             ...process.env,
+            AGLIT_AGENT_CONFIG_FILE: '',
             AGLIT_AGENT_CONFIG: JSON.stringify({
               displayName: 'Deploy MCP Canary',
               toolIds: ['p1_system'],
@@ -4822,8 +4842,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           (listed.result as { tools?: Array<{ name?: string }> } | undefined)?.tools ?? [];
         const systemToolName = tools.some(tool => tool.name === 'p1_system')
           ? 'p1_system'
-          : tools.find(tool => tool.name === 'p1_system__computer_metrics')?.name ||
-            tools.find(tool => tool.name?.startsWith('p1_system__'))?.name;
+          : tools.find(tool => tool.name === 'p1_system__computer_metrics')?.name;
         if (!systemToolName) {
           throw new Error('Candidate MCP tools/list did not expose p1_system');
         }
@@ -5006,9 +5025,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         continue;
       }
 
-      const authUrl =
-        `http://127.0.0.1:${generation.remotePort}/remote-access/api/auth` +
-        '?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent';
+      // Transport-only unauthenticated GET: no employee, workspace, or agent session.
+      const authUrl = `http://127.0.0.1:${generation.remotePort}/remote-access/api/auth`;
       const authStatus = await fetchStatus(authUrl, 5000);
       // Accept 400 (encryption key required) in addition to 401/403: the device-remote-auth
       // handler is alive and processing the probe request (new auth code returns 400 when
@@ -5050,9 +5068,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         continue;
       }
 
-      const authUrl =
-        `http://127.0.0.1:${this.stableRemotePort}/remote-access/api/auth` +
-        '?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent';
+      // Transport-only unauthenticated GET: no employee, workspace, or agent session.
+      const authUrl = `http://127.0.0.1:${this.stableRemotePort}/remote-access/api/auth`;
       const authStatus = await fetchStatus(authUrl, 5000);
       // Accept 400 (encryption key required) in addition to 401/403: the device-remote-auth
       // handler is alive and processing the probe request (new auth code returns 400 when

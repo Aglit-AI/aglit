@@ -968,6 +968,193 @@ try {
   }
   Add-GuestTiming -Name 'configure-privacy-policy' -StartedAt $guestStepStartedAt
 
+  function Assert-ManagedWindowsColdRefreshIdle {
+    param($Status, $Expected, [hashtable]$Headers)
+    if ($Status.success -ne $true -or $Status.supervisor.activeGenerationId -cne $Expected.supervisor.activeGenerationId -or
+        $Status.supervisor.process.pid -ne $Expected.supervisor.process.pid -or
+        $Status.supervisor.process.buildInfo.supervisorFingerprint -cne $Expected.supervisor.process.buildInfo.supervisorFingerprint -or
+        $Status.supervisor.revision -ne $Expected.supervisor.revision) {
+      throw 'Windows controller refresh snapshot changed; serving work preserved.'
+    }
+    $publisher = $Status.supervisor.persistentPublisher
+    if ($null -eq $publisher -or -not ($publisher.ready -is [bool]) -or $publisher.ready -ne $false) {
+      throw 'Windows cold controller refresh requires a publisher explicitly not ready.'
+    }
+    if ($null -eq $Status.supervisor.sessionPins -or @($Status.supervisor.sessionPins.PSObject.Properties).Count -ne 0) {
+      throw 'Windows controller refresh has pinned or unknown session ownership.'
+    }
+    foreach ($retired in @($Status.supervisor.generations.PSObject.Properties | Where-Object { $_.Value.status -in @('stopped', 'failed') })) {
+      if ($retired.Value.pid -and (Get-Process -Id $retired.Value.pid -ErrorAction SilentlyContinue)) {
+        throw 'Windows controller refresh found a live process in an unverified retired generation.'
+      }
+    }
+    $live = @($Status.supervisor.generations.PSObject.Properties | Where-Object { $_.Value.status -notin @('stopped', 'failed') })
+    if ($live.Count -eq 0) { throw 'Windows controller refresh has no live generation.' }
+    foreach ($property in $live) {
+      $generation = $property.Value
+      if ($generation.status -notin @('ready', 'draining') -or $generation.mainPort -lt 1 -or $generation.mainPort -gt 65535) {
+        throw 'Windows controller refresh cannot prove a live generation is idle.'
+      }
+      $drain = Invoke-RestMethod -Uri ("http://127.0.0.1:" + $generation.mainPort + '/system/deploy/drain-status') -Headers $Headers -TimeoutSec 10
+      foreach ($count in @('activeProviderInvocations', 'activeWebRtcSessions', 'unknownProviderLinkages')) {
+        if ($null -eq $drain.$count -or (-not ($drain.$count -is [int] -or $drain.$count -is [long] -or $drain.$count -is [double])) -or $drain.$count -ne 0) {
+          throw "Windows controller refresh rejected generation $($property.Name): $count is not exactly zero."
+        }
+      }
+      if ($drain.success -ne $true -or $drain.generationId -cne $property.Name -or
+          $null -eq $drain.activeTaskRuns -or @($drain.activeTaskRuns).Count -ne 0) {
+        throw 'Windows controller refresh found active tasks or unverified generation drain.'
+      }
+    }
+  }
+
+  function Wait-ManagedWindowsControllerIdentity {
+    param([string]$Fingerprint, [string]$ActiveGenerationId, [string]$ControllerExe, [hashtable]$Headers, [string]$PublisherFingerprint)
+    $deadline = (Get-Date).AddSeconds(180)
+    do {
+      try {
+        $config = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
+        $currentHeaders = @{ 'x-aglit-sdk-authorization' = [string]$config.token }
+        $observed = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
+        $active = $observed.supervisor.generations.($ActiveGenerationId)
+        if ($observed.success -eq $true -and $observed.supervisor.activeGenerationId -ceq $ActiveGenerationId -and
+            $observed.supervisor.process.buildInfo.supervisorFingerprint -ceq $Fingerprint -and
+            [IO.Path]::GetFullPath([string]$observed.supervisor.process.appPath) -ieq [IO.Path]::GetFullPath($ControllerExe) -and
+            $active.status -eq 'ready' -and $active.lastHealth.ok -eq $true -and $active.desktopCaptureReady -eq $true -and
+            ([string]::IsNullOrWhiteSpace($PublisherFingerprint) -or ($observed.supervisor.persistentPublisher.fingerprint -ceq $PublisherFingerprint -and $observed.supervisor.persistentPublisher.alive -eq $true))) {
+          $canary = Invoke-RestMethod -Uri ("http://127.0.0.1:49118/__aglit/deploy/canary/" + $ActiveGenerationId + '/health') -Headers $currentHeaders -TimeoutSec 15
+          if ($canary.success -eq $true) { return $observed }
+        }
+      } catch {
+        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -in @(401,403)) { throw }
+      }
+      Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $deadline)
+    throw 'Windows controller refresh failed exact build, preserved generation, health or capture verification.'
+  }
+
+  function Refresh-ManagedWindowsIdleController {
+    param([string]$CandidateExe, $CandidateBuild, $Expected, [hashtable]$Headers)
+    $expectedFingerprint = [string]$Expected.supervisor.process.buildInfo.supervisorFingerprint
+    $candidateFingerprint = [string]$CandidateBuild.supervisorFingerprint
+    if ([string]::IsNullOrWhiteSpace($expectedFingerprint) -or [string]::IsNullOrWhiteSpace($candidateFingerprint) -or
+        [string]::IsNullOrWhiteSpace([string]$CandidateBuild.publisherFingerprint) -or
+        [string]::IsNullOrWhiteSpace([string]$Expected.supervisor.persistentPublisher.fingerprint)) {
+      throw 'Windows controller refresh requires exact loaded and candidate fingerprints.'
+    }
+    if ($candidateFingerprint -ceq $expectedFingerprint) { return $Expected }
+    $artifactRoot = Join-Path (Split-Path -Parent $CandidateExe) 'resources\app.asar.unpacked\dist-electron\desktop-app'
+    foreach ($artifact in @('electron/runtime-supervisor.js', 'electron/runtime-generation-supervisor.js', 'api/src/services/core/sqlite-storage-worker.cjs', 'api/src/services/core/sqlite-task-list-index.cjs', 'electron/persistent-desktop-publisher.html', 'electron/persistent-desktop-publisher-preload.js', 'electron/persistent-desktop-publisher-renderer.js')) {
+      $record = @($CandidateBuild.files | Where-Object { $_.path -ceq $artifact })
+      $artifactPath = Join-Path $artifactRoot $artifact
+      if ($record.Count -ne 1 -or -not (Test-Path -LiteralPath $artifactPath -PathType Leaf) -or
+          (Get-FileHash -LiteralPath $artifactPath -Algorithm SHA256).Hash -ine $record[0].sha256) {
+        throw "Windows controller candidate artifact failed exact verification: $artifact"
+      }
+    }
+    $taskName = 'Aglit AI Prod Startup'
+    $recoveryTaskName = 'Aglit AI Prod Interactive Recovery'
+    $recoveryTask = Get-ScheduledTask -TaskName $recoveryTaskName -ErrorAction SilentlyContinue
+    $recoveryTaskXml = if ($recoveryTask) { Export-ScheduledTask -TaskName $recoveryTaskName -ErrorAction Stop } else { $null }
+    $recoveryEnabled = $recoveryTask -and $recoveryTask.Settings.Enabled -eq $true
+    $runnerPath = Join-Path $startupDir 'Start Aglit AI Prod.ps1'
+    $runnerBytes = [IO.File]::ReadAllBytes($runnerPath)
+    $runnerText = [IO.File]::ReadAllText($runnerPath)
+    $runnerHash = (Get-FileHash -LiteralPath $runnerPath -Algorithm SHA256).Hash
+    $taskXml = Export-ScheduledTask -TaskName $taskName -ErrorAction Stop
+    $task = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+    $taskActions = $task.Actions | ConvertTo-Json -Depth 10 -Compress
+    $taskPrincipal = $task.Principal | ConvertTo-Json -Depth 10 -Compress
+    if ($task.Settings.Enabled -ne $true -or $task.Principal.LogonType -ne 'Interactive' -or
+        @($task.Actions).Count -ne 1 -or ([string]$task.Actions[0].Arguments).IndexOf($runnerPath, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+      throw 'Windows controller refresh requires its unchanged standard interactive startup task.'
+    }
+    $oldExe = [string]$Expected.supervisor.process.appPath
+    $oldWd = Split-Path -Parent $oldExe
+    $exeAssignment = '$exe = "' + $oldExe + '"'
+    $wdAssignment = '$wd = "' + $oldWd + '"'
+    if (-not $runnerText.Contains($exeAssignment) -or -not $runnerText.Contains($wdAssignment)) {
+      throw 'Windows controller startup does not name the exact loaded owner; no cold refresh attempted.'
+    }
+    $replacement = $runnerText.Replace($exeAssignment, ('$exe = "' + $CandidateExe + '"'))
+    $replacement = $replacement.Replace($wdAssignment, ('$wd = "' + (Split-Path -Parent $CandidateExe) + '"'))
+    $fresh = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
+    Assert-ManagedWindowsColdRefreshIdle -Status $fresh -Expected $Expected -Headers $Headers
+    $recoveryTaskNow = Get-ScheduledTask -TaskName $recoveryTaskName -ErrorAction SilentlyContinue
+    if ([bool]$recoveryTaskNow -ne [bool]$recoveryTask) { throw 'Windows recovery watchdog ownership changed during refresh preflight.' }
+    if ((Get-FileHash -LiteralPath $runnerPath -Algorithm SHA256).Hash -cne $runnerHash -or
+        (Export-ScheduledTask -TaskName $taskName -ErrorAction Stop) -cne $taskXml -or
+        ($recoveryTask -and (Export-ScheduledTask -TaskName $recoveryTaskName -ErrorAction Stop) -cne $recoveryTaskXml)) {
+      throw 'Windows controller refresh startup changed during preflight.'
+    }
+    $mutated = $false
+    $controllerStopped = $false
+    try {
+      Disable-ScheduledTask -TaskName $taskName -ErrorAction Stop | Out-Null
+      $mutated = $true
+      if ($recoveryEnabled) { Disable-ScheduledTask -TaskName $recoveryTaskName -ErrorAction Stop | Out-Null }
+      # Recheck every live generation immediately before stopping the idle owner.
+      $fresh = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
+      Assert-ManagedWindowsColdRefreshIdle -Status $fresh -Expected $Expected -Headers $Headers
+      $disabledTask = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+      $recoveryTaskNow = Get-ScheduledTask -TaskName $recoveryTaskName -ErrorAction SilentlyContinue
+      if ([bool]$recoveryTaskNow -ne [bool]$recoveryTask) { throw 'Windows recovery watchdog ownership changed immediately before refresh.' }
+      if ((Get-FileHash -LiteralPath $runnerPath -Algorithm SHA256).Hash -cne $runnerHash -or
+          ($disabledTask.Actions | ConvertTo-Json -Depth 10 -Compress) -cne $taskActions -or
+          ($disabledTask.Principal | ConvertTo-Json -Depth 10 -Compress) -cne $taskPrincipal) {
+        throw 'Windows startup owner changed immediately before cold refresh.'
+      }
+      if ($recoveryTask) { Stop-ScheduledTask -TaskName $recoveryTaskName -ErrorAction Stop }
+      Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop
+      $controllerStopped = $true
+      # Do not use /T or the legacy installation-wide process killer: generation
+      # providers, streams and shared tunnel processes are never selected here.
+      Stop-Process -Id $Expected.supervisor.process.pid -Force -ErrorAction SilentlyContinue
+      if ($Expected.supervisor.persistentPublisher.pid) {
+        Stop-Process -Id $Expected.supervisor.persistentPublisher.pid -Force -ErrorAction SilentlyContinue
+      }
+      [IO.File]::WriteAllText($runnerPath, $replacement, (New-Object Text.UTF8Encoding($false)))
+      Enable-ScheduledTask -TaskName $taskName -ErrorAction Stop | Out-Null
+      Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
+      $ready = Wait-ManagedWindowsControllerIdentity -Fingerprint $candidateFingerprint -ActiveGenerationId $Expected.supervisor.activeGenerationId -ControllerExe $CandidateExe -Headers $Headers -PublisherFingerprint ([string]$CandidateBuild.publisherFingerprint)
+      if ($recoveryEnabled) { Enable-ScheduledTask -TaskName $recoveryTaskName -ErrorAction Stop | Out-Null }
+      return $ready
+    } catch {
+      $refreshError = $_
+      if ($mutated) {
+        if ($controllerStopped) {
+          # A new owner may already admit work. A failed verification is not
+          # permission to stop its providers or viewers during rollback.
+          $rollbackConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
+          $rollbackHeaders = @{ 'x-aglit-sdk-authorization' = [string]$rollbackConfig.token }
+          $rollbackStatus = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
+          if ($rollbackStatus.supervisor.activeGenerationId -cne $Expected.supervisor.activeGenerationId -or
+              $rollbackStatus.supervisor.process.buildInfo.supervisorFingerprint -cne $candidateFingerprint -or
+              [string]$rollbackStatus.supervisor.process.appPath -ine $CandidateExe) {
+            throw 'Cannot prove candidate ownership for Windows cold refresh rollback; current work preserved.'
+          }
+          Assert-ManagedWindowsColdRefreshIdle -Status $rollbackStatus -Expected $rollbackStatus -Headers $rollbackHeaders
+          Disable-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Out-Null
+          Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+          if ($rollbackStatus.supervisor.persistentPublisher.pid) {
+            Stop-Process -Id $rollbackStatus.supervisor.persistentPublisher.pid -Force -ErrorAction SilentlyContinue
+          }
+          foreach ($candidateOwner in @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -ieq $CandidateExe -and [string]$_.CommandLine -like '*--aglit-runtime-supervisor*' })) {
+            Stop-Process -Id $candidateOwner.ProcessId -Force -ErrorAction SilentlyContinue
+          }
+        }
+        [IO.File]::WriteAllBytes($runnerPath, $runnerBytes)
+        Enable-ScheduledTask -TaskName $taskName -ErrorAction Stop | Out-Null
+        if ($controllerStopped) {
+          Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
+          Wait-ManagedWindowsControllerIdentity -Fingerprint $expectedFingerprint -ActiveGenerationId $Expected.supervisor.activeGenerationId -ControllerExe $oldExe -Headers $Headers -PublisherFingerprint ([string]$Expected.supervisor.persistentPublisher.fingerprint) | Out-Null
+        }
+        if ($recoveryEnabled) { Enable-ScheduledTask -TaskName $recoveryTaskName -ErrorAction Stop | Out-Null }
+      }
+      throw $refreshError
+    }
+  }
+
   $appRoot = Split-Path -Parent $exePath
   $appResourcesDir = Split-Path -Parent $destPath
   $appRuntimeRoot = Split-Path -Parent $destUnpackedDistElectron
@@ -983,7 +1170,7 @@ try {
     if (-not [string]::IsNullOrWhiteSpace([string]$sdkConfig.token)) {
       $sdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$sdkConfig.token }
       try {
-        $supervisorStatus = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -Headers $sdkHeaders -TimeoutSec 10
+        $supervisorStatus = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
       } catch {
         if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -in @(401, 403)) { throw }
         if (-not $allowDisruptiveCutover) { throw 'The stable Windows supervisor is unavailable; serving processes were preserved. Bootstrap requires the explicit maintenance flag.' }
@@ -2783,8 +2970,23 @@ const path = require('path');
       if ($LASTEXITCODE -gt 7) { throw "Failed to stage the Windows executable and DLLs (robocopy $LASTEXITCODE); serving runtime preserved." }
       [System.IO.Directory]::Move($stagedResourcesDir, (Join-Path $generationStage 'resources'))
       $candidateExe = Join-Path $generationStage (Split-Path -Leaf $exePath)
+      $candidateBuildPath = Join-Path $generationStage 'resources\app.asar.unpacked\dist-electron\desktop-app\build-info.json'
+      $candidateBuild = Get-Content -LiteralPath $candidateBuildPath -Raw | ConvertFrom-Json
+      if ([string]$candidateBuild.supervisorFingerprint -cne [string]$supervisorStatus.supervisor.process.buildInfo.supervisorFingerprint) {
+        # Promotion consumes its exact <generationId>.stage source by rename.
+        # A cold controller must execute from a separate immutable owner root
+        # before launch; never move or reap its resources during promotion.
+        $controllerRoot = Join-Path $appRoot ('.aglit-deploys\controllers\' + $generationId)
+        New-Item -ItemType Directory -Path (Split-Path -Parent $controllerRoot) -Force | Out-Null
+        if (Test-Path -LiteralPath $controllerRoot) { throw 'Refusing to replace an existing immutable Windows controller bundle.' }
+        [IO.Directory]::Move($generationStage, $controllerRoot)
+        $candidateExe = Join-Path $controllerRoot (Split-Path -Leaf $exePath)
+      }
+      $supervisorStatus = Refresh-ManagedWindowsIdleController -CandidateExe $candidateExe -CandidateBuild $candidateBuild -Expected $supervisorStatus -Headers $sdkHeaders
+      $sdkConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
+      $sdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$sdkConfig.token }
       $promotion = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $sdkHeaders -ContentType 'application/json' -Body (@{appPath=$candidateExe;generationId=$generationId} | ConvertTo-Json -Compress) -TimeoutSec 600
-      $after = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -Headers $sdkHeaders -TimeoutSec 10
+      $after = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
       if ($promotion.success -ne $true -or $after.supervisor.activeGenerationId -ne $generationId -or
           $after.supervisor.process.pid -ne $supervisorStatus.supervisor.process.pid) {
         throw 'Windows promotion did not retain the stable supervisor and activate the exact candidate.'
@@ -3181,7 +3383,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   if ($health) {
     $bootstrapSdkConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
     $bootstrapHeaders = @{ 'x-aglit-sdk-authorization' = [string]$bootstrapSdkConfig.token }
-    $bootstrapSupervisorStatus = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -Headers $bootstrapHeaders -TimeoutSec 10
+    $bootstrapSupervisorStatus = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
     if ($bootstrapSupervisorStatus.success -ne $true -or
         $bootstrapSupervisorStatus.supervisor.capabilities.activeWorkCutoverContinuityVersion -lt 1 -or
         -not $bootstrapSupervisorStatus.supervisor.activeGenerationId) {
