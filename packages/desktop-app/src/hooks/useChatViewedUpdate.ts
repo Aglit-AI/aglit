@@ -1,4 +1,7 @@
 import { useEffect } from 'react';
+import { useDocumentVisibility } from './useDocumentVisibility';
+import { RemoteRequestGate } from '../utils/remoteRequestGate';
+import { getRemotePublicApiAuthHeaders } from '../config/api';
 import { REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT } from '../config/api-auth-storage';
 
 import {
@@ -7,15 +10,20 @@ import {
   viewedUpdateScopeKey,
 } from '../stores/webChatDockStore';
 
+const attentionRequests = new RemoteRequestGate();
+
 /** Read-only hydration. Only viewChatUpdate, called from an explicit UI action, writes a receipt. */
 export function useChatViewedUpdate(chat: MiniChatDescriptor | null) {
+  const visible = useDocumentVisibility();
   const key = chat ? viewedUpdateScopeKey(chat) : '';
   const state = useWebChatDockStore(store => store.viewedUpdates[key]);
   const refresh = useWebChatDockStore(store => store.refreshViewedUpdate);
   useEffect(() => {
-    if (!chat?.deviceId || !chat.workspaceId) return;
+    if (!visible || !chat?.deviceId || !chat.workspaceId) return;
     const read = () => {
-      void refresh(chat).catch(() => undefined);
+      void attentionRequests
+        .run(JSON.stringify([key, getRemotePublicApiAuthHeaders()]), () => refresh(chat))
+        .catch(() => undefined);
     };
     read();
     const handleAttention = (event: Event) => {
@@ -36,6 +44,6 @@ export function useChatViewedUpdate(chat: MiniChatDescriptor | null) {
       window.removeEventListener('focus', read);
       window.removeEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, read);
     };
-  }, [key, refresh]);
+  }, [key, refresh, visible]);
   return state;
 }

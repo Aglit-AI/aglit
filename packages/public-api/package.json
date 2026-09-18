@@ -22,7 +22,7 @@
     "dev": "node infra/scripts/dev-local.js",
     "dev:local": "node infra/scripts/dev-local.js --local",
     "dev:prod": "node infra/scripts/dev-local.js --prod",
-    "type-check": "pnpm run generate:enterprise-workspaces && tsc --noEmit",
+    "type-check": "pnpm run generate:enterprise-workspaces && node ../../scripts/dev/run-typecheck.js",
     "test": "jest",
     "lint": "eslint src/**/*.ts",
     "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",

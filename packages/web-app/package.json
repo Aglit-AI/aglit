@@ -28,7 +28,7 @@
     "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
     "test": "jest --config jest.config.cjs",
-    "type-check": "tsc --noEmit",
+    "type-check": "node ../../scripts/dev/run-typecheck.js",
     "release": "node ../../scripts/deploy/web-release.js",
     "release:patch": "node ../../scripts/deploy/web-release.js patch",
     "release:minor": "node ../../scripts/deploy/web-release.js minor",

@@ -585,7 +585,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     });
   }, [sessionId, streamId, webRtcVideoRef]);
   useEffect(() => {
-    if (!shouldAttachDedicatedWebRtc || !webRtcStateKey) {
+    if (!webRtcClientActive || !shouldAttachDedicatedWebRtc || !webRtcStateKey) {
       setWebRtcViewerClaimed(false);
       return;
     }
@@ -619,7 +619,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       unsubscribe();
       releaseWebRtcViewerForStream(webRtcStateKey, ownerToken);
     };
-  }, [sessionId, shouldAttachDedicatedWebRtc, streamId, webRtcStateKey]);
+  }, [sessionId, shouldAttachDedicatedWebRtc, streamId, webRtcStateKey, webRtcClientActive]);
   const shouldAttachOwnedDedicatedWebRtc = shouldAttachDedicatedWebRtc && webRtcViewerClaimed;
   const canDispatchDesktopInput = canDispatchRemoteDesktopInput({
     streamType,

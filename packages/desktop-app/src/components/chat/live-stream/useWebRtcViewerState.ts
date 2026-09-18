@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+
+import {
+  readDocumentVisibility,
+  subscribeToDocumentVisibility,
+} from '../../../hooks/useDocumentVisibility';
+
+import { LiveStreamSurfaceActivity } from './liveStreamSurfaceActivity';
 
 import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 import { WEBRTC_RETRY_EVENT, getWebRtcLiveStreamKey } from './webRtcLiveStreamState';
@@ -9,16 +16,15 @@ type UseWebRtcViewerStateOptions = {
   registeredDeviceId?: string | null;
 };
 
-// A browser visibility change must not replace an established WebRTC viewer/control identity.
-// Browser tabs keep the same viewer active while hidden, including while the initial connection
-// is still being established. Visibility is presentation state, not viewer ownership; turning the
-// client off here tears down the peer/session and makes an ordinary tab switch look like a remount.
-// Native mobile backgrounding still suspends only that device's viewer.
+// Keep short tab switches warm; long-hidden viewers release only their own peer.
+// Explicit browser-automation leases and native mobile lifecycle remain authoritative.
+const HIDDEN_VIEWER_GRACE_MS = 30_000;
 export const useWebRtcViewerState = ({
   sessionId,
   streamId,
   registeredDeviceId,
 }: UseWebRtcViewerStateOptions) => {
+  const surfaceVisible = useContext(LiveStreamSurfaceActivity);
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
   const [webRtcConnected, setWebRtcConnected] = useState(false);
   const [webRtcBootstrapping, setWebRtcBootstrapping] = useState(false);
@@ -123,9 +129,23 @@ export const useWebRtcViewerState = ({
       return true;
     };
 
+    let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
     const updateActiveState = () => {
-      setWebRtcClientActive(computeIsActive());
+      const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
+      if (
+        !computeIsActive() ||
+        (surfaceVisible && (typeof mobileState === 'string' || readDocumentVisibility()))
+      ) {
+        clearTimeout(hiddenTimer);
+        hiddenTimer = undefined;
+        setWebRtcClientActive(computeIsActive());
+      } else if (hiddenTimer === undefined) {
+        hiddenTimer = setTimeout(() => {
+          setWebRtcClientActive(false);
+        }, HIDDEN_VIEWER_GRACE_MS);
+      }
     };
+    const unsubscribeVisibility = subscribeToDocumentVisibility(updateActiveState);
 
     const handlePageHide = (event: PageTransitionEvent) => {
       if (event.persisted) {
@@ -146,6 +166,8 @@ export const useWebRtcViewerState = ({
     );
 
     return () => {
+      clearTimeout(hiddenTimer);
+      unsubscribeVisibility();
       document.removeEventListener('visibilitychange', updateActiveState);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('pageshow', updateActiveState);
@@ -155,7 +177,7 @@ export const useWebRtcViewerState = ({
         updateActiveState as unknown as EventListener
       );
     };
-  }, []);
+  }, [surfaceVisible]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {

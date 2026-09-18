@@ -23,13 +23,15 @@ const computeShouldLogInfo = (env: InfoLoggingEnv | null | undefined): boolean =
     return true;
   }
 
+  const logLevel = normalize(env.LOG_LEVEL);
+  if (logLevel) return ['info', 'debug', 'verbose', 'trace'].includes(logLevel);
+
   const environment = normalize(env.ENVIRONMENT);
   if (environment === 'development' || environment === 'dev' || environment === 'local') {
     return true;
   }
 
-  const logLevel = normalize(env.LOG_LEVEL);
-  return logLevel === 'debug' || logLevel === 'verbose' || logLevel === 'trace';
+  return false;
 };
 
 export const initializeInfoLogging = (env: InfoLoggingEnv | null | undefined): void => {
@@ -50,4 +52,3 @@ export const infoLog = (...args: unknown[]): void => {
   }
   console.log(...args);
 };
-

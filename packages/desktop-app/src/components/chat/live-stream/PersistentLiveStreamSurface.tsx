@@ -1,4 +1,13 @@
-import { type ReactNode, type RefCallback, useCallback, useLayoutEffect, useRef } from 'react';
+import {
+  type ReactNode,
+  type RefCallback,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+
+import { LiveStreamSurfaceActivity } from './liveStreamSurfaceActivity';
 
 type PersistentLiveStreamSurfaceProps = {
   target: HTMLElement | null;
@@ -57,6 +66,7 @@ export function PersistentLiveStreamSurface({
   surfaceRef,
   passThroughPointerEvents = false,
 }: PersistentLiveStreamSurfaceProps) {
+  const [surfaceVisible, setSurfaceVisible] = useState(false);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const activeAnimationRef = useRef<Animation | null>(null);
   const hasPositionRef = useRef(false);
@@ -78,6 +88,7 @@ export function PersistentLiveStreamSurface({
       // Preserve the mounted media connection while making a stale layout slot both invisible and
       // inert. Otherwise the host keeps its last absolute bounds and can intercept mobile taps
       // after the corresponding thumbnail or expanded pane has left the layout.
+      setSurfaceVisible(false);
       host.style.visibility = 'hidden';
       host.style.pointerEvents = 'none';
     };
@@ -99,6 +110,13 @@ export function PersistentLiveStreamSurface({
       host.style.top = `${bounds.top}px`;
       host.style.width = `${bounds.width}px`;
       host.style.height = `${bounds.height}px`;
+      const targetRect = target.getBoundingClientRect();
+      setSurfaceVisible(
+        targetRect.bottom > 0 &&
+          targetRect.right > 0 &&
+          targetRect.top < window.innerHeight &&
+          targetRect.left < window.innerWidth
+      );
       host.style.visibility = 'visible';
       host.style.removeProperty('pointer-events');
       hasPositionRef.current = true;
@@ -183,7 +201,9 @@ export function PersistentLiveStreamSurface({
         viewTransitionName: transitionName,
       }}
     >
-      {children}
+      <LiveStreamSurfaceActivity.Provider value={surfaceVisible}>
+        {children}
+      </LiveStreamSurfaceActivity.Provider>
     </div>
   );
 }

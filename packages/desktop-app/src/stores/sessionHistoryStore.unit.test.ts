@@ -340,37 +340,11 @@ describe('sessionHistoryStore remote recents', () => {
     ]);
   });
 
-  it('does not roll back recents when an older identical query finishes last', async () => {
+  it('coalesces overlapping refreshes even outside the short dedupe window', async () => {
     const clock = jest.spyOn(Date, 'now').mockReturnValue(1000);
     try {
-      const older = createDeferred<ReturnType<typeof makeChatResponse>>();
-      fetchJsonMock
-        .mockImplementationOnce(() => older.promise)
-        .mockResolvedValueOnce(makeChatResponse('new-preview'));
-      const { useSessionHistoryStore } = await import('./sessionHistoryStore');
-      const first = useSessionHistoryStore
-        .getState()
-        .loadRecentConversations(10, 'agent-1', 0, { force: true });
-      clock.mockReturnValue(2000);
-      await useSessionHistoryStore
-        .getState()
-        .loadRecentConversations(10, 'agent-1', 0, { force: true });
-      older.resolve(makeChatResponse('old-preview'));
-      expect(await first).toEqual({ success: false, skipped: true });
-      expect(useSessionHistoryStore.getState().summaries[0]?.id).toBe('new-preview');
-    } finally {
-      clock.mockRestore();
-    }
-  });
-
-  it('keeps the newer refresh loading when an older identical query fails', async () => {
-    const clock = jest.spyOn(Date, 'now').mockReturnValue(1000);
-    try {
-      const older = createDeferred<ReturnType<typeof makeChatResponse>>();
-      const newer = createDeferred<ReturnType<typeof makeChatResponse>>();
-      fetchJsonMock
-        .mockImplementationOnce(() => older.promise)
-        .mockImplementationOnce(() => newer.promise);
+      const pending = createDeferred<ReturnType<typeof makeChatResponse>>();
+      fetchJsonMock.mockImplementationOnce(() => pending.promise);
       const { useSessionHistoryStore } = await import('./sessionHistoryStore');
       const first = useSessionHistoryStore
         .getState()
@@ -379,17 +353,37 @@ describe('sessionHistoryStore remote recents', () => {
       const second = useSessionHistoryStore
         .getState()
         .loadRecentConversations(10, 'agent-1', 0, { force: true });
-      older.reject(new Error('Authentication required'));
-      expect(await first).toEqual({ success: false, skipped: true });
+      expect(fetchJsonMock).toHaveBeenCalledTimes(1);
       expect(useSessionHistoryStore.getState().loading).toBe(true);
-      const pagination = useSessionHistoryStore
-        .getState()
-        .loadRecentConversations(10, 'agent-1', 10);
-      expect(fetchJsonMock).toHaveBeenCalledTimes(2);
-      newer.resolve(makeChatResponse('new-preview'));
-      await Promise.all([second, pagination]);
-      expect(useSessionHistoryStore.getState().summaries[0]?.id).toBe('new-preview');
+      pending.resolve(makeChatResponse('current-preview'));
+      await Promise.all([first, second]);
+      expect(useSessionHistoryStore.getState().summaries[0]?.id).toBe('current-preview');
       expect(useSessionHistoryStore.getState().loading).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('backs off repeated failed refreshes and recovers when the cooldown expires', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      fetchJsonMock
+        .mockRejectedValueOnce(new Error('Device transport unavailable'))
+        .mockResolvedValueOnce(makeChatResponse('recovered'));
+      const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+      const refresh = () =>
+        useSessionHistoryStore
+          .getState()
+          .loadRecentConversations(10, 'agent-1', 0, { force: true });
+      expect(await refresh()).toEqual({ success: false });
+      clock.mockReturnValue(2000);
+      expect(await refresh()).toEqual({ success: false });
+      expect(fetchJsonMock).toHaveBeenCalledTimes(1);
+      expect(useSessionHistoryStore.getState().loading).toBe(false);
+      clock.mockReturnValue(6000);
+      expect(await refresh()).toEqual({ success: true });
+      expect(fetchJsonMock).toHaveBeenCalledTimes(2);
+      expect(useSessionHistoryStore.getState().summaries[0]?.id).toBe('recovered');
     } finally {
       clock.mockRestore();
     }

@@ -77,3 +77,34 @@ Overall saturation can also come from Chrome capture/decode, WindowServer,
 remote screen sharing, and concurrent builds. Keep same-device stream QA in one
 owned background tab, renew its automation activity lease, then close it. Never
 kill Chrome or the packaged supervisor to reduce development CPU use.
+
+## Sustained request and viewer load
+
+The September 18 follow-up adds load controls without disabling Metro:
+
+- Chat history and device inventories coalesce identical in-flight reads. Failed
+  reads back off from 5 seconds to a maximum of 60 seconds, resetting after a
+  successful response. Successful data is not cached by the request gate, and
+  scope/auth context stays part of request identity.
+- Device inventory and chat-attention reads pause in hidden documents. Minimized
+  dock chats already suspend their runtime; their notification snapshot remains.
+- Browser viewers retain a 30-second grace for short tab/layout transitions, then
+  release their own peer and ownership claim. Visible surfaces resume normally.
+  Hidden persistent layout slots use the same policy. Native mobile backgrounding
+  still suspends immediately; explicit automation activity leases remain supported.
+  Active stream quality and shared source publishers are unchanged.
+- Package `type-check` scripts use `scripts/dev/run-typecheck.js`, incremental
+  TypeScript caches, and the existing low-priority finite-work queue. For desktop
+  API or Electron checks use `type-check:api` or `type-check:electron`. Direct raw
+  `tsc` invocations bypass this queue; use the package scripts for concurrent work.
+- Local Wrangler defaults to warning-level output. Informational proxy diagnostics
+  are disabled and identical upstream warnings are summarized at 30-second
+  intervals when they recur. Set `AGLIT_DEV_VERBOSE_LOGS=1` before launching the
+  local public API when detailed tracing is needed. Production warning behavior
+  is unchanged.
+
+Focused behavioral checks cover backoff/recovery, scoped in-flight reads, hidden
+viewer suspension/resume, automation leases, and persistent-layout transitions.
+The queue was observed waiting behind an existing check. UI, public API, and web
+incremental type checks passed. These controls reduce avoidable work; they do not
+cap Chrome, WindowServer, screen sharing, or unrelated raw compiler processes.

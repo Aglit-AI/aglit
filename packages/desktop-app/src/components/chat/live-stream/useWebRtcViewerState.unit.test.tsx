@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 
 import { act, render } from '@testing-library/react';
 
+import { LiveStreamSurfaceActivity } from './liveStreamSurfaceActivity';
 import { useWebRtcViewerState } from './useWebRtcViewerState';
 
 type ViewerStateControls = ReturnType<typeof useWebRtcViewerState>;
@@ -107,7 +108,7 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     );
   };
 
-  it('keeps a hidden browser viewer warm without replacing its identity', () => {
+  it('suspends a long-hidden browser viewer after the warm grace period', () => {
     renderHarness();
 
     act(() => {
@@ -117,10 +118,14 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     act(() => {
       visibilityState = 'hidden';
       document.dispatchEvent(new Event('visibilitychange'));
-      jest.advanceTimersByTime(10 * 60_000);
+      jest.advanceTimersByTime(29_999);
+    });
+    expect(controls?.webRtcClientActive).toBe(true);
+    act(() => {
+      jest.advanceTimersByTime(1);
     });
 
-    expect(controls?.webRtcClientActive).toBe(true);
+    expect(controls?.webRtcClientActive).toBe(false);
   });
 
   it('keeps a previously connected hidden viewer active through a transient disconnect', () => {
@@ -152,6 +157,37 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     expect(controls?.webRtcClientActive).toBe(true);
   });
 
+  it('honors an explicit automation activity lease in a hidden tab', () => {
+    renderHarness();
+    act(() => {
+      visibilityState = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      jest.advanceTimersByTime(20_000);
+      window.dispatchEvent(new Event('aglitBrowserAutomationActivity'));
+      jest.advanceTimersByTime(20_000);
+    });
+    expect(controls?.webRtcClientActive).toBe(true);
+  });
+
+  it('suspends a hidden layout surface and resumes without remounting the chat', () => {
+    const onReady = (next: ViewerStateControls) => {
+      controls = next;
+    };
+    const { rerender } = render(
+      <LiveStreamSurfaceActivity.Provider value={false}>
+        <ViewerStateHarness onReady={onReady} />
+      </LiveStreamSurfaceActivity.Provider>
+    );
+    act(() => jest.advanceTimersByTime(30_000));
+    expect(controls?.webRtcClientActive).toBe(false);
+    rerender(
+      <LiveStreamSurfaceActivity.Provider value={true}>
+        <ViewerStateHarness onReady={onReady} />
+      </LiveStreamSurfaceActivity.Provider>
+    );
+    expect(controls?.webRtcClientActive).toBe(true);
+  });
+
   it('suspends only the current native mobile viewer while the app is backgrounded', () => {
     visibilityState = 'hidden';
     (window as any).__AGLIT_MOBILE_APP_STATE__ = 'active';
@@ -178,6 +214,10 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     act(() => {
       visibilityState = 'hidden';
       document.dispatchEvent(new Event('visibilitychange'));
+      jest.advanceTimersByTime(30_000);
+    });
+    expect(controls?.webRtcClientActive).toBe(false);
+    act(() => {
       visibilityState = 'visible';
       document.dispatchEvent(new Event('visibilitychange'));
     });

@@ -29,6 +29,7 @@ import {
   hasAglitInternalAdminAccess,
 } from '../../services/company-scope-access-service';
 import { infoLog, initializeInfoLogging } from '../../core/info-logging';
+import { warnRepeatedUpstreamFailure } from '../../core/dev-request-logging';
 import {
   EmailLoginError,
   normalizeEmailAddress,
@@ -8692,7 +8693,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           normalizedBody.includes('agent not found') ||
           normalizedBody.includes('code":"agent_not_found"') ||
           normalizedBody.includes('code":"aglit_agent_not_found"');
-        console.warn('[RemoteChatProxy] Upstream returned error', {
+        warnRepeatedUpstreamFailure(getRemoteEnv(c), '[RemoteChatProxy] Upstream returned error', {
           status: response.status,
           statusText: response.statusText,
           bodyPreview: bodyText.slice(0, 160),

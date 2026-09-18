@@ -4,9 +4,14 @@ import { type RuntimeApi, RuntimeApiEndpoint } from '@aglit-ai/types';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { getRemotePublicApiAuthHeaders } from '../../../config/api';
+import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { RemoteRequestGate } from '../../../utils/remoteRequestGate';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
+
+const inventoryRequests = new RemoteRequestGate();
 
 /** Backend-resolved device owner, independent of the conversation's agent. */
 export function useDeviceDesktopAgentId(scope: {
@@ -30,6 +35,7 @@ export function useAssignedStreamDevices(scope: {
   deviceId?: string | null;
 }) {
   const { enabled, sessionId, agentId, workspaceId, deviceId } = scope;
+  const isVisible = useDocumentVisibility();
   const scopeKey = JSON.stringify([sessionId, agentId, workspaceId, deviceId]);
   const [inventory, setInventory] = useState<{
     scopeKey: string;
@@ -61,20 +67,35 @@ export function useAssignedStreamDevices(scope: {
   const setSelectedId = (deviceId: string | null) => setSelection({ scopeKey, deviceId });
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    setInventory({ scopeKey, devices: [], participants: [] });
-    setSelection({ scopeKey, deviceId: null });
+    setInventory(current =>
+      current.scopeKey === scopeKey ? current : { scopeKey, devices: [], participants: [] }
+    );
+    setSelection(current =>
+      current.scopeKey === scopeKey ? current : { scopeKey, deviceId: null }
+    );
     setError(null);
-    if (!enabled || !sessionId || !agentId || !workspaceId || !deviceId) return;
+    if (!isVisible || !enabled || !sessionId || !agentId || !workspaceId || !deviceId) return;
     const controller = new AbortController();
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
       try {
-        const result = await getRuntimeAPI().requestEndpoint(
-          RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES,
-          {
-            input: { sessionId, agentId, workspaceId, deviceId },
-            transport: 'http',
-            signal: controller.signal,
+        const result = await inventoryRequests.run(
+          JSON.stringify([scopeKey, getRemotePublicApiAuthHeaders()]),
+          async () => {
+            const requestController = new AbortController();
+            const timeout = setTimeout(() => requestController.abort(), 12_000);
+            try {
+              return await getRuntimeAPI().requestEndpoint(
+                RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES,
+                {
+                  input: { sessionId, agentId, workspaceId, deviceId },
+                  transport: 'http',
+                  signal: requestController.signal,
+                }
+              );
+            } finally {
+              clearTimeout(timeout);
+            }
           }
         );
         if (controller.signal.aborted) return;
@@ -97,7 +118,7 @@ export function useAssignedStreamDevices(scope: {
       controller.abort();
       if (refreshTimer !== undefined) clearTimeout(refreshTimer);
     };
-  }, [enabled, sessionId, agentId, workspaceId, deviceId, scopeKey]);
+  }, [isVisible, enabled, sessionId, agentId, workspaceId, deviceId, scopeKey]);
 
   const selected = devices.find(device => device.deviceId === (selectedId ?? deviceId)) ?? null;
   return {

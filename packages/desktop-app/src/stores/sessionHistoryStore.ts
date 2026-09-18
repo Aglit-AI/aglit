@@ -10,6 +10,8 @@ import {
 } from '@aglit-ai/types';
 import { create } from 'zustand';
 
+import { RemoteRequestGate } from '../utils/remoteRequestGate';
+
 import { getRuntimeAPI } from '../api/runtime-api';
 import {
   getRemoteDeviceId,
@@ -32,6 +34,8 @@ type LoadRecentConversationsResult = {
   success: boolean;
   skipped?: boolean;
 };
+
+const recentDeviceRequests = new RemoteRequestGate();
 
 let recentConversationsLoadPromise: Promise<LoadRecentConversationsResult> | null = null;
 let recentConversationsLastRequestKey: string | null = null;
@@ -414,50 +418,65 @@ const loadRecentConversationSummaries = async (
     if (!targets.length)
       return { summaries: [], totalCount: 0, hasMore: false, lastScanTime: new Date() };
     const results = await Promise.allSettled(
-      targets.map(async target => {
-        const response = await requestRuntimeApi({
-          baseUrl: window.location.origin,
-          context: 'remote',
-          endpoint: RuntimeApiEndpoint.LIST_CHATS,
-          params: {},
-          query: {
-            limit: normalizedOffset + limit,
-            offset: 0,
-            agentId: normalizedAgentId,
+      targets.map(target =>
+        recentDeviceRequests.run(
+          JSON.stringify([
+            target,
+            useRemoteBootstrapStore.getState().remoteAccountLabel,
+            normalizedOffset,
+            limit,
+            normalizedAgentId,
             remoteAuthUserEmail,
-            deviceId: target.deviceId,
-            workspaceId: target.workspaceId,
-            ...(showHiddenChats ? { includeHidden: true } : {}),
-          },
-          headers: getRemotePublicApiAuthHeaders(),
-          credentials: 'include',
-          signal: AbortSignal.timeout(12000),
-        });
-        if (!response.ok) throw new Error(`Recent chats unavailable (${response.status})`);
-        const data = (await response.json()) as {
-          summaries?: RemoteSummaryLike[];
-          totalCount?: number;
-          hasMore?: boolean;
-        };
-        if (!Array.isArray(data.summaries)) throw new Error('Recent chat summaries unavailable');
-        return {
-          ...data,
-          summaries: data.summaries
-            .map(item =>
-              normalizeSummary({
-                ...item,
-                sessionContext: {
-                  ...item.sessionContext,
-                  deviceId: target.deviceId,
-                  workspaceId:
-                    target.workspaceId ??
-                    (item.sessionContext as Record<string, unknown> | undefined)?.workspaceId,
-                },
-              })
-            )
-            .filter((item): item is P1ChatConversationSummary => Boolean(item)),
-        };
-      })
+            showHiddenChats,
+            getRemotePublicApiAuthHeaders(),
+          ]),
+          async () => {
+            const response = await requestRuntimeApi({
+              baseUrl: window.location.origin,
+              context: 'remote',
+              endpoint: RuntimeApiEndpoint.LIST_CHATS,
+              params: {},
+              query: {
+                limit: normalizedOffset + limit,
+                offset: 0,
+                agentId: normalizedAgentId,
+                remoteAuthUserEmail,
+                deviceId: target.deviceId,
+                workspaceId: target.workspaceId,
+                ...(showHiddenChats ? { includeHidden: true } : {}),
+              },
+              headers: getRemotePublicApiAuthHeaders(),
+              credentials: 'include',
+              signal: AbortSignal.timeout(12000),
+            });
+            if (!response.ok) throw new Error(`Recent chats unavailable (${response.status})`);
+            const data = (await response.json()) as {
+              summaries?: RemoteSummaryLike[];
+              totalCount?: number;
+              hasMore?: boolean;
+            };
+            if (!Array.isArray(data.summaries))
+              throw new Error('Recent chat summaries unavailable');
+            return {
+              ...data,
+              summaries: data.summaries
+                .map(item =>
+                  normalizeSummary({
+                    ...item,
+                    sessionContext: {
+                      ...item.sessionContext,
+                      deviceId: target.deviceId,
+                      workspaceId:
+                        target.workspaceId ??
+                        (item.sessionContext as Record<string, unknown> | undefined)?.workspaceId,
+                    },
+                  })
+                )
+                .filter((item): item is P1ChatConversationSummary => Boolean(item)),
+            };
+          }
+        )
+      )
     );
     const pages = results.flatMap(result => (result.status === 'fulfilled' ? [result.value] : []));
     if (!pages.length) throw new Error('Recent chats could not be loaded from accessible devices');
@@ -483,15 +502,23 @@ const loadRecentConversationSummaries = async (
     ...(workspaceId ? { workspaceId } : {}),
     ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
   });
-  const data = (await getRuntimeAPI().fetchJson<{
-    success?: boolean;
-    summaries?: RemoteSummaryLike[];
-    conversations?: RemoteSummaryLike[];
-    chats?: RemoteSummaryLike[];
-    totalCount?: number;
-    lastScanTime?: string;
-    hasMore?: boolean;
-  }>('GET', `/chats?${query.toString()}`)) ?? {
+  const data = (await recentDeviceRequests.run(
+    JSON.stringify([
+      buildRecentConversationScopeKey(),
+      query.toString(),
+      getRemotePublicApiAuthHeaders(),
+    ]),
+    () =>
+      getRuntimeAPI().fetchJson<{
+        success?: boolean;
+        summaries?: RemoteSummaryLike[];
+        conversations?: RemoteSummaryLike[];
+        chats?: RemoteSummaryLike[];
+        totalCount?: number;
+        lastScanTime?: string;
+        hasMore?: boolean;
+      }>('GET', `/chats?${query.toString()}`)
+  )) ?? {
     summaries: [],
   };
 
@@ -628,6 +655,9 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
     const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
     const scopeKey = buildRecentConversationScopeKey();
+    if (recentConversationsLoadPromise && recentConversationsLastRequestKey === requestKey) {
+      return recentConversationsLoadPromise;
+    }
     const now = Date.now();
     // Reuse the scoped in-memory cache on every surface, including remote workspaces.
     // SSE invalidation and explicit force refreshes remain authoritative, while opening

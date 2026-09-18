@@ -269,6 +269,7 @@ const ENV_OVERRIDES = [
 // Non-secret vars to override for local dev (hardcoded values)
 const LOCAL_OVERRIDES = {
   ENVIRONMENT: 'development',
+  LOG_LEVEL: process.env.AGLIT_DEV_VERBOSE_LOGS === '1' ? 'debug' : 'warn',
   AGLIT_DEV_WITH_PUBLIC_API: isProdMode ? process.env.AGLIT_DEV_WITH_PUBLIC_API || '0' : '1',
   DOMAIN_NAME: 'aglit.ai',
   REMOTE_DEMO_DOMAIN_ROOT: process.env.REMOTE_DEMO_DOMAIN_ROOT || 'aglit.dev',
@@ -1617,6 +1618,8 @@ function startWorker(worker) {
 
   const wranglerArgs = [
     'dev',
+    '--log-level',
+    process.env.AGLIT_DEV_VERBOSE_LOGS === '1' ? 'log' : 'warn',
     '--config',
     workerConfigPath,
     '--port',
