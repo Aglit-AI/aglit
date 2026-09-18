@@ -33,6 +33,7 @@ const console = new Console({
 });
 const { LocalViteImporterTracker } = require('./local-vite-importer-tracker');
 const { namespaceDesktopViteResponse } = require('./local-vite-response-namespace');
+const { proxyNamespacedViteHmr } = require('./local-vite-hmr-proxy');
 const { bindHttpProxyLifecycle, bindUpgradeProxyLifecycle } = require('./local-proxy-lifecycle');
 const { assertLocalDevTlsCerts } = require('../../../../scripts/dev/local-aglit-dev-certs');
 const { resolveDevRemoteAccessOrigin } = require('../../../desktop-app/scripts/dev-user-data');
@@ -2225,6 +2226,10 @@ function startLocalSubdomainHostProxy() {
               : explicitDesktopViteRequest || remotePrefixedViteAssetPath
                 ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
                 : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
+    if (isLocalAppProxyHost && isDesktopViteHmrPath(requestPathname)) {
+      proxyNamespacedViteHmr(req, socket, head, upstreamTarget, forwardedHost);
+      return;
+    }
     const upstreamSocket = net.connect(upstreamTarget.port, upstreamTarget.host, () => {
       const upstreamPath = resolveLocalProxyRequestPath(req.url);
       const lines = [`GET ${upstreamPath} HTTP/1.1`];

@@ -8,6 +8,7 @@ test('namespaces desktop Vite entrypoints and transitive imports', () => {
   const source = [
     '<script type="module" src="/@vite/client"></script>',
     '<script type="module" src="/src/main.tsx?t=1"></script>',
+    'import virtual from "/@id/virtual:example";',
     'import RefreshRuntime from "/@react-refresh";',
     'import value from "/@fs/Users/admin/project/value.ts";',
     'import dep from "/node_modules/.vite-desktop/deps/react.js?v=1";',
@@ -17,6 +18,7 @@ test('namespaces desktop Vite entrypoints and transitive imports', () => {
   assert.match(result, /\/remote-access\/@vite\/client/);
   assert.match(result, /\/remote-access\/src\/main\.tsx\?t=1/);
   assert.match(result, /\/remote-access\/@react-refresh/);
+  assert.match(result, /\/remote-access\/@id\/virtual:example/);
   assert.match(result, /\/remote-access\/@fs\/Users\/admin\/project\/value\.ts/);
   assert.match(result, /\/remote-access\/node_modules\/\.vite-desktop\/deps\/react\.js\?v=1/);
 });
