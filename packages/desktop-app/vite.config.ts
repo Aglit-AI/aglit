@@ -306,6 +306,20 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       ...(command === 'serve'
         ? [rewriteViteClientHmrForPublicHttpsOrigin(), localSdkToolExecutionBridge()]
         : []),
+      // Excalidraw embeds its hosted-app Firebase configuration in the library.
+      // Aglit does not use that service; omit its default from browser assets.
+      {
+        name: 'aglit-remove-excalidraw-hosted-firebase-config',
+        enforce: 'pre',
+        transform(code, id) {
+          if (!id.replace(/\\/g, '/').includes('/@excalidraw/excalidraw/')) return null;
+          const cleaned = code.replace(
+            /VITE_APP_FIREBASE_CONFIG\s*:\s*'[^']*'/g,
+            "VITE_APP_FIREBASE_CONFIG:'{}'"
+          );
+          return cleaned === code ? null : { code: cleaned, map: null };
+        },
+      },
       react(),
       // Type-check in dev mode only (vite-plugin-checker is ESM-only, breaks prod builds)
       // Production builds should run tsc separately for type checking
