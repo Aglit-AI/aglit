@@ -2982,6 +2982,12 @@ export class RuntimeGenerationSupervisor {
         return bTime - aTime;
       });
     for (const generation of terminalGenerations.slice(TERMINAL_GENERATION_RETENTION)) {
+      // Failed readiness and graceful termination can leave Electron alive. Keep its canonical
+      // ownership record until the reaper confirms exit; dropping it here strands local dev
+      // processes because the production orphan sweep deliberately excludes dev applications.
+      if (isPidAlive(generation.pid) || isPidAlive(this.children.get(generation.id)?.pid)) {
+        continue;
+      }
       delete this.state.generations[generation.id];
     }
   }

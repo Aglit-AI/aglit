@@ -18,7 +18,47 @@ const {
   countLiveProviderSessionsOwnedByGeneration,
   shouldRetainGenerationForWebRtcReplacement,
   shouldRetainGenerationForPinnedSessions,
+  RuntimeGenerationSupervisor,
 } = require('./runtime-generation-supervisor') as typeof import('./runtime-generation-supervisor');
+
+describe('terminal generation ownership retention', () => {
+  it('keeps live failed and stopped owners while collecting exited records', () => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    supervisor.children = new Map();
+    supervisor.state = {
+      activeGenerationId: 'active',
+      generations: {
+        active: { id: 'active', status: 'ready', pid: process.pid },
+        failed: { id: 'failed', status: 'failed', pid: process.pid },
+        stopped: { id: 'stopped', status: 'stopped', pid: process.pid },
+        exited: { id: 'exited', status: 'failed', pid: 2147483647 },
+      },
+    };
+    supervisor.pruneTerminalGenerations();
+    expect(Object.keys(supervisor.state.generations).sort()).toEqual([
+      'active',
+      'failed',
+      'stopped',
+    ]);
+    supervisor.state.generations.failed.pid = 2147483647;
+    supervisor.pruneTerminalGenerations();
+    expect(supervisor.state.generations.failed).toBeUndefined();
+  });
+
+  it('retains a live child handle even when the persisted PID is unavailable', () => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    supervisor.children = new Map([['failed', { pid: process.pid }]]);
+    supervisor.state = {
+      activeGenerationId: null,
+      generations: { failed: { id: 'failed', status: 'failed' } },
+    };
+    supervisor.pruneTerminalGenerations();
+    expect(supervisor.state.generations.failed).toBeDefined();
+    supervisor.children.clear();
+    supervisor.pruneTerminalGenerations();
+    expect(supervisor.state.generations.failed).toBeUndefined();
+  });
+});
 
 describe('native provider generation drain', () => {
   let registry: string;
