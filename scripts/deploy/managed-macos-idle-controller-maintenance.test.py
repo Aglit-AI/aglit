@@ -1,4 +1,6 @@
 import ast
+import base64
+import shlex
 import io
 import json
 import re
@@ -13,9 +15,9 @@ def functions():
     result = []
     source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
     for block in re.findall(r"<<'PY'\n(.*?)\nPY(?:\n|$)", source, re.S):
-        nodes = [node for node in ast.parse(block).body if isinstance(node, ast.FunctionDef) and node.name in ('managed_controller_idle_probe_source', 'reload_managed_supervisor_launch_agent', 'recover_unhealthy_supervisor_with_staged_app', 'generation_promotion_payload', 'promote_supervised_generation')]
+        nodes = [node for node in ast.parse(block).body if isinstance(node, ast.FunctionDef) and node.name in ('managed_controller_idle_probe_source', 'reload_managed_supervisor_launch_agent', 'recover_unhealthy_supervisor_with_staged_app', 'generation_promotion_payload', 'promote_supervised_generation', 'supervisor_python')]
         if nodes:
-            scope = {'json': json}
+            scope = {'json': json, 'base64': base64, 'shlex': shlex}
             exec(compile(ast.Module(body=nodes, type_ignores=[]), '<maintenance>', 'exec'), scope)
             result.append(scope)
     return result
@@ -136,6 +138,33 @@ class IdleControllerMaintenanceTest(unittest.TestCase):
                 self.assertNotIn('kickstart', calls)
                 if still_exiting:
                     self.assertNotIn('bootstrap', calls)
+
+    def test_mutating_transport_selects_tart_after_readonly_direct_failure_once(self):
+        for scope in functions():
+            calls = []
+            def run(command, **kwargs):
+                calls.append(command)
+                if command[0] == 'ssh':
+                    raise RuntimeError('direct transport unavailable')
+                return subprocess.CompletedProcess(command, 0, b'aglit-readonly-transport-ready' if 'aglit-readonly-transport-ready' in command[-1] else b'complete')
+            scope.update(run=run, prefer_direct_supervisor_ssh=True, guest_supervisor_ssh_targets={'guest': 'actual-guest'}, tart='/canonical/tart')
+            scope['supervisor_python']('guest', [], b'MUTATION', timeout=120, allow_tart_fallback=False, preflight_transport=True)
+            self.assertEqual([command[0] for command in calls], ['ssh', '/canonical/tart', '/canonical/tart'])
+            self.assertIn('aglit-readonly-transport-ready', calls[0][-1])
+            self.assertEqual(base64.b64decode(calls[2][-1]), b'MUTATION')
+
+    def test_direct_mutation_failure_is_never_replayed_after_successful_preflight(self):
+        for scope in functions():
+            calls = []
+            def run(command, **kwargs):
+                calls.append(command)
+                if len(calls) == 1:
+                    return subprocess.CompletedProcess(command, 0, b'aglit-readonly-transport-ready\n')
+                raise RuntimeError('mutation outcome unknown')
+            scope.update(run=run, prefer_direct_supervisor_ssh=True, guest_supervisor_ssh_targets={'guest': 'actual-guest'}, tart='/canonical/tart')
+            with self.assertRaisesRegex(RuntimeError, 'outcome unknown'):
+                scope['supervisor_python']('guest', [], b'MUTATION', timeout=120, allow_tart_fallback=False, preflight_transport=True)
+            self.assertEqual([command[0] for command in calls], ['ssh', 'ssh'])
 
     def test_standard_promotion_serializes_only_approved_lifecycle_fields(self):
         for scope in functions():
