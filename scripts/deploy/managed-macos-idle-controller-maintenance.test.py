@@ -13,7 +13,7 @@ def functions():
     result = []
     source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
     for block in re.findall(r"<<'PY'\n(.*?)\nPY(?:\n|$)", source, re.S):
-        nodes = [node for node in ast.parse(block).body if isinstance(node, ast.FunctionDef) and node.name in ('managed_controller_idle_probe_source', 'reload_managed_supervisor_launch_agent', 'recover_unhealthy_supervisor_with_staged_app')]
+        nodes = [node for node in ast.parse(block).body if isinstance(node, ast.FunctionDef) and node.name in ('managed_controller_idle_probe_source', 'reload_managed_supervisor_launch_agent', 'recover_unhealthy_supervisor_with_staged_app', 'generation_promotion_payload', 'promote_supervised_generation')]
         if nodes:
             scope = {'json': json}
             exec(compile(ast.Module(body=nodes, type_ignores=[]), '<maintenance>', 'exec'), scope)
@@ -136,6 +136,26 @@ class IdleControllerMaintenanceTest(unittest.TestCase):
                 self.assertNotIn('kickstart', calls)
                 if still_exiting:
                     self.assertNotIn('bootstrap', calls)
+
+    def test_standard_promotion_serializes_only_approved_lifecycle_fields(self):
+        for scope in functions():
+            calls = []
+            scope.update(allow_active_webrtc_promotion=False, skip_desktop_capture_ready_gate=False, PROMOTE_TIMEOUT_SECONDS=30)
+            scope['supervisor_python'] = lambda vm, args, script, **kwargs: calls.append((args, kwargs)) or subprocess.CompletedProcess([], 0, b'{"success":true}')
+            self.assertTrue(scope['promote_supervised_generation']('guest', '/reviewed/signed.app', 49118, 'generation')['success'])
+            payload = json.loads(calls[0][0][1])
+            self.assertEqual(payload, {'appPath': '/reviewed/signed.app', 'generationId': 'generation'})
+            self.assertFalse(calls[0][1]['allow_tart_fallback'])
+
+    def test_unsupported_promotion_flags_fail_before_any_control_request(self):
+        for scope in functions():
+            for interrupt, skip in [(True, False), (False, True), (True, True)]:
+                calls = []
+                scope.update(allow_active_webrtc_promotion=interrupt, skip_desktop_capture_ready_gate=skip, PROMOTE_TIMEOUT_SECONDS=30)
+                scope['supervisor_python'] = lambda *args, **kwargs: calls.append(args)
+                with self.assertRaisesRegex(RuntimeError, 'does not support'):
+                    scope['promote_supervised_generation']('guest', '/reviewed/signed.app', 49118, 'generation')
+                self.assertEqual(calls, [])
 
     def test_unavailable_controller_recovery_never_mutates_or_signals_live_roots(self):
         for scope in functions():

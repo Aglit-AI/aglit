@@ -427,6 +427,10 @@ if [[ "$HOST_TARGET_COUNT" != "0" && "$ALLOW_ACTIVE_WEBRTC_PROMOTION" != "1" ]];
   echo "Use --allow-active-work-promotion only for explicitly authorized maintenance." >&2
   exit 1
 fi
+if [[ "$GUEST_TARGET_COUNT" != "0" && ( "$ALLOW_ACTIVE_WEBRTC_PROMOTION" != "0" || "$SKIP_DESKTOP_CAPTURE_READY_GATE" != "0" ) ]]; then
+  echo "Managed guest lifecycle does not support interrupting promotion or skipping capture readiness; refusing before guest mutations." >&2
+  exit 1
+fi
 if [[ "$GUEST_TARGET_COUNT" != "0" ]]; then
   # Model transport is a runtime prerequisite, including on demo guests. Repair it
   # before promotion using each guest's own identity and preserve loaded signers.
@@ -4562,7 +4566,13 @@ def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):
     output = result.stdout.decode('utf-8', errors='replace').strip()
     print(f'managed macOS TCC repair for {vm_name}: {output}')
 
+def generation_promotion_payload(app_path, generation_id):
+    if allow_active_webrtc_promotion or skip_desktop_capture_ready_gate:
+        raise RuntimeError('managed lifecycle does not support interrupting promotion or skipping capture readiness')
+    return json.dumps({'appPath': app_path, 'generationId': generation_id})
+
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
+    payload = generation_promotion_payload(app_path, generation_id)
     script = r'''
 import ctypes
 import json
@@ -4636,10 +4646,7 @@ def matching_active_generation():
     active = (snapshot.get("generations") or {}).get(active_id) or {}
     if (
         active.get("status") != "ready"
-        or (
-            active.get("desktopCaptureReady") is not True
-            and payload.get("skipDesktopCaptureReadyGate") is not True
-        )
+        or active.get("desktopCaptureReady") is not True
     ):
         return None
     main_port = active.get("mainPort")
@@ -4790,12 +4797,6 @@ if not success and last_err:
     raise last_err
 # success if we broke without raising
 '''.encode('utf-8')
-    payload = json.dumps({
-        'appPath': app_path,
-        'generationId': generation_id,
-        'allowActiveWebRtcPromotion': allow_active_webrtc_promotion,
-        'skipDesktopCaptureReadyGate': skip_desktop_capture_ready_gate,
-    })
     promote_timeout = max(30, int(PROMOTE_TIMEOUT_SECONDS))
     result = supervisor_python(
         vm_name,
@@ -9800,7 +9801,13 @@ def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):
     output = result.stdout.decode('utf-8', errors='replace').strip()
     print(f'managed macOS TCC repair for {vm_name}: {output}')
 
+def generation_promotion_payload(app_path, generation_id):
+    if allow_active_webrtc_promotion or skip_desktop_capture_ready_gate:
+        raise RuntimeError('managed lifecycle does not support interrupting promotion or skipping capture readiness')
+    return json.dumps({'appPath': app_path, 'generationId': generation_id})
+
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
+    payload = generation_promotion_payload(app_path, generation_id)
     script = r'''
 import ctypes
 import json
@@ -9873,10 +9880,7 @@ def matching_active_generation():
     active = (snapshot.get("generations") or {}).get(active_id) or {}
     if (
         active.get("status") != "ready"
-        or (
-            active.get("desktopCaptureReady") is not True
-            and payload.get("skipDesktopCaptureReadyGate") is not True
-        )
+        or active.get("desktopCaptureReady") is not True
     ):
         return None
     main_port = active.get("mainPort")
@@ -10027,12 +10031,6 @@ if not success and last_err:
     raise last_err
 # success if we broke without raising
 '''.encode('utf-8')
-    payload = json.dumps({
-        'appPath': app_path,
-        'generationId': generation_id,
-        'allowActiveWebRtcPromotion': allow_active_webrtc_promotion,
-        'skipDesktopCaptureReadyGate': skip_desktop_capture_ready_gate,
-    })
     promote_timeout = max(30, int(PROMOTE_TIMEOUT_SECONDS))
     result = supervisor_python(
         vm_name,
