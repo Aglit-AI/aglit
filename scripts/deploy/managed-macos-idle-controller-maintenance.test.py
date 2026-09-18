@@ -3,6 +3,8 @@ import io
 import json
 import re
 import unittest
+import subprocess
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,7 +13,7 @@ def functions():
     result = []
     source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
     for block in re.findall(r"<<'PY'\n(.*?)\nPY(?:\n|$)", source, re.S):
-        nodes = [node for node in ast.parse(block).body if isinstance(node, ast.FunctionDef) and node.name in ('managed_controller_idle_probe_source', 'reload_managed_supervisor_launch_agent')]
+        nodes = [node for node in ast.parse(block).body if isinstance(node, ast.FunctionDef) and node.name in ('managed_controller_idle_probe_source', 'reload_managed_supervisor_launch_agent', 'recover_unhealthy_supervisor_with_staged_app')]
         if nodes:
             scope = {'json': json}
             exec(compile(ast.Module(body=nodes, type_ignores=[]), '<maintenance>', 'exec'), scope)
@@ -75,6 +77,88 @@ class IdleControllerMaintenanceTest(unittest.TestCase):
             for publisher in [None, False, {}, {'ready': True}]:
                 s = self.supervisor();s['persistentPublisher'] = publisher
                 self.assertFalse(self.execute(scope['managed_controller_idle_probe_source'](), supervisor=s)[0]['safe'])
+
+    def test_status_challenge_retries_with_existing_auth_only_on_401(self):
+        for scope in functions():
+            source = scope['managed_controller_idle_probe_source']()
+            requests = []
+            responses = iter([urllib.error.HTTPError('http://localhost', 401, 'challenge', {}, None), Response({'supervisor': self.supervisor()}), Response(self.drain()), Response(self.drain())])
+            def get(request, **kwargs):
+                requests.append(dict(request.header_items()))
+                response = next(responses)
+                if isinstance(response, Exception):
+                    raise response
+                return response
+            namespace = {}
+            with patch('builtins.open', side_effect=lambda path, mode='r': io.BytesIO(b'plist') if mode == 'rb' else io.StringIO('{"token":"test"}')), patch('os.kill'), patch('urllib.request.urlopen', side_effect=get):
+                exec(source, namespace)
+                self.assertTrue(namespace['idle_snapshot'](49118)['safe'])
+            self.assertNotIn('X-aglit-sdk-authorization', requests[0])
+            self.assertEqual(requests[1].get('X-aglit-sdk-authorization'), 'test')
+
+    def test_reload_waits_for_old_removal_and_requires_a_different_configured_owner(self):
+        for scope in functions():
+            captured = []
+            scope['supervisor_python'] = lambda vm, args, source, **kwargs: captured.append((args, source, kwargs))
+            scope['reload_managed_supervisor_launch_agent']('guest', {'controllerPid': 101}, 49118)
+            self.assertFalse(captured[0][2]['allow_tart_fallback'])
+            # Execute the canonical launchctl tail; idle checks are separately tested.
+            script = captured[0][1].decode().split("uid = str(os.getuid())", 1)[1]
+            script = "uid = str(os.getuid())" + script
+            calls = []
+            printed = iter([subprocess.CompletedProcess([], 0, 'program = /Applications/Aglit AI.app/Contents/MacOS/Aglit AI\npid = 101'), subprocess.CompletedProcess([], 113, ''), subprocess.CompletedProcess([], 0, 'program = /Applications/Aglit AI.app/Contents/MacOS/Aglit AI\npid = 303')])
+            def launch(argv, **kwargs):
+                calls.append(argv[1])
+                return next(printed) if argv[1] == 'print' else subprocess.CompletedProcess(argv, 0, '')
+            namespace = {'os': __import__('os'), 'subprocess': subprocess, 'sys': type('Args', (), {'argv': ['guest', '49118']})(), 'expected': {'controllerPid': 101}, 'plistlib': __import__('plistlib')}
+            with patch('builtins.open', return_value=io.BytesIO(b'plist')), patch('plistlib.load', return_value={'ProgramArguments': ['/Applications/Aglit AI.app/Contents/MacOS/Aglit AI']}), patch('subprocess.run', side_effect=launch), patch('os.kill'), patch('time.sleep'):
+                exec(script, namespace)
+            self.assertLess(calls.index('print'), calls.index('bootstrap'))
+            self.assertEqual(calls[:5], ['bootout', 'print', 'print', 'enable', 'bootstrap'])
+            self.assertEqual(calls[-1], 'kickstart')
+
+    def test_reload_rejects_still_exiting_or_ambiguous_replacement_without_kickstart(self):
+        for scope in functions():
+            captured = []
+            scope['supervisor_python'] = lambda vm, args, source, **kwargs: captured.append(source)
+            scope['reload_managed_supervisor_launch_agent']('guest', {'controllerPid': 101}, 49118)
+            script = 'uid = str(os.getuid())' + captured[0].decode().split('uid = str(os.getuid())', 1)[1]
+            for still_exiting, program, pid in [(True, '/Applications/Aglit AI.app/Contents/MacOS/Aglit AI', 101), (False, '/wrong/app', 303), (False, '/Applications/Aglit AI.app/Contents/MacOS/Aglit AI', 101)]:
+                calls = []
+                responses = iter([subprocess.CompletedProcess([], 0 if still_exiting else 113, 'program = old\npid = 101'), subprocess.CompletedProcess([], 0, f'program = {program}\npid = {pid}')])
+                def launch(argv, **kwargs):
+                    calls.append(argv[1])
+                    return next(responses) if argv[1] == 'print' else subprocess.CompletedProcess(argv, 0, '')
+                namespace = {'os': __import__('os'), 'subprocess': subprocess, 'sys': type('Args', (), {'argv': ['guest', '49118']})(), 'expected': {'controllerPid': 101}, 'plistlib': __import__('plistlib')}
+                with patch('builtins.open', return_value=io.BytesIO(b'plist')), patch('plistlib.load', return_value={'ProgramArguments': ['/Applications/Aglit AI.app/Contents/MacOS/Aglit AI']}), patch('subprocess.run', side_effect=launch), patch('os.kill'), patch('time.sleep'), patch('time.monotonic', side_effect=[0, 31] if still_exiting else [0, 0]):
+                    with self.assertRaises(RuntimeError):
+                        exec(script, namespace)
+                self.assertNotIn('kickstart', calls)
+                if still_exiting:
+                    self.assertNotIn('bootstrap', calls)
+
+    def test_unavailable_controller_recovery_never_mutates_or_signals_live_roots(self):
+        for scope in functions():
+            mutations = []
+            for name in ['install_staged_app_for_supervised_promotion', 'set_managed_supervisor_app_path', 'preflight_managed_supervisor_handoff', 'reload_managed_supervisor_launch_agent']:
+                scope[name] = lambda *args, **kwargs: mutations.append(args)
+            for evidence in [{'safe': False, 'reason': 'idle-drain-unavailable'}, {'safe': False, 'reason': 'live-generation-work-or-unknown'}]:
+                scope['managed_controller_idle_snapshot'] = lambda *args: evidence
+                with self.assertRaisesRegex(RuntimeError, 'preserving live roots and providers'):
+                    scope['recover_unhealthy_supervisor_with_staged_app']('guest', 'stage', 'target', 'backup', 49118)
+                self.assertEqual(mutations, [])
+
+    def test_recovery_requires_unchanged_fresh_idle_before_canonical_staging(self):
+        for scope in functions():
+            idle = {'safe': True, 'controllerPid': 101, 'activeGenerationId': 'old', 'owners': [['old', 201, 5001]], 'launchConfigSha256': 'same'}
+            observations = iter([idle, {**idle, 'controllerPid': 303}])
+            scope['managed_controller_idle_snapshot'] = lambda *args: next(observations)
+            scope['preflight_managed_supervisor_handoff'] = lambda *args: {'candidateBuild': {'supervisorFingerprint': 'new'}}
+            staged = []
+            scope['install_staged_app_for_supervised_promotion'] = lambda *args: staged.append(args)
+            with self.assertRaisesRegex(RuntimeError, 'changed before signed recovery staging'):
+                scope['recover_unhealthy_supervisor_with_staged_app']('guest', 'stage', 'target', 'backup', 49118)
+            self.assertEqual(staged, [])
 
     def test_reload_rechecks_owner_active_and_config_before_launchctl(self):
         for scope in functions():

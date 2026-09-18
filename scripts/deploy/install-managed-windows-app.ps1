@@ -968,6 +968,17 @@ try {
   }
   Add-GuestTiming -Name 'configure-privacy-policy' -StartedAt $guestStepStartedAt
 
+  function Get-ManagedWindowsSupervisorStatus {
+    param([hashtable]$Headers)
+    try {
+      return (Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10)
+    } catch {
+      if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 401) { throw }
+      if (-not $Headers -or [string]::IsNullOrWhiteSpace([string]$Headers['x-aglit-sdk-authorization'])) { throw }
+      return (Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -Headers $Headers -TimeoutSec 10)
+    }
+  }
+
   function Assert-ManagedWindowsColdRefreshIdle {
     param($Status, $Expected, [hashtable]$Headers)
     if ($Status.success -ne $true -or $Status.supervisor.activeGenerationId -cne $Expected.supervisor.activeGenerationId -or
@@ -1015,7 +1026,7 @@ try {
       try {
         $config = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
         $currentHeaders = @{ 'x-aglit-sdk-authorization' = [string]$config.token }
-        $observed = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
+        $observed = Get-ManagedWindowsSupervisorStatus -Headers $currentHeaders
         $active = $observed.supervisor.generations.($ActiveGenerationId)
         if ($observed.success -eq $true -and $observed.supervisor.activeGenerationId -ceq $ActiveGenerationId -and
             $observed.supervisor.process.buildInfo.supervisorFingerprint -ceq $Fingerprint -and
@@ -1078,7 +1089,7 @@ try {
     }
     $replacement = $runnerText.Replace($exeAssignment, ('$exe = "' + $CandidateExe + '"'))
     $replacement = $replacement.Replace($wdAssignment, ('$wd = "' + (Split-Path -Parent $CandidateExe) + '"'))
-    $fresh = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
+    $fresh = Get-ManagedWindowsSupervisorStatus -Headers $Headers
     Assert-ManagedWindowsColdRefreshIdle -Status $fresh -Expected $Expected -Headers $Headers
     $recoveryTaskNow = Get-ScheduledTask -TaskName $recoveryTaskName -ErrorAction SilentlyContinue
     if ([bool]$recoveryTaskNow -ne [bool]$recoveryTask) { throw 'Windows recovery watchdog ownership changed during refresh preflight.' }
@@ -1094,7 +1105,7 @@ try {
       $mutated = $true
       if ($recoveryEnabled) { Disable-ScheduledTask -TaskName $recoveryTaskName -ErrorAction Stop | Out-Null }
       # Recheck every live generation immediately before stopping the idle owner.
-      $fresh = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
+      $fresh = Get-ManagedWindowsSupervisorStatus -Headers $Headers
       Assert-ManagedWindowsColdRefreshIdle -Status $fresh -Expected $Expected -Headers $Headers
       $disabledTask = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
       $recoveryTaskNow = Get-ScheduledTask -TaskName $recoveryTaskName -ErrorAction SilentlyContinue
@@ -1127,7 +1138,7 @@ try {
           # permission to stop its providers or viewers during rollback.
           $rollbackConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
           $rollbackHeaders = @{ 'x-aglit-sdk-authorization' = [string]$rollbackConfig.token }
-          $rollbackStatus = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
+          $rollbackStatus = Get-ManagedWindowsSupervisorStatus -Headers $rollbackHeaders
           if ($rollbackStatus.supervisor.activeGenerationId -cne $Expected.supervisor.activeGenerationId -or
               $rollbackStatus.supervisor.process.buildInfo.supervisorFingerprint -cne $candidateFingerprint -or
               [string]$rollbackStatus.supervisor.process.appPath -ine $CandidateExe) {
@@ -1170,7 +1181,7 @@ try {
     if (-not [string]::IsNullOrWhiteSpace([string]$sdkConfig.token)) {
       $sdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$sdkConfig.token }
       try {
-        $supervisorStatus = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
+        $supervisorStatus = Get-ManagedWindowsSupervisorStatus -Headers $sdkHeaders
       } catch {
         if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -in @(401, 403)) { throw }
         if (-not $allowDisruptiveCutover) { throw 'The stable Windows supervisor is unavailable; serving processes were preserved. Bootstrap requires the explicit maintenance flag.' }
@@ -2986,7 +2997,7 @@ const path = require('path');
       $sdkConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
       $sdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$sdkConfig.token }
       $promotion = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $sdkHeaders -ContentType 'application/json' -Body (@{appPath=$candidateExe;generationId=$generationId} | ConvertTo-Json -Compress) -TimeoutSec 600
-      $after = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
+      $after = Get-ManagedWindowsSupervisorStatus -Headers $sdkHeaders
       if ($promotion.success -ne $true -or $after.supervisor.activeGenerationId -ne $generationId -or
           $after.supervisor.process.pid -ne $supervisorStatus.supervisor.process.pid) {
         throw 'Windows promotion did not retain the stable supervisor and activate the exact candidate.'
@@ -3383,7 +3394,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   if ($health) {
     $bootstrapSdkConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
     $bootstrapHeaders = @{ 'x-aglit-sdk-authorization' = [string]$bootstrapSdkConfig.token }
-    $bootstrapSupervisorStatus = Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10
+    $bootstrapSupervisorStatus = Get-ManagedWindowsSupervisorStatus -Headers $bootstrapHeaders
     if ($bootstrapSupervisorStatus.success -ne $true -or
         $bootstrapSupervisorStatus.supervisor.capabilities.activeWorkCutoverContinuityVersion -lt 1 -or
         -not $bootstrapSupervisorStatus.supervisor.activeGenerationId) {

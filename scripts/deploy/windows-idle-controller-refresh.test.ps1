@@ -3,11 +3,38 @@ $installerPath = Join-Path $PSScriptRoot 'install-managed-windows-app.ps1'
 $parseErrors = $null; $tokens = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($installerPath, [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
-foreach ($name in @('Assert-ManagedWindowsColdRefreshIdle', 'Refresh-ManagedWindowsIdleController')) {
+foreach ($name in @('Get-ManagedWindowsSupervisorStatus', 'Assert-ManagedWindowsColdRefreshIdle', 'Refresh-ManagedWindowsIdleController')) {
   $function = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
   if (-not $function) { throw "Missing actual installer function $name" }
   . ([scriptblock]::Create($function.Extent.Text))
 }
+# Exercise the real status compatibility helper before installing transaction fixtures.
+$script:statusRequests = @()
+function Invoke-RestMethod { param($Uri, $Headers, $TimeoutSec)
+  $script:statusRequests += [bool]$Headers
+  if ($script:statusCode -and -not $Headers) {
+    $exception = New-Object System.Exception('injected status failure')
+    $exception | Add-Member noteproperty Response ([pscustomobject]@{StatusCode=$script:statusCode})
+    throw $exception
+  }
+  return [pscustomobject]@{success=$true}
+}
+$script:statusCode = 0
+Get-ManagedWindowsSupervisorStatus -Headers @{'x-aglit-sdk-authorization'='fixture-only'} | Out-Null
+if ($script:statusRequests.Count -ne 1 -or $script:statusRequests[0]) { throw 'Unauthenticated successful status was not preferred' }
+$script:statusRequests=@();$script:statusCode=401
+Get-ManagedWindowsSupervisorStatus -Headers @{'x-aglit-sdk-authorization'='fixture-only'} | Out-Null
+if ($script:statusRequests.Count -ne 2 -or $script:statusRequests[0] -or -not $script:statusRequests[1]) { throw 'Explicit 401 did not retry existing SDK authorization exactly once' }
+foreach ($statusCode in @(403,404,500)) {
+  $script:statusRequests=@();$script:statusCode=$statusCode;$rejected=$false
+  try { Get-ManagedWindowsSupervisorStatus -Headers @{'x-aglit-sdk-authorization'='fixture-only'} | Out-Null } catch { $rejected=$true }
+  if (-not $rejected -or $script:statusRequests.Count -ne 1) { throw "Non-401 status retried or accepted: $statusCode" }
+}
+$script:statusRequests=@();$script:statusCode=401;$rejected=$false
+try { Get-ManagedWindowsSupervisorStatus -Headers @{} | Out-Null } catch { $rejected=$true }
+if (-not $rejected -or $script:statusRequests.Count -ne 1) { throw 'Missing existing SDK token did not fail closed' }
+Write-Output 'PASS readonly status explicit-401 existing-authorization fallback and non401 rejection'
+
 function New-Status {
   return ('{"success":true,"supervisor":{"revision":3,"activeGenerationId":"old-active","process":{"pid":100,"appPath":"old.exe","buildInfo":{"supervisorFingerprint":"old-fingerprint"}},"persistentPublisher":{"pid":200,"ready":false,"fingerprint":"old-publisher"},"sessionPins":{},"generations":{"old-active":{"status":"ready","mainPort":8001},"old-draining":{"status":"draining","mainPort":8002}}}}' | ConvertFrom-Json)
 }

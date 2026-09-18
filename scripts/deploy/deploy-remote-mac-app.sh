@@ -5176,6 +5176,7 @@ import json
 import os
 import plistlib
 import urllib.request
+import urllib.error
 
 def idle_snapshot(remote_port):
     config_path = os.environ.get('AGLIT_API_SDK_IPC_CONFIG_PATH') or os.environ.get('AGLIT_SDK_IPC_CONFIG_PATH') or os.path.join(os.environ.get('AGLIT_SDK_IPC_DIR') or os.path.expanduser('~/Library/Application Support/Aglit AI/ipc'), 'sdk-ipc.json')
@@ -5186,8 +5187,18 @@ def idle_snapshot(remote_port):
         if not path.startswith('/__aglit/deploy/'):
             headers['x-aglit-sdk-authorization'] = token
         request = urllib.request.Request(f'http://127.0.0.1:{port}{path}', headers=headers)
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return json.load(response)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            error.close()
+            # Old controllers can misroute authenticated control reads. New
+            # controllers explicitly challenge this loopback read with 401.
+            if not path.startswith('/__aglit/deploy/') or error.code != 401:
+                raise
+            request.add_header('x-aglit-sdk-authorization', token)
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return json.load(response)
     supervisor = get(remote_port, '/__aglit/deploy/status')['supervisor']
     publisher = supervisor.get('persistentPublisher')
     # An unready publisher is required: generation drain cannot prove that a
@@ -5250,19 +5261,49 @@ label = 'ai.aglit.desktop.managed'
 domain = f'gui/{uid}'
 service = f'{domain}/{label}'
 plist_path = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
-subprocess.run(['launchctl', 'bootout', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-subprocess.run(['launchctl', 'enable', service], check=True)
-result = subprocess.run(['launchctl', 'bootstrap', domain, plist_path], capture_output=True, text=True)
-if result.returncode != 0:
-    # The managed watchdog can load the same job between bootout and bootstrap.
+import time
+with open(plist_path, 'rb') as handle:
+    expected_program = plistlib.load(handle)['ProgramArguments'][0]
+subprocess.run(['launchctl', 'bootout', service], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+# bootout acknowledges before an exiting job has actually been removed. Do not
+# mistake that old job for a watchdog-loaded replacement after bootstrap fails.
+deadline = time.monotonic() + 30
+while True:
     loaded = subprocess.run(['launchctl', 'print', service], capture_output=True, text=True)
     if loaded.returncode != 0:
-        raise RuntimeError(f'launchctl bootstrap failed: {result.stderr.strip()}')
-subprocess.run(['launchctl', 'kickstart', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        break
+    if time.monotonic() >= deadline:
+        raise RuntimeError('previous managed LaunchAgent did not disappear; refusing ambiguous reload')
+    time.sleep(0.25)
+subprocess.run(['launchctl', 'enable', service], check=True)
+result = subprocess.run(['launchctl', 'bootstrap', domain, plist_path], capture_output=True, text=True)
+# A watchdog may bootstrap after disappearance. Accept only the configured
+# program with a live replacement PID, never an exiting original owner.
+deadline = time.monotonic() + 30
+while True:
+    loaded = subprocess.run(['launchctl', 'print', service], capture_output=True, text=True)
+    fields = {}
+    if loaded.returncode == 0:
+        for line in loaded.stdout.splitlines():
+            key, separator, value = line.strip().partition(' = ')
+            if separator and key in ('program', 'pid'):
+                fields[key] = value
+        pid = int(fields.get('pid') or 0)
+        if fields.get('program') != expected_program:
+            raise RuntimeError('replacement LaunchAgent program does not match reviewed configuration')
+        if pid and len(sys.argv) > 1 and pid == expected['controllerPid']:
+            raise RuntimeError('bootstrap retained the previous exiting owner')
+        if pid:
+            os.kill(pid, 0)
+            break
+    if time.monotonic() >= deadline:
+        raise RuntimeError('bootstrap did not establish a verified replacement managed owner')
+    time.sleep(0.25)
+subprocess.run(['launchctl', 'kickstart', service], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 '''
     script = script.encode('utf-8')
     arguments = [str(remote_port), json.dumps(idle_evidence)] if idle_evidence is not None else []
-    supervisor_python(vm_name, arguments, script, timeout=80)
+    supervisor_python(vm_name, arguments, script, timeout=120, allow_tart_fallback=False)
 
 def read_loaded_managed_supervisor_identity(vm_name):
     script = r'''
@@ -5641,39 +5682,26 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
     )
 
 def recover_unhealthy_supervisor_with_staged_app(vm_name, stage_app, target_app, backup_app, remote_port):
+    # An unavailable controller cannot prove provider/task/viewer ownership. Do
+    # not replace its canonical bytes or signal any generation based on absence
+    # of the control listener. A recovered, freshly idle controller can instead
+    # perform the same guarded, generation-preserving maintenance as promotion.
+    idle = managed_controller_idle_snapshot(vm_name, remote_port)
+    if not idle.get('safe'):
+        raise RuntimeError('refusing signed canonical recovery without fresh verified idle ownership; preserving live roots and providers')
+    handoff = preflight_managed_supervisor_handoff(vm_name, stage_app, remote_port, idle['activeGenerationId'])
+    fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+    if not fingerprint:
+        raise RuntimeError('reviewed signed recovery candidate lacks controller identity')
+    if managed_controller_idle_snapshot(vm_name, remote_port) != idle:
+        raise RuntimeError('controller, work, or configuration changed before signed recovery staging')
     install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app)
     set_managed_supervisor_app_path(vm_name, target_app)
-    tart_shell(
-        vm_name,
-        r'''
-set -e
-uid="$(id -u)"
-service="gui/$uid/ai.aglit.desktop.managed"
-plist="$HOME/Library/LaunchAgents/ai.aglit.desktop.managed.plist"
-launchctl bootout "$service" >/dev/null 2>&1 || true
-pkill -TERM -f '/Applications/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
-pkill -TERM -f '/Applications/\.aglit-deploys/generations/.*/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
-sleep 2
-launchctl enable "$service"
-launchctl bootstrap "gui/$uid" "$plist" 2>/dev/null || launchctl load -w "$plist"
-launchctl kickstart -k "$service" >/dev/null 2>&1 || true
-''',
-        timeout=30,
-    )
-    if not supervisor_available(vm_name, remote_port, wait_seconds=120):
-        raise RuntimeError('signed canonical recovery did not restore the managed supervisor')
-    # The control listener binds before cold-start recovery has activated a runtime.
-    # Wait for that runtime before the caller verifies the pre-promotion active pointer.
-    deadline = time.time() + 120
-    while time.time() < deadline:
-        supervisor = (supervisor_status(vm_name, remote_port) or {}).get('supervisor') or {}
-        active_id = supervisor.get('activeGenerationId')
-        active = (supervisor.get('generations') or {}).get(active_id) or {}
-        health = active.get('lastHealth') or {}
-        if active_id and active.get('status') == 'ready' and health.get('mainOk') is True and health.get('remoteOk') is True:
-            return
-        time.sleep(1)
-    raise RuntimeError('signed canonical recovery did not activate a healthy runtime')
+    staged_idle = managed_controller_idle_snapshot(vm_name, remote_port)
+    if not staged_idle.get('safe') or any(staged_idle.get(key) != idle.get(key) for key in ('controllerPid', 'activeGenerationId', 'owners')):
+        raise RuntimeError('ownership changed after recovery staging; preserving bundles and live providers without reload')
+    reload_managed_supervisor_launch_agent(vm_name, staged_idle, remote_port)
+    verify_managed_supervisor_handoff(vm_name, remote_port, idle['activeGenerationId'], fingerprint, allow_kickstart=False)
 
 
 def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):
@@ -10385,6 +10413,7 @@ import json
 import os
 import plistlib
 import urllib.request
+import urllib.error
 
 def idle_snapshot(remote_port):
     config_path = os.environ.get('AGLIT_API_SDK_IPC_CONFIG_PATH') or os.environ.get('AGLIT_SDK_IPC_CONFIG_PATH') or os.path.join(os.environ.get('AGLIT_SDK_IPC_DIR') or os.path.expanduser('~/Library/Application Support/Aglit AI/ipc'), 'sdk-ipc.json')
@@ -10395,8 +10424,18 @@ def idle_snapshot(remote_port):
         if not path.startswith('/__aglit/deploy/'):
             headers['x-aglit-sdk-authorization'] = token
         request = urllib.request.Request(f'http://127.0.0.1:{port}{path}', headers=headers)
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return json.load(response)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            error.close()
+            # Old controllers can misroute authenticated control reads. New
+            # controllers explicitly challenge this loopback read with 401.
+            if not path.startswith('/__aglit/deploy/') or error.code != 401:
+                raise
+            request.add_header('x-aglit-sdk-authorization', token)
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return json.load(response)
     supervisor = get(remote_port, '/__aglit/deploy/status')['supervisor']
     publisher = supervisor.get('persistentPublisher')
     # An unready publisher is required: generation drain cannot prove that a
@@ -10459,19 +10498,49 @@ label = 'ai.aglit.desktop.managed'
 domain = f'gui/{uid}'
 service = f'{domain}/{label}'
 plist_path = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
-subprocess.run(['launchctl', 'bootout', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-subprocess.run(['launchctl', 'enable', service], check=True)
-result = subprocess.run(['launchctl', 'bootstrap', domain, plist_path], capture_output=True, text=True)
-if result.returncode != 0:
-    # The managed watchdog can load the same job between bootout and bootstrap.
+import time
+with open(plist_path, 'rb') as handle:
+    expected_program = plistlib.load(handle)['ProgramArguments'][0]
+subprocess.run(['launchctl', 'bootout', service], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+# bootout acknowledges before an exiting job has actually been removed. Do not
+# mistake that old job for a watchdog-loaded replacement after bootstrap fails.
+deadline = time.monotonic() + 30
+while True:
     loaded = subprocess.run(['launchctl', 'print', service], capture_output=True, text=True)
     if loaded.returncode != 0:
-        raise RuntimeError(f'launchctl bootstrap failed: {result.stderr.strip()}')
-subprocess.run(['launchctl', 'kickstart', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        break
+    if time.monotonic() >= deadline:
+        raise RuntimeError('previous managed LaunchAgent did not disappear; refusing ambiguous reload')
+    time.sleep(0.25)
+subprocess.run(['launchctl', 'enable', service], check=True)
+result = subprocess.run(['launchctl', 'bootstrap', domain, plist_path], capture_output=True, text=True)
+# A watchdog may bootstrap after disappearance. Accept only the configured
+# program with a live replacement PID, never an exiting original owner.
+deadline = time.monotonic() + 30
+while True:
+    loaded = subprocess.run(['launchctl', 'print', service], capture_output=True, text=True)
+    fields = {}
+    if loaded.returncode == 0:
+        for line in loaded.stdout.splitlines():
+            key, separator, value = line.strip().partition(' = ')
+            if separator and key in ('program', 'pid'):
+                fields[key] = value
+        pid = int(fields.get('pid') or 0)
+        if fields.get('program') != expected_program:
+            raise RuntimeError('replacement LaunchAgent program does not match reviewed configuration')
+        if pid and len(sys.argv) > 1 and pid == expected['controllerPid']:
+            raise RuntimeError('bootstrap retained the previous exiting owner')
+        if pid:
+            os.kill(pid, 0)
+            break
+    if time.monotonic() >= deadline:
+        raise RuntimeError('bootstrap did not establish a verified replacement managed owner')
+    time.sleep(0.25)
+subprocess.run(['launchctl', 'kickstart', service], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 '''
     script = script.encode('utf-8')
     arguments = [str(remote_port), json.dumps(idle_evidence)] if idle_evidence is not None else []
-    supervisor_python(vm_name, arguments, script, timeout=80)
+    supervisor_python(vm_name, arguments, script, timeout=120, allow_tart_fallback=False)
 
 def read_loaded_managed_supervisor_identity(vm_name):
     script = r'''
@@ -10849,39 +10918,26 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
     )
 
 def recover_unhealthy_supervisor_with_staged_app(vm_name, stage_app, target_app, backup_app, remote_port):
+    # An unavailable controller cannot prove provider/task/viewer ownership. Do
+    # not replace its canonical bytes or signal any generation based on absence
+    # of the control listener. A recovered, freshly idle controller can instead
+    # perform the same guarded, generation-preserving maintenance as promotion.
+    idle = managed_controller_idle_snapshot(vm_name, remote_port)
+    if not idle.get('safe'):
+        raise RuntimeError('refusing signed canonical recovery without fresh verified idle ownership; preserving live roots and providers')
+    handoff = preflight_managed_supervisor_handoff(vm_name, stage_app, remote_port, idle['activeGenerationId'])
+    fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+    if not fingerprint:
+        raise RuntimeError('reviewed signed recovery candidate lacks controller identity')
+    if managed_controller_idle_snapshot(vm_name, remote_port) != idle:
+        raise RuntimeError('controller, work, or configuration changed before signed recovery staging')
     install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app)
     set_managed_supervisor_app_path(vm_name, target_app)
-    tart_shell(
-        vm_name,
-        r'''
-set -e
-uid="$(id -u)"
-service="gui/$uid/ai.aglit.desktop.managed"
-plist="$HOME/Library/LaunchAgents/ai.aglit.desktop.managed.plist"
-launchctl bootout "$service" >/dev/null 2>&1 || true
-pkill -TERM -f '/Applications/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
-pkill -TERM -f '/Applications/\.aglit-deploys/generations/.*/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
-sleep 2
-launchctl enable "$service"
-launchctl bootstrap "gui/$uid" "$plist" 2>/dev/null || launchctl load -w "$plist"
-launchctl kickstart -k "$service" >/dev/null 2>&1 || true
-''',
-        timeout=30,
-    )
-    if not supervisor_available(vm_name, remote_port, wait_seconds=120):
-        raise RuntimeError('signed canonical recovery did not restore the managed supervisor')
-    # The control listener binds before cold-start recovery has activated a runtime.
-    # Wait for that runtime before the caller verifies the pre-promotion active pointer.
-    deadline = time.time() + 120
-    while time.time() < deadline:
-        supervisor = (supervisor_status(vm_name, remote_port) or {}).get('supervisor') or {}
-        active_id = supervisor.get('activeGenerationId')
-        active = (supervisor.get('generations') or {}).get(active_id) or {}
-        health = active.get('lastHealth') or {}
-        if active_id and active.get('status') == 'ready' and health.get('mainOk') is True and health.get('remoteOk') is True:
-            return
-        time.sleep(1)
-    raise RuntimeError('signed canonical recovery did not activate a healthy runtime')
+    staged_idle = managed_controller_idle_snapshot(vm_name, remote_port)
+    if not staged_idle.get('safe') or any(staged_idle.get(key) != idle.get(key) for key in ('controllerPid', 'activeGenerationId', 'owners')):
+        raise RuntimeError('ownership changed after recovery staging; preserving bundles and live providers without reload')
+    reload_managed_supervisor_launch_agent(vm_name, staged_idle, remote_port)
+    verify_managed_supervisor_handoff(vm_name, remote_port, idle['activeGenerationId'], fingerprint, allow_kickstart=False)
 
 
 def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):
