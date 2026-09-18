@@ -16,7 +16,7 @@ def functions():
     result = []
     source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
     for block in re.findall(r"<<'PY'\n(.*?)\nPY(?:\n|$)", source, re.S):
-        nodes = [node for node in ast.parse(block).body if isinstance(node, ast.FunctionDef) and node.name in ('managed_controller_idle_probe_source', 'reload_managed_supervisor_launch_agent', 'recover_unhealthy_supervisor_with_staged_app', 'generation_promotion_payload', 'promote_supervised_generation', 'supervisor_python', 'sanitized_deploy_failure', 'promotion_submission_is_recorded')]
+        nodes = [node for node in ast.parse(block).body if isinstance(node, ast.FunctionDef) and node.name in ('managed_controller_idle_probe_source', 'reload_managed_supervisor_launch_agent', 'recover_unhealthy_supervisor_with_staged_app', 'generation_promotion_payload', 'promote_supervised_generation', 'supervisor_python', 'sanitized_deploy_failure', 'promotion_requires_recovery')]
         if nodes:
             scope = {'json': json, 'base64': base64, 'shlex': shlex}
             exec(compile(ast.Module(body=nodes, type_ignores=[]), '<maintenance>', 'exec'), scope)
@@ -40,11 +40,36 @@ class IdleControllerMaintenanceTest(unittest.TestCase):
                 (None, False),
             ]:
                 scope['supervisor_status'] = lambda *args: status
-                self.assertEqual(scope['promotion_submission_is_recorded']('guest', 49118, 'requested'), expected)
+                self.assertEqual(scope['promotion_requires_recovery']('guest', 49118, 'requested'), expected)
             def unavailable(*args):
                 raise RuntimeError('unavailable')
             scope['supervisor_status'] = unavailable
-            self.assertFalse(scope['promotion_submission_is_recorded']('guest', 49118, 'requested'))
+            self.assertFalse(scope['promotion_requires_recovery']('guest', 49118, 'requested'))
+
+    def test_terminal_rejection_skips_recovery_only_with_healthy_different_active(self):
+        for scope in functions():
+            for terminal in ['failed', 'stopped']:
+                for active_id, main_ok, remote_ok, expected in [
+                    ('old', True, True, False),
+                    ('requested', True, True, True),
+                    ('old', False, True, True),
+                    ('old', True, False, True),
+                    ('old', 1, True, True),
+                    ('old', True, None, True),
+                ]:
+                    status = {'supervisor': {'activeGenerationId': active_id, 'generations': {
+                        'requested': {'status': terminal},
+                        'old': {'lastHealth': {'mainOk': main_ok, 'remoteOk': remote_ok}},
+                    }}}
+                    scope['supervisor_status'] = lambda *args: status
+                    self.assertEqual(scope['promotion_requires_recovery']('guest', 49118, 'requested'), expected)
+            for phase in ['starting', 'trial', 'active', 'draining']:
+                status = {'supervisor': {'activeGenerationId': 'old', 'generations': {
+                    'requested': {'status': phase},
+                    'old': {'lastHealth': {'mainOk': True, 'remoteOk': True}},
+                }}}
+                scope['supervisor_status'] = lambda *args: status
+                self.assertTrue(scope['promotion_requires_recovery']('guest', 49118, 'requested'))
 
     def test_unrecorded_submission_exits_before_rollback_or_recovery(self):
         source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
@@ -55,7 +80,7 @@ class IdleControllerMaintenanceTest(unittest.TestCase):
                 calls = []
                 scope.update(sys=sys, vm_name='guest', supervisor_port=49118, requested_generation_id='requested',
                              supervised_promote_attempted=True, guest_lock_acquired=True, slug='guest',
-                             promotion_submission_is_recorded=lambda *args: recorded,
+                             promotion_requires_recovery=lambda *args: recorded,
                              release_guest_deploy_lock=lambda *args: calls.append('release'),
                              recovery=lambda: calls.append('recovery'))
                 # Execute the actual outer failure gate, substituting a recovery sentinel
@@ -81,7 +106,7 @@ class IdleControllerMaintenanceTest(unittest.TestCase):
             self.assertNotIn('secret', summary)
             source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
             self.assertEqual(source.count("failure_summary}', file=sys.stderr, flush=True)"), 2)
-            self.assertEqual(source.count("raise SystemExit(f'guest deploy failed before recorded promotion: {failure_summary}') from None"), 2)
+            self.assertEqual(source.count("raise SystemExit(f'guest deploy failed without recoverable promotion: {failure_summary}') from None"), 2)
 
     def test_tart_only_mutation_also_has_independent_readonly_preflight(self):
         for scope in functions():

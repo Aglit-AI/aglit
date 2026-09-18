@@ -4579,7 +4579,7 @@ def sanitized_deploy_failure(exc):
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
 
 
-def promotion_submission_is_recorded(vm_name, remote_port, generation_id):
+def promotion_requires_recovery(vm_name, remote_port, generation_id):
     # A transport attempt alone does not prove that the candidate was ever created.
     # Unknown control state must preserve owners/bundles and never trigger recovery mutations.
     if not generation_id:
@@ -4588,9 +4588,22 @@ def promotion_submission_is_recorded(vm_name, remote_port, generation_id):
         status = supervisor_status(vm_name, remote_port)
         supervisor = (status or {}).get('supervisor') or {}
         generations = supervisor.get('generations')
-        return supervisor.get('activeGenerationId') == generation_id or (
-            isinstance(generations, dict) and isinstance(generations.get(generation_id), dict)
-        )
+        active_id = supervisor.get('activeGenerationId')
+        # Exact active ownership takes precedence over contradictory terminal metadata.
+        if active_id == generation_id:
+            return True
+        requested = generations.get(generation_id) if isinstance(generations, dict) else None
+        if not isinstance(requested, dict):
+            return False
+        active = generations.get(active_id) if isinstance(generations, dict) else None
+        health = active.get('lastHealth') if isinstance(active, dict) else None
+        if requested.get('status') in ('failed', 'stopped') and active_id and (
+            isinstance(health, dict) and health.get('mainOk') is True and health.get('remoteOk') is True
+        ):
+            # Explicit candidate rejection with a healthy preserved owner cannot turn into
+            # successful promotion by waiting. Preserve all owners/bundles and report promptly.
+            return False
+        return True
     except Exception:
         return False
 
@@ -7247,15 +7260,15 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
         except Exception as exc:
             failure_summary = sanitized_deploy_failure(exc)
             print(f'guest deploy original failure for {vm_name}: {failure_summary}', file=sys.stderr, flush=True)
-            if supervised_promote_attempted and not promotion_submission_is_recorded(
+            if supervised_promote_attempted and not promotion_requires_recovery(
                 vm_name, supervisor_port, requested_generation_id
             ):
-                print('requested generation submission is absent or unknown; preserving controller, '
+                print('requested generation is absent, unknown, or terminal with a healthy preserved active; preserving controller, '
                       'runtime owners, and staged bundles without recovery', file=sys.stderr, flush=True)
                 if guest_lock_acquired:
                     release_guest_deploy_lock(vm_name, slug)
                     guest_lock_acquired = False
-                raise SystemExit(f'guest deploy failed before recorded promotion: {failure_summary}') from None
+                raise SystemExit(f'guest deploy failed without recoverable promotion: {failure_summary}') from None
             if asar_backup:
                 try:
                     rollback_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
@@ -9855,7 +9868,7 @@ def sanitized_deploy_failure(exc):
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
 
 
-def promotion_submission_is_recorded(vm_name, remote_port, generation_id):
+def promotion_requires_recovery(vm_name, remote_port, generation_id):
     # A transport attempt alone does not prove that the candidate was ever created.
     # Unknown control state must preserve owners/bundles and never trigger recovery mutations.
     if not generation_id:
@@ -9864,9 +9877,22 @@ def promotion_submission_is_recorded(vm_name, remote_port, generation_id):
         status = supervisor_status(vm_name, remote_port)
         supervisor = (status or {}).get('supervisor') or {}
         generations = supervisor.get('generations')
-        return supervisor.get('activeGenerationId') == generation_id or (
-            isinstance(generations, dict) and isinstance(generations.get(generation_id), dict)
-        )
+        active_id = supervisor.get('activeGenerationId')
+        # Exact active ownership takes precedence over contradictory terminal metadata.
+        if active_id == generation_id:
+            return True
+        requested = generations.get(generation_id) if isinstance(generations, dict) else None
+        if not isinstance(requested, dict):
+            return False
+        active = generations.get(active_id) if isinstance(generations, dict) else None
+        health = active.get('lastHealth') if isinstance(active, dict) else None
+        if requested.get('status') in ('failed', 'stopped') and active_id and (
+            isinstance(health, dict) and health.get('mainOk') is True and health.get('remoteOk') is True
+        ):
+            # Explicit candidate rejection with a healthy preserved owner cannot turn into
+            # successful promotion by waiting. Preserve all owners/bundles and report promptly.
+            return False
+        return True
     except Exception:
         return False
 
@@ -12507,15 +12533,15 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
         except Exception as exc:
             failure_summary = sanitized_deploy_failure(exc)
             print(f'guest deploy original failure for {vm_name}: {failure_summary}', file=sys.stderr, flush=True)
-            if supervised_promote_attempted and not promotion_submission_is_recorded(
+            if supervised_promote_attempted and not promotion_requires_recovery(
                 vm_name, supervisor_port, requested_generation_id
             ):
-                print('requested generation submission is absent or unknown; preserving controller, '
+                print('requested generation is absent, unknown, or terminal with a healthy preserved active; preserving controller, '
                       'runtime owners, and staged bundles without recovery', file=sys.stderr, flush=True)
                 if guest_lock_acquired:
                     release_guest_deploy_lock(vm_name, slug)
                     guest_lock_acquired = False
-                raise SystemExit(f'guest deploy failed before recorded promotion: {failure_summary}') from None
+                raise SystemExit(f'guest deploy failed without recoverable promotion: {failure_summary}') from None
             if asar_backup:
                 try:
                     rollback_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
