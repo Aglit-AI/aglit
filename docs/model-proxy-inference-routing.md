@@ -162,6 +162,6 @@ that device passes this table.
 
 ## Explicit model routing regression (2026-09-18)
 
-A fresh Codex request must start on Codex rather than a provider selected by the session hash. Employee model overrides own deliberate A/B selection. The proxy may retain a fallback assignment created after exhausting account quota, and still rotates exhausted Codex accounts before moving to another provider. Explicit GLM and Grok requests keep their model routes. `crossProviderFallbackOwner: hermes` continues to surface exhaustion to Hermes rather than substituting providers.
+A fresh Codex request must start on Codex rather than a provider selected by the session hash. Employee model overrides own deliberate A/B selection. The proxy may retain a fallback assignment created after exhausting account quota, and still rotates exhausted Codex accounts before moving to another provider. Explicit GLM and Grok requests keep their model routes.
 
 The previous hash distribution sent an actual local `gpt-5.6-sol` request to xAI, returning an invalid API-key error. Source now defaults fresh requests to Codex. Regression tests cover sessions previously hashed to both Grok and GLM, prove neither is contacted while Codex is healthy, and retain the real quota/account-rotation cases. Sixteen focused gateway/fallback checks and the model-proxy type-check pass. This change is not yet in the running central proxy; production validation remains open.

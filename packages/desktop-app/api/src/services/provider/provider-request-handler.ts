@@ -5,16 +5,6 @@ import type { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 import { container } from 'tsyringe';
-import { resolveHermesInferenceEndpoint } from './adapters/hermes-adapter';
-
-export const selectHermesModelProxyEnv = (
-  ...candidates: Array<Record<string, string> | null | undefined>
-): Record<string, string> | null => {
-  for (const candidate of candidates) {
-    if (candidate && resolveHermesInferenceEndpoint(candidate)) return candidate;
-  }
-  return null;
-};
 
 const OPTIONAL_PROVIDER_CONTEXT_TIMEOUT_MS = Math.max(
   100,
@@ -122,9 +112,7 @@ import {
   resolveProviderVisionModelSelection,
 } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
-import { resolveHermesModelPolicy, resolveHermesSelectedModel } from '../harness/hermes/policies';
-import { resolveModelInvocationHarnessId } from '../harness/harness';
-import { getHarness, runHarnessTurn } from '../harness/run-harness-turn';
+import { resolveWorkspaceModelPolicy } from './workspace-model-policy';
 
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
 import type { StreamStateRepository } from '../live-stream/stream-state-repository';
@@ -561,11 +549,7 @@ export const shouldUseAglitModelProviderForAttempt = (options: {
   aglitRoutedAttempt: boolean;
   currentRouteCandidate?: AglitResolvedCandidate;
 }): boolean => {
-  if (
-    options.invocationProvider !== 'codex' &&
-    options.invocationProvider !== 'grok' &&
-    options.invocationProvider !== 'hermes'
-  ) {
+  if (options.invocationProvider !== 'codex' && options.invocationProvider !== 'grok') {
     return false;
   }
   const env = options.aglitModelProxyEnv;
@@ -3739,11 +3723,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (invocationProvider === 'grok') {
             applyGrokAglitProxyProcessEnv(additionalEnv);
           }
-          if (invocationProvider === 'hermes') {
-            additionalEnv.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL =
-              additionalEnv.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL ||
-              'https://app.aglit.ai/api/models/v1';
-          }
         }
         return Object.keys(additionalEnv).length > 0 ? additionalEnv : undefined;
       };
@@ -4226,12 +4205,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionConfigTaskRunId: string | undefined;
       let sessionConfigTaskRunOwnerId: string | undefined;
       let sessionConfigParentTaskId: string | undefined;
-      let sessionConfigHarness: unknown;
       if (fs.existsSync(sessionConfigPath)) {
         try {
           const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
           const parsed = JSON.parse(rawConfig) as {
-            harness?: unknown;
             providerSettings?: {
               chatProvider?: string;
               chatModel?: string;
@@ -4252,7 +4229,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               };
             };
           };
-          sessionConfigHarness = parsed.harness;
           sessionConfigProviderSource =
             typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
           hasSessionReasoningEffortOverride = Object.prototype.hasOwnProperty.call(
@@ -4349,17 +4325,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             agentId
           )) ?? agentConfig;
       }
-      const workspaceHarnessReference = sessionAglitReferenceId
+      const workspaceModelReference = sessionAglitReferenceId
         ? (await listPackageReferences(storageManager)).find(
             reference =>
               reference.id === sessionAglitReferenceId || reference.slug === sessionAglitReferenceId
           )
         : undefined;
-      const workspaceHarnessConfig = workspaceHarnessReference?.runtimeConfig?.harness as
-        | import('@aglit-ai/types').WorkspaceHarnessConfig
+      const workspaceModelConfig = workspaceModelReference?.runtimeConfig?.models as
+        | import('@aglit-ai/types').WorkspaceModelConfig
         | undefined;
-      const harnessModelPolicy = resolveHermesModelPolicy(
-        workspaceHarnessConfig,
+      const workspaceModelPolicy = resolveWorkspaceModelPolicy(
+        workspaceModelConfig,
         agentId,
         agentConfig?.orgRole,
         {
@@ -4400,8 +4376,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // 5) Agent provider settings
       // 6) System defaults
       const agentProvider = effectiveAgentProviderSettings?.chatProvider as Provider | undefined;
-      const agentModel = harnessModelPolicy.model;
-      const agentReasoningEffort = harnessModelPolicy.reasoningEffort;
+      const agentModel = workspaceModelPolicy.model;
+      const agentReasoningEffort = workspaceModelPolicy.reasoningEffort;
       const systemDefaultModel = taskBackedInvocation ? null : await getSystemDefaultModel();
       const systemDefaultProvider = taskBackedInvocation ? null : await getSystemDefaultProvider();
       const systemDefaultReasoningEffort = taskBackedInvocation
@@ -4646,35 +4622,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               : undefined)
         );
 
-      const useHermesModelGateway = Boolean(
-        resolveModelInvocationHarnessId(
-          effectiveModelForAgent,
-          (req.body as { harness?: unknown } | undefined)?.harness,
-          sessionConfigHarness,
-          agentConfig
-        )
-      );
-      if (useHermesModelGateway) {
-        const tokenResolution = await resolveAglitPublicModelProxyAccessToken(
-          storageManager,
-          requestScopedModelProxyToken,
-          { allowDesktopTokenFallback: !isRemoteAccessProviderRequest }
-        );
-        aglitModelProxyEnv = await buildAglitModelProxyEnv('codex', tokenResolution.token);
-        // Codex remains the session contract's gateway label. Hermes and the gateway
-        // select the actual model/provider, without native CLI routing or substitution.
-        effectiveProviderForAgent = 'codex';
-        effectiveModelForAgent = resolveHermesSelectedModel(
-          harnessModelPolicy.model,
-          requestBodyModel,
-          sessionConfigModel
-        );
-        selectedProviderForSession = effectiveProviderForAgent;
-        selectedModelForSession = effectiveModelForAgent;
-        selectedProviderTransport = 'public-model-proxy';
-      }
-
-      if (!useHermesModelGateway && effectiveProviderForAgent === 'aglit') {
+      if (effectiveProviderForAgent === 'aglit') {
         const requiresAglitVisionRouting = Array.isArray(requestAttachments)
           ? requestAttachments.some(
               attachment =>
@@ -4785,7 +4733,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `ℹ️ [ProviderInvocationRouter] Routed Aglit -> ${effectiveProviderForAgent} (${effectiveModelForAgent ?? 'default'}) with ${aglitRouteCandidates.length} candidate(s)`
         );
       } else if (
-        !useHermesModelGateway &&
         selectedProviderRouter === 'aglit' &&
         selectedProviderTransport &&
         ['codex', 'grok', 'claude', 'gemini', 'copilot', 'ollama', 'qwen'].includes(
@@ -4877,11 +4824,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
-      if (
-        !useHermesModelGateway &&
-        effectiveProviderForAgent === 'codex' &&
-        process.env.AGLIT_MANAGED_DEVICE_ID?.trim()
-      ) {
+      if (effectiveProviderForAgent === 'codex' && process.env.AGLIT_MANAGED_DEVICE_ID?.trim()) {
         // Managed identity owns Codex authentication. Keep any public token on
         // aglitModelProxyEnv so a later Grok failover can still use the proxy.
         const localBaseUrl = await resolveHealthyLocalCodexSignedProxy();
@@ -5357,15 +5300,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               : providerSource;
           const updatedConfig: Record<string, any> = {
             ...existingConfig,
-            // A browser follow-up must resume the harness selected for this chat,
-            // including an explicit experiment that differs from employee defaults.
-            harness:
-              resolveModelInvocationHarnessId(
-                effectiveModelForAgent,
-                (req.body as { harness?: unknown } | undefined)?.harness,
-                sessionConfigHarness,
-                agentConfig
-              ) ?? 'codex',
             ...(shouldClearDurablePauseForInvocation({
               isExplicitUserFollowUp,
               isSubInvocation,
@@ -5731,275 +5665,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         ? `(This is a voice transcription and may be misheard. Please use common sense to assess what the actual phrase/spelling was, e.g., "Aglett" â†’ "Aglit".)\n\n${String(query)}`
         : String(query);
       const userQuery = attributeHumanMessage(rawUserQuery);
-      const harnessId = resolveModelInvocationHarnessId(
-        effectiveModelForAgent,
-        (req.body as { harness?: unknown } | undefined)?.harness,
-        sessionConfigHarness,
-        agentConfig
-      );
-      if (harnessId) {
-        const harness = getHarness(harnessId);
-        const persistedNativeSessionId = harness.readPersistedNativeSessionId(sessionPath);
-        const resumeOnly = Boolean(isRecoverySession) && Boolean(persistedNativeSessionId);
-        const harnessPrompt = resumeOnly ? '' : userQuery;
-        // Explicit model sessions need the same gateway as routed employee sessions.
-        // Hermes owns the model transport; native provider login is not its credential source.
-        const harnessProxyEnv =
-          selectHermesModelProxyEnv(aglitModelProxyEnv, aglitCodexModelProxyEnv) ??
-          (await buildAglitModelProxyEnv('codex', requestScopedModelProxyToken));
-        const harnessEnv: Record<string, string> = {
-          ...harnessProxyEnv,
-          AGLIT_HERMES_COMPRESSED_TOOLS:
-            (req.body as { harnessToolFormat?: unknown })?.harnessToolFormat === 'expanded'
-              ? '0'
-              : process.env.AGLIT_HERMES_COMPRESSED_TOOLS || '1',
-          ...(process.env.AGLIT_HERMES_STARTUP_TRACE === '1'
-            ? { AGLIT_HERMES_STARTUP_TRACE: '1' }
-            : {}),
-          AGLIT_REASONING_EFFORT: effectiveReasoningEffort || harnessModelPolicy.reasoningEffort,
-          AGLIT_HERMES_INFERENCE_FORMAT: harnessModelPolicy.format,
-          AGLIT_HERMES_RUNTIME_PROVIDER: harnessModelPolicy.provider || 'custom',
-          ...(harnessModelPolicy.fallbacks
-            ? { AGLIT_HERMES_FALLBACK_ROUTES_JSON: JSON.stringify(harnessModelPolicy.fallbacks) }
-            : {}),
-          ...(process.env.AGLIT_HERMES_INFERENCE_FORMAT
-            ? { AGLIT_HERMES_INFERENCE_FORMAT: process.env.AGLIT_HERMES_INFERENCE_FORMAT }
-            : {}),
-          ...(process.env.AGLIT_HERMES_FALLBACK_ROUTES_JSON
-            ? { AGLIT_HERMES_FALLBACK_ROUTES_JSON: process.env.AGLIT_HERMES_FALLBACK_ROUTES_JSON }
-            : {}),
-          AGLIT_PUBLIC_MODEL_PROXY_BASE_URL:
-            harnessProxyEnv.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL ||
-            'https://app.aglit.ai/api/models/v1',
-        };
-        let assistantText = '';
-        let reasoningText = '';
-        const modelRoutes: { model: string; provider: string; timestamp: string }[] = [];
-        let harnessFailed = false;
-        let harnessChild: import('../harness/harness').HarnessProcess | undefined;
-        try {
-          for (let closeoutAttempt = 0; closeoutAttempt <= 3; closeoutAttempt++) {
-            assistantText = '';
-            await runHarnessTurn(
-              harness,
-              {
-                turnId: userTurnId,
-                agentId,
-                sessionId: actualSessionId,
-                sessionPath,
-                workingDirectory: sessionPath,
-                prompt:
-                  closeoutAttempt === 0
-                    ? harnessPrompt
-                    : 'Your previous turn exited before an audited user handoff. Continue the same task and native thread. Finish through p1_system respond_to_user when the work is complete; use request_clarification only if a concrete user answer is required.',
-                instructions: systemPromptForSession,
-                model:
-                  selectedModelForSession ?? effectiveModelForAgent ?? harnessModelPolicy.model,
-                env: harnessEnv,
-                mcpStandalonePath: PathManager.getMCPStandalonePath(),
-                resumeNativeSessionId: harness.readPersistedNativeSessionId(sessionPath),
-                imagePath: requestImageAttachment?.path,
-                imageMimeType: requestImageAttachment?.mimeType,
-              },
-              event => {
-                if (event.type === 'tool_result') {
-                  // Hermes emits completion after persisting the native tool result.
-                  // Stop only when Aglit's audited handoff has also completed.
-                  if (
-                    !event.isError &&
-                    (observedProviderSessionFinalized ||
-                      observedProviderClarificationRequested ||
-                      wasSessionFinalized(actualSessionId) ||
-                      wasSessionClarificationRequested(actualSessionId))
-                  )
-                    harnessChild?.kill('SIGTERM');
-                  return;
-                }
-                if (event.type === 'started') {
-                  safeWrite({
-                    type: 'provider_invocation_started',
-                    provider: harnessId,
-                    harness: harnessId,
-                    sessionId: actualSessionId,
-                  });
-                  return;
-                }
-                if (event.type === 'model_route') {
-                  const route = {
-                    model: event.model,
-                    provider: event.provider,
-                    timestamp: new Date().toISOString(),
-                  };
-                  modelRoutes.push(route);
-                  safeWrite({
-                    type: 'model_route',
-                    sessionId: actualSessionId,
-                    harness: harnessId,
-                    ...route,
-                  });
-                  return;
-                }
-                if (event.type === 'reasoning') {
-                  reasoningText += event.text;
-                  safeWrite({
-                    type: 'message_added',
-                    sessionId: actualSessionId,
-                    harness: harnessId,
-                    message: {
-                      id: `harness-reasoning-${userTurnId}`,
-                      role: 'assistant',
-                      content: reasoningText,
-                      isReasoning: true,
-                      timestamp: new Date().toISOString(),
-                    },
-                  });
-                  return;
-                }
-                if (event.type === 'text') {
-                  assistantText += event.text;
-                  safeWrite({
-                    type: 'message_added',
-                    sessionId: actualSessionId,
-                    harness: harnessId,
-                    message: {
-                      id: `harness-prose-${userTurnId}-${closeoutAttempt}`,
-                      role: 'assistant',
-                      content: assistantText,
-                      isReasoning: true,
-                      timestamp: new Date().toISOString(),
-                    },
-                  });
-                  return;
-                }
-                if (event.type === 'error') {
-                  if (
-                    observedProviderSessionFinalized ||
-                    observedProviderClarificationRequested ||
-                    wasSessionFinalized(actualSessionId) ||
-                    wasSessionClarificationRequested(actualSessionId)
-                  )
-                    return;
-                  harnessFailed = true;
-                  safeWrite({
-                    type: 'provider_error',
-                    provider: harnessId,
-                    harness: harnessId,
-                    message: event.message,
-                    sessionId: actualSessionId,
-                  });
-                  return;
-                }
-                if (event.type === 'done') {
-                  if (assistantText.trim() && !hidden) {
-                    try {
-                      appendSessionTimelineEntry(sessionPath, {
-                        id: `harness-${Date.now()}`,
-                        role: 'assistant',
-                        content: assistantText,
-                        timestamp: new Date().toISOString(),
-                        metadata: {
-                          harness: harnessId,
-                          provider: harnessId,
-                          modelRoutes,
-                          isReasoning: true,
-                        },
-                        isReasoning: true,
-                      });
-                    } catch (error) {
-                      console.warn(
-                        '[ProviderInvocationRouter] Failed to log harness assistant message:',
-                        error
-                      );
-                    }
-                  }
-                }
-              },
-              child => {
-                harnessChild = child;
-                registerProviderInvocation(registryStreamId, {
-                  agentId,
-                  sessionId: actualSessionId,
-                  sessionPath,
-                  taskId: sessionConfigTaskId,
-                  startTime: Date.now(),
-                  lastUserMessageAt: userMessageTimestamp,
-                  process: {
-                    kill: signal => {
-                      child.kill(signal);
-                    },
-                  },
-                  terminate: signal => {
-                    child.kill(signal);
-                  },
-                  pid: child.pid,
-                  status: 'active',
-                  writeEvent: safeWrite,
-                  provider: harnessId,
-                  model:
-                    selectedModelForSession ?? effectiveModelForAgent ?? harnessModelPolicy.model,
-                  title: String(query || agentConfig?.name || 'Session'),
-                  agentName: agentConfig?.name,
-                });
-              }
-            );
-            if (
-              harnessFailed ||
-              wasSessionUserCancelled(actualSessionId) ||
-              observedProviderSessionFinalized ||
-              observedProviderClarificationRequested ||
-              wasSessionFinalized(actualSessionId) ||
-              wasSessionClarificationRequested(actualSessionId)
-            )
-              break;
-          }
-          const handedOff =
-            observedProviderSessionFinalized ||
-            observedProviderClarificationRequested ||
-            wasSessionFinalized(actualSessionId) ||
-            wasSessionClarificationRequested(actualSessionId);
-          harnessFailed = !handedOff;
-          if (!handedOff && !wasSessionUserCancelled(actualSessionId)) {
-            safeWrite({
-              type: 'provider_error',
-              provider: harnessId,
-              sessionId: actualSessionId,
-              message: 'Hermes exited without an audited user handoff after recovery.',
-            });
-          }
-          safeWrite({
-            type: 'session_stop',
-            sessionId: actualSessionId,
-            harness: harnessId,
-            success: handedOff,
-          });
-        } catch (error) {
-          harnessFailed = true;
-          safeWrite({
-            type: 'provider_error',
-            provider: harnessId,
-            harness: harnessId,
-            sessionId: actualSessionId,
-            message: error instanceof Error ? error.message : String(error),
-          });
-          safeWrite({ type: 'session_stop', sessionId: actualSessionId, harness: harnessId });
-        } finally {
-          // Persistent Hermes keeps its process alive after the turn. Remove this completed
-          // turn's durable owner too, or device-wide projection treats the idle process as
-          // active and redirects the next user message into a nonexistent invocation.
-          unregisterProviderInvocation(registryStreamId);
-          try {
-            await finalizeQueuedMessage(harnessFailed ? 'failed' : 'completed');
-          } finally {
-            if (!res.writableEnded) res.end();
-          }
-        }
-        return;
-      }
       // Effective prompt: user query plus conversation/attachment context.
       // Codex gets developer_instructions separately. Grok uses AGENTS.md /
-      // --system-prompt-override. Harness agents never reach this branch.
+      // --system-prompt-override.
       const promptUsesInstructionFiles = (provider: Provider | undefined): boolean =>
-        provider === 'codex' || provider === 'grok' || provider === 'hermes';
+        provider === 'codex' || provider === 'grok';
       const buildAttemptPrompt = (provider: Provider | undefined): string =>
         buildProviderInvocationPrompt({
           provider,

@@ -20,7 +20,6 @@ interface PathManagerCache {
   geminiCliPath: string | null;
   qwenCliPath: string | null;
   grokCliPath: string | null;
-  hermesCliPath: string | null;
   copilotCliPath: string | null;
   initialized: boolean;
 }
@@ -36,7 +35,6 @@ function getPathCache(): PathManagerCache {
       geminiCliPath: null,
       qwenCliPath: null,
       grokCliPath: null,
-      hermesCliPath: null,
       copilotCliPath: null,
       initialized: false,
     };
@@ -1592,52 +1590,6 @@ export class PathManager {
     );
   }
 
-  static getHermesCliPath(): string {
-    const cache = getPathCache();
-    const cachedPath = this.getValidCachedRuntimePath(cache.hermesCliPath);
-    if (cachedPath) {
-      return cachedPath;
-    }
-    const binaryName = process.platform === 'win32' ? 'hermes.exe' : 'hermes';
-    const candidates: string[] = [];
-    const envPath = process.env.AGLIT_HERMES_CLI_PATH?.trim();
-    if (envPath) {
-      candidates.push(envPath);
-    }
-    const home = os.homedir();
-    candidates.push(path.join(home, '.hermes', 'hermes-agent', 'venv', 'bin', binaryName));
-    candidates.push(path.join(home, '.hermes', 'bin', binaryName));
-    candidates.push(path.join(home, '.local', 'bin', binaryName));
-    try {
-      const which = spawnSync(process.platform === 'win32' ? 'where' : 'which', [binaryName], {
-        encoding: 'utf8',
-        windowsHide: true,
-      });
-      if (which.status === 0 && typeof which.stdout === 'string') {
-        const first = which.stdout
-          .split(/\r?\n/)
-          .map(line => line.trim())
-          .find(Boolean);
-        if (first) {
-          candidates.push(first);
-        }
-      }
-    } catch {
-      // PATH lookup is best-effort.
-    }
-    candidates.push(path.join('/usr/local/bin', binaryName));
-    candidates.push(path.join('/opt/homebrew/bin', binaryName));
-    for (const candidatePath of candidates) {
-      if (candidatePath && fs.existsSync(candidatePath)) {
-        cache.hermesCliPath = path.resolve(candidatePath);
-        return cache.hermesCliPath;
-      }
-    }
-    throw new Error(
-      `Hermes CLI executable not found.\nPaths checked:\n${candidates.join('\n')}\nInstall Hermes Agent (https://hermes-agent.nousresearch.com) or set AGLIT_HERMES_CLI_PATH.`
-    );
-  }
-
   static getCopilotCliPath(): string {
     const cache = getPathCache();
     const cachedPath = this.getValidCachedRuntimePath(cache.copilotCliPath);
@@ -1707,7 +1659,6 @@ export class PathManager {
     cache.geminiCliPath = null;
     cache.qwenCliPath = null;
     cache.grokCliPath = null;
-    cache.hermesCliPath = null;
     cache.copilotCliPath = null;
   }
 

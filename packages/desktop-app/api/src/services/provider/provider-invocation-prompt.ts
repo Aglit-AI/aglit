@@ -9,8 +9,7 @@ export type ProviderInvocationPromptInput = {
 const trimOrEmpty = (value: string | null | undefined): string =>
   typeof value === 'string' ? value.trim() : '';
 
-const usesInstructionFiles = (provider: string): boolean =>
-  provider === 'grok' || provider === 'hermes';
+const usesInstructionFiles = (provider: string): boolean => provider === 'grok';
 
 /**
  * Grok and Hermes receive runtime instructions through AGENTS.md / rules /

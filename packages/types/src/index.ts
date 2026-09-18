@@ -28,10 +28,6 @@ export {
   isAglitRouteTarget,
   sanitizeAglitRouteTargets,
   getAglitRouteTargets,
-  HARNESS_IDS,
-  DEFAULT_HARNESS_ID,
-  isHarnessId,
-  resolveHarnessId,
   getProviderLogoFile,
   normalizeProviderInput,
   normalizeProviderReasoningEffort,
@@ -50,9 +46,8 @@ export {
 } from './provider-types';
 export type {
   AglitRouteTarget,
-  HarnessId,
-  WorkspaceHarnessConfig,
-  HarnessModelPolicy,
+  WorkspaceModelConfig,
+  ModelPolicy,
   ProviderReasoningEffort,
   ProviderModelInfo,
   TTSProvider,

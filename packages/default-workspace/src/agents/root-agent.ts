@@ -736,9 +736,9 @@ export const ROOT_AGENT: AgentConfig = {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
-  harness: 'hermes',
   orgRole: 'manager',
   providerSettings: {
+    chatProvider: 'codex',
     chatModel: 'gpt-5.6-sol',
     reasoningEffort: 'low',
     ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,

@@ -1,4 +1,4 @@
-import { AGLIT_HARNESS_CONFIG } from './harness-config';
+import { AGLIT_MODEL_CONFIG } from './model-config';
 import type { AglitRepoPackageManifest } from './template-types';
 import {
   AGLIT_AGLE_AGENT,
@@ -26,7 +26,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   primaryAssistantAgentId: AGLIT_MIKE_AGENT.id,
   primaryAssistantName: AGLIT_MIKE_AGENT.name,
   primaryAssistantShortDescription: AGLIT_MIKE_AGENT.shortDescription,
-  runtime: { harness: AGLIT_HARNESS_CONFIG },
+  runtime: { models: AGLIT_MODEL_CONFIG },
   resources: {
     toolHints: [
       {

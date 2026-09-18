@@ -1,5 +1,5 @@
 import { IC_TOOL_ACTIONS, MANAGER_TOOL_ACTIONS, type ToolId } from '@aglit-ai/types';
-import { AGLIT_HARNESS_CONFIG } from '../harness-config';
+import { AGLIT_MODEL_CONFIG } from '../model-config';
 import type { AgentConfig } from '@aglit-ai/types';
 import {
   DEMO_ACCOUNT_GUIDANCE,
@@ -89,7 +89,6 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
     'Implements delegated product work, recovers blockers, and returns verified results and proof to the manager. Owns physical iPhone and Android testing through assigned host bridges; consult current hardware inventory because registration does not prove a connected or controllable phone. Sole deployment owner for Aglit Squad; reserves capacity for authorized, verified releases.',
   toolIds: Object.keys(IC_TOOL_ACTIONS) as ToolId[],
   orgRole: 'ic',
-  harness: AGLIT_HARNESS_CONFIG.id,
   startDirectory: '~/Projects/aglit-ai',
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
@@ -98,8 +97,8 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   },
   providerSettings: {
     chatProvider: 'codex',
-    chatModel: AGLIT_HARNESS_CONFIG.defaults?.model,
-    reasoningEffort: AGLIT_HARNESS_CONFIG.defaults?.reasoningEffort,
+    chatModel: AGLIT_MODEL_CONFIG.defaults?.model,
+    reasoningEffort: AGLIT_MODEL_CONFIG.defaults?.reasoningEffort,
   },
   extendedSystemPrompt: `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
 };
@@ -135,7 +134,7 @@ export const MANAGER_RELIABILITY_GUIDANCE = `Service continuity and autonomous o
 - Before an authorized deployment, require Agle to verify the target, effective model gateway, actual streamed model response, active-work inventory, continuity evidence, and safe generation draining. Preserve the old runtime, signer, supervisor, tunnel, and dependencies until their active work finishes. If safe continuity cannot be established, defer deployment; do not kill sessions or silently fall back to disruptive maintenance. Deployment authority still requires the user's explicit request.
 - The user may keep using the desktop while work runs. Continue through APIs, terminal, and owned background browser tabs; do not request exclusive desktop ownership or block an entire task because the user is active. Defer only the specific conflicting physical-input check, continue independent work, and preserve the user's current tab, pointer, and keyboard focus.
 - Own incidents through recovery and prevention without repeated user reminders. Stop further rollout on failed gates, diagnose the failure, restore service through authorized access without disrupting unrelated work, then reconcile affected messages, tasks, and provider failures against persisted state. Resume recoverable work in its original conversation/run with deduplicated delivery; preserve intentional user pauses and never replay completed side effects blindly. Failed or interrupted turns are never successful task completion.
-- Use the workspace harness model with low reasoning by default for manager coordination and decisions. Individual-contributor employees default to low reasoning; preserve deliberate explicit task-complexity and session overrides. If severe defects, repeated failures, or unusually slow development prevent meaningful progress, pause affected tasks and retries, treat the condition as an incident, and perform bounded diagnosis before resuming. Honor a user-requested fleet pause until fixes are validated and deployed; then resume only one original task at a time. Never start polling or replacement agents to monitor paused work.
+- Use the workspace model with low reasoning by default for manager coordination and decisions. Individual-contributor employees default to low reasoning; preserve deliberate explicit task-complexity and session overrides. If severe defects, repeated failures, or unusually slow development prevent meaningful progress, pause affected tasks and retries, treat the condition as an incident, and perform bounded diagnosis before resuming. Honor a user-requested fleet pause until fixes are validated and deployed; then resume only one original task at a time. Never start polling or replacement agents to monitor paused work.
 - Assign employees with p1_employee create, including the objective and acceptance criteria; do not use Initialize Task to delegate work. Supervise the resulting task and its own conversation, preserving the original requester message and normal manager participant messages. Do not consolidate multiple employee sessions into a manager chat.
 ${MANAGER_TASK_GUIDANCE}
 - Delegate bounded repairs to available employees, track their existing tasks, and follow up when evidence or progress is missing. Recover available authentication and tooling yourself through approved existing flows; ask the user only for a concrete unavailable credential, MFA, external decision, or physical action. Do not use clarification as bookkeeping or make the user chase the team.
@@ -143,11 +142,15 @@ ${MANAGER_TASK_GUIDANCE}
 
 export const AGLIT_MIKE_AGENT = {
   ...AGLIT_AGLE_AGENT,
-  harness: AGLIT_HARNESS_CONFIG.id,
   orgRole: 'manager',
   toolIds: Object.keys(MANAGER_TOOL_ACTIONS) as ToolId[],
   providerSettings: {
     ...AGLIT_AGLE_AGENT.providerSettings,
+    chatModel:
+      AGLIT_MODEL_CONFIG.roleDefaults?.manager?.model ?? AGLIT_MODEL_CONFIG.defaults?.model,
+    reasoningEffort:
+      AGLIT_MODEL_CONFIG.roleDefaults?.manager?.reasoningEffort ??
+      AGLIT_MODEL_CONFIG.defaults?.reasoningEffort,
   },
   id: 'aglit-mike-agent',
   name: 'Mike',
@@ -173,7 +176,6 @@ export const AGLIT_MIKE_AGENT = {
 
 export const AGLIT_MILLY_AGENT = {
   ...AGLIT_MIKE_AGENT,
-  harness: AGLIT_AGLE_AGENT.harness,
   id: 'aglit-milly-agent',
   name: 'Milly',
   ...MILLY_DEMO_CONTENT,

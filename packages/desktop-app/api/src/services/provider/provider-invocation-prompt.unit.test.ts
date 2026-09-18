@@ -25,8 +25,8 @@ describe('buildProviderInvocationPrompt', () => {
     expect(grokPrompt).not.toContain('Use Aglit MCP tools.');
   });
 
-  it('keeps Grok and Hermes user turns free of runtime system instructions', () => {
-    for (const provider of ['grok', 'hermes'] as const) {
+  it('keeps Grok user turns free of runtime system instructions', () => {
+    for (const provider of ['grok'] as const) {
       const prompt = buildProviderInvocationPrompt({
         provider,
         systemPrompt,
@@ -57,16 +57,16 @@ describe('buildProviderInvocationPrompt', () => {
     expect(grokPrompt).not.toContain(systemPrompt);
   });
 
-  it('keeps conversation prefill and attachments on Grok/Hermes without wrapping the user query', () => {
+  it('keeps conversation prefill and attachments on Grok without wrapping the user query', () => {
     const prompt = buildProviderInvocationPrompt({
-      provider: 'hermes',
+      provider: 'grok',
       systemPrompt,
-      conversationPrefill: 'You are resuming an ongoing Aglit Hermes session.',
+      conversationPrefill: 'You are resuming an ongoing Aglit Grok session.',
       attachmentPromptSection: 'ATTACHMENT CONTEXT:\n- proof.png',
       userQuery,
     });
 
-    expect(prompt.startsWith('You are resuming an ongoing Aglit Hermes session.')).toBe(true);
+    expect(prompt.startsWith('You are resuming an ongoing Aglit Grok session.')).toBe(true);
     expect(prompt).toContain(userQuery);
     expect(prompt).not.toContain('User request:');
     expect(prompt).not.toContain(systemPrompt);

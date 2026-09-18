@@ -100,8 +100,8 @@ Task handoff:
 
 Keep the final response short and concrete with proof counts and publish follow-up suggestions.
 `,
-  harness: 'hermes',
   providerSettings: {
+    chatProvider: 'codex',
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
     ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.feminine,

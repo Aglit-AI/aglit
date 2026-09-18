@@ -8,7 +8,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
   appendFileSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -46,9 +45,6 @@ import {
 } from './sanitize-codex-responses.js';
 
 type ServiceConfig = GlmFallbackConfig & {
-  hermesBackendBaseUrl?: string;
-  hermesBackendAuthorization?: string;
-  crossProviderFallbackOwner?: 'proxy' | 'hermes';
   host: string;
   port: number;
   http2Port?: number;
@@ -2081,7 +2077,7 @@ const fallbackCodexRequestToGrokThenGlm = async (
   attemptMetrics: UpstreamAttemptMetrics,
   affinityKey: string | null = null
 ): Promise<boolean> => {
-  if (res.headersSent || res.destroyed || config.crossProviderFallbackOwner === 'hermes') {
+  if (res.headersSent || res.destroyed) {
     return false;
   }
   if (isGrokBackendEnabled(config)) {
@@ -5507,41 +5503,6 @@ const handleProxyRequest = async (
       : rewriteGrokProxyPath(requestPathname) === '/chat/completions'
         ? 'chat_completions'
         : null;
-  if (req.method === 'POST' && inferenceFormat && config.hermesBackendBaseUrl) {
-    const controller = new AbortController();
-    const onClose = () => controller.abort();
-    res.once('close', onClose);
-    const timeout = setTimeout(() => controller.abort(), 300_000);
-    try {
-      const upstream = await fetch(
-        `${config.hermesBackendBaseUrl.replace(/\/+$/, '')}/${inferenceFormat === 'responses' ? 'responses' : 'chat/completions'}`,
-        {
-          method: 'POST',
-          body,
-          signal: controller.signal,
-          headers: {
-            authorization: config.hermesBackendAuthorization || '',
-            'content-type': 'application/json',
-            'x-aglit-model-account-pool-id': codexPool.poolId,
-            ...(sessionId ? { 'x-aglit-session-id': sessionId } : {}),
-          },
-        }
-      );
-      attemptMetrics.upstreamAttempts =
-        Number(upstream.headers.get('x-aglit-upstream-attempts')) || 1;
-      attemptMetrics.routedModel = upstream.headers.get('x-aglit-model-route') || requestedModel;
-      await pipeUpstreamResponse(req, res, upstream, responseMetrics);
-    } catch {
-      if (!res.headersSent && !res.destroyed)
-        json(res, 502, { error: 'Hermes credential backend request failed.' });
-      else if (!res.destroyed) res.destroy();
-    } finally {
-      clearTimeout(timeout);
-      res.off('close', onClose);
-    }
-    return;
-  }
-
   // Model routing stays behind signed dispatch verification and before any
   // Codex-specific reasoning/compaction rewrites or native backend fallback.
   if (requestedModel === GLM_FALLBACK_MODEL) {
@@ -5617,14 +5578,9 @@ const handleProxyRequest = async (
 
   const grokHomes = resolveConfiguredGrokHomes(config);
   const grokEnabled = grokHomes.length > 0 || Boolean(config.grokApiKey?.trim());
-  const stickyProvider =
-    config.crossProviderFallbackOwner === 'hermes'
-      ? null
-      : resolveStickyProvider(runtimeState, codexHomeAffinityKey);
-  // Employee model overrides own A/B selection. A healthy Codex request must
-  // never start on another provider solely because of its session hash.
-  const assignedPeer =
-    config.crossProviderFallbackOwner === 'hermes' ? 'codex' : (stickyProvider ?? 'codex');
+  const stickyProvider = resolveStickyProvider(runtimeState, codexHomeAffinityKey);
+  // Explicit model selections take precedence over session affinity.
+  const assignedPeer = stickyProvider ?? 'codex';
   const grokWasExplicitlyRequested = isGrokRequestedModel(requestedModel);
   if (
     stickyProvider === 'glm' ||
@@ -5870,30 +5826,6 @@ export const createModelProxyHttp2Server = (config: ServiceConfig) => {
 };
 
 export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): ServiceConfig => {
-  const hermesBackendBaseUrl = env.MODEL_PROXY_HERMES_BACKEND_BASE_URL?.trim();
-  const hermesKeyFile = env.MODEL_PROXY_HERMES_BACKEND_KEY_FILE?.trim();
-  let hermesBackendAuthorization: string | undefined;
-  if (hermesBackendBaseUrl || hermesKeyFile) {
-    if (!hermesBackendBaseUrl || !hermesKeyFile) {
-      throw new Error('Hermes backend requires both a loopback URL and a private key file');
-    }
-    const endpoint = new URL(hermesBackendBaseUrl);
-    if (
-      endpoint.protocol !== 'http:' ||
-      !['127.0.0.1', '[::1]'].includes(endpoint.hostname) ||
-      endpoint.username ||
-      endpoint.password
-    ) {
-      throw new Error('Hermes credential backend must use a loopback HTTP URL');
-    }
-    const keyStat = lstatSync(hermesKeyFile);
-    if (!keyStat.isFile() || (keyStat.mode & 0o077) !== 0) {
-      throw new Error('Hermes backend key file must be a regular owner-only file');
-    }
-    const key = readFileSync(hermesKeyFile, 'utf8').trim();
-    if (!key) throw new Error('Hermes backend key file is empty');
-    hermesBackendAuthorization = `Bearer ${key}`;
-  }
   let glmFallbackApiKey = env.MODEL_PROXY_GLM_FALLBACK_API_KEY?.trim() || null;
   if (env.MODEL_PROXY_GLM_FALLBACK_API_KEY_FILE?.trim()) {
     try {
@@ -5954,10 +5886,6 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
   );
 
   return {
-    hermesBackendBaseUrl,
-    hermesBackendAuthorization,
-    crossProviderFallbackOwner:
-      env.MODEL_PROXY_CROSS_PROVIDER_FALLBACK_OWNER === 'hermes' ? 'hermes' : 'proxy',
     host: env.MODEL_PROXY_HOST?.trim() || DEFAULT_HOST,
     port: Number.parseInt(env.MODEL_PROXY_PORT || String(DEFAULT_PORT), 10),
     http2Port: Number.parseInt(env.MODEL_PROXY_HTTP2_PORT || String(DEFAULT_HTTP2_PORT), 10),

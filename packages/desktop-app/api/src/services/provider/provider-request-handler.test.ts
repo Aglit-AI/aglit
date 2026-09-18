@@ -36,7 +36,6 @@ import {
   resolveAglitPublicModelProxyAccessToken,
   resolveNativeSearchWorkspacePathForTest,
   resolveHealthyLocalCodexSignedProxy,
-  selectHermesModelProxyEnv,
   resolveOptionalProviderContextForTest,
   resolveWorkspaceRootForTest,
   resolveVisiblePendingFollowUp,
@@ -52,19 +51,6 @@ import { PathManager } from '../../utils/path-manager';
 import { appendSessionTimelineEntry } from '../chat/session-timeline-log';
 
 describe('local Codex signed proxy routing', () => {
-  it('does not let a credentialless route hide a usable signer route', () => {
-    const emptyRoute = { AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1' };
-    const signerRoute = { AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281/v1' };
-    expect(selectHermesModelProxyEnv(emptyRoute, signerRoute)).toBe(signerRoute);
-    expect(selectHermesModelProxyEnv(emptyRoute)).toBeNull();
-  });
-
-  it('preserves the preferred authenticated public route', () => {
-    const publicRoute = { AGLIT_PUBLIC_API_ACCESS_TOKEN: 'test-scoped-token' };
-    const signerRoute = { AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281/v1' };
-    expect(selectHermesModelProxyEnv(publicRoute, signerRoute)).toBe(publicRoute);
-  });
-
   it('accepts a healthy signer whose response takes 500 ms under load', async () => {
     jest.useFakeTimers();
     try {

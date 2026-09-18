@@ -9,7 +9,7 @@ import type {
   AgentScenario,
 } from './generated/tool-schemas';
 import type { OrgRole } from './roles';
-import type { HarnessId, ProviderModelSettings } from './provider-types';
+import type { ProviderModelSettings } from './provider-types';
 import type { LocalizedString } from './tools/tools';
 
 // Re-export legacy aliases for backwards compatibility
@@ -367,12 +367,6 @@ export interface AgentConfig extends Omit<
 
   /** Explicit provider/model selections for this agent. */
   providerSettings?: ProviderModelSettings;
-
-  /**
-   * When set, this agent uses the named harness instead of a provider adapter.
-   * Sibling of providerSettings, not nested inside it.
-   */
-  harness?: HarnessId;
 
   /** Current version number of the agent configuration. */
   version?: number;

@@ -119,7 +119,15 @@ components:
     EmployeeTaskHandoff:
       type: object
       description: Backend-owned presentation metadata for an assignment tool preview in web and mobile chat. Admission is distinct from task lifecycle and tool success.
-      required: [employee_id, employee_name, task_id, admission_status, estimated_duration_minutes, estimate_source]
+      required:
+        [
+          employee_id,
+          employee_name,
+          task_id,
+          admission_status,
+          estimated_duration_minutes,
+          estimate_source,
+        ]
       properties:
         manager_name:
           type: string
@@ -136,7 +144,19 @@ components:
           type: string
         admission_status:
           type: string
-          enum: [created, started, running, queued, waiting, paused, completed, failed, cancelled, unknown]
+          enum:
+            [
+              created,
+              started,
+              running,
+              queued,
+              waiting,
+              paused,
+              completed,
+              failed,
+              cancelled,
+              unknown,
+            ]
           description: Started means admitted only; running requires confirmed durable assistant execution. Active task lifecycle never implies running.
         admission_reason:
           type: string
@@ -509,9 +529,6 @@ components:
           type: object
           additionalProperties:
             $ref: '#/components/schemas/AgentToolContext'
-        harness:
-          $ref: '#/components/schemas/Harness'
-          description: When set, this agent uses the named harness instead of a provider adapter.
         orgRole:
           type: string
           enum: [ic, manager]
@@ -918,9 +935,6 @@ components:
           type: object
           additionalProperties:
             $ref: '#/components/schemas/AgentToolContext'
-        harness:
-          $ref: '#/components/schemas/Harness'
-          description: When set, this agent uses the named harness instead of a provider adapter.
         providerSettings:
           $ref: '#/components/schemas/ProviderModelSettings'
         providerModelSettings:
@@ -1039,9 +1053,6 @@ components:
           type: object
           additionalProperties:
             $ref: '#/components/schemas/AgentToolContext'
-        harness:
-          $ref: '#/components/schemas/Harness'
-          description: When set, this agent uses the named harness instead of a provider adapter.
         providerSettings:
           $ref: '#/components/schemas/ProviderModelSettings'
         providerModelSettings:
@@ -1205,74 +1216,42 @@ components:
           type: string
           format: date-time
 
-    HarnessInferenceRoute:
-      type: object
-      additionalProperties: false
-      required: [model, format]
-      properties:
-        provider:
-          type: string
-          description: Hermes runtime provider identity (for example openai-codex, xai, or custom). Credentials still come from the authenticated Aglit proxy.
-        model:
-          type: string
-          minLength: 1
-        format:
-          type: string
-          enum: [responses, chat_completions]
-
-    HarnessModelPolicy:
+    ModelPolicy:
       type: object
       additionalProperties: false
       properties:
-        provider:
-          type: string
-          description: Hermes runtime provider identity (for example openai-codex, xai, or custom). Credentials still come from the authenticated Aglit proxy.
         model:
           type: string
           minLength: 1
         reasoningEffort:
           type: string
           enum: [low, medium, high, xhigh]
-        format:
-          type: string
-          enum: [responses, chat_completions]
-        fallbacks:
-          type: array
-          items:
-            $ref: '#/components/schemas/HarnessInferenceRoute'
 
-    WorkspaceHarnessConfig:
+    WorkspaceModelConfig:
       type: object
       additionalProperties: false
-      required: [id, defaults]
-      description: Code-owned workspace runtime harness configuration with role defaults and per-agent experiment overrides. Explicit task/session settings take precedence.
+      required: [defaults]
+      description: Code-owned workspace model configuration with role defaults and per-agent experiment overrides. Explicit task/session settings take precedence.
       properties:
-        id:
-          $ref: '#/components/schemas/Harness'
         defaults:
-          $ref: '#/components/schemas/HarnessModelPolicy'
+          $ref: '#/components/schemas/ModelPolicy'
         roleDefaults:
           type: object
           additionalProperties: false
           properties:
             ic:
-              $ref: '#/components/schemas/HarnessModelPolicy'
+              $ref: '#/components/schemas/ModelPolicy'
             manager:
-              $ref: '#/components/schemas/HarnessModelPolicy'
+              $ref: '#/components/schemas/ModelPolicy'
         agentOverrides:
           type: object
           additionalProperties:
-            $ref: '#/components/schemas/HarnessModelPolicy'
-
-    Harness:
-      type: string
-      enum: [codex, hermes, long-horizon-hermes, long-horizon-codex]
-      description: Agent loop used instead of a provider adapter. When set on an agent or session, Aglit runs this harness and skips Codex/Grok adapter recovery.
+            $ref: '#/components/schemas/ModelPolicy'
 
     Provider:
       type: string
-      enum: [aglit, claude, codex, gemini, grok, hermes, qwen, copilot, ollama, mock, custom]
-      description: Supported AI providers (includes 'aglit' for smart provider routing, 'grok' for xAI Grok Build, 'hermes' for Nous Hermes Agent, 'copilot' for GitHub Copilot, 'ollama' for local models, and 'custom' for user-registered endpoints)
+      enum: [aglit, claude, codex, gemini, grok, qwen, copilot, ollama, mock, custom]
+      description: Supported AI providers (includes 'aglit' for smart provider routing, 'grok' for xAI Grok Build, 'copilot' for GitHub Copilot, 'ollama' for local models, and 'custom' for user-registered endpoints)
 
     TTSProvider:
       type: string
@@ -2063,7 +2042,18 @@ components:
     DelegatedTaskExecution:
       type: object
       additionalProperties: false
-      required: [role, managerEmployeeId, managerDeviceId, managerAgentId, employeeId, employeeDeviceId, employeeAgentId, taskId, originSessionId]
+      required:
+        [
+          role,
+          managerEmployeeId,
+          managerDeviceId,
+          managerAgentId,
+          employeeId,
+          employeeDeviceId,
+          employeeAgentId,
+          taskId,
+          originSessionId,
+        ]
       description: Read-only persisted linkage. The manager owns the canonical Task and ticket; the employee retains an execution replica with the same ID. IDs never confer authorization.
       properties:
         role:
@@ -2105,7 +2095,7 @@ components:
         complexity:
           type: string
           enum: [low, medium, high]
-          description: "Reasoning complexity, independent of urgency or task size. When omitted, inherit the existing session setting or the code-owned agent default (managers medium, individual contributors low). An explicit value overrides that default. Low: ordinary feature work or summarizing websites. Medium: difficult debugging or reasoning. High: frontier research. Split large work into bounded outcomes at every level."
+          description: 'Reasoning complexity, independent of urgency or task size. When omitted, inherit the existing session setting or the code-owned agent default (managers medium, individual contributors low). An explicit value overrides that default. Low: ordinary feature work or summarizing websites. Medium: difficult debugging or reasoning. High: frontier research. Split large work into bounded outcomes at every level.'
         schemaVersion:
           type: integer
           enum: [1]
@@ -2287,7 +2277,7 @@ components:
         complexity:
           type: string
           enum: [low, medium, high]
-          description: "Reasoning complexity, independent of urgency or task size. When omitted, inherit the existing session setting or the code-owned agent default (managers medium, individual contributors low). An explicit value overrides that default. Low: ordinary feature work or summarizing websites. Medium: difficult debugging or reasoning. High: frontier research. Split large work into bounded outcomes at every level."
+          description: 'Reasoning complexity, independent of urgency or task size. When omitted, inherit the existing session setting or the code-owned agent default (managers medium, individual contributors low). An explicit value overrides that default. Low: ordinary feature work or summarizing websites. Medium: difficult debugging or reasoning. High: frontier research. Split large work into bounded outcomes at every level.'
         name:
           type: string
         description:
@@ -2359,7 +2349,7 @@ components:
         complexity:
           type: string
           enum: [low, medium, high]
-          description: "Reasoning complexity, independent of urgency or task size. When omitted, inherit the existing session setting or the code-owned agent default (managers medium, individual contributors low). An explicit value overrides that default. Low: ordinary feature work or summarizing websites. Medium: difficult debugging or reasoning. High: frontier research. Split large work into bounded outcomes at every level."
+          description: 'Reasoning complexity, independent of urgency or task size. When omitted, inherit the existing session setting or the code-owned agent default (managers medium, individual contributors low). An explicit value overrides that default. Low: ordinary feature work or summarizing websites. Medium: difficult debugging or reasoning. High: frontier research. Split large work into bounded outcomes at every level.'
         name:
           type: string
         description:

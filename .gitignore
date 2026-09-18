@@ -337,3 +337,6 @@ deploy-*/
 
 # Local managed-deploy locks, state, and logs
 .build-locks/deploy/
+
+# Local deployment source copies
+.aglit-deploy-work/

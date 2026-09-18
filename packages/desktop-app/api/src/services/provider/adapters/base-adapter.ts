@@ -25,7 +25,6 @@ export interface SanitizeArgsOptions {
   useStdinForPrompt?: boolean;
   codexResumeSessionId?: string | null;
   grokResumeSessionId?: string | null;
-  hermesResumeSessionId?: string | null;
   hermesContinueName?: string | null;
   /** Session directory used to write Grok GROK_HOME AGENTS.md / rules. */
   grokSessionPath?: string | null;

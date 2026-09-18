@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { assertLongHorizonRoleCall } from '../services/harness/long-horizon-hermes/role-policy';
 
 /**
  * Standalone MCP Server for Claude Desktop Integration
@@ -19,7 +18,7 @@ import {
 import type { AgentToolContext, ExtendedJSONSchema, P1Agent_GetOutput } from '@aglit-ai/types';
 import { getToolSchema } from '@aglit-ai/types';
 import { exactActionSchema } from './mcp-exact-action-schema';
-import { getRoleToolActions, resolveOrgRole } from '../../../../types/src/roles';
+import { getRoleToolActions, resolveOrgRole } from '@aglit-ai/types';
 import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types/tool-types';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -1302,14 +1301,7 @@ function setupMCPHandlers(server: Server) {
             : ['x_aglit_ai_tool_reason'],
         };
         const exactSchemas = getToolSchema(stableId)?.actionInputSchemas;
-        const catalogActions = listSchemaActionNames(actionFilteredSchema).filter(action => {
-          try {
-            assertLongHorizonRoleCall(process.env.AGLIT_LONG_HORIZON_ROLE, stableId, { action });
-            return true;
-          } catch {
-            return false;
-          }
-        });
+        const catalogActions = listSchemaActionNames(actionFilteredSchema);
         const exactActions = exactSchemas
           ? catalogActions.filter(action => !!exactSchemas[action])
           : [];
@@ -1406,7 +1398,6 @@ function setupMCPHandlers(server: Server) {
           args.action = expanded.action;
         }
         if (deployCanary) assertDeployCanaryCall(toolId, args, expanded?.action);
-        assertLongHorizonRoleCall(process.env.AGLIT_LONG_HORIZON_ROLE, toolId, args);
         const buildFriendlyReason = (toolName: string, toolArgs: Record<string, any>): string => {
           const action = typeof toolArgs.action === 'string' ? toolArgs.action.toLowerCase() : '';
           const normalized = toolName.toLowerCase();

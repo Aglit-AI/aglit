@@ -1,7 +1,7 @@
 import type { EmployeeDeviceAssignment } from '@aglit-ai/types/device-registration';
 import type {
   AgentConfig,
-  WorkspaceHarnessConfig,
+  WorkspaceModelConfig,
   AglitWidgetDefinition,
   BrowserProfile,
   CustomToolRecordDef,
@@ -41,6 +41,6 @@ export interface AglitRepoPackageManifest {
   primaryAssistantAgentId: string;
   primaryAssistantName: string;
   primaryAssistantShortDescription?: string;
-  runtime?: { harness?: WorkspaceHarnessConfig };
+  runtime?: { models?: WorkspaceModelConfig };
   resources: AglitRepoResources;
 }

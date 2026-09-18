@@ -5,36 +5,8 @@ import type { Provider, ProviderModelSettings } from './generated/tool-schemas';
 // Re-export for backwards compatibility with direct imports from provider-types
 export type { Provider, ProviderModelSettings };
 
-export type WorkspaceHarnessConfig = components['schemas']['WorkspaceHarnessConfig'];
-export type HarnessModelPolicy = components['schemas']['HarnessModelPolicy'];
-
-export const HARNESS_IDS = [
-  'codex',
-  'hermes',
-  'long-horizon-hermes',
-  'long-horizon-codex',
-] as const;
-export type HarnessId = (typeof HARNESS_IDS)[number];
-export const DEFAULT_HARNESS_ID: HarnessId = 'hermes';
-
-export const isHarnessId = (value: unknown): value is HarnessId =>
-  typeof value === 'string' && (HARNESS_IDS as readonly string[]).includes(value);
-
-export const resolveHarnessId = (...candidates: unknown[]): HarnessId | null => {
-  for (const candidate of candidates) {
-    if (isHarnessId(candidate)) {
-      return candidate;
-    }
-    if (!candidate || typeof candidate !== 'object') {
-      continue;
-    }
-    const record = candidate as { harness?: unknown };
-    if (isHarnessId(record.harness)) {
-      return record.harness;
-    }
-  }
-  return null;
-};
+export type WorkspaceModelConfig = components['schemas']['WorkspaceModelConfig'];
+export type ModelPolicy = components['schemas']['ModelPolicy'];
 
 export interface ProviderModelInfo {
   id: string;
@@ -65,7 +37,7 @@ export function normalizeProviderReasoningEffort(
     : null;
 }
 
-export type AglitRouteTarget = Exclude<Provider, 'aglit' | 'mock' | 'custom' | 'hermes'>;
+export type AglitRouteTarget = Exclude<Provider, 'aglit' | 'mock' | 'custom'>;
 
 export const AGLIT_ROUTABLE_PROVIDERS: AglitRouteTarget[] = [
   'claude',
@@ -222,17 +194,6 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
       isDefaultVision: true,
     },
     { id: 'grok-4.5', name: 'grok-4.5', supportsVision: true },
-  ],
-  hermes: [
-    {
-      id: DEFAULT_AGLIT_MODEL,
-      name: DEFAULT_AGLIT_MODEL,
-      supportsVision: true,
-      isDefault: true,
-      isDefaultVision: true,
-    },
-    { id: 'grok-4.6', name: 'grok-4.6', supportsVision: true },
-    { id: 'glm-5.3-flash-cloudflare', name: 'glm-5.3-flash-cloudflare', supportsVision: true },
   ],
   gemini: [
     {
@@ -784,7 +745,6 @@ export const PROVIDER_LOGO_FILES: Record<Provider, string> = {
   codex: 'chat-gpt.png',
   gemini: 'google.png',
   grok: 'grok.png',
-  hermes: 'logo.png',
   qwen: 'qwen.png',
   copilot: 'copilot.png',
   ollama: 'ollama.png',
@@ -829,9 +789,6 @@ export function normalizeProviderInput(value?: string | null): Provider | null {
   if (lower === 'grok' || lower === 'xai' || lower === 'x.ai') {
     return 'grok';
   }
-  if (lower === 'hermes' || lower === 'nous' || lower === 'nous-hermes') {
-    return 'hermes';
-  }
   if (lower === 'qwen' || lower === 'tongyi') {
     return 'qwen';
   }
@@ -867,8 +824,6 @@ export function providerDisplayLabel(provider: Provider | null | undefined): str
       return 'Google';
     case 'grok':
       return 'xAI Grok';
-    case 'hermes':
-      return 'Hermes';
     case 'qwen':
       return 'Qwen';
     case 'copilot':

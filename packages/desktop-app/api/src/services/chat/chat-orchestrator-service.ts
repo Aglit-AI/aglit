@@ -208,7 +208,6 @@ import {
   GrokAdapter,
   resolveGrokAglitProxyConfig,
 } from '../provider/adapters/grok-adapter';
-import { HermesAdapter } from '../provider/adapters/hermes-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
 import { OllamaAdapter } from '../provider/adapters/ollama-adapter';
 import { QwenAdapter } from '../provider/adapters/qwen-adapter';
@@ -219,9 +218,7 @@ import {
   findDeferredToolExecutionHints,
 } from '../tool/deferred-tool-execution-hints';
 
-export type HarnessId = Provider;
-/** @deprecated Use HarnessId. LLM runtime id, not TTS/OAuth/tool providers. */
-export type ProviderIdentifier = HarnessId;
+export type ProviderIdentifier = Provider;
 export type { ActiveSessionSnapshot };
 
 export interface ProviderInvocationRequest {
@@ -264,7 +261,6 @@ export interface ProviderInvocationRequest {
   isSubInvocation?: boolean;
   codexResumeSessionId?: string | null;
   grokResumeSessionId?: string | null;
-  hermesResumeSessionId?: string | null;
 }
 
 export interface ProviderInvocationHandle {
@@ -6051,7 +6047,6 @@ export class ChatOrchestratorService {
   private readonly claudeAdapter: ClaudeAdapter;
   private readonly geminiAdapter: GeminiAdapter;
   private readonly grokAdapter: GrokAdapter;
-  private readonly hermesAdapter: HermesAdapter;
   private readonly qwenAdapter: QwenAdapter;
   private readonly copilotAdapter: CopilotAdapter;
   private readonly mockAdapter: MockAdapter;
@@ -6069,7 +6064,6 @@ export class ChatOrchestratorService {
     this.claudeAdapter = new ClaudeAdapter();
     this.geminiAdapter = new GeminiAdapter();
     this.grokAdapter = new GrokAdapter();
-    this.hermesAdapter = new HermesAdapter();
     this.qwenAdapter = new QwenAdapter();
     this.copilotAdapter = new CopilotAdapter();
     this.mockAdapter = new MockAdapter();
@@ -6086,8 +6080,6 @@ export class ChatOrchestratorService {
         return this.geminiAdapter;
       case 'grok':
         return this.grokAdapter;
-      case 'hermes':
-        return this.hermesAdapter;
       case 'qwen':
         return this.qwenAdapter;
       case 'copilot':
@@ -6507,10 +6499,6 @@ export class ChatOrchestratorService {
           finalProviderArgs = finalProviderArgs.filter(arg => arg !== '--aglit-disable-tools');
           finalProviderArgs.push('--aglit-disable-tools');
           break;
-        case 'hermes':
-          finalProviderArgs = finalProviderArgs.filter(arg => arg !== '--aglit-disable-tools');
-          finalProviderArgs.push('--aglit-disable-tools');
-          break;
         // Gemini is handled separately below with --allowed-mcp-server-names
         default:
           break;
@@ -6529,10 +6517,8 @@ export class ChatOrchestratorService {
       useStdinForPrompt,
       codexResumeSessionId: provider === 'codex' ? request.codexResumeSessionId : null,
       grokResumeSessionId: provider === 'grok' ? request.grokResumeSessionId : null,
-      hermesResumeSessionId: provider === 'hermes' ? request.hermesResumeSessionId : null,
       grokSessionPath: provider === 'grok' ? sessionPath : null,
-      developerInstructions:
-        provider === 'grok' || provider === 'hermes' ? request.developerInstructions : null,
+      developerInstructions: provider === 'grok' ? request.developerInstructions : null,
     });
     let promptStdinContent: string | null = null;
     if (useStdinForPrompt) {
@@ -6595,10 +6581,6 @@ export class ChatOrchestratorService {
         case 'grok':
           invocationEnv.XAI_MODEL = requestedModel;
           invocationEnv.GROK_MODEL = requestedModel;
-          break;
-        case 'hermes':
-          invocationEnv.HERMES_INFERENCE_MODEL = requestedModel;
-          invocationEnv.OPENAI_MODEL = requestedModel;
           break;
         default:
           break;
@@ -6665,12 +6647,6 @@ export class ChatOrchestratorService {
         delete hostEnv.GROK_MODELS_BASE_URL;
         delete hostEnv.GROK_CODE_XAI_API_KEY;
       }
-    }
-    if (provider === 'hermes') {
-      hostEnv.HERMES_HOME = path.join(sessionPath, '.hermes-home');
-      hostEnv.ORIG_HOME = hostHomeDir;
-      hostEnv.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL =
-        hostEnv.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://app.aglit.ai/api/models/v1';
     }
     endBuildEnv();
 
@@ -6755,9 +6731,6 @@ export class ChatOrchestratorService {
     }
     if (request.disableTools && provider === 'grok') {
       configEnv.AGLIT_GROK_DISABLE_TOOLS = '1';
-    }
-    if (request.disableTools && provider === 'hermes') {
-      configEnv.AGLIT_HERMES_DISABLE_TOOLS = '1';
     }
     if (provider === 'grok') {
       if (resolveGrokAglitProxyConfig(configEnv)) {

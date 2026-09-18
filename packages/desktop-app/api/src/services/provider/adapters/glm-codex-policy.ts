@@ -1,4 +1,4 @@
-/** GLM uses Codex until the Hermes integration is ready for another evaluation. */
+/** GLM models use the Codex provider transport. */
 export const isGlmModel = (model: unknown): boolean =>
   typeof model === 'string' && /^(?:@cf\/zai-org\/)?glm-/i.test(model.trim());
 

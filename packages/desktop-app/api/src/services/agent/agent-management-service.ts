@@ -22,7 +22,6 @@ import {
   ALWAYS_ENABLED_TOOL_IDS,
   CallToolResult,
   CARTESIA_VOICE_AGENT_VOICE_IDS,
-  DEFAULT_HARNESS_ID,
   DEFAULT_TTS_MODEL,
   DEFAULT_TTS_PROVIDER,
   DEFAULT_TTS_VOICE,
@@ -1609,6 +1608,12 @@ export class AgentManagementService {
   }
 
   private async applySystemModel(agent: AgentConfig): Promise<AgentConfig> {
+    // Historical persisted records may carry the retired selector. Never expose it.
+    agent = { ...agent };
+    delete (agent as AgentConfig & Record<string, unknown>)['harness'];
+    if ((agent.providerSettings?.chatProvider as string | undefined) === 'hermes') {
+      agent.providerSettings = { ...agent.providerSettings, chatProvider: 'codex' };
+    }
     const hasExplicitModel =
       typeof agent.providerSettings?.chatModel === 'string' &&
       agent.providerSettings.chatModel.trim().length > 0 &&
@@ -1633,7 +1638,6 @@ export class AgentManagementService {
         if (defaultModel) {
           return {
             ...agent,
-            harness: agent.harness ?? DEFAULT_HARNESS_ID,
             providerSettings: {
               ...(agent.providerSettings ?? {}),
               chatModel: defaultModel,
@@ -1648,7 +1652,7 @@ export class AgentManagementService {
       }
     }
 
-    return agent.harness ? agent : { ...agent, harness: DEFAULT_HARNESS_ID };
+    return agent;
   }
 
   private normalizeTimeoutSeconds(value: unknown): number | null | undefined {
