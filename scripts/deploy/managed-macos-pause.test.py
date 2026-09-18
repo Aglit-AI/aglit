@@ -18,7 +18,7 @@ class ManagedPauseTest(unittest.TestCase):
                 plist.parent.mkdir(parents=True)
                 plist.touch()
                 mock = home / 'launchctl'
-                mock.write_text("#!/bin/sh\nif [ \"$1\" = print-disabled ]; then printf '\"ai.aglit.desktop.managed\" => disabled\\n'; exit 0; fi\nprintf '%s\\n' \"$1\" >> \"$HOME/unexpected-launchctl\"\nexit 1\n")
+                mock.write_text("#!/bin/sh\nif [ \"$1\" = print-disabled ]; then printf '\"ai.aglit.desktop.managed\" => true\\n'; exit 0; fi\nprintf '%s\\n' \"$1\" >> \"$HOME/unexpected-launchctl\"\nexit 1\n")
                 mock.chmod(0o755)
                 result = subprocess.run(['/bin/sh'], input=watchdog.replace('{{', '{').replace('}}', '}'), text=True, capture_output=True, env={**os.environ, 'HOME': root, 'PATH': root + ':' + os.environ['PATH']})
                 self.assertEqual(result.returncode, 0, result.stderr)

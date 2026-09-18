@@ -6276,7 +6276,7 @@ if [ ! -f "$plist" ]; then
   audit "managed plist missing; cannot recover supervisor"
   exit 0
 fi
-if launchctl print-disabled "gui/$uid" 2>/dev/null | /usr/bin/grep -F "\"$label\" => disabled" >/dev/null 2>&1; then
+if launchctl print-disabled "gui/$uid" 2>/dev/null | /usr/bin/grep -E "\"$label\" => (true|disabled)" >/dev/null 2>&1; then
   audit "managed LaunchAgent intentionally disabled; preserving pause"
   exit 0
 fi
@@ -11565,7 +11565,7 @@ if [ ! -f "$plist" ]; then
   audit "managed plist missing; cannot recover supervisor"
   exit 0
 fi
-if launchctl print-disabled "gui/$uid" 2>/dev/null | /usr/bin/grep -F "\"$label\" => disabled" >/dev/null 2>&1; then
+if launchctl print-disabled "gui/$uid" 2>/dev/null | /usr/bin/grep -E "\"$label\" => (true|disabled)" >/dev/null 2>&1; then
   audit "managed LaunchAgent intentionally disabled; preserving pause"
   exit 0
 fi
