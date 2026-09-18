@@ -20,6 +20,25 @@ SUBDOMAIN_WORKER_PORT="${AGLIT_LOCAL_SUBDOMAIN_UPSTREAM_PORT:-8789}"
 DEV_STACK_LOCK_DIR="${TMPDIR:-/tmp}/aglit-ai-public-api-dev.lock"
 DEV_STACK_LOCK_OWNER="$DEV_STACK_LOCK_DIR/owner-pid"
 DEV_STACK_LOCK_OWNED=0
+# Optional explicit physical-device ingress; never open a default listener.
+DEVICE_PROXY_CONFIG="$(node "$PROJECT_ROOT/scripts/dev/local-aglit-dev-device-proxy-config.js")"
+DEVICE_PROXY_ENABLED=0
+DEVICE_PROXY_ONLY=0
+case "${1:-}" in
+  '') ;;
+  --device-proxy-only) DEVICE_PROXY_ONLY=1 ;;
+  *) echo 'Unknown Public API stack option' >&2; exit 1 ;;
+esac
+if (( $# > 1 )); then echo 'Unexpected Public API stack arguments' >&2; exit 1; fi
+if [[ "$DEVICE_PROXY_CONFIG" != "disabled" ]]; then
+  read -r DEVICE_PROXY_HOST DEVICE_PROXY_PORT DEVICE_PROXY_PEER DEVICE_PROXY_UPSTREAM <<< "$DEVICE_PROXY_CONFIG"
+  DEVICE_PROXY_ENABLED=1
+fi
+if [[ "$DEVICE_PROXY_ONLY" == "1" ]]; then
+  if [[ "$DEVICE_PROXY_ENABLED" != "1" ]]; then echo 'Proxy-only supervisor requires explicit device ingress configuration' >&2; exit 1; fi
+  DEV_STACK_LOCK_DIR="${TMPDIR:-/tmp}/aglit-ai-device-proxy-${DEVICE_PROXY_PORT}.lock"
+  DEV_STACK_LOCK_OWNER="$DEV_STACK_LOCK_DIR/owner-pid"
+fi
 
 is_port_listening() {
   lsof -tiTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
@@ -32,7 +51,14 @@ is_public_api_stack_healthy() {
 }
 
 is_requested_stack_healthy() {
+  if [[ "$DEVICE_PROXY_ONLY" == "1" ]]; then
+    node "$PROJECT_ROOT/scripts/dev/local-aglit-dev-device-proxy-config.js" --check
+    return $?
+  fi
   is_public_api_stack_healthy || return 1
+  if [[ "$DEVICE_PROXY_ENABLED" == "1" ]]; then
+    node "$PROJECT_ROOT/scripts/dev/local-aglit-dev-device-proxy-config.js" --check || return 1
+  fi
   if [[ "${AGLIT_PUBLIC_API_DEV_WITH_MODEL_PROXY:-1}" == "1" ]]; then
     is_port_listening "$MODEL_PROXY_PORT" || return 1
   fi
@@ -108,7 +134,7 @@ stop_owned_tree() {
   kill -TERM "$pid" 2>/dev/null || true
 }
 
-supervise_service() (
+supervise_service() {
   local service="$1" child_pid="" status=0
   shift
   trap 'if [[ -n "$child_pid" ]]; then stop_owned_tree "$child_pid"; wait "$child_pid" 2>/dev/null || true; fi; exit 0' INT TERM HUP
@@ -120,6 +146,12 @@ supervise_service() (
       if node -e 'const fs=require("fs");try {const lock=JSON.parse(fs.readFileSync(".dev-locks/public-api-dev.lock.json","utf8"));process.kill(lock.pid,0)} catch {process.exit(1)}'; then
         sleep 2
         continue
+      fi
+    elif [[ "$service" == "device-proxy" ]]; then
+      # A foreign listener is never silently adopted as a trusted ingress.
+      if is_port_listening "$DEVICE_PROXY_PORT"; then
+        echo "Device proxy port is already occupied; refusing to adopt its owner." >&2
+        exit 1
       fi
     elif is_port_listening "$MODEL_PROXY_PORT"; then
       sleep 2
@@ -134,7 +166,7 @@ supervise_service() (
     echo "[$(date -u +%FT%TZ)] $service exited ($status); retrying in 2s." >&2
     sleep 2
   done
-)
+}
 
 supervisor_pids=()
 stop_stack() {
@@ -145,10 +177,17 @@ stop_stack() {
 trap 'stop_stack; exit 130' INT
 trap 'stop_stack; exit 143' TERM HUP
 
-supervise_service public-api pnpm --filter @aglit-ai/public-api run dev &
-supervisor_pids+=("$!")
-if [[ "${AGLIT_PUBLIC_API_DEV_WITH_MODEL_PROXY:-1}" == "1" ]]; then
+if [[ "$DEVICE_PROXY_ONLY" != "1" ]]; then
+  supervise_service public-api pnpm --filter @aglit-ai/public-api run dev &
+  supervisor_pids+=("$!")
+fi
+if [[ "$DEVICE_PROXY_ONLY" != "1" && "${AGLIT_PUBLIC_API_DEV_WITH_MODEL_PROXY:-1}" == "1" ]]; then
   supervise_service model-proxy pnpm exec tsx packages/model-proxy-service/src/server.ts &
   supervisor_pids+=("$!")
 fi
+if [[ "$DEVICE_PROXY_ENABLED" == "1" ]]; then
+  supervise_service device-proxy node scripts/dev/local-aglit-dev-device-proxy.js "$DEVICE_PROXY_HOST" "$DEVICE_PROXY_PORT" "$DEVICE_PROXY_PEER" "$DEVICE_PROXY_UPSTREAM" &
+  supervisor_pids+=("$!")
+fi
+
 wait

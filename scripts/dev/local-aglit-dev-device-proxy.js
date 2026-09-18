@@ -38,7 +38,7 @@ function createDeviceProxy({ listenHost, port, deviceAddress, upstreamPort, obse
       return;
     }
     observe({ event: 'pac', peer: req.socket.remoteAddress });
-    res.writeHead(200, { 'Content-Type': 'application/x-ns-proxy-autoconfig', 'Cache-Control': 'no-store' });
+    res.writeHead(200, { 'Content-Type': 'application/x-ns-proxy-autoconfig', 'Cache-Control': 'no-store', 'X-Aglit-Device-Proxy-Peer': deviceAddress });
     res.end(pac);
   });
   server.on('connection', socket => {
