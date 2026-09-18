@@ -3498,7 +3498,7 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
                     f'{type(exc).__name__}: {probe_detail[:300]}; falling back to tart exec',
                     file=sys.stderr,
                 )
-    return run(tart_command, timeout=timeout)
+    return run_tart_once()
 
 
 def guest_deploy_lock_dir(slug):
@@ -4559,6 +4559,42 @@ def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):
     output = result.stdout.decode('utf-8', errors='replace').strip()
     print(f'managed macOS TCC repair for {vm_name}: {output}')
 
+def sanitized_deploy_failure(exc):
+    # Never echo run()'s command/encoded script, environment, or arbitrary response body.
+    detail = str(exc)
+    labels = []
+    for needle, label in (
+        ('Cannot find module', 'packaged SDK module resolution failed'),
+        ('Candidate packaged SDK could not load', 'candidate packaged SDK could not load'),
+        ('Permission denied', 'transport authentication denied'),
+        ('Connection refused', 'transport connection refused'),
+        ('invalid_generation_lifecycle_request', 'invalid generation lifecycle request'),
+        ('timed out', 'operation timed out'),
+    ):
+        if needle in detail:
+            labels.append(label)
+    for code in (400, 401, 403, 404, 409, 500, 502, 503, 504):
+        if f'status={code}' in detail or f'HTTP Error {code}:' in detail:
+            labels.append(f'HTTP {code}')
+    return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
+
+
+def promotion_submission_is_recorded(vm_name, remote_port, generation_id):
+    # A transport attempt alone does not prove that the candidate was ever created.
+    # Unknown control state must preserve owners/bundles and never trigger recovery mutations.
+    if not generation_id:
+        return False
+    try:
+        status = supervisor_status(vm_name, remote_port)
+        supervisor = (status or {}).get('supervisor') or {}
+        generations = supervisor.get('generations')
+        return supervisor.get('activeGenerationId') == generation_id or (
+            isinstance(generations, dict) and isinstance(generations.get(generation_id), dict)
+        )
+    except Exception:
+        return False
+
+
 def generation_promotion_payload(app_path, generation_id):
     if allow_active_webrtc_promotion or skip_desktop_capture_ready_gate:
         raise RuntimeError('managed lifecycle does not support interrupting promotion or skipping capture readiness')
@@ -4799,6 +4835,7 @@ if not success and last_err:
         # Promotion consumes the staged path. Recover by reading exact generation state,
         # never by resubmitting the mutation through a second transport.
         allow_tart_fallback=False,
+        preflight_transport=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
 
@@ -7208,6 +7245,17 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                 'elapsedMs': elapsed_ms,
             })
         except Exception as exc:
+            failure_summary = sanitized_deploy_failure(exc)
+            print(f'guest deploy original failure for {vm_name}: {failure_summary}', file=sys.stderr, flush=True)
+            if supervised_promote_attempted and not promotion_submission_is_recorded(
+                vm_name, supervisor_port, requested_generation_id
+            ):
+                print('requested generation submission is absent or unknown; preserving controller, '
+                      'runtime owners, and staged bundles without recovery', file=sys.stderr, flush=True)
+                if guest_lock_acquired:
+                    release_guest_deploy_lock(vm_name, slug)
+                    guest_lock_acquired = False
+                raise SystemExit(f'guest deploy failed before recorded promotion: {failure_summary}') from None
             if asar_backup:
                 try:
                     rollback_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
@@ -8730,7 +8778,7 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
                     f'{type(exc).__name__}: {probe_detail[:300]}; falling back to tart exec',
                     file=sys.stderr,
                 )
-    return run(tart_command, timeout=timeout)
+    return run_tart_once()
 
 
 def guest_deploy_lock_dir(slug):
@@ -9787,6 +9835,42 @@ def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):
     output = result.stdout.decode('utf-8', errors='replace').strip()
     print(f'managed macOS TCC repair for {vm_name}: {output}')
 
+def sanitized_deploy_failure(exc):
+    # Never echo run()'s command/encoded script, environment, or arbitrary response body.
+    detail = str(exc)
+    labels = []
+    for needle, label in (
+        ('Cannot find module', 'packaged SDK module resolution failed'),
+        ('Candidate packaged SDK could not load', 'candidate packaged SDK could not load'),
+        ('Permission denied', 'transport authentication denied'),
+        ('Connection refused', 'transport connection refused'),
+        ('invalid_generation_lifecycle_request', 'invalid generation lifecycle request'),
+        ('timed out', 'operation timed out'),
+    ):
+        if needle in detail:
+            labels.append(label)
+    for code in (400, 401, 403, 404, 409, 500, 502, 503, 504):
+        if f'status={code}' in detail or f'HTTP Error {code}:' in detail:
+            labels.append(f'HTTP {code}')
+    return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
+
+
+def promotion_submission_is_recorded(vm_name, remote_port, generation_id):
+    # A transport attempt alone does not prove that the candidate was ever created.
+    # Unknown control state must preserve owners/bundles and never trigger recovery mutations.
+    if not generation_id:
+        return False
+    try:
+        status = supervisor_status(vm_name, remote_port)
+        supervisor = (status or {}).get('supervisor') or {}
+        generations = supervisor.get('generations')
+        return supervisor.get('activeGenerationId') == generation_id or (
+            isinstance(generations, dict) and isinstance(generations.get(generation_id), dict)
+        )
+    except Exception:
+        return False
+
+
 def generation_promotion_payload(app_path, generation_id):
     if allow_active_webrtc_promotion or skip_desktop_capture_ready_gate:
         raise RuntimeError('managed lifecycle does not support interrupting promotion or skipping capture readiness')
@@ -10026,6 +10110,7 @@ if not success and last_err:
         # Promotion consumes the staged path. Recover by reading exact generation state,
         # never by resubmitting the mutation through a second transport.
         allow_tart_fallback=False,
+        preflight_transport=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
 
@@ -12420,6 +12505,17 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                 'elapsedMs': elapsed_ms,
             })
         except Exception as exc:
+            failure_summary = sanitized_deploy_failure(exc)
+            print(f'guest deploy original failure for {vm_name}: {failure_summary}', file=sys.stderr, flush=True)
+            if supervised_promote_attempted and not promotion_submission_is_recorded(
+                vm_name, supervisor_port, requested_generation_id
+            ):
+                print('requested generation submission is absent or unknown; preserving controller, '
+                      'runtime owners, and staged bundles without recovery', file=sys.stderr, flush=True)
+                if guest_lock_acquired:
+                    release_guest_deploy_lock(vm_name, slug)
+                    guest_lock_acquired = False
+                raise SystemExit(f'guest deploy failed before recorded promotion: {failure_summary}') from None
             if asar_backup:
                 try:
                     rollback_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
