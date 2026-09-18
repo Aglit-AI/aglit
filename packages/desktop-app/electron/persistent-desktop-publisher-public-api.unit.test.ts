@@ -37,16 +37,30 @@ describe('resolvePersistentPublisherPublicApiBaseUrl', () => {
     ).resolves.toBe('https://app.aglit.ai');
   });
 
-  it('always uses app.aglit.dev in development', async () => {
+  it('preserves the verified HTTPS callback origin in development', async () => {
     process.env.AGLIT_RUNTIME_MODE = 'development';
     delete process.env.AGLIT_IS_PACKAGED;
-
     await expect(
       resolvePersistentPublisherPublicApiBaseUrl(
         'https://app.aglit.ai',
         fetch,
-        'http://127.0.0.1:8787'
+        'https://app.aglit.dev'
       )
-    ).resolves.toBe('https://app.aglit.dev');
+    ).resolves.toBe('https://app.aglit.dev/');
+  });
+
+  it('rejects invalid signed callback origins instead of silently rerouting', async () => {
+    process.env.AGLIT_RUNTIME_MODE = 'development';
+    delete process.env.AGLIT_IS_PACKAGED;
+    for (const origin of [
+      'http://127.0.0.1:8787',
+      'https://app.aglit.dev/path',
+      'https://user:allen@aglit.ai',
+      'https://app.aglit.dev/?query=1',
+    ]) {
+      await expect(
+        resolvePersistentPublisherPublicApiBaseUrl('https://app.aglit.dev', fetch, origin)
+      ).rejects.toThrow('Persistent publisher public API origin must be HTTPS');
+    }
   });
 });
