@@ -123,6 +123,7 @@ type Variables = {
   authContext?: AuthContext;
   sessionId?: string | null;
   sessionCsrfToken?: string | null;
+  verifiedSessionCookieValue?: string | null;
 };
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
@@ -2855,13 +2856,18 @@ const extractBearerToken = (c: WorkerContext): string | null => {
 const setAuthenticatedContext = (
   c: WorkerContext,
   authContext: AuthContext,
-  session: { sessionId?: string | null; csrfToken?: string | null } = {}
+  session: {
+    sessionId?: string | null;
+    csrfToken?: string | null;
+    cookieValue?: string | null;
+  } = {}
 ) => {
   c.set('authenticatedActor', authContext.actor);
   c.set('authenticatedUser', authContext.subject);
   c.set('authContext', authContext);
   c.set('sessionId', session.sessionId ?? null);
   c.set('sessionCsrfToken', session.csrfToken ?? null);
+  c.set('verifiedSessionCookieValue', session.cookieValue ?? null);
 };
 
 const resolveSpoofActorSession = async (
@@ -3264,7 +3270,11 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
           isImpersonating: false,
           source: 'session',
         },
-        { sessionId: publicSessionId, csrfToken: session.csrfToken }
+        {
+          sessionId: publicSessionId,
+          csrfToken: session.csrfToken,
+          cookieValue: authService.toSessionCookieValue(session),
+        }
       );
 
       await next();
@@ -6087,6 +6097,25 @@ app.get('/me', requireAuth, async c => {
       );
       c.set('sessionCsrfToken', session.csrfToken);
     }
+  }
+
+  // Restored browser sessions may authenticate through the public session header
+  // while the host cookie is absent. Reuse that already-validated session for
+  // WebSocket authentication; do not create another session or repeat a KV lookup.
+  const verifiedSessionCookieValue = c.get('verifiedSessionCookieValue');
+  if (
+    authContext?.source === 'session' &&
+    !authContext.isImpersonating &&
+    verifiedSessionCookieValue &&
+    c.req.header('Sec-Fetch-Site') === 'same-origin' &&
+    isSecureRequest(c.req.url)
+  ) {
+    const authService = c.get('authService') as AuthorizationService;
+    c.header(
+      'Set-Cookie',
+      `${authService.getSessionCookieName()}=${verifiedSessionCookieValue}; ${authService.getSecureCookieOptions({ secure: true, sameSite: 'Lax' })}`,
+      { append: true }
+    );
   }
 
   // A readable CSRF cookie can be evicted or left stale independently of the

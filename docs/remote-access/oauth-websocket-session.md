@@ -6,6 +6,8 @@ The consolidated OAuth identity must remain OAuth when Realtime handlers consume
 
 For a same-origin HTTPS browser request to `/api/users/me`, a validated, non-impersonated OAuth identity is exchanged for the normal signed HttpOnly host session and its readable CSRF cookie. The registered user ID must match the authenticated identity. Cross-site requests, native requests without Fetch Metadata, model identities, and impersonation do not establish this browser session.
 
+A restored same-origin HTTPS browser may authenticate with its validated public-session header while the host cookie is missing. `/api/users/me` reissues the signed cookie from that verified session without creating another session or repeating the session lookup. Cross-site requests and impersonated identities do not receive this handoff.
+
 ```mermaid
 sequenceDiagram
     Browser->>API: GET /api/users/me with OAuth authorization

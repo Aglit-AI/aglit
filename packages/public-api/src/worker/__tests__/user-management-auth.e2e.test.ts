@@ -436,6 +436,40 @@ describe('User management auth routes', () => {
     }
   );
 
+  it.each(['same-origin', 'cross-site', undefined])(
+    'restores a cookie from a verified session header only for same-origin browsers (%s)',
+    async site => {
+      authState.session = {
+        sessionId: 'restored-session',
+        userId: 'user-123',
+        email: 'user@example.com',
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        isValid: true,
+        csrfToken: 'csrf-token',
+      };
+      const response = await app.request(
+        'https://app.aglit.ai/me',
+        {
+          headers: {
+            'x-aglit-public-chat-session': 'restored-session',
+            ...(site ? { 'Sec-Fetch-Site': site } : {}),
+          },
+        },
+        createEnv()
+      );
+      expect(response.status).toBe(200);
+      expect(mockAuthService.createSession).not.toHaveBeenCalled();
+      const cookies = response.headers.get('Set-Cookie') || '';
+      if (site === 'same-origin') {
+        expect(cookies).toContain('aglit_session_id=restored-session');
+        expect(cookies).toContain('HttpOnly');
+      } else {
+        expect(cookies).not.toContain('aglit_session_id=');
+      }
+    }
+  );
+
   it('rejects requests without authentication', async () => {
     const response = await app.request('/me', { method: 'GET' }, createEnv());
 
