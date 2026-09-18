@@ -6,7 +6,8 @@ const fs = require('fs');
 const path = require('path');
 
 const packageDir = path.resolve(__dirname, '..');
-const distDesktopDir = path.join(packageDir, 'dist-electron', 'desktop-app');
+const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
+const distDesktopDir = path.join(resolveElectronDistDir({ packageDir }), 'desktop-app');
 const distUiDir = path.join(packageDir, 'dist');
 const outputPath = path.join(distDesktopDir, 'build-info.json');
 
