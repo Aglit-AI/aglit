@@ -981,11 +981,41 @@ try {
 
   function Assert-ManagedWindowsColdRefreshIdle {
     param($Status, $Expected, [hashtable]$Headers)
-    if ($Status.success -ne $true -or $Status.supervisor.activeGenerationId -cne $Expected.supervisor.activeGenerationId -or
-        $Status.supervisor.process.pid -ne $Expected.supervisor.process.pid -or
-        $Status.supervisor.process.buildInfo.supervisorFingerprint -cne $Expected.supervisor.process.buildInfo.supervisorFingerprint -or
-        $Status.supervisor.revision -ne $Expected.supervisor.revision) {
-      throw 'Windows controller refresh snapshot changed; serving work preserved.'
+    function Get-ControllerOwnershipSnapshot($Snapshot) {
+      $owner = $Snapshot.supervisor.process
+      $publisherOwner = $Snapshot.supervisor.persistentPublisher
+      if ($Snapshot.success -ne $true -or
+          [string]::IsNullOrWhiteSpace([string]$Snapshot.supervisor.activeGenerationId) -or
+          -not ($owner.pid -is [int] -or $owner.pid -is [long]) -or $owner.pid -lt 1 -or
+          [string]::IsNullOrWhiteSpace([string]$owner.appPath) -or
+          [string]::IsNullOrWhiteSpace([string]$owner.buildInfo.supervisorFingerprint) -or
+          -not ($publisherOwner.pid -is [int] -or $publisherOwner.pid -is [long]) -or $publisherOwner.pid -lt 1 -or
+          [string]::IsNullOrWhiteSpace([string]$publisherOwner.fingerprint) -or
+          $null -eq $Snapshot.supervisor.generations) {
+        throw 'Windows controller refresh has missing ownership identities.'
+      }
+      $topology = @($Snapshot.supervisor.generations.PSObject.Properties | Sort-Object Name -CaseSensitive | ForEach-Object {
+        $generation = $_.Value
+        if ([string]::IsNullOrWhiteSpace($_.Name) -or
+            -not ($generation.pid -is [int] -or $generation.pid -is [long]) -or $generation.pid -lt 1 -or
+            [string]::IsNullOrWhiteSpace([string]$generation.status) -or
+            [string]::IsNullOrWhiteSpace([string]$generation.appPath) -or
+            -not ($generation.mainPort -is [int] -or $generation.mainPort -is [long]) -or
+            $generation.mainPort -lt 1 -or $generation.mainPort -gt 65535 -or
+            -not ($generation.remotePort -is [int] -or $generation.remotePort -is [long]) -or
+            $generation.remotePort -lt 1 -or $generation.remotePort -gt 65535) {
+          throw 'Windows controller refresh has missing generation ownership identities.'
+        }
+        [ordered]@{id=$_.Name;pid=$generation.pid;status=$generation.status;appPath=$generation.appPath;mainPort=$generation.mainPort;remotePort=$generation.remotePort}
+      })
+      if ($topology.Count -eq 0 -or -not $Snapshot.supervisor.generations.PSObject.Properties[$Snapshot.supervisor.activeGenerationId]) {
+        throw 'Windows controller refresh has no verified active generation ownership.'
+      }
+      # Global revision includes routine health timestamps; compare ownership only.
+      return ([ordered]@{active=$Snapshot.supervisor.activeGenerationId;pid=$owner.pid;appPath=$owner.appPath;fingerprint=$owner.buildInfo.supervisorFingerprint;publisherPid=$publisherOwner.pid;publisherFingerprint=$publisherOwner.fingerprint;generations=$topology} | ConvertTo-Json -Depth 8 -Compress)
+    }
+    if ((Get-ControllerOwnershipSnapshot $Status) -cne (Get-ControllerOwnershipSnapshot $Expected)) {
+      throw 'Windows controller refresh ownership changed; serving work preserved.'
     }
     $publisher = $Status.supervisor.persistentPublisher
     if ($null -eq $publisher -or -not ($publisher.ready -is [bool]) -or $publisher.ready -ne $false) {

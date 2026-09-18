@@ -36,7 +36,7 @@ if (-not $rejected -or $script:statusRequests.Count -ne 1) { throw 'Missing exis
 Write-Output 'PASS readonly status explicit-401 existing-authorization fallback and non401 rejection'
 
 function New-Status {
-  return ('{"success":true,"supervisor":{"revision":3,"activeGenerationId":"old-active","process":{"pid":100,"appPath":"old.exe","buildInfo":{"supervisorFingerprint":"old-fingerprint"}},"persistentPublisher":{"pid":200,"ready":false,"fingerprint":"old-publisher"},"sessionPins":{},"generations":{"old-active":{"status":"ready","mainPort":8001},"old-draining":{"status":"draining","mainPort":8002}}}}' | ConvertFrom-Json)
+  return ('{"success":true,"supervisor":{"revision":3,"activeGenerationId":"old-active","process":{"pid":100,"appPath":"old.exe","buildInfo":{"supervisorFingerprint":"old-fingerprint"}},"persistentPublisher":{"pid":200,"ready":false,"fingerprint":"old-publisher"},"sessionPins":{},"generations":{"old-active":{"status":"ready","pid":101,"appPath":"active.exe","mainPort":8001,"remotePort":8101},"old-draining":{"status":"draining","pid":102,"appPath":"draining.exe","mainPort":8002,"remotePort":8102}}}}' | ConvertFrom-Json)
 }
 function Invoke-RestMethod { param($Uri, $Headers, $TimeoutSec)
   if ($Uri -like '*deploy/status' -or $Uri -like '*/canary/*/health') { return $script:status }
@@ -62,7 +62,7 @@ foreach ($scenario in @(
   if (-not $rejected) { throw "Unsafe drain accepted: $($scenario.field)=$($scenario.value)" }
 }
 $script:badGeneration=''
-foreach ($scenario in @('publisher-ready','publisher-unknown','pins','pid','fingerprint','active','revision','starting')) {
+foreach ($scenario in @('publisher-ready','publisher-unknown','pins','pid','fingerprint','active','owner-path','publisher-pid','publisher-fingerprint','generation-status','generation-pid','generation-path','generation-main-port','generation-remote-port','generation-remove','generation-add','generation-missing-identity','owner-missing-identity','publisher-missing-identity','starting')) {
   $script:status=New-Status
   switch ($scenario) {
     'publisher-ready' { $script:status.supervisor.persistentPublisher.ready=$true }
@@ -71,14 +71,33 @@ foreach ($scenario in @('publisher-ready','publisher-unknown','pins','pid','fing
     'pid' { $script:status.supervisor.process.pid=101 }
     'fingerprint' { $script:status.supervisor.process.buildInfo.supervisorFingerprint='changed' }
     'active' { $script:status.supervisor.activeGenerationId='changed' }
-    'revision' { $script:status.supervisor.revision=4 }
+    'owner-path' { $script:status.supervisor.process.appPath='other.exe' }
+    'publisher-pid' { $script:status.supervisor.persistentPublisher.pid=201 }
+    'publisher-fingerprint' { $script:status.supervisor.persistentPublisher.fingerprint='changed' }
+    'generation-status' { $script:status.supervisor.generations.'old-draining'.status='ready' }
+    'owner-missing-identity' { $script:status.supervisor.process.pid=$null }
+    'publisher-missing-identity' { $script:status.supervisor.persistentPublisher.fingerprint=$null }
+    'generation-pid' { $script:status.supervisor.generations.'old-draining'.pid=103 }
+    'generation-path' { $script:status.supervisor.generations.'old-draining'.appPath='other.exe' }
+    'generation-main-port' { $script:status.supervisor.generations.'old-draining'.mainPort=8003 }
+    'generation-remote-port' { $script:status.supervisor.generations.'old-draining'.remotePort=8103 }
+    'generation-remove' { $script:status.supervisor.generations.PSObject.Properties.Remove('old-draining') }
+    'generation-add' { $script:status.supervisor.generations | Add-Member noteproperty added ($script:status.supervisor.generations.'old-draining') }
+    'generation-missing-identity' { $script:status.supervisor.generations.'old-draining'.appPath=$null }
     'starting' { $script:status.supervisor.generations.'old-draining'.status='starting' }
   }
   $rejected=$false
   try { Assert-ManagedWindowsColdRefreshIdle -Status $script:status -Expected $expected -Headers @{} } catch { $rejected=$true }
   if (-not $rejected) { throw "Unsafe controller snapshot accepted: $scenario" }
 }
-Write-Output 'PASS all-generation exact-zero and publisher/identity/pin guards'
+$script:status=New-Status
+$script:status.supervisor.revision=999
+# Enumeration order is not ownership drift.
+$original=$script:status.supervisor.generations
+$script:status.supervisor.generations=[pscustomobject][ordered]@{'old-draining'=$original.'old-draining';'old-active'=$original.'old-active'}
+$script:status.supervisor.generations.'old-active' | Add-Member noteproperty lastHealth ([pscustomobject]@{ok=$true;checkedAt=999999})
+Assert-ManagedWindowsColdRefreshIdle -Status $script:status -Expected $expected -Headers @{}
+Write-Output 'PASS health-only revision drift accepted; stable topology/publisher/identity and all idle guards enforced'
 
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('aglit-idle-controller-'+[guid]::NewGuid().ToString('N'))
 try {
