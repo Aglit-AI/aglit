@@ -44,7 +44,7 @@ export function assertMcpCanarySdkSupport(
   mcpServerPath: string,
   nodeSearchPath?: string
 ): void {
-  const result = spawnSync(nodePath, [mcpServerPath, '--sdk-capabilities'], {
+  const result = spawnSync(nodePath, [mcpServerPath, '--sdk-capabilities', '--deploy-canary'], {
     timeout: 15000,
     killSignal: 'SIGKILL',
     windowsHide: true,

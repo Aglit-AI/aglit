@@ -25,6 +25,7 @@ import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
 import { selectDeployCanaryAgent } from '../../utils/mcp-deploy-canary-policy';
+import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
 import { isProviderCliCommand } from '../../utils/provider-cli-process';
 import { configureRemoteAccessServerTimeouts } from '../../utils/remote-access-server-timeouts';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
@@ -4713,16 +4714,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
 
       if (!agentId) {
-        const token = JSON.parse(fs.readFileSync(probeConfig.configPath, 'utf8')).token;
-        const metadata = await fetchJsonResult<unknown>(
-          `http://127.0.0.1:${mcpTargetPort}/agents`,
-          MCP_CANARY_VERIFY_TIMEOUT_MS,
-          { 'x-aglit-sdk-authorization': token }
-        );
-        if (!metadata.ok)
-          throw new Error('Authenticated candidate employee metadata is unavailable');
         await assertTargetGeneration();
-        agentId = selectDeployCanaryAgent(metadata.data);
+        // Agent roster HTTP was retired. Use the same configured workspace service
+        // as agent management; the candidate's authenticated tool execution still
+        // authorizes the selected employee and verifies its own generation.
+        const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+        agentId = selectDeployCanaryAgent({
+          success: true,
+          agents: snapshot.agents.map(entry => entry.agent),
+        });
+        await assertTargetGeneration();
       }
       if (agentId === 'root-agent')
         throw new Error('Deployment verification cannot use root agent');
