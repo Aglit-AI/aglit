@@ -199,3 +199,123 @@ test('runtime-only updates require the installed native adapter contract to matc
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('full signed native upgrade verifies contract and team before replacing either artifact', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { installSignedVideoRuntime } = require('./install-host-ios-device-bridge');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'signed-video-upgrade-'));
+  const candidate = path.join(root, 'candidate');
+  const serving = path.join(root, 'serving');
+  for (const [dir, content] of [
+    [candidate, 'new'],
+    [serving, 'old'],
+  ]) {
+    fs.mkdirSync(path.join(dir, 'Aglit iPhone Video.app'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'iphone-video-capture'), content);
+    fs.writeFileSync(path.join(dir, 'Aglit iPhone Video.app', 'sentinel'), content);
+  }
+  const oldPair = () => {
+    assert.equal(fs.readFileSync(path.join(serving, 'iphone-video-capture'), 'utf8'), 'old');
+    assert.equal(
+      fs.readFileSync(path.join(serving, 'Aglit iPhone Video.app', 'sentinel'), 'utf8'),
+      'old'
+    );
+  };
+  try {
+    assert.throws(
+      () =>
+        installSignedVideoRuntime(
+          candidate,
+          serving,
+          dir => (dir === serving ? 'TEAM' : 'OTHER'),
+          () => {}
+        ),
+      /changes signing team/
+    );
+    oldPair();
+    assert.throws(
+      () =>
+        installSignedVideoRuntime(
+          candidate,
+          serving,
+          () => 'TEAM',
+          () => {
+            throw new Error('contract mismatch');
+          }
+        ),
+      /contract mismatch/
+    );
+    oldPair();
+    const rename = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      if (
+        path.basename(from) === 'Aglit iPhone Video.app' &&
+        to === path.join(serving, 'Aglit iPhone Video.app')
+      ) {
+        throw new Error('promotion failure');
+      }
+      return rename(from, to);
+    };
+    try {
+      assert.throws(
+        () =>
+          installSignedVideoRuntime(
+            candidate,
+            serving,
+            () => 'TEAM',
+            () => {}
+          ),
+        /promotion failure/
+      );
+    } finally {
+      fs.renameSync = rename;
+    }
+    oldPair();
+    installSignedVideoRuntime(
+      candidate,
+      serving,
+      () => 'TEAM',
+      () => oldPair()
+    );
+    assert.equal(fs.readFileSync(path.join(serving, 'iphone-video-capture'), 'utf8'), 'new');
+    assert.equal(
+      fs.readFileSync(path.join(serving, 'Aglit iPhone Video.app', 'sentinel'), 'utf8'),
+      'new'
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('signed build contract rejects adapter, binding, or launcher changes', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const crypto = require('node:crypto');
+  const {
+    videoBuildContract,
+    assertVideoBuildContract,
+  } = require('./install-host-ios-device-bridge');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'video-contract-'));
+  fs.writeFileSync(path.join(root, 'iphone-video-capture'), 'signed launcher');
+  const valid = {
+    ...videoBuildContract(),
+    launcherSha256: crypto.createHash('sha256').update('signed launcher').digest('hex'),
+  };
+  try {
+    assert.doesNotThrow(() => assertVideoBuildContract(valid, root));
+    const changed = structuredClone(valid);
+    changed.sources['iphone-video-source.js'] = 'different';
+    assert.throws(() => assertVideoBuildContract(changed, root), /differs/);
+    assert.throws(
+      () => assertVideoBuildContract({ ...valid, bindings: { device: 'other' } }, root),
+      /differs/
+    );
+    fs.writeFileSync(path.join(root, 'iphone-video-capture'), 'tampered launcher');
+    assert.throws(() => assertVideoBuildContract(valid, root), /differs/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

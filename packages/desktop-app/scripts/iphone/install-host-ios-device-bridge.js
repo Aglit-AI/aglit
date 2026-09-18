@@ -11,6 +11,8 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 
 const label = process.env.AGLIT_HOST_IOS_BRIDGE_LABEL || 'ai.aglit.host-ios-bridge';
 const watchdogLabel = process.env.AGLIT_HOST_IOS_WATCHDOG_LABEL || 'ai.aglit.host-ios-watchdog';
@@ -201,6 +203,99 @@ function verifyVideoCandidate(directory) {
   if (result.status !== 0 || result.stdout?.trim() !== 'USB display capture permission granted') {
     throw new Error('Candidate capture permission is not ready; serving bridge unchanged.');
   }
+  return team;
+}
+
+const fileHash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+function videoBuildContract() {
+  const bindings = parseCaptureBindings(videoCaptureBindings) || {};
+  return {
+    version: 1,
+    sources: Object.fromEntries(
+      [videoSource, videoCaptureSource, videoLauncherSource, videoCaptureInfo].map(file => [
+        path.basename(file),
+        fileHash(file),
+      ])
+    ),
+    bindings: Object.fromEntries(Object.entries(bindings).sort(([a], [b]) => a.localeCompare(b))),
+  };
+}
+
+function verifyVideoBuildContract(directory) {
+  const contract = JSON.parse(
+    execFileSync(
+      '/usr/bin/plutil',
+      [
+        '-extract',
+        'AglitCaptureBuildContract',
+        'json',
+        '-o',
+        '-',
+        path.join(directory, 'Aglit iPhone Video.app', 'Contents', 'Info.plist'),
+      ],
+      { encoding: 'utf8' }
+    )
+  );
+  assertVideoBuildContract(contract, directory);
+}
+
+function assertVideoBuildContract(contract, directory) {
+  const { launcherSha256, ...recorded } = contract;
+  if (
+    !isDeepStrictEqual(recorded, videoBuildContract()) ||
+    launcherSha256 !== fileHash(path.join(directory, 'iphone-video-capture'))
+  ) {
+    throw new Error('Signed capture contract differs from current sources, bindings, or launcher');
+  }
+}
+
+function installSignedVideoRuntime(
+  candidate,
+  destination,
+  verify = verifyVideoCandidate,
+  verifyContract = verifyVideoBuildContract
+) {
+  if (!path.isAbsolute(candidate) || !fs.statSync(candidate).isDirectory()) {
+    throw new Error('Signed capture candidate must be an existing absolute directory');
+  }
+  const expectedTeam = verify(destination);
+  const stage = fs.mkdtempSync(path.join(destination, '.signed-video-upgrade-'));
+  const names = ['iphone-video-capture', 'Aglit iPhone Video.app'];
+  const moved = [];
+  const installed = [];
+  let cleanup = true;
+  try {
+    for (const name of names)
+      fs.cpSync(path.join(candidate, name), path.join(stage, name), {
+        recursive: true,
+        dereference: true,
+      });
+    if (verify(stage) !== expectedTeam)
+      throw new Error('Signed capture candidate changes signing team');
+    verifyContract(stage);
+    for (const name of names) {
+      fs.renameSync(path.join(destination, name), path.join(stage, 'previous-' + name));
+      moved.push(name);
+      fs.renameSync(path.join(stage, name), path.join(destination, name));
+      installed.push(name);
+    }
+  } catch (error) {
+    try {
+      for (const name of installed.reverse())
+        fs.rmSync(path.join(destination, name), { recursive: true, force: true });
+      for (const name of moved.reverse())
+        fs.renameSync(path.join(stage, 'previous-' + name), path.join(destination, name));
+    } catch (rollbackError) {
+      cleanup = false; // Preserve the old native artifacts if restoring their paths fails.
+      throw new AggregateError(
+        [error, rollbackError],
+        'Capture upgrade rollback failed; previous artifacts retained'
+      );
+    }
+    throw error;
+  } finally {
+    if (cleanup) fs.rmSync(stage, { recursive: true, force: true });
+  }
 }
 
 // Add a missing helper only. Publishing one symlink is atomic and cannot
@@ -294,9 +389,25 @@ function buildVideoRuntime(destination) {
       timeout: 120_000,
     });
     for (const [target, identifier] of [
-      [appCandidate, 'ai.aglit.iphone-video-capture'],
       [launcherCandidate, 'ai.aglit.iphone-video-launcher'],
+      [appCandidate, 'ai.aglit.iphone-video-capture'],
     ]) {
+      if (target === appCandidate) {
+        execFileSync(
+          '/usr/bin/plutil',
+          [
+            '-insert',
+            'AglitCaptureBuildContract',
+            '-json',
+            JSON.stringify({
+              ...videoBuildContract(),
+              launcherSha256: fileHash(launcherCandidate),
+            }),
+            path.join(contents, 'Info.plist'),
+          ],
+          { stdio: 'inherit' }
+        );
+      }
       execFileSync(
         '/usr/bin/codesign',
         [
@@ -355,7 +466,9 @@ function installRuntimeFiles({ preserveVideoRuntime = false } = {}) {
   if (preserveVideoRuntime) {
     assertCompatiblePreservedVideoRuntime(supportDir);
   } else {
-    buildVideoRuntime(supportDir);
+    const signedCandidate = argumentValue('--signed-video-candidate');
+    if (signedCandidate) installSignedVideoRuntime(signedCandidate, supportDir);
+    else buildVideoRuntime(supportDir);
     fs.copyFileSync(videoSource, path.join(supportDir, 'iphone-video-source.js'));
     fs.copyFileSync(videoCaptureSource, path.join(supportDir, 'iphone-video-capture.swift'));
     fs.copyFileSync(videoCaptureInfo, path.join(supportDir, 'iphone-video-capture-info.plist'));
@@ -768,4 +881,7 @@ module.exports = {
   buildTunneldLaunchDaemonPlist,
   assertCompatiblePreservedVideoRuntime,
   requiredRuntimeSources,
+  installSignedVideoRuntime,
+  videoBuildContract,
+  assertVideoBuildContract,
 };
