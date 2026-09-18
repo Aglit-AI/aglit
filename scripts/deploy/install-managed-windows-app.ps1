@@ -1084,6 +1084,9 @@ try {
       throw 'Windows controller refresh requires exact loaded and candidate fingerprints.'
     }
     if ($candidateFingerprint -ceq $expectedFingerprint) { return $Expected }
+    if (-not $allowDisruptiveCutover) {
+      throw 'Windows controller update requires a disruptive restart; stable SDK preserved. Use the explicit maintenance flag only when an SDK interruption is authorized.'
+    }
     $artifactRoot = Join-Path (Split-Path -Parent $CandidateExe) 'resources\app.asar.unpacked\dist-electron\desktop-app'
     foreach ($artifact in @('electron/runtime-supervisor.js', 'electron/runtime-generation-supervisor.js', 'api/src/services/core/sqlite-storage-worker.cjs', 'api/src/services/core/sqlite-task-list-index.cjs', 'electron/persistent-desktop-publisher.html', 'electron/persistent-desktop-publisher-preload.js', 'electron/persistent-desktop-publisher-renderer.js')) {
       $record = @($CandidateBuild.files | Where-Object { $_.path -ceq $artifact })

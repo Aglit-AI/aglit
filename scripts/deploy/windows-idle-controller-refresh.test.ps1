@@ -140,6 +140,15 @@ try {
     if ($ActiveGenerationId -ne 'old-active') { throw 'Old active pointer lost' }
     return $script:status
   }
+  $allowDisruptiveCutover = $false
+  $script:events = @()
+  $rejected = $false
+  try { Refresh-ManagedWindowsIdleController -CandidateExe $candidateExe -CandidateBuild $build -Expected (New-Status) -Headers @{} | Out-Null } catch {
+    $rejected = $_.Exception.Message -like '*stable SDK preserved*'
+  }
+  if (-not $rejected -or $script:events.Count -ne 0) { throw 'Ordinary rollout restarted the stable SDK owner' }
+  Write-Output 'PASS ordinary rollout rejects disruptive controller refresh before startup mutation'
+  $allowDisruptiveCutover = $true
   foreach ($scenario in @('success','candidate-failure','new-work-before-stop','ready-publisher-blocks-rollback','artifact-corrupt')) {
     [IO.File]::WriteAllText($runnerPath,$runnerText)
     $originalBytes=[IO.File]::ReadAllBytes($runnerPath)
