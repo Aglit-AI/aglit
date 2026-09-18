@@ -3239,6 +3239,16 @@ try {
       $launchStderr = "$stderr.$launchLogId"
       Add-Content -Path $log -Value ("stdoutPath=" + $launchStdout)
       Add-Content -Path $log -Value ("stderrPath=" + $launchStderr)
+      # The watchdog survives deployments. Reload persisted pause settings for
+      # every launch rather than inheriting its original environment forever.
+      foreach ($pauseSetting in @('AGLIT_DISABLE_TASK_SCHEDULER', 'AGLIT_DISABLE_TASK_RESUMPTION', 'AGLIT_DISABLE_EVALUATION_PUBLISHER', 'AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT')) {
+        $pauseValue = [Environment]::GetEnvironmentVariable($pauseSetting, 'User')
+        if ($pauseValue -eq '1') {
+          [Environment]::SetEnvironmentVariable($pauseSetting, '1', 'Process')
+        } elseif ($pauseValue -eq '0') {
+          [Environment]::SetEnvironmentVariable($pauseSetting, '0', 'Process')
+        }
+      }
       $cmdLine = "set `"NODE_ENV=production`" && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set `"ELECTRON_ENABLE_LOGGING=1`" && set `"ELECTRON_ENABLE_STACK_DUMPING=1`" && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}${webRtcFanoutCmd}`"$exe`" --aglit-runtime-supervisor --enable-logging --v=1 1>`"$launchStdout`" 2>`"$launchStderr`""
       $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
       Add-Content -Path $log -Value ("pid=" + $p.Id)

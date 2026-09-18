@@ -6277,8 +6277,8 @@ if [ ! -f "$plist" ]; then
   exit 0
 fi
 if launchctl print-disabled "gui/$uid" 2>/dev/null | /usr/bin/grep -F "\"$label\" => disabled" >/dev/null 2>&1; then
-  audit "detected disabled managed LaunchAgent; running launchctl enable"
-  launchctl enable "gui/$uid/$label" >> "$log_file" 2>&1 || true
+  audit "managed LaunchAgent intentionally disabled; preserving pause"
+  exit 0
 fi
 if ! launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
   audit "managed LaunchAgent not loaded; bootstrapping"
@@ -11566,8 +11566,8 @@ if [ ! -f "$plist" ]; then
   exit 0
 fi
 if launchctl print-disabled "gui/$uid" 2>/dev/null | /usr/bin/grep -F "\"$label\" => disabled" >/dev/null 2>&1; then
-  audit "detected disabled managed LaunchAgent; running launchctl enable"
-  launchctl enable "gui/$uid/$label" >> "$log_file" 2>&1 || true
+  audit "managed LaunchAgent intentionally disabled; preserving pause"
+  exit 0
 fi
 if ! launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
   audit "managed LaunchAgent not loaded; bootstrapping"
