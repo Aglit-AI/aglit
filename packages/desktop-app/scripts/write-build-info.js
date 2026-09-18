@@ -150,9 +150,41 @@ const nativeArtifactFiles = trackedNativeArtifactFiles
   .filter(Boolean)
   .sort((a, b) => a.path.localeCompare(b.path));
 
-const buildFiles = [...runtimeFiles, ...nativeArtifactFiles].sort((a, b) =>
+const collectedBuildFiles = [...runtimeFiles, ...nativeArtifactFiles].sort((a, b) =>
   a.path.localeCompare(b.path)
 );
+
+// A preserving controller revision changes one bundled service in an existing
+// release payload. Keep the baseline manifest for all byte-for-byte retained
+// artifacts (including platform-inactive native metadata), rather than making
+// unrelated wrapper files part of this service-only upgrade.
+const revisionBaselinePath = process.env.AGLIT_CONTROLLER_SERVICE_REVISION_BASELINE?.trim();
+const revisionBaseline = revisionBaselinePath
+  ? JSON.parse(fs.readFileSync(revisionBaselinePath, 'utf8'))
+  : null;
+const serviceArtifact = 'electron/runtime-generation-supervisor.js';
+if (revisionBaseline) {
+  if (!Array.isArray(revisionBaseline.files))
+    throw new Error('Controller revision requires baseline files');
+  for (const artifact of [...supervisorRuntimeFiles, ...publisherRuntimeFiles]) {
+    const records = revisionBaseline.files.filter(file => file.path === artifact);
+    if (records.length !== 1)
+      throw new Error(`Controller baseline is missing exact artifact: ${artifact}`);
+    if (
+      artifact !== serviceArtifact &&
+      sha256(fs.readFileSync(path.join(distDesktopDir, artifact))) !== records[0].sha256
+    ) {
+      throw new Error(`Controller revision cannot replace retained owner artifact: ${artifact}`);
+    }
+  }
+}
+const buildFiles = revisionBaseline
+  ? revisionBaseline.files.map(file => {
+      if (file.path !== serviceArtifact) return file;
+      const bytes = fs.readFileSync(path.join(distDesktopDir, serviceArtifact));
+      return { path: serviceArtifact, sha256: sha256(bytes), bytes: bytes.length };
+    })
+  : collectedBuildFiles;
 
 const fingerprintRuntimeFiles = relativePaths => {
   const filesByPath = new Map(buildFiles.map(file => [file.path, file]));
@@ -192,8 +224,9 @@ const uiFiles = collectUiBuildFiles()
   .filter(Boolean)
   .sort((a, b) => a.path.localeCompare(b.path));
 
-const uiBuild =
-  uiFiles.length > 0
+const uiBuild = revisionBaseline
+  ? revisionBaseline.uiBuild
+  : uiFiles.length > 0
     ? {
         fingerprint: sha256(
           JSON.stringify(uiFiles.map(file => [file.path, file.sha256, file.bytes]))

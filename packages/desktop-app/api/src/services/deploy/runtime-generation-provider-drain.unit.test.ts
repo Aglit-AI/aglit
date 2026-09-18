@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import childProcess from 'child_process';
+import { Readable } from 'node:stream';
 import { ReadableStream, TransformStream, WritableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 
@@ -245,6 +246,50 @@ describe('Windows ownership query availability', () => {
       Object.defineProperty(process, 'platform', platform);
       if (priorRegistry === undefined) delete process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR;
       else process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR = priorRegistry;
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('deploy publisher continuity', () => {
+  it('rejects a changed publisher before selecting or starting a generation', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'publisher-promote-'));
+    const candidate = path.join(directory, 'candidate.app');
+    const resources = path.join(candidate, 'Contents', 'Resources', 'app');
+    fs.mkdirSync(resources, { recursive: true });
+    fs.writeFileSync(
+      path.join(resources, 'build-info.json'),
+      JSON.stringify({ publisherFingerprint: 'new-publisher' })
+    );
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    const publisher = {
+      getStatus: jest.fn().mockReturnValue({ alive: true, fingerprint: 'live-publisher' }),
+      reconcile: jest.fn(),
+    };
+    supervisor.options = { persistentPublisherLifecycle: publisher };
+    supervisor.state = {
+      activeGenerationId: 'active',
+      generations: { active: { id: 'active', status: 'ready' } },
+    };
+    supervisor.getActiveGeneration = jest.fn().mockReturnValue(supervisor.state.generations.active);
+    supervisor.spawnGeneration = jest.fn();
+    const request = Readable.from([
+      JSON.stringify({ appPath: candidate, generationId: 'candidate' }),
+    ]) as any;
+    request.method = 'POST';
+    request.url = '/__aglit/deploy/promote';
+    request.headers = { host: 'localhost' };
+    const response = { setHeader: jest.fn(), end: jest.fn() } as any;
+    try {
+      await supervisor.handleControlRequest(request, response);
+      expect(response.statusCode).toBe(409);
+      expect(JSON.parse(response.end.mock.calls[0][0]).error).toBe(
+        'publisher_update_requires_preserving_handoff'
+      );
+      expect(supervisor.state.activeGenerationId).toBe('active');
+      expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
+      expect(publisher.reconcile).not.toHaveBeenCalled();
+    } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }
   });

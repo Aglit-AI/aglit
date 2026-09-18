@@ -5732,6 +5732,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             immutableBundleRecoveryVersion: 2,
             preparedCandidateLifecycleVersion: 1,
             controllerServiceAdoptionVersion: 1,
+            preservesPublisherOnPromotion: true,
           },
           process: {
             pid: process.pid,
@@ -5910,6 +5911,22 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           : `gen-${Date.now().toString(36)}`;
       if (prepareOnly && this.state.generations[generationId]) {
         jsonResponse(res, 409, { success: false, error: 'generation_already_exists' });
+        return;
+      }
+      const currentPublisher = this.options.persistentPublisherLifecycle?.getStatus();
+      const candidatePublisher = resolvePersistentPublisherRelease(appPath);
+      if (
+        !this.options.developmentEntryPath &&
+        currentPublisher?.alive === true &&
+        candidatePublisher?.fingerprint !== currentPublisher.fingerprint
+      ) {
+        // Readiness of a new publisher does not prove existing viewers have
+        // switched media sessions. Ordinary API rollouts must retain that owner.
+        jsonResponse(res, 409, {
+          success: false,
+          error: 'publisher_update_requires_preserving_handoff',
+          activeGenerationId: this.state.activeGenerationId,
+        });
         return;
       }
       const nativeArtifactProvenance = verifyNativeArtifactProvenance(appPath);

@@ -1079,6 +1079,98 @@ try {
     throw 'Windows controller refresh failed exact build, preserved generation, health or capture verification.'
   }
 
+  function Update-ManagedWindowsControllerService {
+    param([string]$CandidateExe, $CandidateBuild, $Expected, [hashtable]$Headers)
+    if ($Expected.supervisor.capabilities.controllerServiceAdoptionVersion -lt 1) { return $null }
+    if ([string]$CandidateBuild.publisherFingerprint -cne [string]$Expected.supervisor.persistentPublisher.fingerprint) { return $null }
+    $ownerExe = [string]$Expected.supervisor.process.appPath
+    $ownerRoot = Join-Path (Split-Path -Parent $ownerExe) 'resources\app.asar.unpacked\dist-electron\desktop-app'
+    $candidateRoot = Join-Path (Split-Path -Parent $CandidateExe) 'resources\app.asar.unpacked\dist-electron\desktop-app'
+    $manifestPath = Join-Path $ownerRoot 'build-info.json'
+    $loaded = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    if ([string]$loaded.supervisorFingerprint -cne [string]$Expected.supervisor.process.buildInfo.supervisorFingerprint) {
+      throw 'Windows controller manifest differs from loaded identity; adoption preserved current owner.'
+    }
+    $servicePath = 'electron/runtime-generation-supervisor.js'
+    # This bootstrap uses the existing same-path adoption API. Only a service-only
+    # revision may update this fixed owner; API generations remain immutable.
+    if (@($loaded.files).Count -ne @($CandidateBuild.files).Count) { return $null }
+    $executedOwnerArtifacts = @('electron/runtime-supervisor.js', 'electron/runtime-generation-supervisor.js',
+      'api/src/services/core/sqlite-storage-worker.cjs', 'api/src/services/core/sqlite-task-list-index.cjs',
+      'electron/persistent-desktop-publisher.html', 'electron/persistent-desktop-publisher-preload.js',
+      'electron/persistent-desktop-publisher-renderer.js')
+    foreach ($artifact in $executedOwnerArtifacts) {
+      if (@($CandidateBuild.files | Where-Object { $_.path -ceq $artifact }).Count -ne 1) { return $null }
+    }
+    foreach ($record in $CandidateBuild.files) {
+      $prior = @($loaded.files | Where-Object { $_.path -ceq $record.path })
+      if ($prior.Count -ne 1 -or ($record.path -cne $servicePath -and $prior[0].sha256 -cne $record.sha256)) { return $null }
+      if ($executedOwnerArtifacts -cnotcontains $record.path) { continue }
+      $candidateFile = Join-Path $candidateRoot $record.path
+      $ownerFile = Join-Path $ownerRoot $record.path
+      if (-not (Test-Path -LiteralPath $candidateFile -PathType Leaf) -or
+          (Get-FileHash -LiteralPath $candidateFile -Algorithm SHA256).Hash -ine $record.sha256 -or
+          -not (Test-Path -LiteralPath $ownerFile -PathType Leaf) -or
+          (Get-FileHash -LiteralPath $ownerFile -Algorithm SHA256).Hash -ine $prior[0].sha256) {
+        throw 'Windows controller adoption artifact verification failed; current owner preserved.'
+      }
+    }
+    $fresh = Get-ManagedWindowsSupervisorStatus -Headers $Headers
+    if ($fresh.supervisor.process.pid -ne $Expected.supervisor.process.pid -or
+        $fresh.supervisor.activeGenerationId -cne $Expected.supervisor.activeGenerationId -or
+        $fresh.supervisor.persistentPublisher.pid -ne $Expected.supervisor.persistentPublisher.pid -or
+        $fresh.supervisor.process.buildInfo.supervisorFingerprint -cne $loaded.supervisorFingerprint) {
+      throw 'Windows controller ownership changed before service adoption.'
+    }
+    $revision = Join-Path (Split-Path -Parent $ownerRoot) ('controller-service-revisions\' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $revision -Force | Out-Null
+    $serviceFile = Join-Path $ownerRoot $servicePath
+    $nextService = Join-Path (Split-Path -Parent $serviceFile) ('controller-next-' + [guid]::NewGuid().ToString('N') + '.js')
+    $nextManifest = Join-Path $ownerRoot ('build-info-next-' + [guid]::NewGuid().ToString('N') + '.json')
+    $oldService = Join-Path $revision 'runtime-generation-supervisor.js'
+    $oldManifest = Join-Path $revision 'build-info.json'
+    Copy-Item -LiteralPath (Join-Path $candidateRoot $servicePath) -Destination $nextService
+    Copy-Item -LiteralPath (Join-Path $candidateRoot 'build-info.json') -Destination $nextManifest
+    Copy-Item -LiteralPath $serviceFile -Destination $oldService
+    Copy-Item -LiteralPath $manifestPath -Destination $oldManifest
+    $serviceReplaced = $false
+    $manifestReplaced = $false
+    try {
+      [IO.File]::Replace($nextService, $serviceFile, (Join-Path $revision 'replaced-service.js'))
+      $serviceReplaced = $true
+      [IO.File]::Replace($nextManifest, $manifestPath, (Join-Path $revision 'replaced-build-info.json'))
+      $manifestReplaced = $true
+      Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/restart-supervisor' -Headers $Headers -ContentType 'application/json' -Body '{}' -TimeoutSec 120 | Out-Null
+      $after = Get-ManagedWindowsSupervisorStatus -Headers $Headers
+      if ($after.supervisor.process.pid -ne $Expected.supervisor.process.pid -or
+          $after.supervisor.activeGenerationId -cne $Expected.supervisor.activeGenerationId -or
+          $after.supervisor.persistentPublisher.pid -ne $Expected.supervisor.persistentPublisher.pid -or
+          $after.supervisor.persistentPublisher.alive -ne $true -or
+          $after.supervisor.process.buildInfo.supervisorFingerprint -cne $CandidateBuild.supervisorFingerprint) {
+        throw 'Windows preserving controller adoption identity verification failed.'
+      }
+      return $after
+    } catch {
+      $adoptionError = $_
+      $observed = Get-ManagedWindowsSupervisorStatus -Headers $Headers
+      # Never restore bytes underneath code that may already have been adopted.
+      if ($observed.supervisor.process.pid -ne $Expected.supervisor.process.pid) {
+        throw 'Windows controller adoption outcome changed ownership; preserving current files and work.'
+      }
+      if ($observed.supervisor.process.buildInfo.supervisorFingerprint -ceq $CandidateBuild.supervisorFingerprint) {
+        throw 'Windows controller service was adopted but continuity verification failed; preserving live owner.'
+      }
+      if ($observed.supervisor.process.buildInfo.supervisorFingerprint -cne $loaded.supervisorFingerprint) {
+        throw 'Windows controller adoption outcome is unknown; preserving current files and work.'
+      }
+      if ($manifestReplaced) { Copy-Item -LiteralPath $oldManifest -Destination $manifestPath -Force }
+      if ($serviceReplaced) { Copy-Item -LiteralPath $oldService -Destination $serviceFile -Force }
+      throw $adoptionError
+    } finally {
+      Remove-Item -LiteralPath $nextService,$nextManifest -Force -ErrorAction SilentlyContinue
+    }
+  }
+
   function Refresh-ManagedWindowsIdleController {
     param([string]$CandidateExe, $CandidateBuild, $Expected, [hashtable]$Headers)
     $expectedFingerprint = [string]$Expected.supervisor.process.buildInfo.supervisorFingerprint
@@ -1089,6 +1181,8 @@ try {
       throw 'Windows controller refresh requires exact loaded and candidate fingerprints.'
     }
     if ($candidateFingerprint -ceq $expectedFingerprint) { return $Expected }
+    $preservingAdoption = Update-ManagedWindowsControllerService -CandidateExe $CandidateExe -CandidateBuild $CandidateBuild -Expected $Expected -Headers $Headers
+    if ($null -ne $preservingAdoption) { return $preservingAdoption }
     if (-not $allowDisruptiveCutover) {
       throw 'Windows controller update requires a disruptive restart; stable SDK preserved. Use the explicit maintenance flag only when an SDK interruption is authorized.'
     }
@@ -3023,8 +3117,8 @@ const path = require('path');
       $candidateBuild = Get-Content -LiteralPath $candidateBuildPath -Raw | ConvertFrom-Json
       if ([string]$candidateBuild.supervisorFingerprint -cne [string]$supervisorStatus.supervisor.process.buildInfo.supervisorFingerprint) {
         # Promotion consumes its exact <generationId>.stage source by rename.
-        # A cold controller must execute from a separate immutable owner root
-        # before launch; never move or reap its resources during promotion.
+        # Controller candidates need a separate fixed root before adoption or
+        # maintenance; promotion must never move or reap owner resources.
         $controllerRoot = Join-Path $appRoot ('.aglit-deploys\controllers\' + $generationId)
         New-Item -ItemType Directory -Path (Split-Path -Parent $controllerRoot) -Force | Out-Null
         if (Test-Path -LiteralPath $controllerRoot) { throw 'Refusing to replace an existing immutable Windows controller bundle.' }

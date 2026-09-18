@@ -3,7 +3,7 @@ $installerPath = Join-Path $PSScriptRoot 'install-managed-windows-app.ps1'
 $parseErrors = $null; $tokens = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($installerPath, [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
-foreach ($name in @('Get-ManagedWindowsSupervisorStatus', 'Assert-ManagedWindowsColdRefreshIdle', 'Refresh-ManagedWindowsIdleController')) {
+foreach ($name in @('Get-ManagedWindowsSupervisorStatus', 'Assert-ManagedWindowsColdRefreshIdle', 'Update-ManagedWindowsControllerService', 'Refresh-ManagedWindowsIdleController')) {
   $function = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
   if (-not $function) { throw "Missing actual installer function $name" }
   . ([scriptblock]::Create($function.Extent.Text))
