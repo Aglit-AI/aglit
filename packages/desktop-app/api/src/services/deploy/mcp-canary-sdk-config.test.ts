@@ -47,17 +47,24 @@ test('canary rejects old generation health for both candidate and stable routing
   assert.throws(() => assertMcpCanaryGeneration({ status: 'ok' }, 'candidate'));
 });
 
-test('packaged SDK capability gate rejects old packages that ignore pinned metadata', () => {
+test('capability gate checks the SDK embedded in the candidate executable without a separate package', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-canary-sdk-support-'));
   try {
-    const sdk = path.join(dir, 'node_modules/@aglit-ai/sdk');
-    fs.mkdirSync(sdk, { recursive: true });
-    fs.writeFileSync(path.join(sdk, 'index.js'), 'module.exports={}');
-    assert.throws(() => assertMcpCanarySdkSupport(process.execPath, dir), /does not support/);
-    fs.writeFileSync(path.join(sdk, 'index.js'), 'exports.LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION=1');
-    assertMcpCanarySdkSupport(process.execPath, dir);
-    fs.writeFileSync(path.join(sdk, 'index.js'), "require('./missing-schema')");
-    assert.throws(() => assertMcpCanarySdkSupport(process.execPath, dir), /could not load:.*Cannot find module/s);
+    const entry = path.join(dir, 'mcp.js');
+    fs.writeFileSync(
+      entry,
+      `if (!process.argv.includes('--sdk-capabilities')) process.exit(2); console.log(JSON.stringify({httpPinnedConfigVersion: 1}));`
+    );
+    assertMcpCanarySdkSupport(process.execPath, entry);
+    fs.writeFileSync(entry, 'console.log(JSON.stringify({httpPinnedConfigVersion: 0}))');
+    assert.throws(() => assertMcpCanarySdkSupport(process.execPath, entry), /does not support/);
+    fs.writeFileSync(entry, "require('./missing-schema')");
+    assert.throws(
+      () => assertMcpCanarySdkSupport(process.execPath, entry),
+      /could not load:.*Cannot find module/s
+    );
+    fs.writeFileSync(entry, "console.log('not a capability report')");
+    assert.throws(() => assertMcpCanarySdkSupport(process.execPath, entry), /did not report/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

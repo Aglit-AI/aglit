@@ -38,21 +38,31 @@ export function assertMcpCanaryGeneration(health: unknown, expectedId: string): 
     throw new Error(`MCP canary endpoint does not serve generation ${expectedId}`);
 }
 
-/** Old packaged SDKs must fail readiness instead of silently ignoring the strict config field. */
-export function assertMcpCanarySdkSupport(nodePath: string, runtimeRoot: string): void {
-  const result = spawnSync(
-    nodePath,
-    [
-      '-e',
-      "try{const sdk=require(require.resolve('@aglit-ai/sdk',{paths:[process.argv[1]]}));process.exit(sdk.LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION===1?0:42)}catch(error){process.stderr.write(String(error.message).slice(0,1000));process.exit(43)}",
-      runtimeRoot,
-    ],
-    { timeout: 15000, killSignal: 'SIGKILL', windowsHide: true, stdio: 'pipe' }
-  );
-  if (result.status === 43) {
-    throw new Error(`Candidate packaged SDK could not load: ${String(result.stderr).trim()}`);
-  }
+/** Query the SDK embedded in the exact candidate MCP, without creating a session. */
+export function assertMcpCanarySdkSupport(
+  nodePath: string,
+  mcpServerPath: string,
+  nodeSearchPath?: string
+): void {
+  const result = spawnSync(nodePath, [mcpServerPath, '--sdk-capabilities'], {
+    timeout: 15000,
+    killSignal: 'SIGKILL',
+    windowsHide: true,
+    stdio: 'pipe',
+    env: { ...process.env, ...(nodeSearchPath ? { NODE_PATH: nodeSearchPath } : {}) },
+  });
   if (result.status !== 0 || result.error) {
+    throw new Error(
+      `Candidate packaged SDK could not load: ${String(result.stderr).trim().slice(0, 1000)}`
+    );
+  }
+  let capabilities: { httpPinnedConfigVersion?: unknown };
+  try {
+    capabilities = JSON.parse(String(result.stdout));
+  } catch {
+    throw new Error('Candidate packaged SDK did not report its pinned HTTP capability');
+  }
+  if (capabilities?.httpPinnedConfigVersion !== 1) {
     throw new Error(
       'Candidate packaged SDK does not support pinned HTTP config; rebuild its SDK artifact'
     );

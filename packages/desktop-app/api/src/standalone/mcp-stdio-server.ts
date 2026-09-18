@@ -10,6 +10,7 @@ import { assertLongHorizonRoleCall } from '../services/harness/long-horizon-herm
  */
 
 import {
+  LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION,
   callLocalSdkHttp,
   closeLocalSdkIpcConnections,
   executeTool,
@@ -61,6 +62,15 @@ import {
   McpStdioResponseSizeLimiter,
 } from './mcp-stdio-response-size';
 import { resolveMcpStdioSessionPath } from './mcp-stdio-session-path';
+
+// Report the capability of the SDK compiled into this exact MCP executable.
+// Packaged MCP embeds the SDK; a separate node_modules package is not required.
+if (process.argv.includes('--sdk-capabilities')) {
+  process.stdout.write(
+    JSON.stringify({ httpPinnedConfigVersion: LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION }) + '\n'
+  );
+  process.exit(0);
+}
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6

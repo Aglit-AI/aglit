@@ -4667,7 +4667,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       throw new Error(`Generation ${id} is missing its packaged MCP runtime`);
     }
     const { resourcesRoot, nodePath, mcpServerPath } = packagedRuntime;
-    assertMcpCanarySdkSupport(nodePath, resourcesRoot);
+    assertMcpCanarySdkSupport(
+      nodePath,
+      mcpServerPath,
+      [
+        path.join(resourcesDirectory, 'app', 'node_modules'),
+        path.join(resourcesDirectory, 'app.asar.unpacked', 'node_modules'),
+        process.env.NODE_PATH,
+      ]
+        .filter((entry): entry is string => Boolean(entry))
+        .join(path.delimiter)
+    );
     const mcpTargetPort = targetPort ?? generation.mainPort;
     const probeConfig = createMcpCanarySdkConfig(resolveLocalSdkConfigPath(), mcpTargetPort);
     try {
