@@ -5,6 +5,8 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 const DATABASE = 'workspace-reviewers';
 export const DEFAULT_REVIEWER: P1TaskReviewer = { id: 'song', name: 'Song', instructions: '' };
 export type SelectedReviewer = P1TaskReviewer & { workspaceId?: string };
+// Storage remains team-scoped internally; employee-facing tool schemas carry no workspace ID.
+type WorkspaceReviewerConfiguration = P1TaskReviewerConfiguration & { workspaceId: string };
 
 export const reviewerAuthor = (reviewer: SelectedReviewer) => ({
   kind: 'agent' as const,
@@ -22,7 +24,7 @@ export function validateReviewerConfiguration(
   workspaceId: string,
   reviewers: P1TaskReviewer[],
   defaultReviewerId: string
-): P1TaskReviewerConfiguration {
+): WorkspaceReviewerConfiguration {
   if (!workspaceId.trim()) throw new Error('A workspace is required.');
   if (!Array.isArray(reviewers) || reviewers.length < 1 || reviewers.length > 20) {
     throw new Error('Keep between 1 and 20 reviewers.');
@@ -56,9 +58,9 @@ export function validateReviewerConfiguration(
 export class WorkspaceReviewers {
   constructor(private readonly storage: Pick<FileStorageManager, 'get' | 'put'>) {}
 
-  async get(workspaceId: string): Promise<P1TaskReviewerConfiguration> {
+  async get(workspaceId: string): Promise<WorkspaceReviewerConfiguration> {
     if (!workspaceId.trim()) throw new Error('A workspace is required.');
-    const stored = await this.storage.get<P1TaskReviewerConfiguration>(
+    const stored = await this.storage.get<WorkspaceReviewerConfiguration>(
       DATABASE,
       workspaceId.trim()
     );

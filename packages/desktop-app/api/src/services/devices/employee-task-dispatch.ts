@@ -687,13 +687,13 @@ export async function executeEmployeeTaskOperation(
     // Publish the recoverable identity before sending a mutating request.
     await saveEmployeeTaskReference(storage, context.agentId, reference);
   } else {
-    let taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
-    if (typeof taskId !== 'string')
+    const requestedTaskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
+    if (typeof requestedTaskId !== 'string')
       throw new Error('An exact task identifier is required for the delegated employee task');
-    taskId = await resolveEmployeeTaskReceiptId(
+    const taskId = await resolveEmployeeTaskReceiptId(
       storage,
       context.agentId,
-      taskId,
+      requestedTaskId,
       employee.employeeId
     );
     reference = await readEmployeeTaskReference(storage, context.agentId, taskId);

@@ -76,6 +76,10 @@ type FlattenGeneratedInput<T> = {
 type TaskAction = P1TaskInput['action'];
 
 type TaskToolRuntimeArgs = {
+  // Injected routing/handoff state, deliberately absent from the public p1_task input schema.
+  workspaceId?: string;
+  delegation_message?: string;
+  estimated_duration_minutes?: number;
   rangeStartMs?: number;
   rangeEndMs?: number;
   rangeLabel?: string;
@@ -745,18 +749,17 @@ export class TaskTool extends BaseTool {
         }
       }
       if (
-        action === 'list_employees' ||
-        (args.employee_id !== undefined &&
-          ![
-            'run',
-            'resume',
-            'pause_until',
-            'continue',
-            'get',
-            'get_run',
-            'list_runs',
-            'update',
-          ].includes(action))
+        args.employee_id !== undefined &&
+        ![
+          'run',
+          'resume',
+          'pause_until',
+          'continue',
+          'get',
+          'get_run',
+          'list_runs',
+          'update',
+        ].includes(action)
       ) {
         return this.createErrorResult(
           'Employee roster and delegation moved to p1_employee. Use p1_employee action="list" for the roster, and p1_employee with employee_id for create/continue/run/get on another laptop. p1_task is local tasks only.'

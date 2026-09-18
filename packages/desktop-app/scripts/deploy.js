@@ -3580,7 +3580,11 @@ async function runCheckAsync(name, command, options = {}) {
       }
     );
 
+    let stdout = '';
     let stderr = '';
+    child.stdout.on('data', data => {
+      stdout = (stdout + data.toString()).slice(-32_000);
+    });
     child.stderr.on('data', data => {
       stderr += data.toString();
     });
@@ -3590,7 +3594,7 @@ async function runCheckAsync(name, command, options = {}) {
       if (code === 0) {
         resolve({ name, elapsed });
       } else {
-        reject(new Error(`${name} failed (${elapsed}s):\n${stderr}`));
+        reject(new Error(`${name} failed (${elapsed}s):\n${stdout}\n${stderr}`));
       }
     });
   });

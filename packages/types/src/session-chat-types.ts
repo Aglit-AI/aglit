@@ -785,6 +785,11 @@ export interface ConversationLogEntry {
   // Shared fields
   arguments?: Record<string, unknown>; // Tool arguments
   metadata?: {
+    /** Authenticated sender retained when a hidden request is projected for display. */
+    author?: MessageAuthor;
+    /** Persisted clarification presentation and its validated session proof. */
+    fromRequestClarificationTool?: boolean;
+    proof?: SessionTodoProof;
     /** Stable producer classification used by lifecycle and presentation filters. */
     source?: string;
     /** Exclude internal bookkeeping entries from provider conversation context. */

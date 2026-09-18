@@ -4466,7 +4466,7 @@ export class ChatTool extends ChatInvocationTool {
       chatProvider: normalizedChatProvider ?? undefined,
       chatModel: normalizeModelValue(updates.chatModel) ?? undefined,
       ...(Object.prototype.hasOwnProperty.call(updates, 'reasoningEffort')
-        ? { reasoningEffort: normalizeReasoningEffortInput(updates.reasoningEffort) }
+        ? { reasoningEffort: normalizeReasoningEffortInput(updates.reasoningEffort) ?? undefined }
         : {}),
       visionProvider: normalizedVisionProvider ?? undefined,
       visionModel: normalizeModelValue(updates.visionModel) ?? undefined,

@@ -145,7 +145,7 @@ export async function authenticateEmployeeTaskDelegation(
         authScope,
         assignments,
         deviceCatalog,
-        capacity ? 'capacity' : args?.action
+        capacity ? 'capacity' : typeof args?.action === 'string' ? args.action : undefined
       ) &&
       route[1] === peer!.recipient.agentId;
     if (!managerAuthorized && !peerAuthorized) return deny(403, 'Employee relationship denied');
