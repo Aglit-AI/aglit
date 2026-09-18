@@ -1,4 +1,5 @@
 import os
+import plistlib
 import re
 import subprocess
 import tempfile
@@ -7,6 +8,21 @@ from pathlib import Path
 
 
 class ManagedPauseTest(unittest.TestCase):
+    def test_installers_preserve_scheduler_pause(self):
+        source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
+        blocks = re.findall(r'# Replacing the launch configuration must preserve an explicit scheduler pause.\n(.*?)with open\(plist_path, \'wb\'\)', source, re.DOTALL)
+        self.assertEqual(len(blocks), 2)
+        for block in blocks:
+            with tempfile.TemporaryDirectory() as root:
+                path = Path(root) / 'managed.plist'
+                settings = {'AGLIT_DISABLE_TASK_SCHEDULER': '1', 'AGLIT_DISABLE_TASK_RESUMPTION': '1', 'AGLIT_DISABLE_EVALUATION_PUBLISHER': '1', 'AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT': '1'}
+                path.write_bytes(plistlib.dumps({'EnvironmentVariables': settings}))
+                payload = {'EnvironmentVariables': {'AGLIT_SDK_XPC_ONLY': '0'}}
+                exec(block.replace('{{', '{').replace('}}', '}'), {'os': os, 'plistlib': plistlib, 'plist_path': str(path), 'payload': payload})
+                for key, value in settings.items():
+                    self.assertEqual(payload['EnvironmentVariables'][key], value)
+                self.assertEqual(payload['EnvironmentVariables']['AGLIT_SDK_XPC_ONLY'], '0')
+
     def test_watchdogs_preserve_disabled_launch_agent(self):
         source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
         watchdogs = re.findall(r"cat > \"\$watchdog_script\" <<'WATCHDOG'\n(.*?)\nWATCHDOG", source, re.DOTALL)

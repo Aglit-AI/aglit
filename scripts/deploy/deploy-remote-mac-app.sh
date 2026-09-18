@@ -6410,6 +6410,13 @@ if proxy_dummy_token:
     payload['EnvironmentVariables']['AGLIT_PROXY_DUMMY_TOKEN'] = proxy_dummy_token
 if local_model_proxy_base_url:
     payload['EnvironmentVariables']['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'] = local_model_proxy_base_url
+# Replacing the launch configuration must preserve an explicit scheduler pause.
+if os.path.isfile(plist_path):
+    with open(plist_path, 'rb') as handle:
+        previous_environment = plistlib.load(handle).get('EnvironmentVariables') or {{}}
+    for pause_setting in ('AGLIT_DISABLE_TASK_SCHEDULER', 'AGLIT_DISABLE_TASK_RESUMPTION', 'AGLIT_DISABLE_EVALUATION_PUBLISHER', 'AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT'):
+        if previous_environment.get(pause_setting) in ('0', '1'):
+            payload['EnvironmentVariables'][pause_setting] = previous_environment[pause_setting]
 with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
@@ -11699,6 +11706,13 @@ if proxy_dummy_token:
     payload['EnvironmentVariables']['AGLIT_PROXY_DUMMY_TOKEN'] = proxy_dummy_token
 if local_model_proxy_base_url:
     payload['EnvironmentVariables']['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'] = local_model_proxy_base_url
+# Replacing the launch configuration must preserve an explicit scheduler pause.
+if os.path.isfile(plist_path):
+    with open(plist_path, 'rb') as handle:
+        previous_environment = plistlib.load(handle).get('EnvironmentVariables') or {{}}
+    for pause_setting in ('AGLIT_DISABLE_TASK_SCHEDULER', 'AGLIT_DISABLE_TASK_RESUMPTION', 'AGLIT_DISABLE_EVALUATION_PUBLISHER', 'AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT'):
+        if previous_environment.get(pause_setting) in ('0', '1'):
+            payload['EnvironmentVariables'][pause_setting] = previous_environment[pause_setting]
 with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
