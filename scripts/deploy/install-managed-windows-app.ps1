@@ -666,7 +666,12 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     ForEach-Object { Join-Path $_.FullName 'Apps' } |
     Where-Object { Test-Path $_ } |
     ForEach-Object {
-      Get-ChildItem -Path $_ -Filter 'Aglit AI.exe' -File -Recurse -ErrorAction SilentlyContinue
+      # Installed apps live directly below Apps. Never traverse immutable
+      # generations, controller archives or their dependency trees for discovery.
+      Get-ChildItem -LiteralPath $_ -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object { Join-Path $_.FullName 'Aglit AI.exe' } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+        ForEach-Object { Get-Item -LiteralPath $_ -ErrorAction Stop }
     } |
     Sort-Object LastWriteTimeUtc -Descending
 
