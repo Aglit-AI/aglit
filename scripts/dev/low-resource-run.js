@@ -26,6 +26,8 @@ const isWin = process.platform === 'win32';
 // steps indefinitely when Chrome, WindowServer, and task providers are active.
 const niceLevel = parseInt(process.env.AGLIT_LOW_RESOURCE_NICE || '10', 10);
 const alreadyActive = process.env.AGLIT_LOW_RESOURCE_ACTIVE === '1';
+// Lowered priority does not imply a parent owns the finite-work queue.
+const inheritedFiniteWorkLease = process.env.AGLIT_LOW_RESOURCE_LEASE_HELD === '1';
 
 function findWorkspaceRoot(startPath) {
   let current = path.resolve(startPath);
@@ -55,6 +57,7 @@ function shouldSerializeCommand(args) {
   ) {
     return false;
   }
+  if (/(?:^|[/\\])run-commit-typecheck\.js(?:\s|$)/.test(command)) return true;
   return /(^|[\s:/])(jest|vitest|mocha|tsc|prettier|eslint|xcodebuild|gradle)(?=[\s:]|$)|(^|[\s:])(build|test|type-check|typecheck|lint|format|deploy)(?=[:\s]|$)/.test(
     command
   );
@@ -75,10 +78,14 @@ function sleepSync(delayMs) {
 }
 
 function acquireFiniteWorkLease() {
-  if (alreadyActive || !shouldSerializeCommand(commandArgs)) return null;
+  if (inheritedFiniteWorkLease || !shouldSerializeCommand(commandArgs)) return null;
 
   const workspaceRoot = findWorkspaceRoot(process.cwd());
-  const workspaceHash = crypto.createHash('sha256').update(workspaceRoot).digest('hex').slice(0, 16);
+  const workspaceHash = crypto
+    .createHash('sha256')
+    .update(workspaceRoot)
+    .digest('hex')
+    .slice(0, 16);
   const lockRoot = process.env.AGLIT_LOW_RESOURCE_LOCK_ROOT || os.tmpdir();
   const lockPath = path.join(lockRoot, `aglit-low-resource-${workspaceHash}.lock`);
   const ownerPath = path.join(lockPath, 'owner.json');
@@ -95,7 +102,11 @@ function acquireFiniteWorkLease() {
       fs.mkdirSync(lockPath);
       fs.writeFileSync(
         ownerPath,
-        JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), command: commandArgs })
+        JSON.stringify({
+          pid: process.pid,
+          startedAt: new Date().toISOString(),
+          command: commandArgs,
+        })
       );
       return { lockPath, ownerPath };
     } catch (error) {
@@ -241,12 +252,10 @@ let childArgs = commandArgs.slice(1);
 
 if (!isWin && !alreadyActive) {
   const commandLine = commandArgs.map(quoteForShell).join(' ');
-  const taskPolicyAvailable =
-    process.platform === 'darwin' && fs.existsSync('/usr/bin/taskpolicy');
-  const priorityPrefix =
-    taskPolicyAvailable
-      ? `exec /usr/bin/taskpolicy -b /bin/sh -c ${quoteForShell(commandLine)}`
-      : `exec /bin/sh -c ${quoteForShell(commandLine)}`;
+  const taskPolicyAvailable = process.platform === 'darwin' && fs.existsSync('/usr/bin/taskpolicy');
+  const priorityPrefix = taskPolicyAvailable
+    ? `exec /usr/bin/taskpolicy -b /bin/sh -c ${quoteForShell(commandLine)}`
+    : `exec /bin/sh -c ${quoteForShell(commandLine)}`;
   childCommand = '/bin/sh';
   childArgs = ['-c', priorityPrefix];
 }
@@ -272,6 +281,7 @@ const child = spawn(childCommand, childArgs, {
   env: {
     ...process.env,
     AGLIT_LOW_RESOURCE_ACTIVE: '1',
+    AGLIT_LOW_RESOURCE_LEASE_HELD: inheritedFiniteWorkLease || finiteWorkLease ? '1' : '0',
     NX_DAEMON: process.env.NX_DAEMON || 'false',
     // Keep Go-based build tools such as esbuild from fanning out across every
     // VM core. This preserves minification while leaving interactive runtime

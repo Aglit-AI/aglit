@@ -78,7 +78,10 @@ for (const file of stagedNodeScripts) {
 }
 
 if (stagedFiles.some(file => fullRepoTriggerPatterns.some(pattern => pattern.test(file)))) {
-  runPnpm(['-r', '--if-present', 'run', 'type-check'], 'Running workspace type-checks');
+  runPnpm(
+    ['-r', '--workspace-concurrency=1', '--if-present', 'run', 'type-check'],
+    'Running workspace type-checks'
+  );
   process.exit(0);
 }
 
