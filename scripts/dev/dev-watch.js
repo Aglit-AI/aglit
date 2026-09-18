@@ -145,6 +145,12 @@ const DESKTOP_ONLY_MODE = String(process.env.AGLIT_DEV_DESKTOP_ONLY || '0') === 
 const WITH_PUBLIC_API = String(process.env.AGLIT_DEV_WITH_PUBLIC_API || '0') === '1';
 const WITH_WEB = String(process.env.AGLIT_DEV_WITH_WEB || '0') === '1';
 const WITH_MOBILE = String(process.env.AGLIT_DEV_WITH_MOBILE || '0') === '1';
+const WATCH_INTERFACES = process.env.AGLIT_DEV_WATCH_INTERFACES === '1' ||
+  (!DESKTOP_ONLY_MODE && process.env.AGLIT_DEV_WATCH_INTERFACES === undefined);
+const WATCH_WORKSPACES = process.env.AGLIT_DEV_WATCH_WORKSPACES === '1' ||
+  (!DESKTOP_ONLY_MODE && process.env.AGLIT_DEV_WATCH_WORKSPACES === undefined);
+const WATCH_TYPECHECKS = process.env.AGLIT_DEV_WATCH_TYPECHECKS === '1';
+const WATCH_PUBLIC_CHAT = process.env.AGLIT_DEV_WATCH_PUBLIC_CHAT === '1';
 const VERIFY_NATIVE_DEPS =
   String(
     process.env.AGLIT_DEV_VERIFY_NATIVE_DEPS ?? (DESKTOP_ONLY_MODE ? '0' : '1')
@@ -1042,11 +1048,11 @@ async function main() {
     log('Starting development watchers...', colors.yellow);
     const watchers = [];
 
-    if (!DESKTOP_ONLY_MODE) {
-      watchers.push(runCommandBackground('node', ['scripts/sync/sync-agent-interface.js', '--watch'], ROOT_DIR, 'AGENT-INTERFACE-WATCH'));
-      watchers.push(runCommandBackground('node', ['scripts/sync/sync-tool-interface.js', '--watch'], ROOT_DIR, 'TOOL-INTERFACE-WATCH'));
-      watchers.push(runCommandBackground('node', ['scripts/sync/sync-task-interface.js', '--watch'], ROOT_DIR, 'TASK-INTERFACE-WATCH'));
+    if (WATCH_INTERFACES) {
+      watchers.push(runCommandBackground('node', ['scripts/sync/watch-interfaces.js'], ROOT_DIR, 'INTERFACES-WATCH'));
+    }
 
+    if (WATCH_WORKSPACES) {
       // Start watchers with reduced startup logging
       watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/types', 'run', 'watch'], ROOT_DIR, 'TYPES-WATCH'));
       await new Promise(resolve => setTimeout(resolve, 2000));
@@ -1084,7 +1090,7 @@ async function main() {
       log('Desktop-only: API transpilation is handled by the Electron bundle; set AGLIT_DEV_STRICT_ELECTRON_TSC=1 for blocking type checks.', colors.dim);
     }
 
-    if (!DESKTOP_ONLY_MODE) {
+    if (WATCH_TYPECHECKS) {
       watchers.push(
         runCommandBackground(
           'pnpm',
@@ -1120,7 +1126,7 @@ async function main() {
     await new Promise(resolve => setTimeout(resolve, 3000));
 
     startDesktopUiWatcher(watchers);
-    if (!DESKTOP_ONLY_MODE) {
+    if (WATCH_PUBLIC_CHAT) {
       watchers.push(
         runCommandBackground(
           'pnpm',
@@ -1130,11 +1136,10 @@ async function main() {
         )
       );
     }
-    // Desktop-only mode is the lean VM path. The startup builds above already
-    // validate generated/shared types, while Vite provides the UI feedback
-    // loop. A second full UI tsc watcher regularly pushes the managed VM into
-    // memory pressure and causes macOS to terminate Electron during startup.
-    if (!DESKTOP_ONLY_MODE) {
+    // Vite and the Electron esbuild watcher already handle runtime HMR. Full
+    // compiler watches are opt-in; run the scoped typecheck before committing.
+    // This leaves physical-device Metro and shared-source HMR enabled.
+    if (WATCH_TYPECHECKS) {
       watchers.push(
         runCommandBackground(
           'pnpm',

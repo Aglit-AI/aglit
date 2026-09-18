@@ -11,6 +11,7 @@
  */
 
 const fs = require('fs');
+const { writeFileIfChanged } = require('./write-file-if-changed');
 const path = require('path');
 const yaml = require('yaml');
 
@@ -146,7 +147,7 @@ ${firstPartyListEntries}
 `;
 
   fs.mkdirSync(path.dirname(toolIdsOutputPath), { recursive: true });
-  fs.writeFileSync(toolIdsOutputPath, typeDefinition, 'utf-8');
+  writeFileIfChanged(toolIdsOutputPath, typeDefinition, 'utf-8');
   console.log(`[agent-interface-sync] Generated ${toolIds.length} tool IDs.`);
 };
 

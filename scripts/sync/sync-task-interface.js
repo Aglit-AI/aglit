@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const fs = require('fs');
+const { writeFileIfChanged } = require('./write-file-if-changed');
 const path = require('path');
 
 const rootDir = path.resolve(__dirname, '..', '..');
@@ -21,7 +22,7 @@ const writeModule = () => {
 
   targets.forEach(target => {
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, payload, 'utf-8');
+    writeFileIfChanged(target, payload, 'utf-8');
   });
 
   console.log('[task-interface-sync] Updated reference module.');

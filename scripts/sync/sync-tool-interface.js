@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const fs = require('fs');
+const { writeFileIfChanged } = require('./write-file-if-changed');
 const path = require('path');
 const yaml = require('yaml');
 
@@ -264,7 +265,7 @@ import type { ToolInputSchema, ToolOutputSchema } from '../tools/tools';
     `export const CODE_DEBUGGER_TOOL_OUTPUT_PATTERNS = ${JSON.stringify(outputPatterns.codeDebuggerToolOutput || {}, null, 2)} as const;\n`;
 
   fs.mkdirSync(path.dirname(typeOutputPath), { recursive: true });
-  fs.writeFileSync(typeOutputPath, typePayload, 'utf-8');
+  writeFileIfChanged(typeOutputPath, typePayload, 'utf-8');
 
   // Generate reference blocks for UI display
   const referenceBlocks = keySchemas
@@ -278,7 +279,7 @@ import type { ToolInputSchema, ToolOutputSchema } from '../tools/tools';
   const referencePayload = `// Auto-generated from packages/types/schema/tools-api.openapi.yaml. Do not edit manually.\nexport const TOOL_INTERFACE_REFERENCE = ${JSON.stringify(referenceBlocks.join('\n\n'))};\n`;
   referenceTargets.forEach(target => {
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, referencePayload, 'utf-8');
+    writeFileIfChanged(target, referencePayload, 'utf-8');
   });
 
   // Generate agent interface reference from agent.yaml
@@ -307,7 +308,7 @@ import type { ToolInputSchema, ToolOutputSchema } from '../tools/tools';
       ];
       agentReferenceTargets.forEach(target => {
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, agentReferencePayload, 'utf-8');
+        writeFileIfChanged(target, agentReferencePayload, 'utf-8');
       });
     } catch (err) {
       console.warn(
@@ -325,7 +326,7 @@ import type { ToolInputSchema, ToolOutputSchema } from '../tools/tools';
   const outputSchemaMarkdown = generateOutputSchemaMarkdown(outputPatterns);
   const mdPayload = `// Auto-generated from packages/types/schema/tools-api.openapi.yaml. Do not edit manually.\nexport const OUTPUT_SCHEMA_REFERENCE = ${JSON.stringify(outputSchemaMarkdown)};\n`;
   fs.mkdirSync(path.dirname(mdOutputPath), { recursive: true });
-  fs.writeFileSync(mdOutputPath, mdPayload, 'utf-8');
+  writeFileIfChanged(mdOutputPath, mdPayload, 'utf-8');
 
   console.log(
     '[tool-interface-sync] Generated tool builder interface and reference from OpenAPI spec.'
@@ -1259,7 +1260,7 @@ const generateToolSchemas = () => {
   ];
 
   fs.mkdirSync(path.dirname(toolSchemaOutputPath), { recursive: true });
-  fs.writeFileSync(toolSchemaOutputPath, lines.join('\n'), 'utf-8');
+  writeFileIfChanged(toolSchemaOutputPath, lines.join('\n'), 'utf-8');
 
   console.log(
     `[tool-interface-sync] Generated tool schemas for ${Object.keys(allTools).length} tools from ${schemaFiles.length} provider files.`
@@ -1450,7 +1451,7 @@ ${entries.join('\n')}
   ];
 
   fs.mkdirSync(path.dirname(toolClientOutputPath), { recursive: true });
-  fs.writeFileSync(toolClientOutputPath, lines.join('\n'), 'utf-8');
+  writeFileIfChanged(toolClientOutputPath, lines.join('\n'), 'utf-8');
 
   console.log(
     `[tool-interface-sync] Generated tool client with ${Object.keys(allTools).length} tools at ${toolClientOutputPath}`
