@@ -4651,6 +4651,38 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     }
   }, 20_000);
 
+  it('resolves the registered workspace and desktop owner for an employee-only auth request', async () => {
+    authState.session = {
+      sessionId: 'employee-only-auth',
+      userId: 'google_100000000000000000001',
+      email: 'allen@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+    const fetchSpy = jest.spyOn(globalThis, 'fetch');
+    try {
+      const response = await createApp().request(
+        'https://app.aglit.ai/remote-access/api/auth?deviceId=17c125cde5b5f413',
+        { headers: { Cookie: 'aglit_session_id=employee-only-auth' } },
+        createEnv() as any
+      );
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        authenticated: true,
+        selectedDeviceId: '17c125cde5b5f413',
+        aglitAccess: {
+          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+          primaryAssistantAgentId: 'aglit-mike-agent',
+        },
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('allows authenticated workspace bootstrap auth when the requested tunnel is unreachable', async () => {
     authState.session = {
       sessionId: 'session-workspace-auth-fallback',

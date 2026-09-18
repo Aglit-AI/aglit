@@ -13,6 +13,7 @@ import {
   createCloudflareRealtimeSession,
   deleteCloudflareRealtimeSession,
   listCloudflareRealtimeSessionsForScope,
+  listCloudflareRealtimeSessionsForSourceScope,
   loadCloudflareRealtimeSession,
   mergeCloudflareRealtimeDataChannels,
   storeCloudflareRealtimeSession,
@@ -167,7 +168,7 @@ export const createRemoteDesktopRealtimeHandlers = (
     registeredUserId: string;
     targetOrigin: string;
     viewerSessionId?: string;
-  }): Promise<void> => {
+  }): Promise<{ publisherReady: boolean }> => {
     const { authenticatedUser, env, record, registeredUserId, targetOrigin } = input;
     const publicApiBaseUrl = resolvePublisherCallbackBaseUrl(env);
     const orchestrationInput = {
@@ -211,7 +212,10 @@ export const createRemoteDesktopRealtimeHandlers = (
       }
     );
     const response = await fetch(orchestrationRequest);
-    if (response.ok) return;
+    if (response.ok) {
+      const payload = asRecord(await response.json().catch(() => null));
+      return { publisherReady: asRecord(payload?.persistentPublisher)?.ready === true };
+    }
     const payload = asRecord(await response.json().catch(() => null));
     const errorCode =
       trimOptionalString(payload?.code) || trimOptionalString(payload?.error) || 'unknown_error';
@@ -286,8 +290,46 @@ export const createRemoteDesktopRealtimeHandlers = (
       targetOrigin,
       viewerSessionId: input.viewerSessionId,
     })
-      .then(() => {
+      .then(async ({ publisherReady }) => {
         state.retryAfterMs = Date.now() + PUBLISHER_WAKE_SUCCESS_COOLDOWN_MS;
+        // Reusing a warm publisher does not add its tracks again. Refresh discovery
+        // for this authorized viewer after the short device-side lease has expired.
+        let publishers = await listCloudflareRealtimeSessionsForSourceScope(environment, {
+          deviceId: input.record.deviceId,
+          streamId,
+        });
+        if (publisherReady && publishers.length === 0 && !input.forceRestart) {
+          // A stale supervisor acknowledgement cannot prove that its media session still
+          // exists. Recover through the preserving publisher lifecycle, once per wake.
+          await orchestratePersistentRemoteDesktopPublisher({
+            authenticatedUser: input.authenticatedUser,
+            env: environment,
+            forceRestart: true,
+            record: input.record,
+            registeredUserId: input.registeredUserId,
+            targetOrigin,
+          });
+          publishers = await listCloudflareRealtimeSessionsForSourceScope(environment, {
+            deviceId: input.record.deviceId,
+            streamId,
+          });
+        }
+        const publisher = publishers.find(record => record.participantRole === 'publisher');
+        const videoTrack = publisher?.tracks?.find(
+          track =>
+            track.location === 'local' &&
+            track.trackName &&
+            (track.kind === undefined || track.kind === 'video')
+        );
+        if (publisher && typeof videoTrack?.trackName === 'string') {
+          await pushVerifiedPublisherPresenceToDevice({
+            c: input.c,
+            record: publisher,
+            videoTrackName: videoTrack.trackName,
+            leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+            authorizedViewer: input.authenticatedUser,
+          });
+        }
       })
       .catch(error => {
         state.retryAfterMs = Date.now() + PUBLISHER_WAKE_FAILURE_COOLDOWN_MS;
@@ -929,23 +971,32 @@ export const createRemoteDesktopRealtimeHandlers = (
     videoTrackName: string;
     leaseExpiresAt: string;
     rawBody?: string;
+    authorizedViewer?: AuthenticatedUser;
   }): Promise<void> => {
     const fromContext = input.c.get('managedDeviceAuth') as
       | Extract<DeviceAuthResult, { ok: true }>
       | undefined;
-    const managedAuth =
-      fromContext?.ok === true
+    const managedAuth = input.authorizedViewer
+      ? null
+      : fromContext?.ok === true
         ? fromContext
         : await resolveManagedDeviceRequestAuth(input.c, input.rawBody ?? '');
-    if (!managedAuth.ok || !managedAuth.ownerUserId || !managedAuth.ownerEmail) return;
+    const ownerUserId = input.authorizedViewer
+      ? getRegisteredAuthenticatedUserId(input.authorizedViewer)
+      : managedAuth?.ok
+        ? managedAuth.ownerUserId
+        : null;
+    const ownerEmail =
+      input.authorizedViewer?.email || (managedAuth?.ok ? managedAuth.ownerEmail : null);
+    if (!ownerUserId || !ownerEmail) return;
     const targetOrigin = await resolveWorkspaceTunnelBaseUrl(
       input.c,
       input.record.workspaceId,
-      managedAuth.ownerUserId,
+      ownerUserId,
       input.record.deviceId,
       'query',
       generateNonce(),
-      managedAuth.ownerEmail
+      ownerEmail
     );
     if (typeof targetOrigin !== 'string') return;
     const presenceUrl = new URL(
@@ -969,17 +1020,17 @@ export const createRemoteDesktopRealtimeHandlers = (
       }),
       presenceUrl.toString(),
       {
-        email: managedAuth.ownerEmail,
+        email: ownerEmail,
         source: 'public-email-session',
-        id: managedAuth.ownerUserId,
-        registeredUserId: managedAuth.ownerUserId,
+        id: ownerUserId,
+        registeredUserId: ownerUserId,
       },
       input.record.agentId,
       new TextEncoder().encode(presenceBody).buffer,
       {
         workerIdentity: {
-          email: managedAuth.ownerEmail,
-          userId: managedAuth.ownerUserId,
+          email: ownerEmail,
+          userId: ownerUserId,
           deviceId: input.record.deviceId,
           authMode: 'email',
         },

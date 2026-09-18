@@ -390,13 +390,28 @@ scope is never collapsed into that request.
 
 ## Narrow stream layout
 
-The page uses thumbnails when the viewport reaches the stacked-chat breakpoint (`960px` or
-less), or when the actual stream-stage content width is `640px` or less. Height alone does not
-force thumbnail mode. Existing chats use the shared collapsed-preview row, including desktop
-previews in compact chat cards; new chats use the same thumbnail component in the stream stage.
-The large desktop surface is not mounted in compact mode. Selecting a thumbnail opens the stream
-explicitly; exiting returns to thumbnails. Wide layouts retain the primary stream. The rule applies
-to local and remote-scoped web/mobile routes.
+The new-chat page keeps the desktop stage mounted at every viewport width, including its
+connecting and failure states. It never substitutes an employee thumbnail in the empty stage.
+Existing conversations can use the shared collapsed-preview row when the window is `960px`
+or narrower and no live or explicitly expanded stream exists. A narrow split pane on a wide
+window does not force thumbnail mode. Selecting a conversation thumbnail opens its desktop;
+new-chat resize preserves the primary stream and its connection status.
+
+Fresh employee URLs omit workspace metadata. The server resolves the employee's single registered
+workspace before constructing its authenticated bootstrap, including the workspace's desktop
+owner. Without this context, the UI must wait rather than infer an owner or start the wrong desktop.
+
+Realtime requests preserve the authentication mechanism established by the consolidated public
+API middleware. Verified OAuth bearer requests remain OAuth requests; cookie-session requests
+still require their validated session and matching CSRF token. Missing authentication provenance
+must not be treated as OAuth. This prevents a successful bearer-authenticated `/api/users/me`
+refresh from looping into `csrf_invalid` during viewer creation.
+
+Publisher-presence WebSockets carry the selected device explicitly. After an authorized viewer
+wakes a reusable publisher, the worker refreshes the device-side discovery lease from the verified
+SFU source record. A warm publisher does not publish its tracks again, so discovery cannot depend
+only on the original track-registration event. Stale provider tracks still use the existing
+invalidation and publisher-restart path.
 
 Local product verification (2026-09-08): the existing scoped chat at `app.aglit.dev` showed
 Desktop and Files side by side in the thumbnail row at a constrained split width, with zero

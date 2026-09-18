@@ -187,14 +187,8 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
       this.published && canReusePersistentDesktopPublisher(this.desired, request);
     this.desired = request;
     const requestKey = this.requestKey(request);
-    const existingRequest = this.requests.get(requestKey);
-    if (
-      this.published &&
-      this.readyRequests.has(requestKey) &&
-      isSamePersistentDesktopPublisherOrchestration(existingRequest, request)
-    ) {
-      return;
-    }
+    // Every authorized wake must refresh the renderer's scope and acknowledge current
+    // media readiness. Cached acknowledgements outlive idle teardown and registry resets.
     this.requests.set(requestKey, request);
     this.readyRequests.delete(requestKey);
     // Readiness is also the acknowledgement that the renderer accepted this

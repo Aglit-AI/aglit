@@ -239,7 +239,7 @@ const publishCurrentCapture = async (
         stopHeartbeat('publisher-reconnecting');
       }
       window.persistentDesktopPublisher.reportStatus({
-        state: state === 'reconnecting' ? 'reconnecting' : 'publishing',
+        state: state === 'reconnecting' || state === 'closed' ? state : 'publishing',
         sessionId: currentRequest.sessionId,
       });
     },
@@ -595,16 +595,22 @@ const pollOrchestration = async () => {
           )
             return;
           stopHeartbeat('idle');
-          await stopPersistentCloudflareRealtimePublisher();
-          capture?.getTracks().forEach(track => track.stop());
-          capture = null;
-          active = null;
-          publisherSessionId = null;
-          attachedViewers.clear();
-          attachedViewerScopes.clear();
-          // Media is closed, but the bridge remains alive. `booted` is the initial IPC
-          // handshake and replays the process's last desired request, including expired viewers.
-          window.persistentDesktopPublisher.reportStatus({ state: 'closed' });
+          try {
+            await stopPersistentCloudflareRealtimePublisher();
+          } catch (error) {
+            logPublisherEvent('publisher-cleanup-failed', {
+              message: error instanceof Error ? error.message : String(error),
+            });
+          } finally {
+            capture?.getTracks().forEach(track => track.stop());
+            capture = null;
+            active = null;
+            publisherSessionId = null;
+            attachedViewers.clear();
+            attachedViewerScopes.clear();
+            // Failed remote cleanup cannot retain readiness for closed local media.
+            window.persistentDesktopPublisher.reportStatus({ state: 'closed' });
+          }
         });
     }
     if (

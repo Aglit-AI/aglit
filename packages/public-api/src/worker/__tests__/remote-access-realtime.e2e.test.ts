@@ -199,7 +199,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     authState.session = null;
     const env = await createEnv();
     const unauthenticated = await createApp().request(
-      `https://app.aglit.ai${basePath}`,
+      `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
       viewerRequest({ agentId: 'agent-1', participantRole: 'viewer' }),
       env
     );
@@ -208,17 +208,77 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     authState.session = {
       sessionId: 'session-auth',
       userId: 'google_viewer',
-      email: 'viewer@example.com',
+      email: 'allen@aglit.ai',
       csrfToken: 'csrf-token',
     };
     authState.csrfValid = false;
     const invalidCsrf = await createApp().request(
-      `https://app.aglit.ai${basePath}`,
+      `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
       viewerRequest({ agentId: 'agent-1', participantRole: 'viewer' }),
       env
     );
     expect(invalidCsrf.status).toBe(403);
   });
+
+  it.each([
+    ['oauth-token', 201],
+    ['session', 403],
+    [undefined, 403],
+  ] as Array<[string | undefined, number]>)(
+    'preserves consolidated %s authentication for viewer creation',
+    async (source, status) => {
+      authState.session = null;
+      authState.csrfValid = false;
+      const env = await createEnv();
+      const app = new Hono();
+      app.use('*', async (c, next) => {
+        // Simulate the identity established by requireAuth, never request-supplied hints.
+        c.set(
+          'authenticatedUser' as never,
+          {
+            id: 'google_viewer',
+            email: 'allen@aglit.ai',
+          } as never
+        );
+        c.set('authContext' as never, { source } as never);
+        await next();
+      });
+      applyRemoteAccessApiRoutes(app, { standalone: true });
+      const fetchSpy = jest
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(
+          async () =>
+            new Response(JSON.stringify({ sessionId: 'bearer-viewer-session' }), { status: 201 })
+        );
+      try {
+        const response = await app.request(
+          `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              agentId: 'agent-1',
+              participantRole: 'viewer',
+              sessionPurpose: 'control',
+            }),
+          },
+          env
+        );
+        expect(response.status).toBe(status);
+        if (status === 201) {
+          await expect(response.json()).resolves.toMatchObject({
+            sessionId: 'bearer-viewer-session',
+          });
+          expect(mockAuthService.validateCsrfToken).not.toHaveBeenCalled();
+        } else {
+          await expect(response.json()).resolves.toMatchObject({ error: 'csrf_invalid' });
+          expect(fetchSpy).not.toHaveBeenCalled();
+        }
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    }
+  );
 
   it('authorizes Allen for Brian through the managed registry fallback', async () => {
     authState.session = {
@@ -347,6 +407,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
 
   it('authorizes the device once and creates a viewer without probing chat or agent scope', async () => {
     const env = await createEnv();
+    authState.session!.email = 'allen@aglit.ai';
     let orchestrationAttempts = 0;
     const backgroundPromises: Promise<unknown>[] = [];
     const executionCtx: ExecutionContext = {
@@ -364,8 +425,8 @@ describe('remote desktop Cloudflare Realtime routes', () => {
         expect(request.method).toBe('POST');
         await expect(request.json()).resolves.toMatchObject({
           agentId: 'agent-1',
-          deviceId: 'device-1',
-          workspaceId: 'workspace-1',
+          deviceId: managedDeviceId,
+          workspaceId: managedWorkspaceId,
           sessionId: 'chat-1',
           streamType: 'desktop',
           publicApiBaseUrl: 'https://app.aglit.ai',
@@ -404,7 +465,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       };
       const app = createApp();
       const response = await app.request(
-        `https://app.aglit.ai${basePath}`,
+        `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
         request,
         env,
         executionCtx
@@ -434,7 +495,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(orchestrationAttempts).toBe(1);
       const repeatedResponse = await app.request(
-        `https://app.aglit.ai${basePath}`,
+        `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
         request,
         env,
         executionCtx
@@ -452,67 +513,143 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     }
   }, 15_000);
 
-  it('returns the viewer SFU session before persistent publisher orchestration completes', async () => {
-    const env = await createEnv();
-    let releaseOrchestration: (() => void) | undefined;
-    const orchestrationPending = new Promise<void>(resolve => {
-      releaseOrchestration = resolve;
-    });
-    const backgroundPromises: Promise<unknown>[] = [];
-    const executionCtx: ExecutionContext = {
-      waitUntil: (promise: Promise<unknown>) => {
-        backgroundPromises.push(promise);
-      },
-      passThroughOnException: () => {},
-      props: {},
-    };
-    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const request = input instanceof Request ? input : new Request(input, init);
-      if (request.url.includes('/remote-access/api/chats/chat-1')) {
+  it.each([false, true])(
+    'returns the viewer SFU session before persistent publisher orchestration completes (registry missing=%s)',
+    async registryMissing => {
+      const env = await createEnv();
+      authState.session!.email = 'allen@aglit.ai';
+      const registerPublisher = () =>
+        storeCloudflareRealtimeSession(env, {
+          realtimeSessionId: 'warm-publisher',
+          participantId: 'warm-publisher-id',
+          participantRole: 'publisher',
+          participantSubject: managedDeviceId,
+          deviceId: managedDeviceId,
+          workspaceId: managedWorkspaceId,
+          chatSessionId: 'older-chat',
+          agentId: 'agent-1',
+          streamId: 'display-1',
+          createdAt: new Date(Date.now() - 120_000).toISOString(),
+          tracks: [{ location: 'local', trackName: 'desktop-video', kind: 'video' }],
+        });
+      if (!registryMissing) await registerPublisher();
+      let recoveryCount = 0;
+      const presenceWrites: Record<string, unknown>[] = [];
+      let viewerCount = 0;
+      const nowSpy = jest.spyOn(Date, 'now');
+      let releaseOrchestration: (() => void) | undefined;
+      const orchestrationPending = new Promise<void>(resolve => {
+        releaseOrchestration = resolve;
+      });
+      const backgroundPromises: Promise<unknown>[] = [];
+      const executionCtx: ExecutionContext = {
+        waitUntil: (promise: Promise<unknown>) => {
+          backgroundPromises.push(promise);
+        },
+        passThroughOnException: () => {},
+        props: {},
+      };
+      const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.url.endsWith('/publisher/presence')) {
+          expect(request.method).toBe('PUT');
+          presenceWrites.push((await request.json()) as Record<string, unknown>);
+          return new Response(JSON.stringify({ success: true }), { status: 200 });
+        }
+        if (request.url.includes('/remote-access/api/chats/chat-1')) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              conversation: {
+                id: 'chat-1',
+                agentId: 'agent-1',
+                sessionContext: { workspaceId: 'workspace-1' },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (request.url.endsWith('/system/remote-desktop/realtime/publisher/orchestrate')) {
+          await orchestrationPending;
+          if (((await request.json()) as { forceRestart?: boolean }).forceRestart) {
+            recoveryCount += 1;
+            await registerPublisher();
+          }
+          return new Response(
+            JSON.stringify({ success: true, persistentPublisher: { ready: true } }),
+            {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }
+          );
+        }
+        expect(request.url).toContain('/v1/apps/realtime-app/sessions/new');
         return new Response(
           JSON.stringify({
-            success: true,
-            conversation: {
-              id: 'chat-1',
-              agentId: 'agent-1',
-              sessionContext: { workspaceId: 'workspace-1' },
-            },
+            sessionId: ++viewerCount === 1 ? 'nonblocking-viewer-session' : 'second-viewer-session',
           }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
+          {
+            status: 201,
+            headers: { 'Content-Type': 'application/json' },
+          }
         );
-      }
-      if (request.url.endsWith('/system/remote-desktop/realtime/publisher/orchestrate')) {
-        await orchestrationPending;
-        return new Response(JSON.stringify({ success: true }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
+      });
+      try {
+        const response = await createApp().request(
+          `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
+          viewerRequest({ agentId: 'agent-1', participantRole: 'viewer' }),
+          env,
+          executionCtx
+        );
+        expect(response.status).toBe(201);
+        await expect(response.json()).resolves.toMatchObject({
+          sessionId: 'nonblocking-viewer-session',
+          participantRole: 'viewer',
         });
+        expect(backgroundPromises).toHaveLength(1);
+        expect(presenceWrites).toHaveLength(0);
+        releaseOrchestration?.();
+        await Promise.all(backgroundPromises);
+        expect(presenceWrites).toEqual([
+          expect.objectContaining({
+            deviceId: managedDeviceId,
+            streamId: 'display-1',
+            realtimeSessionId: 'warm-publisher',
+            videoTrackName: 'desktop-video',
+          }),
+        ]);
+        expect(Date.parse(String(presenceWrites[0].leaseExpiresAt))).toBeGreaterThan(Date.now());
+        // Refresh after the discovery lease expires, while the first client is alive.
+        nowSpy.mockReturnValue(Date.now() + 61_000);
+        const second = await createApp().request(
+          `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
+          viewerRequest({ agentId: 'agent-1', participantRole: 'viewer' }),
+          env,
+          executionCtx
+        );
+        expect(second.status).toBe(201);
+        await second.json();
+        await Promise.all(backgroundPromises);
+        expect(presenceWrites).toHaveLength(2);
+        const closed = await createApp().request(
+          `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}/nonblocking-viewer-session`,
+          { ...viewerRequest({ agentId: 'agent-1' }), method: 'DELETE' },
+          env
+        );
+        expect(closed.status).toBe(200);
+        expect(await loadCloudflareRealtimeSession(env, 'nonblocking-viewer-session')).toBeNull();
+        expect(await loadCloudflareRealtimeSession(env, 'second-viewer-session')).not.toBeNull();
+        expect(await loadCloudflareRealtimeSession(env, 'warm-publisher')).not.toBeNull();
+        expect(recoveryCount).toBe(registryMissing ? 1 : 0);
+      } finally {
+        releaseOrchestration?.();
+        await Promise.all(backgroundPromises);
+        fetchSpy.mockRestore();
+        nowSpy.mockRestore();
       }
-      expect(request.url).toContain('/v1/apps/realtime-app/sessions/new');
-      return new Response(JSON.stringify({ sessionId: 'nonblocking-viewer-session' }), {
-        status: 201,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    });
-    try {
-      const response = await createApp().request(
-        `https://app.aglit.ai${basePath}`,
-        viewerRequest({ agentId: 'agent-1', participantRole: 'viewer' }),
-        env,
-        executionCtx
-      );
-      expect(response.status).toBe(201);
-      await expect(response.json()).resolves.toMatchObject({
-        sessionId: 'nonblocking-viewer-session',
-        participantRole: 'viewer',
-      });
-      expect(backgroundPromises).toHaveLength(1);
-    } finally {
-      releaseOrchestration?.();
-      await Promise.all(backgroundPromises);
-      fetchSpy.mockRestore();
-    }
-  }, 15_000);
+    },
+    15_000
+  );
 
   it('fans out one device stream across chat, workspace, and agent UI contexts', async () => {
     const env = await createEnv();

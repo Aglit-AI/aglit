@@ -3894,11 +3894,16 @@ const resolveAuthenticatedUser = async (
   if (alreadyEmail && alreadyId) {
     const sessionId = c.get('sessionId') as string | null | undefined;
     const sessionCsrfToken = c.get('sessionCsrfToken') as string | null | undefined;
+    const authContext = c.get('authContext') as { source?: string } | undefined;
     return {
       email: alreadyEmail.toLowerCase(),
       id: alreadyId,
       registeredUserId: alreadyId,
-      source: 'session',
+      // Preserve the mechanism verified by the consolidated middleware. OAuth requests
+      // have no cookie-session CSRF state; treating them as sessions rejects every
+      // Realtime mutation even after a successful /api/users/me auth refresh.
+      // Unknown sources remain session-bound so missing provenance cannot skip CSRF.
+      source: authContext?.source === 'oauth-token' ? 'oauth-token' : 'session',
       ...(sessionId ? { sessionId } : {}),
       ...(sessionCsrfToken ? { sessionCsrfToken } : {}),
     };
@@ -6813,6 +6818,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     requestedWorkspaceIdFromPageEntry ||
     trimOptionalString(url.searchParams.get('workspaceId')) ||
     resolvedWorkspaceIdFromHeader ||
+    // Canonical employee URLs intentionally omit workspace metadata. Resolve the
+    // employee's single registered workspace before building its authenticated
+    // bootstrap; otherwise fresh viewers never receive a desktop owner.
+    (requestedDeviceId
+      ? trimOptionalString(
+          MANAGED_DEVICE_REGISTRY_BY_ID.get(requestedDeviceId)?.workspaces?.[0]?.workspaceId
+        )
+      : null) ||
     null;
   const hasScopedAccessContext = Boolean(requestedWorkspaceId);
   const hasVanityPublicLoginHint = Boolean(buildVanityPublicLoginHintPayload(vanitySubdomain));

@@ -18,3 +18,13 @@ sequenceDiagram
 ```
 
 Release acceptance requires fresh OAuth and existing cookie-session viewers, invalid-CSRF rejection, explicit device selection, publisher discovery, nonzero decoded video dimensions and advancing frame counters, plus reconnect after an idle publisher. Process readiness and HTTP 201 alone are insufficient. A failed video gate leaves stream acceptance open.
+
+## Refresh and concurrent viewers
+
+The September 18 simplification (`7514b1842`) replaced HTTP source discovery with a shared presence WebSocket and removed publisher heartbeats. The replacement device-side presence record still expired after 60 seconds, so a connected viewer could continue playing while a refreshed page or another client received no publisher. The socket also omitted its device routing query.
+
+Keep the shared device-scoped socket and renew discovery after an authorized viewer wakes/reuses the publisher. This is connection-driven work, not periodic polling. Viewer cleanup must only close that viewer's SFU session; the shared publisher and other viewers remain alive. Regression coverage advances past lease expiry, connects another viewer to the same publisher, and closes the first independently.
+
+Validate in local dev and production with two real browser clients: both decode advancing frames, refresh one after at least 60 seconds, verify the other keeps advancing, then close one and verify the remaining client and input. Repeat with a new page after publisher idle. Record exact request counts as well as video proof; retries must not become a polling storm.
+
+Idle cleanup can also strand a publisher: local media closes before the remote session DELETE, and an ECONNRESET previously skipped the closed-state notification. Cleanup now publishes closed even on remote failure, the renderer clears its capture state in finally, and authorized wakes recheck renderer readiness instead of reusing an old scope acknowledgement. If orchestration reports success but the worker has no publisher registration, the worker requests one preserving lifecycle recovery before renewing discovery. This recovery runs on viewer demand, not a new polling timer.

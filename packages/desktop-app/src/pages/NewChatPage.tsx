@@ -3468,13 +3468,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
         : null,
     [isMobileEmbeddedNewChat, isRemoteScopedRoute]
   );
-  // Window-level stacked layout may show employee thumbs before a live desktop exists.
-  // A narrowed split pane on a wide window must keep the live desktop, not overlay a thumbnail.
-  const shouldUseCompactStreamStage = shouldUseCompactStreamThumbnails({
-    isCompactWindow: isCompactStreamViewport,
-    hasExpandedLiveStream: Boolean(expandedLiveStream),
-    hasLiveStream: Boolean(stableEmbeddedLiveStream),
-  });
+  // The new-chat desktop stage keeps its connection/loading surface at every width.
+  // Compact employee previews belong to an existing conversation, not the empty stage.
+  const shouldUseCompactStreamStage =
+    Boolean(concreteRouteSessionId) &&
+    shouldUseCompactStreamThumbnails({
+      isCompactWindow: isCompactStreamViewport,
+      hasExpandedLiveStream: Boolean(expandedLiveStream),
+      hasLiveStream: Boolean(stableEmbeddedLiveStream),
+    });
   const streamStagePrimaryStream =
     (isAppLikeLiveStream(expandedLiveStream) ? desktopLiveStream : expandedLiveStream) ??
     (shouldUseCompactStreamStage ? null : stableEmbeddedLiveStream);
@@ -7626,11 +7628,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
                 data-stream-count={streamStageStreams.length}
               >
-                {!activeChatSessionId && shouldUseCompactStreamStage && compactDesktopPreview ? (
-                  <div className="flex gap-2 p-3" data-testid="new-chat-compact-stream-thumbnails">
-                    {compactDesktopPreview}
-                  </div>
-                ) : null}
                 <NewChatFocusedStreamStage
                   primaryStream={participantPrimaryStream}
                   agentId={focusedEmployeeDesktop?.agentId ?? agentId}

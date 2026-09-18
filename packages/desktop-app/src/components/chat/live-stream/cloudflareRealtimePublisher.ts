@@ -917,7 +917,11 @@ export class CloudflareRealtimePublisher {
     const sessionId = this.sessionId;
     this.sessionId = null;
     this.disposePeer();
-    if (sessionId) await this.options.api.closeSession?.(sessionId);
-    this.options.onStateChange?.('closed');
+    try {
+      if (sessionId) await this.options.api.closeSession?.(sessionId);
+    } finally {
+      // Local media is already disposed, even when remote cleanup fails.
+      this.options.onStateChange?.('closed');
+    }
   }
 }
