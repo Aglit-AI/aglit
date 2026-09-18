@@ -198,11 +198,7 @@ describe('RuntimeAPI remote routing', () => {
       createMockResponse(200, { authenticated: true, deviceId: 'device_demo_123' })
     );
 
-    window.history.replaceState(
-      {},
-      '',
-      '/devices/device_demo_123/workspaces/ws_demo_123/chats/session_demo_123'
-    );
+    window.history.replaceState({}, '', '/employees/device_demo_123/chats/session_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     await api.checkAuth();
@@ -218,7 +214,7 @@ describe('RuntimeAPI remote routing', () => {
       createMockResponse(200, { success: true, sessionId: 'session_demo_123' })
     );
 
-    window.history.replaceState({}, '', '/devices/device_demo_123/workspaces/ws_demo_123/chats');
+    window.history.replaceState({}, '', '/employees/device_demo_123/chats');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     await api.initSession({ agentId: 'workspace-agent-1' });
@@ -231,11 +227,7 @@ describe('RuntimeAPI remote routing', () => {
   });
 
   it('routes scoped approval decisions by device and workspace without agentId', () => {
-    window.history.replaceState(
-      {},
-      '',
-      '/devices/device_demo_123/workspaces/ws_demo_123/chats/session_demo_123'
-    );
+    window.history.replaceState({}, '', '/employees/device_demo_123/chats/session_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     const url = (api as any).withRemoteApprovalScope(
@@ -268,11 +260,7 @@ describe('RuntimeAPI remote routing', () => {
     },
   ])('keeps the exact canonical $label URL when runtime state contains a page base', entry => {
     (window as any).__TEST_REMOTE_API_BASE_PATH__ = '/remote-access';
-    window.history.replaceState(
-      {},
-      '',
-      '/devices/device_demo_123/workspaces/ws_demo_123/chats/session_demo_123'
-    );
+    window.history.replaceState({}, '', '/employees/device_demo_123/chats/session_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     const routePath = (api as any).getRoutePath(entry.endpoint, entry.params);
@@ -312,11 +300,7 @@ describe('RuntimeAPI remote routing', () => {
       createMockResponse(200, { success: true, sessionId: 'session_demo_123' })
     );
 
-    window.history.replaceState(
-      {},
-      '',
-      '/devices/device_demo_123/workspaces/ws_demo_123/chats/session_demo_123'
-    );
+    window.history.replaceState({}, '', '/employees/device_demo_123/chats/session_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     await api.sendMessage('hello', 'workspace-agent-1', 'session_demo_123', {
@@ -336,11 +320,7 @@ describe('RuntimeAPI remote routing', () => {
   });
 
   it('builds scoped remote provider stream URLs without agentId query params', () => {
-    window.history.replaceState(
-      {},
-      '',
-      '/devices/device_demo_123/workspaces/ws_demo_123/chats/session_demo_123'
-    );
+    window.history.replaceState({}, '', '/employees/device_demo_123/chats/session_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     const url = api.getProviderStreamUrl('workspace-agent-1');
@@ -351,11 +331,7 @@ describe('RuntimeAPI remote routing', () => {
   });
 
   it('does not agent-filter active sessions but keeps session events scoped', () => {
-    window.history.replaceState(
-      {},
-      '',
-      '/devices/device_demo_123/workspaces/ws_demo_123/chats/session_demo_123'
-    );
+    window.history.replaceState({}, '', '/employees/device_demo_123/chats/session_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     const activeUrl = api.getActiveSessionsStreamUrl('workspace-agent-1');
@@ -380,11 +356,7 @@ describe('RuntimeAPI remote routing', () => {
       })
     );
 
-    window.history.replaceState(
-      {},
-      '',
-      '/devices/device_demo_123/workspaces/ws_demo_123/chats/session_demo_123'
-    );
+    window.history.replaceState({}, '', '/employees/device_demo_123/chats/session_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     await api.getChat(
@@ -426,11 +398,7 @@ describe('RuntimeAPI remote routing', () => {
   it('uses the scoped live stream state route and explicit agentId request scope for remote chats', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(createMockResponse(200, {}));
 
-    window.history.replaceState(
-      {},
-      '',
-      '/devices/device_demo_123/workspaces/ws_demo_123/chats/session_demo_123'
-    );
+    window.history.replaceState({}, '', '/employees/device_demo_123/chats/session_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     await api.getLiveStreamState('session_demo_123', 'workspace-agent-1');
@@ -531,7 +499,7 @@ describe('RuntimeAPI remote routing', () => {
       createMockResponse(200, { jsonrpc: '2.0', id: 'tool:1', result: { ok: true } })
     );
 
-    window.history.replaceState({}, '', '/devices/device_demo_123/workspaces/ws_demo_123/chats');
+    window.history.replaceState({}, '', '/employees/device_demo_123/chats');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     await api.executeTool(

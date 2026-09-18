@@ -276,11 +276,16 @@ const isRemoteScopedRouteLocation = (): boolean => {
     return false;
   }
   const pathname = window.location.pathname || '';
-  return pathname.startsWith('/devices/') || matchRemoteRoute(pathname).matched;
+  return pathname.startsWith('/employees/') || matchRemoteRoute(pathname).matched;
 };
 
 export default function App(props: AppProps = {}) {
-  if (props.remoteScoped || isRemoteScopedRouteLocation()) {
+  // Hosted entry pages share employee authentication and never bootstrap a local desktop.
+  const isHostedBrowser =
+    !isElectronDesktopContext() &&
+    typeof window !== 'undefined' &&
+    isBrowserHostedAppHostname(window.location.hostname);
+  if (props.remoteScoped || isRemoteScopedRouteLocation() || isHostedBrowser) {
     return <RemoteScopedApp />;
   }
   return <AppShell {...props} />;

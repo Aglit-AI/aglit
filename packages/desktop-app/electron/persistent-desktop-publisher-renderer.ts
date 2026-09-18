@@ -133,7 +133,7 @@ const startHeartbeat = (
     try {
       const media = await collectPersistentCloudflareRealtimeMediaStats();
       if (publisherSessionId !== nextPublisherSessionId) return;
-      logPublisherEvent('publisher-heartbeat', {
+      logPublisherEvent('publisher-media-sample', {
         ...publisherScopeDetails(request),
         ...media,
         attachedViewers: attachedViewers.size,

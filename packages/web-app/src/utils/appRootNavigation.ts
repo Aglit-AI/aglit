@@ -15,14 +15,9 @@ export const buildAuthenticatedAppRootPath = (options: {
   const deviceId = options.deviceId?.trim() ?? '';
   const workspaceId = options.workspaceId?.trim() ?? '';
 
-  if (deviceId && workspaceId) {
-    return buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
-      deviceId,
-      workspaceId,
-    });
-  }
+  void workspaceId;
   if (deviceId) {
-    return buildRemoteBrowserRoutePath('deviceChat', { deviceId });
+    return buildRemoteBrowserRoutePath('deviceChat', { employeeId: deviceId });
   }
   return '/';
 };

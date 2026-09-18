@@ -17,14 +17,16 @@ import {
   shouldRotateGrokHomeOnUpstreamStatus,
 } from '../src/server.ts';
 
-test('rotates Grok homes on gateway and quota failures', () => {
+test('rotates Grok homes on auth, quota, and gateway failures', () => {
   assert.equal(shouldRotateGrokHomeOnUpstreamStatus(429), true);
+  assert.equal(shouldRotateGrokHomeOnUpstreamStatus(401), true);
+  assert.equal(shouldRotateGrokHomeOnUpstreamStatus(403), true);
   assert.equal(shouldRotateGrokHomeOnUpstreamStatus(502), true);
   assert.equal(shouldRotateGrokHomeOnUpstreamStatus(503), true);
   assert.equal(shouldRotateGrokHomeOnUpstreamStatus(504), true);
-  assert.equal(shouldRotateGrokHomeOnUpstreamStatus(200), false);
   assert.equal(shouldRotateGrokHomeOnUpstreamStatus(400), false);
-  assert.equal(shouldRotateGrokHomeOnUpstreamStatus(401), false);
+  assert.equal(shouldRotateGrokHomeOnUpstreamStatus(422), false);
+  assert.equal(shouldRotateGrokHomeOnUpstreamStatus(200), false);
 });
 
 test('prefers xAI API OAuth over grok.com consumer tokens', () => {

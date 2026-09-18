@@ -17,6 +17,7 @@ import {
   getLocalAppPublicOrigin,
   getLocalDesktopRuntimeOrigin,
   isLocalDevHostname,
+  isBrowserHostedAppHostname,
 } from '@aglit-ai/types';
 import { Hono, type Context } from 'hono';
 import userManagementApp, {
@@ -220,6 +221,7 @@ const authenticateManagedDeviceRealtimeRequest = async (
   }
 
   const rawBody = method === 'GET' || method === 'HEAD' ? '' : await c.req.raw.clone().text();
+  c.set('managedDeviceRawBody', rawBody);
   let expectedDeviceId = routeMatch?.deviceId ?? null;
   if (isDeviceConnectorRegistration) {
     try {
@@ -294,7 +296,7 @@ const authenticateManagedDeviceRealtimeRequest = async (
   return true;
 };
 
-const requireParentApiAuth = createDefaultDenyAuthMiddleware(
+const requireApiAuth = createDefaultDenyAuthMiddleware(
   PARENT_PUBLIC_API_ROUTES,
   async (c, next) => {
     const hasManagedDeviceSignature =
@@ -468,8 +470,8 @@ app.use(
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
   const isScopedNavigation =
-    url.pathname === '/devices' ||
-    url.pathname.startsWith('/devices/') ||
+    url.pathname === '/employees' ||
+    url.pathname.startsWith('/employees/') ||
     ((url.pathname === '/remote-access' || url.pathname === '/remote-access/') &&
       ['deviceId', 'workspaceId', 'sessionId', 'agentId'].some(key => url.searchParams.has(key)));
   if (!isApiNamespacePath(c.req.path) && !isScopedNavigation) {
@@ -479,7 +481,7 @@ app.use('*', async (c, next) => {
   // Never turn a downstream/API failure or an authorization denial into a login.
   let dispatched = false;
   let deviceAuthorizationDenial: Response | undefined;
-  const response = await requireParentApiAuth(c as never, async () => {
+  const response = await requireApiAuth(c as never, async () => {
     // These markers are installed only by the consolidated signature boundary.
     // Device principals retain their own exact scope; they are never user viewers.
     // Explicit bootstrap/capability exceptions establish their credentials below.
@@ -603,17 +605,6 @@ app.all('/remote-access/api/notification-actions', c =>
 app.all('/remote-access/api/notification-assets/*', c =>
   c.env.NOTIFICATION_CAPABILITIES.fetch(c.req.raw)
 );
-
-const redirectIncompletePrimaryAppEntry = (c: { req: { url: string } }): Response => {
-  const url = new URL(c.req.url);
-  url.pathname = '/remote-access';
-  return Response.redirect(url.toString(), 302);
-};
-
-app.get('/', redirectIncompletePrimaryAppEntry);
-app.on('HEAD', '/', redirectIncompletePrimaryAppEntry);
-app.get('/devices', redirectIncompletePrimaryAppEntry);
-app.on('HEAD', '/devices', redirectIncompletePrimaryAppEntry);
 
 applyRemoteAccessApiRoutes(app);
 
@@ -1104,6 +1095,17 @@ app.notFound(c => {
   }
   if (
     (c.req.method === 'GET' || c.req.method === 'HEAD') &&
+    (isBrowserHostedAppHostname(new URL(c.req.url).hostname) ||
+      (c.env.ENVIRONMENT === 'development' && isLocalDevHostname(new URL(c.req.url).hostname))) &&
+    (c.req.header('accept') ?? '').includes('text/html')
+  ) {
+    const entryUrl = new URL(c.req.url);
+    entryUrl.pathname = '/';
+    entryUrl.search = '';
+    return app.fetch(new Request(entryUrl, c.req.raw), c.env);
+  }
+  if (
+    (c.req.method === 'GET' || c.req.method === 'HEAD') &&
     c.env.ASSETS &&
     typeof c.env.ASSETS.fetch === 'function'
   ) {
@@ -1132,3 +1134,11 @@ app.onError((err, c) => {
 });
 
 export default app;
+
+// Cloudflare still has this Durable Object class on the live worker.
+// Keep the export so script uploads are not rejected with code 10064.
+export class DevicePresenceDurableObject {
+  fetch(): Response {
+    return new Response(null, { status: 204 });
+  }
+}

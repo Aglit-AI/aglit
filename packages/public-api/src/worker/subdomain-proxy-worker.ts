@@ -216,6 +216,8 @@ const buildDeviceApiCorsHeaders = (request: Request, env: Env): Headers => {
 };
 
 const withDeviceApiCors = (response: Response, request: Request, env: Env): Response => {
+  // Upgrades carry a live WebSocket. Rebuilding them as HTTP responses drops the socket.
+  if (response.status === 101) return response;
   const corsHeaders = buildDeviceApiCorsHeaders(request, env);
   if (!corsHeaders.has('Access-Control-Allow-Origin')) {
     return response;
@@ -444,8 +446,8 @@ const isLocalViteAssetPath = (pathname: string): boolean => {
 const isLocalPublicApiPath = (pathname: string): boolean => {
   return (
     pathname.startsWith('/remote-access') ||
-    pathname === '/devices' ||
-    pathname.startsWith('/devices/') ||
+    pathname === '/employees' ||
+    pathname.startsWith('/employees/') ||
     pathname === '/api' ||
     pathname.startsWith('/api/') ||
     pathname === '/auth' ||
@@ -509,8 +511,8 @@ const buildDevelopmentProxyUrl = (url: URL, env: Env): URL => {
   const isRemoteSurfacePageRequest =
     url.pathname === '/remote-access' ||
     url.pathname.startsWith('/remote-access/') ||
-    url.pathname === '/devices' ||
-    url.pathname.startsWith('/devices/') ||
+    url.pathname === '/employees' ||
+    url.pathname.startsWith('/employees/') ||
     isLocalViteAssetPath(url.pathname);
   const defaultViteOrigin =
     isLocalAppRequest && !isRemoteSurfacePageRequest
@@ -1203,6 +1205,8 @@ app.all('*', async c => {
       redirect: 'manual',
     });
     const proxyEndTime = Date.now();
+
+    if (response.status === 101) return response;
 
     logEvent(c, 'PROXY_RESPONSE', {
       hostname,

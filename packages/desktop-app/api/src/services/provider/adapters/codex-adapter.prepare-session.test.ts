@@ -569,6 +569,7 @@ describe('CodexAdapter prepareSession', () => {
       env: { AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token' },
     });
     expect(config).toContain('do not spawn subagents');
+    expect(config).toContain('"--compressed-tools", "true"');
   });
 
   it('disables the generic Aglit MCP alias with a valid transport', () => {
@@ -795,6 +796,8 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('base_url = "http://127.0.0.1:49281/backend-api/codex"');
     expect(config).toContain('env_key = "AGLIT_PROXY_DUMMY_TOKEN"');
     expect(config).toContain('requires_openai_auth = false');
+    expect(config).toContain('OPENAI_BASE_URL = "http://127.0.0.1:49281/v1"');
+    expect(config).toContain('OPENAI_API_KEY = "dummy-token"');
   });
 
   it('prefers a healthy local signed proxy over the public proxy for Codex resumes', () => {

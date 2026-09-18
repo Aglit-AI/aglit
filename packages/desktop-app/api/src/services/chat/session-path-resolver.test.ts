@@ -144,7 +144,7 @@ describe('session-path-resolver', () => {
       'utf-8'
     );
 
-    expect(resolveSessionPath(storageManager, { sessionId })).toBe(canonicalSessionPath);
+    expect(resolveSessionPath(storageManager, { sessionId })).toBe(agentSessionPath);
     expect(resolveSessionPath(storageManager, { agentId: 'aglit-agle-agent', sessionId })).toBe(
       agentSessionPath
     );

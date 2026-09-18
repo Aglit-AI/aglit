@@ -4,6 +4,7 @@ import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { Camera, MousePointer, Move, Scroll, Type } from 'lucide-react';
 
 import { type ClickOverlay, ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
+import { isTerminalProofImagePath } from '../live-stream/terminalAssetPath';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { ScreenshotPreview } from './screenshot-preview';
 
@@ -32,8 +33,12 @@ const VISUAL_ACTIONS: Record<string, Record<string, VisualActionDefinition>> = {
   },
 };
 
-export const isStandardVisualAction = (toolId: string, action: unknown): action is string =>
-  typeof action === 'string' && Boolean(VISUAL_ACTIONS[toolId]?.[action]);
+export const isStandardVisualAction = (toolId: string, action: unknown): action is string => {
+  if (typeof action !== 'string' || !action) {
+    return false;
+  }
+  return Boolean(VISUAL_ACTIONS[toolId]?.[action]);
+};
 
 const toNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
@@ -182,6 +187,11 @@ export const StandardVisualActionPreview = memo(function StandardVisualActionPre
         resolveStreamById={resolveStreamById}
         resolveAssetUrl={resolveAssetUrl}
         preferLiveStreamFrames
+        proofImagePath={
+          fallbackFrame && 'path' in fallbackFrame && isTerminalProofImagePath(fallbackFrame.path)
+            ? fallbackFrame.path
+            : undefined
+        }
         footer={details}
       />
     );

@@ -1067,6 +1067,81 @@ paths:
                   success: { type: boolean, const: false }
                   error: { type: string, const: runtime_drain_status_unavailable }
 
+  /system/remote-desktop/realtime/publisher/presence:
+    put:
+      operationId: putPersistentRemoteDesktopPublisherPresence
+      summary: Store a Worker-verified publisher lease on this device
+      description: >-
+        Authenticated worker-identity PUT after the Public API has verified the
+        Cloudflare Realtime track. The deviceId in the body must match this
+        process identity when a managed device id is configured.
+      tags: [Session]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [deviceId, streamId, realtimeSessionId, videoTrackName, leaseExpiresAt]
+              properties:
+                deviceId: { type: string, minLength: 1 }
+                streamId: { type: string, minLength: 1 }
+                realtimeSessionId: { type: string, minLength: 1 }
+                videoTrackName: { type: string, minLength: 1 }
+                leaseExpiresAt: { type: string, format: date-time }
+                inputChannelMode: { type: string, enum: [per-viewer] }
+                cursorDataChannelName: { type: string }
+      responses:
+        '200':
+          description: Lease stored in this process.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success]
+                properties:
+                  success: { type: boolean, const: true }
+        '403':
+          description: Body deviceId does not match this device.
+    get:
+      operationId: getPersistentRemoteDesktopPublisherPresence
+      summary: List live publisher leases held in this device process
+      description: >-
+        Authenticated worker-identity GET. Returns only publishers owned by this
+        device process. Path/query device identifiers are ignored for selection.
+      tags: [Session]
+      parameters:
+        - name: streamId
+          in: query
+          required: false
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Live publishers on this device.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [publishers]
+                properties:
+                  publishers:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [deviceId, streamId, realtimeSessionId, videoTrackName, leaseExpiresAt]
+                      properties:
+                        deviceId: { type: string, minLength: 1 }
+                        streamId: { type: string, minLength: 1 }
+                        realtimeSessionId: { type: string, minLength: 1 }
+                        videoTrackName: { type: string, minLength: 1 }
+                        leaseExpiresAt: { type: string, format: date-time }
+                        inputChannelMode: { type: string, enum: [per-viewer] }
+                        cursorDataChannelName: { type: string }
+
   /system/remote-desktop/realtime/publisher/orchestrate:
     post:
       operationId: orchestratePersistentRemoteDesktopPublisher
@@ -1096,7 +1171,7 @@ paths:
                   description: Replace an already-ready publisher after its provider source was invalidated.
                 publicApiBaseUrl:
                   type: string
-                  description: Optional Public API origin the host publisher should use to store source records. Local-dev sends http://127.0.0.1:8787 so viewer-source reads the same store the host writes.
+                  description: Optional Public API origin the host publisher should use.
       responses:
         '202':
           description: Publisher orchestration accepted by the persistent supervisor.

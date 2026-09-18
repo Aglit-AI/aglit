@@ -1,4 +1,7 @@
-import { removeUnsupportedInteractiveModelTools } from '../models-worker';
+import {
+  removeUnsupportedInteractiveModelTools,
+  shouldRetryTransientModelWorkerAttempt,
+} from '../models-worker';
 
 describe('models worker tool compatibility', () => {
   it('removes native request_user_input while preserving Aglit clarification tools', () => {
@@ -15,6 +18,11 @@ describe('models worker tool compatibility', () => {
     const parsed = JSON.parse(new TextDecoder().decode(sanitized!));
 
     expect(parsed.tools).toEqual([{ type: 'function', name: 'mcp__aglit__p1_system' }]);
+  });
+
+  it('retries only GET/HEAD origin lookups, never POST generation', () => {
+    expect(shouldRetryTransientModelWorkerAttempt('GET', 1, 5, true)).toBe(true);
+    expect(shouldRetryTransientModelWorkerAttempt('POST', 1, 5, true)).toBe(false);
   });
 
   it('leaves malformed responses and non-response endpoints unchanged', () => {

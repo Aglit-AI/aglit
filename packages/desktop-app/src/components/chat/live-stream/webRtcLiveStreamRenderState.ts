@@ -28,14 +28,11 @@ export const resolveWebRtcLiveStreamRenderState = ({
   };
 };
 
-export const shouldShowWebRtcFallbackFrame = ({
-  latestFramePath,
-  hasRenderableVideo,
-}: {
+export const shouldShowWebRtcFallbackFrame = (_input: {
   latestFramePath: string | null | undefined;
   hasConnectedRemoteVideoTrack: boolean;
   hasRenderableVideo: boolean;
-}): boolean => Boolean(latestFramePath && !hasRenderableVideo);
+}): boolean => false;
 
 export const shouldSuppressSnapshotFallbackStatus = ({
   showFallbackFrame,
@@ -46,8 +43,7 @@ export const shouldSuppressSnapshotFallbackStatus = ({
   hasConnectedRemoteVideoTrack: boolean;
   webRtcBootstrapping?: boolean;
   webRtcUnavailableMessage: string | null | undefined;
-}): boolean =>
-  showFallbackFrame && !hasConnectedRemoteVideoTrack && !webRtcUnavailableMessage;
+}): boolean => showFallbackFrame && !hasConnectedRemoteVideoTrack && !webRtcUnavailableMessage;
 
 export const shouldRevealWebRtcVideoSurface = ({
   webRtcConnected,
@@ -59,23 +55,12 @@ export const shouldRevealWebRtcVideoSurface = ({
   hasRenderableVideo: boolean;
 }): boolean => webRtcConnected && !webRtcBootstrapping && hasRenderableVideo;
 
-export const shouldShowPreservedWebRtcFrame = ({
-  hasPreservedFrame,
-  webRtcConnected,
-  webRtcBootstrapping,
-  hasRenderableVideo,
-}: {
+export const shouldShowPreservedWebRtcFrame = (_input: {
   hasPreservedFrame: boolean;
   webRtcConnected: boolean;
   webRtcBootstrapping: boolean;
   hasRenderableVideo: boolean;
-}): boolean =>
-  hasPreservedFrame &&
-  !shouldRevealWebRtcVideoSurface({
-    webRtcConnected,
-    webRtcBootstrapping,
-    hasRenderableVideo,
-  });
+}): boolean => false;
 
 export const shouldSuppressWebRtcStatusOverlayForContinuity = ({
   showPreservedDecodedFrame,

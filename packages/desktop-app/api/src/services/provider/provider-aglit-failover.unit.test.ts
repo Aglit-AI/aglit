@@ -12,7 +12,9 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 jest.mock('../chat/chat-orchestrator-service', () => ({}));
 
 import {
+  extractProviderHttpStatus,
   isAllCodexAccountsExhausted,
+  isCodexCliUserFacingFailure,
   isCodexPublicModelProxyPoolExhausted,
   isMajorProviderOutageStatus,
   shouldFailoverAglitAttempt,
@@ -24,24 +26,25 @@ describe('shouldFailoverAglitAttempt', () => {
   it('fails over to Grok only after every Codex account is exhausted', () => {
     expect(
       isAllCodexAccountsExhausted({
-        errorMessage:
-          'All configured Codex homes appear quota exhausted or rate-limited (usage_limit).',
+        details: { status: 429 },
+      })
+    ).toBe(false);
+    expect(
+      isAllCodexAccountsExhausted({
+        details: { status: 429, error: 'No usable Codex home remained after rotation attempts.' },
       })
     ).toBe(true);
     expect(
       shouldFailoverAglitAttempt({
         ...remaining,
-        errorMessage:
-          'All configured Codex homes appear quota exhausted or rate-limited (usage_limit).',
+        details: { status: 429 },
         currentRouteCandidate: { provider: 'codex', transport: 'public-model-proxy' },
       })
     ).toBe(true);
     expect(
       shouldFailoverAglitAttempt({
         ...remaining,
-        details: {
-          error: 'No usable Codex home remained after rotation attempts.',
-        },
+        details: { status: 429, error: 'No usable Codex home remained after rotation attempts.' },
         currentRouteCandidate: { provider: 'codex', transport: 'public-model-proxy' },
       })
     ).toBe(true);
@@ -54,6 +57,58 @@ describe('shouldFailoverAglitAttempt', () => {
         assistantOutputObserved: true,
         errorMessage:
           'unexpected status 401 Unauthorized: {"error":"Unauthorized","message":"Missing signed dispatch headers."}, url: http://127.0.0.1:49281/backend-api/codex/responses',
+        currentRouteCandidate: { provider: 'codex', transport: 'public-model-proxy' },
+      })
+    ).toBe(true);
+  });
+
+  it('rotates on HTTP 401/422/429 from details.status, not banner text', () => {
+    expect(extractProviderHttpStatus({ status: 401 })).toBe(401);
+    expect(extractProviderHttpStatus({ status: 422 })).toBe(422);
+    expect(extractProviderHttpStatus({ status: 429 })).toBe(429);
+    expect(
+      isCodexCliUserFacingFailure({
+        details: { status: 401 },
+      })
+    ).toBe(true);
+    expect(
+      isCodexCliUserFacingFailure({
+        details: { status: 429 },
+      })
+    ).toBe(true);
+    expect(isCodexCliUserFacingFailure('Shared device switching is already verified.')).toBe(false);
+    expect(
+      shouldFailoverAglitAttempt({
+        hasRemainingCandidates: true,
+        assistantOutputObserved: true,
+        details: { status: 401 },
+        currentRouteCandidate: { provider: 'codex', transport: 'public-model-proxy' },
+      })
+    ).toBe(true);
+    expect(
+      shouldFailoverAglitAttempt({
+        hasRemainingCandidates: true,
+        assistantOutputObserved: true,
+        details: { status: 422 },
+        currentRouteCandidate: { provider: 'codex', transport: 'public-model-proxy' },
+      })
+    ).toBe(true);
+    expect(
+      shouldFailoverAglitAttempt({
+        hasRemainingCandidates: true,
+        details: { status: 429 },
+        currentRouteCandidate: { provider: 'codex', transport: 'public-model-proxy' },
+      })
+    ).toBe(true);
+  });
+
+  it('rotates off Codex after a direct api.openai.com 401 missing bearer', () => {
+    expect(
+      shouldFailoverAglitAttempt({
+        hasRemainingCandidates: true,
+        assistantOutputObserved: true,
+        errorMessage:
+          '⚠️ **Codex Error**\n\nunexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses',
         currentRouteCandidate: { provider: 'codex', transport: 'public-model-proxy' },
       })
     ).toBe(true);
@@ -100,26 +155,21 @@ describe('shouldFailoverAglitAttempt', () => {
     ).toBe(true);
   });
 
-  it('does not fail over on a local single-account Codex 429', () => {
+  it('rotates on HTTP 429 even without an exhausted-homes banner', () => {
     expect(
       shouldFailoverAglitAttempt({
         ...remaining,
         providerEventType: 'provider_quota_exceeded',
         currentRouteCandidate: { provider: 'codex', transport: 'local' },
       })
-    ).toBe(false);
+    ).toBe(true);
     expect(
       shouldFailoverAglitAttempt({
         ...remaining,
-        detail: 'API error (status 429 Too Many Requests)',
+        details: { status: 429 },
         currentRouteCandidate: { provider: 'codex', transport: 'public-model-proxy' },
       })
-    ).toBe(false);
-    expect(
-      isAllCodexAccountsExhausted({
-        errorMessage: 'Too Many Requests',
-      })
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it('fails over on gateway outages and idle timeouts', () => {
@@ -205,7 +255,7 @@ describe('shouldFailoverAglitAttempt', () => {
         errorMessage: 'Bad Gateway',
         assistantOutputObserved: true,
       })
-    ).toBe(false);
+    ).toBe(true);
     expect(
       shouldFailoverAglitAttempt({
         ...remaining,

@@ -38,7 +38,7 @@ test('installer defaults the signed proxy to direct HTTP/2 over the Mike Tailnet
   assert.match(installer, /AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2:-1/);
 });
 
-test('signed Codex proxy preserves fast service tier when forwarding responses requests', async () => {
+test('signed Codex proxy preserves fast service tier and native custom namespaces', async () => {
   const received = [];
   const upstream = http.createServer((req, res) => {
     const chunks = [];
@@ -59,6 +59,78 @@ test('signed Codex proxy preserves fast service tier when forwarding responses r
     env: {
       ...process.env,
       AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
+      AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '0',
+      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+      MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stderr = '';
+  proxy.stderr.on('data', chunk => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      let stdout = '';
+      const timeout = setTimeout(() => {
+        reject(new Error(`proxy startup timed out: ${stderr}`));
+      }, 5_000);
+      proxy.stdout.on('data', chunk => {
+        stdout += chunk.toString();
+        if (stdout.includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      proxy.once('exit', code => {
+        clearTimeout(timeout);
+        reject(new Error(`proxy exited early with code ${code}: ${stderr}`));
+      });
+    });
+
+    const nativeTools = [{type: 'custom', name: 'exec', format: {type: 'text'}}, {type: 'namespace', name: 'functions', tools: [{type: 'function', name: 'echo', parameters: {type: 'object', properties: {}}}]}];
+    const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-5.6-sol', input: 'ping', service_tier: 'fast', tools: nativeTools }),
+    });
+    await response.text();
+
+    assert.equal(received.length, 1);
+    assert.equal(received[0].url, '/backend-api/codex/responses');
+    assert.equal(JSON.parse(received[0].body).service_tier, 'fast');
+    assert.deepEqual(JSON.parse(received[0].body).tools, nativeTools);
+  } finally {
+    proxy.kill('SIGTERM');
+    await close(upstream);
+  }
+});
+
+test('signed Codex proxy hoists additional_tools off resume input', async () => {
+  const received = [];
+  const upstream = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      received.push({ url: req.url, body: Buffer.concat(chunks).toString('utf8') });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    });
+  });
+  await listen(upstream);
+
+  const proxyPort = await getFreePort();
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyBase64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
       AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '0',
       AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
       MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
@@ -93,13 +165,29 @@ test('signed Codex proxy preserves fast service tier when forwarding responses r
     const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'gpt-5.6-sol', input: 'ping', service_tier: 'fast' }),
+      body: JSON.stringify({
+        model: 'gpt-5.6-sol',
+        input: [
+          {
+            type: 'additional_tools',
+            role: 'developer',
+            tools: [{ type: 'function', name: 'p1_system' }],
+          },
+          { type: 'message', role: 'user', content: 'continue' },
+        ],
+      }),
     });
     await response.text();
 
     assert.equal(received.length, 1);
-    assert.equal(received[0].url, '/backend-api/codex/responses');
-    assert.equal(JSON.parse(received[0].body).service_tier, 'fast');
+    const payload = JSON.parse(received[0].body);
+    assert.equal(payload.input[0].type, 'message');
+    assert.equal(
+      payload.input.some(item => item.type === 'additional_tools'),
+      false
+    );
+    assert.equal(payload.tools[0].name, 'p1_system');
+    assert.equal(payload.store, false);
   } finally {
     proxy.kill('SIGTERM');
     await close(upstream);
@@ -145,6 +233,7 @@ test('signed Codex proxy sends response input deltas and retries full on a cache
     env: {
       ...process.env,
       AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
       AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
       AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
       MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
@@ -248,6 +337,7 @@ test('signed Codex proxy does not advance a delta base before Mike accepts it', 
     env: {
       ...process.env,
       AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
       AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
       AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
       MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
@@ -334,6 +424,7 @@ test('signed Codex proxy restores response delta bases after a proxy restart', a
       env: {
         ...process.env,
         AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
         AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
         AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
         MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
@@ -474,6 +565,7 @@ test('signed Codex proxy multiplexes concurrent requests over its configured HTT
     env: {
       ...process.env,
       AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
       AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
       AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT: '1',
       AGLIT_CODEX_SIGNED_PROXY_MAX_CONCURRENT_STREAMS: '8',
@@ -568,6 +660,7 @@ test('signed Codex proxy isolates large full uploads from the shared HTTP/2 sess
     env: {
       ...process.env,
       AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
       AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
       AGLIT_CODEX_SIGNED_PROXY_HTTP2_ISOLATED_UPLOAD_BYTES: String(256 * 1024),
       AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT: '1',
@@ -647,6 +740,7 @@ test('signed Codex proxy times out a stalled TLS handshake instead of wedging ev
     env: {
       ...process.env,
       AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
       AGLIT_CODEX_SIGNED_PROXY_CONNECT_TIMEOUT_MS: '100',
       AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
       MODEL_WORKER_BASE_URL: `https://127.0.0.1:${upstream.address().port}`,
@@ -713,6 +807,7 @@ test('signed Codex proxy fails an idle HTTP/2 stream instead of leaving the clie
     env: {
       ...process.env,
       AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
       AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
       AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
       AGLIT_CODEX_SIGNED_PROXY_UPSTREAM_IDLE_TIMEOUT_MS: '100',
@@ -781,6 +876,7 @@ test('signed Codex proxy releases a request when its HTTP/2 session disconnects 
     env: {
       ...process.env,
       AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
       AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
       AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
       MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
@@ -859,6 +955,7 @@ test('signed Codex proxy retires a session reset before response headers without
     env: {
       ...process.env,
       AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
       AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
       AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
       MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
@@ -937,6 +1034,7 @@ test('signed Codex proxy cancels an upstream HTTP/2 stream when the downstream c
     env: {
       ...process.env,
       AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
       AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
       AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT: '1',
       AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
@@ -1055,6 +1153,7 @@ test('signed Codex proxy keeps concurrent HTTP/2 streams alive when one downstre
     env: {
       ...process.env,
       AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
       AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
       AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT: '1',
       AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),

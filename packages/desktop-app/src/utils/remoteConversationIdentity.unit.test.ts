@@ -1,4 +1,7 @@
-import { resolveAuthenticatedConversationAgentId } from './remoteConversationIdentity';
+import {
+  resolveAuthenticatedConversationAgentId,
+  resolveAuthenticatedConversationWorkspaceId,
+} from './remoteConversationIdentity';
 
 describe('authenticated conversation agent identity', () => {
   const mike = { deviceId: 'mike-device', workspaceId: 'workspace', resolvedAgentId: 'mike-agent' };
@@ -47,7 +50,7 @@ describe('authenticated conversation agent identity', () => {
         sessionId: 'original-chat',
         descriptor: { ...descriptor, agentId: 'root-agent' },
       })
-    ).toBe('mike-agent');
+    ).toBeNull();
   });
 
   it('waits for the matching authenticated context even with an explicit saved owner', () => {
@@ -61,6 +64,26 @@ describe('authenticated conversation agent identity', () => {
           workspaceId: 'workspace',
         },
       })
+    ).toBeNull();
+  });
+});
+
+describe('authenticated workspace for employee chat routes', () => {
+  const context = { deviceId: 'device', workspaceId: 'workspace' };
+  it('uses the authenticated workspace when the employee route omits it', () => {
+    expect(resolveAuthenticatedConversationWorkspaceId(context, 'device', null)).toBe('workspace');
+    expect(resolveAuthenticatedConversationWorkspaceId(context, 'device', 'workspace')).toBe(
+      'workspace'
+    );
+  });
+  it('waits for authentication and rejects conflicting scope', () => {
+    expect(resolveAuthenticatedConversationWorkspaceId(null, 'device', null)).toBeNull();
+    expect(resolveAuthenticatedConversationWorkspaceId(context, 'other-device', null)).toBeNull();
+    expect(
+      resolveAuthenticatedConversationWorkspaceId(context, 'device', 'other-workspace')
+    ).toBeNull();
+    expect(
+      resolveAuthenticatedConversationWorkspaceId({ deviceId: 'device' }, 'device', null)
     ).toBeNull();
   });
 });

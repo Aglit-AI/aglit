@@ -312,6 +312,39 @@ describe('WebRtcLiveStreamHeaderControls', () => {
     expect(handleReturnKeySubmit).toHaveBeenCalledTimes(1);
   });
 
+  it('renders phone hardware actions without Face ID or right-click', () => {
+    const onCaptureScreenshot = jest.fn();
+    const onDeviceHardwareButton = jest.fn();
+    renderControls({
+      hidePointerMode: true,
+      onCaptureScreenshot,
+      onDeviceHardwareButton,
+      deviceHardwareButtons: [
+        { id: 'home', label: 'Home' },
+        { id: 'lock', label: 'Lock' },
+        { id: 'volume-up', label: 'Volume up' },
+        { id: 'volume-down', label: 'Volume down' },
+      ],
+    });
+
+    getButtonByName('Screenshot').click();
+    getButtonByName('Home').click();
+    getButtonByName('Lock').click();
+    getButtonByName('Volume up').click();
+    getButtonByName('Volume down').click();
+
+    expect(onCaptureScreenshot).toHaveBeenCalledTimes(1);
+    expect(onDeviceHardwareButton.mock.calls.map(call => call[0])).toEqual([
+      'home',
+      'lock',
+      'volume-up',
+      'volume-down',
+    ]);
+    expect(document.body.textContent).not.toMatch(/face id/i);
+    expect(document.querySelector('button[aria-label="Switch to right click"]')).toBeNull();
+    expect(document.querySelector('button[aria-label="Face ID"]')).toBeNull();
+  });
+
   it('forwards iOS Return when WebKit reports it as inserted newline text', () => {
     Object.defineProperty(navigator, 'maxTouchPoints', {
       configurable: true,

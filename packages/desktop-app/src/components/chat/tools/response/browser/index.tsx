@@ -44,9 +44,7 @@ const extractListingResult = <T,>(
       ? (record.structuredContent as Record<string, unknown>)
       : null;
   const structuredResult =
-    structured?.result && typeof structured.result === 'object'
-      ? (structured.result as T)
-      : null;
+    structured?.result && typeof structured.result === 'object' ? (structured.result as T) : null;
   return structuredResult ?? extractTypedOutput<T>(result, executionMeta);
 };
 
@@ -123,72 +121,6 @@ export const BrowserNavigateWithNetworkLogsResponse = memo(
   }
 );
 BrowserNavigateWithNetworkLogsResponse.displayName = 'BrowserNavigateWithNetworkLogsResponse';
-
-// p1_browser (action=attach_debugger)
-export const BrowserAttachDebuggerResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const result = extractTypedOutput<{
-    success?: boolean;
-    action?: string;
-    sessionId?: string;
-    windowId?: string;
-    runtime?: string;
-    url?: string | null;
-    title?: string | null;
-    capturePath?: string | null;
-    traceZipPath?: string | null;
-    pageHtmlPath?: string | null;
-    consoleLogsPath?: string | null;
-    networkRequestsPath?: string | null;
-    appIcon?: string | null;
-  }>(_meta?.result, _meta);
-  const framePath = extractToolFramePath(_meta);
-  const appIcon =
-    (typeof result?.appIcon === 'string' && result.appIcon.trim().length > 0
-      ? result.appIcon.trim()
-      : null) ??
-    (typeof _meta?.appIcon === 'string' && _meta.appIcon.trim().length > 0 ? _meta.appIcon : null);
-  const screenshotUrl =
-    (framePath ? resolveSessionAssetSrc([framePath]) : null) ??
-    (result?.capturePath
-      ? (resolveSessionAssetSrc([result.capturePath]) ?? result.capturePath)
-      : null) ??
-    undefined;
-
-  return (
-    <ScreenshotPreview
-      screenshotUrl={screenshotUrl}
-      icon={
-        appIcon ? (
-          <ToolPillIcon
-            src={appIcon}
-            sizeClassName="h-3.5 w-3.5"
-            className="rounded-sm"
-            fallback={isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
-          />
-        ) : isError ? (
-          <XCircle size={12} />
-        ) : (
-          <CheckCircle2 size={12} />
-        )
-      }
-      title="Attach debugger"
-    >
-      <KeyValueGrid
-        rows={[
-          { label: 'Window', value: result?.windowId ?? _meta?.windowId, mono: true },
-          { label: 'Runtime', value: result?.runtime ?? 'electron-automation' },
-          { label: 'Session', value: result?.sessionId ?? _meta?.sessionId, mono: true },
-          { label: 'Title', value: result?.title ?? _meta?.title },
-          { label: 'URL', value: result?.url ?? _meta?.url },
-          { label: 'Capture', value: result?.capturePath, mono: true },
-          { label: 'Trace', value: result?.traceZipPath, mono: true },
-          { label: 'Console', value: result?.consoleLogsPath, mono: true },
-        ]}
-      />
-    </ScreenshotPreview>
-  );
-});
-BrowserAttachDebuggerResponse.displayName = 'BrowserAttachDebuggerResponse';
 
 // p1_browser (action=execute_javascript)
 export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolResponseProps) => {
@@ -394,7 +326,9 @@ export const BrowserListTabsResponse = memo(({ result, isError, _meta }: ToolRes
       fallback={
         <>
           {listing?.error ? (
-            <KeyValueGrid rows={[{ label: t('toolResponse.labels.error'), value: listing.error }]} />
+            <KeyValueGrid
+              rows={[{ label: t('toolResponse.labels.error'), value: listing.error }]}
+            />
           ) : null}
           {tabRows}
         </>
@@ -438,7 +372,8 @@ export const BrowserListWindowsResponse = memo(({ result, isError, _meta }: Tool
       key: String(window.browserWindowId ?? index),
       src: previewSrc(window.sessionAssetUri ?? preview?.sessionAssetUri),
       title,
-      subtitle: typeof totalTabs === 'number' ? `${totalTabs} tab${totalTabs === 1 ? '' : 's'}` : undefined,
+      subtitle:
+        typeof totalTabs === 'number' ? `${totalTabs} tab${totalTabs === 1 ? '' : 's'}` : undefined,
       crop: 'window' as const,
     };
   });
@@ -590,7 +525,12 @@ export { BrowserNavigateResponse as BrowserOpenTabResponse } from './BrowserNavi
 // p1_browser (action=close_tab)
 export const BrowserCloseTabResponse = memo(({ result, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
-  const output = extractTypedOutput<{ success?: boolean; error?: string; title?: string; url?: string }>(result, _meta);
+  const output = extractTypedOutput<{
+    success?: boolean;
+    error?: string;
+    title?: string;
+    url?: string;
+  }>(result, _meta);
   const failed = Boolean(isError || output?.success === false);
   const appIcon = typeof _meta?.appIcon === 'string' ? _meta.appIcon : null;
   return (

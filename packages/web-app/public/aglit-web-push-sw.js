@@ -2,12 +2,10 @@ const LATEST_NOTIFICATION_URL = '/api/users/me/push/notifications/latest';
 const DEFAULT_ICON_URL = '/logo-icon.png';
 
 const buildScopedChatUrl = (deviceId, workspaceId, sessionId, search = '') => {
-  if (!deviceId || !workspaceId || !sessionId) {
+  if (!deviceId || !sessionId) {
     return '';
   }
-  return `/devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(
-    workspaceId
-  )}/chats/${encodeURIComponent(sessionId)}${search}`;
+  return `/employees/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}${search}`;
 };
 
 const buildNotificationUrl = data => {

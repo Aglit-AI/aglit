@@ -48,7 +48,7 @@ const normalizeReferenceAssetRelativePath = (value: string | undefined): string 
 const isRemoteSurfacePath = (pathname: string): boolean =>
   isRemoteAccessPagePath(pathname) ||
   isRemoteChatPagePath(pathname) ||
-  pathname.startsWith('/devices/');
+  pathname.startsWith('/employees/');
 
 const shouldUseLocalWorkspaceBrandingAsset = (pathname: string): boolean => {
   if (!isRemoteSurfacePath(pathname)) {
@@ -303,10 +303,7 @@ const liftColorForDarkSurface = (
   return hslToRgb({
     h: hsl.h,
     s: clampUnit(Math.max(hsl.s * (options?.saturationMul ?? 1), hsl.s > 0.08 ? 0.34 : 0)),
-    l: Math.min(
-      Math.max(hsl.l, options?.minLightness ?? 0.5),
-      options?.maxLightness ?? 0.66
-    ),
+    l: Math.min(Math.max(hsl.l, options?.minLightness ?? 0.5), options?.maxLightness ?? 0.66),
   });
 };
 

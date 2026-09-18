@@ -1,26 +1,15 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
-jest.mock('../config/remote-route-paths', () => ({
-  matchRemoteRoute: () => ({
-    matched: false,
-    routeId: null,
-    page: 'new-chat',
-    sessionId: null,
-    deviceId: null,
-    workspaceId: null,
-  }),
-}));
-
 jest.mock('../config/api', () => ({
-  buildCanonicalRemoteDevicePath: (deviceId: string) => `/devices/${deviceId}`,
+  buildCanonicalRemoteDevicePath: (deviceId: string) => `/employees/${deviceId}`,
   buildCanonicalRemoteDeviceViewPath: (deviceId: string, page?: string) =>
-    `/devices/${deviceId}${page ? `/${page}` : ''}`,
+    `/employees/${deviceId}${page ? `/${page}` : ''}`,
   buildRemoteAccessViewPath: (
     deviceId: string,
     workspaceId: string,
     options?: { page?: string; sessionId?: string | null }
   ) =>
-    `/devices/${deviceId}/workspaces/${workspaceId}/${options?.page ?? 'chats'}${
+    `/employees/${deviceId}/${options?.page === 'new-chat' ? 'chats' : (options?.page ?? 'chats')}${
       options?.sessionId ? `/${options.sessionId}` : ''
     }`,
 }));
@@ -176,11 +165,7 @@ describe('useRemoteRouteStore', () => {
   });
 
   it('clears the previous launch agent when device routing explicitly resets it', () => {
-    window.history.replaceState(
-      null,
-      '',
-      '/devices/device-old/workspaces/workspace-old/chats?agentId=agent-old'
-    );
+    window.history.replaceState(null, '', '/employees/device-old/chats?agentId=agent-old');
     useRemoteRouteStore.setState({
       deviceId: 'device-old',
       workspaceId: 'workspace-old',
@@ -208,19 +193,15 @@ describe('useRemoteRouteStore', () => {
       sessionInitAgentId: null,
     });
     const routedUrl = new URL(window.location.href);
-    expect(routedUrl.pathname).toBe('/devices/device-new/chats');
+    expect(routedUrl.pathname).toBe('/employees/device-new/chats');
     expect(routedUrl.searchParams.has('agentId')).toBe(false);
     expect(routedUrl.searchParams.has('sessionInitAgentId')).toBe(false);
   });
 
-  it('serializes the selected employee so reload hydration preserves it', () => {
-    window.history.replaceState(
-      null,
-      '',
-      '/devices/device-1/workspaces/workspace-1/chats?client=mobile'
-    );
+  it('keeps employee identity in memory while reload resolves it from the backend', () => {
+    window.history.replaceState(null, '', '/employees/6274c588cc041450/chats?client=mobile');
     useRemoteRouteStore.setState({
-      deviceId: 'device-1',
+      deviceId: '6274c588cc041450',
       workspaceId: 'workspace-1',
       view: 'new-chat',
       sessionId: null,
@@ -235,15 +216,18 @@ describe('useRemoteRouteStore', () => {
       sessionInitAgentId: 'aglit-agle-agent',
     });
 
-    expect(new URL(window.location.href).searchParams.get('agentId')).toBe('aglit-agle-agent');
+    expect(useRemoteRouteStore.getState().agentId).toBe('aglit-agle-agent');
+    expect(new URL(window.location.href).searchParams.has('agentId')).toBe(false);
     expect(parseRemoteRouteFromWindow()).toMatchObject({
-      agentId: 'aglit-agle-agent',
+      deviceId: '6274c588cc041450',
+      workspaceId: null,
+      agentId: null,
       sessionInitAgentId: null,
     });
   });
 
   it('emits one exact normalized identity event after an employee route change', () => {
-    window.history.replaceState(null, '', '/devices/device-old/workspaces/workspace-old/chats');
+    window.history.replaceState(null, '', '/employees/device-old/chats');
     useRemoteRouteStore.setState({
       deviceId: 'device-old',
       workspaceId: 'workspace-old',
@@ -278,7 +262,7 @@ describe('useRemoteRouteStore', () => {
         sessionInitAgentId: null,
       },
     });
-    expect(window.location.pathname).toBe('/devices/device-new/workspaces/workspace-new/new-chat');
+    expect(window.location.pathname).toBe('/employees/device-new/chats');
 
     useRemoteRouteStore.getState().pushRoute({ deviceId: 'device-new' });
     expect(listener).toHaveBeenCalledTimes(1);

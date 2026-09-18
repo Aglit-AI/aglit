@@ -26,6 +26,7 @@ export const GROK_AGENT: AgentConfig = {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
+  harness: 'hermes',
   providerSettings: {
     chatProvider: 'grok',
     chatModel: 'grok-4.6',

@@ -1,7 +1,7 @@
 import type { AgentConfig, ToolId } from '@aglit-ai/types';
 import { TEMPLATE_PROFILE_IDS } from '../profiles/profile-ids';
 
-const CLOUDFLARE_TOOL_IDS: ToolId[] = ['p1_custom', 'p1_browser', 'p1_terminal', 'p1_file'];
+const CLOUDFLARE_TOOL_IDS: ToolId[] = ['p1_browser', 'p1_terminal', 'p1_file'];
 
 export const TEMPLATE_CLOUDFLARE_SECURITY_AGENT: AgentConfig = {
   id: 'template-cloudflare-security-agent',
@@ -27,13 +27,8 @@ export const TEMPLATE_CLOUDFLARE_SECURITY_AGENT: AgentConfig = {
     chatProvider: 'gemini',
     chatModel: 'default',
   },
-  providerSettings: {
-  },
+  providerSettings: {},
   toolIdToAgentSpecificToolContext: {
-    p1_custom: {
-      customDescription: 'Use Cloudflare/Linear custom tools only.',
-      requires_approval: true,
-    },
     p1_browser: {
       customDescription: 'Browser access is restricted to Cloudflare and Linear.',
       requires_approval: true,

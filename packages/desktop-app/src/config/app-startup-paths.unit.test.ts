@@ -1,7 +1,4 @@
-import {
-  resolveBrowserHostedStartupPath,
-  resolveInitialLocalView,
-} from './app-startup-paths';
+import { resolveBrowserHostedStartupPath, resolveInitialLocalView } from './app-startup-paths';
 
 describe('app startup paths', () => {
   it('keeps supported local app views mapped directly', () => {
@@ -33,11 +30,11 @@ describe('app startup paths', () => {
     expect(
       resolveBrowserHostedStartupPath({
         hostname: 'app.aglit.ai',
-        pathname: '/devices/device_123/workspaces/workspace_456/chats/session_789',
+        pathname: '/employees/device_123/chats/session_789',
         isRemotePageMode: true,
         isTwoFactorMode: false,
       })
-    ).toBe('/devices/device_123/workspaces/workspace_456/chats/session_789');
+    ).toBe('/employees/device_123/chats/session_789');
     expect(
       resolveBrowserHostedStartupPath({
         hostname: 'dev-box.internal',

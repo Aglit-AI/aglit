@@ -23,6 +23,10 @@ describe('legacy WebRTC rollout recovery policy', () => {
     expect(shouldPreserveWebRtcMediaDuringStop(false, 'viewer-disabled')).toBe(false);
   });
 
+  it('does not keep the previous device stream while switching laptop and phone', () => {
+    expect(shouldPreserveWebRtcMediaDuringStop(false, 'viewer-target-changed')).toBe(false);
+  });
+
   it('terminates a hidden viewer without conflating it with route handoff', () => {
     expect(shouldTerminateWebRtcSessionOnStop('viewer-inactive', undefined)).toBe(true);
     expect(shouldTerminateWebRtcSessionOnStop('viewer-unmount', undefined)).toBe(false);

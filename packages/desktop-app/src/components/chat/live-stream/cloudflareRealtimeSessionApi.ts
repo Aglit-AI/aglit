@@ -37,7 +37,6 @@ export type CloudflareRealtimeOrchestrationRequest = ScopedRequestBase &
   (
     | { action: 'create-session'; inputChannelMode?: 'per-viewer' }
     | { action: 'close-session'; realtimeSessionId: string }
-    | { action: 'publisher-heartbeat'; realtimeSessionId: string; videoTrackName: string }
     | {
         action: 'add-tracks';
         realtimeSessionId: string;
@@ -112,11 +111,16 @@ const serializeSessionDescription = (
 export const buildCloudflareRealtimePublicApiRequest = (
   request: CloudflareRealtimeOrchestrationRequest
 ): Pick<CloudflareRealtimeManagedDeviceTransportRequest, 'body' | 'method' | 'path'> => {
-  const scopePath = `/remote-access/api/devices/${encodePathPart(request.deviceId)}/workspaces/${encodePathPart(request.workspaceId)}/chats/${encodePathPart(request.sessionId)}/remote-desktop/realtime`;
+  const scopePath = `/remote-access/api/employees/${encodePathPart(request.deviceId)}/chats/${encodePathPart(request.sessionId)}/remote-desktop/realtime`;
   if (request.action === 'create-session') {
+    const createQuery = new URLSearchParams({
+      agentId: request.agentId,
+      participantRole: request.role,
+      streamId: request.streamId,
+    });
     return {
       method: 'POST',
-      path: `${scopePath}/sessions`,
+      path: `${scopePath}/sessions?${createQuery.toString()}`,
       body: {
         agentId: request.agentId,
         participantRole: request.role,
@@ -132,12 +136,6 @@ export const buildCloudflareRealtimePublicApiRequest = (
         method: 'DELETE',
         path: sessionPath,
         body: {},
-      };
-    case 'publisher-heartbeat':
-      return {
-        method: 'PUT',
-        path: `${sessionPath}/publisher-heartbeat`,
-        body: { videoTrackName: request.videoTrackName },
       };
     case 'add-tracks':
       return {
@@ -233,15 +231,6 @@ export const createCloudflareRealtimeSessionApi = (
         action: 'close-session',
         realtimeSessionId: sessionId,
       });
-    },
-    async heartbeatPublisher(sessionId, videoTrackName) {
-      const response = await options.invoke({
-        ...base,
-        action: 'publisher-heartbeat',
-        realtimeSessionId: sessionId,
-        videoTrackName,
-      });
-      return { leaseExpiresAt: response.leaseExpiresAt };
     },
     async addTracks(input) {
       const response = await options.invoke({

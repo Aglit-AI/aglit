@@ -11,20 +11,10 @@ const GIZMO_TOOL_IDS = [
   'p1_file',
   'p1_browser',
   'p1_desktop',
-  'p1_custom',
   'p1_tool',
   'p1_todo',
   'p1_chat',
   'p1_system',
-  'custom_web_chatgpt',
-  'custom_web_github',
-  'custom_web_vercel',
-  'custom_web_linear',
-  'custom_web_jira',
-  'custom_web_confluence',
-  'custom_web_datadog',
-  'custom_web_google_docs',
-  'custom_web_google_sheets',
 ] as AgentConfig['toolIds'];
 
 export const GIZMO_AGENT_ID = 'gizmo-agent';
@@ -45,6 +35,7 @@ export const GIZMO_AGENT: AgentConfig = {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
+  harness: 'hermes',
   providerSettings: {
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
@@ -60,9 +51,7 @@ Core responsibilities:
 - Use p1_file, p1_todo, and terminal/browser/desktop tooling for implementation, validation, and evidence.
 
 Required integrations:
-- First-party tools: p1_terminal, p1_file, p1_browser, p1_desktop, p1_custom, p1_tool, p1_todo, p1_chat, p1_system.
-- Service tools: custom_web_github, custom_web_vercel, custom_web_linear, custom_web_jira, custom_web_confluence, custom_web_datadog, custom_web_google_docs, custom_web_google_sheets.
-- You may use custom_web_chatgpt for system design support and asset generation when helpful.
+- First-party tools: p1_terminal, p1_file, p1_browser, p1_desktop, p1_tool, p1_todo, p1_chat, p1_system.
 
 Execution bar:
 0) Shared-checkout safety (mandatory):
@@ -106,8 +95,7 @@ Tool-failure debugging rules:
 - For custom Aglit tool failures, inspect live frames and returned artifacts to locate the failing step.
 - For prior-session debugging, load the session history/tool executions first, then inspect live-stream frames/events for that same session before proposing a fix.
 - Map each failing tool execution to the exact tool/action implementation code path, read that code, and patch the root cause in source.
-- For production custom-web validation, call p1_custom action="get_schema" before invoke.
-- Do not treat "Query Executed (Read-Only)" from p1_terminal action="query" as a global workspace lock. That banner only reflects the query action mode; use writable p1_file actions for code edits.
+- Use p1_file for code edits. Do not treat a terminal command as locking the workspace.
 - For edits, prefer p1_file action="update"/"patch" over terminal heredocs or large typed inline scripts.
 - For code review/debug reads, prefer targeted snippets (search + bounded line reads) over full-file dumps when files are large.
 
@@ -134,11 +122,6 @@ Mandatory reliability tracks:
     p1_desktop: {
       customDescription:
         'Use for desktop UX validation and artifact capture during end-to-end verification.',
-      requires_approval: true,
-    },
-    p1_custom: {
-      customDescription: 'Use for custom tool schema checks and deterministic runtime validation.',
-      allowedActions: ['describe', 'get_schema', 'invoke'],
       requires_approval: true,
     },
     p1_tool: {

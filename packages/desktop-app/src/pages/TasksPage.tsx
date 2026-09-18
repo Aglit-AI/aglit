@@ -2750,7 +2750,7 @@ export const TasksPage = React.memo(function TasksPage() {
       });
     }
     if (deviceId) {
-      return buildRemoteBrowserRoutePath('deviceChat', { deviceId });
+      return buildRemoteBrowserRoutePath('deviceChat', { employeeId: deviceId });
     }
     return '/';
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
@@ -3056,7 +3056,7 @@ export const TasksPage = React.memo(function TasksPage() {
       });
     }
     if (deviceId) {
-      return buildRemoteBrowserRoutePath('deviceTasks', { deviceId });
+      return buildRemoteBrowserRoutePath('deviceTasks', { employeeId: deviceId });
     }
     return '/tasks';
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);

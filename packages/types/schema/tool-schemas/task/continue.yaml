@@ -14,9 +14,6 @@ $defs:
           continue:
             actionLabel: Continue Task
             resolvedToolId: p1_task
-      workspace_id:
-        type: string
-        description: Optional workspace ID. When omitted, searches the current session workspace and default user workspace.
       objective:
         type: string
         description: Current user objective or task request. This is used for broad matching against unfinished tasks.

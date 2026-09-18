@@ -4,8 +4,31 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { copyModelProxyRuntime } from './deployment-bundle.mjs';
+import { copyManagedDeviceRegistry, copyModelProxyRuntime } from './deployment-bundle.mjs';
 import { buildGlmSidecarPlist } from './provision-glm-sidecar.mjs';
+
+test('release includes canonical device public identities without unrelated registration data', t => {
+  const root = mkdtempSync(join(tmpdir(), 'aglit-model-registry-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const source = join(root, 'registry.json');
+  const destination = join(root, 'managed-device-registry.json');
+  writeFileSync(
+    source,
+    JSON.stringify([
+      {
+        deviceId: 'registered-device',
+        deviceIdentity: { publicKey: 'canonical-public-key' },
+        bootstrapSecret: 'must-not-ship',
+      },
+    ])
+  );
+  copyManagedDeviceRegistry(source, destination);
+  assert.deepEqual(JSON.parse(readFileSync(destination, 'utf8')), [
+    { deviceId: 'registered-device', deviceIdentity: { publicKey: 'canonical-public-key' } },
+  ]);
+  writeFileSync(source, JSON.stringify([{ deviceId: 'incomplete-device' }]));
+  assert.throws(() => copyManagedDeviceRegistry(source, destination), /incomplete/);
+});
 
 test('release contains sibling modules and rejects an incomplete build before copying', t => {
   const root = mkdtempSync(join(tmpdir(), 'aglit-model-bundle-'));

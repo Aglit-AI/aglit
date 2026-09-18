@@ -239,11 +239,9 @@ describe('NewChatPage stream and composer layout', () => {
   });
 
   it('uses desktop thumbnails on narrow surfaces until explicitly expanded', () => {
-    expect(newChatPageSource).toContain('window.innerWidth <= 960');
-    expect(newChatPageSource).toContain('width <= COMPACT_STREAM_STAGE_MAX_WIDTH_PX');
-    expect(newChatPageSource).toContain(
-      'const shouldUseCompactStreamStage = isCompactStreamViewport && !expandedLiveStream;'
-    );
+    expect(newChatPageSource).toContain('shouldUseCompactStreamThumbnails({');
+    expect(newChatPageSource).toContain('hasLiveStream: Boolean(stableEmbeddedLiveStream)');
+    expect(newChatPageSource).not.toContain('COMPACT_STREAM_STAGE_MAX_WIDTH_PX');
     expect(newChatPageSource).toContain(
       '(shouldUseCompactStreamStage ? null : stableEmbeddedLiveStream)'
     );

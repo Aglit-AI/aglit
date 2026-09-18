@@ -15,12 +15,12 @@ describe('authenticated app-root navigation', () => {
         deviceId: 'first-device',
         workspaceId: 'first-workspace',
       })
-    ).toBe('/devices/first-device/workspaces/first-workspace/chats');
+    ).toBe('/employees/first-device/chats');
   });
 
   it('keeps incomplete root resolution on a chat entry route', () => {
     expect(buildAuthenticatedAppRootPath({ deviceId: 'first-device' })).toBe(
-      '/devices/first-device/chats'
+      '/employees/first-device/chats'
     );
     expect(buildAuthenticatedAppRootPath({})).toBe('/');
   });

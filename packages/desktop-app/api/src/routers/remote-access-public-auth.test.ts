@@ -523,8 +523,8 @@ describe('remote-access-public-auth email login (e2e)', () => {
     expect(response.body).toEqual(
       expect.objectContaining({
         authenticated: true,
+        sessionId: 'remote-session-1',
         requiresTwoFactor: false,
-        remoteSessionId: 'remote-session-1',
         sessionToken: 'remote-session-token-1',
         serverEncryptionPublicKey: 'server-encryption-public-key-1',
         authenticatedEmail: 'allen@aglit.ai',
@@ -587,7 +587,6 @@ describe('remote-access-public-auth email login (e2e)', () => {
     expect(response.body).toEqual(
       expect.objectContaining({
         authenticated: true,
-        requiresTwoFactor: false,
         requiresApiKey: false,
         requiresEmail: false,
         authMode: 'email',

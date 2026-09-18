@@ -8,7 +8,7 @@ import {
 
 declare const __AGLIT_SUBDOMAIN_PROXY_PORT__: string | undefined;
 
-export const REMOTE_DEVICE_PATH_PREFIX = '/devices';
+export const REMOTE_DEVICE_PATH_PREFIX = '/employees';
 
 const DEFAULT_REMOTE_DEV_PORT = '8788';
 
@@ -26,6 +26,7 @@ export type RemoteRouteMatch = {
   routeId: RemoteBrowserRouteId | null;
   page: RemoteRoutePage;
   sessionId: string | null;
+  employeeId: string | null;
   deviceId: string | null;
   workspaceId: string | null;
 };
@@ -38,15 +39,6 @@ const decodeRouteParam = (value: string | undefined): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const normalizeWorkspaceRouteParam = (value: string | undefined): string | null => {
-  const trimmed = decodeRouteParam(value);
-  if (!trimmed) {
-    return null;
-  }
-  const localReferenceMatch = /^aglref_(.+)$/i.exec(trimmed);
-  return localReferenceMatch?.[1]?.trim() || trimmed;
-};
-
 export const REMOTE_ROUTE_PATTERNS = GENERATED_REMOTE_ROUTE_PATTERNS;
 
 export const extractRemoteDeviceRouteParams = (
@@ -57,14 +49,14 @@ export const extractRemoteDeviceRouteParams = (
 } | null => {
   const route = matchRemoteBrowserRoute(pathname);
   const params = route ? (route.params as Record<string, string | undefined>) : null;
-  const deviceId = decodeRouteParam(params?.deviceId);
-  if (!deviceId) {
+  const employeeId = decodeRouteParam(params?.employeeId);
+  if (!employeeId) {
     return null;
   }
 
   return {
-    deviceId,
-    workspaceId: normalizeWorkspaceRouteParam(params?.workspaceId),
+    deviceId: employeeId,
+    workspaceId: null,
   };
 };
 
@@ -91,16 +83,12 @@ export const isRemoteDevHostLocation = (
 
 export const isRemoteDeviceRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);
-  return Boolean(route?.params?.deviceId);
+  return Boolean(route?.params?.employeeId);
 };
 
 export const isRemoteDeviceOnlySurfaceRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);
-  if (!route || route.page === 'chat' || route.page === 'new-chat') {
-    return false;
-  }
-  const params = route.params as Record<string, string | undefined>;
-  return !normalizeWorkspaceRouteParam(params.workspaceId);
+  return Boolean(route && route.page !== 'chat' && route.page !== 'new-chat');
 };
 
 export const isRemoteChatRoutePath = (pathname: string): boolean => {
@@ -116,18 +104,21 @@ export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {
       routeId: null,
       page: 'new-chat',
       sessionId: null,
+      employeeId: null,
       deviceId: null,
       workspaceId: null,
     };
   }
 
   const params = route.params as Record<string, string | undefined>;
+  const employeeId = decodeRouteParam(params.employeeId);
   return {
     matched: true,
     routeId: route.routeId,
     page: route.page,
     sessionId: decodeRouteParam(params.sessionId),
-    deviceId: decodeRouteParam(params.deviceId),
-    workspaceId: normalizeWorkspaceRouteParam(params.workspaceId),
+    employeeId,
+    deviceId: employeeId,
+    workspaceId: null,
   };
 };

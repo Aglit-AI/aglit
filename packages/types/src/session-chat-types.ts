@@ -1,6 +1,6 @@
 import type { LiveStream, WindowIdentity } from './live-stream-types';
 import type { GlobalMemoryOperation } from './memory/entity-memory-types';
-import type { ProviderModelSettings, ProviderReasoningEffort } from './provider-types';
+import type { HarnessId, ProviderModelSettings, ProviderReasoningEffort } from './provider-types';
 import type { MessageAuthor } from './generated/runtime-api-types';
 
 // ============================================================================
@@ -265,6 +265,8 @@ export interface SessionContext {
   nextToolExecutionOffset?: number; // Newest-offset to request for older tool executions
   hasError?: boolean; // Whether any tool execution failed
   hasPendingApproval?: boolean; // Whether any tool execution is awaiting approval
+  /** When set, this session uses the named harness instead of a provider adapter. */
+  harness?: HarnessId;
   providerSettings?: ProviderModelSettings; // Preferred chat/vision provider+model for this session
   agentVersion?: number; // Agent version used in this session
   toolIds?: string[]; // Tool IDs snapshot captured at session start

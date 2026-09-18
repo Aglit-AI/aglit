@@ -9,9 +9,6 @@ $defs:
         type: string
         const: disable_webhook
         description: Disable the inbound task-webhook listener. This does not pause the scheduler or stop running tasks.
-      workspaceId:
-        type: string
-        description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
   P1TaskDisableWebhookOutput:
     type: object
     required:

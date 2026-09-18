@@ -28,8 +28,10 @@ const {
 } = require('./iphone-bridge-reliability');
 const { AppiumIphoneBackend } = require('./appium-iphone-backend');
 const { openIphoneVideoStream } = require('./iphone-video-source');
-const { operation: iphoneVideoOperation, validateHostIphoneVideoQuery } =
-  require('./host-ios-bridge-contract');
+const {
+  operation: iphoneVideoOperation,
+  validateHostIphoneVideoQuery,
+} = require('./host-ios-bridge-contract');
 
 const DEFAULT_PORT = 51873;
 const configuredBindHost = process.env.AGLIT_HOST_IOS_BRIDGE_BIND || '127.0.0.1';
@@ -946,7 +948,10 @@ async function withTimeout(promise, timeoutMs, label) {
     return await Promise.race([
       promise,
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+        timer = setTimeout(
+          () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
+          timeoutMs
+        );
       }),
     ]);
   } finally {
@@ -1013,30 +1018,40 @@ async function getInputDisplayInfo(udid) {
     inputDisplayInfoByUdid.delete(inputDisplayInfoByUdid.keys().next().value);
   }
   const entry = { at: now, promise: null };
-  entry.promise = getDisplayInfo(udid).then(async result => {
-    const displays = result.info?.displays;
-    const primary = displays?.find(display => display.primary) || displays?.[0];
-    const size = primary?.nativeSize || primary?.currentMode?.size;
-    if (!result.ok || !size?.every(value => Number.isFinite(value) && value > 0) ||
-        size.length !== 2 || !(Number(primary.pointScale) > 0)) {
-      // CoreDevice can be unavailable while the persistent Appium bridge is
-      // healthy. Use its measured point dimensions instead of guessing a scale.
-      try {
-        const window = await appiumIphoneBackend.getWindowSize(udid);
-        return {
-          ok: true,
-          info: { displays: [{ primary: true,
-            nativeSize: [window.width, window.height], pointScale: 1 }] },
-        };
-      } catch {
-        if (inputDisplayInfoByUdid.get(udid) === entry) inputDisplayInfoByUdid.delete(udid);
+  entry.promise = getDisplayInfo(udid).then(
+    async result => {
+      const displays = result.info?.displays;
+      const primary = displays?.find(display => display.primary) || displays?.[0];
+      const size = primary?.nativeSize || primary?.currentMode?.size;
+      if (
+        !result.ok ||
+        !size?.every(value => Number.isFinite(value) && value > 0) ||
+        size.length !== 2 ||
+        !(Number(primary.pointScale) > 0)
+      ) {
+        // CoreDevice can be unavailable while the persistent Appium bridge is
+        // healthy. Use its measured point dimensions instead of guessing a scale.
+        try {
+          const window = await appiumIphoneBackend.getWindowSize(udid);
+          return {
+            ok: true,
+            info: {
+              displays: [
+                { primary: true, nativeSize: [window.width, window.height], pointScale: 1 },
+              ],
+            },
+          };
+        } catch {
+          if (inputDisplayInfoByUdid.get(udid) === entry) inputDisplayInfoByUdid.delete(udid);
+        }
       }
+      return result;
+    },
+    error => {
+      if (inputDisplayInfoByUdid.get(udid) === entry) inputDisplayInfoByUdid.delete(udid);
+      throw error;
     }
-    return result;
-  }, error => {
-    if (inputDisplayInfoByUdid.get(udid) === entry) inputDisplayInfoByUdid.delete(udid);
-    throw error;
-  });
+  );
   inputDisplayInfoByUdid.set(udid, entry);
   return entry.promise;
 }
@@ -1067,6 +1082,88 @@ function tolerateSentTimeout(result, action) {
 
 async function pressHidButtonBestEffort(udid, button) {
   return tolerateSentTimeout(await pressHidButton(udid, button), `hid ${button}`);
+}
+
+function toHidNormalizedPoint(x, y, width, height) {
+  const w = Math.max(1, Number(width) - 1);
+  const h = Math.max(1, Number(height) - 1);
+  return {
+    x: Math.max(0, Math.min(65535, Math.round((Number(x) / w) * 65535))),
+    y: Math.max(0, Math.min(65535, Math.round((Number(y) / h) * 65535))),
+  };
+}
+
+async function resolveHidPoint(udid, x, y, spaceWidth, spaceHeight, display) {
+  let width = Number(spaceWidth);
+  let height = Number(spaceHeight);
+  if (!(width > 0 && height > 0)) {
+    const info = display || (await getInputDisplayInfo(udid));
+    const native = info?.info?.displays?.find(entry => entry.primary)?.nativeSize;
+    width = Number(native?.[0]);
+    height = Number(native?.[1]);
+  }
+  if (!(width > 0 && height > 0)) {
+    throw new Error('iPhone HID tap needs a known screen size');
+  }
+  return toHidNormalizedPoint(x, y, width, height);
+}
+
+async function hidTapBestEffort(udid, x, y, spaceWidth, spaceHeight, display) {
+  const point = await resolveHidPoint(udid, x, y, spaceWidth, spaceHeight, display);
+  return tolerateSentTimeout(
+    resultPayload(
+      await runPymobiledevice3(
+        [
+          'developer',
+          'core-device',
+          'universal-hid-service',
+          'tap',
+          String(point.x),
+          String(point.y),
+          '--tunnel',
+          udid,
+        ],
+        { timeoutMs: HID_TIMEOUT_MS }
+      )
+    ),
+    'hid tap'
+  );
+}
+
+async function hidDragBestEffort(
+  udid,
+  startX,
+  startY,
+  endX,
+  endY,
+  spaceWidth,
+  spaceHeight,
+  display
+) {
+  const start = await resolveHidPoint(udid, startX, startY, spaceWidth, spaceHeight, display);
+  const end = await resolveHidPoint(udid, endX, endY, spaceWidth, spaceHeight, display);
+  return tolerateSentTimeout(
+    resultPayload(
+      await runPymobiledevice3(
+        [
+          'developer',
+          'core-device',
+          'universal-hid-service',
+          'drag',
+          String(start.x),
+          String(start.y),
+          String(end.x),
+          String(end.y),
+          '--duration',
+          '0.2',
+          '--tunnel',
+          udid,
+        ],
+        { timeoutMs: Math.max(HID_TIMEOUT_MS, 8_000) }
+      )
+    ),
+    'hid drag'
+  );
 }
 
 async function pressRawHidButton(udid, usagePage, usageCode, state = null) {
@@ -1697,14 +1794,19 @@ async function withWdaRunner(udid, fn, passcode) {
 }
 
 async function toWdaPointCoordinates(
-  udid, x, y, coordinateSpaceWidth, coordinateSpaceHeight, displaySnapshot
+  udid,
+  x,
+  y,
+  coordinateSpaceWidth,
+  coordinateSpaceHeight,
+  displaySnapshot
 ) {
   const numericX = Number.parseFloat(String(x));
   const numericY = Number.parseFloat(String(y));
   if (!Number.isFinite(numericX) || !Number.isFinite(numericY)) {
     throw new Error('tap requires numeric x and y coordinates');
   }
-  const display = displaySnapshot ?? await getInputDisplayInfo(udid);
+  const display = displaySnapshot ?? (await getInputDisplayInfo(udid));
   const primary =
     display.info?.displays?.find(candidate => candidate.primary) || display.info?.displays?.[0];
   const nativeSize = primary?.nativeSize || primary?.currentMode?.size || [0, 0];
@@ -1729,8 +1831,10 @@ async function toWdaPointCoordinates(
     sourceHeight > 0 &&
     orientedPointWidth > 0 &&
     orientedPointHeight > 0;
-  if ((coordinateSpaceWidth !== undefined || coordinateSpaceHeight !== undefined) &&
-      !hasExplicitCoordinateSpace) {
+  if (
+    (coordinateSpaceWidth !== undefined || coordinateSpaceHeight !== undefined) &&
+    !hasExplicitCoordinateSpace
+  ) {
     throw new Error('Cannot map iPhone screenshot coordinates without valid display dimensions');
   }
   const fallbackLooksLikeScreenshotPixels =
@@ -3205,8 +3309,9 @@ async function screenshot(payload) {
 
 function streamNativeIphoneVideo(req, res, url) {
   let query;
-  try { query = validateHostIphoneVideoQuery(url.searchParams); }
-  catch (error) {
+  try {
+    query = validateHostIphoneVideoQuery(url.searchParams);
+  } catch (error) {
     sendJson(res, 400, { ok: false, error: error.message });
     return;
   }
@@ -3224,17 +3329,14 @@ function streamNativeIphoneVideo(req, res, url) {
     if (!res.headersSent) sendJson(res, 503, { ok: false, error: error.message });
     else res.destroy(error);
   });
-  source.once('data', firstPacket => {
-    if (res.destroyed) { stop(); return; }
-    writeCorsHeaders(res);
-    res.writeHead(200, {
-      'content-type': iphoneVideoOperation.contentType,
-      'cache-control': 'no-store',
-      'x-accel-buffering': 'no',
-    });
-    res.write(firstPacket);
-    source.pipe(res);
+  writeCorsHeaders(res);
+  res.writeHead(200, {
+    'content-type': iphoneVideoOperation.contentType,
+    'cache-control': 'no-store',
+    'x-accel-buffering': 'no',
   });
+  res.flushHeaders?.();
+  source.pipe(res);
 }
 
 async function streamMjpeg(req, res, url) {
@@ -3868,17 +3970,6 @@ const APPIUM_INTERACTIVE_ACTIONS = new Set([
 async function executeAppiumInteractiveAction(payload) {
   const { udid, action } = payload;
   if (!APPIUM_INTERACTIVE_ACTIONS.has(action)) return null;
-  if (
-    action === 'press' &&
-    payload.x === undefined &&
-    ['lock', 'power', 'sleep'].includes(
-      String(payload.button || '')
-        .trim()
-        .toLowerCase()
-    )
-  ) {
-    return null;
-  }
   try {
     if (action === 'tap') {
       if (typeof payload.selector === 'string' && payload.selector.trim()) {
@@ -3889,25 +3980,36 @@ async function executeAppiumInteractiveAction(payload) {
           bundleId: payload.bundleId,
         });
       }
-      const point =
-        payload.coordinatesArePoints === true
-          ? { x: Math.round(Number(payload.x)), y: Math.round(Number(payload.y)) }
-          : await toWdaPointCoordinates(
-              udid,
-              payload.x,
-              payload.y,
-              payload.coordinateSpaceWidth,
-              payload.coordinateSpaceHeight
-            );
-      return await appiumIphoneBackend.execute(udid, {
-        action: 'tap',
-        x: point.x,
-        y: point.y,
-        bundleId: payload.bundleId,
-      });
+      try {
+        const point =
+          payload.coordinatesArePoints === true
+            ? { x: Math.round(Number(payload.x)), y: Math.round(Number(payload.y)) }
+            : await toWdaPointCoordinates(
+                udid,
+                payload.x,
+                payload.y,
+                payload.coordinateSpaceWidth,
+                payload.coordinateSpaceHeight
+              );
+        return await appiumIphoneBackend.execute(udid, {
+          action: 'tap',
+          x: point.x,
+          y: point.y,
+          bundleId: payload.bundleId,
+        });
+      } catch (appiumError) {
+        const hidTap = await hidTapBestEffort(
+          udid,
+          payload.x,
+          payload.y,
+          payload.coordinateSpaceWidth,
+          payload.coordinateSpaceHeight
+        );
+        if (hidTap.ok) return { ...hidTap, backend: 'core-device-hid-tap' };
+        throw appiumError;
+      }
     }
     if (action === 'swipe' || action === 'drag') {
-      // Bind both endpoints to one display snapshot, including a failed probe.
       // Failures are intentionally not cached across requests: probing again
       // within this gesture adds latency and can map its endpoints differently.
       const display = await getInputDisplayInfo(udid);
@@ -3948,6 +4050,23 @@ async function executeAppiumInteractiveAction(payload) {
             bundleId: payload.bundleId,
           });
         }
+        const hidButtonMap = {
+          home: 'home',
+          lock: 'lock',
+          power: 'lock',
+          sleep: 'lock',
+          'volume-up': 'volume-up',
+          volume_up: 'volume-up',
+          'volume-down': 'volume-down',
+          volume_down: 'volume-down',
+          mute: 'mute',
+          siri: 'siri',
+        };
+        const hidButton = hidButtonMap[normalizedButton];
+        if (hidButton) {
+          const hid = await pressHidButtonBestEffort(udid, hidButton);
+          if (hid.ok) return hid;
+        }
         const keyMap = {
           home: 'HOME',
           'volume-up': 'VOLUME_UP',
@@ -3963,7 +4082,13 @@ async function executeAppiumInteractiveAction(payload) {
           'play-pause': 'PLAY_PAUSE',
         };
         const key = keyMap[normalizedButton];
-        if (!key) throw new Error(`Unsupported Appium iPhone button: ${payload.button}`);
+        if (!key) {
+          throw new Error(
+            hidButton
+              ? `iPhone HID ${normalizedButton} failed`
+              : `Unsupported Appium iPhone button: ${payload.button}`
+          );
+        }
         return await appiumIphoneBackend.execute(udid, {
           action: 'key',
           key,

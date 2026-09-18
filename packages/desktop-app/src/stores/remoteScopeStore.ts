@@ -200,8 +200,14 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
   activeContext: null,
   setRouteScope: scope =>
     set(current => {
-      const workspaceId = scope.workspaceId?.trim() || null;
       const deviceId = scope.deviceId?.trim() || null;
+      // Employee URLs omit workspace metadata. Rehydrating the same employee
+      // must retain its authenticated backend context; switching employees clears it.
+      const workspaceId =
+        scope.workspaceId?.trim() ||
+        (deviceId && current.deviceId === deviceId && current.activeContext?.deviceId === deviceId
+          ? current.workspaceId
+          : null);
       if (workspaceId) {
         useSelectedWorkspaceStore
           .getState()

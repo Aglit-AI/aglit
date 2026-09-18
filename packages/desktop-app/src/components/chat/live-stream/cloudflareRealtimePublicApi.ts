@@ -16,24 +16,23 @@ import {
   createCloudflareRealtimeSessionApi,
   type CloudflareRealtimeOrchestrationInvoker,
 } from './cloudflareRealtimeSessionApi';
+import { peekPublisherPresence, waitForSharedPublisherPresence } from './publisherPresenceSocket';
 
 const ROUTES = {
   create:
-    '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions',
+    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions',
   session:
-    '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId',
+    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId',
   tracks:
-    '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks',
+    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks',
   renegotiate:
-    '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/renegotiate',
+    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/renegotiate',
   establishData:
-    '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish',
+    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish',
   dataChannels:
-    '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels',
+    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels',
   updateDataChannels:
-    '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/update',
-  viewerSource:
-    '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/agents/:agentId/viewer-source',
+    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/update',
 } as const;
 
 const dispatchPublicSessionAuthRequired = (reason: 'csrf_invalid' | 'public_session_expired') => {
@@ -251,23 +250,6 @@ const normalizeDataChannels = (
       : []
   );
 
-const buildViewerSourceUrl = (scope: CloudflareRealtimeScope, apiBaseUrl?: string): string => {
-  const baseUrl =
-    typeof apiBaseUrl === 'string' && /^https?:\/\//i.test(apiBaseUrl.trim())
-      ? apiBaseUrl.trim()
-      : typeof window !== 'undefined' && window.location?.origin
-        ? window.location.origin
-        : 'https://app.aglit.ai';
-  const path = ROUTES.viewerSource
-    .replace(':deviceId', encodeURIComponent(scope.deviceId))
-    .replace(':workspaceId', encodeURIComponent(scope.workspaceId))
-    .replace(':sessionId', encodeURIComponent(scope.sessionId))
-    .replace(':agentId', encodeURIComponent(scope.agentId));
-  const url = new URL(path, baseUrl);
-  url.searchParams.set('streamId', scope.streamId);
-  return url.toString();
-};
-
 export const createCloudflareRealtimeViewerInvoker =
   (
     client: PublicApiClient,
@@ -275,9 +257,8 @@ export const createCloudflareRealtimeViewerInvoker =
   ): CloudflareRealtimeOrchestrationInvoker =>
   async request => {
     const scopedSession = {
-      deviceId: request.deviceId,
+      employeeId: request.deviceId,
       sessionId: request.sessionId,
-      workspaceId: request.workspaceId,
     };
     switch (request.action) {
       case 'create-session': {
@@ -320,8 +301,6 @@ export const createCloudflareRealtimeViewerInvoker =
         }
         return {};
       }
-      case 'publisher-heartbeat':
-        throw new Error('Viewer sessions cannot renew publisher source leases');
       case 'add-tracks': {
         const input = {
           ...scopedSession,
@@ -407,54 +386,18 @@ export const createCloudflareRealtimeViewerBindings = (
     scope,
   }),
   async getViewerSource(requestScope) {
-    const requestUrl = buildViewerSourceUrl(requestScope, apiBaseUrl);
-    const fetchViewerSource = () =>
-      fetch(requestUrl, {
-        credentials: 'include',
-        headers: getRemotePublicApiAuthHeaders(),
-      });
-    let response = await fetchViewerSource();
-    if (response.status === 401) {
-      const repairResponse = await repairPublicAuth(requestUrl);
-      if (repairResponse?.ok) {
-        response = await fetchViewerSource();
-      }
-      if (response.status === 401) {
-        dispatchPublicSessionAuthRequired('public_session_expired');
-      }
+    const origin = new URL(apiBaseUrl || 'https://app.aglit.ai').origin;
+    const cached = peekPublisherPresence(origin, requestScope);
+    if (cached) {
+      return cached;
     }
-    const payload = (await response.json().catch(() => ({}))) as {
-      error?: string;
-      message?: string;
-      status?: 'pending' | 'ready';
-      retryAfterMs?: number;
-      publisherSessionId?: string;
-      videoTrackName?: string;
-      inputChannelMode?: 'per-viewer';
-    };
-    if (response.ok && payload.status === 'pending') {
-      const error = new Error(
-        payload.message || 'Cloudflare Realtime publisher is still starting.'
-      );
-      (error as Error & { code?: string; retryAfterMs?: number }).code =
-        payload.error || 'publisher_not_ready';
-      if (typeof payload.retryAfterMs === 'number') {
-        (error as Error & { retryAfterMs?: number }).retryAfterMs = payload.retryAfterMs;
-      }
-      throw error;
+    const fromSocket = await waitForSharedPublisherPresence(origin, requestScope, 8_000);
+    if (fromSocket) {
+      return fromSocket;
     }
-    if (!response.ok || !payload.publisherSessionId || !payload.videoTrackName) {
-      const error = new Error(payload.message || 'Cloudflare Realtime publisher is unavailable.');
-      if (payload.error) {
-        (error as Error & { code?: string }).code = payload.error;
-      }
-      throw error;
-    }
-    return {
-      publisherSessionId: payload.publisherSessionId,
-      videoTrackName: payload.videoTrackName,
-      ...(payload.inputChannelMode ? { inputChannelMode: payload.inputChannelMode } : {}),
-    };
+    const error = new Error('Cloudflare Realtime publisher is still starting.');
+    (error as Error & { code?: string }).code = 'publisher_not_ready';
+    throw error;
   },
 });
 

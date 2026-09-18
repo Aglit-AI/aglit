@@ -115,7 +115,7 @@ class ApiClient {
         const parsed = new URL(candidatePath, 'http://localhost');
         const workspaceId = parsed.searchParams.get('workspaceId')?.trim() || fallbackWorkspaceId;
         const deviceId = parsed.searchParams.get('deviceId')?.trim() || fallbackDeviceId;
-        const isCanonicalDeviceRoute = parsed.pathname.startsWith('/devices/');
+        const isCanonicalDeviceRoute = parsed.pathname.startsWith('/employees/');
         const isScopedRemote = Boolean(workspaceId) && !isCanonicalDeviceRoute;
         return {
           workspaceId: workspaceId || null,
@@ -500,7 +500,7 @@ class ApiClient {
       }
 
       const isWorkspaceRemotePath =
-        typeof window !== 'undefined' && window.location.pathname.startsWith('/devices/');
+        typeof window !== 'undefined' && window.location.pathname.startsWith('/employees/');
       const isRemoteSessionMode = Boolean(
         remoteRuntime?.enabled && isUserRemoteRuntime(remoteRuntime)
       );

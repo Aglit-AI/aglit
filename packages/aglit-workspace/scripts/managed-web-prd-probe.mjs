@@ -551,7 +551,7 @@ const runTarget = async target => {
 
   const stamp = `${target.os.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now()}`;
   const desktopUrl = `${baseUrl}/devices/${target.deviceId}/workspaces/${workspaceId}/desktop?debug=managed-prd-probe-${stamp}`;
-  const chatUrl = `${baseUrl}/devices/${target.deviceId}/workspaces/${workspaceId}/chats?debug=managed-prd-probe-${stamp}`;
+  const chatUrl = `${baseUrl}/employees/${target.deviceId}/chats?debug=managed-prd-probe-${stamp}`;
   const result = {
     os: target.os,
     deviceName: target.deviceName,

@@ -70,6 +70,8 @@ interface ToolLiveStreamPreviewProps {
    * Useful for embedded previews that should continue updating in real time.
    */
   preferLiveStreamFrames?: boolean;
+  /** Captured proof image path (PNG) shown when no live frames or text content exist. */
+  proofImagePath?: string | null;
 }
 
 export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
@@ -96,6 +98,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   resolveStreamById,
   resolveAssetUrl,
   preferLiveStreamFrames = false,
+  proofImagePath,
 }: ToolLiveStreamPreviewProps) {
   const { t } = useTypedTranslation();
   const isTimelinePreview = useIsTimelineToolPreview();
@@ -633,6 +636,12 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   );
   const loadedFrameSrc =
     displayFrameSrc && failedFrameSrc !== displayFrameSrc ? displayFrameSrc : null;
+  const proofImageSrc = useMemo(() => {
+    if (!proofImagePath || failedFrameSrc === proofImagePath) {
+      return null;
+    }
+    return resolveAssetUrl ? resolveAssetUrl(proofImagePath) : proofImagePath;
+  }, [proofImagePath, resolveAssetUrl, failedFrameSrc]);
 
   return (
     <div className={`space-y-2 text-black ${className}`}>
@@ -747,6 +756,24 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               </div>
             ) : null}
           </div>
+        ) : proofImageSrc ? (
+          <ExpandableSecureImage
+            src={proofImageSrc}
+            alt={t('liveStream.preview.imageAlt')}
+            dialogTitle={title}
+            className="h-full w-full select-none object-contain"
+            style={maxHeight ? { maxHeight } : undefined}
+            draggable={false}
+            onLoad={() => {
+              setHasLoadedImage(true);
+              setIsImageLoading(false);
+            }}
+            onError={() => {
+              setFailedFrameSrc(proofImagePath ?? null);
+              setHasLoadedImage(false);
+              setIsImageLoading(false);
+            }}
+          />
         ) : hasTerminalContent ? (
           <div className="w-full">
             {archivedTerminalLoading ? (
@@ -790,7 +817,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           <div className="px-4 py-6 text-center text-sm text-slate-400/80">{emptyLabel}</div>
         ) : null}
       </div>
-      {footer && !loadedFrameSrc && !hasTerminalContent ? (
+      {footer && !loadedFrameSrc && !proofImageSrc && !hasTerminalContent ? (
         <StreamFooter className="bg-white py-2 text-black">{footer}</StreamFooter>
       ) : null}
     </div>

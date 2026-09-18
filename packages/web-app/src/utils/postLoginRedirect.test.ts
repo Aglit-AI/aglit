@@ -32,9 +32,7 @@ describe('postLoginRedirect', () => {
       normalizePostLoginRedirect(
         'https://anthropic.aglit.dev/remote-access?workspaceId=workspace123&deviceId=device123'
       )
-    ).toBe(
-      'https://anthropic.aglit.dev/remote-access?workspaceId=workspace123&deviceId=device123'
-    );
+    ).toBe('https://anthropic.aglit.dev/remote-access?workspaceId=workspace123&deviceId=device123');
   });
 
   it('rejects external redirect targets', () => {
@@ -70,8 +68,7 @@ describe('postLoginRedirect', () => {
   });
 
   it('unwraps recursively nested local login redirects to the original scoped route', () => {
-    const scopedRoute =
-      'http://app.localhost:8788/devices/device123/workspaces/workspace123/chats/session123';
+    const scopedRoute = 'http://app.localhost:8788/employees/device123/chats/session123';
     const firstLogin = `http://app.localhost:8788/?redirectTo=${encodeURIComponent(scopedRoute)}&login=1`;
     const nestedLogin = `http://localhost:8788/?redirectTo=${encodeURIComponent(firstLogin)}&login=1`;
 

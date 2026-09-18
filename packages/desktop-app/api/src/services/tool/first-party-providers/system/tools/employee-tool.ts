@@ -63,11 +63,7 @@ export class EmployeeTool extends BaseTool {
       );
     }
     if (action === 'list') {
-      const roster = await listManagedEmployees(
-        context,
-        typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
-        args.include_capacity === true
-      );
+      const roster = await listManagedEmployees(context, undefined, args.include_capacity === true);
       return this.createSuccessResult({ ...roster, action: 'list' });
     }
     if (EMPLOYEE_ID_REQUIRED.has(action) && typeof args.employee_id !== 'string') {

@@ -160,12 +160,13 @@ const REMOTE_ACCESS_PAGE_ENTRIES = Object.values(REMOTE_BROWSER_ROUTE_DEFS).map(
   route => route.expressPath
 );
 const REMOTE_ACCESS_PROXY_ROUTE_PATTERNS = [
+  '/',
   '/remote-access',
   '/remote-access/*',
-  '/devices/assets',
-  '/devices/assets/*',
-  '/devices/icons',
-  '/devices/icons/*',
+  '/employees/assets',
+  '/employees/assets/*',
+  '/employees/icons',
+  '/employees/icons/*',
   ...REMOTE_ACCESS_PAGE_ENTRIES,
 ] as const;
 const MANAGED_DEVICE_REGISTRY_ENTRIES =
@@ -410,6 +411,7 @@ type Variables = {
   authService: AuthorizationService;
   userService: UserInformationService;
   managedDeviceAuth?: Extract<DeviceAuthResult, { ok: true }>;
+  managedDeviceRawBody?: string;
   employeeDelegation?: AuthenticatedEmployeeRequest;
 };
 export type RemoteAccessApiVariables = Variables;
@@ -2939,15 +2941,6 @@ const REFRESH_TOKEN_COOKIE = 'aglit_refresh_token';
 const ACCESS_TOKEN_EXPIRES_COOKIE = 'aglit_access_token_expires_at';
 const AGENT_ID_COOKIE = 'aglit_chat_agent_id';
 const DEVICE_ID_COOKIE = 'aglit_chat_device_id';
-const PUBLIC_EMAIL_AUTH_SESSION_COOKIE = 'aglit_remote_access_auth';
-
-const buildPublicEmailAuthCookie = (email: string | null, isSecure: boolean): string => {
-  const secureFlag = isSecure ? ' Secure;' : '';
-  if (!email) {
-    return `${PUBLIC_EMAIL_AUTH_SESSION_COOKIE}=; Path=/; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=0`;
-  }
-  return `${PUBLIC_EMAIL_AUTH_SESSION_COOKIE}=${encodeURIComponent(email)}; Path=/; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=${7 * 24 * 60 * 60}`;
-};
 
 const parseCookieValue = (cookieHeader: string | null | undefined, name: string): string | null => {
   if (!cookieHeader) {
@@ -2969,10 +2962,6 @@ const parseCookieValue = (cookieHeader: string | null | undefined, name: string)
   } catch {
     return encodedValue;
   }
-};
-
-const setPublicEmailAuthCookie = (headers: Headers, email: string | null, isSecure: boolean) => {
-  headers.append('Set-Cookie', buildPublicEmailAuthCookie(email, isSecure));
 };
 
 const setTokenCookies = (
@@ -3609,6 +3598,10 @@ const respondWithLoginHandoff = (
 
 const createScopedServiceMiddleware = (): MiddlewareHandler => {
   return async (c, next) => {
+    if (c.get('userService') && c.get('authService')) {
+      await next();
+      return;
+    }
     const env = getRemoteEnv(c);
     const userService = new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID);
     const authService = createAuthorizationService(env);
@@ -3892,6 +3885,23 @@ const handleSessionSync = async (c: HonoRequestContext) => {
 const resolveAuthenticatedUser = async (
   c: HonoRequestContext
 ): Promise<AuthenticatedUser | null> => {
+  const alreadyAuthenticated = c.get('authenticatedUser') as
+    | { email?: string; id?: string }
+    | undefined;
+  const alreadyEmail = alreadyAuthenticated?.email?.trim();
+  const alreadyId = alreadyAuthenticated?.id?.trim();
+  if (alreadyEmail && alreadyId) {
+    const sessionId = c.get('sessionId') as string | null | undefined;
+    const sessionCsrfToken = c.get('sessionCsrfToken') as string | null | undefined;
+    return {
+      email: alreadyEmail.toLowerCase(),
+      id: alreadyId,
+      registeredUserId: alreadyId,
+      source: 'session',
+      ...(sessionId ? { sessionId } : {}),
+      ...(sessionCsrfToken ? { sessionCsrfToken } : {}),
+    };
+  }
   const authService = c.get('authService') as AuthorizationService;
 
   const userService = c.get('userService') as UserInformationService;
@@ -3994,9 +4004,6 @@ const resolveAuthenticatedUser = async (
   const cookieAccessToken = parseCookieValue(cookieHeader, ACCESS_TOKEN_COOKIE);
   const cookieRefreshToken = parseCookieValue(cookieHeader, REFRESH_TOKEN_COOKIE);
   const cookieExpiresAt = parseCookieValue(cookieHeader, ACCESS_TOKEN_EXPIRES_COOKIE);
-  const publicEmailAuth = parseCookieValue(cookieHeader, PUBLIC_EMAIL_AUTH_SESSION_COOKIE)
-    ?.trim()
-    .toLowerCase();
 
   if (sessionId) {
     try {
@@ -4148,32 +4155,6 @@ const resolveAuthenticatedUser = async (
     }
   }
 
-  const normalizedPublicEmailAuth = normalizeEmailAddress(publicEmailAuth);
-  if (normalizedPublicEmailAuth) {
-    try {
-      const registeredUser = await userService.getUserByEmail(normalizedPublicEmailAuth);
-      if (registeredUser) {
-        return {
-          email: normalizedPublicEmailAuth,
-          id: registeredUser.id,
-          registeredUserId: registeredUser.id,
-          source: 'public-email-session',
-        };
-      }
-    } catch (error) {
-      console.warn('[RemoteChatProxy] Failed public email auth registry lookup', {
-        email: normalizedPublicEmailAuth,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-
-    return {
-      email: normalizedPublicEmailAuth,
-      id: `public-email:${normalizedPublicEmailAuth}`,
-      source: 'public-email-session',
-    };
-  }
-
   return null;
 };
 
@@ -4274,7 +4255,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
   }
   if (!requestedDeviceId) {
     const directTunnelInfo = await getTunnelRegistration(c, userId);
-    console.log('[RemoteChatProxy] Requested device tunnel selection', {
+    infoLog('[RemoteChatProxy] Requested device tunnel selection', {
       branch: 'no_requested_device',
       viewerUserId: userId,
       viewerEmail: maskEmailForLog(viewerEmail),
@@ -4323,7 +4304,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
         })
       : null;
   const deterministicDevice = buildDeterministicDeviceRegistration(env, requestedDeviceId);
-  console.log('[RemoteChatProxy] Requested device tunnel candidates', {
+  infoLog('[RemoteChatProxy] Requested device tunnel candidates', {
     requestedDeviceId,
     viewerUserId: userId,
     viewerEmail: maskEmailForLog(viewerEmail),
@@ -4342,7 +4323,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     !isHostRuntimeTarget(directPinnedDevice) &&
     (!sharedOwnerUserId || sharedOwnerUserId === userId)
   ) {
-    console.log('[RemoteChatProxy] Requested device tunnel selection', {
+    infoLog('[RemoteChatProxy] Requested device tunnel selection', {
       branch: 'direct_pinned_device',
       requestedDeviceId,
       viewerUserId: userId,
@@ -4357,7 +4338,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
   }
 
   if (!directPinnedDevice && !sharedDevice && deterministicDevice) {
-    console.log('[RemoteChatProxy] Requested device tunnel selection', {
+    infoLog('[RemoteChatProxy] Requested device tunnel selection', {
       branch: 'deterministic_device_api',
       requestedDeviceId,
       viewerUserId: userId,
@@ -4390,7 +4371,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     if (candidateDevices.length === 0 && scopedSharedDeviceRegistration) {
       candidateDevices.push(scopedSharedDeviceRegistration);
     }
-    console.log('[RemoteChatProxy] Requested device tunnel selection', {
+    infoLog('[RemoteChatProxy] Requested device tunnel selection', {
       branch: 'viewer_owned_or_unowned_shared_device',
       requestedDeviceId,
       viewerUserId: userId,
@@ -4433,7 +4414,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
         globalPinnedDevice,
         globalDeviceRegistration.managedByRegistry
       );
-      console.log('[RemoteChatProxy] Requested device tunnel selection', {
+      infoLog('[RemoteChatProxy] Requested device tunnel selection', {
         branch: 'global_owner_pinned_device',
         requestedDeviceId,
         viewerUserId: userId,
@@ -4465,7 +4446,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
         globalDeviceRegistration.lastUpdated.trim()
           ? globalDeviceRegistration.lastUpdated.trim()
           : registeredAt;
-      console.log('[RemoteChatProxy] Requested device tunnel selection', {
+      infoLog('[RemoteChatProxy] Requested device tunnel selection', {
         branch: 'global_device_registration_tunnel',
         requestedDeviceId,
         viewerUserId: userId,
@@ -4506,7 +4487,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     ownerTunnelInfo && requestedDeviceId
       ? findDeviceById(ownerTunnelInfo, requestedDeviceId)
       : undefined;
-  console.log('[RemoteChatProxy] Requested device owner tunnel candidates', {
+  infoLog('[RemoteChatProxy] Requested device owner tunnel candidates', {
     requestedDeviceId,
     viewerUserId: userId,
     ownerUserId: sharedOwnerUserId || null,
@@ -4516,7 +4497,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
   });
   if (!ownerTunnelInfo || !ownerPinnedDevice) {
     if (scopedSharedDeviceRegistration) {
-      console.log('[RemoteChatProxy] Requested device tunnel selection', {
+      infoLog('[RemoteChatProxy] Requested device tunnel selection', {
         branch: 'scoped_shared_device_registration_fallback',
         requestedDeviceId,
         viewerUserId: userId,
@@ -4532,7 +4513,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
         sharedDevice,
       };
     }
-    console.log('[RemoteChatProxy] Requested device tunnel selection', {
+    infoLog('[RemoteChatProxy] Requested device tunnel selection', {
       branch: 'owner_lookup_missing_fallback_direct',
       requestedDeviceId,
       viewerUserId: userId,
@@ -4554,7 +4535,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     if (candidateDevices.length === 0) {
       candidateDevices.push(scopedSharedDeviceRegistration);
     }
-    console.log('[RemoteChatProxy] Requested device tunnel selection', {
+    infoLog('[RemoteChatProxy] Requested device tunnel selection', {
       branch: 'shared_owner_candidate_order',
       requestedDeviceId,
       viewerUserId: userId,
@@ -4626,7 +4607,7 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
         })
       : null;
   if (deterministicDevice) {
-    console.log('[RemoteChatProxy] Anonymous workspace tunnel selection', {
+    infoLog('[RemoteChatProxy] Anonymous workspace tunnel selection', {
       branch: 'deterministic_device_api',
       workspaceId,
       requestedDeviceId: effectiveRequestedDeviceId,
@@ -4922,7 +4903,7 @@ const resolveWorkspaceTunnelBaseUrl = async (
       ? resolveDeviceTunnelOrigin(deterministicDevice, env).origin
       : null;
     if (deterministicOrigin) {
-      console.log('[RemoteChatProxy] Authenticated workspace tunnel selected via device alias', {
+      infoLog('[RemoteChatProxy] Authenticated workspace tunnel selected via device alias', {
         workspaceId,
         requestedDeviceId,
         requestedDeviceSource,
@@ -5004,7 +4985,7 @@ const resolveWorkspaceTunnelBaseUrl = async (
   }
 
   const normalizedTunnel = resolveDeviceTunnelOrigin(selectedDevice, getRemoteEnv(c));
-  console.log('[RemoteChatProxy] Authenticated workspace tunnel selected', {
+  infoLog('[RemoteChatProxy] Authenticated workspace tunnel selected', {
     workspaceId,
     requestedDeviceId,
     requestedDeviceSource,
@@ -5117,7 +5098,7 @@ const resolveAnonymousWorkspaceTunnelBaseUrl = async (
   }
 
   const normalizedTunnel = resolveDeviceTunnelOrigin(selectedDevice, getRemoteEnv(c));
-  console.log('[RemoteChatProxy] Anonymous workspace tunnel selected', {
+  infoLog('[RemoteChatProxy] Anonymous workspace tunnel selected', {
     workspaceId,
     requestedDeviceId,
     inferredWorkspaceDeviceId,
@@ -5148,14 +5129,6 @@ const resolveAnonymousWorkspaceTunnelBaseUrl = async (
 
   return tunnelOrigin;
 };
-
-const SENSITIVE_LOG_HEADERS = new Set([
-  'authorization',
-  'cookie',
-  'set-cookie',
-  'x-aglit-remote-session',
-  'x-aglit-request-signature',
-]);
 
 const AGLIT_PROXY_TARGET_HOST_HEADER = 'x-aglit-proxy-target-host';
 const WORKER_WEBRTC_ICE_SERVERS_HEADER = 'x-aglit-worker-webrtc-ice-servers';
@@ -5223,9 +5196,15 @@ const summarizeRemoteWebRtcIceServers = (
     hasCredential: Boolean(server.credential),
   }));
 
+let cachedTurnIceServers: { servers: RemoteWebRtcIceServer[]; expiresAt: number } | null = null;
+
 const fetchCloudflareTurnIceServers = async (
   env: RemoteChatEnv
 ): Promise<RemoteWebRtcIceServer[] | null> => {
+  const now = Date.now();
+  if (cachedTurnIceServers && cachedTurnIceServers.expiresAt > now) {
+    return cachedTurnIceServers.servers;
+  }
   const keyId = env.AGLIT_CLOUDFLARE_TURN_KEY_ID?.trim();
   const apiToken = env.AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN?.trim();
   if (!keyId || !apiToken) {
@@ -5269,7 +5248,10 @@ const fetchCloudflareTurnIceServers = async (
   }
   const payload = (await response.json().catch(() => null)) as { iceServers?: unknown } | null;
   const iceServers = normalizeRemoteWebRtcIceServers(payload?.iceServers);
-  return iceServers.length > 0 ? iceServers : null;
+  if (iceServers.length === 0) return null;
+  const cacheMs = Math.min(300_000, Math.max(30_000, (ttl - 60) * 1_000));
+  cachedTurnIceServers = { servers: iceServers, expiresAt: Date.now() + cacheMs };
+  return iceServers;
 };
 
 const readInternalResolutionHeader = (c: HonoRequestContext, name: string): string | null => {
@@ -5284,19 +5266,6 @@ const readInternalResolutionHeader = (c: HonoRequestContext, name: string): stri
   }
   return c.req.header(name)?.trim() || null;
 };
-const headersForLog = (headers: Headers): Record<string, unknown> => {
-  const out: Record<string, unknown> = {};
-  headers.forEach((rawValue, rawKey) => {
-    const key = rawKey.toLowerCase();
-    if (SENSITIVE_LOG_HEADERS.has(key)) {
-      out[key] = rawValue ? true : false;
-      return;
-    }
-    out[key] = rawValue;
-  });
-  return out;
-};
-
 const urlForLog = (url: string): string => {
   try {
     const parsed = new URL(url);
@@ -5350,7 +5319,7 @@ const resolveAgentBaseUrl = async (
       ? resolveDeviceTunnelOrigin(deterministicDevice, env).origin
       : null;
     if (deterministicOrigin) {
-      console.log('[RemoteChatProxy] Agent tunnel selected via deterministic device API', {
+      infoLog('[RemoteChatProxy] Agent tunnel selected via deterministic device API', {
         userId: user.id,
         requestedDeviceId,
         deviceId,
@@ -5446,7 +5415,7 @@ const resolveAgentBaseUrl = async (
 
   const normalized = normalizeTunnelOrigin(targetTunnelUrl, getRemoteEnv(c));
   const tunnelOrigin = normalized.origin;
-  console.log('[RemoteChatProxy] Agent tunnel selected', {
+  infoLog('[RemoteChatProxy] Agent tunnel selected', {
     userId: user.id,
     requestedDeviceId,
     deviceId: deviceId ?? null,
@@ -5560,7 +5529,7 @@ const createProxiedRequest = async (
       ? removeCookiesByName(safeCookies, REMOTE_SESSION_COOKIE_NAMES)
       : safeCookies;
   if (
-    originalUrl.pathname.startsWith('/devices/') ||
+    originalUrl.pathname.startsWith('/employees/') ||
     isRemoteRuntimeApiPath(originalUrl.pathname)
   ) {
     forwardedCookies = removeCookiesByName(forwardedCookies, new Set([AGENT_ID_COOKIE]));
@@ -5707,7 +5676,7 @@ const createProxiedRequest = async (
 
   const isLoopbackProxyTarget = isLoopbackHostname(targetUrlObj.hostname);
   if (!isLoopbackProxyTarget)
-    console.log('[RemoteChatProxy] Proxied request auth context', {
+    infoLog('[RemoteChatProxy] Proxied request auth context', {
       method: original.method.toUpperCase(),
       originalPathname: originalUrl.pathname,
       originalHasSearch: originalUrl.search.length > 0,
@@ -5773,7 +5742,7 @@ const createProxiedRequest = async (
     });
     const signerKeyFingerprint = await computeRemoteWorkerIdentityPublicKeyFingerprint(env);
     if (!isLoopbackProxyTarget)
-      console.log('[RemoteChatProxy] Signing remote worker identity request', {
+      infoLog('[RemoteChatProxy] Signing remote worker identity request', {
         method: original.method.toUpperCase(),
         path: identityPath,
         email: maskEmailForLog(workerIdentityEmail),
@@ -5902,10 +5871,14 @@ const serveRemoteAccessPageEntry = async (
   const devOrigins = parseAllowedOrigins(env);
   const isDev = hasDevOrigins(devOrigins);
   const isLocalDevRequest = isLocalDevRemoteSurfaceRequest(c.req.raw, env);
-  // Local remote surfaces should use Vite so scoped /devices/... pages HMR like
+  // Local remote surfaces should use Vite so scoped /employees/... pages HMR like
   // the rest of the desktop UI. Mobile keeps same-origin proxied module URLs so
   // the WebView does not need to reach the raw Vite loopback host directly.
-  const allowViteDev = isDev && (isLocalDevHostname(url.hostname) || isLocalDevRequest);
+  const allowViteDev =
+    isDev &&
+    (isLocalDevHostname(url.hostname) ||
+      isLocalDevRequest ||
+      (env.ENVIRONMENT === 'development' && url.hostname === 'app.aglit.dev'));
   infoLog('[RemoteChatProxy] Rendering remote page shell', {
     pathname: url.pathname,
     hostname: url.hostname,
@@ -6545,7 +6518,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const rawPathname = url.pathname;
   const earlyNormalizedPathname = normalizeScopedPrefix(rawPathname || '/');
   const isPrimaryAppRootRequest =
-    requestHostname === 'app.aglit.ai' && earlyNormalizedPathname === '/';
+    (isBrowserHostedAppHostname(requestHostname) ||
+      (env.ENVIRONMENT === 'development' && isLocalDevHostname(requestHostname))) &&
+    earlyNormalizedPathname === '/';
   const isPrimaryAppUnscopedRemoteAccessPageRequest =
     requestHostname === 'app.aglit.ai' &&
     (earlyNormalizedPathname === '/' ||
@@ -6571,17 +6546,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   if (
     earlyNormalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/assets/`) ||
     earlyNormalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/icons/`) ||
-    earlyNormalizedPathname.startsWith('/devices/assets/') ||
-    earlyNormalizedPathname.startsWith('/devices/icons/')
+    earlyNormalizedPathname.startsWith('/employees/assets/') ||
+    earlyNormalizedPathname.startsWith('/employees/icons/')
   ) {
     const scopePrefix =
-      earlyNormalizedPathname.startsWith('/devices/assets/') ||
-      earlyNormalizedPathname.startsWith('/devices/icons/')
-        ? '/devices'
+      earlyNormalizedPathname.startsWith('/employees/assets/') ||
+      earlyNormalizedPathname.startsWith('/employees/icons/')
+        ? '/employees'
         : REMOTE_ACCESS_PAGE_PREFIX;
     const restrictToAssetsDirectory =
       earlyNormalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/assets/`) ||
-      earlyNormalizedPathname.startsWith('/devices/assets/');
+      earlyNormalizedPathname.startsWith('/employees/assets/');
     const assetResponse = await tryServeScopedAssetRequest(
       env,
       scopePrefix,
@@ -6604,7 +6579,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       410
     );
   }
-  if (canonicalPathname !== rawPathname && SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())) {
+  if (
+    !isPrimaryAppRootRequest &&
+    canonicalPathname !== rawPathname &&
+    SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())
+  ) {
     const redirectUrl = new URL(url.toString());
     redirectUrl.pathname = canonicalPathname;
     return Response.redirect(redirectUrl.toString(), 302);
@@ -6614,7 +6593,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   url.pathname = canonicalPathname;
 
-  const allowViteDev = isLocalDevHostname(url.hostname);
+  const allowViteDev =
+    isLocalDevHostname(url.hostname) ||
+    (env.ENVIRONMENT === 'development' && url.hostname === 'app.aglit.dev');
 
   const agentIdFromQuery = url.searchParams.get('agentId')?.trim() || null;
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
@@ -6641,7 +6622,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     url.searchParams.get('deviceId')
   );
   const requestedDeviceIdFromPageEntry = normalizeRequestedRemoteDeviceId(
-    (pageEntryMatch?.params as { deviceId?: string } | undefined)?.deviceId
+    (pageEntryMatch?.params as { employeeId?: string } | undefined)?.employeeId
   );
   const requestedWorkspaceIdFromPageEntry = trimOptionalString(
     (pageEntryMatch?.params as { workspaceId?: string } | undefined)?.workspaceId
@@ -6654,7 +6635,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     !requestedDeviceIdFromQuery;
   if (
     requestedDeviceIdFromQuery &&
-    !url.pathname.startsWith('/devices/') &&
+    !url.pathname.startsWith('/employees/') &&
     !isRemoteRuntimeApiPath(url.pathname)
   ) {
     url.searchParams.delete('deviceId');
@@ -6745,10 +6726,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
     return respondWithMissingRemoteAsset();
   }
-  if (normalizedPathname.startsWith('/devices/assets/')) {
+  if (normalizedPathname.startsWith('/employees/assets/')) {
     const devicePageAssetResponse = await tryServeScopedAssetRequest(
       env,
-      '/devices',
+      '/employees',
       normalizedPathname,
       c.req.method,
       nonce,
@@ -6759,10 +6740,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
     return respondWithMissingRemoteAsset();
   }
-  if (normalizedPathname.startsWith('/devices/icons/')) {
+  if (normalizedPathname.startsWith('/employees/icons/')) {
     const devicePageIconResponse = await tryServeScopedAssetRequest(
       env,
-      '/devices',
+      '/employees',
       normalizedPathname,
       c.req.method,
       nonce,
@@ -6816,17 +6797,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
-  infoLog('[RemoteChatProxy] Derived agent ID', {
-    agentIdFromQuery,
-    path: url.pathname,
-  });
-
-  const rawAuthHeader = c.req.header('Authorization') ?? c.req.header('authorization');
-  // Never log auth headers (even partially) to avoid credential leakage in worker logs.
-  infoLog('[RemoteChatProxy] Auth header present', {
-    hasAuthHeader: Boolean(rawAuthHeader),
-    path: url.pathname,
-  });
   const isPageEntryRequest =
     SAFE_HTTP_METHODS.has(c.req.method.toUpperCase()) &&
     (url.pathname === REMOTE_ACCESS_PAGE_PREFIX ||
@@ -7410,7 +7380,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           ? normalizeEmailAddress(enriched.authenticatedEmail)
           : null;
       if (authenticatedEmail && isRecord(enriched)) {
-        setPublicEmailAuthCookie(headers, authenticatedEmail, url.protocol === 'https:');
         // Device bootstrap must not create or rotate the public login. The
         // consolidated boundary already authenticated this request; reuse its
         // session when present and leave the host session/CSRF cookie pair alone.
@@ -7637,7 +7606,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
       const headers = new Headers();
       headers.set('content-type', 'application/json; charset=UTF-8');
-      setPublicEmailAuthCookie(headers, fallbackAuth.authenticatedEmail, url.protocol === 'https:');
       return new Response(JSON.stringify(authPayload), {
         status: 200,
         headers,
@@ -7655,7 +7623,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       try {
         const result = await requestEmailLoginChallengeCode(env, requestedEmail, clientIp);
         const response = buildScopedAuthFallbackResponse(200, result);
-        setPublicEmailAuthCookie(response.headers, null, url.protocol === 'https:');
         return response;
       } catch (error) {
         if (error instanceof EmailLoginError) {
@@ -7709,7 +7676,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
       const headers = new Headers();
       headers.set('content-type', 'application/json; charset=UTF-8');
-      setPublicEmailAuthCookie(headers, requestedEmail, url.protocol === 'https:');
       return new Response(JSON.stringify(successPayload), {
         status: 201,
         headers,
@@ -8366,287 +8332,31 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     infoLog('[RemoteChatProxy]   Target URL for fetch:', urlForLog(targetUrl));
 
-    // Build headers for WebSocket proxy, adding remote session from query or cookie
-    const wsHeaders = new Headers(c.req.raw.headers);
-    const remoteSessionFromQuery = shouldStripCrossDeviceRemoteSession
-      ? null
-      : url.searchParams.get('remoteSession');
-    // Also check cookies for the session token (HTTP-only cookie set after 2FA)
-    const wsCookieHeaderRaw = c.req.header('cookie') ?? c.req.header('Cookie');
-    const wsCookieHeader = shouldStripCrossDeviceRemoteSession
-      ? removeCookiesByName(wsCookieHeaderRaw, REMOTE_SESSION_COOKIE_NAMES)
-      : wsCookieHeaderRaw;
-    if (shouldStripCrossDeviceRemoteSession) {
-      wsHeaders.delete('x-aglit-remote-session');
-      wsHeaders.delete('X-Aglit-Remote-Session');
-      wsHeaders.delete('x-aglit-request-nonce');
-      wsHeaders.delete('X-Aglit-Request-Nonce');
-      wsHeaders.delete('x-aglit-request-signature');
-      wsHeaders.delete('X-Aglit-Request-Signature');
-      wsHeaders.delete('x-aglit-encrypted');
-      wsHeaders.delete('X-Aglit-Encrypted');
-    }
-    if (wsCookieHeader) {
-      wsHeaders.set('cookie', wsCookieHeader);
-    } else {
-      wsHeaders.delete('cookie');
-      wsHeaders.delete('Cookie');
-    }
-    const remoteSessionFromCookie =
-      parseCookieValue(wsCookieHeader, 'aglit_remote_session') ??
-      parseCookieValue(wsCookieHeader, 'aglit_remote_session_token');
-    // The HTTP-only cookie is authoritative; the query parameter supports legacy clients.
-    const wsRemoteSessionToken = remoteSessionFromCookie || remoteSessionFromQuery;
-    if (wsRemoteSessionToken) {
-      wsHeaders.set('x-aglit-remote-session', wsRemoteSessionToken);
-    }
-    const wsWorkerIdentityEmail =
-      proxiedAuthenticatedUser?.email?.trim().toLowerCase() ||
-      authenticatedUser?.email?.trim().toLowerCase() ||
-      null;
-    const wsWorkerIdentityDeviceId = requestedDeviceId?.trim() || null;
-    const wsWorkerIdentityUserId = authenticatedUser?.id ?? proxiedAuthenticatedUser?.id ?? null;
-    const wsWorkerIdentityUserToken = proxiedAuthenticatedUser?.accessToken?.trim() || null;
-    const shouldAttemptWsModelProxyToken = Boolean(
-      wsWorkerIdentityEmail || wsWorkerIdentityDeviceId
-    );
-    const wsModelProxyTokenStartedAt = Date.now();
-    const wsScopedModelProxyToken = shouldAttemptWsModelProxyToken
-      ? await createModelProxyAuthToken({
-          secretMaterial: env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY,
-          email: wsWorkerIdentityEmail,
-          deviceId: wsWorkerIdentityDeviceId,
-          userId: wsWorkerIdentityUserId,
-        })
-      : null;
-    const wsModelProxyTokenCreateMs = shouldAttemptWsModelProxyToken
-      ? elapsedMs(wsModelProxyTokenStartedAt)
-      : 0;
-    wsHeaders.delete('authorization');
-    wsHeaders.delete('Authorization');
-    wsHeaders.delete('x-aglit-authorization');
-    wsHeaders.delete('x-aglit-user-token');
-    wsHeaders.delete('x-aglit-model-proxy-token');
-    wsHeaders.delete(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER);
-    wsHeaders.delete('x-aglit-user-id');
-    // Add scoped user/model identity for desktop validation and voice/model dispatch.
-    if (wsWorkerIdentityEmail) {
-      wsHeaders.set(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER, wsWorkerIdentityEmail);
-      wsHeaders.set('x-aglit-user-email', wsWorkerIdentityEmail);
-    } else {
-      wsHeaders.delete('x-aglit-user-email');
-    }
-    if (wsWorkerIdentityUserToken) {
-      wsHeaders.set('x-aglit-user-token', wsWorkerIdentityUserToken);
-    }
-    if (wsScopedModelProxyToken) {
-      wsHeaders.set('x-aglit-model-proxy-token', wsScopedModelProxyToken);
-    }
-    if (wsWorkerIdentityUserId) {
-      wsHeaders.set('x-aglit-user-id', wsWorkerIdentityUserId);
-    }
-
-    infoLog(
-      '[RemoteChatProxy]   hasRemoteSession:',
-      !!wsRemoteSessionToken,
-      remoteSessionFromCookie ? '(cookie)' : remoteSessionFromQuery ? '(query)' : '(none)'
-    );
-    infoLog('[RemoteChatProxy] WebSocket model proxy token instrumentation', {
-      targetPath: upstreamForwardedPath,
-      hasWorkerIdentityEmail: Boolean(wsWorkerIdentityEmail),
-      workerIdentityEmailDomain: emailDomainForLog(wsWorkerIdentityEmail),
-      hasWorkerIdentityDeviceId: Boolean(wsWorkerIdentityDeviceId),
-      hasWorkerIdentityUserToken: Boolean(wsWorkerIdentityUserToken),
-      tokenAttempted: shouldAttemptWsModelProxyToken,
-      tokenAttached: Boolean(wsScopedModelProxyToken),
-      tokenCreateMs: wsModelProxyTokenCreateMs,
-    });
-    infoLog('[RemoteChatProxy]   Headers being sent:', headersForLog(wsHeaders));
-    infoLog('[RemoteChatProxy] =============================================');
-
-    // Check if we're in local development mode (targeting localhost)
-    const isLocalDev =
-      env.ENVIRONMENT === 'development' && currentAgentBaseUrl.includes('localhost');
-
-    if (isLocalDev) {
-      // For local development, we must use WebSocketPair because:
-      // 1. workerd's fetch() rejects Upgrade headers (undici throws "invalid upgrade header")
-      // 2. CloudFlare's special fetch+WebSocket handling only works with cloudflared tunnels
-      // Solution: Create a WebSocketPair and use native WebSocket to connect to upstream
-      infoLog('[RemoteChatProxy] 🔧 Using WebSocketPair for local dev WebSocket proxy');
-
-      // Native WebSocket doesn't support custom headers, so pass auth via query params
-      const wsTarget = new URL(targetUrl.replace(/^http/, 'ws'));
-      // Add/override remote session token if we have it (cookie should win over stale query params)
-      if (wsRemoteSessionToken) {
-        wsTarget.searchParams.set('remoteSession', wsRemoteSessionToken);
-      }
-      // Add user email for logging/validation
-      if (wsWorkerIdentityEmail) {
-        wsTarget.searchParams.set('userEmail', wsWorkerIdentityEmail);
-      }
-      const wsRequestScopedToken = wsScopedModelProxyToken || wsWorkerIdentityUserToken;
-      if (wsRequestScopedToken) {
-        wsTarget.searchParams.set('token', wsRequestScopedToken);
-      }
-      const wsTargetUrl = wsTarget.toString();
-      infoLog('[RemoteChatProxy] Local dev WebSocket target:', urlForLog(wsTargetUrl));
-
-      try {
-        // Create a WebSocket pair - one side for client, one for server relay
-        const pair = new WebSocketPair();
-        const [client, server] = Object.values(pair);
-
-        // Accept the server side to enable message handling
-        server.accept();
-        server.binaryType = 'arraybuffer';
-
-        // Connect to the upstream desktop server using native WebSocket
-        const upstream = new WebSocket(wsTargetUrl);
-        upstream.binaryType = 'arraybuffer';
-
-        const tryDecodeJsonPayload = (bytes: Uint8Array): string | null => {
-          if (bytes.length === 0 || bytes.length > 8192) {
-            return null;
-          }
-          if (bytes[0] !== 0x7b) {
-            return null;
-          }
-          try {
-            const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-            if (!text.startsWith('{')) {
-              return null;
-            }
-            const parsed = JSON.parse(text) as { type?: unknown };
-            if (parsed && typeof parsed === 'object' && typeof parsed.type === 'string') {
-              return text;
-            }
-          } catch {
-            return null;
-          }
-          return null;
-        };
-
-        const normalizeWsPayload = async (
-          data: unknown
-        ): Promise<string | ArrayBuffer | ArrayBufferView | null> => {
-          if (typeof data === 'string') {
-            return data;
-          }
-          if (data instanceof ArrayBuffer) {
-            const decoded = tryDecodeJsonPayload(new Uint8Array(data));
-            return decoded ?? data;
-          }
-          if (ArrayBuffer.isView(data)) {
-            const view = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-            const decoded = tryDecodeJsonPayload(view);
-            return decoded ?? data;
-          }
-          if (
-            data &&
-            typeof (data as { arrayBuffer?: () => Promise<ArrayBuffer> }).arrayBuffer === 'function'
-          ) {
-            const buffer = await (
-              data as { arrayBuffer: () => Promise<ArrayBuffer> }
-            ).arrayBuffer();
-            const decoded = tryDecodeJsonPayload(new Uint8Array(buffer));
-            return decoded ?? buffer;
-          }
-          return null;
-        };
-
-        upstream.addEventListener('open', () => {
-          infoLog('[RemoteChatProxy] ✅ Local dev WebSocket connected to upstream');
-        });
-
-        upstream.addEventListener('message', event => {
-          try {
-            void normalizeWsPayload(event.data).then(payload => {
-              if (payload !== null) {
-                server.send(payload);
-              } else {
-                console.warn('[RemoteChatProxy] Dropped upstream WS payload (unknown type)');
-              }
-            });
-          } catch (e) {
-            console.error('[RemoteChatProxy] Error forwarding from upstream:', e);
-          }
-        });
-
-        upstream.addEventListener('close', event => {
-          infoLog('[RemoteChatProxy] Upstream WebSocket closed:', event.code, event.reason);
-          try {
-            server.close(event.code, event.reason);
-          } catch {
-            // Already closed
-          }
-        });
-
-        upstream.addEventListener('error', event => {
-          console.error('[RemoteChatProxy] Upstream WebSocket error:', event);
-          try {
-            server.close(1011, 'Upstream connection error');
-          } catch {
-            // Already closed
-          }
-        });
-
-        server.addEventListener('message', event => {
-          try {
-            void normalizeWsPayload(event.data).then(payload => {
-              if (payload !== null && upstream.readyState === WebSocket.OPEN) {
-                upstream.send(payload);
-              } else if (payload === null) {
-                console.warn('[RemoteChatProxy] Dropped client WS payload (unknown type)');
-              }
-            });
-          } catch (e) {
-            console.error('[RemoteChatProxy] Error forwarding to upstream:', e);
-          }
-        });
-
-        server.addEventListener('close', event => {
-          infoLog('[RemoteChatProxy] Client WebSocket closed:', event.code, event.reason);
-          try {
-            if (upstream.readyState === WebSocket.OPEN) {
-              upstream.close(event.code, event.reason);
-            }
-          } catch {
-            // Already closed
-          }
-        });
-
-        // Return the client side to the caller - this completes the WebSocket handshake
-        return new Response(null, {
-          status: 101,
-          webSocket: client,
-        });
-      } catch (error) {
-        console.error('[RemoteChatProxy] Local dev WebSocket proxy error:', error);
-        return respondWithError(
-          c,
-          {
-            status: 502,
-            code: 'websocket_proxy_error',
-            title: 'WebSocket proxy error',
-            message: `Failed to establish local dev WebSocket proxy: ${error instanceof Error ? error.message : String(error)}`,
-          },
-          nonce
-        );
-      }
-    }
-
-    // Production path: use fetch-based WebSocket proxy through cloudflared tunnels
+    // WebSocket upgrades use the same signed identity and registered-device transport as HTTP.
+    // A model token alone cannot authenticate the desktop publisher presence channel.
     try {
-      infoLog('[RemoteChatProxy] Attempting WebSocket proxy to:', urlForLog(targetUrl));
-
-      // For Cloudflare Workers WebSocket proxying through cloudflared tunnels,
-      // we forward the upgrade request and return the response directly.
-      // The tunnel handles WebSocket protocol upgrade transparently.
-      const upstreamResponse = await fetch(targetUrl, {
-        method: c.req.method,
-        headers: wsHeaders,
-      });
+      const proxyRequest = await createProxiedRequest(
+        env,
+        c.req.raw,
+        targetUrl,
+        proxiedAuthenticatedUser,
+        agentId,
+        null,
+        {
+          stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
+          workerIdentity: {
+            email: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
+            userId: authenticatedUser?.id ?? null,
+            deviceId: requestedDeviceId,
+            authMode: 'email',
+          },
+        }
+      );
+      infoLog(
+        '[RemoteChatProxy] Attempting signed WebSocket proxy to:',
+        urlForLog(proxyRequest.url)
+      );
+      const upstreamResponse = await fetch(proxyRequest);
 
       infoLog('[RemoteChatProxy] WebSocket upstream response:', {
         status: upstreamResponse.status,

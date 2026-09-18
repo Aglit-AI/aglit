@@ -11,10 +11,12 @@ import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { TerminalWindowHeader } from './TerminalWindowHeader';
 import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
 import {
+  COMPACT_TERMINAL_PREVIEW_WIDTH,
   hasVisibleTerminalText,
   isPromptLikeTerminalLine,
   sanitizeTerminalContentForDisplay,
   stripTerminalFormatting,
+  truncateTerminalLineToWidth,
 } from './terminalTextUtils';
 
 type TerminalStreamVariant = 'full' | 'compact';
@@ -94,11 +96,9 @@ export function getCompactTerminalPreviewContent(value: string): string {
   const readableLines = value
     .split(/\r\n|\n|\r/)
     .map(line => stripTerminalFormatting(line))
+    .map(line => truncateTerminalLineToWidth(line, COMPACT_TERMINAL_PREVIEW_WIDTH))
     .join('\n');
-  return trimTrailingInvisibleLines(readableLines)
-    .split('\n')
-    .slice(-12)
-    .join('\n');
+  return trimTrailingInvisibleLines(readableLines).split('\n').slice(-12).join('\n');
 }
 
 type ScrollAnchorReason = 'empty-buffer' | 'no-visible-lines' | 'anchored';
@@ -863,6 +863,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
           <pre
             data-testid="terminal-compact-preview-content"
             className="h-full w-full overflow-hidden whitespace-pre-wrap break-words px-2 py-1 text-left font-mono text-[9px] leading-[1.05] text-[#d4d4d4]"
+            style={{ fontSize: 'min(9px, 2.6vw)' }}
           >
             {compactPreviewContent}
           </pre>

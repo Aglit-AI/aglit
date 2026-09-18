@@ -152,6 +152,8 @@ module.exports = [
       'dist/',
       'dist-electron/',
       'node_modules/',
+      'packages/public-api/remote-access-dist/**',
+      'packages/public-api/remote-access-dev-dist/**',
       // Generated/minified custom-tool SDK bundles (not source-authored)
       'packages/default-workspace/src/tools/custom_*/shared/sdk/*.js',
       'packages/default-workspace/src/tools/app-tools/tools/custom_*/shared/sdk/*.js',

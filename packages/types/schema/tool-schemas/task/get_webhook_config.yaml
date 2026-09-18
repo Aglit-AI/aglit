@@ -9,9 +9,6 @@ $defs:
         type: string
         const: get_webhook_config
         description: Read the inbound task-webhook listener configuration. This does not report scheduler or task-execution status.
-      workspaceId:
-        type: string
-        description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
   P1TaskGetWebhookConfigOutput:
     type: object
     required:

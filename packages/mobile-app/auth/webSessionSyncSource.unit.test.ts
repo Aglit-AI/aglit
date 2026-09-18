@@ -8,7 +8,7 @@ test('session handoff submits escaped credentials from the configured origin', (
   const fields = new URLSearchParams({
     sessionId: 'session',
     csrfToken: '\"><script>throw new Error("injection")</script>&',
-    redirectTo: 'https://app.aglit.ai/devices/device/workspaces/workspace/chats/session',
+    redirectTo: 'https://app.aglit.ai/employees/device/chats/session',
   });
   const source = buildWebSessionSyncFormSource(uri, fields);
   let submission:

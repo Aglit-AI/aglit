@@ -13,11 +13,9 @@ import {
   createCloudflareRealtimeSession,
   deleteCloudflareRealtimeSession,
   listCloudflareRealtimeSessionsForScope,
-  listCloudflareRealtimeSessionsForSourceScope,
   loadCloudflareRealtimeSession,
   mergeCloudflareRealtimeDataChannels,
   storeCloudflareRealtimeSession,
-  storeCloudflareRealtimePublisherLease,
   type CloudflareRealtimeParticipantRole,
   type CloudflareRealtimeSessionRecord,
 } from '../cloudflare-realtime-sfu';
@@ -29,6 +27,7 @@ import {
   DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID,
   authorizeRealtimeDataChannelSource,
 } from './realtime-source-authorization';
+import { employeeProfileForWorkspace } from '../employee-team-presentation';
 import { resolveCloudflareRealtimeAddedDataChannels } from './realtime-datachannel-ids';
 import type { AuthenticatedUser, ProxiedRequestOptions, RemoteChatEnv } from './contracts';
 
@@ -95,6 +94,11 @@ export const createRemoteDesktopRealtimeHandlers = (
     resolveWorkspaceTunnelBaseUrl,
     trimOptionalString,
   } = dependencies;
+
+  const resolveDevicePackId = (deviceId: string | null): string | null => {
+    const managed = deviceId ? MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId) : undefined;
+    return trimOptionalString(managed?.workspaces?.[0]?.workspaceId);
+  };
 
   const REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL = 'aglit-remote-desktop-viewer-input-v1';
   const resolvePublisherCallbackBaseUrl = (env: RemoteChatEnv): string => {
@@ -315,34 +319,63 @@ export const createRemoteDesktopRealtimeHandlers = (
       return response;
     };
 
-    const deviceId = trimOptionalString(c.req.param('deviceId'));
-    const workspaceId = trimOptionalString(c.req.param('workspaceId'));
-    const sessionId = trimOptionalString(c.req.param('sessionId'));
-    const rawBody = await c.req.text();
-    let body: Record<string, unknown> | null = null;
+    const pathSegments = new URL(c.req.url).pathname.split('/').filter(Boolean);
+    const deviceId =
+      trimOptionalString(c.req.param('employeeId')) ||
+      trimOptionalString(c.req.param('deviceId')) ||
+      trimOptionalString(pathSegments[3]);
+    const sessionId =
+      trimOptionalString(c.req.param('sessionId')) || trimOptionalString(pathSegments[5]);
+    const workspaceId = resolveDevicePackId(deviceId);
+    const cachedBody = c.get('managedDeviceRawBody');
+    const rawBody = typeof cachedBody === 'string' ? cachedBody : await c.req.text();
+    let body: Record<string, unknown> = {};
     try {
-      body = asRecord(rawBody ? JSON.parse(rawBody) : null);
+      body = asRecord(rawBody ? JSON.parse(rawBody) : null) ?? {};
     } catch {
-      body = null;
+      body = {};
     }
-    const agentId = trimOptionalString(body?.agentId);
     const participantRole = trimOptionalString(
-      body?.participantRole
+      body?.participantRole ?? c.req.query('participantRole')
     ) as CloudflareRealtimeParticipantRole | null;
     const streamId =
-      trimOptionalString(body?.streamId) || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID;
+      trimOptionalString(body?.streamId) ||
+      trimOptionalString(c.req.query('streamId')) ||
+      DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID;
+    const managedDevice = deviceId ? MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId) : undefined;
+    const registryWorkspace = managedDevice?.workspaces?.find(
+      workspace => trimOptionalString(workspace.workspaceId) === workspaceId
+    );
+    // Packaged persistent publishers sign deviceId/workspace/session but historically omit
+    // agentId. Desktop identity is device + stream; agentId is orchestration metadata only.
+    const agentId =
+      trimOptionalString(body.agentId) ||
+      trimOptionalString(c.req.query('agentId')) ||
+      (participantRole === 'publisher'
+        ? trimOptionalString(
+            employeeProfileForWorkspace(deviceId ?? '', workspaceId ?? '')?.primaryAssistantAgentId
+          ) ||
+          trimOptionalString(registryWorkspace?.primaryAssistantAgentId) ||
+          'desktop-publisher'
+        : null);
     if (
-      !body ||
       !deviceId ||
       !workspaceId ||
       !sessionId ||
       !agentId ||
       (participantRole !== 'publisher' && participantRole !== 'viewer')
     ) {
+      const missing = [
+        !deviceId ? 'deviceId' : null,
+        !workspaceId ? 'workspaceId' : null,
+        !sessionId ? 'sessionId' : null,
+        !agentId ? 'agentId' : null,
+        participantRole !== 'publisher' && participantRole !== 'viewer' ? 'participantRole' : null,
+      ].filter((value): value is string => Boolean(value));
       return respond(
         {
           error: 'invalid_scope',
-          message: 'deviceId, workspaceId, sessionId, agentId, and participantRole are required.',
+          message: `deviceId, workspaceId, sessionId, agentId, and participantRole are required (missing: ${missing.join(', ') || 'unknown'}).`,
         },
         400
       );
@@ -643,11 +676,18 @@ export const createRemoteDesktopRealtimeHandlers = (
   ): Promise<AuthorizedRealtimeSession | Response> => {
     const respond = createRealtimeResponse(c);
     const env = getRemoteEnv(c);
-    const deviceId = trimOptionalString(c.req.param('deviceId'));
-    const workspaceId = trimOptionalString(c.req.param('workspaceId'));
-    const chatSessionId = trimOptionalString(c.req.param('sessionId'));
-    const realtimeSessionId = trimOptionalString(c.req.param('realtimeSessionId'));
-    const rawBody = await c.req.text();
+    const pathSegments = new URL(c.req.url).pathname.split('/').filter(Boolean);
+    const deviceId =
+      trimOptionalString(c.req.param('employeeId')) ||
+      trimOptionalString(c.req.param('deviceId')) ||
+      trimOptionalString(pathSegments[3]);
+    const chatSessionId =
+      trimOptionalString(c.req.param('sessionId')) || trimOptionalString(pathSegments[5]);
+    const workspaceId = resolveDevicePackId(deviceId);
+    const realtimeSessionId =
+      trimOptionalString(c.req.param('realtimeSessionId')) || trimOptionalString(pathSegments[9]);
+    const cachedBody = c.get('managedDeviceRawBody');
+    const rawBody = typeof cachedBody === 'string' ? cachedBody : await c.req.text();
     let body: Record<string, unknown> | null = null;
     try {
       body = rawBody ? asRecord(JSON.parse(rawBody)) : {};
@@ -883,72 +923,75 @@ export const createRemoteDesktopRealtimeHandlers = (
     );
   };
 
-  const handleHeartbeatRemoteDesktopRealtimePublisher = async (c: HonoRequestContext) => {
-    const respond = createRealtimeResponse(c);
-    const authorized = await authorizeRealtimeSessionOperation(c);
-    if (authorized instanceof Response) return authorized;
-    const videoTrackName = trimOptionalString(authorized.body.videoTrackName);
-    if (authorized.record.participantRole !== 'publisher' || !videoTrackName) {
-      return respond(
-        {
-          error: 'publisher_track_not_ready',
-          message: 'A managed publisher and its connected video track are required.',
+  const pushVerifiedPublisherPresenceToDevice = async (input: {
+    c: HonoRequestContext;
+    record: CloudflareRealtimeSessionRecord;
+    videoTrackName: string;
+    leaseExpiresAt: string;
+    rawBody?: string;
+  }): Promise<void> => {
+    const fromContext = input.c.get('managedDeviceAuth') as
+      | Extract<DeviceAuthResult, { ok: true }>
+      | undefined;
+    const managedAuth =
+      fromContext?.ok === true
+        ? fromContext
+        : await resolveManagedDeviceRequestAuth(input.c, input.rawBody ?? '');
+    if (!managedAuth.ok || !managedAuth.ownerUserId || !managedAuth.ownerEmail) return;
+    const targetOrigin = await resolveWorkspaceTunnelBaseUrl(
+      input.c,
+      input.record.workspaceId,
+      managedAuth.ownerUserId,
+      input.record.deviceId,
+      'query',
+      generateNonce(),
+      managedAuth.ownerEmail
+    );
+    if (typeof targetOrigin !== 'string') return;
+    const presenceUrl = new URL(
+      '/remote-access/api/system/remote-desktop/realtime/publisher/presence',
+      targetOrigin
+    );
+    const presenceBody = JSON.stringify({
+      deviceId: input.record.deviceId,
+      streamId: input.record.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID,
+      realtimeSessionId: input.record.realtimeSessionId,
+      videoTrackName: input.videoTrackName,
+      leaseExpiresAt: input.leaseExpiresAt,
+      ...(input.record.inputChannelMode === 'per-viewer' ? { inputChannelMode: 'per-viewer' } : {}),
+    });
+    const presenceRequest = await createProxiedRequest(
+      getRemoteEnv(input.c),
+      new Request(presenceUrl.toString(), {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: presenceBody,
+      }),
+      presenceUrl.toString(),
+      {
+        email: managedAuth.ownerEmail,
+        source: 'public-email-session',
+        id: managedAuth.ownerUserId,
+        registeredUserId: managedAuth.ownerUserId,
+      },
+      input.record.agentId,
+      new TextEncoder().encode(presenceBody).buffer,
+      {
+        workerIdentity: {
+          email: managedAuth.ownerEmail,
+          userId: managedAuth.ownerUserId,
+          deviceId: input.record.deviceId,
+          authMode: 'email',
         },
-        409
-      );
-    }
-    const env = getRemoteEnv(c);
-    let providerState: Record<string, unknown>;
-    try {
-      providerState = await callCloudflareRealtime(env, {
-        action: 'get-session-state',
-        realtimeSessionId: authorized.record.realtimeSessionId,
-      });
-    } catch (error) {
-      if (
-        error instanceof CloudflareRealtimeApiError &&
-        (error.providerStatus === 404 || error.providerStatus === 410)
-      ) {
-        await deleteCloudflareRealtimeSession(env, authorized.record.realtimeSessionId);
-        return respond(
-          {
-            error: 'publisher_session_not_found',
-            message: 'The Cloudflare publisher session is gone and must reconnect.',
-            retryable: true,
-          },
-          409
-        );
       }
-      throw error;
-    }
-    const providerTracks = Array.isArray(providerState.tracks)
-      ? providerState.tracks
-          .map(asRecord)
-          .filter((track): track is Record<string, unknown> => Boolean(track))
-      : [];
-    const publisherTrackActive = providerTracks.some(
-      track =>
-        track.location === 'local' &&
-        trimOptionalString(track.trackName) === videoTrackName &&
-        track.status === 'active'
     );
-    if (!publisherTrackActive) {
-      await deleteCloudflareRealtimeSession(env, authorized.record.realtimeSessionId);
-      return respond(
-        {
-          error: 'publisher_track_not_active',
-          message: 'The Cloudflare publisher track is no longer active and must reconnect.',
-          retryable: true,
-        },
-        409
-      );
+    const presenceResponse = await fetch(presenceRequest);
+    if (!presenceResponse.ok) {
+      console.warn('[RemoteDesktopRealtime] Device presence store rejected lease', {
+        status: presenceResponse.status,
+        deviceId: input.record.deviceId,
+      });
     }
-    const leaseExpiresAt = await storeCloudflareRealtimePublisherLease(
-      env,
-      authorized.record,
-      videoTrackName
-    );
-    return respond({ success: true, leaseExpiresAt }, 200);
   };
 
   const handleAddRemoteDesktopRealtimeTracks = async (c: HonoRequestContext) => {
@@ -1085,6 +1128,32 @@ export const createRemoteDesktopRealtimeHandlers = (
           ...authorized.record,
           tracks: responsePayload.tracks,
         });
+      }
+      const publisherVideoTrack = normalizedTracks.find(
+        track =>
+          authorized.record.participantRole === 'publisher' &&
+          track.location === 'local' &&
+          typeof track.trackName === 'string' &&
+          track.trackName
+      );
+      if (publisherVideoTrack && typeof publisherVideoTrack.trackName === 'string') {
+        try {
+          await pushVerifiedPublisherPresenceToDevice({
+            c,
+            record: {
+              ...authorized.record,
+              tracks: responseTracks,
+            },
+            videoTrackName: publisherVideoTrack.trackName,
+            leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+            rawBody: authorized.rawBody,
+          });
+        } catch (error) {
+          console.warn('[RemoteDesktopRealtime] Device presence store failed after tracks', {
+            deviceId: authorized.record.deviceId,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
       return respond(responsePayload, 200);
     } catch (error) {
@@ -1544,126 +1613,13 @@ export const createRemoteDesktopRealtimeHandlers = (
     }
   };
 
-  const handleGetRemoteDesktopRealtimeViewerSource = async (c: HonoRequestContext) => {
-    const respond = createRealtimeResponse(c);
-    const env = getRemoteEnv(c);
-    const deviceId = trimOptionalString(c.req.param('deviceId'));
-    const workspaceId = trimOptionalString(c.req.param('workspaceId'));
-    const chatSessionId = trimOptionalString(c.req.param('sessionId'));
-    const agentId = trimOptionalString(c.req.param('agentId'));
-    const streamId =
-      trimOptionalString(c.req.query('streamId')) || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID;
-    if (!deviceId || !workspaceId || !chatSessionId || !agentId) {
-      return respond({ error: 'invalid_scope', message: 'The complete scope is required.' }, 400);
-    }
-
-    const authenticatedUser = await resolveAuthenticatedUser(c);
-    if (!authenticatedUser) {
-      return respond(
-        { error: 'authentication_required', message: 'Authentication is required.' },
-        401
-      );
-    }
-    const registeredUserId = getRegisteredAuthenticatedUserId(authenticatedUser);
-    if (!registeredUserId) {
-      return respond(
-        { error: 'user_not_found', message: 'Authenticated user was not found.' },
-        403
-      );
-    }
-    const canAccessDevice = await authorizeUserDeviceAccess(
-      c,
-      registeredUserId,
-      deviceId,
-      authenticatedUser.email
-    );
-    if (!canAccessDevice) {
-      return respond(
-        { error: 'device_forbidden', message: 'The authenticated user cannot access this device.' },
-        403
-      );
-    }
-
-    const publishers = (
-      await listCloudflareRealtimeSessionsForSourceScope(env, {
-        deviceId,
-        streamId,
-      })
-    )
-      .filter(
-        session =>
-          session.participantRole === 'publisher' &&
-          session.deviceId === deviceId &&
-          (session.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID) === streamId
-      )
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-    console.info('[RemoteDesktopRealtime] source-list', {
-      deviceId,
-      workspaceId,
-      chatSessionId,
-      agentId,
-      streamId,
-      publisherCount: publishers.length,
-      scopeKey: `${deviceId}:${streamId}`,
-      timestamp: new Date().toISOString(),
-    });
-    for (const publisher of publishers) {
-      const localTracks = (publisher.tracks ?? []).filter(
-        track => track.location === 'local' && Boolean(trimOptionalString(track.trackName))
-      );
-      const videoTrack =
-        localTracks.find(track => trimOptionalString(track.kind) === 'video') ?? localTracks[0];
-      const videoTrackName = trimOptionalString(videoTrack?.trackName);
-      if (!videoTrackName) continue;
-      const cursorDataChannelName = trimOptionalString(
-        (publisher.dataChannels ?? []).find(channel => channel.location === 'local')
-          ?.dataChannelName
-      );
-      return respond(
-        {
-          status: 'ready',
-          publisherSessionId: publisher.realtimeSessionId,
-          videoTrackName,
-          ...(publisher.inputChannelMode ? { inputChannelMode: publisher.inputChannelMode } : {}),
-          ...(cursorDataChannelName ? { cursorDataChannelName } : {}),
-        },
-        200
-      );
-    }
-    await wakePersistentPublisher({
-      c,
-      authenticatedUser,
-      registeredUserId,
-      record: {
-        realtimeSessionId: '',
-        participantId: '',
-        participantRole: 'viewer',
-        participantSubject: registeredUserId,
-        deviceId,
-        workspaceId,
-        chatSessionId,
-        agentId,
-        streamId,
-        createdAt: new Date().toISOString(),
-      },
-    });
-    return respond(
-      {
-        status: 'pending',
-        error: 'publisher_not_ready',
-        message: 'The persistent publisher is starting for this stream scope.',
-        retryAfterMs: 3_000,
-      },
-      200
-    );
-  };
-
   const handleGetRemoteDesktopRealtimeOrchestration = async (c: HonoRequestContext) => {
     const respond = createRealtimeResponse(c);
     const env = getRemoteEnv(c);
-    const deviceId = trimOptionalString(c.req.param('deviceId'));
-    const workspaceId = trimOptionalString(c.req.param('workspaceId'));
+    const deviceId =
+      trimOptionalString(c.req.param('employeeId')) || trimOptionalString(c.req.param('deviceId'));
     const chatSessionId = trimOptionalString(c.req.param('sessionId'));
+    const workspaceId = resolveDevicePackId(deviceId);
     const agentId = trimOptionalString(c.req.param('agentId'));
     const streamId =
       trimOptionalString(c.req.query('streamId')) || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID;
@@ -1757,14 +1713,12 @@ export const createRemoteDesktopRealtimeHandlers = (
     createSession: handleCreateRemoteDesktopRealtimeSession,
     closeSession: handleCloseRemoteDesktopRealtimeSession,
     addTracks: handleAddRemoteDesktopRealtimeTracks,
-    heartbeatPublisher: handleHeartbeatRemoteDesktopRealtimePublisher,
     renegotiateSession: handleRenegotiateRemoteDesktopRealtimeSession,
     closeTracks: handleCloseRemoteDesktopRealtimeTracks,
     establishDataChannel: handleEstablishRemoteDesktopRealtimeDataChannel,
     addDataChannels: handleAddRemoteDesktopRealtimeDataChannels,
     updateDataChannels: handleUpdateRemoteDesktopRealtimeDataChannels,
     closeDataChannels: handleCloseRemoteDesktopRealtimeDataChannels,
-    getViewerSource: handleGetRemoteDesktopRealtimeViewerSource,
     getOrchestration: handleGetRemoteDesktopRealtimeOrchestration,
   };
 };

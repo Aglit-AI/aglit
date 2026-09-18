@@ -75,6 +75,7 @@ import {
   classifyRemoteBootstrapFailure,
   isRemoteDeviceUnavailableText,
 } from '../utils/remoteBootstrapFailurePolicy';
+import { normalizeExplicitRemoteAgentId } from '../utils/remoteChatRouteSession';
 import {
   REMOTE_DEVICE_REACHABLE_EVENT,
   type RemoteDeviceReachableEventDetail,
@@ -354,17 +355,6 @@ const firstMeaningfulLabel = (...values: Array<string | null | undefined>): stri
     }
   }
   return null;
-};
-
-const normalizeExplicitNonRootAgentId = (value: string | null | undefined): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed || trimmed === ROOT_AGENT_ID) {
-    return null;
-  }
-  return trimmed;
 };
 
 const getConfiguredPublicApiOriginOverride = (): string | null => {
@@ -1464,26 +1454,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     return matchRemoteRoute(window.location.pathname ?? '');
   }, [requestedSessionId, routeDeviceId, routeView, routeWorkspaceId]);
 
-  useEffect(() => {
-    if (
-      routeFromLocation?.routeId !== 'deviceWorkspaceHome' ||
-      !routeFromLocation.deviceId ||
-      !routeFromLocation.workspaceId
-    ) {
-      return;
-    }
-
-    // The suffix-less workspace URL is retained only as a static-SPA entry
-    // route. Canonicalize it before auth/bootstrap can mount the retired home
-    // shell, keeping every hosted workspace surface on the shared chat design.
-    replaceRoute({
-      deviceId: routeFromLocation.deviceId,
-      workspaceId: routeFromLocation.workspaceId,
-      view: 'new-chat',
-      sessionId: null,
-    });
-  }, [replaceRoute, routeFromLocation]);
-
   const effectiveRouteDeviceId = routeDeviceId ?? routeFromLocation?.deviceId ?? null;
   const effectiveRouteWorkspaceId = routeWorkspaceId ?? routeFromLocation?.workspaceId ?? null;
   const hasExplicitScopedRoute = Boolean(
@@ -1510,13 +1480,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     requestedSessionId.trim().length > 0 &&
     !effectiveRouteWorkspaceId;
   const workspaceReferenceId =
-    (isCanonicalDeviceSurface || isConcreteChatSessionWithoutWorkspace) &&
-    detectMobileEmbed() &&
-    !effectiveRouteWorkspaceId
+    isCanonicalDeviceSurface ||
+    (isConcreteChatSessionWithoutWorkspace && detectMobileEmbed() && !effectiveRouteWorkspaceId)
       ? null
       : (effectiveRouteWorkspaceId ?? scopedWorkspaceIdFromAgent ?? remoteScopeWorkspaceId);
-  const explicitRouteAgentId = normalizeExplicitNonRootAgentId(routeAgentId);
-  const explicitWorkspaceAssistantAgentId = normalizeExplicitNonRootAgentId(
+  const hasConcreteChatIdentity = routeView === 'chat' && Boolean(requestedSessionId);
+  const explicitRouteAgentId = normalizeExplicitRemoteAgentId(
+    routeAgentId,
+    hasConcreteChatIdentity
+  );
+  const explicitWorkspaceAssistantAgentId = normalizeExplicitRemoteAgentId(
     remoteResolvedContext?.resolvedAgentId
   );
 
@@ -1528,6 +1501,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             new URL(window.location.href).searchParams.get('sessionInitAgentId')
           );
     const shouldClearPrimaryAgent = Boolean(
+      !hasConcreteChatIdentity &&
       explicitRouteAgentId &&
       explicitWorkspaceAssistantAgentId &&
       explicitRouteAgentId === explicitWorkspaceAssistantAgentId
@@ -1549,6 +1523,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       sessionInitAgentId: null,
     });
   }, [
+    hasConcreteChatIdentity,
     explicitRouteAgentId,
     explicitWorkspaceAssistantAgentId,
     replaceRoute,
@@ -1975,6 +1950,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
       setRemoteHeaderDevices(userDevices);
       const orderedUserDevices = [
+        ...userDevices.filter(device => device.employeeTeam?.role === 'Manager'),
         ...userDevices.filter(
           device =>
             device.isHealthy === true && deviceSupportsWorkspace(device, workspaceReferenceId)
@@ -2002,7 +1978,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
         replaceRoute({
           deviceId: userDevice.deviceId,
-          workspaceId: fallbackWorkspaceId,
+          workspaceId: null,
           view: routeTarget.view,
           sessionId: routeTarget.sessionId,
         });
@@ -2244,7 +2220,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return;
     }
 
-    if (!workspaceReferenceId && effectiveDeviceId && !isConcreteChatSessionWithoutWorkspace) {
+    if (
+      !workspaceReferenceId &&
+      effectiveDeviceId &&
+      !isCanonicalDeviceSurface &&
+      !isConcreteChatSessionWithoutWorkspace
+    ) {
       const effectiveDevice = remoteHeaderDevices.find(
         candidate => candidate.deviceId === effectiveDeviceId
       );
@@ -2306,6 +2287,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       localRemoteDevHost &&
       effectiveDeviceId &&
       !workspaceReferenceId &&
+      !isCanonicalDeviceSurface &&
       !isConcreteChatSessionWithoutWorkspace
     ) {
       const canonicalWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(effectiveDeviceId);
@@ -2501,7 +2483,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
                 (payloadDeviceId || effectiveDeviceId) as string
               )
             : null);
-        if (!workspaceReferenceId && canonicalWorkspaceId) {
+        if (!isCanonicalDeviceSurface && !workspaceReferenceId && canonicalWorkspaceId) {
           rootPublicDevicesAuthMissingRef.current = false;
           const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
           replaceRoute({
@@ -2514,6 +2496,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         }
         if (
           !isMobileEmbed &&
+          !isCanonicalDeviceSurface &&
           localVanityRemoteWorkspaceHost &&
           resolvedWorkspaceId &&
           resolvedWorkspaceId !== workspaceReferenceId
@@ -3047,6 +3030,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     deviceId,
     localVanityRemoteWorkspaceHost,
     localRemoteDevHost,
+    isCanonicalDeviceSurface,
     getCurrentRouteDeviceId,
     hasExplicitScopedRoute,
     publicApiClient,
@@ -3169,10 +3153,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   }, [resolvedSessionInitAgentId, setSessionInitAgentId]);
 
   useEffect(() => {
-    if (!workspaceReferenceId) {
+    if (!workspaceReferenceId && !isCanonicalDeviceSurface) {
       clearRemoteResolvedContext();
     }
-  }, [clearRemoteResolvedContext, workspaceReferenceId]);
+  }, [clearRemoteResolvedContext, isCanonicalDeviceSurface, workspaceReferenceId]);
 
   const workspaceHeaderLabel = useMemo(() => {
     const label = firstMeaningfulLabel(
@@ -3206,6 +3190,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const remoteViewRequiresWorkspace =
     routeView === 'new-chat' || routeView === 'home' || routeView === 'chat';
   const requiresWorkspaceBootstrap =
+    !isCanonicalDeviceSurface &&
     remoteViewRequiresWorkspace &&
     (!workspaceReferenceId ||
       !(routeDeviceId || effectiveRemoteHeaderSelectedDeviceId || deviceId));
@@ -3385,86 +3370,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       clearRemoteResolvedContext();
       persistPinnedRemoteDeviceId(normalized);
       setRemoteHeaderSelectedDeviceId(normalized);
-      const targetDevice = remoteHeaderDevices.find(device => device.deviceId === normalized);
-      const targetWorkspaceId = resolveManagedWorkspaceId(targetDevice);
-      if (targetWorkspaceId) {
-        pushRoute({
-          deviceId: normalized,
-          workspaceId: targetWorkspaceId,
-          view: 'new-chat',
-          sessionId: null,
-        });
-        return;
-      }
-      if (!workspaceReferenceId) {
-        const fallbackWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(normalized);
-        if (fallbackWorkspaceId) {
-          pushRoute({
-            deviceId: normalized,
-            workspaceId: fallbackWorkspaceId,
-            view: 'new-chat',
-            sessionId: null,
-          });
-          return;
-        }
-
-        let refreshedDevices: RemoteHeaderDeviceOption[] = [];
-        try {
-          const devicesResponse = await loadRemoteUserDeviceList(publicApiClient, {
-            workspaceId: workspaceReferenceId,
-            deviceId: normalized,
-          });
-          refreshedDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
-          if (refreshedDevices.length > 0) {
-            setRemoteHeaderDevices(refreshedDevices);
-          }
-        } catch (error) {
-          console.warn(
-            '[RemoteSurface] Failed to refresh devices while switching without workspace',
-            error
-          );
-          refreshedDevices = remoteHeaderDevices;
-        }
-
-        const switchedDevice =
-          refreshedDevices.find(device => device.deviceId === normalized) ?? targetDevice;
-        const managedWorkspaceId = hasManagedWorkspaceOptions(switchedDevice)
-          ? switchedDevice?.managedWorkspaces
-              ?.find(workspace => workspace.workspaceId?.trim())
-              ?.workspaceId?.trim() || null
-          : null;
-        if (managedWorkspaceId) {
-          pushRoute({
-            deviceId: normalized,
-            workspaceId: managedWorkspaceId,
-            view: 'new-chat',
-            sessionId: null,
-          });
-          return;
-        }
-
-        setIsRemoteScopeSwitching(false);
-        setIsInitializing(false);
-        setIsAuthenticated(true);
-        setRemoteRuntimeAuthReady(false);
-        setError('The selected desktop device is offline or unreachable right now.');
-        return;
-      }
       pushRoute({
         deviceId: normalized,
-        workspaceId: workspaceReferenceId,
+        workspaceId: null,
         view: 'new-chat',
         sessionId: null,
+        agentId: null,
+        sessionInitAgentId: null,
       });
     },
-    [
-      clearRemoteResolvedContext,
-      publicApiClient,
-      remoteHeaderDevices,
-      remoteHeaderSelectedDeviceId,
-      pushRoute,
-      workspaceReferenceId,
-    ]
+    [clearRemoteResolvedContext, remoteHeaderSelectedDeviceId, pushRoute]
   );
 
   const refreshRemoteHeaderDevices = useCallback(async () => {

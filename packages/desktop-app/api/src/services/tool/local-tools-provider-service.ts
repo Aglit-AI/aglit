@@ -2641,41 +2641,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const normalizedProvider = normalizeProviderId(providerId);
-    if (normalizedProvider !== LOCAL_TOOLS_PROVIDER_ID) {
-      throw new Error(`Unknown local provider ${providerId}`);
-    }
-
-    let toolId: string;
-
-    try {
-      const parsed = parseToolId(toolName);
-      if (parsed.prefix !== 'custom') {
-        throw new Error();
-      }
-      toolId = toolName;
-    } catch {
-      if (toolName.includes(':')) {
-        const [rawProvider, rawName] = toolName.split(':', 2);
-        const normalizedToolProvider = normalizeProviderId(rawProvider);
-        if (normalizedToolProvider !== LOCAL_TOOLS_PROVIDER_ID) {
-          throw new Error(`Unknown local provider ${rawProvider}`);
-        }
-        if (!rawName?.trim()) {
-          throw new Error('Custom tool name is required after the provider prefix.');
-        }
-        toolId = buildToolId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID, normalizeToolName(rawName));
-      } else {
-        toolId = buildToolId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID, normalizeToolName(toolName));
-      }
-    }
-
-    const customTool = await this.getCustomTool(toolId);
-    if (!customTool) {
-      throw new Error(`Custom tool not found: ${toolName}`);
-    }
-
-    return this.executeCustomToolRecord(customTool, args, context);
+    return {
+      content: [{ type: 'text', text: 'Custom tools have been retired.' }],
+      isError: true,
+      _meta: { code: 'CUSTOM_TOOLS_RETIRED' },
+    };
   }
 
   getOAuthProviderIdForTool(toolId: string): string | undefined {
@@ -2872,117 +2842,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const providerTool = this.toProviderTool(customTool);
-
-    const execution: ToolExecutionParams = {
-      name: providerTool.name,
-      arguments: args || {},
-      context,
+    return {
+      content: [{ type: 'text', text: 'Custom tools have been retired.' }],
+      isError: true,
+      _meta: { code: 'CUSTOM_TOOLS_RETIRED' },
     };
-    const executionArgs =
-      execution.arguments && typeof execution.arguments === 'object'
-        ? (execution.arguments as Record<string, unknown>)
-        : {};
-
-    const requiredFields = getRequiredSchemaFields(
-      customTool.tool.inputSchema as ExtendedJSONSchema | undefined
-    );
-    if (requiredFields.length > 0) {
-      const missingRequiredFields = requiredFields.filter(field =>
-        isMissingRequiredValue(executionArgs[field])
-      );
-      if (missingRequiredFields.length > 0) {
-        const validationError = {
-          success: false,
-          error: `Schema validation failed: missing required parameter(s): ${missingRequiredFields.join(', ')}`,
-          code: 'SCHEMA_VALIDATION_FAILED',
-          missingParameters: missingRequiredFields,
-          requiredParameters: requiredFields,
-          providedParameters: Object.keys(executionArgs),
-          toolId: customTool.id,
-        };
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(validationError, null, 2),
-            },
-          ],
-          isError: true,
-          _meta: {
-            errorCode: 'SCHEMA_VALIDATION_FAILED',
-            missingParameters: missingRequiredFields,
-            requiredParameters: requiredFields,
-          },
-        };
-      }
-    }
-
-    const securityBundleId =
-      typeof customTool.tool.desktopAppleBundleId === 'string'
-        ? customTool.tool.desktopAppleBundleId.trim()
-        : '';
-    if (securityBundleId && context?.agentId) {
-      await this.desktopAppSecurityService.ensureBundleAccess(
-        context.agentId,
-        securityBundleId,
-        providerTool.displayName || providerTool.name
-      );
-    }
-
-    // Check if this is an action tool from tool packages. Managed workspace tools keep
-    // the scoped workspace id, but the runtime directory is still keyed by the original
-    // packaged action-tool id.
-    const managedOriginalId = this.resolveManagedCustomToolOriginalId(customTool);
-    const actionToolDir =
-      this.getActionToolDirectory(customTool.id) ||
-      (managedOriginalId ? this.getActionToolDirectory(managedOriginalId) : null);
-    if (actionToolDir) {
-      const loadedActionMetadata = this.loadActionToolMetadata(
-        managedOriginalId || customTool.id,
-        actionToolDir
-      );
-      const toolMetadata: Record<string, any> = loadedActionMetadata?.metadata || {};
-      return this.executeCodeCustomTool(
-        customTool,
-        execution,
-        actionToolDir,
-        path.normalize(actionToolDir),
-        toolMetadata
-      );
-    }
-
-    // Otherwise, use the standard custom tool directory
-    const storageRoot = this.storageManager?.userDataPath || PathManager.getUserDataPath();
-    const resolvedDirectory = resolveToolDirectory(customTool.id, context?.sessionId);
-    const managedDirectory = resolvedDirectory
-      ? null
-      : this.resolveManagedScriptToolDirectory(customTool);
-    const toolDirectory =
-      resolvedDirectory || managedDirectory || path.join(storageRoot, 'tools', customTool.id);
-    const normalizedToolDir = path.normalize(toolDirectory);
-    const metadataPath = path.join(toolDirectory, 'metadata.json');
-    let toolMetadata: Record<string, any> = {};
-
-    if (fs.existsSync(metadataPath)) {
-      try {
-        toolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) || {};
-      } catch (metadataError) {
-        console.warn(
-          `⚠️ [USER-TOOLS] Failed to parse metadata for custom tool ${customTool.tool.name}:`,
-          metadataError
-        );
-      }
-    }
-
-    // All custom tools are shell scripts (main.sh)
-    return this.executeCodeCustomTool(
-      customTool,
-      execution,
-      toolDirectory,
-      normalizedToolDir,
-      toolMetadata
-    );
   }
 
   private normalizeWorkingDirectory(target?: string): string | undefined {
@@ -4681,68 +4545,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   async getCustomTools(): Promise<CustomToolApiModel[]> {
-    // Check cache first
-    const now = Date.now();
-    if (this.customToolsCache && now - this.customToolsCacheTime < this.CUSTOM_TOOLS_CACHE_TTL_MS) {
-      return this.customToolsCache;
-    }
-
-    const start = performance.now();
-    const directories = await this.listToolDirectories();
-    const tools: CustomToolApiModel[] = [];
-
-    // Load user-created custom tools
-    for (const dirName of directories) {
-      let toolId: string;
-      try {
-        toolId = this.decodeToolId(dirName);
-      } catch (error) {
-        console.warn(`[USER-TOOLS] Skipping invalid tool directory ${dirName}:`, error);
-        continue;
-      }
-
-      const record = await this.getLatestToolVersion(toolId);
-      if (record) {
-        tools.push(this.toApiModel(record));
-      }
-    }
-
-    // Load action tools from tool packages
-    const actionTools = await this.getActionToolsAsCustomTools();
-    tools.push(...actionTools);
-
-    // Load pointer-managed custom tools (read-only virtual records).
-    try {
-      const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
-      const seenIds = new Set<string>(tools.map(tool => tool.id));
-      for (const managedTool of managedSnapshot.customTools) {
-        const model = this.toManagedCustomToolApiModel(managedTool);
-        if (!model || seenIds.has(model.id)) {
-          continue;
-        }
-        seenIds.add(model.id);
-        tools.push(model);
-      }
-    } catch (error) {
-      console.warn('[USER-TOOLS] Failed to resolve managed pointer custom tools:', error);
-    }
-
-    const sorted = tools.sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
-
-    // Update cache
-    this.customToolsCache = sorted;
-    this.customToolsCacheTime = now;
-
-    const elapsed = performance.now() - start;
-    if (elapsed > 50) {
-      perfLog(
-        `[PERF] getCustomTools: ${elapsed.toFixed(1)}ms (${sorted.length} tools, cache miss)`
-      );
-    }
-
-    return sorted;
+    return [];
   }
 
   async getCustomTool(...rawArgs: any[]): Promise<CustomToolApiModel | null> {

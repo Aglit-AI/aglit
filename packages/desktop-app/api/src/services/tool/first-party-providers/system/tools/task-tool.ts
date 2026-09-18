@@ -38,7 +38,10 @@ import { createHash } from 'node:crypto';
 import { ChatHistoryService, readSessionConfig } from '../../../../chat/chat-history-service';
 import path from 'node:path';
 import { PathManager } from '../../../../../utils/path-manager';
-import { getAutomaticProviderCapacity, hasProviderInvocationOwnerForSession } from '../../../../chat/chat-orchestrator-service';
+import {
+  getAutomaticProviderCapacity,
+  hasProviderInvocationOwnerForSession,
+} from '../../../../chat/chat-orchestrator-service';
 import { readTaskRunActivity } from '../../../../task/task-run-activity';
 import {
   resolveTaskImageAttachments,
@@ -56,6 +59,7 @@ import {
   getManagedWorkspaceAgent,
 } from '../../../../workspace/workspace-service';
 import { delegatedTaskExecution } from '../../../../devices/canonical-employee-task';
+import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
 import { assertEmployeeTaskBinding } from '../../../../devices/employee-task-binding';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import {
@@ -723,9 +727,7 @@ export class TaskTool extends BaseTool {
         !context?.employeeTaskDelegation &&
         context?.agentId &&
         context.sessionId &&
-        !['get', 'get_run', 'list', 'list_runs', 'get_active_count'].includes(
-          action
-        )
+        !['get', 'get_run', 'list', 'list_runs', 'get_active_count'].includes(action)
       ) {
         const storage = container.resolve(FileStorageManager);
         const workspace = await resolveWorkspaceScope(storage, {}, context);
@@ -742,7 +744,20 @@ export class TaskTool extends BaseTool {
           }
         }
       }
-      if (action === 'list_employees' || args.employee_id !== undefined) {
+      if (
+        action === 'list_employees' ||
+        (args.employee_id !== undefined &&
+          ![
+            'run',
+            'resume',
+            'pause_until',
+            'continue',
+            'get',
+            'get_run',
+            'list_runs',
+            'update',
+          ].includes(action))
+      ) {
         return this.createErrorResult(
           'Employee roster and delegation moved to p1_employee. Use p1_employee action="list" for the roster, and p1_employee with employee_id for create/continue/run/get on another laptop. p1_task is local tasks only.'
         );
@@ -783,6 +798,24 @@ export class TaskTool extends BaseTool {
             // Acceptance belongs to the manager record, not the employee execution.
             args = { ...args };
             delete args.employee_id;
+          } else if (context?.agentId && context.sessionId) {
+            const employeeId =
+              typeof args.employee_id === 'string' && args.employee_id
+                ? args.employee_id
+                : task.delegatedExecution.employeeId;
+            const receiptId = task.delegatedExecution.taskId || task.id;
+            const snakeCase = ['resume', 'pause_until', 'continue'].includes(action);
+            return await executeEmployeeTaskOperation(
+              {
+                ...args,
+                action,
+                employee_id: employeeId,
+                ...(snakeCase
+                  ? { task_id: typeof args.task_id === 'string' ? args.task_id : receiptId }
+                  : { taskId: typeof args.taskId === 'string' ? args.taskId : receiptId }),
+              },
+              context
+            );
           } else if (args.employee_id === undefined) {
             args = { ...args, employee_id: task.delegatedExecution.employeeId };
           }

@@ -5760,6 +5760,11 @@ async function prepareManagedMacFastPayload({
         recursive: true,
       }
     );
+    const uiDist = path.join(DESKTOP_APP_DIR, 'dist');
+    if (fs.existsSync(path.join(uiDist, 'index.html'))) {
+      fs.cpSync(uiDist, path.join(unpackedDir, 'dist'), { recursive: true });
+      log('Included desktop renderer assets in the managed macOS runtime delta.');
+    }
     const stagedElectronDir = path.join(unpackedDir, 'dist-electron', 'desktop-app', 'electron');
     const sqliteRuntimeRelativeDir = path.join('desktop-app', 'api', 'src', 'services', 'core');
     const stagedSqliteRuntimeDir = path.join(
@@ -7100,7 +7105,10 @@ async function prepareManagedFastPayloads({
     forceRebuild,
     preferUnpackedRuntimeOnly,
     skipInterfaceSync: preferUnpackedRuntimeOnly && skipChecks,
-    preserveInstalledUi: platforms.size === 1 && platforms.has('mac'),
+    preserveInstalledUi:
+      process.env.AGLIT_MANAGED_FAST_INCLUDE_UI === '1'
+        ? false
+        : platforms.size === 1 && platforms.has('mac'),
   });
   log(`Managed fast-path build completed in ${((Date.now() - buildStartMs) / 1000).toFixed(1)}s`);
 
@@ -8050,6 +8058,119 @@ function getManagedHealthWatchTargets(hosts) {
   return [...targetsByDeviceId.values()];
 }
 
+function isExpectedManagedCutoverHealthBlip(record) {
+  const generationError =
+    record?.generationHealth && typeof record.generationHealth === 'object'
+      ? String(record.generationHealth.error || '')
+      : '';
+  const combinedError = `${record?.error || ''} ${generationError}`;
+  if (!/operation was aborted/i.test(combinedError)) {
+    return false;
+  }
+  return Number(record?.statusCode) === 200;
+}
+
+function isManagedRecoveryGenerationId(generationId) {
+  const value = normalizeOptionalString(generationId);
+  return Boolean(value && value.endsWith('-recovery'));
+}
+
+function readManagedLiveGenerationId(healthBody) {
+  if (!healthBody || typeof healthBody !== 'object') {
+    return null;
+  }
+  const generationHealth =
+    healthBody.generationHealth && typeof healthBody.generationHealth === 'object'
+      ? healthBody.generationHealth
+      : {};
+  return (
+    normalizeOptionalString(healthBody.activeGenerationId) ||
+    normalizeOptionalString(generationHealth.mainGenerationId) ||
+    normalizeOptionalString(generationHealth.remoteGenerationId) ||
+    null
+  );
+}
+
+function formatManagedLiveGenerationTable(rows) {
+  const widthFor = key =>
+    Math.max(key.length, ...rows.map(row => String(row[key] ?? '').length), 4);
+  const columns = [
+    ['device', widthFor('device')],
+    ['platform', widthFor('platform')],
+    ['generation', widthFor('generation')],
+    ['verdict', widthFor('verdict')],
+  ];
+  const line = columns.map(([, width]) => '-'.repeat(width)).join('  ');
+  const header = columns.map(([key, width]) => key.padEnd(width)).join('  ');
+  const body = rows
+    .map(row => columns.map(([key, width]) => String(row[key] ?? '').padEnd(width)).join('  '))
+    .join('\n');
+  return `${header}\n${line}\n${body}`;
+}
+
+async function verifyManagedRolloutLiveGenerations({
+  hosts,
+  attempts = Number.parseInt(process.env.AGLIT_MANAGED_LIVE_GENERATION_ATTEMPTS || '6', 10),
+  intervalMs = Number.parseInt(process.env.AGLIT_MANAGED_LIVE_GENERATION_INTERVAL_MS || '8000', 10),
+} = {}) {
+  const targets = getManagedHealthWatchTargets(hosts);
+  if (targets.length === 0) {
+    throw new Error('Managed rollout live generation check has no device IDs to verify.');
+  }
+  const totalAttempts = Number.isFinite(attempts) && attempts > 0 ? attempts : 6;
+  const waitMs = Number.isFinite(intervalMs) && intervalMs >= 1000 ? intervalMs : 8000;
+  let lastRows = [];
+
+  log(
+    `Verifying live generations for ${targets.length} managed device(s); recovery generations are not a successful cutover.`
+  );
+
+  for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
+    const results = await Promise.all(
+      targets.map(async target => {
+        const health = await fetchManagedHealth(target.deviceId, 12_000, null);
+        const generationId = readManagedLiveGenerationId(health.body);
+        const recovery = isManagedRecoveryGenerationId(generationId);
+        const controllerOk = health.statusCode === 200 && health.body?.status === 'ok';
+        const ok = Boolean(controllerOk && generationId && !recovery);
+        let reason = 'ok';
+        if (!controllerOk) {
+          reason = health.error || `health ${health.statusCode || 'error'}`;
+        } else if (!generationId) {
+          reason = 'missing activeGenerationId';
+        } else if (recovery) {
+          reason = 'recovery generation is still active';
+        }
+        return {
+          device: target.deviceName,
+          deviceId: target.deviceId,
+          platform: target.platform,
+          generation: generationId || 'none',
+          verdict: ok ? 'PASS' : `FAIL ${reason}`,
+          ok,
+        };
+      })
+    );
+    lastRows = results;
+    const table = formatManagedLiveGenerationTable(results);
+    if (results.every(row => row.ok)) {
+      success(`Managed live generation check passed:\n${table}`);
+      return results;
+    }
+    warn(`Managed live generation check attempt ${attempt}/${totalAttempts}:\n${table}`);
+    if (attempt < totalAttempts) {
+      await sleepMs(waitMs);
+    }
+  }
+
+  const failed = lastRows.filter(row => !row.ok);
+  throw new Error(
+    `Managed rollout did not cut over ${failed.length} device(s). ` +
+      `Recovery or missing generations are deploy failures, not success.\n` +
+      formatManagedLiveGenerationTable(lastRows)
+  );
+}
+
 async function watchManagedDeviceHealth({
   hosts,
   label = 'managed devices',
@@ -8239,7 +8360,7 @@ async function startManagedDeviceHealthSampler({
         url: result.url,
       };
       samples.push(record);
-      if (!record.ok && baselineWasHealthy) {
+      if (!record.ok && baselineWasHealthy && !isExpectedManagedCutoverHealthBlip(record)) {
         failures.push(record);
       }
       fs.appendFileSync(sampleLogPath, `${JSON.stringify(record)}\n`, 'utf8');
@@ -11125,6 +11246,9 @@ async function main() {
         });
       }
       await runManagedUserCanary({ hosts: rolloutHosts });
+      const liveGenerationRows = await verifyManagedRolloutLiveGenerations({
+        hosts: rolloutHosts,
+      });
       const totalElapsedMs = rolloutResults.reduce(
         (sum, result) => sum + (result.elapsedMs || 0),
         0
@@ -11132,7 +11256,9 @@ async function main() {
       success(
         `Managed rollout complete for ${rolloutResults.length} host(s) in ${(
           totalElapsedMs / 1000
-        ).toFixed(1)}s total`
+        ).toFixed(1)}s total. Live generations:\n${formatManagedLiveGenerationTable(
+          liveGenerationRows
+        )}`
       );
       return;
     }

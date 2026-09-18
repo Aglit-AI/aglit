@@ -208,6 +208,7 @@ import {
   GrokAdapter,
   resolveGrokAglitProxyConfig,
 } from '../provider/adapters/grok-adapter';
+import { HermesAdapter } from '../provider/adapters/hermes-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
 import { OllamaAdapter } from '../provider/adapters/ollama-adapter';
 import { QwenAdapter } from '../provider/adapters/qwen-adapter';
@@ -218,7 +219,9 @@ import {
   findDeferredToolExecutionHints,
 } from '../tool/deferred-tool-execution-hints';
 
-export type ProviderIdentifier = Provider;
+export type HarnessId = Provider;
+/** @deprecated Use HarnessId. LLM runtime id, not TTS/OAuth/tool providers. */
+export type ProviderIdentifier = HarnessId;
 export type { ActiveSessionSnapshot };
 
 export interface ProviderInvocationRequest {
@@ -261,6 +264,7 @@ export interface ProviderInvocationRequest {
   isSubInvocation?: boolean;
   codexResumeSessionId?: string | null;
   grokResumeSessionId?: string | null;
+  hermesResumeSessionId?: string | null;
 }
 
 export interface ProviderInvocationHandle {
@@ -6047,6 +6051,7 @@ export class ChatOrchestratorService {
   private readonly claudeAdapter: ClaudeAdapter;
   private readonly geminiAdapter: GeminiAdapter;
   private readonly grokAdapter: GrokAdapter;
+  private readonly hermesAdapter: HermesAdapter;
   private readonly qwenAdapter: QwenAdapter;
   private readonly copilotAdapter: CopilotAdapter;
   private readonly mockAdapter: MockAdapter;
@@ -6064,6 +6069,7 @@ export class ChatOrchestratorService {
     this.claudeAdapter = new ClaudeAdapter();
     this.geminiAdapter = new GeminiAdapter();
     this.grokAdapter = new GrokAdapter();
+    this.hermesAdapter = new HermesAdapter();
     this.qwenAdapter = new QwenAdapter();
     this.copilotAdapter = new CopilotAdapter();
     this.mockAdapter = new MockAdapter();
@@ -6080,6 +6086,8 @@ export class ChatOrchestratorService {
         return this.geminiAdapter;
       case 'grok':
         return this.grokAdapter;
+      case 'hermes':
+        return this.hermesAdapter;
       case 'qwen':
         return this.qwenAdapter;
       case 'copilot':
@@ -6499,6 +6507,10 @@ export class ChatOrchestratorService {
           finalProviderArgs = finalProviderArgs.filter(arg => arg !== '--aglit-disable-tools');
           finalProviderArgs.push('--aglit-disable-tools');
           break;
+        case 'hermes':
+          finalProviderArgs = finalProviderArgs.filter(arg => arg !== '--aglit-disable-tools');
+          finalProviderArgs.push('--aglit-disable-tools');
+          break;
         // Gemini is handled separately below with --allowed-mcp-server-names
         default:
           break;
@@ -6517,8 +6529,10 @@ export class ChatOrchestratorService {
       useStdinForPrompt,
       codexResumeSessionId: provider === 'codex' ? request.codexResumeSessionId : null,
       grokResumeSessionId: provider === 'grok' ? request.grokResumeSessionId : null,
+      hermesResumeSessionId: provider === 'hermes' ? request.hermesResumeSessionId : null,
       grokSessionPath: provider === 'grok' ? sessionPath : null,
-      developerInstructions: provider === 'grok' ? request.developerInstructions : null,
+      developerInstructions:
+        provider === 'grok' || provider === 'hermes' ? request.developerInstructions : null,
     });
     let promptStdinContent: string | null = null;
     if (useStdinForPrompt) {
@@ -6581,6 +6595,10 @@ export class ChatOrchestratorService {
         case 'grok':
           invocationEnv.XAI_MODEL = requestedModel;
           invocationEnv.GROK_MODEL = requestedModel;
+          break;
+        case 'hermes':
+          invocationEnv.HERMES_INFERENCE_MODEL = requestedModel;
+          invocationEnv.OPENAI_MODEL = requestedModel;
           break;
         default:
           break;
@@ -6647,6 +6665,12 @@ export class ChatOrchestratorService {
         delete hostEnv.GROK_MODELS_BASE_URL;
         delete hostEnv.GROK_CODE_XAI_API_KEY;
       }
+    }
+    if (provider === 'hermes') {
+      hostEnv.HERMES_HOME = path.join(sessionPath, '.hermes-home');
+      hostEnv.ORIG_HOME = hostHomeDir;
+      hostEnv.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL =
+        hostEnv.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://app.aglit.ai/api/models/v1';
     }
     endBuildEnv();
 
@@ -6731,6 +6755,9 @@ export class ChatOrchestratorService {
     }
     if (request.disableTools && provider === 'grok') {
       configEnv.AGLIT_GROK_DISABLE_TOOLS = '1';
+    }
+    if (request.disableTools && provider === 'hermes') {
+      configEnv.AGLIT_HERMES_DISABLE_TOOLS = '1';
     }
     if (provider === 'grok') {
       if (resolveGrokAglitProxyConfig(configEnv)) {
@@ -7256,7 +7283,7 @@ export class ChatOrchestratorService {
               `Do not emit status-only acknowledgements, do not just say you are continuing, and do not call p1_system action=speak merely to narrate progress. ` +
               `If the task already names the required tools or actions, use them directly instead of inspecting tool schemas, reading local source files, or running terminal searches. ` +
               `If a workbook, document, browser tab, or other output artifact already exists, keep filling that real artifact instead of researching how to do it. ` +
-              `If you need terminal inspection, prefer p1_terminal open + type + view so the terminal stream stays visible; do not default to p1_terminal query unless the task explicitly requires a read-only one-shot query. ` +
+              `If you need terminal inspection, prefer p1_terminal open + type + view so the terminal stream stays visible. ` +
               `Do not call p1_system respond_to_user until every todo is resolved or explicitly cancelled with a concrete blocker. ` +
               `Only call p1_system request_clarification if you truly need new user input that cannot be derived from the existing session context.` +
               latestUserRequestReminder +

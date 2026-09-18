@@ -27,7 +27,11 @@ export const isAllowedWebSocketPath = (pathname: string): boolean => {
   while (normalizedPath.length > 1 && normalizedPath.endsWith('/')) {
     normalizedPath = normalizedPath.slice(0, -1);
   }
-  return ALLOWED_WEBSOCKET_PATHS.has(normalizedPath);
+  if (ALLOWED_WEBSOCKET_PATHS.has(normalizedPath)) return true;
+  return (
+    normalizedPath === '/system/remote-desktop/realtime/publisher/presence' ||
+    normalizedPath === '/remote-access/api/system/remote-desktop/realtime/publisher/presence'
+  );
 };
 
 export const generateNonce = (): string => {

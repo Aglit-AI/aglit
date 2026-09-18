@@ -36,6 +36,7 @@ import {
   resolveAglitPublicModelProxyAccessToken,
   resolveNativeSearchWorkspacePathForTest,
   resolveHealthyLocalCodexSignedProxy,
+  selectHermesModelProxyEnv,
   resolveOptionalProviderContextForTest,
   resolveWorkspaceRootForTest,
   resolveVisiblePendingFollowUp,
@@ -51,6 +52,35 @@ import { PathManager } from '../../utils/path-manager';
 import { appendSessionTimelineEntry } from '../chat/session-timeline-log';
 
 describe('local Codex signed proxy routing', () => {
+  it('does not let a credentialless route hide a usable signer route', () => {
+    const emptyRoute = { AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1' };
+    const signerRoute = { AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281/v1' };
+    expect(selectHermesModelProxyEnv(emptyRoute, signerRoute)).toBe(signerRoute);
+    expect(selectHermesModelProxyEnv(emptyRoute)).toBeNull();
+  });
+
+  it('preserves the preferred authenticated public route', () => {
+    const publicRoute = { AGLIT_PUBLIC_API_ACCESS_TOKEN: 'test-scoped-token' };
+    const signerRoute = { AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281/v1' };
+    expect(selectHermesModelProxyEnv(publicRoute, signerRoute)).toBe(publicRoute);
+  });
+
+  it('accepts a healthy signer whose response takes 500 ms under load', async () => {
+    jest.useFakeTimers();
+    try {
+      const delayedFetch = ((_url: unknown, options: RequestInit) =>
+        new Promise((resolve, reject) => {
+          options.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          setTimeout(() => resolve({ ok: true, json: async () => ({ ok: true }) }), 500);
+        })) as unknown as typeof fetch;
+      const result = resolveHealthyLocalCodexSignedProxy({ fetchImpl: delayedFetch });
+      await jest.advanceTimersByTimeAsync(500);
+      await expect(result).resolves.toBe('http://127.0.0.1:49281/backend-api/codex');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('uses the healthy local signer even while it reconnects its HTTP/2 upstream', async () => {
     const healthyFetch = jest.fn(async () => ({
       ok: true,

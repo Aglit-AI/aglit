@@ -344,13 +344,11 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     // Origin selection is centralized. A signed orchestration origin is honored only after
     // strict HTTPS origin validation; otherwise the runtime's configured control plane applies.
     const baseUrl = await resolveSignedRequestBaseUrl(publisherProcess.desiredPublicApiBaseUrl);
-    if (!String(request.path || '').endsWith('/publisher-heartbeat')) {
-      console.info('[PersistentDesktopPublisher] invoke-managed-device', {
-        deviceId: identity.deviceId,
-        publicApiOrigin: baseUrl,
-        path: request.path,
-      });
-    }
+    console.info('[PersistentDesktopPublisher] invoke-managed-device', {
+      deviceId: identity.deviceId,
+      publicApiOrigin: baseUrl,
+      path: request.path,
+    });
     const payload = await signedManagedDeviceRequest({
       baseUrl,
       body: request.body,
@@ -363,7 +361,7 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
   });
   options.ipcMain.handle(channels.discoverOrchestration, async (event, request) => {
     const publisherProcess = current(event);
-    const scopePath = `/remote-access/api/devices/${encodeURIComponent(request.deviceId)}/workspaces/${encodeURIComponent(request.workspaceId)}/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/realtime/agents/${encodeURIComponent(request.agentId)}/orchestration?streamId=${encodeURIComponent(request.streamId)}`;
+    const scopePath = `/remote-access/api/employees/${encodeURIComponent(request.deviceId)}/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/realtime/agents/${encodeURIComponent(request.agentId)}/orchestration?streamId=${encodeURIComponent(request.streamId)}`;
     return signedManagedDeviceRequest({
       baseUrl: await resolveSignedRequestBaseUrl(publisherProcess.desiredPublicApiBaseUrl),
       deviceId: identity.deviceId,

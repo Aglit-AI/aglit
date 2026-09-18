@@ -1,3 +1,4 @@
+import { resolveInheritedAgentTools } from './agent-tool-inheritance';
 import { projectTaskAssignmentPresentation } from '../chat/task-assignment-presentation';
 import {
   getAuthenticatedEmployeeTaskDelegation,
@@ -21,6 +22,7 @@ import {
   ALWAYS_ENABLED_TOOL_IDS,
   CallToolResult,
   CARTESIA_VOICE_AGENT_VOICE_IDS,
+  DEFAULT_HARNESS_ID,
   DEFAULT_TTS_MODEL,
   DEFAULT_TTS_PROVIDER,
   DEFAULT_TTS_VOICE,
@@ -1631,6 +1633,7 @@ export class AgentManagementService {
         if (defaultModel) {
           return {
             ...agent,
+            harness: agent.harness ?? DEFAULT_HARNESS_ID,
             providerSettings: {
               ...(agent.providerSettings ?? {}),
               chatModel: defaultModel,
@@ -1645,7 +1648,7 @@ export class AgentManagementService {
       }
     }
 
-    return agent;
+    return agent.harness ? agent : { ...agent, harness: DEFAULT_HARNESS_ID };
   }
 
   private normalizeTimeoutSeconds(value: unknown): number | null | undefined {
@@ -2805,26 +2808,8 @@ export class AgentManagementService {
         ? childPrompt
         : [basePrompt, childExtendedPrompt].filter(part => part.length > 0).join('\n\n');
 
-    const mergedToolIds = Array.from(
-      new Set<ToolId>([
-        ...(Array.isArray(baseAgent.toolIds) ? (baseAgent.toolIds as ToolId[]) : []),
-        ...(Array.isArray(childAgent.toolIds) ? (childAgent.toolIds as ToolId[]) : []),
-      ])
-    );
-
-    const mergedToolContext: AgentConfig['toolIdToAgentSpecificToolContext'] = {
-      ...(baseAgent.toolIdToAgentSpecificToolContext || {}),
-    };
-    if (childAgent.toolIdToAgentSpecificToolContext) {
-      for (const [toolId, childContext] of Object.entries(
-        childAgent.toolIdToAgentSpecificToolContext
-      )) {
-        mergedToolContext[toolId] = {
-          ...(mergedToolContext?.[toolId] || {}),
-          ...(childContext || {}),
-        };
-      }
-    }
+    const { toolIds: mergedToolIds, toolIdToAgentSpecificToolContext: mergedToolContext } =
+      resolveInheritedAgentTools(baseAgent, childAgent);
 
     const mergedProviderSettings =
       baseAgent.providerSettings || childAgent.providerSettings

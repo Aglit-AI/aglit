@@ -7,6 +7,30 @@ import type { WebRtcHostCursorMessage } from './webRtcLiveStreamShared';
 
 export const WEBRTC_IDLE_STOP_GRACE_MS = 90_000;
 
+/** A canceled deferred start must remain eligible on the next effect pass. */
+export const scheduleWebRtcViewerStart = (
+  attemptKey: string | null,
+  attemptKeyRef: { current: string | null },
+  timerRef: { current: number | null },
+  start: () => void
+): (() => void) | undefined => {
+  if (attemptKey && attemptKeyRef.current === attemptKey) return;
+  attemptKeyRef.current = attemptKey;
+  if (timerRef.current != null) window.clearTimeout(timerRef.current);
+  const timer = window.setTimeout(() => {
+    timerRef.current = null;
+    start();
+  }, 0);
+  timerRef.current = timer;
+  return () => {
+    // A stale cleanup must not cancel a replacement viewer's start.
+    if (timerRef.current !== timer) return;
+    window.clearTimeout(timer);
+    timerRef.current = null;
+    if (attemptKeyRef.current === attemptKey) attemptKeyRef.current = null;
+  };
+};
+
 export type UseWebRtcLiveStreamViewerOptions = {
   agentId?: string | null;
   appId?: string | null;
@@ -29,6 +53,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   takeDesktopInputControlRef?: React.MutableRefObject<(() => void) | null>;
   setRemoteCursorOverlay?: React.Dispatch<React.SetStateAction<LocalCursorOverlayState>>;
   onHostDisplayBounds?: (bounds: WebRtcHostCursorMessage['displayBounds']) => void;
+  webRtcRemoteStream?: MediaStream | null;
   setWebRtcRemoteStream: React.Dispatch<React.SetStateAction<MediaStream | null>>;
   setWebRtcUnavailableMessage: React.Dispatch<React.SetStateAction<string | null>>;
   shouldUseDedicatedWebRtc: boolean;
@@ -67,9 +92,7 @@ export const appendScopedAgentIdToPath = (path: string, scopedAgentId: string): 
   }
 
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  if (!pathname.startsWith('/devices/')) {
-    // Legacy workspace/public remote routes still resolve the backing agent
-    // from authenticated scope on the server side.
+  if (!pathname.startsWith('/employees/')) {
     return path;
   }
 
@@ -270,7 +293,7 @@ export const buildWebRtcViewerTargetKey = ({
       ? ''
       : (agentId ?? ''),
     deviceId ?? '',
-    registeredDeviceId ?? '',
+    registeredDeviceId && registeredDeviceId !== deviceId ? registeredDeviceId : '',
     sessionId,
     streamId,
     streamType,

@@ -5,10 +5,13 @@ import { createPortal } from 'react-dom';
 
 import {
   AppWindow,
+  Camera,
+  ChevronLeft,
   Clipboard,
   ClipboardPaste,
   Copy,
   History,
+  Home,
   Keyboard,
   Maximize,
   MessageCircle,
@@ -16,14 +19,21 @@ import {
   MicOff,
   Minimize,
   Mouse,
+  Power,
   RotateCw,
   Terminal,
+  Volume,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
-import { FUNCTION_KEYS, isKeyboardCaptureEnterInputType } from './webRtcLiveStreamShared';
+import {
+  EDITING_KEYS,
+  FUNCTION_KEYS,
+  NAVIGATION_KEYS,
+  isKeyboardCaptureEnterInputType,
+} from './webRtcLiveStreamShared';
 
 type WebRtcLiveStreamHeaderControlsProps = {
   deviceSelector?: React.ReactNode;
@@ -63,6 +73,13 @@ type WebRtcLiveStreamHeaderControlsProps = {
   keyboardPanelHost?: HTMLElement | null;
   showDesktopActionControls?: boolean;
   showAppPickerControl?: boolean;
+  hidePointerMode?: boolean;
+  deviceHardwareButtons?: Array<{
+    id: 'home' | 'back' | 'lock' | 'volume-up' | 'volume-down';
+    label: string;
+  }>;
+  onDeviceHardwareButton?: (id: 'home' | 'back' | 'lock' | 'volume-up' | 'volume-down') => void;
+  onCaptureScreenshot?: () => void;
   microphoneEnabled?: boolean;
   speakerEnabled?: boolean;
   typeInput: string;
@@ -105,6 +122,10 @@ export function WebRtcLiveStreamHeaderControls({
   keyboardPanelHost = null,
   showDesktopActionControls = true,
   showAppPickerControl = true,
+  hidePointerMode = false,
+  deviceHardwareButtons,
+  onDeviceHardwareButton,
+  onCaptureScreenshot,
   microphoneEnabled = false,
   speakerEnabled = false,
   typeInput,
@@ -266,9 +287,7 @@ export function WebRtcLiveStreamHeaderControls({
   const canUseAppPicker = Boolean(onOpenAppPicker);
   const isMobileBrowser =
     typeof navigator !== 'undefined' &&
-    /(android|iphone|ipad|ipod|mobile|iemobile|blackberry|opera mini)/i.test(
-      navigator.userAgent
-    );
+    /(android|iphone|ipad|ipod|mobile|iemobile|blackberry|opera mini)/i.test(navigator.userAgent);
   const shouldShowStreamRotation =
     showDesktopActionControls &&
     isFullscreenLike &&
@@ -305,7 +324,9 @@ export function WebRtcLiveStreamHeaderControls({
     !onOpenTerminal &&
     !onToggleFullscreen &&
     !onToggleMicrophone &&
-    !onToggleSpeaker
+    !onToggleSpeaker &&
+    !onCaptureScreenshot &&
+    !(deviceHardwareButtons && deviceHardwareButtons.length > 0)
   ) {
     return undefined;
   }
@@ -440,7 +461,7 @@ export function WebRtcLiveStreamHeaderControls({
       </button>
     );
   }
-  if (showDesktopActionControls && isTouchLayout) {
+  if (showDesktopActionControls && isTouchLayout && !hidePointerMode) {
     pushAction(
       'pointer-mode',
       <button
@@ -466,6 +487,20 @@ export function WebRtcLiveStreamHeaderControls({
             />
           </span>
         )}
+      </button>
+    );
+  }
+  if (onCaptureScreenshot) {
+    pushAction(
+      'screenshot',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onCaptureScreenshot)}
+        className={actionButtonClass()}
+        title="Screenshot"
+        aria-label="Screenshot"
+      >
+        {renderActionContent('Screenshot', <Camera className="h-4 w-4" aria-hidden="true" />)}
       </button>
     );
   }
@@ -495,6 +530,33 @@ export function WebRtcLiveStreamHeaderControls({
             T
           </span>
         )}
+      </button>
+    );
+  }
+  for (const button of deviceHardwareButtons ?? []) {
+    const icon =
+      button.id === 'home' ? (
+        <Home className="h-4 w-4" aria-hidden="true" />
+      ) : button.id === 'back' ? (
+        <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+      ) : button.id === 'lock' ? (
+        <Power className="h-4 w-4" aria-hidden="true" />
+      ) : button.id === 'volume-up' ? (
+        <Volume2 className="h-4 w-4" aria-hidden="true" />
+      ) : (
+        <Volume className="h-4 w-4" aria-hidden="true" />
+      );
+    pushAction(
+      button.id,
+      <button
+        type="button"
+        disabled={!isInteractive}
+        {...buildActionButtonHandlers(() => onDeviceHardwareButton?.(button.id))}
+        className={interactiveActionButtonClass()}
+        title={button.label}
+        aria-label={button.label}
+      >
+        {renderActionContent(button.label, icon)}
       </button>
     );
   }
@@ -887,13 +949,7 @@ export function WebRtcLiveStreamHeaderControls({
                       ))}
                     </div>
                     <div className="mt-2 grid grid-cols-5 gap-1">
-                      {[
-                        ['tab', 'Tab'],
-                        ['escape', 'Esc'],
-                        ['backspace', '⌫'],
-                        ['delete', 'Del'],
-                        ['space', 'Space'],
-                      ].map(([key, label]) => (
+                      {EDITING_KEYS.map(([key, label]) => (
                         <button
                           key={key}
                           onClick={() => handleFixedKey(key)}
@@ -905,17 +961,7 @@ export function WebRtcLiveStreamHeaderControls({
                       ))}
                     </div>
                     <div className="mt-2 grid grid-cols-3 gap-1">
-                      {[
-                        ['home', 'Home'],
-                        ['up', '↑'],
-                        ['pageup', 'PgUp'],
-                        ['left', '←'],
-                        ['down', '↓'],
-                        ['right', '→'],
-                        ['end', 'End'],
-                        ['enter', 'Enter'],
-                        ['pagedown', 'PgDn'],
-                      ].map(([key, label]) => (
+                      {NAVIGATION_KEYS.map(([key, label]) => (
                         <button
                           key={key}
                           onClick={() => handleFixedKey(key)}

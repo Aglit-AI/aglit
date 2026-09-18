@@ -1,3 +1,15 @@
+/** The employee URL omits workspace identity; accept it only from matching authenticated context. */
+export const resolveAuthenticatedConversationWorkspaceId = (
+  context: { deviceId?: string; workspaceId?: string } | null,
+  deviceId: string | null,
+  routeWorkspaceId: string | null
+): string | null => {
+  const workspaceId = context?.workspaceId?.trim();
+  if (!deviceId || context?.deviceId !== deviceId || !workspaceId) return null;
+  if (routeWorkspaceId && routeWorkspaceId !== workspaceId) return null;
+  return workspaceId;
+};
+
 /** Resolve routing only within the authenticated device/workspace context.
  * An existing chat's explicit owner can differ from the device's current assistant.
  * These identifiers never replace backend authorization. */

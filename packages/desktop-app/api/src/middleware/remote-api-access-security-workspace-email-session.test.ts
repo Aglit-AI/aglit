@@ -43,7 +43,10 @@ jest.mock('../services/workspace/workspace-service', () => ({
 }));
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { __testOnly__, registeredDeviceScopeMiddleware } = require('./remote-api-access-security-middleware');
+const {
+  __testOnly__,
+  registeredDeviceScopeMiddleware,
+} = require('./remote-api-access-security-middleware');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { AgentManagementService } = require('../services/agent/agent-management-service');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -52,7 +55,13 @@ const { getManagedResourcesSnapshot } = require('../services/workspace/workspace
 describe('registered device request scope', () => {
   const run = async (query: Record<string, unknown>, body = {}) => {
     const req: any = { query, body, headers: {}, params: {}, get: () => undefined };
-    const res: any = { status: jest.fn(function (this: any, code: number) { this.statusCode = code; return this; }), json: jest.fn() };
+    const res: any = {
+      status: jest.fn(function (this: any, code: number) {
+        this.statusCode = code;
+        return this;
+      }),
+      json: jest.fn(),
+    };
     const next = jest.fn();
     await registeredDeviceScopeMiddleware(req, res, next);
     return { req, res, next };
@@ -65,24 +74,35 @@ describe('registered device request scope', () => {
   });
 
   it('rejects conflicting selected devices before assignment lookup', async () => {
-    const { res, next } = await run({ registeredDeviceId: 'phone', agentId: 'agle' }, { registeredDeviceId: 'other-phone' });
+    const { res, next } = await run(
+      { registeredDeviceId: 'phone', agentId: 'agle' },
+      { registeredDeviceId: 'other-phone' }
+    );
     expect(res.statusCode).toBe(400);
     expect(next).not.toHaveBeenCalled();
   });
 
   it('rejects conflicting employee scopes before assignment lookup', async () => {
-    const { res, next } = await run({ registeredDeviceId: 'phone', agentId: 'agle' }, { agentId: 'other-employee' });
+    const { res, next } = await run(
+      { registeredDeviceId: 'phone', agentId: 'agle' },
+      { agentId: 'other-employee' }
+    );
     expect(res.statusCode).toBe(400);
     expect(next).not.toHaveBeenCalled();
   });
 
   it('fails closed when code-owned assignments are unavailable', async () => {
-    const { getManagedWorkspaceDeviceAssignments } = require('../services/workspace/workspace-service');
+    const {
+      getManagedWorkspaceDeviceAssignments,
+    } = require('../services/workspace/workspace-service');
     const { FileStorageManager } = require('../services/core/file-storage-manager');
     container.registerInstance(FileStorageManager, {});
     getManagedWorkspaceDeviceAssignments.mockRejectedValueOnce(new Error('unavailable'));
     const { res, next } = await run({
-      registeredDeviceId: 'phone', agentId: 'agle', workspaceId: 'workspace', deviceId: 'laptop',
+      registeredDeviceId: 'phone',
+      agentId: 'agle',
+      workspaceId: 'workspace',
+      deviceId: 'laptop',
     });
     expect(res.statusCode).toBe(403);
     expect(next).not.toHaveBeenCalled();
@@ -92,14 +112,36 @@ describe('registered device request scope', () => {
 describe('remote-api-access-security-middleware workspace email session identity', () => {
   it('uses nested tool workspace scope and rejects conflicting explicit scopes', () => {
     const request = {
-      params: {}, query: {}, headers: {},
-      body: { params: { name: 'p1_task', arguments: { action: 'get_reviewers', workspace_id: 'workspace-a' } } },
+      params: {},
+      query: {},
+      headers: {},
+      body: {
+        params: {
+          name: 'p1_task',
+          arguments: { action: 'get_reviewers', workspace_id: 'workspace-a' },
+        },
+      },
     };
     expect(__testOnly__.extractRequestedWorkspaceId(request)).toBe('workspace-a');
     expect(__testOnly__.hasConflictingToolWorkspace(request)).toBe(false);
-    expect(__testOnly__.hasConflictingToolWorkspace({ ...request, query: { workspaceId: 'workspace-b' } })).toBe(true);
-    expect(__testOnly__.hasConflictingToolWorkspace({ ...request, params: { workspaceId: 'workspace-b' } })).toBe(true);
-    expect(__testOnly__.hasConflictingToolWorkspace({ ...request, body: { ...request.body, workspaceId: 'workspace-b' } })).toBe(true);
+    expect(
+      __testOnly__.hasConflictingToolWorkspace({
+        ...request,
+        query: { workspaceId: 'workspace-b' },
+      })
+    ).toBe(true);
+    expect(
+      __testOnly__.hasConflictingToolWorkspace({
+        ...request,
+        params: { workspaceId: 'workspace-b' },
+      })
+    ).toBe(true);
+    expect(
+      __testOnly__.hasConflictingToolWorkspace({
+        ...request,
+        body: { ...request.body, workspaceId: 'workspace-b' },
+      })
+    ).toBe(true);
   });
   it('treats root-agent and assistant as placeholders for workspace-scoped remote chats', () => {
     expect(__testOnly__.isPlaceholderRemoteAgentId('root-agent')).toBe(true);
@@ -121,14 +163,14 @@ describe('remote-api-access-security-middleware workspace email session identity
     ).toBe('aglit-lucas-agent');
   });
 
-  it('extracts device and workspace ids from scoped remote browser routes', () => {
+  it('extracts the device without inferring workspace scope from employee URLs', () => {
     expect(
       __testOnly__.extractScopedRemoteBrowserRouteIds(
-        '/devices/device_123/workspaces/workspace_456/chats/session_789?agentId=ignored'
+        '/employees/device_123/chats/session_789?agentId=ignored'
       )
     ).toEqual({
       deviceId: 'device_123',
-      workspaceId: 'workspace_456',
+      workspaceId: null,
     });
   });
 
@@ -153,12 +195,10 @@ describe('remote-api-access-security-middleware workspace email session identity
     expect(getManagedResourcesSnapshot).not.toHaveBeenCalled();
   });
 
-  it('normalizes local workspace reference prefixes in scoped remote browser routes', () => {
+  it('keeps workspace scope out of employee entry URLs', () => {
     expect(
-      __testOnly__.extractScopedRemoteBrowserRouteIds(
-        '/devices/device_123/workspaces/aglref_workspace_456/chats'
-      ).workspaceId
-    ).toBe('workspace_456');
+      __testOnly__.extractScopedRemoteBrowserRouteIds('/employees/device_123/chats').workspaceId
+    ).toBeNull();
   });
 
   it('trusts the workspace session email when workspace scope matches and no duplicate header is provided', () => {

@@ -10,7 +10,14 @@ import {
   resolveProviderVisionModelSelection,
 } from '@aglit-ai/types';
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
-import { GLM_FALLBACK_MODEL, isGlmFallbackActive, isGlmFallbackModel } from './glm-fallback';
+import {
+  AGLIT_PROXY_PEERS,
+  GLM_FALLBACK_MODEL,
+  assignAglitProxyPeer,
+  isGlmFallbackActive,
+  isGlmFallbackModel,
+  type AglitProxyPeer,
+} from './glm-fallback';
 
 const AUTO_ROUTE_MODEL_IDS = new Set(['', 'smart-auto']);
 
@@ -30,9 +37,41 @@ type ResolveAglitProviderCandidatesOptions = {
 };
 
 type ResolveAglitProviderCandidatesWithProxyOptions = ResolveAglitProviderCandidatesOptions & {
+  preferRequestedModel?: boolean;
   now?: number;
   publicModelProxyAvailable?: boolean;
   publicModelProxyOnly?: boolean;
+  assignmentKey?: string | null;
+};
+
+const proxyPeerForCandidate = (candidate: AglitResolvedCandidate): AglitProxyPeer | null => {
+  if (isGlmFallbackModel(candidate.model)) return 'glm';
+  if (candidate.provider === 'grok') return 'grok';
+  if (candidate.provider === 'codex') return 'codex';
+  return null;
+};
+
+const sortProxyCandidatesByAssignment = (
+  candidates: AglitResolvedCandidate[],
+  assignmentKey?: string | null
+): AglitResolvedCandidate[] => {
+  const assigned = assignAglitProxyPeer(assignmentKey);
+  const peers = candidates.filter(candidate => proxyPeerForCandidate(candidate));
+  const rest = candidates.filter(candidate => !proxyPeerForCandidate(candidate));
+  const rank = (peer: AglitProxyPeer): number => {
+    const from = AGLIT_PROXY_PEERS.indexOf(assigned);
+    const to = AGLIT_PROXY_PEERS.indexOf(peer);
+    return (to - from + AGLIT_PROXY_PEERS.length) % AGLIT_PROXY_PEERS.length;
+  };
+  return [
+    ...peers.sort((left, right) => {
+      const leftPeer = proxyPeerForCandidate(left);
+      const rightPeer = proxyPeerForCandidate(right);
+      if (!leftPeer || !rightPeer) return 0;
+      return rank(leftPeer) - rank(rightPeer);
+    }),
+    ...rest,
+  ];
 };
 
 const CHAT_PRIORITY_PAID: AglitRouteTarget[] = [
@@ -111,9 +150,13 @@ const resolveCandidateModel = (
   }
 
   const providerModelIds = new Set(
-    getProviderModels(provider).map(model => model.id.toLowerCase())
+    getProviderModels(provider).map(model =>
+      (normalizeCodexCompatibleModel(provider, model.id) ?? model.id).toLowerCase()
+    )
   );
-  const candidates = getProviderModelCandidates(provider, requestedModel);
+  const candidates = getProviderModelCandidates(provider, requestedModel).map(
+    model => normalizeCodexCompatibleModel(provider, model) ?? model
+  );
   const matchedCandidate = candidates.find(candidate =>
     providerModelIds.has(candidate.toLowerCase())
   );
@@ -208,30 +251,44 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
         ...proxyCandidate,
         transport: 'public-model-proxy',
       });
-      // GLM is a model on the shared Codex runtime, not another provider adapter.
-      // Respect explicit route exclusions; never introduce it without Grok.
-      if (
-        provider === 'grok' &&
-        routeTargets.includes('codex') &&
-        !new Set(options.excludeProviders ?? []).has('codex') &&
-        isGlmFallbackActive(options.now)
-      ) {
-        proxyCandidates.push({
-          provider: 'codex',
-          model: GLM_FALLBACK_MODEL,
-          transport: 'public-model-proxy',
-        });
-      }
     }
   }
 
-  if (options.publicModelProxyOnly) {
-    return proxyCandidates;
+  const excludedProviders = new Set(options.excludeProviders ?? []);
+  if (
+    routeTargets.includes('codex') &&
+    !excludedProviders.has('codex') &&
+    isGlmFallbackActive(options.now) &&
+    !proxyCandidates.some(candidate => isGlmFallbackModel(candidate.model))
+  ) {
+    proxyCandidates.push({
+      provider: 'codex',
+      model: GLM_FALLBACK_MODEL,
+      transport: 'public-model-proxy',
+    });
   }
 
-  const proxiedProviders = new Set(proxyCandidates.map(candidate => candidate.provider));
+  const orderedProxyCandidates = sortProxyCandidatesByAssignment(
+    proxyCandidates,
+    options.assignmentKey
+  );
+  // Assignment balancing must not replace an explicitly selected model with a
+  // different provider or a temporary fallback model.
+  const requestedModel = normalizeRequestedModel(options.requestedModel);
+  if (requestedModel && options.preferRequestedModel) {
+    orderedProxyCandidates.sort(
+      (left, right) =>
+        Number(right.model === requestedModel) - Number(left.model === requestedModel)
+    );
+  }
+
+  if (options.publicModelProxyOnly) {
+    return orderedProxyCandidates;
+  }
+
+  const proxiedProviders = new Set(orderedProxyCandidates.map(candidate => candidate.provider));
   return [
-    ...proxyCandidates,
+    ...orderedProxyCandidates,
     ...localCandidates.filter(candidate => !proxiedProviders.has(candidate.provider)),
   ];
 };
@@ -253,12 +310,7 @@ export const resolveLockedAglitRouteCandidates = (
       candidate.model !== lockedCandidate.model ||
       candidate.transport !== lockedCandidate.transport
   );
-  if (lockedCandidate.provider === 'grok') {
-    const glmIndex = uniqueFallbacks.findIndex(candidate => isGlmFallbackModel(candidate.model));
-    if (glmIndex > 0) uniqueFallbacks.unshift(...uniqueFallbacks.splice(glmIndex, 1));
-  }
-  // Keep the current provider first for continuity, but never drop Codex (or
-  // any other remaining candidate) after a Grok lock. A dead Grok 502 must be
-  // able to rotate back to Codex instead of trapping the follow-up.
+  // Keep the current peer first for continuity. Remaining Codex/Grok/GLM peers
+  // stay available so a dead lock can rotate instead of trapping the follow-up.
   return uniqueFallbacks.length > 0 ? [lockedCandidate, ...uniqueFallbacks] : [lockedCandidate];
 };

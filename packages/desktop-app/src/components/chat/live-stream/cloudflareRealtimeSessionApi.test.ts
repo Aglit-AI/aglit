@@ -66,7 +66,7 @@ describe('createCloudflareRealtimeSessionApi', () => {
       deviceId: 'device-1',
       keyFingerprint: 'fingerprint-1',
       method: 'POST',
-      path: '/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
+      path: '/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
     });
   });
 

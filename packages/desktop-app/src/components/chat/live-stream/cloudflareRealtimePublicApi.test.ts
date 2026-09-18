@@ -117,25 +117,19 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       expect.objectContaining({
         body: { participantRole: 'viewer', streamId: 'stream-1' },
         method: 'POST',
-        url: 'https://app.aglit.ai/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
+        url: 'https://app.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
       })
     );
     expect(requests[0].headers.get('Content-Type')).toBe('application/json');
     expect(JSON.stringify(requests)).not.toMatch(/api[_-]?token|api[_-]?secret|bearer/i);
   });
 
-  it('discovers only the least-privilege viewer source route', async () => {
+  it('does not HTTP-poll viewer-source to discover a publisher', async () => {
     const originalFetch = globalThis.fetch;
     const urls: string[] = [];
     globalThis.fetch = (async input => {
       urls.push(String(input));
-      return new Response(
-        JSON.stringify({
-          publisherSessionId: 'publisher-session',
-          videoTrackName: 'aglit-remote-desktop-video',
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      );
+      return new Response('{}', { status: 500 });
     }) as typeof fetch;
     const client = createPublicApiClient({
       baseUrl: 'https://app.aglit.ai',
@@ -154,56 +148,11 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       undefined,
       'https://app.aglit.ai'
     );
-
-    try {
-      await expect(bindings.getViewerSource(scope)).resolves.toEqual({
-        publisherSessionId: 'publisher-session',
-        videoTrackName: 'aglit-remote-desktop-video',
-      });
-      expect(urls).toEqual([
-        'https://app.aglit.ai/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/agents/agent-1/viewer-source?streamId=stream-1',
-      ]);
-      expect(urls[0]).not.toContain('/orchestration');
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-
-  it('treats an authenticated pending publisher as retryable without an HTTP 4xx', async () => {
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async () =>
-      new Response(
-        JSON.stringify({
-          status: 'pending',
-          error: 'publisher_not_ready',
-          message: 'The persistent publisher is starting for this stream scope.',
-          retryAfterMs: 3000,
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      )) as typeof fetch;
-    const client = createPublicApiClient({
-      baseUrl: 'https://app.aglit.ai/',
-      fetch: async () => new Response('{}', { status: 500 }),
-    });
-    const scope = {
-      agentId: 'agent-1',
-      deviceId: 'device-1',
-      sessionId: 'stream-only-workspace-1-device-1',
-      streamId: 'display-1',
-      workspaceId: 'workspace-1',
-    };
-    const bindings = createCloudflareRealtimeViewerBindings(
-      client,
-      scope,
-      undefined,
-      'https://app.aglit.ai/'
-    );
-
     try {
       await expect(bindings.getViewerSource(scope)).rejects.toMatchObject({
         code: 'publisher_not_ready',
-        retryAfterMs: 3000,
       });
+      expect(urls).toEqual([]);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -265,13 +214,13 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       expect(requests.map(request => [request.method, request.url, request.csrf])).toEqual([
         [
           'POST',
-          'https://app.aglit.ai/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
+          'https://app.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
           'stale',
         ],
         ['GET', 'https://app.aglit.ai/api/users/me', null],
         [
           'POST',
-          'https://app.aglit.ai/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
+          'https://app.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
           'fresh',
         ],
       ]);
@@ -335,7 +284,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
         ['GET', 'http://localhost/api/users/me', null],
         [
           'POST',
-          'https://app.aglit.ai/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
+          'https://app.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
           'verified-fresh',
         ],
       ]);
@@ -533,7 +482,7 @@ describe('createDefaultCloudflareRealtimeViewerBindings', () => {
     const originalHref = window.location.href;
     const requests: Array<{ method?: string; url: string }> = [];
 
-    window.history.replaceState({}, '', '/devices/device-1/workspaces/workspace-1/chats/chat-1');
+    window.history.replaceState({}, '', '/employees/device-1/chats/chat-1');
     (window as Window & { __API_BASE_URL__?: string }).__API_BASE_URL__ =
       'https://dedicated-http-host.example/remote-access/api';
     (
@@ -578,10 +527,6 @@ describe('createDefaultCloudflareRealtimeViewerBindings', () => {
       await expect(
         bindings.api.createSession({ correlationId: 'corr-1', role: 'viewer' })
       ).resolves.toEqual({ iceServers: undefined, sessionId: 'viewer-session' });
-      await expect(bindings.getViewerSource(scope)).resolves.toEqual({
-        publisherSessionId: 'publisher-session',
-        videoTrackName: 'aglit-remote-desktop-video',
-      });
       expect(requests).toEqual([
         {
           method: 'GET',
@@ -589,11 +534,7 @@ describe('createDefaultCloudflareRealtimeViewerBindings', () => {
         },
         {
           method: 'POST',
-          url: 'http://localhost:49117/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
-        },
-        {
-          method: undefined,
-          url: 'http://localhost:49117/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/agents/agent-1/viewer-source?streamId=stream-1',
+          url: 'http://localhost:49117/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
         },
       ]);
     } finally {

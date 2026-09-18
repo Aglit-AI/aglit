@@ -895,12 +895,12 @@ const detectContext = (locationOverride?: {
     (window as any).electronAPI &&
     typeof (window as any).electronAPI === 'object' &&
     !pathname.startsWith('/remote-access/') &&
-    !pathname.startsWith('/devices/')
+    !pathname.startsWith('/employees/')
   ) {
     return 'desktop';
   }
 
-  if (pathname.startsWith('/devices/')) {
+  if (pathname.startsWith('/employees/')) {
     return 'remote';
   }
   if (pathname === '/remote-access' || pathname.startsWith('/remote-access/')) {

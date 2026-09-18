@@ -21,6 +21,7 @@ import {
 } from './webRtcMediaProgress';
 import {
   buildWebRtcViewerBindingKey,
+  scheduleWebRtcViewerStart,
   isWebRtcViewerTransportAuthReady,
   shouldPrimeRemoteSessionAuth,
   shouldBypassWebRtcActiveReconnectCooldown,
@@ -38,6 +39,8 @@ import {
   shouldPreserveWebRtcMediaDuringStop,
   shouldTerminateWebRtcSessionOnStop,
 } from './webRtcLiveStreamViewerStopPolicy';
+import { nextWebRtcHttpSignalingPollDelayMs } from './webRtcSignalingPollDelay';
+
 import {
   compactMobileWebRtcIceServers as compactMobileWebRtcIceServersForClient,
   createWebRtcPeerConnectionConfiguration,
@@ -94,7 +97,6 @@ const WEBRTC_CREATE_OFFER_TIMEOUT_MS = 8_000;
 const WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS = 35_000;
 const MOBILE_WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS = 45_000;
 const WEBRTC_SIGNALING_POLL_MS = 2_000;
-const WEBRTC_EMPTY_POLL_HOLD_MS = 2_000;
 const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
 const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
@@ -871,6 +873,7 @@ export const useWebRtcLiveStreamViewer = ({
       if (webRtcStartTimerRef.current != null) {
         window.clearTimeout(webRtcStartTimerRef.current);
         webRtcStartTimerRef.current = null;
+        viewerStartAttemptKeyRef.current = null;
       }
       if (webRtcDisconnectedRestartTimerRef.current != null) {
         window.clearTimeout(webRtcDisconnectedRestartTimerRef.current);
@@ -1084,11 +1087,7 @@ export const useWebRtcLiveStreamViewer = ({
       viewerTransportAuthReady,
       shouldUseDedicatedWebRtc,
     });
-    stopWebRtcViewer({
-      reason: 'replace-viewer-before-start',
-      terminateRemoteSession: false,
-      preserveRemoteStream: true,
-    });
+    stopWebRtcViewer({ reason: 'replace-viewer-before-start' });
     const instanceToken = webRtcInstanceTokenRef.current;
     webRtcStartingRef.current = true;
     setWebRtcBootstrapping(true);
@@ -2635,17 +2634,11 @@ export const useWebRtcLiveStreamViewer = ({
             }
           }
 
-          const connectionEstablished =
-            peer.connectionState === 'connected' ||
-            peer.iceConnectionState === 'connected' ||
-            peer.iceConnectionState === 'completed';
-          const pollElapsedMs = Date.now() - pollStartedAt;
-          if (connectionEstablished) {
-            // After media is up, ICE trickle must not keep a 250ms HTTP busy-wait.
-            nextPollDelayMs = WEBRTC_HEARTBEAT_POLL_MS;
-          } else if (events.length === 0 && pollElapsedMs < WEBRTC_EMPTY_POLL_HOLD_MS) {
-            nextPollDelayMs = WEBRTC_HEARTBEAT_POLL_MS;
-          }
+          nextPollDelayMs = nextWebRtcHttpSignalingPollDelayMs({
+            heldMs: Date.now() - pollStartedAt,
+            receivedEvents: events.length > 0,
+            busyWaitBackoffMs: WEBRTC_HEARTBEAT_POLL_MS,
+          });
         } catch (error) {
           consecutivePollFailures += 1;
           const staleSessionFailure = isStaleWebRtcSessionFailure(error);
@@ -3125,7 +3118,6 @@ export const useWebRtcLiveStreamViewer = ({
     if (attemptKey && viewerStartAttemptKeyRef.current === attemptKey) {
       return;
     }
-    viewerStartAttemptKeyRef.current = attemptKey;
     logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Requesting WebRTC viewer start from effect', {
       shouldUseDedicatedWebRtc,
       remoteRuntimeAuthReady,
@@ -3134,20 +3126,14 @@ export const useWebRtcLiveStreamViewer = ({
       streamId,
       viewerMicrophoneEnabled,
     });
-    if (webRtcStartTimerRef.current != null) {
-      window.clearTimeout(webRtcStartTimerRef.current);
-      webRtcStartTimerRef.current = null;
-    }
-    webRtcStartTimerRef.current = window.setTimeout(() => {
-      webRtcStartTimerRef.current = null;
-      void startWebRtcViewer();
-    }, 0);
-    return () => {
-      if (webRtcStartTimerRef.current != null) {
-        window.clearTimeout(webRtcStartTimerRef.current);
-        webRtcStartTimerRef.current = null;
+    return scheduleWebRtcViewerStart(
+      attemptKey,
+      viewerStartAttemptKeyRef,
+      webRtcStartTimerRef,
+      () => {
+        void startWebRtcViewer();
       }
-    };
+    );
   }, [
     agentId,
     workspaceId,

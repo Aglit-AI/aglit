@@ -12,7 +12,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
-import { copyModelProxyRuntime } from './deployment-bundle.mjs';
+import { copyManagedDeviceRegistry, copyModelProxyRuntime } from './deployment-bundle.mjs';
 
 const packageJsonPath = new URL('../package.json', import.meta.url).pathname;
 const localServerPath = new URL('../dist/src/server.js', import.meta.url).pathname;
@@ -108,7 +108,7 @@ const expectedFingerprint = normalizedTrustedKey
 const retryAfterQuotaRotation =
   flagValue('--retry-after-quota-rotation') ||
   process.env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION ||
-  null;
+  '1';
 const disableFastPriorityServiceTier =
   flagValue('--disable-fast-priority-service-tier') ||
   process.env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER ||
@@ -326,6 +326,10 @@ const bundlePath = join(tempRoot, `${releaseId}.tar.gz`);
 try {
   run('mkdir', ['-p', join(bundleRoot, 'src')]);
   copyModelProxyRuntime(dirname(localServerPath), join(bundleRoot, 'src'));
+  copyManagedDeviceRegistry(
+    new URL('../../public-api/src/worker/managed-device-registry.json', import.meta.url).pathname,
+    join(bundleRoot, 'managed-device-registry.json')
+  );
   if (glmTokenFile) {
     run('mkdir', ['-p', join(bundleRoot, 'scripts', 'tools')]);
     run('cp', [
@@ -537,6 +541,16 @@ if [ -f "$release_dir/trusted-worker-public-key.b64" ]; then
 elif [ -f "$plist" ]; then
   configured_trusted_worker_public_key="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY' "$plist" 2>/dev/null || true)"
 fi
+configured_glm_fallback_base_url=""
+configured_glm_fallback_api_key_file=""
+configured_glm_fallback_spend_path=""
+configured_glm_fallback_spend_limit_usd=""
+if [ "$GLM_PORT" = "0" ] && [ -f "$plist" ]; then
+  configured_glm_fallback_base_url="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_GLM_FALLBACK_BASE_URL' "$plist" 2>/dev/null || true)"
+  configured_glm_fallback_api_key_file="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_GLM_FALLBACK_API_KEY_FILE' "$plist" 2>/dev/null || true)"
+  configured_glm_fallback_spend_path="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_GLM_FALLBACK_SPEND_PATH' "$plist" 2>/dev/null || true)"
+  configured_glm_fallback_spend_limit_usd="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_GLM_FALLBACK_SPEND_LIMIT_USD' "$plist" 2>/dev/null || true)"
+fi
 cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -621,6 +635,22 @@ PLIST
 if [ -n "$configured_trusted_worker_public_key" ]; then
   printf '    <key>MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY</key>\n' >> "$plist"
   printf '    <string>%s</string>\n' "$configured_trusted_worker_public_key" >> "$plist"
+fi
+if [ -n "$configured_glm_fallback_base_url" ]; then
+  printf '    <key>MODEL_PROXY_GLM_FALLBACK_BASE_URL</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_glm_fallback_base_url" >> "$plist"
+fi
+if [ -n "$configured_glm_fallback_api_key_file" ]; then
+  printf '    <key>MODEL_PROXY_GLM_FALLBACK_API_KEY_FILE</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_glm_fallback_api_key_file" >> "$plist"
+fi
+if [ -n "$configured_glm_fallback_spend_path" ]; then
+  printf '    <key>MODEL_PROXY_GLM_FALLBACK_SPEND_PATH</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_glm_fallback_spend_path" >> "$plist"
+fi
+if [ -n "$configured_glm_fallback_spend_limit_usd" ]; then
+  printf '    <key>MODEL_PROXY_GLM_FALLBACK_SPEND_LIMIT_USD</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_glm_fallback_spend_limit_usd" >> "$plist"
 fi
 cat >> "$plist" <<PLIST
     <key>PATH</key>

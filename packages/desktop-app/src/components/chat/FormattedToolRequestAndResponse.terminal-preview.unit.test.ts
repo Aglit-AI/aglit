@@ -8,7 +8,7 @@ const source = fs.readFileSync(
 
 describe('p1_terminal timeline preview routing', () => {
   it('renders the real terminal stream snapshot for explicit terminal views', () => {
-    expect(source).toContain("case 'view':");
+    expect(source).toContain("case 'p1_terminal': {");
     expect(source).toContain('const terminalWindowId =');
     expect(source).toContain('<TerminalSnapshotPreview');
     expect(source).toContain('streamId={terminalStreamId}');
@@ -27,12 +27,11 @@ describe('p1_terminal timeline preview routing', () => {
     expect(source).toContain('soleTerminalPreviewStreamId');
   });
 
-  it('keeps terminal type and successful query output on terminal-native response paths', () => {
-    expect(source).toContain("case 'type':");
-    expect(source).toContain("case 'query':");
+  it('keeps terminal type output on terminal-native response paths', () => {
+    expect(source).toContain("case 'p1_terminal': {");
     expect(source).toContain('return renderTerminalPreview();');
-    expect(source).toContain('if (execution.isError)');
-    expect(source).toContain('return null;');
+    expect(source).toContain('const terminalOutput =');
+    expect(source).toContain('resultTerminalMeta?.lastOutputPreview');
     expect(source).toContain('const executedCommand =');
     expect(source).toContain('executedCommand={executedCommand}');
   });

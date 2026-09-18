@@ -6,6 +6,7 @@ import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registra
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 
 /** Backend-resolved device owner, independent of the conversation's agent. */
 export function useDeviceDesktopAgentId(scope: {
@@ -130,19 +131,24 @@ export function AssignedStreamDeviceSelector({
   return (
     <div className="flex shrink-0 items-center gap-2">
       {screens.length > 1 ? (
-        <label className="flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-white/15 bg-slate-900 px-2 text-xs text-white">
-          {selected?.icon ? (
+        <label className="aglit-liquid-glass flex min-h-10 shrink-0 items-center gap-2 rounded-full px-3 text-xs">
+          {normalizeDesktopPlatform(selected?.platform) !== 'other' ? (
+            <DesktopPlatformIcon
+              platform={normalizeDesktopPlatform(selected?.platform)}
+              className="h-4 w-4 shrink-0 text-white"
+            />
+          ) : selected?.icon ? (
             <img src={selected.icon} alt="" className="h-5 w-5 shrink-0 object-contain" />
           ) : null}
           <select
             aria-label="Assigned device"
-            className="min-h-10 max-w-40 bg-transparent text-sm outline-none"
+            className="min-h-10 max-w-40 bg-transparent text-sm text-white outline-none"
             value={selectedId ?? ''}
             onChange={event => onSelect(event.target.value)}
           >
             {screens.map(device => (
               <option
-                className="bg-slate-900"
+                className="bg-slate-700 text-white"
                 key={device.deviceId}
                 value={device.deviceId}
                 disabled={device.availability === 'offline'}
@@ -156,12 +162,12 @@ export function AssignedStreamDeviceSelector({
       ) : null}
       {peripherals.length > 0 ? (
         <details className="relative text-xs text-white">
-          <summary className="flex min-h-10 cursor-pointer items-center rounded-lg border border-white/15 bg-slate-900 px-3">
+          <summary className="aglit-liquid-glass flex min-h-10 cursor-pointer items-center rounded-full px-3">
             Other devices ({peripherals.length})
           </summary>
           <ul
             aria-label="Assigned peripheral capabilities"
-            className="absolute right-0 z-50 mt-2 max-h-64 w-64 max-w-[80vw] overflow-y-auto rounded-lg border border-white/15 bg-slate-900 p-3 shadow-lg"
+            className="aglit-liquid-glass absolute right-0 z-50 mt-2 max-h-64 w-64 max-w-[80vw] overflow-y-auto rounded-2xl p-3"
           >
             {peripherals.map(device => (
               <li key={device.deviceId} className="flex items-start gap-2 py-2">

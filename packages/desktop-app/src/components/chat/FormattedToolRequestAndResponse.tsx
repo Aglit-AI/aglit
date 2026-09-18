@@ -71,7 +71,6 @@ import {
   // System (todos + wait)
   AddTodosRequest,
   AddTodosResponse,
-  BrowserAttachDebuggerResponse,
   BrowserCloseTabRequest,
   BrowserCloseTabResponse,
   BrowserListBrowsersRequest,
@@ -94,7 +93,6 @@ import {
   BrowserViewLogsRequest,
   BrowserViewLogsResponse,
   CameraResponse,
-  ChangeDirectoryRequest,
   CloseBrowserProfileResourcesRequest,
   CloseBrowserProfileResourcesResponse,
   CloseBrowserSessionRequest,
@@ -719,13 +717,22 @@ function FormattedToolRequestAndResponseComponent({
     previewStream?.tabName,
     previewStream?.windowName,
   ]);
-  const hasTabScopedPreview = Boolean(
-    previewStream?.tabId ||
-    previewMeta?.tabId ||
-    previewMeta?.targetTabId ||
-    previewStream?.tabName ||
-    previewMeta?.tabName
-  );
+  const browserAction = toTrimmedString(argsRecord.action)?.toLowerCase() ?? null;
+  const isWindowScopedBrowserPreview =
+    isBrowserToolPreview &&
+    (browserAction === 'list' ||
+      browserAction === 'list_windows' ||
+      browserAction === 'list_tabs' ||
+      browserAction === 'open_tab');
+  const hasTabScopedPreview =
+    !isWindowScopedBrowserPreview &&
+    Boolean(
+      previewStream?.tabId ||
+      previewMeta?.tabId ||
+      previewMeta?.targetTabId ||
+      previewStream?.tabName ||
+      previewMeta?.tabName
+    );
   const previewStreamLabel = hideStreamPreview
     ? null
     : (() => {
@@ -1029,7 +1036,8 @@ function FormattedToolRequestAndResponseComponent({
       />
     );
   }
-  switch (typedToolId) {
+  // Persisted histories can contain retired tool identifiers.
+  switch (typedToolId as TypedToolId | 'p1_custom') {
     // Consolidated File Tool (p1_file with action parameter)
     case 'p1_file':
       if (
@@ -1258,17 +1266,6 @@ function FormattedToolRequestAndResponseComponent({
             return renderTerminalPreview();
           }
           return <TerminalTypeRequest args={args} />;
-        case 'query':
-          if (showResponse) {
-            // A read-only query response is captured command output, not a live terminal surface.
-            // In particular, validation failures contain policy/help prose (for example allowed
-            // redirections) that must not be poured into a terminal emulator preview.
-            if (execution.isError) {
-              return null;
-            }
-            return renderTerminalPreview();
-          }
-          return <TerminalTypeRequest args={args} />;
         case 'view':
         case 'snapshot': {
           if (!showResponse) {
@@ -1276,11 +1273,6 @@ function FormattedToolRequestAndResponseComponent({
           }
           return renderTerminalPreview();
         }
-        case 'change_directory':
-          if (showResponse) {
-            return renderTerminalPreview();
-          }
-          return <ChangeDirectoryRequest args={args} />;
         case 'close':
           if (showResponse) {
             return (
@@ -1458,44 +1450,6 @@ function FormattedToolRequestAndResponseComponent({
           return renderBrowserExecuteJavascript();
         case 'query_dom':
           return renderBrowserExecuteJavascript('Query DOM');
-        case 'attach_debugger': {
-          const frameSrc =
-            previewFrame && typeof previewFrame.path === 'string'
-              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-              : undefined;
-          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
-          const attachAppName =
-            (previewMeta?.appName as string | undefined) ||
-            (previewMeta?.displayName as string | undefined) ||
-            previewStream?.appName ||
-            undefined;
-          const attachReason =
-            (args.x_aglit_ai_tool_reason as string | undefined) ||
-            (previewMeta?.toolReason as string | undefined) ||
-            undefined;
-          const attachAppIcon =
-            (previewMeta?.appIcon as string | undefined) || previewStream?.appIcon || undefined;
-
-          if (showResponse) {
-            return (
-              <BrowserAttachDebuggerResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-
-          return (
-            <AppViewPreview
-              appIcon={attachAppIcon}
-              appName={attachAppName}
-              reason={attachReason}
-              screenshotUrl={screenshotUrl}
-            />
-          );
-        }
         case 'list_windows':
           if (showResponse) {
             return (

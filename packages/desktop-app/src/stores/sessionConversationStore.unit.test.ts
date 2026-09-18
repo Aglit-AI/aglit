@@ -624,7 +624,7 @@ describe('areConversationsEquivalent', () => {
                 ...tool.metadata,
                 employeeTask: {
                   handoff: { task_id: 'task', employee_name: 'Agle' },
-                  employee: { chatPath: '/devices/agle/workspaces/team/chats/task' },
+                  employee: { chatPath: '/employees/agle/chats/task' },
                 },
               },
             }

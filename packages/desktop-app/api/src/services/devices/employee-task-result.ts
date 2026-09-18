@@ -34,7 +34,7 @@ export function scopeEmployeeTaskResult(
   // without a session cannot produce a link, and a tool result cannot substitute a session.
   const employeeSessionId = managerTask.delegatedExecution.sessionId;
   const chatPath = employeeSessionId
-    ? `/devices/${encodeURIComponent(scope.targetDeviceId)}/workspaces/${encodeURIComponent(scope.workspaceId)}/chats/${encodeURIComponent(employeeSessionId)}`
+    ? `/employees/${encodeURIComponent(scope.targetDeviceId)}/chats/${encodeURIComponent(employeeSessionId)}`
     : undefined;
   const manager = {
     taskId: managerTask.id,

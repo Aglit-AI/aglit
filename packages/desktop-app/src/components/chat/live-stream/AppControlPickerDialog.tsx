@@ -3,14 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import {
-  AppWindow,
-  ChevronDown,
-  Globe2,
-  Loader2,
-  MousePointer2,
-  RefreshCw,
-} from 'lucide-react';
+import { AppWindow, ChevronDown, Globe2, Loader2, MousePointer2, RefreshCw } from 'lucide-react';
 
 import { typedApi } from '../../../api/desktop-api';
 import { getRuntimeAPI } from '../../../api/runtime-api';
@@ -123,7 +116,7 @@ const shouldUseRemoteRuntimeForPicker = (): boolean => {
   return (
     pathname === '/remote-access' ||
     pathname.startsWith('/remote-access/') ||
-    pathname.startsWith('/devices/')
+    pathname.startsWith('/employees/')
   );
 };
 

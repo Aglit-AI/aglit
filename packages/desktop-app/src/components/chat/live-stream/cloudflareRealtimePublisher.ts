@@ -61,9 +61,6 @@ export class CloudflareRealtimePublisher {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private reconnectAttempt = 0;
-  private publisherLeaseTimer: ReturnType<typeof setTimeout> | null = null;
-  private publisherLeaseInFlight: Promise<void> | null = null;
-  private publisherLeaseFailures = 0;
 
   async collectMediaStats(): Promise<Record<string, string | number | boolean | null>> {
     const peer = this.peer;
@@ -121,7 +118,6 @@ export class CloudflareRealtimePublisher {
     } catch (error) {
       const failedSessionId = this.sessionId;
       this.sessionId = null;
-      this.clearPublisherLeaseTimer();
       this.disposePeer();
       if (failedSessionId) {
         await this.options.api.closeSession?.(failedSessionId).catch(() => undefined);
@@ -188,7 +184,6 @@ export class CloudflareRealtimePublisher {
     }
     await peer.setRemoteDescription(tracksResponse.sessionDescription);
     await publisherSupport.waitForCloudflarePublisherMediaConnection(peer);
-    await this.renewPublisherLease(peer, session.sessionId);
     const source = {
       publisherSessionId: session.sessionId,
       videoTrackName: CLOUDFLARE_REMOTE_DESKTOP_VIDEO_TRACK,
@@ -196,65 +191,8 @@ export class CloudflareRealtimePublisher {
     await this.options.onPublished?.(source);
     this.reconnectAttempt = 0;
     this.options.onStateChange?.('connected');
-    this.startPublisherLeaseTimer(peer, session.sessionId);
     // Cursor, viewer input, and video now share this one durable peer/session.
     return source;
-  }
-
-  private async renewPublisherLease(peer: RTCPeerConnection, sessionId: string): Promise<void> {
-    if (peer !== this.peer || sessionId !== this.sessionId || this.closed) {
-      throw new Error('Cloudflare publisher changed before its source lease could be renewed');
-    }
-    if (!this.options.api.heartbeatPublisher) return;
-    await this.options.api.heartbeatPublisher(sessionId, CLOUDFLARE_REMOTE_DESKTOP_VIDEO_TRACK);
-    this.publisherLeaseFailures = 0;
-  }
-
-  private queuePublisherLeaseRenewal(peer: RTCPeerConnection, sessionId: string): void {
-    if (this.closed || peer !== this.peer || sessionId !== this.sessionId) return;
-    if (this.publisherLeaseInFlight) return;
-    this.publisherLeaseInFlight = this.renewPublisherLease(peer, sessionId)
-      .then(() => this.startPublisherLeaseTimer(peer, sessionId))
-      .catch(error => this.handlePublisherLeaseFailure(peer, sessionId, error))
-      .finally(() => {
-        this.publisherLeaseInFlight = null;
-      });
-  }
-
-  private ensurePublisherLeaseTimer(peer: RTCPeerConnection, sessionId: string): void {
-    if (this.publisherLeaseTimer != null || this.publisherLeaseInFlight) return;
-    this.startPublisherLeaseTimer(peer, sessionId);
-  }
-
-  private startPublisherLeaseTimer(peer: RTCPeerConnection, sessionId: string): void {
-    this.clearPublisherLeaseTimer();
-    if (!this.options.api.heartbeatPublisher || this.closed) return;
-    this.publisherLeaseTimer = globalThis.setTimeout(() => {
-      this.publisherLeaseTimer = null;
-      this.queuePublisherLeaseRenewal(peer, sessionId);
-    }, publisherSupport.PUBLISHER_LEASE_HEARTBEAT_INTERVAL_MS);
-  }
-
-  private handlePublisherLeaseFailure(
-    peer: RTCPeerConnection,
-    sessionId: string,
-    error: unknown
-  ): void {
-    if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
-    this.publisherLeaseFailures += 1;
-    this.emitDisconnectDiagnostic('publisher-lease-renewal-failed', { error, peer });
-    if (this.publisherLeaseFailures >= publisherSupport.PUBLISHER_LEASE_FAILURE_THRESHOLD) {
-      this.scheduleReconnect(0, 'publisher-lease-failed');
-      return;
-    }
-    this.startPublisherLeaseTimer(peer, sessionId);
-  }
-
-  private clearPublisherLeaseTimer(): void {
-    if (this.publisherLeaseTimer != null) {
-      globalThis.clearTimeout(this.publisherLeaseTimer);
-      this.publisherLeaseTimer = null;
-    }
   }
 
   private ensureControlPlane(): Promise<void> {
@@ -430,7 +368,7 @@ export class CloudflareRealtimePublisher {
           return;
         }
         if (!this.viewerHasControl(viewerSessionId)) {
-          if (!this.liveOwnerViewerSessionId()) {
+          if (!this.inputOwnerViewerSessionId) {
             this.assignInputOwner(
               viewerSessionId,
               (packet as { email?: string }).email ?? this.viewerEmails.get(viewerSessionId),
@@ -648,13 +586,6 @@ export class CloudflareRealtimePublisher {
     ) {
       return owner;
     }
-    if (this.inputOwnerViewerSessionId) {
-      publisherSupport.logInputDiagnostic('warn', 'Clearing stale input owner session', {
-        ...this.inputControlSnapshot(),
-        staleOwnerViewerSessionId: this.inputOwnerViewerSessionId,
-      });
-      this.inputOwnerViewerSessionId = null;
-    }
     return null;
   }
 
@@ -748,7 +679,11 @@ export class CloudflareRealtimePublisher {
       this.inputDispatchTail = dispatch.catch(() => undefined);
     }
     return dispatch
-      .then(() => acknowledge('accepted'))
+      .then(() => {
+        if (publisherSupport.shouldAckVolatileRemoteDesktopInput(packet.type)) {
+          acknowledge('accepted');
+        }
+      })
       .catch(error => {
         acknowledge('failed');
         publisherSupport.logInputDiagnostic('warn', 'Input dispatch failed', {
@@ -770,7 +705,7 @@ export class CloudflareRealtimePublisher {
   private viewerHasControl(viewerSessionId: string): boolean {
     return viewerHasRemoteDesktopControl({
       ownerEmail: this.inputOwnerEmail,
-      ownerViewerSessionId: this.liveOwnerViewerSessionId(),
+      ownerViewerSessionId: this.inputOwnerViewerSessionId,
       viewerEmail: this.viewerEmails.get(viewerSessionId) ?? null,
       viewerSessionId,
       liveViewerCount: this.attachedViewers.size,
@@ -809,7 +744,8 @@ export class CloudflareRealtimePublisher {
     if (
       viewerReclaimsRemoteDesktopControlOnHello({
         ownerEmail: this.inputOwnerEmail,
-        ownerViewerSessionId: this.liveOwnerViewerSessionId(),
+        ownerViewerActive: Boolean(this.liveOwnerViewerSessionId()),
+        ownerViewerSessionId: this.inputOwnerViewerSessionId,
         viewerEmail: email,
         viewerSessionId,
       })
@@ -840,14 +776,13 @@ export class CloudflareRealtimePublisher {
     const channel = this.inputChannel;
     if (!channel || channel.readyState !== 'open') return;
     const connectedEmails = uniqueRemoteDesktopViewerEmails([...this.viewerEmails.values()]);
-    const liveOwnerViewerSessionId = this.liveOwnerViewerSessionId();
     const state: RemoteDesktopInputControlState = {
       type: 'inputControlState',
       protocolVersion: 2,
       connectedEmails,
       connectedViewerCount: this.attachedViewers.size,
-      hasControl: Boolean(liveOwnerViewerSessionId || this.inputOwnerEmail),
-      ownerViewerSessionId: liveOwnerViewerSessionId,
+      hasControl: Boolean(this.inputOwnerViewerSessionId || this.inputOwnerEmail),
+      ownerViewerSessionId: this.inputOwnerViewerSessionId,
       ...(this.inputOwnerEmail ? { ownerEmail: this.inputOwnerEmail } : {}),
     };
     channel.send(JSON.stringify(state));
@@ -901,19 +836,11 @@ export class CloudflareRealtimePublisher {
       if (peer.connectionState === 'connected') {
         this.clearReconnectTimer();
         this.options.onStateChange?.('connected');
-        if (this.sessionId) {
-          // ICE flaps can emit `connected` repeatedly. Restart the periodic timer if it was
-          // cleared, but do not fire a lease renewal on every transition — that floods the
-          // public API and device tunnel with overlapping 15-30s heartbeat requests.
-          this.ensurePublisherLeaseTimer(peer, this.sessionId);
-        }
       } else if (peer.connectionState === 'failed') {
-        this.clearPublisherLeaseTimer();
         this.clearReconnectTimer();
         this.emitDisconnectDiagnostic('peer-connection-failed', { delayMs: 0, peer });
         this.scheduleReconnect(0, 'peer-connection-failed');
       } else if (peer.connectionState === 'disconnected') {
-        this.clearPublisherLeaseTimer();
         this.emitDisconnectDiagnostic('peer-connection-disconnected', { peer });
         if (
           shouldReconnectCloudflareRealtimeOnIceDisconnected(
@@ -983,7 +910,6 @@ export class CloudflareRealtimePublisher {
     this.closed = true;
     this.volatileInputPending.clear();
     this.volatileInputInFlight.clear();
-    this.clearPublisherLeaseTimer();
     if (this.reconnectTimer != null) {
       globalThis.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

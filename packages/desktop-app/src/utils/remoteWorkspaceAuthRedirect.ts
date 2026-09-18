@@ -16,22 +16,6 @@ const readTrimmedSearchParam = (url: URL, key: string): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const normalizeRemoteSurfaceName = (
-  value: string | null
-): 'home' | 'chat' | 'computer' | 'terminal' => {
-  const normalized = value?.trim().toLowerCase() || '';
-  if (normalized === 'home') {
-    return 'home';
-  }
-  if (normalized === 'computer') {
-    return 'computer';
-  }
-  if (normalized === 'terminal' || normalized === 'container') {
-    return 'terminal';
-  }
-  return 'chat';
-};
-
 const isInternalRemoteAccessPath = (pathname: string): boolean => {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   return normalized === '/remote-access' || normalized.startsWith('/remote-access/');
@@ -43,36 +27,19 @@ export const normalizeUserFacingRemoteRedirectTarget = (currentUrl: string): str
     return redirectUrl.toString();
   }
 
-  const workspaceId = readTrimmedSearchParam(redirectUrl, 'workspaceId');
   const deviceId = readTrimmedSearchParam(redirectUrl, 'deviceId');
-  const surface = normalizeRemoteSurfaceName(
-    readTrimmedSearchParam(redirectUrl, 'surface') ?? readTrimmedSearchParam(redirectUrl, 'page')
-  );
   const sessionId =
     readTrimmedSearchParam(redirectUrl, 'sessionId') ??
     readTrimmedSearchParam(redirectUrl, 'session');
 
-  if (deviceId && workspaceId) {
-    if (surface === 'home') {
-      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
-        deviceId,
-        workspaceId,
-      });
-    } else if (sessionId) {
-      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceWorkspaceChatSession', {
-        deviceId,
-        workspaceId,
-        sessionId,
-      });
-    } else {
-      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
-        deviceId,
-        workspaceId,
-      });
-    }
+  if (deviceId && sessionId) {
+    redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceChatSession', {
+      employeeId: deviceId,
+      sessionId,
+    });
   } else if (deviceId) {
     redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceChat', {
-      deviceId,
+      employeeId: deviceId,
     });
   } else {
     redirectUrl.pathname = '/';

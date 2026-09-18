@@ -129,7 +129,7 @@ test('conversation link uses the canonical employee session, never the untrusted
     canonical,
     'manager-agent'
   );
-  const expected = '/devices/employee-device/workspaces/workspace/chats/persisted-session';
+  const expected = '/employees/employee-device/chats/persisted-session';
   assert.equal((output._meta!.result as any).employeeTask.chatPath, expected);
   assert.equal((output._meta!.employeeTask as any).employee.sessionId, 'persisted-session');
   assert.match(JSON.stringify(output.content), /persisted-session/);

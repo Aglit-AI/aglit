@@ -1,14 +1,6 @@
 import type { AgentConfig } from '@aglit-ai/types';
 export declare const MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
-export declare const MYRA_LINKED_GLOBAL_SKILL_IDS: readonly [
-  'seed_custom_web_gemini',
-  'seed_custom_web_grok',
-  'seed_custom_web_suno',
-  'seed_custom_web_linkedin',
-  'seed_custom_web_facebook',
-  'seed_custom_web_udio',
-  'seed_custom_web_tadai',
-];
+export declare const MYRA_LINKED_GLOBAL_SKILL_IDS: readonly [];
 export declare const MYRA_PERSONALIZATION_AGENT: AgentConfig;
 export declare const MYRA_PERSONALIZATION_PROFILES: {
   browserProfile: {

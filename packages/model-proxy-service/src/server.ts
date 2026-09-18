@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -38,8 +39,16 @@ import {
   rewriteInferenceBodyForFallback,
   type GlmFallbackConfig,
 } from './glm-fallback.js';
+import {
+  collectCodexCustomToolNames,
+  sanitizeCodexResponsesBody,
+  wrapUpstreamResponseForCodexMcp,
+} from './sanitize-codex-responses.js';
 
 type ServiceConfig = GlmFallbackConfig & {
+  hermesBackendBaseUrl?: string;
+  hermesBackendAuthorization?: string;
+  crossProviderFallbackOwner?: 'proxy' | 'hermes';
   host: string;
   port: number;
   http2Port?: number;
@@ -89,10 +98,19 @@ type CodexHomeFailure = {
   reason?: string;
 };
 
+type StickyHomeAssignment = {
+  poolId: string;
+  index: number;
+};
+
+type StickyProviderAssignment = 'codex' | 'grok' | 'glm';
+
 type RuntimeState = {
   activeCodexHomeIndex: number;
   activeCodexHomeIndexesByPool: Map<string, number>;
   nextCodexHomeIndexesByPool: Map<string, number>;
+  stickyHomesByAffinity: Map<string, StickyHomeAssignment>;
+  stickyProviderByAffinity: Map<string, StickyProviderAssignment>;
   codexHomeFailures: Map<string, CodexHomeFailure>;
   responsesContinuations: Map<string, ResponsesContinuationState>;
   responsesTransportBodies: Map<string, ResponsesTransportBodyState>;
@@ -1781,7 +1799,7 @@ const handleGrokBackendProxyRequest = async (
   runtimeState: RuntimeState,
   responseMetrics: ResponseMetrics,
   attemptMetrics: UpstreamAttemptMetrics,
-  options: { writeFailure?: boolean } = {}
+  options: { writeFailure?: boolean; affinityKey?: string | null } = {}
 ): Promise<boolean> => {
   const writeFailure = options.writeFailure !== false;
   const grokHomes = resolveConfiguredGrokHomes(config);
@@ -1798,7 +1816,18 @@ const handleGrokBackendProxyRequest = async (
     return true;
   }
   const homes = grokHomes.length > 0 ? grokHomes : [config.grokHome || `${process.env.HOME}/.grok`];
-  const startIndex = 0;
+  const grokPoolId = 'grok';
+  const grokAffinityKey =
+    options.affinityKey ??
+    resolveCodexHomeAffinityKey(body, {
+      sessionId: singleHeader(req.headers, 'x-aglit-session-id'),
+    });
+  const startIndex = selectCodexHomeIndexForRequest(
+    runtimeState,
+    grokPoolId,
+    homes,
+    grokAffinityKey
+  );
   let lastError = 'Grok auth token is unavailable for the model proxy.';
 
   for (let attempts = 0; attempts < homes.length; attempts += 1) {
@@ -1881,6 +1910,8 @@ const handleGrokBackendProxyRequest = async (
       });
       lastError = `Grok quota exhausted for home ${activeHome}.`;
       if (attempts < homes.length - 1) {
+        const nextIndex = (startIndex + attempts + 1) % homes.length;
+        stickHomeAssignment(runtimeState, grokPoolId, grokAffinityKey, nextIndex);
         await upstream.arrayBuffer().catch(() => undefined);
         continue;
       }
@@ -1892,14 +1923,37 @@ const handleGrokBackendProxyRequest = async (
         status: upstream.status,
         remainingHomes: homes.length - attempts - 1,
       });
+      if (upstream.status === 401 || upstream.status === 403) {
+        markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable', {
+          status: upstream.status,
+        });
+      } else if (upstream.status === 429) {
+        markCodexHomeFailure(config, runtimeState, activeHome, 'quota_exhausted', {
+          status: upstream.status,
+        });
+      }
+      const nextIndex = (startIndex + attempts + 1) % homes.length;
+      stickHomeAssignment(runtimeState, grokPoolId, grokAffinityKey, nextIndex);
       await upstream.arrayBuffer().catch(() => undefined);
       continue;
     }
     if (upstream.status < 400) {
       clearCodexHomeFailure(runtimeState, activeHome);
+      const successIndex = homes.indexOf(activeHome);
+      stickHomeAssignment(
+        runtimeState,
+        grokPoolId,
+        grokAffinityKey,
+        successIndex >= 0 ? successIndex : startIndex
+      );
+      stickProviderAssignment(runtimeState, grokAffinityKey, 'grok');
       attemptMetrics.routedModel = GROK_FALLBACK_MODEL;
+      attemptMetrics.fallbackProvider = 'grok';
       res.setHeader('x-aglit-model-route', GROK_FALLBACK_MODEL);
-      await pipeUpstreamResponse(req, res, upstream, responseMetrics);
+      res.setHeader('x-aglit-routed-provider', 'grok');
+      await pipeUpstreamResponse(req, res, upstream, responseMetrics, {
+        rewriteFunctionCallsToCustomTools: !writeFailure,
+      });
       return true;
     }
     if (!writeFailure && shouldRotateGrokHomeOnUpstreamStatus(upstream.status)) {
@@ -1953,7 +2007,8 @@ const pipeGlmFallbackResponse = async (
   body: Buffer,
   config: ServiceConfig,
   responseMetrics: ResponseMetrics,
-  attemptMetrics: UpstreamAttemptMetrics
+  attemptMetrics: UpstreamAttemptMetrics,
+  runtimeState?: RuntimeState
 ): Promise<boolean> => {
   if (
     rewriteGrokProxyPath(new URL(req.url || '/', 'http://model-proxy.local').pathname) !==
@@ -1993,7 +2048,19 @@ const pipeGlmFallbackResponse = async (
     attemptMetrics.routedModel = GLM_FALLBACK_MODEL;
     attemptMetrics.fallbackProvider = 'glm';
     res.setHeader('x-aglit-model-route', GLM_FALLBACK_MODEL);
-    await pipeUpstreamResponse(req, res, upstream, responseMetrics);
+    res.setHeader('x-aglit-routed-provider', 'glm');
+    if (runtimeState) {
+      stickProviderAssignment(
+        runtimeState,
+        resolveCodexHomeAffinityKey(rewritten.body, {
+          sessionId: singleHeader(req.headers, 'x-aglit-session-id'),
+        }),
+        'glm'
+      );
+    }
+    await pipeUpstreamResponse(req, res, upstream, responseMetrics, {
+      rewriteFunctionCallsToCustomTools: true,
+    });
     return true;
   } catch {
     return false;
@@ -2011,18 +2078,20 @@ const fallbackCodexRequestToGrokThenGlm = async (
   config: ServiceConfig,
   runtimeState: RuntimeState,
   responseMetrics: ResponseMetrics,
-  attemptMetrics: UpstreamAttemptMetrics
+  attemptMetrics: UpstreamAttemptMetrics,
+  affinityKey: string | null = null
 ): Promise<boolean> => {
-  if (res.headersSent || res.destroyed) {
+  if (res.headersSent || res.destroyed || config.crossProviderFallbackOwner === 'hermes') {
     return false;
   }
   if (isGrokBackendEnabled(config)) {
     const grokBody = rewriteInferenceBodyForFallback(body, GROK_FALLBACK_MODEL);
     attemptMetrics.fallbackProvider = 'grok';
     attemptMetrics.rotatedAfterQuota = true;
-    console.warn('[ModelProxy] Codex quota exhausted; falling back to Grok', {
+    console.warn('[ModelProxy] Codex 4xx; rotating onto Grok and sticking', {
       requestedModel: attemptMetrics.routedModel,
       grokRewrite: grokBody.reason,
+      affinityKey,
     });
     const grokWrote = await handleGrokBackendProxyRequest(
       req,
@@ -2032,9 +2101,10 @@ const fallbackCodexRequestToGrokThenGlm = async (
       runtimeState,
       responseMetrics,
       attemptMetrics,
-      { writeFailure: false }
+      { writeFailure: false, affinityKey }
     );
     if (grokWrote) {
+      stickProviderAssignment(runtimeState, affinityKey, 'grok');
       return true;
     }
   }
@@ -2044,26 +2114,61 @@ const fallbackCodexRequestToGrokThenGlm = async (
     body,
     config,
     responseMetrics,
-    attemptMetrics
+    attemptMetrics,
+    runtimeState
   );
   if (glmWrote) {
+    stickProviderAssignment(runtimeState, affinityKey, 'glm');
     return true;
   }
   return false;
 };
 
+const isCodexProtocolFailure = (status: number, errorBody: string, statusText = ''): boolean => {
+  if (status === 422) {
+    return true;
+  }
+  if (status !== 400 && status !== 404) {
+    return false;
+  }
+  const haystack = `${errorBody}\n${statusText}`.toLowerCase();
+  return (
+    haystack.includes('failed to deserialize') ||
+    haystack.includes('unknown item type') ||
+    haystack.includes('unprocessable')
+  );
+};
+
 const shouldFallbackFromCodexUpstream = (
   upstream: globalThis.Response | null,
   lastQuotaFailureReason: string | null,
-  errorBody = ''
+  errorBody = '',
+  extra: {
+    lastSkippedHomeReason?: string | null;
+    lastProtocolFailureReason?: string | null;
+    statusText?: string;
+  } = {}
 ): boolean => {
+  if (extra.lastProtocolFailureReason) {
+    return true;
+  }
   if (!upstream) {
-    return Boolean(lastQuotaFailureReason);
+    return Boolean(lastQuotaFailureReason || extra.lastSkippedHomeReason);
   }
   if (upstream.status < 400) {
     return false;
   }
-  return parseQuotaFailureSignal(upstream.status, errorBody, upstream.statusText).shouldRotate;
+  const statusText = extra.statusText || upstream.statusText;
+  if (isCodexProtocolFailure(upstream.status, errorBody, statusText)) {
+    return true;
+  }
+  if (parseAuthFailureSignal(upstream.status, errorBody, statusText).shouldRotate) {
+    return true;
+  }
+  if (parseQuotaFailureSignal(upstream.status, errorBody, statusText).shouldRotate) {
+    return true;
+  }
+  return upstream.status === 401 || upstream.status === 403 || upstream.status === 429;
 };
 
 const resolveCodexHomeAuthState = (config: ServiceConfig, codexHome: string) => {
@@ -2270,21 +2375,69 @@ const selectNextCodexHomeIndexForPool = (
   return selected;
 };
 
+const stickyHomeKey = (poolId: string, affinityKey: string): string => `${poolId}\n${affinityKey}`;
+
+const stickHomeAssignment = (
+  state: RuntimeState,
+  poolId: string,
+  affinityKey: string | null,
+  index: number
+): void => {
+  if (!affinityKey || index < 0) {
+    return;
+  }
+  state.stickyHomesByAffinity.set(stickyHomeKey(poolId, affinityKey), { poolId, index });
+};
+
+const stickProviderAssignment = (
+  state: RuntimeState,
+  affinityKey: string | null,
+  provider: StickyProviderAssignment
+): void => {
+  if (!affinityKey) {
+    return;
+  }
+  state.stickyProviderByAffinity.set(affinityKey, provider);
+};
+
+const resolveStickyProvider = (
+  state: RuntimeState,
+  affinityKey: string | null
+): StickyProviderAssignment | null => {
+  if (!affinityKey) {
+    return null;
+  }
+  return state.stickyProviderByAffinity.get(affinityKey) ?? null;
+};
+
 const selectCodexHomeIndexForRequest = (
   state: RuntimeState,
   poolId: string,
   homes: string[],
   affinityKey: string | null
 ): number => {
-  if (!affinityKey || homes.length === 0) {
+  if (homes.length === 0) {
+    return 0;
+  }
+  const now = Date.now();
+  const isAvailable = (index: number): boolean =>
+    (state.codexHomeFailures.get(homes[index])?.retryAfterMs ?? 0) <= now;
+  if (!affinityKey) {
     return selectNextCodexHomeIndexForPool(state, poolId, homes.length);
+  }
+  const sticky = state.stickyHomesByAffinity.get(stickyHomeKey(poolId, affinityKey));
+  if (
+    sticky &&
+    sticky.poolId === poolId &&
+    sticky.index >= 0 &&
+    sticky.index < homes.length &&
+    isAvailable(sticky.index)
+  ) {
+    return sticky.index;
   }
   const digest = createHash('sha256').update(`${poolId}\n${affinityKey}`).digest();
   const hash = digest.readUInt32BE(0);
   const preferredIndex = hash % homes.length;
-  const now = Date.now();
-  const isAvailable = (index: number): boolean =>
-    (state.codexHomeFailures.get(homes[index])?.retryAfterMs ?? 0) <= now;
   if (isAvailable(preferredIndex)) return preferredIndex;
 
   // Keep healthy session assignments stable while distributing unavailable-home
@@ -2307,6 +2460,8 @@ const advanceCodexHomeIndex = (
   const nextIndex = (previousIndex + 1) % homes.length;
   setActiveCodexHomeIndexForPool(state, pool.poolId, nextIndex);
   state.nextCodexHomeIndexesByPool.set(poolKey(pool.poolId), nextIndex);
+  const affinityKey = typeof details.affinityKey === 'string' ? details.affinityKey : null;
+  stickHomeAssignment(state, pool.poolId, affinityKey, nextIndex);
   console.warn('[ModelProxy] Rotated active Codex home', {
     reason,
     poolId: pool.poolId,
@@ -2423,10 +2578,7 @@ const loadManagedDevicePublicKeys = (): Map<string, string> => {
   const candidates = [
     process.env.AGLIT_MANAGED_DEVICE_REGISTRY_PATH?.trim(),
     join(process.cwd(), 'managed-device-registry.json'),
-    join(
-      process.cwd(),
-      'packages/public-api/src/worker/managed-device-registry.json'
-    ),
+    join(process.cwd(), 'packages/public-api/src/worker/managed-device-registry.json'),
     '/Users/admin/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json',
   ].filter((value): value is string => Boolean(value));
   for (const candidate of candidates) {
@@ -2670,20 +2822,29 @@ const writeResponseChunk = async (res: ServerResponse, chunk: Buffer): Promise<b
   return !res.destroyed && !res.writableEnded;
 };
 
+const customToolNamesByRequest = new WeakMap<IncomingMessage, Set<string>>();
+
 const pipeUpstreamResponse = async (
   req: IncomingMessage,
   res: ServerResponse,
   upstream: globalThis.Response,
-  responseMetrics: ResponseMetrics
+  responseMetrics: ResponseMetrics,
+  options: { rewriteFunctionCallsToCustomTools?: boolean } = {}
 ): Promise<void> => {
-  res.statusCode = upstream.status;
-  copyHeaders(upstream.headers, res);
-  if (!upstream.body) {
+  const response = options.rewriteFunctionCallsToCustomTools
+    ? wrapUpstreamResponseForCodexMcp(upstream, customToolNamesByRequest.get(req) ?? new Set())
+    : upstream;
+  res.statusCode = response.status;
+  copyHeaders(response.headers, res);
+  if (options.rewriteFunctionCallsToCustomTools) {
+    res.setHeader('x-aglit-codex-mcp-rewrite', '1');
+  }
+  if (!response.body) {
     res.end();
     return;
   }
 
-  const reader = upstream.body.getReader();
+  const reader = response.body.getReader();
   let upstreamCompleted = false;
   let downstreamClosed = false;
   let cancelPromise: Promise<void> | null = null;
@@ -4002,6 +4163,7 @@ const handleCodexBackendProxyRequest = async (
   let lastModelCompatibilityResponse: globalThis.Response | null = null;
   let lastQuotaFailureReason: string | null = null;
   let lastSkippedHomeReason: string | null = null;
+  let lastProtocolFailureReason: string | null = null;
   const skipToNextCodexHome = (
     reason: string,
     attempts: number,
@@ -4017,6 +4179,7 @@ const handleCodexBackendProxyRequest = async (
     }
     activeIndex = advanceCodexHomeIndex(runtimeState, pool, activeIndex, rotateReason, {
       codexHome: activeHome,
+      affinityKey,
       ...details,
     });
     return true;
@@ -4155,12 +4318,25 @@ const handleCodexBackendProxyRequest = async (
     if (upstream.status < 400) {
       setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
       clearCodexHomeFailure(runtimeState, activeHome);
+      stickHomeAssignment(runtimeState, pool.poolId, affinityKey, activeIndex);
+      stickProviderAssignment(runtimeState, affinityKey, 'codex');
+      attemptMetrics.fallbackProvider = attemptMetrics.fallbackProvider || 'codex';
+      res.setHeader('x-aglit-routed-provider', 'codex');
       break;
     }
     const upstreamErrorBody = await upstream
       .clone()
       .text()
       .catch(() => '');
+    if (isCodexProtocolFailure(upstream.status, upstreamErrorBody, upstream.statusText)) {
+      lastProtocolFailureReason = 'codex_protocol_rejected';
+      console.warn('[ModelProxy] Codex protocol rejected the request; rotating to Grok', {
+        codexHome: activeHome,
+        status: upstream.status,
+        ...summarizeErrorBody(upstreamErrorBody),
+      });
+      break;
+    }
     const authFailureSignal = parseAuthFailureSignal(
       upstream.status,
       upstreamErrorBody,
@@ -4241,6 +4417,7 @@ const handleCodexBackendProxyRequest = async (
           status: upstream.status,
           quotaReason: quotaSignal.reason,
           retryDeferredToNextRequest: true,
+          affinityKey,
         },
         pool
       );
@@ -4255,6 +4432,7 @@ const handleCodexBackendProxyRequest = async (
       codexHome: activeHome,
       status: upstream.status,
       quotaReason: quotaSignal.reason,
+      affinityKey,
     });
     upstream = null;
   }
@@ -4271,7 +4449,10 @@ const handleCodexBackendProxyRequest = async (
           .catch(() => '')
       : '';
   if (
-    shouldFallbackFromCodexUpstream(upstream, lastQuotaFailureReason, codexErrorBody) &&
+    shouldFallbackFromCodexUpstream(upstream, lastQuotaFailureReason, codexErrorBody, {
+      lastSkippedHomeReason,
+      lastProtocolFailureReason,
+    }) &&
     (await fallbackCodexRequestToGrokThenGlm(
       req,
       res,
@@ -4279,7 +4460,8 @@ const handleCodexBackendProxyRequest = async (
       config,
       runtimeState,
       responseMetrics,
-      attemptMetrics
+      attemptMetrics,
+      affinityKey
     ))
   ) {
     if (upstream) {
@@ -4324,16 +4506,16 @@ const handleNativeCodexBackendRelayRequest = async (
   );
   if ('error' in auth) {
     if (
-      auth.quotaReason &&
-      (await fallbackCodexRequestToGrokThenGlm(
+      await fallbackCodexRequestToGrokThenGlm(
         req,
         res,
         body,
         config,
         runtimeState,
         responseMetrics,
-        attemptMetrics
-      ))
+        attemptMetrics,
+        affinityKey
+      )
     ) {
       return;
     }
@@ -4381,16 +4563,16 @@ const handleNativeCodexBackendRelayRequest = async (
       );
       if ('error' in retriedAuth) {
         if (
-          retriedAuth.quotaReason &&
-          (await fallbackCodexRequestToGrokThenGlm(
+          await fallbackCodexRequestToGrokThenGlm(
             req,
             res,
             body,
             config,
             runtimeState,
             responseMetrics,
-            attemptMetrics
-          ))
+            attemptMetrics,
+            affinityKey
+          )
         ) {
           return;
         }
@@ -4467,7 +4649,7 @@ const handleNativeCodexBackendRelayRequest = async (
             config,
             runtimeState,
             'auth_unusable',
-            { codexHome: auth.codexHome, status: upstream.status, ...errorSummary },
+            { codexHome: auth.codexHome, status: upstream.status, affinityKey, ...errorSummary },
             pool
           );
           continue;
@@ -4499,6 +4681,16 @@ const handleNativeCodexBackendRelayRequest = async (
 
     if (upstream.status < 400) {
       clearCodexHomeFailure(runtimeState, auth.codexHome);
+      const successIndex = pool.homes.indexOf(auth.codexHome);
+      stickHomeAssignment(
+        runtimeState,
+        pool.poolId,
+        affinityKey,
+        successIndex >= 0 ? successIndex : 0
+      );
+      stickProviderAssignment(runtimeState, affinityKey, 'codex');
+      attemptMetrics.fallbackProvider = attemptMetrics.fallbackProvider || 'codex';
+      res.setHeader('x-aglit-routed-provider', 'codex');
       break;
     }
 
@@ -4506,6 +4698,14 @@ const handleNativeCodexBackendRelayRequest = async (
       .clone()
       .text()
       .catch(() => '');
+    if (isCodexProtocolFailure(upstream.status, upstreamErrorBody, upstream.statusText)) {
+      console.warn('[ModelProxy] Native Codex protocol rejected the request; rotating to Grok', {
+        codexHome: auth.codexHome,
+        status: upstream.status,
+        ...summarizeErrorBody(upstreamErrorBody),
+      });
+      break;
+    }
     const authFailureSignal = parseAuthFailureSignal(
       upstream.status,
       upstreamErrorBody,
@@ -4526,6 +4726,7 @@ const handleNativeCodexBackendRelayRequest = async (
             codexHome: auth.codexHome,
             status: upstream.status,
             reason: authFailureSignal.reason ?? 'auth_failure',
+            affinityKey,
           },
           pool
         );
@@ -4561,6 +4762,7 @@ const handleNativeCodexBackendRelayRequest = async (
           status: upstream.status,
           quotaReason: quotaSignal.reason,
           retryDeferredToNextRequest: true,
+          affinityKey,
         },
         pool
       );
@@ -4577,6 +4779,7 @@ const handleNativeCodexBackendRelayRequest = async (
         codexHome: auth.codexHome,
         status: upstream.status,
         quotaReason: quotaSignal.reason,
+        affinityKey,
       },
       pool
     );
@@ -4591,7 +4794,8 @@ const handleNativeCodexBackendRelayRequest = async (
         config,
         runtimeState,
         responseMetrics,
-        attemptMetrics
+        attemptMetrics,
+        affinityKey
       )
     ) {
       return;
@@ -4632,7 +4836,8 @@ const handleNativeCodexBackendRelayRequest = async (
       config,
       runtimeState,
       responseMetrics,
-      attemptMetrics
+      attemptMetrics,
+      affinityKey
     ))
   ) {
     await upstream.arrayBuffer().catch(() => undefined);
@@ -4983,7 +5188,12 @@ export const isGrokRequestedModel = (model: string | null | undefined): boolean 
 };
 
 export const shouldRotateGrokHomeOnUpstreamStatus = (status: number): boolean =>
-  status === 429 || status === 502 || status === 503 || status === 504;
+  status === 401 ||
+  status === 403 ||
+  status === 429 ||
+  status === 502 ||
+  status === 503 ||
+  status === 504;
 
 export const resolveGrokUpstreamUrl = (
   pathname: string,
@@ -5187,6 +5397,8 @@ const handleProxyRequest = async (
       retriedAfter401: attemptMetrics.retriedAfter401 || undefined,
       rotatedAfterQuota: attemptMetrics.rotatedAfterQuota || undefined,
       routedModel: attemptMetrics.routedModel || undefined,
+      routedProvider: res.getHeader('x-aglit-routed-provider') || undefined,
+      routedAccountId: res.getHeader('x-aglit-routed-account-id') || undefined,
       fallbackProvider: attemptMetrics.fallbackProvider || undefined,
       startedAt: new Date(requestStartedAt).toISOString(),
       durationMs: Date.now() - requestStartedAt,
@@ -5250,6 +5462,7 @@ const handleProxyRequest = async (
     return;
   }
   const body = transportDecode.body;
+  customToolNamesByRequest.set(req, collectCodexCustomToolNames(body));
   responsesTransportMode = transportDecode.mode;
   bodyByteLength = body.length;
   const requestSummary = summarizeModelRequestBody(body);
@@ -5288,11 +5501,52 @@ const handleProxyRequest = async (
     return;
   }
 
+  const inferenceFormat =
+    rewriteGrokProxyPath(requestPathname) === '/responses'
+      ? 'responses'
+      : rewriteGrokProxyPath(requestPathname) === '/chat/completions'
+        ? 'chat_completions'
+        : null;
+  if (req.method === 'POST' && inferenceFormat && config.hermesBackendBaseUrl) {
+    const controller = new AbortController();
+    const onClose = () => controller.abort();
+    res.once('close', onClose);
+    const timeout = setTimeout(() => controller.abort(), 300_000);
+    try {
+      const upstream = await fetch(
+        `${config.hermesBackendBaseUrl.replace(/\/+$/, '')}/${inferenceFormat === 'responses' ? 'responses' : 'chat/completions'}`,
+        {
+          method: 'POST',
+          body,
+          signal: controller.signal,
+          headers: {
+            authorization: config.hermesBackendAuthorization || '',
+            'content-type': 'application/json',
+            'x-aglit-model-account-pool-id': codexPool.poolId,
+            ...(sessionId ? { 'x-aglit-session-id': sessionId } : {}),
+          },
+        }
+      );
+      attemptMetrics.upstreamAttempts =
+        Number(upstream.headers.get('x-aglit-upstream-attempts')) || 1;
+      attemptMetrics.routedModel = upstream.headers.get('x-aglit-model-route') || requestedModel;
+      await pipeUpstreamResponse(req, res, upstream, responseMetrics);
+    } catch {
+      if (!res.headersSent && !res.destroyed)
+        json(res, 502, { error: 'Hermes credential backend request failed.' });
+      else if (!res.destroyed) res.destroy();
+    } finally {
+      clearTimeout(timeout);
+      res.off('close', onClose);
+    }
+    return;
+  }
+
   // Model routing stays behind signed dispatch verification and before any
   // Codex-specific reasoning/compaction rewrites or native backend fallback.
   if (requestedModel === GLM_FALLBACK_MODEL) {
-    if (req.method !== 'POST' || rewriteGrokProxyPath(requestPathname) !== '/responses') {
-      json(res, 400, { error: 'GLM fallback supports only Responses inference.' });
+    if (req.method !== 'POST' || !inferenceFormat) {
+      json(res, 400, { error: 'GLM supports Responses and Chat Completions inference.' });
       return;
     }
     const controller = new AbortController();
@@ -5311,10 +5565,15 @@ const handleProxyRequest = async (
         {
           spentUsd: currentGlmFallbackSpentUsd(config),
           spendLimitUsd: resolveGlmFallbackSpendLimitUsd(config.glmFallbackSpendLimitUsd),
-        }
+        },
+        inferenceFormat
       );
       res.setHeader('x-aglit-model-route', GLM_FALLBACK_MODEL);
-      await pipeUpstreamResponse(req, res, upstream, responseMetrics);
+      res.setHeader('x-aglit-routed-provider', 'glm');
+      stickProviderAssignment(runtimeState, codexHomeAffinityKey, 'glm');
+      await pipeUpstreamResponse(req, res, upstream, responseMetrics, {
+        rewriteFunctionCallsToCustomTools: inferenceFormat === 'responses',
+      });
     } catch {
       if (!res.headersSent && !res.destroyed) {
         json(res, 502, { error: 'GLM compatibility service request failed.' });
@@ -5330,6 +5589,7 @@ const handleProxyRequest = async (
 
   let forwardedBody = body;
   if (isCodexResponsesRequest) {
+    forwardedBody = sanitizeCodexResponsesBody(forwardedBody, { preserveNativeTools: true }).body;
     const serviceTierRewriteResult = maybeRewriteFastPriorityServiceTier(forwardedBody, config);
     forwardedBody = serviceTierRewriteResult.body;
     serviceTierRewrite = serviceTierRewriteResult.rewrite;
@@ -5357,22 +5617,74 @@ const handleProxyRequest = async (
 
   const grokHomes = resolveConfiguredGrokHomes(config);
   const grokEnabled = grokHomes.length > 0 || Boolean(config.grokApiKey?.trim());
+  const stickyProvider =
+    config.crossProviderFallbackOwner === 'hermes'
+      ? null
+      : resolveStickyProvider(runtimeState, codexHomeAffinityKey);
+  // Employee model overrides own A/B selection. A healthy Codex request must
+  // never start on another provider solely because of its session hash.
+  const assignedPeer =
+    config.crossProviderFallbackOwner === 'hermes' ? 'codex' : (stickyProvider ?? 'codex');
+  const grokWasExplicitlyRequested = isGrokRequestedModel(requestedModel);
   if (
-    grokEnabled &&
-    isGrokRequestedModel(requestedModel) &&
-    req.method === 'POST' &&
-    isGrokProxyPostPath(requestPathname)
+    stickyProvider === 'glm' ||
+    (!stickyProvider && assignedPeer === 'glm' && !grokWasExplicitlyRequested)
   ) {
-    await handleGrokBackendProxyRequest(
+    const glmWrote = await pipeGlmFallbackResponse(
       req,
       res,
       forwardedBody,
       config,
+      responseMetrics,
+      attemptMetrics,
+      runtimeState
+    );
+    if (glmWrote) {
+      return;
+    }
+  }
+  if (
+    grokEnabled &&
+    (grokWasExplicitlyRequested || stickyProvider === 'grok' || assignedPeer === 'grok') &&
+    req.method === 'POST' &&
+    isGrokProxyPostPath(requestPathname)
+  ) {
+    const grokBody =
+      (stickyProvider === 'grok' || assignedPeer === 'grok') && !grokWasExplicitlyRequested
+        ? rewriteInferenceBodyForFallback(forwardedBody, GROK_FALLBACK_MODEL).body
+        : forwardedBody;
+    const grokWrote = await handleGrokBackendProxyRequest(
+      req,
+      res,
+      grokBody,
+      config,
       runtimeState,
       responseMetrics,
-      attemptMetrics
+      attemptMetrics,
+      {
+        writeFailure: grokWasExplicitlyRequested,
+        affinityKey: codexHomeAffinityKey,
+      }
     );
-    return;
+    if (grokWrote) {
+      return;
+    }
+    if (stickyProvider === 'grok' || assignedPeer === 'grok') {
+      const glmWrote = await pipeGlmFallbackResponse(
+        req,
+        res,
+        forwardedBody,
+        config,
+        responseMetrics,
+        attemptMetrics,
+        runtimeState
+      );
+      if (glmWrote) {
+        return;
+      }
+    } else {
+      return;
+    }
   }
 
   if (config.backend === 'codex' && isNativeCodexRelayPath(requestPathname)) {
@@ -5476,6 +5788,8 @@ export const createModelProxyServer = (config: ServiceConfig) => {
     activeCodexHomeIndex: 0,
     activeCodexHomeIndexesByPool: new Map(),
     nextCodexHomeIndexesByPool: new Map(),
+    stickyHomesByAffinity: new Map(),
+    stickyProviderByAffinity: new Map(),
     codexHomeFailures: new Map(),
     responsesContinuations: new Map(),
     responsesTransportBodies: new Map(),
@@ -5518,6 +5832,8 @@ export const createModelProxyHttp2Server = (config: ServiceConfig) => {
     activeCodexHomeIndex: 0,
     activeCodexHomeIndexesByPool: new Map(),
     nextCodexHomeIndexesByPool: new Map(),
+    stickyHomesByAffinity: new Map(),
+    stickyProviderByAffinity: new Map(),
     codexHomeFailures: new Map(),
     responsesContinuations: new Map(),
     responsesTransportBodies: new Map(),
@@ -5554,6 +5870,30 @@ export const createModelProxyHttp2Server = (config: ServiceConfig) => {
 };
 
 export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): ServiceConfig => {
+  const hermesBackendBaseUrl = env.MODEL_PROXY_HERMES_BACKEND_BASE_URL?.trim();
+  const hermesKeyFile = env.MODEL_PROXY_HERMES_BACKEND_KEY_FILE?.trim();
+  let hermesBackendAuthorization: string | undefined;
+  if (hermesBackendBaseUrl || hermesKeyFile) {
+    if (!hermesBackendBaseUrl || !hermesKeyFile) {
+      throw new Error('Hermes backend requires both a loopback URL and a private key file');
+    }
+    const endpoint = new URL(hermesBackendBaseUrl);
+    if (
+      endpoint.protocol !== 'http:' ||
+      !['127.0.0.1', '[::1]'].includes(endpoint.hostname) ||
+      endpoint.username ||
+      endpoint.password
+    ) {
+      throw new Error('Hermes credential backend must use a loopback HTTP URL');
+    }
+    const keyStat = lstatSync(hermesKeyFile);
+    if (!keyStat.isFile() || (keyStat.mode & 0o077) !== 0) {
+      throw new Error('Hermes backend key file must be a regular owner-only file');
+    }
+    const key = readFileSync(hermesKeyFile, 'utf8').trim();
+    if (!key) throw new Error('Hermes backend key file is empty');
+    hermesBackendAuthorization = `Bearer ${key}`;
+  }
   let glmFallbackApiKey = env.MODEL_PROXY_GLM_FALLBACK_API_KEY?.trim() || null;
   if (env.MODEL_PROXY_GLM_FALLBACK_API_KEY_FILE?.trim()) {
     try {
@@ -5570,7 +5910,7 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
   }
   const backend = env.MODEL_PROXY_BACKEND === 'codex' ? 'codex' : 'proxy';
   const upstreamBaseUrl = env.MODEL_PROXY_UPSTREAM_BASE_URL?.trim() || null;
-  if (backend === 'proxy' && !upstreamBaseUrl) {
+  if (backend === 'proxy' && !upstreamBaseUrl && !env.MODEL_PROXY_HERMES_BACKEND_BASE_URL?.trim()) {
     throw new Error('MODEL_PROXY_UPSTREAM_BASE_URL is required when MODEL_PROXY_BACKEND is proxy.');
   }
   const hourlyTokenLimit = Number.parseInt(env.MODEL_PROXY_HOURLY_TOKEN_LIMIT || '', 10);
@@ -5614,6 +5954,10 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
   );
 
   return {
+    hermesBackendBaseUrl,
+    hermesBackendAuthorization,
+    crossProviderFallbackOwner:
+      env.MODEL_PROXY_CROSS_PROVIDER_FALLBACK_OWNER === 'hermes' ? 'hermes' : 'proxy',
     host: env.MODEL_PROXY_HOST?.trim() || DEFAULT_HOST,
     port: Number.parseInt(env.MODEL_PROXY_PORT || String(DEFAULT_PORT), 10),
     http2Port: Number.parseInt(env.MODEL_PROXY_HTTP2_PORT || String(DEFAULT_HTTP2_PORT), 10),

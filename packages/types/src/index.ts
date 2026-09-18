@@ -28,6 +28,10 @@ export {
   isAglitRouteTarget,
   sanitizeAglitRouteTargets,
   getAglitRouteTargets,
+  HARNESS_IDS,
+  DEFAULT_HARNESS_ID,
+  isHarnessId,
+  resolveHarnessId,
   getProviderLogoFile,
   normalizeProviderInput,
   normalizeProviderReasoningEffort,
@@ -46,6 +50,9 @@ export {
 } from './provider-types';
 export type {
   AglitRouteTarget,
+  HarnessId,
+  WorkspaceHarnessConfig,
+  HarnessModelPolicy,
   ProviderReasoningEffort,
   ProviderModelInfo,
   TTSProvider,
@@ -272,6 +279,9 @@ export type {
   ToolEventType,
   ToolSSEEvent,
 } from './tool-types';
+
+export { IC_TOOL_ACTIONS, MANAGER_TOOL_ACTIONS, resolveOrgRole, getRoleToolActions } from './roles';
+export type { OrgRole } from './roles';
 
 export {
   FINALIZE_TOOL_ID,

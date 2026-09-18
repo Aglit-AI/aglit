@@ -171,14 +171,14 @@ path after authenticated scope discovery:
 / or /devices
   -> first authorized device
   -> first authorized workspace
-  -> /devices/:deviceId/workspaces/:workspaceId/chats
+  -> /employees/:deviceId/chats
 
 /devices/:deviceId
   -> first authorized workspace on that device
-  -> /devices/:deviceId/workspaces/:workspaceId/chats
+  -> /employees/:deviceId/chats
 
 /devices/:deviceId/workspaces/:workspaceId
-  -> /devices/:deviceId/workspaces/:workspaceId/chats
+  -> /employees/:deviceId/chats
 ```
 
 The suffix-less device and workspace routes remain OpenAPI-declared static-shell entry points only;

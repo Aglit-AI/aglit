@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const net = require('node:net');
 const { execFileSync, spawn } = require('node:child_process');
 const { ISOLATED_DEV_PORTS } = require('../../../desktop-app/scripts/dev-user-data');
 const FIRST_DEV_PORT = Number(ISOLATED_DEV_PORTS.SERVER_PORT);
@@ -145,6 +146,24 @@ function registerDevelopmentSquad(config, registry, packageDir, persistPath) {
   }
 }
 
+async function assertDevelopmentSquadForwardPortsAvailable(config) {
+  for (const target of config.devices.filter(entry => entry.ssh)) {
+    const port = Number(new URL(target.origin).port);
+    await new Promise((resolve, reject) => {
+      const server = net.createServer();
+      server.once('error', error =>
+        reject(
+          new Error(
+            `Development forward for ${target.deviceId} cannot bind 127.0.0.1:${port}: ${error.code}. ` +
+              'Choose a free forwarding port or reuse its known owner; no existing process was stopped.'
+          )
+        )
+      );
+      server.listen(port, '127.0.0.1', () => server.close(resolve));
+    });
+  }
+}
+
 function startDevelopmentSquadTransports(config, publicApiPort, webProxyPort) {
   const children = new Set();
   let stopped = false;
@@ -192,5 +211,6 @@ function startDevelopmentSquadTransports(config, publicApiPort, webProxyPort) {
 module.exports = {
   readDevelopmentSquad,
   registerDevelopmentSquad,
+  assertDevelopmentSquadForwardPortsAvailable,
   startDevelopmentSquadTransports,
 };

@@ -2,12 +2,10 @@ const LATEST_NOTIFICATION_URL = '/api/users/me/push/notifications/latest';
 const DEFAULT_ICON_URL = '/logo-icon.png';
 
 const buildScopedChatUrl = (deviceId, workspaceId, sessionId, search = '') => {
-  if (!deviceId || !workspaceId || !sessionId) {
+  if (!deviceId || !sessionId) {
     return '';
   }
-  return `/devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(
-    workspaceId
-  )}/chats/${encodeURIComponent(sessionId)}${search}`;
+  return `/employees/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}${search}`;
 };
 
 const buildNotificationUrl = data => {
@@ -87,7 +85,7 @@ const parsePushNotification = event => {
           ? payload.data.createdAt
           : typeof payload.createdAt === 'string' && payload.createdAt.trim()
             ? payload.createdAt
-          : new Date().toISOString(),
+            : new Date().toISOString(),
     };
   } catch (error) {
     console.warn('[AglitWebPush] Failed to parse push payload', error);
@@ -122,8 +120,8 @@ self.addEventListener('push', event => {
         const pushedEventId = pushedNotification?.data?.eventId;
         // The user-global latest record may belong to another concurrent chat.
         // Never replace a canonical event with an unrelated newer notification.
-        notification = pushedEventId && latest?.data?.eventId !== pushedEventId
-          ? pushedNotification : latest;
+        notification =
+          pushedEventId && latest?.data?.eventId !== pushedEventId ? pushedNotification : latest;
       } catch (error) {
         console.warn('[AglitWebPush] Failed to fetch latest notification', error);
       }

@@ -492,6 +492,14 @@ export class SystemSettingsService {
         const val = updates.providerSettings.chatModel;
         ps.chatModel = typeof val === 'string' ? val : undefined;
       }
+      if ('aglitRoutedProvider' in updates.providerSettings) {
+        const val = updates.providerSettings.aglitRoutedProvider;
+        ps.aglitRoutedProvider = typeof val === 'string' ? (val as Provider) : undefined;
+      }
+      if ('aglitRoutedModel' in updates.providerSettings) {
+        const val = updates.providerSettings.aglitRoutedModel;
+        ps.aglitRoutedModel = typeof val === 'string' ? val : undefined;
+      }
       if ('aglitRouteTargets' in updates.providerSettings) {
         const val = updates.providerSettings.aglitRouteTargets;
         ps.aglitRouteTargets = Array.isArray(val) ? sanitizeAglitRouteTargets(val) : undefined;

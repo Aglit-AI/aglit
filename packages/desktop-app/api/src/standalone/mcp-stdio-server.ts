@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { assertLongHorizonRoleCall } from '../services/harness/long-horizon-hermes/role-policy';
 
 /**
  * Standalone MCP Server for Claude Desktop Integration
@@ -15,6 +16,7 @@ import {
   resolveLocalSdkConfigPath,
 } from '@aglit-ai/sdk';
 import type { AgentToolContext, ExtendedJSONSchema, P1Agent_GetOutput } from '@aglit-ai/types';
+import { getRoleToolActions, resolveOrgRole } from '../../../../types/src/roles';
 import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types/tool-types';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -42,8 +44,12 @@ import { isMcpHttpHealthReady, readPublishedMcpHttpPort } from './mcp-http-disco
 import { normalizeMcpBusinessOutput } from './mcp-tool-business-output';
 import {
   applyAlwaysAllowedActionsForTool,
+  EXPANDED_TOOL_ACTION_SEPARATOR,
   filterInputSchemaByAllowedActions,
+  listSchemaActionNames,
+  parseExpandedToolName,
   resolveAllowedActionsFromToolContexts,
+  unwrapSingletonActionSchema,
 } from '../utils/tool-action-allowlist';
 import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates';
 import {
@@ -604,6 +610,7 @@ let agentVersion: string | undefined;
 let sessionPath: string | undefined;
 let sessionIdArg: string | undefined;
 let useDesktopApprovals = false;
+let compressedTools = false;
 
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--agent-id' && i + 1 < args.length) {
@@ -616,11 +623,14 @@ for (let i = 0; i < args.length; i++) {
     sessionIdArg = args[i + 1];
   } else if (args[i] === '--use-desktop-approvals') {
     useDesktopApprovals = true;
+  } else if (args[i] === '--compressed-tools' && i + 1 < args.length) {
+    compressedTools = args[i + 1] !== 'false';
+    i += 1;
   }
 }
 
 process.stderr.write(
-  `🔵 [MCP Stdio] Parsed args - Agent: ${agentId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}, UseDesktopApprovals: ${useDesktopApprovals}\n`
+  `🔵 [MCP Stdio] Parsed args - Agent: ${agentId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}, UseDesktopApprovals: ${useDesktopApprovals}, CompressedTools: ${compressedTools}\n`
 );
 
 const resolveApiBase = (): URL => {
@@ -1181,7 +1191,7 @@ function setupMCPHandlers(server: Server) {
         `🛡️  [MCP Stdio] Tool approval mode for descriptors: ${toolApprovalMode}\n`
       );
 
-      const tools = toolIds.map((stableId: string, index: number) => {
+      const tools = toolIds.flatMap((stableId: string, index: number) => {
         // Type context as Partial<AgentToolContext> for proper property access
         const context: Partial<AgentToolContext> = toolContexts[stableId] || {};
         const defaultContext: Partial<AgentToolContext> = toolContexts.__default__ || {};
@@ -1232,8 +1242,17 @@ function setupMCPHandlers(server: Server) {
           } as any);
         const allowedActions = applyAlwaysAllowedActionsForTool(
           stableId,
-          resolveAllowedActionsFromToolContexts(context, defaultContext)
+          resolveAllowedActionsFromToolContexts(context, defaultContext) ??
+            getRoleToolActions(
+              resolveOrgRole({
+                orgRole: (cachedAgentConfig as { orgRole?: string | null } | null)?.orgRole,
+              }),
+              stableId
+            )
         );
+        if (Array.isArray(allowedActions) && allowedActions.length === 0) {
+          return [];
+        }
         const propertiesByAction = toolMetadata?.propertiesByAction;
         const actionFilteredSchema =
           allowedActions !== null
@@ -1242,7 +1261,7 @@ function setupMCPHandlers(server: Server) {
               })
             : baseSchema;
         // For AI-facing schemas, add x_aglit_ai framework parameters and require key fields.
-        const inputSchema = addFrameworkParamsToSchema(actionFilteredSchema, {
+        const frameworkParams = {
           reasonDescription:
             stringReason && stringReason.toLowerCase() !== 'required'
               ? stringReason
@@ -1251,23 +1270,56 @@ function setupMCPHandlers(server: Server) {
                 : undefined,
           includeApprovalRequest: true,
           requiredParams: effectiveRequiresApproval
-            ? ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request']
-            : ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score'],
-        });
-        // Removed per-tool logging to reduce overhead
-
-        return {
-          name: sanitizedName,
+            ? ['x_aglit_ai_tool_reason', 'x_aglit_ai_approval_request']
+            : ['x_aglit_ai_tool_reason'],
+        };
+        const inputSchema = addFrameworkParamsToSchema(actionFilteredSchema, frameworkParams);
+        const descriptor = {
           description: decoratedDescription,
-          inputSchema,
           metadata: {
             ...(toolMetadata?.metadata || {}),
             requires_approval: effectiveRequiresApproval,
           },
         };
+        const actionNames = compressedTools ? [] : listSchemaActionNames(actionFilteredSchema);
+        if (!compressedTools && actionNames.length > 1) {
+          return actionNames.map(action => {
+            const actionSchema = unwrapSingletonActionSchema(
+              filterInputSchemaByAllowedActions(baseSchema, [action], { propertiesByAction })
+            );
+            const expandedName = registerToolAlias(
+              `${stableId}${EXPANDED_TOOL_ACTION_SEPARATOR}${action}`
+            );
+            toolRequiresApprovalMap.set(expandedName, effectiveRequiresApproval);
+            const outputSchema = unwrapSingletonActionSchema(
+              filterInputSchemaByAllowedActions(
+                (toolMetadata?.outputSchema as Record<string, unknown> | undefined) ?? undefined,
+                [action]
+              )
+            );
+            return {
+              name: expandedName,
+              description: `${decoratedDescription} Action: ${action}.`,
+              inputSchema: addFrameworkParamsToSchema(actionSchema ?? {}, frameworkParams),
+              ...(outputSchema ? { outputSchema } : {}),
+              metadata: descriptor.metadata,
+            };
+          });
+        }
+
+        return [
+          {
+            name: sanitizedName,
+            description: decoratedDescription,
+            inputSchema,
+            metadata: descriptor.metadata,
+          },
+        ];
       });
 
-      process.stderr.write(`✅ [MCP Stdio] Retrieved ${tools.length} tools for agent ${agentId}\n`);
+      process.stderr.write(
+        `✅ [MCP Stdio] Retrieved ${tools.length} tools for agent ${agentId} compressed=${compressedTools} names=${tools.map((tool: { name?: string }) => tool.name).join(',')}\n`
+      );
       logVerbatimToolSchemas(
         tools.map(tool => ({
           name: tool.name,
@@ -1294,8 +1346,14 @@ function setupMCPHandlers(server: Server) {
     return runWithSessionId(mcpSessionId, async () => {
       try {
         const aliasName = request.params.name;
-        const toolId = resolveOriginalToolName(aliasName);
-        const args = request.params.arguments || {};
+        const resolvedName = resolveOriginalToolName(aliasName);
+        const expanded = parseExpandedToolName(resolvedName) ?? parseExpandedToolName(aliasName);
+        const toolId = expanded?.toolId ?? resolvedName;
+        const args = { ...(request.params.arguments || {}) };
+        if (expanded && (typeof args.action !== 'string' || !args.action.trim())) {
+          args.action = expanded.action;
+        }
+        assertLongHorizonRoleCall(process.env.AGLIT_LONG_HORIZON_ROLE, toolId, args);
         const buildFriendlyReason = (toolName: string, toolArgs: Record<string, any>): string => {
           const action = typeof toolArgs.action === 'string' ? toolArgs.action.toLowerCase() : '';
           const normalized = toolName.toLowerCase();

@@ -61,9 +61,6 @@ $defs:
       agent_id:
         type: string
         description: Agent id.
-      workspace_id:
-        type: string
-        description: Workspace id to associate with newly-created chat tasks.
       session_id:
         type: string
         description: Session id (omit for new).

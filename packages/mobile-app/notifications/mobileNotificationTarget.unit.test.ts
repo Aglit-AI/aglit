@@ -11,7 +11,7 @@ import {
 } from './mobileNotificationTarget';
 
 test('preserves an explicit notification deep link without additional context', () => {
-  const deepLink = 'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1';
+  const deepLink = 'aglit-ai://employees/device-1/chats/session-1';
   assert.equal(buildMobileNotificationDeepLink({ deepLink, sessionId: 'ignored' }), deepLink);
 });
 
@@ -23,7 +23,7 @@ test('canonicalizes a legacy session link with explicit remote scope', () => {
       workspaceId: 'workspace-1',
       proofImageUrl: '/session-assets/agent-1/session-1/proof.png',
     }),
-    'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1?mode=chat&audit=1'
+    'aglit-ai://employees/device-1/chats/session-1?mode=chat&audit=1'
   );
 });
 
@@ -35,27 +35,27 @@ test('builds a scoped chat deep link from notification context', () => {
       deviceId: 'device 1',
       workspaceId: 'workspace/1',
     }),
-    'aglit-ai://devices/device%201/workspaces/workspace%2F1/chats/session%2F1'
+    'aglit-ai://employees/device%201/chats/session%2F1'
   );
 });
 
 test('opens an explicit scoped proof notification in audit mode', () => {
   assert.equal(
     buildMobileNotificationDeepLink({
-      deepLink: 'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1',
+      deepLink: 'aglit-ai://employees/device-1/chats/session-1',
       proofImageUrl: '/session-assets/agent-1/session-1/proof.png',
     }),
-    'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1?audit=1'
+    'aglit-ai://employees/device-1/chats/session-1?audit=1'
   );
 });
 
 test('does not infer proof agent from a mismatched session asset', () => {
   assert.equal(
     buildMobileNotificationDeepLink({
-      deepLink: 'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1',
+      deepLink: 'aglit-ai://employees/device-1/chats/session-1',
       proofImageUrl: '/session-assets/agent-1/session-2/proof.png',
     }),
-    'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1?audit=1'
+    'aglit-ai://employees/device-1/chats/session-1?audit=1'
   );
 });
 

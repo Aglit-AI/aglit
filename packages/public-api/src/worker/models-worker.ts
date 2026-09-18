@@ -69,6 +69,40 @@ const MODEL_WORKER_MAX_ATTEMPTS = 5;
 // accepted the POST, and replaying it can duplicate generation work and quota.
 const TRANSIENT_MODEL_WORKER_STATUSES = new Set([502, 503, 521, 522, 523]);
 const MODEL_WORKER_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000] as const;
+const MODEL_ALLOWLIST_CACHE_TTL_MS = 60_000;
+const MODEL_ALLOWLIST_CACHE_MAX_ENTRIES = 256;
+
+type ModelAllowlistCacheEntry = { value: unknown; cachedAt: number };
+const modelAllowlistCache = new Map<string, ModelAllowlistCacheEntry>();
+
+const readCachedAllowlistJson = async <T>(
+  kv: KVNamespace | undefined,
+  key: string
+): Promise<T | null> => {
+  const now = Date.now();
+  const cached = modelAllowlistCache.get(key);
+  if (cached && now - cached.cachedAt <= MODEL_ALLOWLIST_CACHE_TTL_MS) {
+    return cached.value as T | null;
+  }
+  const value = kv ? await kv.get<T>(key, { type: 'json' }) : null;
+  modelAllowlistCache.delete(key);
+  modelAllowlistCache.set(key, { value, cachedAt: now });
+  while (modelAllowlistCache.size > MODEL_ALLOWLIST_CACHE_MAX_ENTRIES) {
+    const oldestKey = modelAllowlistCache.keys().next().value as string | undefined;
+    if (!oldestKey) break;
+    modelAllowlistCache.delete(oldestKey);
+  }
+  return value;
+};
+
+export const shouldRetryTransientModelWorkerAttempt = (
+  method: string,
+  attempt: number,
+  maxAttempts: number,
+  transient: boolean
+): boolean =>
+  Boolean(transient) && attempt < maxAttempts && (method === 'GET' || method === 'HEAD');
+
 let workerIdentityPrivateKeyPromise: Promise<CryptoKey> | null = null;
 let workerIdentityPrivateKeyMaterial: string | null = null;
 type GeneratedWorkspaceCompany = {
@@ -257,12 +291,10 @@ const resolveAllowlistRecord = async (
   }
   const modelProxyDeviceId = user?.deviceId?.trim().toLowerCase();
   if (modelProxyDeviceId) {
-    const deviceRecord = c.env.MODEL_COMPANY_ALLOWLIST
-      ? await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelDeviceAllowlistRecord>(
-          `device:${modelProxyDeviceId}`,
-          { type: 'json' }
-        )
-      : null;
+    const deviceRecord = await readCachedAllowlistJson<ModelDeviceAllowlistRecord>(
+      c.env.MODEL_COMPANY_ALLOWLIST,
+      `device:${modelProxyDeviceId}`
+    );
     const firstCompany = Array.isArray(deviceRecord?.companies)
       ? deviceRecord.companies.find(company => company?.id)
       : null;
@@ -292,12 +324,10 @@ const resolveAllowlistRecord = async (
 
   const normalizedEmail = user.email.trim().toLowerCase();
 
-  const demoAccountRecord = c.env.MODEL_COMPANY_ALLOWLIST
-    ? await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelDemoAccountAllowlistRecord>(
-        `demo-account:${normalizedEmail}`,
-        { type: 'json' }
-      )
-    : null;
+  const demoAccountRecord = await readCachedAllowlistJson<ModelDemoAccountAllowlistRecord>(
+    c.env.MODEL_COMPANY_ALLOWLIST,
+    `demo-account:${normalizedEmail}`
+  );
   if (demoAccountRecord?.company?.id && demoAccountRecord?.tier) {
     return {
       user,
@@ -307,11 +337,10 @@ const resolveAllowlistRecord = async (
     };
   }
 
-  const record = c.env.MODEL_COMPANY_ALLOWLIST
-    ? await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelCompanyAllowlistRecord>(`company:${domain}`, {
-        type: 'json',
-      })
-    : null;
+  const record = await readCachedAllowlistJson<ModelCompanyAllowlistRecord>(
+    c.env.MODEL_COMPANY_ALLOWLIST,
+    `company:${domain}`
+  );
   if (record?.company?.id && record?.tier) {
     return {
       user,
@@ -522,7 +551,16 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
         hasResolveOverride: Boolean(resolveOverride),
       });
       const transientResponse = await isTransientModelWorkerResponse(upstream);
-      if (!transientResponse || attempt >= MODEL_WORKER_MAX_ATTEMPTS) break;
+      if (
+        !shouldRetryTransientModelWorkerAttempt(
+          c.req.method,
+          attempt,
+          MODEL_WORKER_MAX_ATTEMPTS,
+          transientResponse
+        )
+      ) {
+        break;
+      }
       console.warn('[ModelsWorker] Retrying transient model worker response', {
         dispatchId,
         attempt,
@@ -550,7 +588,14 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
               }
             : String(error),
       });
-      if (attempt >= MODEL_WORKER_MAX_ATTEMPTS) {
+      if (
+        !shouldRetryTransientModelWorkerAttempt(
+          c.req.method,
+          attempt,
+          MODEL_WORKER_MAX_ATTEMPTS,
+          true
+        )
+      ) {
         return proxyError(503, 'model_worker_unreachable', 'Aglit model worker is unreachable.');
       }
       await new Promise(resolve =>

@@ -83,6 +83,37 @@ describe('AuthorizationService', () => {
     await expect(service.validateSession(cookieValue)).resolves.toBeNull();
   });
 
+  it('rejects a stolen HMAC cookie after logout even if another isolate cached the session', async () => {
+    const user = { id: 'user-1', email: 'user@example.com' } as User;
+    const session = await service.createSession(user);
+    const cookieValue = service.toSessionCookieValue(session);
+    const store = new Map<string, string>();
+    const previousCaches = (globalThis as { caches?: unknown }).caches;
+    (globalThis as unknown as { caches?: { default: unknown } }).caches = {
+      default: {
+        match: async (request: Request) => {
+          const value = store.get(new URL(request.url).pathname);
+          return value == null ? undefined : new Response(value);
+        },
+        put: async (request: Request, response: Response) => {
+          store.set(new URL(request.url).pathname, await response.text());
+        },
+        delete: async (request: Request) => store.delete(new URL(request.url).pathname),
+      },
+    };
+    try {
+      await service.validateSession(cookieValue);
+      await service.invalidateSession(session.sessionId);
+      await expect(service.validateSession(cookieValue)).resolves.toBeNull();
+    } finally {
+      if (previousCaches === undefined) {
+        delete (globalThis as { caches?: unknown }).caches;
+      } else {
+        (globalThis as { caches?: unknown }).caches = previousCaches;
+      }
+    }
+  });
+
   it('revokes HMAC cookies when logout receives the signed cookie value', async () => {
     const user = { id: 'user-1', email: 'user@example.com' } as User;
     const session = await service.createSession(user);
@@ -111,6 +142,43 @@ describe('AuthorizationService', () => {
     });
   });
 
+  it('skips origin revoke KV when the shared Cache API already has a not-revoked entry', async () => {
+    const user = { id: 'user-1', email: 'user@example.com' } as User;
+    const session = await service.createSession(user);
+    const cookieValue = service.toSessionCookieValue(session);
+    const store = new Map<string, string>();
+    const previousCaches = (globalThis as { caches?: unknown }).caches;
+    (globalThis as unknown as { caches?: { default: unknown } }).caches = {
+      default: {
+        match: async (request: Request) => {
+          const value = store.get(new URL(request.url).pathname);
+          return value == null ? undefined : new Response(value);
+        },
+        put: async (request: Request, response: Response) => {
+          store.set(new URL(request.url).pathname, await response.text());
+        },
+        delete: async (request: Request) => store.delete(new URL(request.url).pathname),
+      },
+    };
+    try {
+      const writerKv = createInMemoryKV();
+      const writer = new AuthorizationService(writerKv as any, { sessionSigningKey: signingKey });
+      await writer.validateSession(cookieValue);
+      const readerKv = createInMemoryKV();
+      const reader = new AuthorizationService(readerKv as any, { sessionSigningKey: signingKey });
+      const getSpy = jest.spyOn(readerKv, 'get');
+      const validated = await reader.validateSession(cookieValue);
+      expect(validated?.userId).toBe('user-1');
+      expect(getSpy).not.toHaveBeenCalled();
+    } finally {
+      if (previousCaches === undefined) {
+        delete (globalThis as { caches?: unknown }).caches;
+      } else {
+        (globalThis as { caches?: unknown }).caches = previousCaches;
+      }
+    }
+  });
+
   it('reuses the isolate session cache for repeated validations', async () => {
     const user = { id: 'user-1', email: 'user@example.com' } as User;
     const session = await service.createSession(user);
@@ -120,7 +188,9 @@ describe('AuthorizationService', () => {
     const validated = await service.validateSession(cookieValue);
 
     expect(validated?.userId).toBe('user-1');
-    expect(getSpy).not.toHaveBeenCalled();
+    expect(getSpy.mock.calls.every(([key]) => String(key).startsWith('session-revoke:'))).toBe(
+      true
+    );
   });
 
   it('surfaces revoke-store failures when the caller requires an authoritative result', async () => {

@@ -12,6 +12,7 @@ import { container } from 'tsyringe';
 import registeredDeviceCatalogSource from '../../../../public-api/src/worker/registered-device-catalog.json';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { resolveAssignedDeviceConnection } from '../services/devices/registered-device-service';
+import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -610,7 +611,7 @@ function extractScopedRemoteBrowserRouteIds(value: string): {
 } {
   const [withoutQuery] = value.split('?');
   const [pathname] = (withoutQuery ?? value).split('#');
-  const match = pathname.match(/^\/devices\/([^/?#]+)(?:\/workspaces\/([^/?#]+))?(?:\/|$)/);
+  const match = pathname.match(/^\/employees\/([^/?#]+)(?:\/|$)/);
   if (!match?.[1]) {
     return { deviceId: null, workspaceId: null };
   }
@@ -636,7 +637,7 @@ function extractScopedRemoteBrowserRouteIds(value: string): {
 
   return {
     deviceId: decodePathSegment(match[1]),
-    workspaceId: normalizeWorkspaceId(decodePathSegment(match[2])),
+    workspaceId: null,
   };
 }
 
@@ -2157,6 +2158,18 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       // is an implementation detail under this consolidated entry point.
       const nextWithRegisteredDeviceScope: NextFunction = async error => {
         if (error) return next(error);
+        if (
+          mode === 'remote' &&
+          req.remoteUser?.email &&
+          requestedDeviceId &&
+          !requestedWorkspaceId
+        ) {
+          const employeeScope = await resolveKeyBoundEmployeeScope(
+            container.resolve(FileStorageManager),
+            requestedDeviceId
+          );
+          requestedWorkspaceId = employeeScope?.workspaceId ?? null;
+        }
         const chatScopeMatch =
           req.method === 'GET' ? /^\/chats\/([^/]+)(?:\/|$)/.exec(normalizedSecurityPath) : null;
         if (mode === 'remote' && chatScopeMatch && agentId) {

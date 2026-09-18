@@ -7,11 +7,13 @@ import * as path from 'path';
 import { PathManager } from '../../../utils/path-manager';
 import {
   applyGrokAglitProxyProcessEnv,
+  extractExhaustedGrokGatewayFailureFromUnifiedLog,
   extractGrokGatewayFailure,
   extractGrokGatewayFailureFromUnifiedLog,
   extractGrokNativeSessionIdFromEvent,
   extractLatestGrokSessionId,
   parseGrokApiErrorStatus,
+  parseGrokUnifiedInferenceRetry,
   GrokAdapter,
 } from './grok-adapter';
 
@@ -684,6 +686,26 @@ describe('GrokAdapter', () => {
       },
     });
     expect(extractGrokGatewayFailureFromUnifiedLog(line)).toContain('502');
+    expect(extractExhaustedGrokGatewayFailureFromUnifiedLog(line)).toBeNull();
+    expect(parseGrokUnifiedInferenceRetry(line)).toMatchObject({
+      attempt: 1,
+      maxRetries: 15,
+      retriesExhausted: false,
+    });
+    expect(
+      extractExhaustedGrokGatewayFailureFromUnifiedLog(
+        JSON.stringify({
+          msg: 'shell.turn.inference_retry',
+          ctx: {
+            attempt: 15,
+            max_retries: 15,
+            kind: 'api',
+            reason:
+              'API error (status 502 Bad Gateway): Grok is temporarily unavailable. Please try again in a moment. (HTTP 502).',
+          },
+        })
+      )
+    ).toContain('502');
     expect(
       extractGrokGatewayFailureFromUnifiedLog(
         JSON.stringify({ msg: 'shell.turn.inference_start', ctx: { loop_index: 1 } })
@@ -700,7 +722,7 @@ describe('GrokAdapter', () => {
     ).toBeNull();
   });
 
-  it('aborts a live Grok turn when unified.jsonl records an in-process 502 retry', async () => {
+  it('lets Grok retry in-process 502s and only aborts after retries are exhausted', async () => {
     const sessionPath = makeTempDir('grok-unified-502-');
     const logPath = path.join(sessionPath, '.grok-home', 'logs', 'unified.jsonl');
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
@@ -733,6 +755,8 @@ describe('GrokAdapter', () => {
       `${JSON.stringify({
         msg: 'shell.turn.inference_retry',
         ctx: {
+          attempt: 1,
+          max_retries: 15,
           kind: 'api',
           reason:
             'API error (status 502 Bad Gateway): Grok is temporarily unavailable. Please try again in a moment. (HTTP 502).',
@@ -741,13 +765,30 @@ describe('GrokAdapter', () => {
     );
 
     await new Promise(resolve => setTimeout(resolve, 400));
+    expect(aborts).toEqual([]);
+    expect(writes.some(write => write.type === 'provider_error')).toBe(false);
+
+    fs.appendFileSync(
+      logPath,
+      `${JSON.stringify({
+        msg: 'shell.turn.inference_retry',
+        ctx: {
+          attempt: 15,
+          max_retries: 15,
+          kind: 'api',
+          reason:
+            'API error (status 502 Bad Gateway): Grok is temporarily unavailable. Please try again in a moment. (HTTP 502).',
+        },
+      })}\n`
+    );
+    await new Promise(resolve => setTimeout(resolve, 400));
     expect(aborts).toEqual(['grok_gateway']);
     expect(writes.some(write => write.type === 'provider_error')).toBe(true);
     adapter.handleProcessExit(context);
     fs.rmSync(sessionPath, { recursive: true, force: true });
   });
 
-  it('aborts a live Grok turn on gateway 502 and reports the failure on exit', () => {
+  it('does not abort a live Grok turn on the first gateway 502; reports it if the process exits empty', () => {
     const adapter = new GrokAdapter();
     const writes: Array<Record<string, unknown>> = [];
     const aborts: string[] = [];
@@ -779,8 +820,8 @@ describe('GrokAdapter', () => {
       context
     );
 
-    expect(writes.some(write => write.type === 'provider_error')).toBe(true);
-    expect(aborts).toEqual(['grok_gateway']);
+    expect(writes.some(write => write.type === 'provider_error')).toBe(false);
+    expect(aborts).toEqual([]);
 
     context.exitSignal = 'SIGTERM';
     const exitResult = adapter.handleProcessExit(context);

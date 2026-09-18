@@ -25,7 +25,7 @@ x-aglit-public-api-client:
     - /api/models/
     - /api/subdomains/
     - /api/subscriptions/
-    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/
+    - /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/
   includeExact:
     - /api/demo-requests
   exclude:
@@ -43,19 +43,13 @@ x-aglit-public-api-client:
     - /api/users/auth/email/request-code
     - /api/users/auth/email/verify-code
 paths:
-  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions:
+  /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/sessions:
     post:
       operationId: create_remote_desktop_realtime_session
       summary: Create a device desktop-stream Cloudflare Realtime SFU session
       description: Authenticates viewers against device access and publishers with the managed-device request signature, then creates a deviceId + streamId Cloudflare Realtime peer session without exposing Cloudflare credentials. Workspace, chat, and agent route values are UI/orchestration context only.
       parameters:
-        - name: deviceId
-          in: path
-          required: true
-          schema:
-            type: string
-            minLength: 1
-        - name: workspaceId
+        - name: employeeId
           in: path
           required: true
           schema:
@@ -110,14 +104,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
-  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}:
+  /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}:
     delete:
       operationId: close_remote_desktop_realtime_session
       summary: Close a scoped Cloudflare Realtime SFU session
       description: Authenticates the exact stored viewer or managed-device publisher session, closes its provider tracks and data channels, and removes its scoped session indexes.
       parameters:
-        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
-        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopEmployeeId'
+
         - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
         - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
       responses:
@@ -157,13 +151,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
-  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/tracks:
+  /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/tracks:
     post:
       operationId: add_remote_desktop_realtime_tracks
       summary: Publish or subscribe scoped Cloudflare Realtime SFU tracks
       parameters:
-        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
-        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopEmployeeId'
+
         - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
         - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
       requestBody:
@@ -209,73 +203,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
-  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/publisher-heartbeat:
-    put:
-      operationId: heartbeat_remote_desktop_realtime_publisher
-      summary: Confirm that a managed publisher has a connected media peer
-      description: Renews a short source-discovery lease only after the signed managed publisher has connected its media peer. A registered track without this lease is never exposed to viewers.
-      parameters:
-        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
-        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
-        - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
-        - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required:
-                - videoTrackName
-              properties:
-                videoTrackName:
-                  type: string
-                  minLength: 1
-      responses:
-        '200':
-          description: Publisher source lease renewed.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RemoteDesktopRealtimePublisherHeartbeatResponse'
-        '400':
-          description: Invalid publisher heartbeat request.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicApiErrorResponse'
-        '401':
-          description: Managed-device authentication is required.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicApiErrorResponse'
-        '403':
-          description: Session scope is not an authorized managed publisher.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicApiErrorResponse'
-        '404':
-          description: Scoped publisher session not found.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicApiErrorResponse'
-        '409':
-          description: Publisher video track is not ready for leasing.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicApiErrorResponse'
-  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/renegotiate:
+  /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/renegotiate:
     put:
       operationId: renegotiate_remote_desktop_realtime_session
       summary: Complete Cloudflare Realtime SFU renegotiation
       parameters:
-        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
-        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopEmployeeId'
+
         - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
         - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
       requestBody:
@@ -321,13 +255,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
-  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/tracks/close:
+  /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/tracks/close:
     put:
       operationId: close_remote_desktop_realtime_tracks
       summary: Close tracks in a scoped Cloudflare Realtime SFU session
       parameters:
-        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
-        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopEmployeeId'
+
         - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
         - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
       requestBody:
@@ -373,13 +307,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
-  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/establish:
+  /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/establish:
     post:
       operationId: establish_remote_desktop_realtime_datachannel_transport
       summary: Establish the Cloudflare Realtime DataChannel transport
       parameters:
-        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
-        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopEmployeeId'
+
         - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
         - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
       requestBody:
@@ -425,14 +359,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
-  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels:
+  /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels:
     post:
       operationId: add_remote_desktop_realtime_datachannels
       summary: Create local or same-scope remote Cloudflare Realtime DataChannels
       description: Creates DataChannels for bidirectional remote desktop control. Remote channels can use waitForAck and can be recreated through this operation after reconnect or acknowledgment timeout.
       parameters:
-        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
-        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopEmployeeId'
+
         - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
         - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
       requestBody:
@@ -478,14 +412,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
-  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/update:
+  /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/update:
     put:
       operationId: update_remote_desktop_realtime_datachannels
       summary: Update Cloudflare Realtime DataChannel reply access
       description: Grants or revokes canReply on an existing remote DataChannel. At most one subscriber may reply on the publisher input channel; granting access replaces the previous controller.
       parameters:
-        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
-        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopEmployeeId'
+
         - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
         - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
       requestBody:
@@ -531,13 +465,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
-  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/close:
+  /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/close:
     put:
       operationId: close_remote_desktop_realtime_datachannels
       summary: Close Cloudflare Realtime DataChannels
       parameters:
-        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
-        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopEmployeeId'
+
         - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
         - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
       requestBody:
@@ -583,14 +517,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
-  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/agents/{agentId}/orchestration:
+  /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/agents/{agentId}/orchestration:
     get:
       operationId: get_remote_desktop_realtime_orchestration
       summary: Discover scoped SFU participants for the persistent publisher
       description: Uses the existing managed-device request signature to return publisher and viewer SFU session, track, and DataChannel references for one exact device, workspace, chat, and agent scope.
       parameters:
-        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
-        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopEmployeeId'
+
         - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
         - name: agentId
           in: path
@@ -613,40 +547,6 @@ paths:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
         '403':
           description: Managed device scope is not authorized.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicApiErrorResponse'
-  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/agents/{agentId}/viewer-source:
-    get:
-      operationId: get_remote_desktop_realtime_viewer_source
-      summary: Discover the ready publisher source for an authorized viewer
-      description: Uses existing Aglit user authentication and device authorization to return only the ready same-scope publisher session and video track reference. Full publisher orchestration remains managed-device only.
-      parameters:
-        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
-        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
-        - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
-        - name: agentId
-          in: path
-          required: true
-          schema:
-            type: string
-            minLength: 1
-      responses:
-        '200':
-          description: Ready same-scope publisher source or an authenticated pending state.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RemoteDesktopRealtimeViewerSourceResponse'
-        '401':
-          description: Existing Aglit user authentication is required.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicApiErrorResponse'
-        '403':
-          description: The authenticated user cannot access the requested device.
           content:
             application/json:
               schema:
@@ -2370,15 +2270,8 @@ components:
       in: cookie
       name: aglit_session_id
   parameters:
-    RemoteDesktopDeviceId:
-      name: deviceId
-      in: path
-      required: true
-      schema:
-        type: string
-        minLength: 1
-    RemoteDesktopWorkspaceId:
-      name: workspaceId
+    RemoteDesktopEmployeeId:
+      name: employeeId
       in: path
       required: true
       schema:
@@ -2522,20 +2415,6 @@ components:
           type: boolean
           enum:
             - true
-    RemoteDesktopRealtimePublisherHeartbeatResponse:
-      type: object
-      additionalProperties: false
-      required:
-        - success
-        - leaseExpiresAt
-      properties:
-        success:
-          type: boolean
-          enum:
-            - true
-        leaseExpiresAt:
-          type: string
-          format: date-time
     RemoteDesktopRealtimeTracksRequest:
       type: object
       additionalProperties: false
@@ -2753,55 +2632,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RemoteDesktopRealtimeOrchestrationSession'
-    RemoteDesktopRealtimeViewerSourceResponse:
-      oneOf:
-        - $ref: '#/components/schemas/RemoteDesktopRealtimeViewerSourceReadyResponse'
-        - $ref: '#/components/schemas/RemoteDesktopRealtimeViewerSourcePendingResponse'
-    RemoteDesktopRealtimeViewerSourceReadyResponse:
-      type: object
-      additionalProperties: false
-      required:
-        - status
-        - publisherSessionId
-        - videoTrackName
-      properties:
-        inputChannelMode:
-          type: string
-          enum: [per-viewer]
-          description: Present when the publisher accepts independent viewer-published input channels.
-        status:
-          type: string
-          enum:
-            - ready
-        publisherSessionId:
-          type: string
-        videoTrackName:
-          type: string
-        cursorDataChannelName:
-          type: string
-          description: Present when the ready publisher exposes a local cursor DataChannel.
-    RemoteDesktopRealtimeViewerSourcePendingResponse:
-      type: object
-      additionalProperties: false
-      required:
-        - status
-        - error
-        - message
-        - retryAfterMs
-      properties:
-        status:
-          type: string
-          enum:
-            - pending
-        error:
-          type: string
-          enum:
-            - publisher_not_ready
-        message:
-          type: string
-        retryAfterMs:
-          type: integer
-          minimum: 100
     PublicApiErrorResponse:
       type: object
       additionalProperties: false

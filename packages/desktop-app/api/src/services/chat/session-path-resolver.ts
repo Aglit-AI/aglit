@@ -192,6 +192,38 @@ export const resolveSessionPath = (
     }
   }
 
+  // Canonical URLs contain a session id, while native state lives with its
+  // owner. Recover that index after a restart using exact local paths only.
+  if (!params.ensureDirectory) {
+    const agentsRoot = storageManager.getFullFilePath(['agents'], { ensureParent: false });
+    const matches: string[] = [];
+    if (fs.existsSync(agentsRoot)) {
+      for (const entry of fs.readdirSync(agentsRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const candidate = getAgentSessionPath(storageManager, entry.name, params.sessionId, {
+          ensureParent: false,
+        });
+        if (
+          fs.existsSync(candidate) &&
+          hasSessionConversationState(candidate) &&
+          readJsonObject(path.join(candidate, 'session-config.json'))?.agentId === entry.name
+        ) {
+          matches.push(candidate);
+          if (matches.length > 1) break;
+        }
+      }
+    }
+    if (matches.length > 1) throw new Error('Ambiguous session ownership; specify agentId');
+    if (matches.length === 1) {
+      rememberSessionPath(params.sessionId, {
+        path: matches[0],
+        found: true,
+        expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
+      });
+      return matches[0];
+    }
+  }
+
   if (params.ensureDirectory) {
     fs.mkdirSync(ownedSessionPath, { recursive: true });
     rememberSessionPath(params.sessionId, {

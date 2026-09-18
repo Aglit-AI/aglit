@@ -42,7 +42,31 @@ const DYNAMIC_IMPORT_RE = /(\bimport\s*\(\s*['"])(\.{1,2}\/[^'"]+?\.js)(['"]\s*\
 const hasIgnoredSegment = targetPath =>
   targetPath.split(path.sep).some(segment => IGNORED_SEGMENTS.has(segment));
 
+const nativeNodeConfigCache = new Map();
+const usesNativeNodeResolution = directory => {
+  if (nativeNodeConfigCache.has(directory)) return nativeNodeConfigCache.get(directory);
+  const configPath = path.join(directory, 'tsconfig.json');
+  let nativeNode = false;
+  if (fs.existsSync(configPath)) {
+    try {
+      const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      const options = config.compilerOptions || {};
+      nativeNode = [options.module, options.moduleResolution].some(value =>
+        /^(nodenext|node16)$/i.test(String(value))
+      );
+    } catch {
+      // Configurations this source normalizer cannot read retain the existing policy.
+    }
+  } else if (directory !== repoRoot && directory.startsWith(repoRoot + path.sep)) {
+    nativeNode = usesNativeNodeResolution(path.dirname(directory));
+  }
+  nativeNodeConfigCache.set(directory, nativeNode);
+  return nativeNode;
+};
+
 const isSourceFile = filePath => {
+  // Native Node ESM resolves emitted .js files, even when their authored source is .ts.
+  if (usesNativeNodeResolution(path.dirname(filePath))) return false;
   const relativePath = path.relative(repoRoot, filePath);
   if (IGNORED_FILE_SUFFIXES.some(suffix => relativePath === suffix)) {
     return false;

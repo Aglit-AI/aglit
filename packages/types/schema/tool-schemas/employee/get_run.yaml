@@ -10,8 +10,6 @@ $defs:
       employee_id:
         type: string
         minLength: 1
-      workspaceId:
-        type: string
       taskId:
         type: string
       runId:

@@ -35,6 +35,7 @@ const ANDROID_KEYCODES: Record<string, string> = {
   enter: '66',
   menu: '82',
   power: '26',
+  lock: '26',
   camera: '27',
   search: '84',
   'volume-up': '24',

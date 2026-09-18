@@ -1074,10 +1074,9 @@ export function buildSystemPromptWithAssets(
       : []),
     ...(hasP1TerminalTool
       ? [
-          'For read-only shell commands (for example rg, ls, find, git status), prefer p1_terminal action="query". Do not invent unsupported terminal actions such as run_command.',
+          'Run shell commands with p1_terminal action="type". Do not invent unsupported terminal actions such as run_command or query. Approval is decided by risk score.',
           'For shell content search, prefer `rg -n -m 100 "pattern" <scoped-path>` over grep. For large logs, do not grep the full file; inspect a bounded recent slice such as `tail -n 20000 "<log-path>" | rg -n -m 100 "pattern"`.',
           'For p1_terminal action="type", treat returned output as a short terminal snapshot, not proof that the command completed. For long-running commands, watchers, dev servers, sleeps, installs, builds, tests, or commands with delayed output, call p1_terminal action="view" and wait for the expected sentinel/prompt/exit output before sending another command to the same terminal. Do not rely on processStatus/idle alone for sequencing.',
-          'Do NOT infer a global workspace lock from read-only labels on query-style actions. "Query Executed (Read-Only)" only describes that single command mode.',
         ]
       : []),
     agent.toolIds.includes('p1_passwords' as any)
@@ -1191,7 +1190,9 @@ export function buildSystemPromptWithAssets(
   }
 
   parts.push(MARKDOWN_MATH_GUIDANCE);
-  parts.push('Live resource links: Copy the sessionResourceMarkdown returned by the tool into your reply, or use [Open resource](<returned sessionResourceUri>) with a short descriptive label. Do not construct resource URLs from tab/window IDs. These links select an existing PTY, desktop, app, or browser stream; browser/app links also focus its exact target. Use only links produced in this conversation by the same runtime serving the chat. Development-runtime targets cannot be handed to a production chat by copying their IDs or manually registering a stream. If a link is missing or reports unavailable ownership, recover the same owned target through canonical browser/app tools in the chat runtime, then use the newly returned link. Never bypass ownership checks or create a replacement target just to make a link resolve. Live links are controls, not saved proof; include session-asset evidence separately.');
+  parts.push(
+    'Live resource links: Copy the sessionResourceMarkdown returned by the tool into your reply, or use [Open resource](<returned sessionResourceUri>) with a short descriptive label. Do not construct resource URLs from tab/window IDs. These links select an existing PTY, desktop, app, or browser stream; browser/app links also focus its exact target. Use only links produced in this conversation by the same runtime serving the chat. Development-runtime targets cannot be handed to a production chat by copying their IDs or manually registering a stream. If a link is missing or reports unavailable ownership, recover the same owned target through canonical browser/app tools in the chat runtime, then use the newly returned link. Never bypass ownership checks or create a replacement target just to make a link resolve. Live links are controls, not saved proof; include session-asset evidence separately.'
+  );
 
   // Note: Recommended custom tools are now injected via ${knowledge:recommendedCustomTools} macro
   // in the agent's system prompt, rather than being automatically appended here.

@@ -151,6 +151,10 @@ import {
 } from '../utils/remoteScopedNavigation';
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
+import {
+  isCompactStreamWindow,
+  shouldUseCompactStreamThumbnails,
+} from './newChatCompactStreamViewport';
 
 const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undefined): boolean =>
   Boolean(streams && Object.keys(streams).length > 0);
@@ -1077,42 +1081,24 @@ const normalizeDesktopDisplayBounds = (value: unknown): DesktopDisplayBounds | u
   };
 };
 
-const COMPACT_STREAM_STAGE_MAX_WIDTH_PX = 640;
-
-const useCompactStreamViewport = (targetRef: React.RefObject<HTMLElement | null>): boolean => {
-  const [isCompact, setIsCompact] = React.useState(false);
+const useCompactStreamViewport = (): boolean => {
+  const [isCompact, setIsCompact] = React.useState(() =>
+    typeof window === 'undefined' ? false : isCompactStreamWindow(window.innerWidth)
+  );
 
   React.useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
     const update = () => {
-      const stage = targetRef.current;
-      const frame = stage?.parentElement;
-      // Measure the split allocation even when chat-only styling fills the frame;
-      // otherwise collapsing the stage would make it wide and immediately reopen it.
-      const panelWidth =
-        frame?.classList.contains('is-chat-open') && window.innerWidth > 960
-          ? parseFloat(getComputedStyle(frame).getPropertyValue('--aglit-new-chat-panel-width')) ||
-            380
-          : 0;
-      const width = frame ? frame.getBoundingClientRect().width - panelWidth : undefined;
-      setIsCompact(
-        window.innerWidth <= 960 ||
-          (typeof width === 'number' && width > 0 && width <= COMPACT_STREAM_STAGE_MAX_WIDTH_PX)
-      );
+      setIsCompact(isCompactStreamWindow(window.innerWidth));
     };
     update();
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
-    if (targetRef.current) {
-      observer?.observe(targetRef.current);
-    }
     window.addEventListener('resize', update);
     return () => {
-      observer?.disconnect();
       window.removeEventListener('resize', update);
     };
-  }, [targetRef]);
+  }, []);
 
   return isCompact;
 };
@@ -3351,7 +3337,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [fullscreenLiveStreamId, liveStreams]
   );
   const streamStageElementRef = React.useRef<HTMLDivElement | null>(null);
-  const isCompactStreamViewport = useCompactStreamViewport(streamStageElementRef);
+  const isCompactStreamViewport = useCompactStreamViewport();
   const handleFocusLiveStream = React.useCallback(
     (targetSessionId: string | null, streamId: string, options?: { requestRetry?: boolean }) => {
       if (!streamId) {
@@ -3482,9 +3468,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
         : null,
     [isMobileEmbeddedNewChat, isRemoteScopedRoute]
   );
-  // Match the stacked chat breakpoint as well as a constrained split-panel width.
-  // A deliberate thumbnail selection still opens the full stream.
-  const shouldUseCompactStreamStage = isCompactStreamViewport && !expandedLiveStream;
+  // Window-level stacked layout may show employee thumbs before a live desktop exists.
+  // A narrowed split pane on a wide window must keep the live desktop, not overlay a thumbnail.
+  const shouldUseCompactStreamStage = shouldUseCompactStreamThumbnails({
+    isCompactWindow: isCompactStreamViewport,
+    hasExpandedLiveStream: Boolean(expandedLiveStream),
+    hasLiveStream: Boolean(stableEmbeddedLiveStream),
+  });
   const streamStagePrimaryStream =
     (isAppLikeLiveStream(expandedLiveStream) ? desktopLiveStream : expandedLiveStream) ??
     (shouldUseCompactStreamStage ? null : stableEmbeddedLiveStream);
@@ -4021,7 +4011,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         sessionId: null,
       });
     } else if (deviceId) {
-      url.pathname = buildRemoteBrowserRoutePath('deviceChat', { deviceId });
+      url.pathname = buildRemoteBrowserRoutePath('deviceChat', { employeeId: deviceId });
     }
     for (const key of [
       'sessionId',
@@ -4063,7 +4053,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         sessionId: null,
       });
     } else if (deviceId) {
-      url.pathname = buildRemoteBrowserRoutePath('deviceTasks', { deviceId });
+      url.pathname = buildRemoteBrowserRoutePath('deviceTasks', { employeeId: deviceId });
     } else {
       url.pathname = '/tasks';
     }
@@ -6964,6 +6954,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
             participant => participant.deviceId === headerSelectorSelectedDeviceId
           )?.thumbnailUri
         }
+        platform={
+          chatDesktopParticipants.participants.find(
+            participant => participant.deviceId === headerSelectorSelectedDeviceId
+          )?.platform
+        }
         emphasized
         allowLiveWebRtcPreview={false}
         onExpand={() => {
@@ -7051,6 +7046,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             deviceId={participant.deviceId}
             displayName={participant.desktopLabel}
             previewImageSrc={participant.thumbnailUri}
+            platform={participant.platform}
             emphasized
             selected={selectedDesktopParticipant?.deviceId === participant.deviceId}
             allowLiveWebRtcPreview={false}

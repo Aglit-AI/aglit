@@ -25,6 +25,8 @@ export interface SanitizeArgsOptions {
   useStdinForPrompt?: boolean;
   codexResumeSessionId?: string | null;
   grokResumeSessionId?: string | null;
+  hermesResumeSessionId?: string | null;
+  hermesContinueName?: string | null;
   /** Session directory used to write Grok GROK_HOME AGENTS.md / rules. */
   grokSessionPath?: string | null;
   /** Runtime instructions for Codex developer_instructions or Grok AGENTS.md. */
@@ -151,10 +153,10 @@ export interface ProviderPlanInfo {
 }
 
 /**
- * Provider adapter interface for handling provider-specific logic
- * Each provider (Codex, Claude) implements this interface
+ * Agent-loop adapter (Codex CLI, Grok CLI, Claude, Gemini, Hermes, …).
+ * Pick a harness and a model; inference stays on the Aglit signed proxy.
  */
-export interface ProviderAdapter {
+export interface HarnessAdapter {
   readonly provider: ProviderIdentifier;
   readonly displayName?: string;
 
@@ -280,3 +282,6 @@ export interface ProviderAdapter {
    */
   handleProcessExit?(context: AdapterInvocationContext): ProcessExitResult | void;
 }
+
+/** @deprecated Use HarnessAdapter. */
+export type ProviderAdapter = HarnessAdapter;

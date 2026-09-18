@@ -41,5 +41,6 @@ export const shouldPreserveWebRtcMediaDuringStop = (
   reason: string
 ): boolean =>
   requestedPreservation === true ||
+  reason === 'replace-viewer-before-start' ||
   reason === 'poll-failure-stale-desktop-session' ||
   reason.startsWith('generation-session-loss:');

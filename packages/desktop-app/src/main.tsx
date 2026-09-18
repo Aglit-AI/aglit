@@ -1,8 +1,8 @@
 import { Suspense, lazy } from 'react';
-import { StartupErrorBoundary } from './components/StartupErrorBoundary';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 
+import { isBrowserHostedAppHostname } from '@aglit-ai/types';
 import '@fontsource/manrope/300.css';
 import '@fontsource/manrope/400.css';
 import '@fontsource/manrope/500.css';
@@ -15,7 +15,9 @@ import '@fontsource/sora/600.css';
 import '@fontsource/sora/700.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
+import { StartupErrorBoundary } from './components/StartupErrorBoundary';
 import { readMetaContent } from './config/api-auth-storage';
+import { isElectronDesktopContext } from './config/app-execution-context';
 import {
   resolveBrowserHostedStartupPath,
   resolveInitialLocalView,
@@ -66,10 +68,11 @@ const isInjectedRemoteSurface =
   typeof window !== 'undefined' && readMetaContent('aglit-app-surface') === 'remote';
 const isRemotePageMode =
   isInjectedRemoteSurface ||
+  (!isElectronDesktopContext() && isBrowserHostedAppHostname(window.location.hostname)) ||
   isLegacyLocalRemoteDesktopHostPath ||
   isRemoteRuntimeScoped() ||
   (typeof window !== 'undefined' && isRemoteDevHostLocation(window.location)) ||
-  startupPathname.startsWith('/devices/') ||
+  startupPathname.startsWith('/employees/') ||
   isRemoteAccessPath ||
   isRemoteBrowserRoutePath(startupPathname);
 const shouldTreatAsRemoteChat = isTwoFactorMode || isRemotePageMode;
@@ -248,40 +251,43 @@ if (typeof window !== 'undefined') {
 
 root.render(
   <StartupErrorBoundary>
-  <QueryClientProvider client={queryClient}>
-    {isDedicatedLocalRemoteDesktopHostPath ? (
-      <Suspense fallback={null}>
-        <RemoteDesktopWebRtcHostProvider sessionId={null}>
-          <div data-testid="remote-desktop-webrtc-host-surface" />
-        </RemoteDesktopWebRtcHostProvider>
-      </Suspense>
-    ) : isTwoFactorMode ? (
-      <BrowserRouter>
-        <Routes>
-          <Route path="*" element={<RemoteTwoFactorPage externalPublicKey={externalPublicKey} />} />
-        </Routes>
-      </BrowserRouter>
-    ) : isRemotePageMode ? (
-      <Suspense
-        fallback={
-          <div className="flex h-screen min-h-screen w-full items-center justify-center bg-[#fbfbfc]">
-            <div className="aglit-remote-loading-mark" aria-label="Loading Aglit" />
-          </div>
-        }
-      >
-        <RemoteAppLoader />
-      </Suspense>
-    ) : (
-      <>
-        <WakeWordSummonListener />
+    <QueryClientProvider client={queryClient}>
+      {isDedicatedLocalRemoteDesktopHostPath ? (
         <Suspense fallback={null}>
-          <App initialView={resolveInitialLocalView(effectiveStartupPathname)} />
+          <RemoteDesktopWebRtcHostProvider sessionId={null}>
+            <div data-testid="remote-desktop-webrtc-host-surface" />
+          </RemoteDesktopWebRtcHostProvider>
         </Suspense>
-      </>
-    )}
-    {/* Temporarily disabled ReactQueryDevtools to prevent forced display */}
-    {/* {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-right" />} */}
-  </QueryClientProvider>
+      ) : isTwoFactorMode ? (
+        <BrowserRouter>
+          <Routes>
+            <Route
+              path="*"
+              element={<RemoteTwoFactorPage externalPublicKey={externalPublicKey} />}
+            />
+          </Routes>
+        </BrowserRouter>
+      ) : isRemotePageMode ? (
+        <Suspense
+          fallback={
+            <div className="flex h-screen min-h-screen w-full items-center justify-center bg-[#fbfbfc]">
+              <div className="aglit-remote-loading-mark" aria-label="Loading Aglit" />
+            </div>
+          }
+        >
+          <RemoteAppLoader />
+        </Suspense>
+      ) : (
+        <>
+          <WakeWordSummonListener />
+          <Suspense fallback={null}>
+            <App initialView={resolveInitialLocalView(effectiveStartupPathname)} />
+          </Suspense>
+        </>
+      )}
+      {/* Temporarily disabled ReactQueryDevtools to prevent forced display */}
+      {/* {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-right" />} */}
+    </QueryClientProvider>
   </StartupErrorBoundary>
 );
 

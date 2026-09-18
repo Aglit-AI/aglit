@@ -16,9 +16,6 @@ $defs:
         type: string
         minLength: 1
         description: Direct report or teammate who shares your manager. Teammates may continue existing tasks only.
-      workspace_id:
-        type: string
-        minLength: 1
       objective:
         type: string
         description: Current user objective or follow-up request.

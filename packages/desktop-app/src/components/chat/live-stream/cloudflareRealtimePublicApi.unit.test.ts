@@ -9,21 +9,19 @@ jest.mock('@aglit-ai/public-api-client', () => {
   }
   return {
     PublicApiClientError,
-    createPublicApiClient:
-      ({ baseUrl }: { baseUrl: string }) =>
-      ({
-        invoke: async (route: string, input: Record<string, unknown>) => {
-          const path = route.replace(/:([A-Za-z]+)/g, (_match, key: string) =>
-            encodeURIComponent(String(input[key]))
-          );
-          const response = await fetch(new URL(path, baseUrl), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(input),
-          });
-          return response.json();
-        },
-      }),
+    createPublicApiClient: ({ baseUrl }: { baseUrl: string }) => ({
+      invoke: async (route: string, input: Record<string, unknown>) => {
+        const path = route.replace(/:([A-Za-z]+)/g, (_match, key: string) =>
+          encodeURIComponent(String(input[key]))
+        );
+        const response = await fetch(new URL(path, baseUrl), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+        });
+        return response.json();
+      },
+    }),
   };
 });
 
@@ -73,7 +71,7 @@ describe('createDefaultCloudflareRealtimeViewerBindings auth startup', () => {
         { method: 'GET', url: 'http://localhost/api/users/me' },
         {
           method: 'POST',
-          url: 'https://app.aglit.ai/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
+          url: 'https://app.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
         },
       ]);
     } finally {

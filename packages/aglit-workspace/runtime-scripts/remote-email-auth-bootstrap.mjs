@@ -36,7 +36,7 @@ if (!targetUrl) {
     [
       'TARGET_URL is required.',
       'Example:',
-      '  TARGET_URL=https://aglit.aglit.ai/devices/<deviceId>/workspaces/<workspaceId>/chats \\',
+      '  TARGET_URL=https://aglit.aglit.ai/employees/<deviceId>/chats \\',
       '  PERSISTENT_CONTEXT_DIR=.deploy-state/playwright-live-auth-flow-mac \\',
       '  VERIFICATION_CODE=123456 node scripts/remote-email-auth-bootstrap.mjs',
     ].join('\n')

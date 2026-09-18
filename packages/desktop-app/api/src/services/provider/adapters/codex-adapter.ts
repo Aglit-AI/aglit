@@ -152,6 +152,23 @@ async function ensureCodexMemoryGitBaseline(workspacePath: string): Promise<void
   }
 
   const gitDir = path.join(workspacePath, '.git');
+  // Session baselines use loose objects. Verify their local HEAD directly on repeat
+  // turns instead of spawning Git twice per invocation. Packed repositories and
+  // unfamiliar layouts still go through Git's normal verification below.
+  try {
+    const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
+    const ref = head.startsWith('ref: ') ? head.slice(5) : null;
+    const safeRef = ref && /^refs\/[A-Za-z0-9_./-]+$/.test(ref) && !ref.includes('..');
+    const sha = safeRef ? fs.readFileSync(path.join(gitDir, ref!), 'utf8').trim() : head;
+    if (
+      /^[a-f0-9]{40}$/.test(sha) &&
+      fs.existsSync(path.join(gitDir, 'objects', sha.slice(0, 2), sha.slice(2)))
+    ) {
+      return;
+    }
+  } catch {
+    // Missing or nonstandard baselines are initialized/verified by Git below.
+  }
   if (!fs.existsSync(gitDir) && !(await runGit(['init', '-q'], workspacePath))) {
     ensureMinimalGitBaseline(workspacePath);
     return;
@@ -495,6 +512,23 @@ function replaceGeneratedImageAttachmentLinks(
     return `${prefix}${markdownUrl}${suffix}`;
   });
 }
+
+export const resolveCodexOpenAiCompatibleBaseUrl = (
+  aglitModelProviderBaseUrl: string | null | undefined
+): string => {
+  const trimmed = (aglitModelProviderBaseUrl ?? '').trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return 'http://127.0.0.1:49281/v1';
+  }
+  if (/\/v1$/i.test(trimmed) || /\/api\/models\/v1$/i.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    return `${new URL(trimmed).origin}/v1`;
+  } catch {
+    return trimmed;
+  }
+};
 
 export class CodexAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'codex';
@@ -965,7 +999,6 @@ export class CodexAdapter implements ProviderAdapter {
     if (!env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim() && processLocalModelProxyBaseUrl) {
       env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = processLocalModelProxyBaseUrl;
     }
-    const envEntries: [string, string | undefined][] = Object.entries(env);
     const defaultSettings = resolveCodexDefaultSettings({
       AGLIT_CODEX_REASONING_EFFORT:
         env.AGLIT_CODEX_REASONING_EFFORT ?? process.env.AGLIT_CODEX_REASONING_EFFORT,
@@ -990,6 +1023,11 @@ export class CodexAdapter implements ProviderAdapter {
     )
       .trim()
       .replace(/\/+$/, '');
+    env.OPENAI_BASE_URL = resolveCodexOpenAiCompatibleBaseUrl(aglitModelProviderBaseUrl);
+    const openAiApiKey = preferLocalModelProxy ? localProxyDummyToken : publicModelProxyToken;
+    if (openAiApiKey) {
+      env.OPENAI_API_KEY = openAiApiKey;
+    }
     // Attribution belongs to this native session, never the shared relay process. These
     // identifiers describe requests only; authentication and account pools remain server-owned.
     const attributionHeaders = {
@@ -1077,6 +1115,8 @@ enabled = true
       `"${params.agentId}"`,
       '"--session-id"',
       `"${params.sessionId}"`,
+      '"--compressed-tools"',
+      env.AGLIT_CODEX_COMPRESSED_TOOLS === '0' ? '"false"' : '"true"',
       ...(useDesktopApprovals ? ['"--use-desktop-approvals"'] : []),
     ].join(', ');
 
@@ -1101,6 +1141,7 @@ enabled = true
       .filter(Boolean)
       .join('\n\n');
 
+    const envEntries: [string, string | undefined][] = Object.entries(env);
     const envSection = envEntries
       .filter(([, value]) => value !== undefined && value !== null && value !== '')
       .map(([key, value]) => `${key} = ${JSON.stringify(String(value))}`)
@@ -1350,6 +1391,20 @@ ${aglitModelProviderConfig}`;
     const localModelProxyBaseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
     if (localModelProxyBaseUrl) {
       env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = localModelProxyBaseUrl;
+    }
+    const processOpenAiBaseUrl =
+      env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim() ||
+      env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL?.trim() ||
+      'http://127.0.0.1:49281/backend-api/codex';
+    env.OPENAI_BASE_URL = resolveCodexOpenAiCompatibleBaseUrl(processOpenAiBaseUrl);
+    if (!env.OPENAI_API_KEY?.trim()) {
+      const dummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
+      const publicToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
+      if (dummyToken) {
+        env.OPENAI_API_KEY = dummyToken;
+      } else if (publicToken) {
+        env.OPENAI_API_KEY = publicToken;
+      }
     }
 
     // Always pass the resolved user data path so MCP stdio uses the correct root.
@@ -2018,21 +2073,25 @@ class CodexInvocationRuntime {
 
       verboseLog('❌ [Codex] Turn failed:', errorMessage);
 
-      // Check if this is a usage/quota/capacity error. Codex reports some
-      // account throttles as generic 429 failures, so classify those as quota
-      // instead of generic errors to avoid unsafe recovery retry loops.
-      const normalizedErrorMessage = errorMessage.toLowerCase();
-      const isUsageLimitError =
-        normalizedErrorMessage.includes('usage limit') ||
-        normalizedErrorMessage.includes('purchase more credits') ||
-        normalizedErrorMessage.includes('try again at') ||
-        normalizedErrorMessage.includes('too many requests') ||
-        normalizedErrorMessage.includes('rate limit') ||
-        normalizedErrorMessage.includes('quota') ||
-        normalizedErrorMessage.includes('exceeded retry limit') ||
-        /\b429\b/.test(normalizedErrorMessage);
+      const errorRecord =
+        event.error && typeof event.error === 'object'
+          ? (event.error as Record<string, unknown>)
+          : null;
+      const statusFromEvent =
+        typeof errorRecord?.status === 'number'
+          ? errorRecord.status
+          : typeof errorRecord?.statusCode === 'number'
+            ? errorRecord.statusCode
+            : null;
+      const statusFromMessage = (() => {
+        const match = errorMessage.match(
+          /\b(?:status|http|code)\s*[:=]?\s*(401|403|422|429|502|503|504)\b/i
+        );
+        return match ? Number.parseInt(match[1], 10) : null;
+      })();
+      const status = statusFromEvent ?? statusFromMessage;
+      const isUsageLimitError = status === 429;
 
-      // Create a user-friendly message
       let userMessage: string;
       if (isUsageLimitError) {
         userMessage = `⚠️ **Codex Usage Limit Reached**\n\n${errorMessage}\n\nYou can purchase more credits or wait until your limit resets to continue using Codex.`;
@@ -2050,7 +2109,11 @@ class CodexInvocationRuntime {
       this.terminalTurnFailure = {
         type: isUsageLimitError ? 'provider_quota_exceeded' : 'provider_error',
         message: userMessage,
-        details: { error: errorMessage, metadata: quotaMetadata },
+        details: {
+          error: errorMessage,
+          ...(status != null ? { status } : {}),
+          metadata: quotaMetadata,
+        },
       };
 
       return { handled: true };

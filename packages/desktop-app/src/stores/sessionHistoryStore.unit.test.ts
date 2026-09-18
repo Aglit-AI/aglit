@@ -165,7 +165,7 @@ describe('sessionHistoryStore remote recents', () => {
 
     const { useSessionHistoryStore } = await import('./sessionHistoryStore');
 
-    window.history.replaceState(null, '', '/devices/device-1/workspaces/workspace-1/chats');
+    window.history.replaceState(null, '', '/employees/device-1/chats');
     await useSessionHistoryStore
       .getState()
       .loadRecentConversations(10, 'agent-1', 0, { force: true });
@@ -200,11 +200,7 @@ describe('sessionHistoryStore remote recents', () => {
 
     const { useSessionHistoryStore } = await import('./sessionHistoryStore');
 
-    window.history.replaceState(
-      null,
-      '',
-      '/devices/device-1/workspaces/workspace-scope-auth/chats'
-    );
+    window.history.replaceState(null, '', '/employees/device-1/chats');
     const result = await useSessionHistoryStore
       .getState()
       .loadRecentConversations(10, 'agent-1', 0, { force: true });

@@ -2,6 +2,7 @@ jest.mock('../../../config/api', () => ({}));
 
 import {
   buildWebRtcViewerTargetKey,
+  scheduleWebRtcViewerStart,
   WEBRTC_IDLE_STOP_GRACE_MS,
   getWebRtcViewerStopDelay,
   isWebRtcViewerTransportAuthReady,
@@ -398,5 +399,47 @@ describe('buildWebRtcViewerTargetKey', () => {
         streamType: 'browser',
       })
     ).toBeNull();
+  });
+});
+
+describe('deferred WebRTC viewer startup', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('retries the same target after an effect cleanup cancels startup', () => {
+    const key = { current: null as string | null };
+    const timer = { current: null as number | null };
+    const start = jest.fn();
+    const cleanup = scheduleWebRtcViewerStart('desktop::0', key, timer, start);
+    cleanup?.();
+    scheduleWebRtcViewerStart('desktop::0', key, timer, start);
+    jest.runOnlyPendingTimers();
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not restart an already launched viewer on effect cleanup', () => {
+    const key = { current: null as string | null };
+    const timer = { current: null as number | null };
+    const start = jest.fn();
+    const cleanup = scheduleWebRtcViewerStart('desktop::0', key, timer, start);
+    jest.runOnlyPendingTimers();
+    cleanup?.();
+    scheduleWebRtcViewerStart('desktop::0', key, timer, start);
+    jest.runOnlyPendingTimers();
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps replacement starts and other viewers independent', () => {
+    const key = { current: null as string | null };
+    const timer = { current: null as number | null };
+    const start = jest.fn();
+    const staleCleanup = scheduleWebRtcViewerStart('desktop::0', key, timer, start);
+    scheduleWebRtcViewerStart('desktop::1', key, timer, start);
+    staleCleanup?.();
+    const otherStart = jest.fn();
+    scheduleWebRtcViewerStart('desktop::1', { current: null }, { current: null }, otherStart);
+    jest.runOnlyPendingTimers();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(otherStart).toHaveBeenCalledTimes(1);
   });
 });

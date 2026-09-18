@@ -56,9 +56,9 @@ describe('shouldRequestDesktopControlForActivation', () => {
   });
 
   it.each(['touch', 'pen'])('requests control on %s pointer down', pointerType => {
-    expect(
-      shouldRequestDesktopControlForActivation({ phase: 'pointer-down', pointerType })
-    ).toBe(true);
+    expect(shouldRequestDesktopControlForActivation({ phase: 'pointer-down', pointerType })).toBe(
+      true
+    );
     expect(shouldRequestDesktopControlForActivation({ phase: 'click', pointerType })).toBe(false);
   });
 
@@ -66,9 +66,9 @@ describe('shouldRequestDesktopControlForActivation', () => {
     expect(
       shouldRequestDesktopControlForActivation({ phase: 'pointer-down', pointerType: 'mouse' })
     ).toBe(false);
-    expect(
-      shouldRequestDesktopControlForActivation({ phase: 'click', pointerType: 'mouse' })
-    ).toBe(true);
+    expect(shouldRequestDesktopControlForActivation({ phase: 'click', pointerType: 'mouse' })).toBe(
+      true
+    );
     expect(shouldRequestDesktopControlForActivation({ phase: 'click' })).toBe(true);
   });
 });
@@ -317,24 +317,21 @@ describe('getLatestVisualFramePath', () => {
 });
 
 describe('shouldShowWebRtcFallbackFrame', () => {
-  it('keeps the last frame visible while a connected WebRTC track is waiting to decode', () => {
+  it('never shows a stale snapshot as the live preview', () => {
     expect(
       shouldShowWebRtcFallbackFrame({
         latestFramePath: 'frame-latest.webp',
         hasConnectedRemoteVideoTrack: true,
         hasRenderableVideo: false,
       })
-    ).toBe(true);
-  });
-
-  it('keeps the last frame visible after WebRTC disconnects', () => {
+    ).toBe(false);
     expect(
       shouldShowWebRtcFallbackFrame({
         latestFramePath: 'frame-latest.webp',
         hasConnectedRemoteVideoTrack: false,
         hasRenderableVideo: false,
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('hides the fallback once decoded WebRTC video is renderable', () => {

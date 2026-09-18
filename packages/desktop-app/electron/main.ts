@@ -6234,25 +6234,42 @@ const registerAppLevelIpcHandlers = () => {
 
   ipcMain.removeHandler('desktop-capture:get-source-id-for-stream');
   ipcMain.removeHandler('remote-desktop:get-cursor-position');
+  let lastRemoteDesktopCursorShape: string = 'default';
+  let lastRemoteDesktopCursorShapeAt = 0;
+  const REMOTE_DESKTOP_CURSOR_SHAPE_REFRESH_MS = 250;
   ipcMain.handle(
     'remote-desktop:get-cursor-position',
     async (_event: IpcMainInvokeEvent, payload?: { displayId?: number | null }) => {
       try {
-        const desktopService = container.resolve<DesktopService>(DesktopService);
-        const position = await desktopService.getCursorPosition();
-        const cursorShape = await desktopService.getCursorShape();
+        const point = electronScreen?.getCursorScreenPoint?.();
+        if (!point || typeof point.x !== 'number' || typeof point.y !== 'number') {
+          throw new Error('No cursor position returned');
+        }
+        const now = Date.now();
+        if (now - lastRemoteDesktopCursorShapeAt >= REMOTE_DESKTOP_CURSOR_SHAPE_REFRESH_MS) {
+          lastRemoteDesktopCursorShapeAt = now;
+          const desktopService = container.resolve<DesktopService>(DesktopService);
+          void desktopService
+            .getCursorShape()
+            .then(shape => {
+              if (typeof shape === 'string' && shape.trim()) {
+                lastRemoteDesktopCursorShape = shape;
+              }
+            })
+            .catch(() => undefined);
+        }
         const displayId =
           typeof payload?.displayId === 'number' && Number.isFinite(payload.displayId)
             ? Math.trunc(payload.displayId)
             : null;
         return {
           success: true,
-          x: position.x,
-          y: position.y,
-          cursorShape,
+          x: point.x,
+          y: point.y,
+          cursorShape: lastRemoteDesktopCursorShape,
           displayId,
           displayBounds: getDisplayBoundsForRemoteDesktopCursor(displayId),
-          updatedAt: Date.now(),
+          updatedAt: now,
         };
       } catch (error) {
         return {

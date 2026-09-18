@@ -391,7 +391,7 @@ describe('PushNotificationService tool approval notifications', () => {
       data: {
         deviceId: 'device-1',
         workspaceId: 'workspace-1',
-        deepLink: 'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1',
+        deepLink: 'aglit-ai://employees/device-1/chats/session-1',
       },
     });
     expect(sensitivePayload).toMatchObject({
@@ -415,7 +415,7 @@ describe('PushNotificationService tool approval notifications', () => {
       toolArgs: 'Action: type — Command: pnpm deploy:testflight',
       deviceId: 'device-1',
       workspaceId: 'workspace-1',
-      deepLink: 'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1',
+      deepLink: 'aglit-ai://employees/device-1/chats/session-1',
     });
   });
 
@@ -625,7 +625,7 @@ describe('PushNotificationService clarification notifications', () => {
       workspaceId: 'workspace-1',
       proofImageUrl: '/session-assets/aglit-agle-agent/session-login/proofs/latest.png',
       deepLink:
-        'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-login?taskId=task-deploy&ticketId=AGLE-816',
+        'aglit-ai://employees/device-1/chats/session-login?taskId=task-deploy&ticketId=AGLE-816',
     });
   });
 
@@ -1353,7 +1353,7 @@ describe('PushNotificationService todo completed notifications', () => {
     expect(sendToUser).toHaveBeenCalledTimes(1);
     const [, payload, sensitivePayload] = sendToUser.mock.calls[0]!;
     const expectedDeepLink =
-      'aglit-ai://devices/remote-device-1/workspaces/workspace-1/chats/session-1?taskId=task-1&ticketId=AGLE-754';
+      'aglit-ai://employees/remote-device-1/chats/session-1?taskId=task-1&ticketId=AGLE-754';
     expect(payload).toMatchObject({
       title: 'Agle created task AGLE-754: Finish notification proof',
       body: 'Track the notification proof work requested by the user.',
@@ -1609,7 +1609,7 @@ describe('PushNotificationService todo completed notifications', () => {
       Record<string, unknown>,
     ];
     const expectedDeepLink =
-      'aglit-ai://devices/remote-device-1/workspaces/workspace-1/chats/session-1?ticketId=AGLE-904';
+      'aglit-ai://employees/remote-device-1/chats/session-1?ticketId=AGLE-904';
     expect(payload).toMatchObject({
       type: 'todo_completed',
       imageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',

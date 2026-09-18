@@ -29,6 +29,7 @@ test('records generation failure details while still rejecting a degraded HTTP 2
     setImmediate(() => {
       const response = new PassThrough();
       response.statusCode = 200;
+      response.headers = {};
       callback(response);
       response.end(
         JSON.stringify(
@@ -66,4 +67,52 @@ test('records generation failure details while still rejecting a degraded HTTP 2
   assert.equal(samples[1].statusCode, 200);
   assert.equal(samples[1].healthStatus, 'degraded');
   assert.deepEqual(samples[1].generationHealth, generationHealth);
+});
+
+test('does not treat aborted localhost generation probes as outages when the alias is 200', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-health-cutover-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const outputPath = path.join(dir, 'health.ndjson');
+  let requests = 0;
+  let cutoverRecorded;
+  const cutoverSeen = new Promise(resolve => {
+    cutoverRecorded = resolve;
+  });
+  t.mock.method(https, 'get', (_url, _options, callback) => {
+    const request = new EventEmitter();
+    const cutover = ++requests > 1;
+    setImmediate(() => {
+      const response = new PassThrough();
+      response.statusCode = 200;
+      response.headers = {};
+      callback(response);
+      response.end(
+        JSON.stringify(
+          cutover
+            ? {
+                status: 'degraded',
+                generationHealth: {
+                  ok: false,
+                  mainOk: false,
+                  remoteOk: true,
+                  error:
+                    'health probe failed at http://127.0.0.1:49217/health: This operation was aborted',
+                },
+              }
+            : { status: 'ok', generationHealth: { ok: true, mainOk: true, remoteOk: true } }
+        )
+      );
+      if (cutover) setImmediate(cutoverRecorded);
+    });
+    return request;
+  });
+  const sampler = await startManagedDeviceHealthSampler({
+    hosts: [{ platform: 'mac', devices: [{ deviceId: 'cutover-device' }] }],
+    outputPath,
+    intervalMs: 1000,
+    runInWorker: false,
+  });
+  await cutoverSeen;
+  const result = await sampler.stop();
+  assert.equal(result.failures.length, 0);
 });

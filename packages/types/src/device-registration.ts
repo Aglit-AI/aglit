@@ -13,8 +13,10 @@ export function validateEmployeeManagement(assignments: readonly EmployeeDeviceA
     const visited = new Set([employee.employeeId]);
     let managerId = employee.managerEmployeeId;
     while (managerId !== undefined) {
-      if (!managerId || !byId.has(managerId)) throw new Error('Manager must be an employee in the same workspace');
-      if (visited.has(managerId)) throw new Error('Employee reporting relationships must not contain cycles');
+      if (!managerId || !byId.has(managerId))
+        throw new Error('Manager must be an employee in the same workspace');
+      if (visited.has(managerId))
+        throw new Error('Employee reporting relationships must not contain cycles');
       visited.add(managerId);
       managerId = byId.get(managerId)!.managerEmployeeId;
     }
@@ -162,6 +164,7 @@ export function projectRegisteredDevice(value: unknown): RegisteredDeviceDescrip
 /** Stable definitions have no employee assignment or host connection fields. */
 export interface RegisteredDeviceDefinition {
   descriptor: RegisteredDeviceDescriptor;
+  /** A device belongs to one shared team workspace; the array preserves the registry wire format. */
   workspaceIds: string[];
 }
 
@@ -241,8 +244,8 @@ export function normalizeRegisteredDeviceCatalog(value: unknown): RegisteredDevi
     if (identities.has(descriptor.deviceId))
       throw new Error('Duplicate registered device identity');
     identities.add(descriptor.deviceId);
-    if (!Array.isArray(entry.workspaceIds) || entry.workspaceIds.length === 0) {
-      throw new Error('Registered device requires explicit workspace scope');
+    if (!Array.isArray(entry.workspaceIds) || entry.workspaceIds.length !== 1) {
+      throw new Error('Registered device requires exactly one workspace');
     }
     const workspaceIds = entry.workspaceIds.map(id => requiredString(id, 'workspace identity'));
     if (new Set(workspaceIds).size !== workspaceIds.length)

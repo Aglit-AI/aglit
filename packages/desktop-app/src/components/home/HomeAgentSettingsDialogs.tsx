@@ -996,10 +996,6 @@ export function HomeAgentSettingsDialogs({
     [agent]
   );
   const hasAnyFileAccess = hasFileReadAccess || hasFileListAccess || hasFileWriteAccess;
-  const hasTerminalQueryAccess = useMemo(
-    () => hasToolActionAccess(agent, 'p1_terminal', ['query']),
-    [agent]
-  );
   const hasTerminalTypeAccess = useMemo(
     () => hasToolActionAccess(agent, 'p1_terminal', ['type']),
     [agent]
@@ -1023,11 +1019,8 @@ export function HomeAgentSettingsDialogs({
     [hasFileListAccess, hasFileReadAccess, hasFileWriteAccess]
   );
   const terminalActionCapabilities = useMemo(
-    () => [
-      { label: 'Query terminal', enabled: hasTerminalQueryAccess },
-      { label: 'Type commands', enabled: hasTerminalTypeAccess },
-    ],
-    [hasTerminalQueryAccess, hasTerminalTypeAccess]
+    () => [{ label: 'Type commands', enabled: hasTerminalTypeAccess }],
+    [hasTerminalTypeAccess]
   );
   const terminalRuntimeCapabilities = useMemo(
     () => [

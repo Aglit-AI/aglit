@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   getEmployeeRegisteredDevices,
   validateEmployeeDeviceRegistrations,
+  normalizeRegisteredDeviceCatalog,
   type EmployeeDeviceAssignment,
   type RegisteredDeviceDescriptor,
 } from './device-registration';
@@ -29,6 +30,47 @@ const assignment: EmployeeDeviceAssignment = {
   primaryLaptopDeviceId: 'laptop',
   additionalDeviceIds: ['phone', 'printer'],
 };
+
+test('devices have one team workspace and peripheral hosts share that workspace', () => {
+  const catalog = {
+    devices: devices.map(descriptor => ({ descriptor, workspaceIds: ['team-workspace'] })),
+    runtimeRegistrations: [
+      {
+        deviceId: 'phone',
+        availability: 'online',
+        connection: {
+          transport: 'ios_bridge',
+          hostDeviceId: 'laptop',
+          udid: 'phone-udid',
+          bridgeUrl: 'http://127.0.0.1:8080',
+        },
+      },
+    ],
+  };
+  assert.equal(normalizeRegisteredDeviceCatalog(catalog).devices.length, 3);
+  for (const workspaceIds of [[], ['team-workspace', 'another-workspace']]) {
+    assert.throws(
+      () =>
+        normalizeRegisteredDeviceCatalog({
+          ...catalog,
+          devices: [{ descriptor: devices[0], workspaceIds }],
+        }),
+      /exactly one workspace/
+    );
+  }
+  assert.throws(
+    () =>
+      normalizeRegisteredDeviceCatalog({
+        ...catalog,
+        devices: catalog.devices.map(entry =>
+          entry.descriptor.deviceId === 'phone'
+            ? { ...entry, workspaceIds: ['another-team'] }
+            : entry
+        ),
+      }),
+    /same workspace scope/
+  );
+});
 
 test('every employee needs a registered laptop; peripherals remain optional', () => {
   validateEmployeeDeviceRegistrations(devices, [assignment], ['employee']);
@@ -68,7 +110,7 @@ test('registration rejects dangling, duplicate, and unknown-employee assignments
   );
   assert.throws(
     () => validateEmployeeDeviceRegistrations(devices, [assignment, assignment], ['employee']),
-    /Duplicate device assignment/
+    /Duplicate employee identity/
   );
   assert.throws(
     () => validateEmployeeDeviceRegistrations(devices, [assignment], []),

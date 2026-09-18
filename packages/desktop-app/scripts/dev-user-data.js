@@ -1,6 +1,7 @@
 const os = require('node:os');
 const path = require('node:path');
 const { assertIsolatedDevUserDataPath } = require('../shared/user-data-isolation');
+const { resolveDevManagedDeviceId } = require('./dev-managed-device');
 
 const ISOLATED_DEV_PORTS = Object.freeze({
   SERVER_PORT: '55217',
@@ -153,6 +154,16 @@ function applyDevUserDataIsolation(env = process.env, options = {}) {
 
   env.AGLIT_USER_DATA_PATH = userDataPath;
   env.AGLIT_ELECTRON_USER_DATA_PATH = electronUserDataPath;
+  const managedDeviceId = resolveDevManagedDeviceId(expandPath(userDataPath));
+  delete env.AGLIT_MANAGED_DEVICE_ID;
+  delete env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
+  if (managedDeviceId) env.AGLIT_REMOTE_ACCESS_DEVICE_ID = managedDeviceId;
+  if (!managedDeviceId && (env.AGLIT_DEV_SQUAD_CONFIG || env.AGLIT_DEV_SQUAD_API_ORIGIN)) {
+    throw new Error(
+      'Development Squad requires an installed development key matching the managed registry'
+    );
+  }
+  env.AGLIT_PUBLIC_API_BASE_URL = env.AGLIT_DEV_PUBLIC_API_BASE_URL || 'https://app.aglit.dev';
   for (const [key, fallback] of Object.entries(ISOLATED_DEV_PORTS)) {
     env[key] = String(env[`AGLIT_DEV_${key}`] || '').trim() || fallback;
   }

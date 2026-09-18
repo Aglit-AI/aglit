@@ -57,26 +57,35 @@ describe('BrowserAutomationService live stream presentation', () => {
     jest.restoreAllMocks();
   });
 
-  it.each(['screenshot', 'live frame'])('refuses a missing explicit tab for %s even when its window has an active tab', async mode => {
-    const service = createService();
-    service.trackExtensionSession('session-1', 'agent-1', '17', 'chrome', undefined, 42, 17);
-    service.chromeExtensionService = {
-      listTabs: jest.fn().mockResolvedValue([
-        { id: 99, windowId: 17, active: true, url: 'https://example.com/other' },
-      ]),
-      captureScreenshot: jest.fn(),
-    };
+  it.each(['screenshot', 'live frame'])(
+    'refuses a missing explicit tab for %s even when its window has an active tab',
+    async mode => {
+      const service = createService();
+      service.trackExtensionSession('session-1', 'agent-1', '17', 'chrome', undefined, 42, 17);
+      service.chromeExtensionService = {
+        listTabs: jest
+          .fn()
+          .mockResolvedValue([
+            { id: 99, windowId: 17, active: true, url: 'https://example.com/other' },
+          ]),
+        captureScreenshot: jest.fn(),
+      };
 
-    if (mode === 'screenshot') {
-      await expect(service.screenshot('session-1', '/unused-wrong-tab.png', { tabId: 42 }))
-        .resolves.toEqual({ success: false, error: expect.stringContaining('refusing to capture another tab') });
-    } else {
-      await service.captureExtensionLiveFrameNow('session-1', 'agent-1', '17', 'view', 42);
+      if (mode === 'screenshot') {
+        await expect(
+          service.screenshot('session-1', '/unused-wrong-tab.png', { tabId: 42 })
+        ).resolves.toEqual({
+          success: false,
+          error: expect.stringContaining('refusing to capture another tab'),
+        });
+      } else {
+        await service.captureExtensionLiveFrameNow('session-1', 'agent-1', '17', 'view', 42);
+      }
+
+      expect(service.chromeExtensionService.captureScreenshot).not.toHaveBeenCalled();
+      expect(service.extensionSessions.get('session-1').tabId).toBe(42);
     }
-
-    expect(service.chromeExtensionService.captureScreenshot).not.toHaveBeenCalled();
-    expect(service.extensionSessions.get('session-1').tabId).toBe(42);
-  });
+  );
 
   it('does not capture another tab when an explicit screenshot target closes during capture', async () => {
     const service = createService();
@@ -89,11 +98,13 @@ describe('BrowserAutomationService live stream presentation', () => {
       browserWindowId: 17,
     });
     service.buildExtensionControllerMetadataForSession = jest.fn().mockResolvedValue({});
-    service.resolveChromeExtensionTabId = jest.fn()
+    service.resolveChromeExtensionTabId = jest
+      .fn()
       .mockResolvedValueOnce(42)
       .mockResolvedValueOnce(99);
     service.chromeExtensionService = {
-      captureScreenshot: jest.fn()
+      captureScreenshot: jest
+        .fn()
         .mockResolvedValueOnce({ success: false, error: 'No tab with id: 42' })
         .mockResolvedValueOnce({ success: true, dataUrl: 'data:image/png;base64,AA==' }),
     };
@@ -388,12 +399,14 @@ describe('BrowserAutomationService browser profile session modes', () => {
       windowId: '7',
     }));
 
-    await expect(service.ensureSessionForAgent({
-      sessionId: 'session-1',
-      agentId: 'agent-1',
-      windowId: '202',
-      browserType: 'chrome',
-    })).rejects.toThrow('refusing fallback to another window');
+    await expect(
+      service.ensureSessionForAgent({
+        sessionId: 'session-1',
+        agentId: 'agent-1',
+        windowId: '202',
+        browserType: 'chrome',
+      })
+    ).rejects.toThrow('refusing fallback to another window');
 
     const tracked = service.extensionSessions.get('session-1');
     expect(tracked?.windowId).toBe('7');
@@ -1235,7 +1248,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
         {
           id: 9001,
           index: 0,
-          url: 'https://app.aglit.ai/devices/device/workspaces/workspace/chats',
+          url: 'https://app.aglit.ai/employees/device/chats',
           title: 'Aglit Workspace',
           active: true,
           windowId: 101,
@@ -1259,7 +1272,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
       {
         index: 0,
         tabId: 9001,
-        url: 'https://app.aglit.ai/devices/device/workspaces/workspace/chats',
+        url: 'https://app.aglit.ai/employees/device/chats',
         title: 'Aglit Workspace',
         isActive: true,
       },

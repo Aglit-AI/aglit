@@ -128,7 +128,7 @@ describe('agent system prompt tool approval guidance', () => {
       'If you are unsure about the exact inputs for any squashed tool action, you may call p1_system action="view_action_input_schema" with tool_name and tool_action for a narrowed schema instead of guessing.'
     );
     expect(prompt).toContain(
-      'For read-only shell commands (for example rg, ls, find, git status), prefer p1_terminal action="query".'
+      'Run shell commands with p1_terminal action="type". Do not invent unsupported terminal actions such as run_command or query.'
     );
     expect(prompt).toContain(
       'For p1_terminal action="type", treat returned output as a short terminal snapshot, not proof that the command completed.'

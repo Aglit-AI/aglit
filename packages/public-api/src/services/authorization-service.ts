@@ -55,6 +55,7 @@ const SESSION_VALIDATION_CACHE_TTL_MS = 30_000;
 const SIGNED_SESSION_PREFIX = 's1.';
 const SESSION_REVOKE_PREFIX = 'session-revoke:';
 const SESSION_REVOKE_CACHE_TTL_SECONDS = 60;
+const SHARED_REVOKE_CACHE_TTL_SECONDS = Math.ceil(SESSION_VALIDATION_CACHE_TTL_MS / 1000);
 const SESSION_VALIDATION_CACHE_MAX_ENTRIES = 256;
 const AUTHORIZATION_KV_METRIC_SAMPLE_RATE = 0.01;
 const GOOGLE_TOKEN_CACHE_TTL_MS = 5 * 60 * 1_000;
@@ -79,6 +80,69 @@ const cacheGoogleTokenVerification = (key: string, userInfo: GoogleUserInfo): vo
 const isUsableSessionValidation = (session: AuthSession, now: number): boolean => {
   const recordExpiresAt = Date.parse(session.expiresAt);
   return session.isValid && Number.isFinite(recordExpiresAt) && recordExpiresAt > now;
+};
+
+type SharedRevokeCache = {
+  match(request: Request): Promise<Response | undefined>;
+  put(request: Request, response: Response): Promise<void>;
+  delete(request: Request): Promise<boolean>;
+};
+
+const getSharedRevokeCache = (): SharedRevokeCache | null => {
+  const cacheStorage = (
+    globalThis as typeof globalThis & {
+      caches?: { default?: SharedRevokeCache };
+    }
+  ).caches;
+  return cacheStorage?.default ?? null;
+};
+
+const isolateRevokeChecks = new Map<string, { revoked: boolean; originCheckedAt: number }>();
+const ISOLATE_ORIGIN_REVOKE_RECHECK_MS = 60_000;
+
+const sharedRevokeRequest = (canonicalSessionId: string): Request => {
+  const digest = createHash('sha256').update(canonicalSessionId).digest('hex');
+  // Cache API only stores URLs on this zone. A fake hostname never hits.
+  return new Request(`https://app.aglit.ai/__aglit/session-revoke/${digest}`, {
+    method: 'GET',
+  });
+};
+
+const readSharedRevokeState = async (canonicalSessionId: string): Promise<boolean | null> => {
+  const cache = getSharedRevokeCache();
+  if (!cache) return null;
+  try {
+    const response = await cache.match(sharedRevokeRequest(canonicalSessionId));
+    if (!response) return null;
+    const value = (await response.clone().text()).trim();
+    if (value === '1') return true;
+    if (value === '0') return false;
+    await cache.delete(sharedRevokeRequest(canonicalSessionId));
+  } catch (error) {
+    console.warn('[AuthService] Shared revoke cache read failed:', error);
+  }
+  return null;
+};
+
+const writeSharedRevokeState = async (
+  canonicalSessionId: string,
+  revoked: boolean
+): Promise<void> => {
+  const cache = getSharedRevokeCache();
+  if (!cache) return;
+  try {
+    await cache.put(
+      sharedRevokeRequest(canonicalSessionId),
+      new Response(revoked ? '1' : '0', {
+        headers: {
+          'Cache-Control': `public, max-age=${SHARED_REVOKE_CACHE_TTL_SECONDS}`,
+          'Content-Type': 'text/plain',
+        },
+      })
+    );
+  } catch (error) {
+    console.warn('[AuthService] Shared revoke cache write failed:', error);
+  }
 };
 
 const getSessionValidationCache = (
@@ -1409,6 +1473,10 @@ export class AuthorizationService {
     if (!signedSession) {
       return null;
     }
+    if (await this.isSessionRevoked(signedSession.sessionId, options)) {
+      evictSessionValidation(this.sessions, signedSession.sessionId);
+      return null;
+    }
     const cachedSigned = readCachedSessionValidation(
       this.sessions,
       signedSession.sessionId,
@@ -1417,10 +1485,6 @@ export class AuthorizationService {
     if (cachedSigned) {
       logAuthorizationKvMetric('isolate');
       return cachedSigned;
-    }
-    if (await this.isSessionRevoked(signedSession.sessionId, options)) {
-      evictSessionValidation(this.sessions, signedSession.sessionId);
-      return null;
     }
     cacheSessionValidation(this.sessions, signedSession);
     return signedSession;
@@ -1441,6 +1505,11 @@ export class AuthorizationService {
     try {
       const canonicalSessionId = this.canonicalSessionId(sessionId);
       evictSessionValidation(this.sessions, canonicalSessionId);
+      isolateRevokeChecks.set(canonicalSessionId, {
+        revoked: true,
+        originCheckedAt: Date.now(),
+      });
+      await writeSharedRevokeState(canonicalSessionId, true);
       await Promise.all([
         this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${canonicalSessionId}`),
         this.sessions.put(`${SESSION_REVOKE_PREFIX}${canonicalSessionId}`, '1', {
@@ -1874,11 +1943,36 @@ export class AuthorizationService {
   ): Promise<boolean> {
     try {
       const canonicalSessionId = this.canonicalSessionId(sessionId);
+      const local = isolateRevokeChecks.get(canonicalSessionId);
+      if (local?.revoked) {
+        return true;
+      }
+      const shared = await readSharedRevokeState(canonicalSessionId);
+      if (shared != null) {
+        isolateRevokeChecks.set(canonicalSessionId, {
+          revoked: shared,
+          originCheckedAt: Date.now(),
+        });
+        return shared;
+      }
+      if (
+        local &&
+        !local.revoked &&
+        Date.now() - local.originCheckedAt < ISOLATE_ORIGIN_REVOKE_RECHECK_MS
+      ) {
+        return false;
+      }
       const revoked = await this.sessions.get(`${SESSION_REVOKE_PREFIX}${canonicalSessionId}`, {
         type: 'text',
         cacheTtl: SESSION_REVOKE_CACHE_TTL_SECONDS,
       } as any);
-      return Boolean(revoked);
+      const isRevoked = Boolean(revoked);
+      isolateRevokeChecks.set(canonicalSessionId, {
+        revoked: isRevoked,
+        originCheckedAt: Date.now(),
+      });
+      await writeSharedRevokeState(canonicalSessionId, isRevoked);
+      return isRevoked;
     } catch (error) {
       if (options.throwOnUnavailable) {
         throw error;

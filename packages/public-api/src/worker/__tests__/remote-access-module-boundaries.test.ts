@@ -129,7 +129,10 @@ describe('remote access module boundaries', () => {
     expect(
       resolveAuthProxyTunnelOrigin(
         { deviceId: '6274c588cc041450' },
-        asRemoteEnv({ ENVIRONMENT: 'development', DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:49118' }),
+        asRemoteEnv({
+          ENVIRONMENT: 'development',
+          DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:49118',
+        }),
         new Request('https://app.aglit.dev/remote-access/api/auth')
       )
     ).toBe('https://6274c588cc041450-api.aglit.dev');
@@ -182,14 +185,12 @@ describe('remote access module boundaries', () => {
       createSession: respond('create'),
       closeSession: respond('close-session'),
       addTracks: respond('tracks'),
-      heartbeatPublisher: respond('publisher-heartbeat'),
       renegotiateSession: respond('renegotiate'),
       closeTracks: respond('close-tracks'),
       establishDataChannel: respond('establish-data'),
       addDataChannels: respond('add-data'),
       updateDataChannels: respond('update-data'),
       closeDataChannels: respond('close-data'),
-      getViewerSource: respond('viewer-source'),
       getOrchestration: respond('orchestration'),
     });
     const path = REMOTE_DESKTOP_REALTIME_BASE_PATH.replace(':deviceId', 'device-1')
@@ -201,11 +202,6 @@ describe('remote access module boundaries', () => {
         await app.request(`${path}/sessions/realtime-1/datachannels/update`, { method: 'PUT' })
       ).text()
     ).toBe('update-data');
-    expect(
-      await (
-        await app.request(`${path}/sessions/realtime-1/publisher-heartbeat`, { method: 'PUT' })
-      ).text()
-    ).toBe('publisher-heartbeat');
     expect(
       await (await app.request(`${path}/sessions/realtime-1`, { method: 'DELETE' })).text()
     ).toBe('close-session');
@@ -232,7 +228,10 @@ describe('remote access module boundaries', () => {
     ).toEqual({ deviceId: 'device-1' });
     expect(
       matchManagedDeviceRealtimeAuthRoute('PUT', `${path}/sessions/realtime-1/publisher-heartbeat`)
-    ).toEqual({ deviceId: 'device-1' });
+    ).toBeNull();
+    expect(
+      matchManagedDeviceRealtimeAuthRoute('GET', '/remote-access/api/devices/device-1/presence')
+    ).toBeNull();
     expect(
       matchManagedDeviceRealtimeAuthRoute('GET', `${path}/agents/agent-1/orchestration`)
     ).toEqual({ deviceId: 'device-1' });
@@ -243,7 +242,7 @@ describe('remote access module boundaries', () => {
     expect(
       matchManagedDeviceRealtimeAuthRoute(
         'POST',
-        '/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/messages'
+        '/remote-access/api/employees/device-1/chats/chat-1/messages'
       )
     ).toBeNull();
   });

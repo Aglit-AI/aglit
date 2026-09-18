@@ -63,13 +63,14 @@ import_proxy_secrets() {
 }
 
 write_proxy_config() {
-  local default_model_worker_base_url="${AGLIT_CODEX_MODEL_WORKER_BASE_URL:-https://models.aglit.ai}"
+  local default_model_worker_base_url="${AGLIT_CODEX_MODEL_WORKER_BASE_URL:-https://mike.tailnet.ts.net}"
   local config_tmp
   config_tmp="$(mktemp "$config_file.XXXXXX")"
   {
     echo "# Durable local pointer used by the Aglit Codex signed proxy helper."
     echo "AGLIT_CODEX_SIGNED_PROXY_ENV_FILE=$secrets_file"
     echo "MODEL_WORKER_BASE_URL=${MODEL_WORKER_BASE_URL:-$default_model_worker_base_url}"
+    echo "AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE=${AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE:-managed-device}"
     echo "AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2=${AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2:-1}"
     [[ -n "${AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_HOST:-}" ]] && echo "AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_HOST=$AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_HOST"
     [[ -n "${AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_PORT:-}" ]] && echo "AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_PORT=$AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_PORT"

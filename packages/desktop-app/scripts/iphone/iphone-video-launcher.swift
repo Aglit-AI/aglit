@@ -136,14 +136,8 @@ DispatchQueue.global().async {
     let channel = FileHandle(fileDescriptor: connection, closeOnDealloc: true)
     let permissionMode = captureArguments.contains("--authorize-capture") ||
         captureArguments.contains("--check-capture-permission")
-    // Closing the launcher's stdin releases exactly this capture. SIGKILL also
-    // closes the socket, so the app exits instead of leaving an orphan source.
-    if !permissionMode {
-        DispatchQueue.global().async {
-            _ = FileHandle.standardInput.readDataToEndOfFile()
-            shutdown(connection, SHUT_WR)
-        }
-    }
+    // Capture lifetime is the host Node process. An idle stdio pipe is not
+    // end-of-stream; treating it as EOF aborted USB capture before keyframes.
     var permissionOutput = Data()
     do {
         while let bytes = try channel.read(upToCount: 64 * 1024), !bytes.isEmpty {

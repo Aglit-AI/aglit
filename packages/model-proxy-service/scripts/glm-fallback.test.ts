@@ -169,10 +169,12 @@ test('gateway denies unauthenticated GLM dispatch before the compatibility servi
   });
   try {
     const url = await listen(gateway);
-    const response = await fetch(`${url}/v1/responses`, { method: 'POST', body });
-    assert.ok([401, 403].includes(response.status));
-    await response.text();
-    assert.equal(requests, 0);
+    for (const endpoint of ['responses', 'chat/completions']) {
+      const response = await fetch(`${url}/v1/${endpoint}`, { method: 'POST', body });
+      assert.ok([401, 403].includes(response.status));
+      await response.text();
+      assert.equal(requests, 0);
+    }
   } finally {
     await close(gateway);
     await close(upstream);
@@ -223,6 +225,89 @@ test('private bridge preserves image input, tools, stream and usage without forw
     assert.equal(received.headers['x-aglit-authenticated-user-email'], undefined);
     assert.match(received.headers['x-session-affinity'], /^[a-f0-9]{64}$/);
   } finally {
+    await close(upstream);
+  }
+});
+
+test('native GLM chat route preserves reasoning/tool history and streams before completion', async () => {
+  let received: any;
+  let finish: (() => void) | undefined;
+  const upstream = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      received = {
+        path: req.url,
+        headers: req.headers,
+        body: JSON.parse(Buffer.concat(chunks).toString()),
+      };
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"choices":[{"delta":{"reasoning_content":"Checking the result."}}]}\n\n');
+      finish = () =>
+        res.end(
+          'data: {"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":5}}\n\ndata: [DONE]\n\n'
+        );
+    });
+  });
+  const base = await listen(upstream);
+  const gateway = createModelProxyServer({
+    host: '127.0.0.1',
+    port: 0,
+    backend: 'codex',
+    upstreamBaseUrl: null,
+    upstreamAuthorization: null,
+    allowUnsignedRequests: true,
+    glmFallbackBaseUrl: `${base}/v1`,
+    glmFallbackApiKey: 'private-key',
+  });
+  try {
+    const url = await listen(gateway);
+    const request = {
+      model: GLM_FALLBACK_MODEL,
+      stream: true,
+      reasoning_effort: 'high',
+      messages: [
+        { role: 'user', content: 'Verify the readiness result.' },
+        {
+          role: 'assistant',
+          content: null,
+          reasoning_content: 'Read the actual readiness result.',
+          tool_calls: [
+            {
+              id: 'call-ready',
+              type: 'function',
+              function: { name: 'record_result', arguments: '{"reason":"Verify readiness."}' },
+            },
+          ],
+        },
+        { role: 'tool', tool_call_id: 'call-ready', content: 'ready' },
+      ],
+      tools: [
+        { type: 'function', function: { name: 'record_result', parameters: { type: 'object' } } },
+      ],
+    };
+    const response = await fetch(`${url}/v1/chat/completions`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(5000),
+      headers: { 'content-type': 'application/json' },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('x-aglit-model-route'), GLM_FALLBACK_MODEL);
+    assert.equal(response.headers.get('x-aglit-codex-mcp-rewrite'), null);
+    const reader = response.body!.getReader();
+    const first = await reader.read();
+    assert.match(Buffer.from(first.value!).toString(), /Checking the result/);
+    assert.equal(received.path, '/v1/chat/completions');
+    assert.deepEqual(received.body, request);
+    assert.equal(received.headers.authorization, 'Bearer private-key');
+    finish!();
+    while (!(await reader.read()).done) {
+      /* consume final usage */
+    }
+  } finally {
+    finish?.();
+    await close(gateway);
     await close(upstream);
   }
 });

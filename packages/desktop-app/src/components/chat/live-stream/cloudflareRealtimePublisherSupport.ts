@@ -56,6 +56,11 @@ export const getPacketAgeMs = (
 export const isVolatileRemoteDesktopInput = (type: unknown): boolean =>
   type === 'move' || type === 'mouseDrag' || type === 'scroll';
 
+/** Hover/wheel/drag are latest-state samples. ACKing them on the shared ordered
+ * input channel delays the next pointer packet and hitch the remote cursor. */
+export const shouldAckVolatileRemoteDesktopInput = (type: unknown): boolean =>
+  type !== 'move' && type !== 'scroll' && type !== 'mouseDrag';
+
 export const getPacketMaxAgeMs = (packet: RemoteDesktopInputPacket): number =>
   getRemoteDesktopInputMaxAgeMs(packet.type);
 
@@ -232,6 +237,3 @@ export type CloudflareRealtimePublisherOptions = {
   onPublished?: (source: CloudflareRealtimeSource) => Promise<void> | void;
   onStateChange?: (state: CloudflareRealtimeState) => void;
 };
-
-export const PUBLISHER_LEASE_HEARTBEAT_INTERVAL_MS = 15_000;
-export const PUBLISHER_LEASE_FAILURE_THRESHOLD = 2;

@@ -452,6 +452,7 @@ p1_agent:
           - codex
           - gemini
           - grok
+          - hermes
           - qwen
           - copilot
           - ollama
@@ -641,6 +642,12 @@ p1_agent:
           chatModel:
             type: string
             description: Model ID for chat completions.
+          aglitRoutedProvider:
+            $ref: '#/$defs/Provider'
+            description: Last Aglit-routed backend after hash/4xx account rotation.
+          aglitRoutedModel:
+            type: string
+            description: Model id last used after Aglit 4xx rotation.
           reasoningEffort:
             type: string
             enum:
@@ -795,6 +802,13 @@ p1_agent:
             additionalProperties:
               $ref: '#/$defs/AgentToolContext'
             description: Tool ID to agent specific tool context.
+          harness:
+            type: string
+            enum:
+              - codex
+              - hermes
+              - long-horizon-hermes
+            description: When set, use this harness instead of a provider adapter.
           providerSettings:
             $ref: '#/$defs/ProviderModelSettings'
             description: Provider settings.

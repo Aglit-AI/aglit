@@ -13,7 +13,7 @@ const meta = {
       task_name: 'Check metrics',
     },
     manager: { ticketId: 'AGLI-21' },
-    employee: { chatPath: '/devices/agle/workspaces/workspace/chats/chat' },
+    employee: { chatPath: '/employees/agle/chats/chat' },
   },
 };
 it('shows an assignment activity with the public ticket and real employee chat link', () => {
@@ -22,10 +22,7 @@ it('shows an assignment activity with the public ticket and real employee chat l
   );
   expect(screen.getByText('Mike assigned Agle')).toBeVisible();
   expect(screen.getByText(/AGLI-21: Check metrics/)).toBeVisible();
-  expect(screen.getByRole('link')).toHaveAttribute(
-    'href',
-    '/devices/agle/workspaces/workspace/chats/chat'
-  );
+  expect(screen.getByRole('link')).toHaveAttribute('href', '/employees/agle/chats/chat');
   expect(container.textContent).not.toContain('internal-task');
 });
 it('does not claim assignment success on failure', () => {

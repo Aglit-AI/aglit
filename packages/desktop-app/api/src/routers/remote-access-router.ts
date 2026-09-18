@@ -1428,7 +1428,7 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
     }
   });
   const renderDeviceScopedRemotePage: RequestHandler = (req, res, next) => {
-    if (req.baseUrl !== '/devices') {
+    if (req.baseUrl !== '/employees') {
       next();
       return;
     }
@@ -1442,21 +1442,11 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
   };
 
   staticRouter.get(
-    [
-      '/:deviceId',
-      '/:deviceId/tasks',
-      '/:deviceId/chats',
-      '/:deviceId/chats/:sessionId',
-      '/:deviceId/workspaces/:workspaceId',
-      '/:deviceId/workspaces/:workspaceId/tasks',
-      '/:deviceId/workspaces/:workspaceId/chats',
-      '/:deviceId/workspaces/:workspaceId/chats/:sessionId',
-      '/:deviceId/workspaces/:workspaceId/dashboard',
-    ],
+    ['/:deviceId', '/:deviceId/tasks', '/:deviceId/chats', '/:deviceId/chats/:sessionId'],
     renderDeviceScopedRemotePage
   );
 
-  staticRouter.get(['/', '/:workspaceId'], remoteAccessSecurity, renderRemotePage);
+  staticRouter.get(['/'], remoteAccessSecurity, renderRemotePage);
   staticRouter.get(/.*/, remoteAccessSecurity, renderRemotePage);
 
   apiRouter.use(createSurfaceApiRouter());

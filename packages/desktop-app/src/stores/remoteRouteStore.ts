@@ -125,7 +125,7 @@ const writeRemoteRouteDebug = (action: string, payload: Record<string, unknown>)
 
 export const isCanonicalRemoteDeviceSurface = (
   route: Pick<RemoteRouteSnapshot, 'deviceId' | 'view'>
-): boolean => Boolean(route.deviceId && (route.view === 'computer' || route.view === 'terminal'));
+): boolean => Boolean(route.deviceId);
 
 const trimString = (value: unknown): string | null => {
   if (typeof value !== 'string') {
@@ -321,12 +321,12 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     });
   } else if (deviceId && nextState.view === 'chat' && nextState.sessionId) {
     url.pathname = buildRemoteBrowserRoutePath('deviceChatSession', {
-      deviceId,
+      employeeId: deviceId,
       sessionId: nextState.sessionId,
     });
   } else if (deviceId && (nextState.view === 'chat' || nextState.view === 'new-chat')) {
     url.pathname = buildRemoteBrowserRoutePath('deviceChat', {
-      deviceId,
+      employeeId: deviceId,
     });
   } else if (
     deviceId &&

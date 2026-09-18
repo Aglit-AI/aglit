@@ -6,8 +6,7 @@ const CSI_SEQUENCE_REGEX = /\u001b\[[0-?]*[ -/]*[@-~]/g;
 const ESC_SEQUENCE_REGEX = /\u001b[@-Z\\-_]/g;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS_REGEX = /[\u0000-\u001f\u007f]/g;
-const AGLIT_QUERY_MARKER_REGEX =
-  /__AGLIT_QUERY_[A-Za-z0-9_]+_(?:START|END)__(?::\d+)?/;
+const AGLIT_QUERY_MARKER_REGEX = /__AGLIT_QUERY_[A-Za-z0-9_]+_(?:START|END)__(?::\d+)?/;
 const LITERAL_OSC_SEQUENCE_REGEX =
   /(?:\\u001[bB]|\\x1[bB])\][^\r\n]*(?:(?:\\u0007|\\x07|\\a)|(?:\\u001[bB]|\\x1[bB])\\\\)?/g;
 const LITERAL_CSI_SEQUENCE_REGEX = /(?:\\u001[bB]|\\x1[bB])\[[0-?]*[ -/]*[@-~]/g;
@@ -57,6 +56,54 @@ export function stripTerminalFormatting(value: string): string {
   const withoutCsi = withoutOsc.replace(CSI_SEQUENCE_REGEX, '');
   const withoutEsc = withoutCsi.replace(ESC_SEQUENCE_REGEX, '');
   return withoutEsc.replace(CONTROL_CHARS_REGEX, '');
+}
+
+/**
+ * Compact-preview line widths differ between desktop chat and mobile chat, so
+ * proportional-by-cell truncation keeps long commands and paths visible in both.
+ */
+export const COMPACT_TERMINAL_PREVIEW_WIDTH = 120;
+
+/** Minimal code-point-aware display width: wide/fullwidth = 2, else 1. */
+function terminalCharColumns(codePoint: number): number {
+  if (
+    (codePoint >= 0x1100 && codePoint <= 0x115f) ||
+    codePoint === 0x2329 ||
+    codePoint === 0x232a ||
+    (codePoint >= 0x2e80 && codePoint <= 0xa4cf && codePoint !== 0x303f) ||
+    (codePoint >= 0xac00 && codePoint <= 0xd7a3) ||
+    (codePoint >= 0xf900 && codePoint <= 0xfaff) ||
+    (codePoint >= 0xfe30 && codePoint <= 0xfe6f) ||
+    (codePoint >= 0xff00 && codePoint <= 0xff60) ||
+    (codePoint >= 0xffe0 && codePoint <= 0xffe6) ||
+    (codePoint >= 0x20000 && codePoint <= 0x2fffd) ||
+    (codePoint >= 0x30000 && codePoint <= 0x3fffd)
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
+export function truncateTerminalLineToWidth(value: string, width: number): string {
+  if (!value) return '';
+  let total = 0;
+  for (const char of value) {
+    total += terminalCharColumns(char.codePointAt(0) ?? 0);
+  }
+  if (total <= width) {
+    return value;
+  }
+  const suffix = '…';
+  const budget = Math.max(0, width - 1);
+  let used = 0;
+  let end = 0;
+  for (const char of value) {
+    const columns = terminalCharColumns(char.codePointAt(0) ?? 0);
+    if (used + columns > budget) break;
+    used += columns;
+    end += char.length;
+  }
+  return `${value.slice(0, end)}${suffix}`;
 }
 
 export function hasVisibleTerminalText(value: string): boolean {

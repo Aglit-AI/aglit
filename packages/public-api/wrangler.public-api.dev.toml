@@ -6,6 +6,7 @@ account_id = "8ccd8a0c0c37fbe50594937c55680004"
 
 # Routes for main API worker
 routes = [
+  { pattern = "app.aglit.ai/*", zone_name = "aglit.ai" },
   # Production app root renders the Anywhere Access remote page.
   { pattern = "app.aglit.ai/", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/favicon.png", zone_name = "aglit.ai" },
@@ -21,9 +22,8 @@ routes = [
   { pattern = "app.aglit.ai/companies/*", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/session/*", zone_name = "aglit.ai" },
   # Anywhere Access chat routes
-  { pattern = "app.aglit.ai/chat*", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/devices", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/devices/*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/employees", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/employees/*", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/remote-access", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/remote-access/*", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/workspace-branding/*", zone_name = "aglit.ai" },
@@ -34,23 +34,7 @@ routes = [
 binding = "ASSETS"
 directory = "./remote-access-dev-dist"
 not_found_handling = "single-page-application"
-run_worker_first = [
-  "/",
-  "/health",
-  "/api/*",
-  "/auth/*",
-  "/users/*",
-  "/me/*",
-  "/companies/*",
-  "/session/*",
-  "/chat*",
-  "/devices",
-  "/devices/*",
-  "/remote-access",
-  "/remote-access/*",
-  "/workspace-branding/*",
-  "/agents/*"
-]
+run_worker_first = true
 
 
 # Environment variables for main API worker

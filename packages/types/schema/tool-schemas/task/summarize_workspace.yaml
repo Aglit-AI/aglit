@@ -4,16 +4,13 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - workspaceId
+
     properties:
       action:
         type: string
         enum:
           - summarize_workspace
         description: Maintain and return bounded workspace task artifacts. Quick Summary is deterministic; Agent Review refreshes asynchronously from canonical task and recent-run evidence.
-      workspaceId:
-        type: string
-        description: Canonical workspace/reference id whose tasks should be summarized.
       rangeStartMs:
         type: number
         description: Optional selected UI range start in epoch milliseconds for display context; all task records are still inspected.
@@ -33,7 +30,7 @@ $defs:
     required:
       - success
       - action
-      - workspaceId
+
       - primaryAgentId
       - artifacts
     properties:
@@ -43,8 +40,6 @@ $defs:
         type: string
         enum:
           - summarize_workspace
-      workspaceId:
-        type: string
       primaryAgentId:
         type: string
       artifacts:

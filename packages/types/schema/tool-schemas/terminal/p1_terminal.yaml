@@ -4,22 +4,19 @@ p1_terminal:
     Terminal session management. Use 'list' to get terminal window IDs for the
     current session, 'view' to read output from a specific terminal window,
     and 'snapshot' to render the terminal buffer into an immutable proof image
-    ID. Use 'query' action for read-only shell commands (ls, find, grep, git
-    status) - it auto-executes without approval. Use 'type' for interactive or
-    write commands. Important lifecycle note for 'type': returned output is a
-    short terminal snapshot, not proof that the shell command has completed; for
-    long-running commands, watchers, dev servers, sleeps, installs, builds,
-    tests, or commands with delayed output, verify completion with 'view' until
-    the expected sentinel/prompt/exit output appears before sending another
-    command to the same terminal. Do not rely on processStatus/idle alone to
-    sequence a follow-up command. For file searches, prefer p1_file search action
-    as it's faster.
+    ID. Use 'type' to run commands. Approval is decided by risk score, not a
+    separate read-only action. Important lifecycle note for 'type': returned
+    output is a short terminal snapshot, not proof that the shell command has
+    completed; for long-running commands, watchers, dev servers, sleeps,
+    installs, builds, tests, or commands with delayed output, verify completion
+    with 'view' until the expected sentinel/prompt/exit output appears before
+    sending another command to the same terminal. Do not rely on processStatus/idle
+    alone to sequence a follow-up command. For file searches, prefer p1_file
+    search action as it's faster.
   x_aglit_ai_autoexecute:
     - list
     - view
     - snapshot
-    - change_directory
-    - query
     - open
   inputSchema:
     oneOf:
@@ -29,8 +26,6 @@ p1_terminal:
       - $ref: ./view.yaml#/$defs/P1TerminalViewInput
       - $ref: ./snapshot.yaml#/$defs/P1TerminalSnapshotInput
       - $ref: ./close.yaml#/$defs/P1TerminalCloseInput
-      - $ref: ./change_directory.yaml#/$defs/P1TerminalChangeDirectoryInput
-      - $ref: ./query.yaml#/$defs/P1TerminalQueryInput
     discriminator:
       propertyName: action
       mapping:
@@ -40,8 +35,6 @@ p1_terminal:
         view: ./view.yaml#/$defs/P1TerminalViewInput
         snapshot: ./snapshot.yaml#/$defs/P1TerminalSnapshotInput
         close: ./close.yaml#/$defs/P1TerminalCloseInput
-        change_directory: ./change_directory.yaml#/$defs/P1TerminalChangeDirectoryInput
-        query: ./query.yaml#/$defs/P1TerminalQueryInput
   outputSchema:
     oneOf:
       - $ref: ./open.yaml#/$defs/P1TerminalOpenOutput
@@ -50,8 +43,6 @@ p1_terminal:
       - $ref: ./view.yaml#/$defs/P1TerminalViewOutput
       - $ref: ./snapshot.yaml#/$defs/P1TerminalSnapshotOutput
       - $ref: ./close.yaml#/$defs/P1TerminalCloseOutput
-      - $ref: ./change_directory.yaml#/$defs/P1TerminalChangeDirectoryOutput
-      - $ref: ./query.yaml#/$defs/P1TerminalQueryOutput
       - $ref: ./success.yaml#/$defs/P1TerminalSuccessOutput
       - $ref: ./error.yaml#/$defs/P1TerminalErrorOutput
     discriminator:

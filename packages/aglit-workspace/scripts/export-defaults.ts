@@ -117,6 +117,7 @@ async function run(): Promise<void> {
     ...(AGLIT_AGLIT_PACKAGE.companyLogoUrl
       ? { companyLogoUrl: AGLIT_AGLIT_PACKAGE.companyLogoUrl }
       : {}),
+    ...(AGLIT_AGLIT_PACKAGE.runtime ? { runtime: AGLIT_AGLIT_PACKAGE.runtime } : {}),
     counts: {
       agents: resources.agents.length,
       browserProfiles: resources.browserProfiles.length,

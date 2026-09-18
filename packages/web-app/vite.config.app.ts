@@ -92,8 +92,7 @@ function appHtmlPlugin(): Plugin {
           url.startsWith('/remote-access') &&
           url.indexOf('client=mobile') !== -1
         ) {
-          req.url =
-            '/devices/6274c588cc041450/workspaces/5c380cb04542b8c3a1d56ae108cd7c7d?client=mobile&embed=mobile';
+          req.url = '/employees/6274c588cc041450/chats?client=mobile&embed=mobile';
         } else if (
           !isRemoteAccessApi &&
           url.startsWith('/remote-access') &&
@@ -108,6 +107,7 @@ function appHtmlPlugin(): Plugin {
           url.startsWith('/api') ||
           url.startsWith('/__aglit-prod') ||
           url.startsWith('/auth') ||
+          url.startsWith('/employees') ||
           url.startsWith('/devices') ||
           url.startsWith('/workspaces') ||
           url.startsWith('/remote-access/api') ||
@@ -154,7 +154,14 @@ function appHtmlPlugin(): Plugin {
           {
             version: 1,
             include: ['/*'],
-            exclude: ['/agents/*', '/devices/*', '/remote-access', '/remote-access/*', '/health'],
+            exclude: [
+              '/agents/*',
+              '/employees/*',
+              '/devices/*',
+              '/remote-access',
+              '/remote-access/*',
+              '/health',
+            ],
           },
           null,
           2
@@ -280,6 +287,13 @@ export default defineConfig(({ mode, command }) => ({
         ws: true,
         cookieDomainRewrite: { '*': '' },
       },
+      '/employees': withDevRemoteHtmlProxyFix({
+        target: localPublicApiTarget,
+        changeOrigin: true,
+        secure: false,
+        ws: true,
+        cookieDomainRewrite: { '*': '' },
+      }),
       '/devices': withDevRemoteHtmlProxyFix({
         target: localPublicApiTarget,
         changeOrigin: true,

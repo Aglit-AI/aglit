@@ -233,11 +233,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     (detectMobileEmbed as jest.Mock).mockReturnValue(false);
     (hasMobileRemoteAuthMaterial as jest.Mock).mockReturnValue(false);
     delete (window as Window & { ReactNativeWebView?: unknown }).ReactNativeWebView;
-    window.history.replaceState(
-      {},
-      '',
-      '/devices/device-test/workspaces/workspace-test/chats/session-test'
-    );
+    window.history.replaceState({}, '', '/employees/device-test/chats/session-test');
   });
 
   it('keeps scoped remote routes on the remote API while runtime bootstrap is hydrating', () => {

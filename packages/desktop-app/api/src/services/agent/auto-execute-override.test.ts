@@ -13,12 +13,12 @@ describe('Approval mode semantics', () => {
   const tool = {
     id: 'p1_terminal',
     name: 'p1_terminal',
-    isReadOnly: ['list', 'change_directory', 'query', 'open'],
+    isReadOnly: ['list', 'open'],
   };
 
   it('requires approval for read-only actions when mode is "all"', () => {
     const mode = 'all';
-    const operation = 'query';
+    const operation = 'list';
     const isSchemaReadOnly = Array.isArray(tool.isReadOnly) && tool.isReadOnly.includes(operation);
 
     expect(isSchemaReadOnly).toBe(true);
@@ -27,7 +27,7 @@ describe('Approval mode semantics', () => {
 
   it('auto-approves schema read-only actions when mode is "read_only"', () => {
     const mode = 'read_only';
-    const operation = 'query';
+    const operation = 'list';
     const isSchemaReadOnly = Array.isArray(tool.isReadOnly) && tool.isReadOnly.includes(operation);
 
     expect(isSchemaReadOnly).toBe(true);

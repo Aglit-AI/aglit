@@ -23,12 +23,14 @@ import {
   waitForIceGatheringComplete,
 } from './live-stream/webRtcLiveStreamShared';
 import { publishWebRtcQualityDebugState } from './live-stream/webRtcQualityDebugState';
+import { nextWebRtcHttpSignalingPollDelayMs } from './live-stream/webRtcSignalingPollDelay';
 import { createRegisteredDeviceWebRtcCapture } from './registeredDeviceWebRtcCapture';
 import {
   REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
   isDefaultSelfViewerSessionId,
   isIsolatedRemoteDesktopHostRenderer,
 } from './remoteDesktopSessionIds';
+import { buildWebRtcCaptureTargetKey } from './remoteDesktopWebRtcCaptureKey';
 import {
   resolveRemoteDesktopPeerPinReleaseState,
   resolveWebRtcDiscoveryPollDelayMs,
@@ -246,7 +248,6 @@ const HOST_EVENT_POLL_FAILURE_MAX_DELAY_MS = 5_000;
 const HOST_EVENT_HTTP_LONG_POLL_WAIT_MS = 25_000;
 const HOST_EVENT_HTTP_POLL_GAP_MS = 2_000;
 const HOST_EVENT_HTTP_HEARTBEAT_GAP_MS = 5_000;
-const HOST_EVENT_EMPTY_POLL_HOLD_MS = 2_000;
 // A single desktop/app capture can be viewed from multiple clients. Existing
 // viewers must not be evicted when another viewer joins; longer-term large
 // fanout should move to an SFU/WHEP path instead of host-side peer fanout.
@@ -404,16 +405,6 @@ const canUseCanvasMediaCapture = (): boolean =>
 
 const canUseElectronWebRtcSignalingBridge = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as any).electronAPI?.invoke);
-
-const normalizeCaptureTargetPart = (value: unknown): string => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(Math.trunc(value));
-  }
-  if (typeof value === 'string') {
-    return value.trim();
-  }
-  return '';
-};
 
 const loadImageFromDataUrl = (dataUrl: string): Promise<HTMLImageElement> =>
   new Promise((resolve, reject) => {
@@ -643,39 +634,6 @@ const withHostOperationTimeout = async <T,>(
       window.clearTimeout(timeoutId);
     }
   }
-};
-
-const buildWebRtcCaptureTargetKey = (request: RemoteDesktopWebRtcRequest): string => {
-  const streamType = normalizeCaptureTargetPart(request.streamType || 'desktop') || 'desktop';
-  const displayId = normalizeCaptureTargetPart(request.displayId);
-  const appId = normalizeCaptureTargetPart(request.appId);
-  const windowId = normalizeCaptureTargetPart(request.windowId);
-  const streamId = normalizeCaptureTargetPart(request.streamId);
-  const speakerAudio = request.captureSpeakerAudio ? 'speaker:on' : 'speaker:off';
-  const viewerMic = request.sendViewerMicrophoneAudio ? 'viewer-mic:on' : 'viewer-mic:off';
-
-  if (request.registeredDeviceId) {
-    return JSON.stringify([
-      'registered-device',
-      request.workspaceId,
-      request.primaryLaptopDeviceId,
-      request.registeredDeviceId,
-      request.webrtcSessionId,
-    ]);
-  }
-
-  if (streamType === 'desktop') {
-    const streamDisplayId = /^display-\d+$/i.test(streamId)
-      ? streamId.slice('display-'.length)
-      : '';
-    return `desktop:display:${displayId || streamDisplayId || streamId || '1'}:${speakerAudio}:${viewerMic}`;
-  }
-
-  if (streamType === 'browser') {
-    return `browser:${appId || 'browser'}:${windowId || streamId}:${speakerAudio}:${viewerMic}`;
-  }
-
-  return `app:${appId || 'app'}:${windowId || streamId}:${speakerAudio}:${viewerMic}`;
 };
 
 const normalizeCaptureResolutionHint = (
@@ -1604,6 +1562,7 @@ export function RemoteDesktopWebRtcHostProvider({
   const sessionIdRef = useRef<string | null>(sessionId);
   const activeHostsRef = useRef<Map<string, ActiveWebRtcHostConnection>>(new Map());
   const sharedCapturesRef = useRef<Map<string, SharedWebRtcCapture>>(new Map());
+  const sharedCaptureIdleTimersRef = useRef<Map<string, number>>(new Map());
   const cloudflareWhipPublishersRef = useRef<Map<string, CloudflareWhipPublisher>>(new Map());
   const hostTokenRef = useRef(0);
   const discoverySinceRef = useRef(0);
@@ -1838,16 +1797,16 @@ export function RemoteDesktopWebRtcHostProvider({
     [reapIdleCloudflareWhipPublishers, stopCloudflareWhipPublisher]
   );
 
-  const releaseSharedCapture = useCallback((captureKey: string) => {
+  const teardownSharedCapture = useCallback((captureKey: string) => {
+    const idleTimer = sharedCaptureIdleTimersRef.current.get(captureKey);
+    if (idleTimer != null) {
+      window.clearTimeout(idleTimer);
+      sharedCaptureIdleTimersRef.current.delete(captureKey);
+    }
     const sharedCapture = sharedCapturesRef.current.get(captureKey);
-    if (!sharedCapture) {
+    if (!sharedCapture || sharedCapture.refCount > 0) {
       return;
     }
-    sharedCapture.refCount = Math.max(0, sharedCapture.refCount - 1);
-    if (sharedCapture.refCount > 0) {
-      return;
-    }
-
     sharedCapturesRef.current.delete(captureKey);
     try {
       sharedCapture.cleanup?.();
@@ -1867,6 +1826,38 @@ export function RemoteDesktopWebRtcHostProvider({
     });
   }, []);
 
+  const releaseSharedCapture = useCallback(
+    (captureKey: string) => {
+      const sharedCapture = sharedCapturesRef.current.get(captureKey);
+      if (!sharedCapture) {
+        return;
+      }
+      sharedCapture.refCount = Math.max(0, sharedCapture.refCount - 1);
+      if (sharedCapture.refCount > 0) {
+        return;
+      }
+      const existingTimer = sharedCaptureIdleTimersRef.current.get(captureKey);
+      if (existingTimer != null) {
+        window.clearTimeout(existingTimer);
+      }
+      // Phone USB capture can stay warm across laptop <-> iPhone switches.
+      // Desktop ScreenCaptureKit must be released immediately: holding it
+      // blocks the next getDisplayMedia on every other Mac.
+      if (!captureKey.includes('registered-device')) {
+        teardownSharedCapture(captureKey);
+        return;
+      }
+      sharedCaptureIdleTimersRef.current.set(
+        captureKey,
+        window.setTimeout(() => {
+          sharedCaptureIdleTimersRef.current.delete(captureKey);
+          teardownSharedCapture(captureKey);
+        }, 60_000)
+      );
+    },
+    [teardownSharedCapture]
+  );
+
   const acquireExistingSharedCapture = useCallback(
     (captureKey: string): { mediaStream: MediaStream; release: () => void } | null => {
       const sharedCapture = sharedCapturesRef.current.get(captureKey);
@@ -1874,8 +1865,14 @@ export function RemoteDesktopWebRtcHostProvider({
         return null;
       }
       if (!isMediaStreamActive(sharedCapture.mediaStream)) {
-        releaseSharedCapture(captureKey);
+        sharedCapture.refCount = 0;
+        teardownSharedCapture(captureKey);
         return null;
+      }
+      const idleTimer = sharedCaptureIdleTimersRef.current.get(captureKey);
+      if (idleTimer != null) {
+        window.clearTimeout(idleTimer);
+        sharedCaptureIdleTimersRef.current.delete(captureKey);
       }
       sharedCapture.refCount += 1;
       logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Reusing shared capture', {
@@ -1887,11 +1884,16 @@ export function RemoteDesktopWebRtcHostProvider({
         release: () => releaseSharedCapture(captureKey),
       };
     },
-    [releaseSharedCapture]
+    [releaseSharedCapture, teardownSharedCapture]
   );
 
   const registerSharedCapture = useCallback(
     (captureKey: string, mediaStream: MediaStream, cleanup: (() => void) | null): (() => void) => {
+      const idleTimer = sharedCaptureIdleTimersRef.current.get(captureKey);
+      if (idleTimer != null) {
+        window.clearTimeout(idleTimer);
+        sharedCaptureIdleTimersRef.current.delete(captureKey);
+      }
       sharedCapturesRef.current.set(captureKey, {
         key: captureKey,
         mediaStream,
@@ -2692,7 +2694,7 @@ export function RemoteDesktopWebRtcHostProvider({
               webrtcSessionId: normalizedRequest.webrtcSessionId,
             });
             displayStream = capture.mediaStream;
-            mediaCleanup = capture.cleanup;
+            mediaCleanup = registerSharedCapture(captureKey, capture.mediaStream, capture.cleanup);
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             await reportHostError({
@@ -3872,17 +3874,11 @@ export function RemoteDesktopWebRtcHostProvider({
             const events = Array.isArray(eventsPayload?.events) ? eventsPayload.events : [];
             consecutiveHostEventPollFailures = 0;
             if (!useElectronBridge) {
-              const pollElapsedMs = Date.now() - pollStartedAt;
-              const connectionEstablished =
-                peer.connectionState === 'connected' ||
-                peer.iceConnectionState === 'connected' ||
-                peer.iceConnectionState === 'completed';
-              if (
-                connectionEstablished ||
-                (events.length === 0 && pollElapsedMs < HOST_EVENT_EMPTY_POLL_HOLD_MS)
-              ) {
-                nextPollDelayMs = HOST_EVENT_HTTP_HEARTBEAT_GAP_MS;
-              }
+              nextPollDelayMs = nextWebRtcHttpSignalingPollDelayMs({
+                heldMs: Date.now() - pollStartedAt,
+                receivedEvents: events.length > 0,
+                busyWaitBackoffMs: HOST_EVENT_HTTP_HEARTBEAT_GAP_MS,
+              });
             }
             const viewerLastSeenAt =
               typeof eventsPayload?.session?.viewerLastSeenAt === 'number'
@@ -4310,14 +4306,13 @@ export function RemoteDesktopWebRtcHostProvider({
             continue;
           }
           if (request.streamId && request.webrtcSessionId) {
-            const handled = await startHostForRequest(request);
-            if (handled) {
-              seenPendingSessionIdsRef.current.add(sessionKey);
-              nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
-            }
-          } else {
-            nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
+            void startHostForRequest(request).then(handled => {
+              if (handled) {
+                seenPendingSessionIdsRef.current.add(sessionKey);
+              }
+            });
           }
+          nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
         }
         discoverySinceRef.current = nextDiscoverySince;
       }

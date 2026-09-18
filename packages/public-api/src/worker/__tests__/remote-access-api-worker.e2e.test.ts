@@ -215,7 +215,7 @@ describe('Remote chat proxy session sync security', () => {
   });
 
   it.each([
-    '/devices/device-a/workspaces/workspace-a/chats/chat-a',
+    '/employees/device-a/chats/chat-a',
     '/remote-access/api/auth?deviceId=device-a&workspaceId=workspace-a',
     '/remote-access/api/agents?deviceId=device-a&workspaceId=workspace-a',
   ])(
@@ -2774,6 +2774,16 @@ describe('Remote chat proxy session sync security', () => {
   });
 
   it('resolves a registered public-email session before proxying WebRTC', async () => {
+    authState.session = {
+      sessionId: 'session-email-webrtc',
+      userId: 'email_user_public_webrtc',
+      email: 'allen@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+    authState.csrfValid = true;
     const env = await createEnvWithRemoteWorkerIdentity();
     await seedSharedWorkspaceDevice(env);
     await env.USER_REGISTRY.put(
@@ -2820,7 +2830,8 @@ describe('Remote chat proxy session sync security', () => {
           headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
-            Cookie: 'aglit_remote_access_auth=allen%40aglit.ai',
+            Cookie: 'aglit_session_id=session-email-webrtc',
+            'X-AGLIT-CSRF': 'csrf-token',
           },
           body: JSON.stringify({
             streamId: 'display-1',
@@ -3884,7 +3895,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     };
 
     const response = await app.request(
-      'https://app.aglit.ai/devices/device-shared/workspaces/workspace123/chats?remoteLaunched=1',
+      'https://app.aglit.ai/employees/device-shared/chats?remoteLaunched=1',
       {
         method: 'GET',
       },
@@ -3909,7 +3920,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     };
 
     const response = await app.request(
-      'https://app.aglit.ai/devices/device-shared/workspaces/workspace123/chats',
+      'https://app.aglit.ai/employees/device-shared/chats',
       { method: 'GET' },
       env as any
     );
@@ -3979,7 +3990,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     };
 
     const response = await app.request(
-      'https://app.aglit.ai/devices/device-shared/workspaces/workspace123/chats',
+      'https://app.aglit.ai/employees/device-shared/chats',
       {
         method: 'GET',
         headers: {
@@ -4022,7 +4033,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     };
 
     const response = await app.request(
-      'https://app.aglit.ai/devices/17c125cde5b5f413/workspaces/5c380cb04542b8c3a1d56ae108cd7c7d/chats',
+      'https://app.aglit.ai/employees/17c125cde5b5f413/chats',
       {
         method: 'GET',
         headers: {
@@ -4056,7 +4067,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     };
 
     const response = await app.request(
-      'https://app.aglit.ai/devices/device-shared/workspaces/openai-workspace/chats?agentId=myra-personalization',
+      'https://app.aglit.ai/employees/device-shared/chats?agentId=myra-personalization',
       {
         method: 'GET',
         headers: {
@@ -4089,7 +4100,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     };
 
     const response = await app.request(
-      'https://miki.aglit.ai/devices/device-shared/workspaces/847c4eeb65397d80721e250d5d8615e6/chats',
+      'https://miki.aglit.ai/employees/device-shared/chats',
       { method: 'GET' },
       env as any
     );

@@ -49,13 +49,22 @@ describe('subdomain proxy worker', () => {
       entry => entry.deviceIdentity?.publicKey && entry.remoteAccess?.enabled !== false
     )!;
     const alias = `${device.deviceId}-api`;
-    const registration = createRegistration({ subdomainHash: alias,
-      publicKey: device.deviceIdentity!.publicKey, managedByRegistry: true, routeKind: 'tunnel' });
+    const registration = createRegistration({
+      subdomainHash: alias,
+      publicKey: device.deviceIdentity!.publicKey,
+      managedByRegistry: true,
+      routeKind: 'tunnel',
+    });
     registration.mcpServerInfo.tunnelUrl = 'http://127.0.0.1:55328';
     await env.SUBDOMAIN_REGISTRY.put(alias, JSON.stringify(registration));
-    const upstream = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('denied', { status: 401 }));
-    const response = await app.request(`https://${alias}.aglit.dev/remote-access/api/agents/test/tools/execute`,
-      { method: 'POST', headers: { 'x-device-signature': 'signature' }, body: '{}' }, env);
+    const upstream = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('denied', { status: 401 }));
+    const response = await app.request(
+      `https://${alias}.aglit.dev/remote-access/api/agents/test/tools/execute`,
+      { method: 'POST', headers: { 'x-device-signature': 'signature' }, body: '{}' },
+      env
+    );
     expect(response.status).toBe(401);
     expect(upstream).toHaveBeenCalledTimes(1);
     const request = upstream.mock.calls[0][0] as Request;
@@ -64,15 +73,48 @@ describe('subdomain proxy worker', () => {
     expect(request.headers.get('x-device-signature')).toBe('signature');
   });
 
+  it('preserves publisher presence WebSocket upgrades when the browser sends an allowed origin', async () => {
+    const env = { ...createEnv(), ENVIRONMENT: 'development' };
+    const device = normalizeManagedDeviceRegistry(managedDevices).find(
+      entry => entry.deviceIdentity?.publicKey && entry.remoteAccess?.enabled !== false
+    )!;
+    const alias = `${device.deviceId}-api`;
+    const registration = createRegistration({
+      subdomainHash: alias,
+      publicKey: device.deviceIdentity!.publicKey,
+      managedByRegistry: true,
+      routeKind: 'tunnel',
+    });
+    registration.mcpServerInfo.tunnelUrl = 'http://127.0.0.1:55328';
+    await env.SUBDOMAIN_REGISTRY.put(alias, JSON.stringify(registration));
+    // Node's Response cannot construct 101; model the workerd upgrade returned by fetch.
+    const socket = { accept: jest.fn() };
+    const upgrade = new Response(null);
+    Object.defineProperties(upgrade, { status: { value: 101 }, webSocket: { value: socket } });
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(upgrade);
+    const response = await app.request(
+      `https://${alias}.aglit.dev/remote-access/api/system/remote-desktop/realtime/publisher/presence`,
+      { headers: { origin: 'https://app.aglit.dev', upgrade: 'websocket' } },
+      env
+    );
+    expect(response.status).toBe(101);
+    expect((response as Response & { webSocket: unknown }).webSocket).toBe(socket);
+  });
+
   it.each(['wrong-key', 'wrong-alias', 'remote-origin', 'inactive'])(
-    'rejects an invalid local candidate registration (%s) before forwarding', async failure => {
+    'rejects an invalid local candidate registration (%s) before forwarding',
+    async failure => {
       const env = { ...createEnv(), ENVIRONMENT: 'development' };
       const device = normalizeManagedDeviceRegistry(managedDevices).find(
         entry => entry.deviceIdentity?.publicKey && entry.remoteAccess?.enabled !== false
       )!;
       const alias = `${device.deviceId}-api`;
-      const registration = createRegistration({ subdomainHash: alias,
-        publicKey: device.deviceIdentity!.publicKey, managedByRegistry: true, routeKind: 'tunnel' });
+      const registration = createRegistration({
+        subdomainHash: alias,
+        publicKey: device.deviceIdentity!.publicKey,
+        managedByRegistry: true,
+        routeKind: 'tunnel',
+      });
       registration.mcpServerInfo.tunnelUrl = 'http://127.0.0.1:55328';
       if (failure === 'wrong-key') registration.publicKey = 'wrong';
       if (failure === 'wrong-alias') registration.subdomainHash = 'another-api';
@@ -80,10 +122,15 @@ describe('subdomain proxy worker', () => {
       if (failure === 'inactive') registration.mcpServerInfo.tunnelStatus = 'inactive';
       await env.SUBDOMAIN_REGISTRY.put(alias, JSON.stringify(registration));
       const upstream = jest.spyOn(globalThis, 'fetch');
-      const response = await app.request(`https://${alias}.aglit.dev/remote-access/api/health`, {}, env);
+      const response = await app.request(
+        `https://${alias}.aglit.dev/remote-access/api/health`,
+        {},
+        env
+      );
       expect(response.status).toBe(503);
       expect(upstream).not.toHaveBeenCalled();
-    });
+    }
+  );
 
   it('forwards vanity remote-access asset requests through the public api worker', async () => {
     const env = createEnv();
@@ -516,7 +563,7 @@ describe('subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'http://device123.localhost:8788/devices/device123/workspaces/workspace-123/chats',
+      'http://device123.localhost:8788/employees/device123/chats',
       { method: 'GET' },
       env
     );
@@ -525,9 +572,7 @@ describe('subdomain proxy worker', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(kvGetSpy).not.toHaveBeenCalled();
     const [request] = fetchSpy.mock.calls[0] ?? [];
-    expect((request as Request).url).toBe(
-      'http://127.0.0.1:8787/devices/device123/workspaces/workspace-123/chats'
-    );
+    expect((request as Request).url).toBe('http://127.0.0.1:8787/employees/device123/chats');
   });
 
   it('routes local device public auth paths to the local public api without subdomain registration', async () => {
@@ -569,7 +614,7 @@ describe('subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'https://miki.aglit.ai/devices/device-1/workspaces/openai-workspace/chats?agentId=myra-personalization',
+      'https://miki.aglit.ai/employees/device-1/chats?agentId=myra-personalization',
       { method: 'GET' },
       env
     );
@@ -578,7 +623,7 @@ describe('subdomain proxy worker', () => {
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
     expect((request as Request).url).toBe(
-      'https://app.aglit.ai/devices/device-1/workspaces/openai-workspace/chats?agentId=myra-personalization'
+      'https://app.aglit.ai/employees/device-1/chats?agentId=myra-personalization'
     );
     expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('miki');
     expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(

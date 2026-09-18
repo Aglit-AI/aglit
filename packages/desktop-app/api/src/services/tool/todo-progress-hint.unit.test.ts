@@ -24,7 +24,7 @@ describe('shouldAttachCompletionHints', () => {
   });
 
   it('does not attach the long hint to ordinary tool results', () => {
-    expect(shouldAttachCompletionHints({ toolId: 'p1_terminal', action: 'query' })).toBe(false);
+    expect(shouldAttachCompletionHints({ toolId: 'p1_terminal', action: 'list' })).toBe(false);
     expect(shouldAttachCompletionHints({ toolId: 'p1_file', action: 'view' })).toBe(false);
     expect(shouldAttachCompletionHints({ toolId: 'p1_system', action: 'wait' })).toBe(false);
     expect(

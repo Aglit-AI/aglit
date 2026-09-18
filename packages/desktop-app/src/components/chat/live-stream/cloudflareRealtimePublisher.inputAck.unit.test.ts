@@ -176,6 +176,11 @@ describe('CloudflareRealtimePublisher reliable input acknowledgements', () => {
     resolveMove?.();
     await flushMicrotasks();
     expect(onInput.mock.calls.map(([packet]) => packet.seq)).toEqual([3, 5, 4]);
+    const acceptedPayloads = inputChannel.send.mock.calls
+      .map(([payload]) => String(payload))
+      .filter(payload => payload.includes('"status":"accepted"'));
+    expect(acceptedPayloads.some(payload => payload.includes('"seq":3'))).toBe(false);
+    expect(acceptedPayloads.some(payload => payload.includes('"seq":4'))).toBe(false);
     onInput.mockReset();
     let resolveScroll: (() => void) | undefined;
     onInput

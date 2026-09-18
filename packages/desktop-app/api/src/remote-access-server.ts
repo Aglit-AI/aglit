@@ -96,6 +96,10 @@ import { configureRemoteAccessServerTimeouts } from './utils/remote-access-serve
 import { isLoopbackRequestHost } from './utils/loopback-request-host';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service';
+import {
+  listLivePublisherPresence,
+  subscribePublisherPresence,
+} from './services/remote/publisher-presence-store';
 import { getDesktopBuildInfo } from './build-info';
 import {
   PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE,
@@ -2882,7 +2886,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use(REMOTE_ACCESS_API_PREFIX, requireApiKey, workspaceRuntimeApiRouter);
   // Static remote chat pages should render before auth so the login UI can be shown.
   app.use(REMOTE_ACCESS_SHELL_PREFIX, workspaceChatStaticRouter);
-  app.use('/devices', workspaceChatStaticRouter);
+  app.use('/employees', workspaceChatStaticRouter);
 
   app.use(createRemoteAccessWebhookRouter());
 
@@ -4118,6 +4122,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
 
       // Set up WebSocket server for voice streaming
       const wss = new WebSocketServer({ noServer: true });
+      const presenceWss = new WebSocketServer({ noServer: true });
       voiceWebSocketService.initialize(wss);
 
       // Handle WebSocket upgrade requests
@@ -4246,8 +4251,55 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
           wss.handleUpgrade(request, socket, head, ws => {
             wss.emit('connection', ws, request);
           });
+        } else if (
+          pathname === '/system/remote-desktop/realtime/publisher/presence' ||
+          pathname ===
+            `${REMOTE_ACCESS_API_PREFIX}/system/remote-desktop/realtime/publisher/presence`
+        ) {
+          const isRemotePath = pathname.startsWith('/remote-access/');
+          if (isRemotePath) {
+            const workerEmail = (
+              (request.headers['x-aglit-user-email'] as string | undefined) || ''
+            ).trim();
+            (request as { originalUrl?: string; method?: string }).originalUrl =
+              `${pathname}${url.search}`;
+            (request as { method?: string }).method = 'GET';
+            const verified = workerEmail
+              ? verifyRemoteWorkerIdentity(request as never, {
+                  email: workerEmail.toLowerCase(),
+                  userId: null,
+                  authMode: 'email',
+                })
+              : { ok: false as const };
+            if (!verified.ok) {
+              socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+              socket.destroy();
+              return;
+            }
+          }
+          presenceWss.handleUpgrade(request, socket, head, ws => {
+            const streamId = url.searchParams.get('streamId')?.trim() || undefined;
+            const sendSnapshot = () => {
+              if (ws.readyState !== ws.OPEN) return;
+              ws.send(
+                JSON.stringify({
+                  type: 'snapshot',
+                  publishers: listLivePublisherPresence(streamId),
+                })
+              );
+            };
+            const unsubscribe = subscribePublisherPresence(sendSnapshot);
+            ws.on('message', message => {
+              const text = typeof message === 'string' ? message : message.toString();
+              if (text === 'ping' || text === '{"type":"ping"}') {
+                ws.send('pong');
+              }
+            });
+            ws.on('close', unsubscribe);
+            ws.on('error', unsubscribe);
+            sendSnapshot();
+          });
         } else {
-          // Not a recognized WebSocket endpoint
           socket.destroy();
         }
       });

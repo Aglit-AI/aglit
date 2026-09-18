@@ -39,6 +39,7 @@ const { resolveDevRemoteAccessOrigin } = require('../../../desktop-app/scripts/d
 const {
   readDevelopmentSquad,
   registerDevelopmentSquad,
+  assertDevelopmentSquadForwardPortsAvailable,
   startDevelopmentSquadTransports,
 } = require('./development-squad');
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
@@ -300,7 +301,9 @@ const LOCAL_OVERRIDES = {
     `http://127.0.0.1:${process.env.VITE_DESKTOP_APP_PORT || process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || '5174'}`,
   DEV_SUBDOMAIN_PROXY_PORT: String(LOCAL_SUBDOMAIN_PROXY_PORT),
   DEV_SUBDOMAIN_PROXY_UPSTREAM_ORIGIN: `http://127.0.0.1:${LOCAL_SUBDOMAIN_UPSTREAM_PORT}`,
-  DEV_PUBLISHER_CALLBACK_ORIGIN: process.env.DEV_PUBLISHER_CALLBACK_ORIGIN || '',
+  DEV_PUBLISHER_CALLBACK_ORIGIN:
+    process.env.DEV_PUBLISHER_CALLBACK_ORIGIN ||
+    `https://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.aglit.dev'}`,
   DEV_REMOTE_ACCESS_ORIGIN: LOCAL_REMOTE_ACCESS_ORIGIN,
   DEV_REMOTE_ACCESS_DEVICE_ID: LOCAL_REMOTE_ACCESS_DEVICE_ID,
   DEV_ISOLATED_SQUAD: developmentSquad ? '1' : '0',
@@ -492,7 +495,7 @@ function buildLocalDeviceApiCorsHeaders(origin) {
 const LOCAL_PUBLIC_API_PREFIXES = [
   '/api',
   '/auth',
-  '/devices',
+  '/employees',
   '/remote-access',
   '/workspace-branding',
 ];
@@ -562,13 +565,13 @@ const isRemoteSurfaceRootAssetPath = pathname =>
 
 function getRemotePrefixedViteAssetPath(pathname) {
   const normalizedPathname = normalizeProxyPathname(pathname);
-  const remotePrefixes = ['/remote-access', '/devices'];
+  const remotePrefixes = ['/remote-access', '/employees'];
   for (const remotePrefix of remotePrefixes) {
     if (normalizedPathname === remotePrefix || !normalizedPathname.startsWith(`${remotePrefix}/`)) {
       continue;
     }
     const nestedPath = normalizedPathname.slice(remotePrefix.length) || '/';
-    // `/remote-access/assets/*` and `/devices/assets/*` are hashed files from
+    // `/remote-access/assets/*` and `/employees/assets/*` are hashed files from
     // the bundled remote shell. They must stay on the Public API/static-asset
     // path; rewriting them to Vite's `/assets/*` returns the SPA HTML fallback
     // and prevents the real remote UI from mounting.
@@ -594,8 +597,8 @@ function getLocalRemoteAccessStaticFilePath(pathname) {
   let relativePath = null;
   if (normalizedPathname.startsWith('/remote-access/assets/')) {
     relativePath = normalizedPathname.slice('/remote-access/'.length);
-  } else if (normalizedPathname.startsWith('/devices/assets/')) {
-    relativePath = normalizedPathname.slice('/devices/'.length);
+  } else if (normalizedPathname.startsWith('/employees/assets/')) {
+    relativePath = normalizedPathname.slice('/employees/'.length);
   } else if (normalizedPathname.startsWith('/assets/')) {
     relativePath = normalizedPathname.slice(1);
   } else if (isRemoteSurfaceRootAssetPath(normalizedPathname)) {
@@ -741,7 +744,7 @@ function isRemoteSurfaceReferrer(referrer) {
     const url = new URL(referrer);
     const pathname = normalizeProxyPathname(url.pathname);
     return (
-      pathname.startsWith('/devices/') ||
+      pathname.startsWith('/employees/') ||
       pathname.startsWith('/remote-access/') ||
       isKnownLocalDesktopViteImporter(url.href)
     );
@@ -776,6 +779,16 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
     .includes('text/html');
   const isDocumentNavigation =
     String(headers['sec-fetch-dest'] || '').toLowerCase() === 'document' || acceptsHtml;
+  const entryParams = new URL(rawUrl || '/', 'http://localhost').searchParams;
+  if (
+    normalizedPathname === '/' &&
+    entryParams.get('login') !== '1' &&
+    !entryParams.has('redirectTo') &&
+    !entryParams.has('code') &&
+    !entryParams.has('state')
+  ) {
+    return { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
+  }
 
   // Google returns GET /oauth/callback to the app UI. Apple form_posts to
   // /auth/apple/callback, which the Public API worker converts into a GET redirect.
@@ -816,8 +829,8 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
   if (
     normalizedPathname === '/remote-access' ||
     normalizedPathname.startsWith('/remote-access/') ||
-    normalizedPathname === '/devices' ||
-    normalizedPathname.startsWith('/devices/')
+    normalizedPathname === '/employees' ||
+    normalizedPathname.startsWith('/employees/')
   ) {
     // Page entry must cross the same authentication/scope boundary as production.
     // The worker serves the local Vite shell only after authorizing the request;
@@ -868,7 +881,9 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
     return appViteTarget();
   }
 
-  return appViteTarget();
+  return isDocumentNavigation
+    ? { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT }
+    : appViteTarget();
 }
 
 function resolveLocalProxyRequestPath(rawUrl) {
@@ -1865,8 +1880,8 @@ function startLocalSubdomainHostProxy() {
       (requestPathname === '/' ||
         requestPathname === '/remote-access' ||
         requestPathname.startsWith('/remote-access/') ||
-        requestPathname === '/devices' ||
-        requestPathname.startsWith('/devices/')) &&
+        requestPathname === '/employees' ||
+        requestPathname.startsWith('/employees/')) &&
       !requestPathname.startsWith('/remote-access/api/') &&
       !prefersBundledMobileShell
     ) {
@@ -1960,7 +1975,7 @@ function startLocalSubdomainHostProxy() {
         requestPathname === '/remote-access' ||
         (requestPathname.startsWith('/remote-access/') &&
           !requestPathname.startsWith('/remote-access/api/')) ||
-        /^\/devices\/[^/]+\/workspaces\/[^/]+(?:\/|$)/.test(requestPathname));
+        /^\/employees\/[^/]+(?:\/|$)/.test(requestPathname));
     if (shouldNamespaceDesktopViteResponse) {
       delete upstreamHeaders['accept-encoding'];
       delete upstreamHeaders['Accept-Encoding'];
@@ -2140,8 +2155,8 @@ function startLocalSubdomainHostProxy() {
       (requestPathname === '/' ||
         requestPathname === '/remote-access' ||
         requestPathname.startsWith('/remote-access/') ||
-        requestPathname === '/devices' ||
-        requestPathname.startsWith('/devices/')) &&
+        requestPathname === '/employees' ||
+        requestPathname.startsWith('/employees/')) &&
       !requestPathname.startsWith('/remote-access/api/') &&
       !prefersBundledMobileShell
     ) {
@@ -2327,14 +2342,6 @@ async function main() {
   // the healthy local worker; otherwise one failed production-backed test attempt takes every
   // local web/mobile route offline and leaves only a stale tunnel or fallback frame behind.
   verifyRemoteWranglerAuthentication();
-  if (developmentSquad) {
-    registerDevelopmentSquad(
-      developmentSquad,
-      developmentSquadRegistry,
-      PUBLIC_API_PACKAGE_ROOT,
-      '.wrangler/state/dev'
-    );
-  }
   // Authentication preflight precedes ownership transfer. Local authorization KV seeding
   // runs after listeners start so a locked/slow seed cannot strand the hosted origin.
   if (!ensureSinglePublicApiDevInstance()) {
@@ -2380,6 +2387,15 @@ async function main() {
   // A port's clients can include browsers and active agent runtimes. Never kill
   // processes by port; prior owned workers are handled by the ownership lock.
   await assertDevPortsAvailable();
+  if (developmentSquad) {
+    await assertDevelopmentSquadForwardPortsAvailable(developmentSquad);
+    registerDevelopmentSquad(
+      developmentSquad,
+      developmentSquadRegistry,
+      PUBLIC_API_PACKAGE_ROOT,
+      '.wrangler/state/dev'
+    );
+  }
 
   const children = new Set();
   let shuttingDown = false;

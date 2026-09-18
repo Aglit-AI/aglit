@@ -290,6 +290,9 @@ const RECENTLY_DEMOTED_GENERATION_MIN_OVERLAP_MS = 15 * 60_000;
 const ACTIVE_GENERATION_RESTART_LIMIT = 3;
 
 async function prewarmRuntimeBundleForRecovery(appPath: string): Promise<void> {
+  // Electron's archive-aware fs caches ASAR handles across generations. Read
+  // physical files so closing a prewarm handle also releases the retired bundle.
+  const diskFs: typeof fs = process.versions.electron ? require('original-fs') : fs;
   const startedAt = now();
   const buffer = Buffer.allocUnsafe(1024 * 1024);
   const executablePath = resolveAppExecutable(appPath);
@@ -331,7 +334,7 @@ async function prewarmRuntimeBundleForRecovery(appPath: string): Promise<void> {
   for (const filePath of new Set(candidatePaths.map(candidate => path.resolve(candidate)))) {
     let handle: fs.promises.FileHandle | null = null;
     try {
-      handle = await fs.promises.open(filePath, 'r');
+      handle = await diskFs.promises.open(filePath, 'r');
       while (true) {
         const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
         if (bytesRead === 0) {
@@ -3886,8 +3889,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const isolatedManagedStageRoot = path.join(deployRoot, `${safeGenerationId}.stage`);
       const canConsumeIsolatedManagedStage =
         options.preserveCanonicalApp === true &&
-        normalizePathForCompare(sourceRoot) ===
-          normalizePathForCompare(isolatedManagedStageRoot);
+        normalizePathForCompare(sourceRoot) === normalizePathForCompare(isolatedManagedStageRoot);
       if (canConsumeIsolatedManagedStage) {
         await this.movePathReplacing(sourceRoot, targetRoot);
       } else {
@@ -4812,14 +4814,18 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         const listed = await withMcpTimeout(request('tools/list'), 'Candidate MCP tools/list');
         const tools =
           (listed.result as { tools?: Array<{ name?: string }> } | undefined)?.tools ?? [];
-        if (!tools.some(tool => tool.name === 'p1_system')) {
+        const systemToolName = tools.some(tool => tool.name === 'p1_system')
+          ? 'p1_system'
+          : tools.find(tool => tool.name === 'p1_system__computer_metrics')?.name ||
+            tools.find(tool => tool.name?.startsWith('p1_system__'))?.name;
+        if (!systemToolName) {
           throw new Error('Candidate MCP tools/list did not expose p1_system');
         }
         const called = await withMcpTimeout(
           request('tools/call', {
-            name: 'p1_system',
+            name: systemToolName,
             arguments: {
-              action: 'computer_metrics',
+              ...(systemToolName === 'p1_system' ? { action: 'computer_metrics' } : {}),
               x_aglit_ai_tool_reason: 'Verifying candidate MCP before deploy promotion',
             },
           }),

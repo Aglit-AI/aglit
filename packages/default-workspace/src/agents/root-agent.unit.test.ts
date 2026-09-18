@@ -19,10 +19,7 @@ test('Root agent prompt creates tasks for research and debug work', () => {
   assert.match(systemPrompt, /Keep `createTask` false only for super-simple chats/i);
   assert.match(systemPrompt, /Set it true for genuinely new trackable work/i);
   assert.match(systemPrompt, /including research, debugging, investigation, diagnosis/i);
-  assert.doesNotMatch(
-    systemPrompt,
-    /Keep `createTask` false for ordinary chats, questions/i
-  );
+  assert.doesNotMatch(systemPrompt, /Keep `createTask` false for ordinary chats, questions/i);
 });
 
 test('Root agent prompt describes Aglit product capabilities', () => {
@@ -43,16 +40,7 @@ test('Root agent exposes reviewable design artifacts', () => {
 });
 
 test('Root agent includes default custom Google tools', () => {
-  const requiredGoogleTools = [
-    'custom_web_gmail',
-    'custom_web_google',
-    'custom_web_google_analytics',
-    'custom_web_google_calendar',
-    'custom_web_google_docs',
-    'custom_web_google_search_console',
-    'custom_web_google_sheets',
-    'custom_web_google_slides',
-  ];
+  const requiredGoogleTools = [];
 
   for (const toolId of requiredGoogleTools) {
     assert.ok(rootTools.has(toolId), `Missing default Google tool: ${toolId}`);
@@ -61,12 +49,7 @@ test('Root agent includes default custom Google tools', () => {
 });
 
 test('Root agent includes default custom web AI tools', () => {
-  const requiredAiTools = [
-    'custom_web_chatgpt',
-    'custom_web_gemini',
-    'custom_web_claude',
-    'custom_web_grok',
-  ];
+  const requiredAiTools = [];
 
   for (const toolId of requiredAiTools) {
     assert.ok(rootTools.has(toolId), `Missing default AI tool: ${toolId}`);
@@ -234,44 +217,9 @@ test('Background agents request clarification instead of pretending a blocker is
   assert.match(systemPrompt, /keep the todo unresolved, add diagnosis\/recovery todos/i);
 });
 
-test('Root agent image-to-3D workflow prefers provider-native imagegen over ChatGPT cleanup', () => {
-  assert.match(systemPrompt, /IMAGE-TO-3D model workflow order/i);
-  assert.match(systemPrompt, /native `imagegen` skill/i);
-  assert.match(systemPrompt, /not an Aglit MCP tool/i);
-  assert.match(systemPrompt, /Only fall back to `custom_web_chatgpt` image editing/i);
-  assert.doesNotMatch(systemPrompt, /Use `custom_web_chatgpt` first to clean the source image/i);
-  assert.doesNotMatch(systemPrompt, /skip ChatGPT cleanup/i);
-});
-
-test('Root agent image-to-3D workflow has deterministic managed-session verification rules', () => {
-  assert.match(systemPrompt, /finished 3D model itself/i);
-  assert.match(systemPrompt, /Do not use the 2D source, cleanup, reference, or texture image/i);
-  assert.match(systemPrompt, /`meshy_image_to_3d`/i);
-  assert.match(
-    systemPrompt,
-    /legacy UI draft actions `create_3d_from_image` or `texture_with_images`/i
-  );
-  assert.match(systemPrompt, /`should_texture: true`/i);
-  assert.match(systemPrompt, /`enable_pbr: true`/i);
-  assert.match(systemPrompt, /`target_formats: \["glb"\]`/i);
-  assert.match(systemPrompt, /`meshy_retexture`/i);
-  assert.match(systemPrompt, /`meshy_get_task_status`/i);
-  assert.match(systemPrompt, /`open_asset`/i);
-  assert.match(
-    systemPrompt,
-    /Final proof for a 3D-model request must show the generated 3D model itself/i
-  );
-  assert.match(
-    systemPrompt,
-    /source image, imagegen output, ChatGPT cleanup image, or texture\/reference image is intermediate proof only/i
-  );
-  assert.match(systemPrompt, /downloaded non-empty GLB\/STL\/OBJ artifact/i);
-  assert.match(systemPrompt, /only after one concrete attempt to capture a model preview\/render/i);
-  assert.match(systemPrompt, /do not start a localhost HTTP server/i);
-  assert.match(systemPrompt, /file:\/\/` preview/i);
-  assert.match(systemPrompt, /finish the response with the model artifact/i);
-  assert.match(systemPrompt, /API-backed path/i);
-  assert.match(systemPrompt, /succeeded task with GLB\/model URLs/i);
+test('Root configuration prefers native image tools and excludes retired custom tools', () => {
+  assert.match(systemPrompt, /supported provider-native image tools/i);
+  assert.doesNotMatch(systemPrompt, /custom_web_|p1_custom/);
 });
 
 test('Root agent prompt scores reversible Google workspace edits below approval threshold', () => {

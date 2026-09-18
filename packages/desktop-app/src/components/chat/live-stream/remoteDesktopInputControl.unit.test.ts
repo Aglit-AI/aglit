@@ -37,6 +37,13 @@ describe('remote desktop input control', () => {
         control: { hasControl: false },
       })
     ).toBe(true);
+    expect(
+      canDispatchRemoteDesktopInput({
+        streamType: 'desktop',
+        control: { hasControl: false },
+        isRegisteredPeripheral: true,
+      })
+    ).toBe(true);
   });
 
   it('restores an unexpired physical-mobile control lease and clears expiry', () => {
@@ -55,13 +62,9 @@ describe('remote desktop input control', () => {
       streamId: 'display-1',
       viewerEmail: 'Allen@aglit.ai',
     });
-    expect(key).toBe(
-      'aglit-mobile-desktop-control:allen%40aglit.ai:device-1:display-1'
-    );
+    expect(key).toBe('aglit-mobile-desktop-control:allen%40aglit.ai:device-1:display-1');
     rememberMobileRemoteDesktopControlLease({ key, now: 1_000, storage });
-    expect(
-      shouldRestoreMobileRemoteDesktopControlLease({ key, now: 2_000, storage })
-    ).toBe(true);
+    expect(shouldRestoreMobileRemoteDesktopControlLease({ key, now: 2_000, storage })).toBe(true);
     expect(
       shouldRestoreMobileRemoteDesktopControlLease({
         key,
@@ -71,9 +74,7 @@ describe('remote desktop input control', () => {
     ).toBe(false);
     rememberMobileRemoteDesktopControlLease({ key, now: 2_000, storage });
     clearMobileRemoteDesktopControlLease({ key, storage });
-    expect(shouldRestoreMobileRemoteDesktopControlLease({ key, now: 2_001, storage })).toBe(
-      false
-    );
+    expect(shouldRestoreMobileRemoteDesktopControlLease({ key, now: 2_001, storage })).toBe(false);
   });
 
   it('shows control ownership on mobile only when the stream is fullscreen', () => {

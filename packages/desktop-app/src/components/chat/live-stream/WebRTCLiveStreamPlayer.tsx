@@ -73,7 +73,6 @@ type WebRTCLiveStreamPlayerProps = {
   stream: LiveStream;
   /** Exact owner and registered target of media; independent of the displayed stream ID. */
   mediaScopeKey?: string;
-  rightContent?: ReactNode;
   floatingRightContent?: ReactNode;
   onBack?: () => void;
   className?: string;
@@ -300,7 +299,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   showControls = true,
   stream,
   mediaScopeKey,
-  rightContent,
   floatingRightContent,
   deviceSelector,
   onBack,
@@ -1474,7 +1472,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (!showControls || isPreview) {
       return null;
     }
-    const controlsContent = floatingRightContent ?? rightContent;
+    const controlsContent = floatingRightContent;
     if (!controlsContent && !onBack) {
       return null;
     }
@@ -1617,7 +1615,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     onBack,
     floatingRightContent,
     mobileClient,
-    rightContent,
     showControls,
     shouldUseTinyLandscapeStreamLayout,
     isPhysicalLandscapeViewport,
@@ -1637,7 +1634,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       hideWindowChrome,
       showControls,
       floatingDesktopControlsRendered: Boolean(floatingDesktopControls),
-      rightContentRendered: Boolean(rightContent),
       floatingRightContentRendered: Boolean(floatingRightContent),
       tinyLandscapeStreamLayout: shouldUseTinyLandscapeStreamLayout,
       mobileLandscapeActionRailSide: mobileClient ? mobileLandscapeActionRailSide : null,
@@ -1695,7 +1691,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     useStableDesktopMediaSurface,
     stream.sessionId,
     stream.streamId,
-    rightContent,
     showControls,
     viewportSize,
     visualFrames.length,
@@ -1960,9 +1955,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           <div
             className={`${resolveDesktopControlBannerPointerEventsClassName({
               canTakeControl: Boolean(desktopControlBanner.showTakeControl && onTakeDesktopControl),
-              hasActionCta: Boolean(
-                desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring
-              ),
+              hasActionCta: Boolean(desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring),
             })} absolute inset-x-4 z-40 flex justify-center ${resolveDesktopControlBannerTopClassName(
               mobileClient
             )}`}

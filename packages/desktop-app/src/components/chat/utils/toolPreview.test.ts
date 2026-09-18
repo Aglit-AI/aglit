@@ -454,35 +454,6 @@ describe('resolveToolPreviewFrame', () => {
     expect(result.frame).toBeNull();
   });
 
-  it('does not attach live stream previews to terminal query searches', () => {
-    const terminalStream = {
-      streamId: 'terminal-query-1',
-      appId: 'terminal',
-      appName: 'Terminal',
-      windowId: 'terminal-query-1',
-      updatedAt: 100,
-      timestamp: 100,
-      status: 'ended',
-      frames: [{ type: 'terminal', path: path.join(os.tmpdir(), 'query.ansi'), timestamp: 100 }],
-    } as any;
-
-    const result = resolveToolPreviewFrame({
-      normalizedToolId: 'p1_terminal',
-      args: {
-        action: 'query',
-        streamId: 'terminal-query-1',
-      },
-      metadata: {
-        streamId: 'terminal-query-1',
-      },
-      streams: [terminalStream],
-    });
-
-    expect(result.stream).toBeNull();
-    expect(result.streamId).toBe('terminal-query-1');
-    expect(result.frame).toBeNull();
-  });
-
   it('prefers file streams for file mutation previews', () => {
     const terminalStream = {
       streamId: 'terminal-session-1',

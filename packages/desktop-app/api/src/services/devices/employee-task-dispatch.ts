@@ -87,8 +87,115 @@ const creationInput = (args: Record<string, unknown>, parentTaskId: string) => (
 const safeId = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(value);
 
+const EMPLOYEE_TASK_ID_RE = /^et-[a-f0-9]{40}$/;
+
+export const isEmployeeTaskReceiptId = (value: unknown): value is string =>
+  typeof value === 'string' && EMPLOYEE_TASK_ID_RE.test(value);
+
+export function employeeTaskIdFromResolvedTask(
+  requestedId: string,
+  task:
+    | {
+        id?: string;
+        ticketId?: string;
+        delegatedExecution?: { taskId?: string } | null;
+      }
+    | null
+    | undefined
+): string | null {
+  if (isEmployeeTaskReceiptId(requestedId)) {
+    return requestedId;
+  }
+  const delegatedId = task?.delegatedExecution?.taskId;
+  if (isEmployeeTaskReceiptId(delegatedId)) {
+    return delegatedId;
+  }
+  if (isEmployeeTaskReceiptId(task?.id)) {
+    return task.id;
+  }
+  return null;
+}
+
+function receiptMatchesLookup(
+  reference: EmployeeTaskReference,
+  requestedId: string,
+  resolvedTaskId?: string | null,
+  resolvedTicketId?: string | null,
+  employeeId?: string
+): boolean {
+  if (employeeId && reference.delegation.employeeId !== employeeId) {
+    return false;
+  }
+  return (
+    reference.delegation.employeeTaskId === requestedId ||
+    reference.parentTaskId === requestedId ||
+    reference.parentTaskId === resolvedTaskId ||
+    reference.handoff?.task_id === requestedId ||
+    reference.delegation.canonicalTicketId === requestedId ||
+    (resolvedTicketId != null && reference.delegation.canonicalTicketId === resolvedTicketId)
+  );
+}
+
+async function listOutboundReceipts(
+  storage: FileStorageManager,
+  managerAgentId: string
+): Promise<EmployeeTaskReference[]> {
+  const directory = path.dirname(referencePath(storage, managerAgentId, `et-${'0'.repeat(40)}`));
+  let filenames: string[] = [];
+  try {
+    filenames = await fs.readdir(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return [];
+  }
+  const references: EmployeeTaskReference[] = [];
+  for (const filename of filenames.filter(name => EMPLOYEE_TASK_ID_RE.test(name.slice(0, -5)))) {
+    try {
+      references.push(
+        await readEmployeeTaskReference(storage, managerAgentId, filename.slice(0, -5))
+      );
+    } catch {
+      // Skip unreadable receipts; continue must still resolve the valid ones.
+    }
+  }
+  return references;
+}
+
+export async function resolveEmployeeTaskReceiptId(
+  storage: FileStorageManager,
+  managerAgentId: string,
+  taskId: string,
+  employeeId?: string
+): Promise<string> {
+  const requestedId = taskId.trim();
+  if (isEmployeeTaskReceiptId(requestedId)) {
+    return requestedId;
+  }
+  const resolved = await container.resolve(TaskService).getTaskForExecution(requestedId);
+  const fromTask = employeeTaskIdFromResolvedTask(requestedId, resolved);
+  if (fromTask) {
+    return fromTask;
+  }
+  const matches = (await listOutboundReceipts(storage, managerAgentId)).filter(reference =>
+    receiptMatchesLookup(
+      reference,
+      requestedId,
+      resolved?.id ?? null,
+      resolved?.ticketId ?? null,
+      employeeId
+    )
+  );
+  const uniqueIds = [...new Set(matches.map(reference => reference.delegation.employeeTaskId))];
+  if (uniqueIds.length === 1) {
+    return uniqueIds[0];
+  }
+  throw new Error(
+    `Invalid employee task reference: ${requestedId}. Delegated continue/run needs the et- task id, or an AGLI ticket that maps to one outbound receipt.`
+  );
+}
+
 function referencePath(storage: FileStorageManager, agentId: string, taskId: string): string {
-  if (!safeId(agentId) || !/^et-[a-f0-9]{40}$/.test(taskId))
+  if (!safeId(agentId) || !isEmployeeTaskReceiptId(taskId))
     throw new Error('Invalid employee task reference');
   return path.join(
     storage.userDataPath,
@@ -158,15 +265,20 @@ export async function authorizeEmployeeTaskControl(
     throw new Error('Manager context is required');
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
-  if (workspace.workspaceIdSource !== 'session' || !workspace.workspaceId)
-    throw new Error('Manager workspace is required');
+  if (!workspace.workspaceId) throw new Error('Manager pack is required');
   const sourceDeviceId =
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
     process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
     getDeviceId();
   const taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
   if (typeof taskId !== 'string') throw new Error('An exact delegated task is required');
-  const reference = await readEmployeeTaskReference(storage, context.agentId, taskId);
+  const receiptId = await resolveEmployeeTaskReceiptId(
+    storage,
+    context.agentId,
+    taskId,
+    typeof args.employee_id === 'string' ? args.employee_id : undefined
+  );
+  const reference = await readEmployeeTaskReference(storage, context.agentId, receiptId);
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
   const manager = assignments.find(
     entry => entry.agentId === context.agentId && entry.primaryLaptopDeviceId === sourceDeviceId
@@ -227,14 +339,10 @@ export async function listManagedEmployees(
   workspaceId?: string,
   includeCapacity = false
 ): Promise<Record<string, unknown>> {
-  if (!context?.agentId || (!workspaceId && !context.sessionId))
-    throw new Error('Employee discovery requires an explicit workspace or agent session');
+  if (!context?.agentId) throw new Error('Employee discovery requires an agent session');
   const storage = container.resolve(FileStorageManager);
-  // Remote tool requests inherit consolidated workspace/device authorization.
-  // Explicit UI reads need no synthetic chat; session callers retain their scope.
   const workspace = await resolveWorkspaceScope(storage, { workspaceId }, context);
-  if (!workspace.workspaceId || workspace.workspaceIdSource === 'default')
-    throw new Error('Employee discovery requires an explicit or session workspace');
+  if (!workspace.workspaceId) throw new Error('Employee discovery requires a company pack');
   const sourceDeviceId =
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
     process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
@@ -429,15 +537,8 @@ export async function executeEmployeeTaskOperation(
   }
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
-  const requestedWorkspaceId = snakeCaseActions.has(String(args.action))
-    ? args.workspace_id
-    : args.workspaceId;
-  if (
-    workspace.workspaceIdSource !== 'session' ||
-    !workspace.workspaceId ||
-    (requestedWorkspaceId !== undefined && requestedWorkspaceId !== workspace.workspaceId)
-  ) {
-    throw new Error('Employee delegation requires the originating session workspace');
+  if (!workspace.workspaceId) {
+    throw new Error('Employee delegation requires the originating company pack');
   }
   const sourceDeviceId =
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
@@ -589,13 +690,12 @@ export async function executeEmployeeTaskOperation(
     let taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
     if (typeof taskId !== 'string')
       throw new Error('An exact task identifier is required for the delegated employee task');
-    if (!/^et-[a-f0-9]{40}$/.test(taskId)) {
-      const resolved = await container.resolve(TaskService).getTaskForExecution(taskId);
-      if (!resolved?.id || !/^et-[a-f0-9]{40}$/.test(resolved.id)) {
-        throw new Error('Invalid employee task reference');
-      }
-      taskId = resolved.id;
-    }
+    taskId = await resolveEmployeeTaskReceiptId(
+      storage,
+      context.agentId,
+      taskId,
+      employee.employeeId
+    );
     reference = await readEmployeeTaskReference(storage, context.agentId, taskId);
     const scope = reference.delegation;
     if (
@@ -647,11 +747,6 @@ export async function executeEmployeeTaskOperation(
           arguments: {
             ...input,
             action,
-            ...(action === 'pause_until'
-              ? {}
-              : snakeCaseActions.has(action)
-                ? { workspace_id: workspace.workspaceId }
-                : { workspaceId: workspace.workspaceId }),
           },
         },
         delegation: { ...reference.delegation, requestId: id },

@@ -27,7 +27,7 @@ describe('Tasks employee selection persistence', () => {
   it('keeps canonical collection scope across employee chat navigation', () => {
     const store = reloadStore();
     store.getState().setEmployeeSelection({ scopeKey, employeeId: 'mike' });
-    window.history.replaceState({}, '', '/devices/employee-device/workspaces/workspace/chats/chat');
+    window.history.replaceState({}, '', '/employees/employee-device/chats/chat');
     store.getState().hydrateFromLocation();
     expect(store.getState().employeeSelection).toEqual({ scopeKey, employeeId: 'mike' });
     expect(reloadStore().getState().employeeSelection).toEqual({ scopeKey, employeeId: 'mike' });

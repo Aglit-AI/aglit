@@ -720,6 +720,111 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
+const CODEX_TOOL_TYPES = new Set(['function', 'web_search', 'x_search']);
+
+function rewriteCodexResponsesInputItem(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    return item;
+  }
+  if (item.type === 'agent_message') {
+    const content = Array.isArray(item.content) ? item.content : [];
+    const text = content
+      .map(block => {
+        if (!block || typeof block !== 'object') return '';
+        return String(block.text || block.encrypted_content || '');
+      })
+      .join('');
+    if (!text) return null;
+    return {
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'output_text', text }],
+    };
+  }
+  if (item.type === 'context_compaction') {
+    return { ...item, type: 'compaction' };
+  }
+  if (item.type === 'local_shell_call') {
+    return { ...item, type: 'shell_call' };
+  }
+  if (item.type === 'local_shell_call_output') {
+    return { ...item, type: 'shell_call_output' };
+  }
+  return item;
+}
+
+function normalizeFunctionTool(tool) {
+  if (tool.parameters && typeof tool.parameters === 'object') return tool;
+  const nested = tool.function && typeof tool.function === 'object' ? tool.function : null;
+  return {
+    ...tool,
+    name: tool.name || nested?.name,
+    parameters:
+      nested && nested.parameters && typeof nested.parameters === 'object'
+        ? nested.parameters
+        : { type: 'object', properties: {} },
+  };
+}
+
+function flattenCodexTools(tools) {
+  const flattened = [];
+  for (const tool of tools) {
+    if (!tool || typeof tool !== 'object' || Array.isArray(tool)) continue;
+    if (tool.type === 'namespace' || tool.type === 'custom') {
+      flattened.push(tool);
+      continue;
+    }
+    if (tool.type === 'mcp') {
+      if (!tool.name) continue;
+      flattened.push(
+        normalizeFunctionTool({
+          type: 'function',
+          name: tool.name,
+          description: tool.description,
+          parameters:
+            tool.parameters && typeof tool.parameters === 'object'
+              ? tool.parameters
+              : { type: 'object', properties: {} },
+        })
+      );
+      continue;
+    }
+    if (!CODEX_TOOL_TYPES.has(tool.type)) continue;
+    flattened.push(tool.type === 'function' ? normalizeFunctionTool(tool) : tool);
+  }
+  return flattened;
+}
+
+function sanitizeCodexResponsesRecord(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return parsed;
+  }
+  const next = { ...parsed, store: false };
+  const extraTools = [];
+  if (Array.isArray(parsed.input)) {
+    const input = [];
+    for (const item of parsed.input) {
+      if (item && typeof item === 'object' && item.type === 'additional_tools') {
+        if (Array.isArray(item.tools)) extraTools.push(...item.tools);
+        continue;
+      }
+      const rewritten = rewriteCodexResponsesInputItem(item);
+      if (rewritten != null) input.push(rewritten);
+    }
+    next.input = input;
+  }
+  const originalTools = Array.isArray(parsed.tools) ? parsed.tools : [];
+  const flattenedTools = flattenCodexTools([...originalTools, ...extraTools]);
+  if (originalTools.length > 0 || extraTools.length > 0) {
+    next.tools = flattenedTools;
+  }
+  const hasTools = Array.isArray(next.tools) ? next.tools.length > 0 : false;
+  if (!hasTools && next.tool_choice != null) {
+    delete next.tool_choice;
+  }
+  return next;
+}
+
 function forceResponsesStoreFalse(body, requestPath, method) {
   if (method !== 'POST' || !isResponsesRequestPath(requestPath)) {
     return body;
@@ -736,19 +841,16 @@ function forceResponsesStoreFalse(body, requestPath, method) {
     return body;
   }
 
-  if (parsed.store === false) {
-    return body;
-  }
-
-  return Buffer.from(JSON.stringify({ ...parsed, store: false }));
+  return Buffer.from(JSON.stringify(sanitizeCodexResponsesRecord(parsed)));
 }
 
 function isResponsesRequestPath(requestPath) {
+  const pathOnly = String(requestPath || '').split('?')[0];
   return (
-    requestPath === '/v1/responses' ||
-    requestPath.startsWith('/v1/responses?') ||
-    requestPath === '/backend-api/codex/responses' ||
-    requestPath.startsWith('/backend-api/codex/responses?')
+    pathOnly === '/v1/responses' ||
+    pathOnly === '/backend-api/codex/responses' ||
+    pathOnly === '/api/models/v1/responses' ||
+    pathOnly === '/api/models/responses'
   );
 }
 

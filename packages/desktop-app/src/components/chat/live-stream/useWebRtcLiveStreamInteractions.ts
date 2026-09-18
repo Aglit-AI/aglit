@@ -4807,9 +4807,13 @@ export const useWebRtcLiveStreamInteractions = ({
         const selection = window.getSelection();
         const container = interactiveContainerRef.current;
         if (
-          selection && !selection.isCollapsed && selection.toString() &&
-          selection.anchorNode && selection.focusNode &&
-          !container?.contains(selection.anchorNode) && !container?.contains(selection.focusNode)
+          selection &&
+          !selection.isCollapsed &&
+          selection.toString() &&
+          selection.anchorNode &&
+          selection.focusNode &&
+          !container?.contains(selection.anchorNode) &&
+          !container?.contains(selection.focusNode)
         ) {
           return;
         }
@@ -5427,7 +5431,7 @@ export const useWebRtcLiveStreamInteractions = ({
   }, [buildPlatformClipboardModifiers, interaction, syncBrowserClipboardToRemote]);
 
   const handleDeviceButton = useCallback(
-    (key: 'Home' | 'Escape') => {
+    (key: 'Home' | 'Escape' | 'Lock' | 'VolumeUp' | 'VolumeDown') => {
       if (!interaction.isReady) return;
       flushPendingKeyboardType();
       setPendingModifier(null);

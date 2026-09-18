@@ -41,7 +41,7 @@ export function projectTaskAssignmentPresentation(meta: unknown): Record<string,
     employee.deviceId &&
     employee.workspaceId &&
     employee.chatPath ===
-      `/devices/${encodeURIComponent(employee.deviceId)}/workspaces/${encodeURIComponent(employee.workspaceId)}/chats/${encodeURIComponent(legacySessionId)}`
+      `/employees/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(legacySessionId)}`
   ) {
     employee.sessionId = legacySessionId;
   }

@@ -9,31 +9,28 @@ jest.mock('../config/api-auth-storage', () => ({
 
 jest.mock('../config/api', () => ({
   buildCanonicalRemoteDeviceViewPath: (deviceId: string, view: string) =>
-    `/devices/${deviceId}/${view}`,
+    `/employees/${deviceId}/${view}`,
   buildRemoteAccessViewPath: (
     deviceId: string,
     workspaceId: string,
     options?: { page?: string; sessionId?: string | null }
   ) => {
-    if (options?.page === 'home') {
-      return `/devices/${deviceId}/workspaces/${workspaceId}`;
-    }
     if (options?.page === 'tasks') {
-      return `/devices/${deviceId}/workspaces/${workspaceId}/tasks`;
+      return `/employees/${deviceId}/tasks`;
     }
     if (options?.page === 'chat' && options.sessionId) {
-      return `/devices/${deviceId}/workspaces/${workspaceId}/chats/${options.sessionId}`;
+      return `/employees/${deviceId}/chats/${options.sessionId}`;
     }
-    return `/devices/${deviceId}/workspaces/${workspaceId}/chats`;
+    return `/employees/${deviceId}/chats`;
   },
   buildRemoteBrowserRoutePath: (routeName: string, params: Record<string, string>) => {
     if (routeName === 'deviceChatSession') {
-      return `/devices/${params.deviceId}/chats/${params.sessionId}`;
+      return `/employees/${params.deviceId}/chats/${params.sessionId}`;
     }
     if (routeName === 'deviceChat') {
-      return `/devices/${params.deviceId}/chats`;
+      return `/employees/${params.deviceId}/chats`;
     }
-    return `/devices/${params.deviceId}`;
+    return `/employees/${params.deviceId}`;
   },
 }));
 
@@ -46,7 +43,7 @@ import {
 
 describe('navigateToRemoteScopedChatSession', () => {
   beforeEach(() => {
-    window.history.replaceState({}, '', '/devices/device_demo/workspaces/ws_demo/chats');
+    window.history.replaceState({}, '', '/employees/device_demo/chats');
     useRemoteRouteStore.getState().hydrateFromLocation();
     useRemoteWorkspaceSelectionStore.setState({
       workspaceId: null,
@@ -65,9 +62,7 @@ describe('navigateToRemoteScopedChatSession', () => {
       agentId: 'ws_demo-primary-assistant',
     });
 
-    expect(window.location.pathname).toBe(
-      '/devices/device_demo/workspaces/ws_demo/chats/session_demo'
-    );
+    expect(window.location.pathname).toBe('/employees/device_demo/chats/session_demo');
     expect(window.location.search).toBe('');
     expect(useRemoteRouteStore.getState().sessionInitAgentId).toBe('ws_demo-primary-assistant');
   });
@@ -78,9 +73,7 @@ describe('navigateToRemoteScopedChatSession', () => {
       agentId: ROOT_AGENT_ID,
     });
 
-    expect(window.location.pathname).toBe(
-      '/devices/device_demo/workspaces/ws_demo/chats/session_demo'
-    );
+    expect(window.location.pathname).toBe('/employees/device_demo/chats/session_demo');
     expect(window.location.search).toBe('');
     expect(useRemoteRouteStore.getState().agentId).toBeNull();
     expect(useRemoteRouteStore.getState().sessionInitAgentId).toBe(ROOT_AGENT_ID);
@@ -104,42 +97,28 @@ describe('navigateToRemoteScopedChatSession', () => {
       agentId: 'ws_demo-primary-assistant',
     });
 
-    expect(window.location.pathname).toBe(
-      '/devices/device_demo/workspaces/ws_demo/chats/session_demo'
-    );
+    expect(window.location.pathname).toBe('/employees/device_demo/chats/session_demo');
     expect(useRemoteRouteStore.getState().workspaceId).toBe('ws_demo');
     expect(useRemoteRouteStore.getState().sessionId).toBe('session_demo');
   });
 
   it('does not erase a concrete workspace chat session during remote view sync', () => {
-    window.history.replaceState(
-      {},
-      '',
-      '/devices/device_demo/workspaces/ws_demo/chats/session_demo'
-    );
+    window.history.replaceState({}, '', '/employees/device_demo/chats/session_demo');
     useRemoteRouteStore.getState().hydrateFromLocation();
 
     syncRemoteScopedUrlForView('new-chat');
 
-    expect(window.location.pathname).toBe(
-      '/devices/device_demo/workspaces/ws_demo/chats/session_demo'
-    );
+    expect(window.location.pathname).toBe('/employees/device_demo/chats/session_demo');
     expect(useRemoteRouteStore.getState().view).toBe('chat');
     expect(useRemoteRouteStore.getState().sessionId).toBe('session_demo');
   });
 
   it('hydrates a concrete workspace chat session when view sync runs before the store catches up', () => {
-    window.history.replaceState(
-      {},
-      '',
-      '/devices/device_demo/workspaces/ws_demo/chats/session_demo'
-    );
+    window.history.replaceState({}, '', '/employees/device_demo/chats/session_demo');
 
     syncRemoteScopedUrlForView('new-chat');
 
-    expect(window.location.pathname).toBe(
-      '/devices/device_demo/workspaces/ws_demo/chats/session_demo'
-    );
+    expect(window.location.pathname).toBe('/employees/device_demo/chats/session_demo');
     expect(useRemoteRouteStore.getState().deviceId).toBe('device_demo');
     expect(useRemoteRouteStore.getState().workspaceId).toBe('ws_demo');
     expect(useRemoteRouteStore.getState().view).toBe('chat');

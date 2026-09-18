@@ -270,89 +270,6 @@ export class BrowserProvider {
     };
   }
 
-  private async buildAttachDebuggerPreview(
-    args: Record<string, any>,
-    sessionId?: string
-  ): Promise<Record<string, any> | null> {
-    const windowId = this.normalizePreviewWindowId(args.windowId);
-    if (!windowId) {
-      return null;
-    }
-
-    const windowManagementService = container.resolve(WindowManagementService);
-    const identity = await windowManagementService.getWindowIdentity(windowId, {
-      includeOffScreen: true,
-    });
-    if (!identity) {
-      return null;
-    }
-
-    const appIcon =
-      (typeof identity.appIcon === 'string' && identity.appIcon.trim().length > 0
-        ? identity.appIcon.trim()
-        : null) ??
-      (identity.appId ? await windowManagementService.getAppIconBase64(identity.appId) : null);
-
-    let screenshotDataUrl: string | null = null;
-    try {
-      const sourceWindow = await windowManagementService.getWindowById(windowId, {
-        includeOffScreen: true,
-      });
-      if (sourceWindow) {
-        const windowRecordingService = container.resolve(WindowRecordingService);
-        const screenshotBuffer = await windowRecordingService.captureWindowScreenshotBuffer(
-          {
-            id: sourceWindow.id,
-            numericId: sourceWindow.windowNumber ?? sourceWindow.id,
-            title: sourceWindow.title,
-            appName: sourceWindow.appName,
-            appId: sourceWindow.appId,
-            bounds: sourceWindow.bounds,
-            isOnScreen: sourceWindow.isOnScreen,
-          },
-          {
-            format: 'webp',
-            quality: 80,
-            width: 960,
-            height: 540,
-            allowFocus: false,
-            ...(sessionId ? { sessionId } : {}),
-          }
-        );
-        screenshotDataUrl = `data:image/webp;base64,${Buffer.from(screenshotBuffer).toString('base64')}`;
-      }
-    } catch {
-      screenshotDataUrl = null;
-    }
-
-    const preview: Record<string, any> = {
-      appId: identity.appId,
-      appName: identity.appName,
-      displayName: identity.appName,
-      windowName: identity.windowName,
-      title: identity.windowName,
-      windowId: identity.windowId,
-      actionLabel: 'Attach Debugger',
-      ...(appIcon ? { appIcon } : {}),
-    };
-
-    if (screenshotDataUrl) {
-      preview.screenshotPath = screenshotDataUrl;
-      preview.thumbnailPath = screenshotDataUrl;
-      preview.sessionAssetUri = screenshotDataUrl;
-      preview.preview = {
-        imageUrl: screenshotDataUrl,
-        frame: {
-          path: screenshotDataUrl,
-        },
-        streamIcon: appIcon ?? undefined,
-        metadataLabel: identity.appName,
-      };
-    }
-
-    return preview;
-  }
-
   private async resolveBrowserPreviewPageContext(
     args: Record<string, any>,
     sessionId?: string
@@ -1154,15 +1071,8 @@ export class BrowserProvider {
           : isBrowserSessionTool && typeof toolArgs.operation === 'string'
             ? toolArgs.operation
             : undefined;
-      const isAttachDebuggerOperation = sessionOperation === 'attach_debugger';
-      if (isAttachDebuggerOperation && toolArgs.runtime !== 'electron-automation') {
-        throw new Error(
-          'attach_debugger requires explicit runtime electron-automation and an OS window; Chrome recovery uses normal actions with the owned tabId'
-        );
-      }
       const isSessionNavigationOperation =
         sessionOperation === 'navigate' ||
-        sessionOperation === 'attach_debugger' ||
         sessionOperation === 'navigate_with_debugger' ||
         sessionOperation === 'navigate_with_network_logs';
       const isNavigateOperation = isBrowserSessionTool && sessionOperation === 'navigate';
@@ -1643,12 +1553,6 @@ export class BrowserProvider {
 
     const safeArgs = args && typeof args === 'object' ? args : {};
     const action = this.normalizeRequestedAction(safeArgs.action);
-    if (action === 'attach_debugger') {
-      const attachPreview = await this.buildAttachDebuggerPreview(safeArgs, sessionId);
-      if (attachPreview) {
-        return attachPreview;
-      }
-    }
     if (action === 'list_windows') {
       const listingPreview = this.buildBrowserListingPreview(safeArgs, sessionId);
       if (listingPreview) {

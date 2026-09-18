@@ -1553,7 +1553,7 @@ describe('TaskEmailRelayService', () => {
     const link = await service.createWorkspaceLink('miki-lucas-agent', { runtimePath: true });
 
     expect(link).toBe(
-      'https://miki.aglit.ai/devices/9ebc83c5d85d7b0e?workspaceId=847c4eeb65397d80721e250d5d8615e6&deviceId=9ebc83c5d85d7b0e'
+      'https://miki.aglit.ai/employees/9ebc83c5d85d7b0e/chats?workspaceId=847c4eeb65397d80721e250d5d8615e6&deviceId=9ebc83c5d85d7b0e'
     );
   });
 
@@ -3172,10 +3172,8 @@ describe('TaskEmailRelayService', () => {
       'session-audit-workspace-1'
     );
     expect(auditLink).not.toBeNull();
-    expect(auditLink?.url).toContain('https://cartesia.aglit.ai/devices/');
-    expect(auditLink?.url).toContain(
-      '/workspaces/workspace_cartesia/chats/session-audit-workspace-1'
-    );
+    expect(auditLink?.url).toContain('https://cartesia.aglit.ai/employees/');
+    expect(auditLink?.url).toContain('/chats/session-audit-workspace-1');
     expect(auditLink?.url).not.toContain('workspaceId=workspace_cartesia');
     expect(auditLink?.url).not.toContain('sessionId=session-audit-workspace-1');
     expect(auditLink?.url).toContain('audit=1');
@@ -3235,8 +3233,8 @@ describe('TaskEmailRelayService', () => {
 
     const auditLink = await service.createAuditLink('aglit-agle-agent', 'session-audit-aglit-1');
     expect(auditLink).not.toBeNull();
-    expect(auditLink?.url).toContain('https://app.aglit.ai/devices/');
-    expect(auditLink?.url).toContain('/workspaces/workspace_aglit/chats/session-audit-aglit-1');
+    expect(auditLink?.url).toContain('https://app.aglit.ai/employees/');
+    expect(auditLink?.url).toContain('/chats/session-audit-aglit-1');
     expect(auditLink?.url).not.toContain('workspaceId=workspace_aglit');
     expect(auditLink?.url).not.toContain('sessionId=session-audit-aglit-1');
     expect(auditLink?.url).toContain('audit=1');

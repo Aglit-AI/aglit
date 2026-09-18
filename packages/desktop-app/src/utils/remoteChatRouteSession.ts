@@ -36,3 +36,13 @@ export const conflictsWithConcreteRemoteChatSession = (
     concreteSessionId && normalizedNextSessionId && concreteSessionId !== normalizedNextSessionId
   );
 };
+
+// A concrete chat may belong to the root assistant. Treating its explicit
+// agent as a new-chat default substitutes the employee's primary assistant.
+export const normalizeExplicitRemoteAgentId = (
+  value: string | null | undefined,
+  preserveRoot = false
+): string | null => {
+  const agentId = typeof value === 'string' ? value.trim() : '';
+  return agentId && (preserveRoot || agentId !== 'root-agent') ? agentId : null;
+};

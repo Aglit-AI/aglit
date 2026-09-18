@@ -15,7 +15,6 @@ p1_browser:
   inputSchema:
     oneOf:
       - $ref: ./navigate.yaml#/$defs/P1BrowserNavigateInput
-      - $ref: ./attach_debugger.yaml#/$defs/P1BrowserAttachDebuggerInput
       - $ref: ./list.yaml#/$defs/P1BrowserListInput
       - $ref: ./view.yaml#/$defs/P1BrowserViewInput
       - $ref: ./execute_javascript.yaml#/$defs/P1BrowserExecuteJavascriptInput
@@ -42,7 +41,6 @@ p1_browser:
       propertyName: action
       mapping:
         navigate: ./navigate.yaml#/$defs/P1BrowserNavigateInput
-        attach_debugger: ./attach_debugger.yaml#/$defs/P1BrowserAttachDebuggerInput
         list: ./list.yaml#/$defs/P1BrowserListInput
         view: ./view.yaml#/$defs/P1BrowserViewInput
         execute_javascript: ./execute_javascript.yaml#/$defs/P1BrowserExecuteJavascriptInput
@@ -68,7 +66,6 @@ p1_browser:
   outputSchema:
     oneOf:
       - $ref: ./navigate.yaml#/$defs/P1BrowserNavigateOutput
-      - $ref: ./attach_debugger.yaml#/$defs/P1BrowserAttachDebuggerOutput
       - $ref: ./list.yaml#/$defs/P1BrowserListOutput
       - $ref: ./view.yaml#/$defs/P1BrowserViewOutput
       - $ref: ./execute_javascript.yaml#/$defs/P1BrowserExecuteJavascriptOutput

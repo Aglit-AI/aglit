@@ -22,20 +22,10 @@ test('Gizmo includes required engineering and integration tools', () => {
     'p1_file',
     'p1_browser',
     'p1_desktop',
-    'p1_custom',
     'p1_tool',
     'p1_todo',
     'p1_chat',
     'p1_system',
-    'custom_web_chatgpt',
-    'custom_web_github',
-    'custom_web_vercel',
-    'custom_web_linear',
-    'custom_web_jira',
-    'custom_web_confluence',
-    'custom_web_datadog',
-    'custom_web_google_docs',
-    'custom_web_google_sheets',
   ];
 
   for (const toolId of requiredTools) {

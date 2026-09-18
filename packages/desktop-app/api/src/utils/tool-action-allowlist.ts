@@ -64,7 +64,10 @@ export const applyAlwaysAllowedActionsForTool = (
   }
 
   const merged = Array.from(
-    new Set([...allowedActions, ...SYSTEM_ALWAYS_ALLOWED_ACTIONS.map(action => action.toLowerCase())])
+    new Set([
+      ...allowedActions,
+      ...SYSTEM_ALWAYS_ALLOWED_ACTIONS.map(action => action.toLowerCase()),
+    ])
   );
   return merged;
 };
@@ -151,9 +154,7 @@ const filterCompositeSchemas = (
   return true;
 };
 
-const normalizePropertiesByAction = (
-  value: unknown
-): Record<string, Set<string>> | null => {
+const normalizePropertiesByAction = (value: unknown): Record<string, Set<string>> | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
   }
@@ -239,9 +240,7 @@ export const filterInputSchemaByAllowedActions = (
   }
   const normalizedAllowedActions = Array.from(
     new Set(
-      allowedActions
-        .map(action => action.trim().toLowerCase())
-        .filter(action => action.length > 0)
+      allowedActions.map(action => action.trim().toLowerCase()).filter(action => action.length > 0)
     )
   );
   const allowedSet = new Set(normalizedAllowedActions);
@@ -328,4 +327,87 @@ export const filterInputSchemaByAllowedActions = (
   );
 
   return clone;
+};
+
+const actionNameFromBranch = (branch: unknown): string | null => {
+  if (!branch || typeof branch !== 'object') {
+    return null;
+  }
+  const properties = (branch as { properties?: { action?: unknown } }).properties;
+  const action = properties?.action;
+  if (!action || typeof action !== 'object') {
+    return null;
+  }
+  const record = action as { const?: unknown; enum?: unknown };
+  if (typeof record.const === 'string' && record.const.trim()) {
+    return record.const.trim().toLowerCase();
+  }
+  if (
+    Array.isArray(record.enum) &&
+    record.enum.length === 1 &&
+    typeof record.enum[0] === 'string'
+  ) {
+    return record.enum[0].trim().toLowerCase();
+  }
+  return null;
+};
+
+export const listSchemaActionNames = (schema: Record<string, unknown> | undefined): string[] => {
+  if (!schema) {
+    return [];
+  }
+  const mapping = (schema.discriminator as { mapping?: Record<string, unknown> } | undefined)
+    ?.mapping;
+  if (mapping && typeof mapping === 'object') {
+    const mapped = Object.keys(mapping)
+      .map(key => key.trim().toLowerCase())
+      .filter(Boolean);
+    if (mapped.length > 0) {
+      return mapped;
+    }
+  }
+  const oneOf = schema.oneOf;
+  if (Array.isArray(oneOf) && oneOf.length > 0) {
+    return Array.from(
+      new Set(oneOf.map(actionNameFromBranch).filter((value): value is string => Boolean(value)))
+    );
+  }
+  const actionProp = getActionPropertySchema(schema);
+  if (actionProp && Array.isArray(actionProp.enum)) {
+    return actionProp.enum
+      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+      .map(value => value.trim().toLowerCase());
+  }
+  if (typeof actionProp?.const === 'string' && actionProp.const.trim()) {
+    return [actionProp.const.trim().toLowerCase()];
+  }
+  return [];
+};
+
+export const unwrapSingletonActionSchema = (
+  schema: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined => {
+  if (!schema) {
+    return schema;
+  }
+  const oneOf = schema.oneOf;
+  if (Array.isArray(oneOf) && oneOf.length === 1 && oneOf[0] && typeof oneOf[0] === 'object') {
+    return oneOf[0] as Record<string, unknown>;
+  }
+  return schema;
+};
+
+export const EXPANDED_TOOL_ACTION_SEPARATOR = '__';
+
+export const parseExpandedToolName = (name: string): { toolId: string; action: string } | null => {
+  const separator = name.lastIndexOf(EXPANDED_TOOL_ACTION_SEPARATOR);
+  if (separator <= 0) {
+    return null;
+  }
+  const toolId = name.slice(0, separator);
+  const action = name.slice(separator + EXPANDED_TOOL_ACTION_SEPARATOR.length);
+  if (!toolId.startsWith('p1_') || !action) {
+    return null;
+  }
+  return { toolId, action };
 };

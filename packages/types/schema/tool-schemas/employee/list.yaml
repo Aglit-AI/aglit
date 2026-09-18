@@ -12,10 +12,6 @@ $defs:
         type: boolean
         default: false
         description: Fetch a bounded fresh task queue, available provider slots, and CPU/memory/disk snapshot from each code-owned direct report or teammate before allocating or coordinating work. Unreachable or stale capacity is unknown, never idle. UI roster reads should omit this.
-      workspace_id:
-        type: string
-        minLength: 1
-        description: Explicit authenticated workspace scope for the Tasks surface. When omitted, uses the existing agent session workspace; never falls back to a default workspace.
   TaskEmployeeDirectoryEntry:
     type: object
     additionalProperties: false

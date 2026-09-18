@@ -10,7 +10,11 @@ export interface RequestObservabilityOptions {
   logPrefix?: string;
 }
 
-const shouldTrackMetrics = (method: string) => method.toUpperCase() !== 'OPTIONS';
+const shouldTrackMetrics = (method: string, path: string) => {
+  if (method.toUpperCase() === 'OPTIONS') return false;
+  const normalized = path.split('?')[0] ?? path;
+  return normalized !== '/health' && !normalized.endsWith('/health');
+};
 const DEFAULT_SUCCESS_METRIC_SAMPLE_RATE = 0.001;
 
 const resolveSuccessMetricSampleRate = (env: DatadogMetricsEnv): number => {
@@ -83,7 +87,7 @@ export const createRequestObservabilityMiddleware = (
     }
 
     // Track observability after try/catch to avoid return in finally
-    if (shouldTrackMetrics(c.req.method)) {
+    if (shouldTrackMetrics(c.req.method, c.req.path || '')) {
       const durationMs = Date.now() - start;
       const route = getRouteLabel(c);
       const env = (c.env ?? {}) as DatadogMetricsEnv & DatadogLogsEnv;
@@ -97,20 +101,22 @@ export const createRequestObservabilityMiddleware = (
         source: options.source,
       });
       const sampleWeight = isError ? 1 : 1 / successSampleRate;
-      const metrics = shouldSendMetrics ? [
-        {
-          metric: 'aglit.public_api.request.count',
-          type: 'count' as const,
-          value: sampleWeight,
-          tags: isError ? tags : tags.concat(`sample_rate:${successSampleRate}`),
-        },
-        {
-          metric: 'aglit.public_api.request.latency_ms',
-          type: 'distribution' as const,
-          value: durationMs,
-          tags,
-        },
-      ] : [];
+      const metrics = shouldSendMetrics
+        ? [
+            {
+              metric: 'aglit.public_api.request.count',
+              type: 'count' as const,
+              value: sampleWeight,
+              tags: isError ? tags : tags.concat(`sample_rate:${successSampleRate}`),
+            },
+            {
+              metric: 'aglit.public_api.request.latency_ms',
+              type: 'distribution' as const,
+              value: durationMs,
+              tags,
+            },
+          ]
+        : [];
       if (shouldSendMetrics && isCreateChatRoute(route)) {
         metrics.push({
           metric: 'aglit.public_api.chat.create',

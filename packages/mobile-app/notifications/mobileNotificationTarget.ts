@@ -120,11 +120,7 @@ const appendNotificationContext = (deepLink: string, data: NotificationTargetDat
     const workspaceId = readNonEmptyString(data, 'workspaceId');
     if (deviceId && workspaceId && url.hostname === 'session') {
       const sessionId =
-        readNonEmptyString(data, 'sessionId') ??
-        url.pathname
-          .split('/')
-          .filter(Boolean)
-          .at(1);
+        readNonEmptyString(data, 'sessionId') ?? url.pathname.split('/').filter(Boolean).at(1);
       if (sessionId) {
         url.searchParams.delete('deviceId');
         url.searchParams.delete('workspaceId');
@@ -132,9 +128,7 @@ const appendNotificationContext = (deepLink: string, data: NotificationTargetDat
           url.searchParams.set('audit', '1');
         }
         const query = url.searchParams.toString();
-        return `aglit-ai://devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(
-          workspaceId
-        )}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
+        return `aglit-ai://employees/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
       }
     }
     if (deviceId && url.hostname !== 'devices' && !url.searchParams.has('deviceId')) {
@@ -168,15 +162,13 @@ export function buildMobileNotificationDeepLink(
   const agentId = readNotificationAgentId(notificationData, sessionId) ?? 'root-agent';
   const deviceId = readNonEmptyString(notificationData, 'deviceId');
   const workspaceId = readNonEmptyString(notificationData, 'workspaceId');
-  if (deviceId && workspaceId) {
+  if (deviceId) {
     const params = new URLSearchParams();
     if (hasProofImage(notificationData)) {
       params.set('audit', '1');
     }
     const query = params.toString();
-    return `aglit-ai://devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(
-      workspaceId
-    )}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
+    return `aglit-ai://employees/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
   }
 
   const params = new URLSearchParams();
@@ -264,10 +256,7 @@ export function buildMobileNotificationResponseDeepLink(
   _userText?: string | null
 ): string | undefined {
   const notificationType = readNonEmptyString(notificationData, 'type');
-  if (
-    notificationType === 'tool_approval_required' &&
-    actionIdentifier !== 'view_session'
-  ) {
+  if (notificationType === 'tool_approval_required' && actionIdentifier !== 'view_session') {
     return undefined;
   }
   return buildMobileNotificationDeepLink(notificationData);

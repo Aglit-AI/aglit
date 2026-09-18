@@ -95,6 +95,7 @@ type GrokInvocationRuntime = {
   stderrBuffer: string;
   deliveredResponse: boolean;
   gatewayFailureReported: boolean;
+  pendingGatewayFailure: string | null;
   stopUnifiedLogWatch?: () => void;
 };
 
@@ -123,9 +124,9 @@ export const extractGrokGatewayFailure = (value: string | null | undefined): str
   return newline === -1 ? text : text.slice(0, newline);
 };
 
-export const extractGrokGatewayFailureFromUnifiedLog = (
+export const parseGrokUnifiedInferenceRetry = (
   chunk: string | null | undefined
-): string | null => {
+): { reason: string; attempt: number; maxRetries: number; retriesExhausted: boolean } | null => {
   if (typeof chunk !== 'string' || !chunk.trim()) {
     return null;
   }
@@ -136,12 +137,22 @@ export const extractGrokGatewayFailureFromUnifiedLog = (
     }
     let parsed: {
       msg?: unknown;
-      ctx?: { kind?: unknown; reason?: unknown } | null;
+      ctx?: {
+        kind?: unknown;
+        reason?: unknown;
+        attempt?: unknown;
+        max_retries?: unknown;
+      } | null;
     };
     try {
       parsed = JSON.parse(trimmed) as {
         msg?: unknown;
-        ctx?: { kind?: unknown; reason?: unknown } | null;
+        ctx?: {
+          kind?: unknown;
+          reason?: unknown;
+          attempt?: unknown;
+          max_retries?: unknown;
+        } | null;
       };
     } catch {
       continue;
@@ -151,11 +162,36 @@ export const extractGrokGatewayFailureFromUnifiedLog = (
     }
     const reason = typeof parsed.ctx?.reason === 'string' ? parsed.ctx.reason : '';
     const failure = extractGrokGatewayFailure(reason);
-    if (failure) {
-      return failure;
+    if (!failure) {
+      continue;
     }
+    const attempt =
+      typeof parsed.ctx.attempt === 'number' && Number.isFinite(parsed.ctx.attempt)
+        ? parsed.ctx.attempt
+        : 0;
+    const maxRetries =
+      typeof parsed.ctx.max_retries === 'number' && Number.isFinite(parsed.ctx.max_retries)
+        ? parsed.ctx.max_retries
+        : 0;
+    return {
+      reason: failure,
+      attempt,
+      maxRetries,
+      retriesExhausted: maxRetries > 0 ? attempt >= maxRetries : true,
+    };
   }
   return null;
+};
+
+export const extractGrokGatewayFailureFromUnifiedLog = (
+  chunk: string | null | undefined
+): string | null => parseGrokUnifiedInferenceRetry(chunk)?.reason ?? null;
+
+export const extractExhaustedGrokGatewayFailureFromUnifiedLog = (
+  chunk: string | null | undefined
+): string | null => {
+  const retry = parseGrokUnifiedInferenceRetry(chunk);
+  return retry?.retriesExhausted ? retry.reason : null;
 };
 
 function ensureFileWithContent(target: string, content: string): void {
@@ -1024,6 +1060,7 @@ ${mcpServers}`.trimStart();
     runtime.stderrBuffer = '';
     runtime.deliveredResponse = false;
     runtime.gatewayFailureReported = false;
+    runtime.pendingGatewayFailure = null;
     runtime.stopUnifiedLogWatch = this.startUnifiedLogWatch(context);
     this.streamSessions.delete(context.sessionId);
     // Grok's first streaming-json lines are available_commands, which are not forwarded as
@@ -1084,7 +1121,8 @@ ${mcpServers}`.trimStart();
       const errorMessage =
         typeof event.message === 'string' ? event.message : JSON.stringify(event.message ?? event);
       this.reportGatewayFailureIfPresent(errorMessage, context);
-      if (this.getRuntime(context).gatewayFailureReported) {
+      const runtime = this.getRuntime(context);
+      if (runtime.gatewayFailureReported || runtime.pendingGatewayFailure) {
         return { handled: true };
       }
       const normalized = errorMessage.toLowerCase();
@@ -1159,15 +1197,18 @@ ${mcpServers}`.trimStart();
         },
       };
     }
-    const gatewayFailure = extractGrokGatewayFailure(runtime.stderrBuffer);
-    if (gatewayFailure || runtime.gatewayFailureReported) {
+    const gatewayFailure =
+      runtime.pendingGatewayFailure ??
+      extractGrokGatewayFailure(runtime.stderrBuffer) ??
+      (runtime.gatewayFailureReported ? 'Grok is temporarily unavailable (HTTP 502).' : null);
+    if (gatewayFailure) {
       return {
         providerEvent: {
           type: 'provider_error',
-          message: gatewayFailure ?? 'Grok is temporarily unavailable (HTTP 502).',
+          message: gatewayFailure,
           details: {
-            error: gatewayFailure ?? 'Grok is temporarily unavailable (HTTP 502).',
-            status: 502,
+            error: gatewayFailure,
+            status: parseGrokApiErrorStatus(gatewayFailure) ?? 502,
           },
         },
       };
@@ -1189,17 +1230,29 @@ ${mcpServers}`.trimStart();
     if (runtime.gatewayFailureReported) {
       return;
     }
-    const failure =
-      extractGrokGatewayFailureFromUnifiedLog(chunk) ?? extractGrokGatewayFailure(chunk);
+    const exhausted = extractExhaustedGrokGatewayFailureFromUnifiedLog(chunk);
+    const retrying = parseGrokUnifiedInferenceRetry(chunk);
+    const stderrFailure = extractGrokGatewayFailure(chunk);
+    if (retrying && !retrying.retriesExhausted) {
+      runtime.pendingGatewayFailure = retrying.reason;
+      return;
+    }
+    if (stderrFailure && !exhausted) {
+      // Grok CLI retries 5xx in-process. Do not abort or fail over on the first 502.
+      runtime.pendingGatewayFailure = stderrFailure;
+      return;
+    }
+    const failure = exhausted ?? stderrFailure;
     if (!failure) {
       return;
     }
     runtime.gatewayFailureReported = true;
+    runtime.pendingGatewayFailure = failure;
     context.safeWrite({
       type: 'provider_error',
       provider: 'grok',
       message: failure,
-      details: { error: failure, status: 502 },
+      details: { error: failure, status: parseGrokApiErrorStatus(failure) ?? 502 },
       sessionId: context.sessionId,
     });
     context.requestAbortDueToToolError('grok_gateway');
@@ -1232,11 +1285,12 @@ ${mcpServers}`.trimStart();
           const buffer = Buffer.alloc(toRead);
           const bytesRead = fs.readSync(fd, buffer, 0, toRead, offset);
           offset += bytesRead;
-          const failure = extractGrokGatewayFailureFromUnifiedLog(
-            buffer.toString('utf8', 0, bytesRead)
-          );
-          if (failure) {
-            this.reportGatewayFailureIfPresent(failure, context);
+          const chunk = buffer.toString('utf8', 0, bytesRead);
+          if (
+            extractGrokGatewayFailureFromUnifiedLog(chunk) ||
+            parseGrokUnifiedInferenceRetry(chunk)
+          ) {
+            this.reportGatewayFailureIfPresent(chunk, context);
           }
         } finally {
           fs.closeSync(fd);
@@ -1319,9 +1373,11 @@ ${mcpServers}`.trimStart();
         stderrBuffer: '',
         deliveredResponse: false,
         gatewayFailureReported: false,
+        pendingGatewayFailure: null,
       };
       context.runtimeState[key] = runtime;
     }
+    runtime.pendingGatewayFailure ??= null;
     return runtime;
   }
 

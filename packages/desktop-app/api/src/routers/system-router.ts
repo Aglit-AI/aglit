@@ -5374,6 +5374,60 @@ export function createSystemRouter(
   });
 
   baseRouter.registerRoute({
+    path: '/remote-desktop/realtime/publisher/presence',
+    method: 'PUT',
+    handler: async (req: Request, res: Response) => {
+      const { rememberPublisherPresence } =
+        await import('../services/remote/publisher-presence-store');
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim() : '';
+      const streamId = typeof body.streamId === 'string' ? body.streamId.trim() : '';
+      const realtimeSessionId =
+        typeof body.realtimeSessionId === 'string' ? body.realtimeSessionId.trim() : '';
+      const videoTrackName =
+        typeof body.videoTrackName === 'string' ? body.videoTrackName.trim() : '';
+      const leaseExpiresAt =
+        typeof body.leaseExpiresAt === 'string' ? body.leaseExpiresAt.trim() : '';
+      const localDeviceId = process.env.AGLIT_MANAGED_DEVICE_ID?.trim();
+      if (!deviceId || !streamId || !realtimeSessionId || !videoTrackName || !leaseExpiresAt) {
+        res.status(400).json({ success: false, error: 'invalid_presence' });
+        return;
+      }
+      if (localDeviceId && localDeviceId !== deviceId) {
+        res.status(403).json({ success: false, error: 'device_mismatch' });
+        return;
+      }
+      rememberPublisherPresence({
+        deviceId,
+        streamId,
+        realtimeSessionId,
+        videoTrackName,
+        leaseExpiresAt,
+        ...(body.inputChannelMode === 'per-viewer' ? { inputChannelMode: 'per-viewer' } : {}),
+        ...(typeof body.cursorDataChannelName === 'string' && body.cursorDataChannelName.trim()
+          ? { cursorDataChannelName: body.cursorDataChannelName.trim() }
+          : {}),
+      });
+      res.json({ success: true });
+    },
+  });
+
+  baseRouter.registerRoute({
+    path: '/remote-desktop/realtime/publisher/presence',
+    method: 'GET',
+    handler: async (req: Request, res: Response) => {
+      const { listLivePublisherPresence } =
+        await import('../services/remote/publisher-presence-store');
+      const streamId = typeof req.query.streamId === 'string' ? req.query.streamId : undefined;
+      const localDeviceId = process.env.AGLIT_MANAGED_DEVICE_ID?.trim();
+      const publishers = listLivePublisherPresence(streamId).filter(
+        record => !localDeviceId || record.deviceId === localDeviceId
+      );
+      res.json({ publishers });
+    },
+  });
+
+  baseRouter.registerRoute({
     path: '/remote-desktop/realtime/publisher/orchestrate',
     method: 'POST',
     handler: async (req: Request, res: Response) => {

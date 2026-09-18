@@ -16,7 +16,11 @@ export type RemoteDesktopInputControlUiState = {
 export const canDispatchRemoteDesktopInput = (input: {
   streamType: string;
   control: Pick<RemoteDesktopInputControlUiState, 'hasControl'>;
-}): boolean => input.streamType !== 'desktop' || input.control.hasControl === true;
+  isRegisteredPeripheral?: boolean;
+}): boolean =>
+  input.isRegisteredPeripheral === true ||
+  input.streamType !== 'desktop' ||
+  input.control.hasControl === true;
 
 const MOBILE_REMOTE_DESKTOP_CONTROL_LEASE_TTL_MS = 10 * 60_000;
 const MOBILE_REMOTE_DESKTOP_CONTROL_LEASE_PREFIX = 'aglit-mobile-desktop-control';

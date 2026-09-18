@@ -1,7 +1,7 @@
 import type { AgentConfig, ToolId } from '@aglit-ai/types';
 import { TEMPLATE_PROFILE_IDS } from '../profiles/profile-ids';
 
-const REDDIT_TOOL_IDS: ToolId[] = ['p1_custom', 'p1_browser', 'p1_terminal', 'p1_file'];
+const REDDIT_TOOL_IDS: ToolId[] = ['p1_browser', 'p1_terminal', 'p1_file'];
 
 export const TEMPLATE_REDDIT_MODERATION_AGENT: AgentConfig = {
   id: 'template-reddit-moderation-agent',
@@ -26,13 +26,8 @@ export const TEMPLATE_REDDIT_MODERATION_AGENT: AgentConfig = {
     chatProvider: 'gemini',
     chatModel: 'default',
   },
-  providerSettings: {
-  },
+  providerSettings: {},
   toolIdToAgentSpecificToolContext: {
-    p1_custom: {
-      customDescription: 'Use Reddit-specific custom tools only.',
-      requires_approval: true,
-    },
     p1_browser: {
       customDescription: 'Browser access is restricted to Reddit.',
       requires_approval: true,

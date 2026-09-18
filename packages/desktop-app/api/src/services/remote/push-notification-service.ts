@@ -300,9 +300,9 @@ function buildSessionNotificationDeepLink(
       params.set('ticketId', ticketId);
     }
     const query = params.toString();
-    return `${MOBILE_APP_SCHEME}://devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(
-      workspaceId
-    )}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
+    return `${MOBILE_APP_SCHEME}://employees/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(
+      sessionId
+    )}${query ? `?${query}` : ''}`;
   }
 
   const params = new URLSearchParams();

@@ -429,16 +429,19 @@ export const resolveToolPresentationModel = ({
     : (presentation.appIcon ?? normalizeOptionalString(schemaRecord?.appIcon));
 
   const actionGlyph = isWaitSystemAction(rawToolName, executionArgs) ? '⏳' : null;
+  const desktopPlatformGlyph = resolveCoreToolPillGlyph(
+    rawToolName,
+    'h-3.5 w-3.5 shrink-0 text-current',
+    normalizeOptionalString(executionArgs?.action),
+    resolveExecutionPlatform(ensuredExecution, pendingApproval)
+  );
+  const isDesktopTool =
+    typeof rawToolName === 'string' &&
+    (rawToolName === 'p1_desktop' || rawToolName.startsWith('p1_desktop_'));
   const glyph =
     actionGlyph ??
-    (icon
-      ? null
-      : resolveCoreToolPillGlyph(
-          rawToolName,
-          'h-3.5 w-3.5 shrink-0 text-current',
-          normalizeOptionalString(executionArgs?.action),
-          resolveExecutionPlatform(ensuredExecution, pendingApproval)
-        ));
+    (isDesktopTool ? desktopPlatformGlyph : null) ??
+    (icon ? null : desktopPlatformGlyph);
   const approvalRequest = pendingApproval ? resolvePendingApprovalRequest(pendingApproval) : null;
   const reason = pendingApproval
     ? resolvePendingToolReason(pendingApproval)

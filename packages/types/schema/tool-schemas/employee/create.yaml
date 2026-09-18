@@ -16,10 +16,6 @@ $defs:
         type: string
         minLength: 1
         description: Direct-report employee ID. Required. Individual contributors cannot create tasks for teammates.
-      workspace_id:
-        type: string
-        minLength: 1
-        description: Explicit workspace. When omitted, uses the current agent session workspace.
       name:
         type: string
         description: 'Task name. For agent-generated names, use 3-7 concise words, start with an imperative verb, and name one observable outcome.'

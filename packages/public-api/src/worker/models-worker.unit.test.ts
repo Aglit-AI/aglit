@@ -2,6 +2,7 @@ import {
   createModelsWorker,
   isTransientModelWorkerResponse,
   removeUnsupportedInteractiveModelTools,
+  shouldRetryTransientModelWorkerAttempt,
 } from './models-worker';
 
 describe('models worker transient response classification', () => {
@@ -14,7 +15,10 @@ describe('models worker transient response classification', () => {
   it('retries explicit tunnel_unreachable responses', async () => {
     await expect(
       isTransientModelWorkerResponse(
-        new Response(JSON.stringify({ error: 'tunnel_unreachable' }), { status: 500 })
+        new Response(JSON.stringify({ error: 'tunnel_unreachable' }), {
+          status: 500,
+          headers: { 'content-type': 'application/json' },
+        })
       )
     ).resolves.toBe(true);
   });
@@ -27,6 +31,13 @@ describe('models worker transient response classification', () => {
       ).resolves.toBe(false);
     }
   );
+
+  it('retries only GET/HEAD origin lookups, never POST generation', () => {
+    expect(shouldRetryTransientModelWorkerAttempt('GET', 1, 5, true)).toBe(true);
+    expect(shouldRetryTransientModelWorkerAttempt('HEAD', 1, 5, true)).toBe(true);
+    expect(shouldRetryTransientModelWorkerAttempt('POST', 1, 5, true)).toBe(false);
+    expect(shouldRetryTransientModelWorkerAttempt('GET', 5, 5, true)).toBe(false);
+  });
 });
 
 describe('models worker tool compatibility', () => {

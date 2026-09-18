@@ -12,7 +12,7 @@ it('retains explicit employee navigation scope and repairs only matching legacy 
     agentId: 'agle',
     deviceId: 'device',
     workspaceId: 'workspace',
-    chatPath: '/devices/device/workspaces/workspace/chats/session',
+    chatPath: '/employees/device/chats/session',
     result: { sessionId: 'session' },
   };
   const source = { employeeTask: { handoff: { task_id: 'task' }, employee } };
@@ -47,7 +47,7 @@ const meta = {
       employee_name: 'Agle',
     },
     manager: { ticketId: 'AGLE-3' },
-    employee: { chatPath: '/devices/agle/workspaces/workspace/chats/chat' },
+    employee: { chatPath: '/employees/agle/chats/chat' },
     creationIntent: { arguments: { description: 'large private prompt' } },
     delegation: { requestedByEmail: 'private@example.com' },
     latestResult: { nested: 'full response' },

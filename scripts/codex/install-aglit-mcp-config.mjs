@@ -141,6 +141,7 @@ const orphanedAglitMcpCommandPattern =
 const orphanedAglitMcpEnvLinePattern =
   /(^|\n)(?:SERVER_PORT|AGLIT_RUNTIME_SUPERVISOR_PORT|AGLIT_SDK_BYPASS_XPC|AGLIT_SDK_ALLOW_SOCKET_FALLBACK|AGLIT_SDK_ALLOW_HTTP_FALLBACK|AGLIT_SDK_TRANSPORT|AGLIT_ENABLE_MCP_FILE_LOG|AGLIT_SUPPRESS_STDIO_LOGS|AGLIT_USER_DATA_PATH) = "[^"]+"\n/gm;
 const envLines = [
+  'NODE_ENV = "production"',
   `SERVER_PORT = "${escapeToml(serverPort)}"`,
   `AGLIT_RUNTIME_SUPERVISOR_PORT = "${escapeToml(supervisorPort)}"`,
   'AGLIT_SDK_BYPASS_XPC = "1"',

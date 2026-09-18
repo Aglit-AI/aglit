@@ -9,11 +9,12 @@ export type ProviderInvocationPromptInput = {
 const trimOrEmpty = (value: string | null | undefined): string =>
   typeof value === 'string' ? value.trim() : '';
 
+const usesInstructionFiles = (provider: string): boolean =>
+  provider === 'grok' || provider === 'hermes';
+
 /**
- * Grok CLI wraps the entire `-p` payload in `<user_query>`. If that payload starts with Aglit's
- * runtime system prompt, Grok treats the turn as a system-instruction dump and greets instead of
- * executing the user's actual request. Put the user request first for Grok; keep System-then-User
- * for other providers.
+ * Grok and Hermes receive runtime instructions through AGENTS.md / rules /
+ * `--system-prompt-override`, not by stuffing System: into the user turn.
  */
 export const buildProviderInvocationPrompt = (input: ProviderInvocationPromptInput): string => {
   const provider = trimOrEmpty(input.provider).toLowerCase();
@@ -22,16 +23,15 @@ export const buildProviderInvocationPrompt = (input: ProviderInvocationPromptInp
   const attachmentPromptSection = trimOrEmpty(input.attachmentPromptSection);
   const userQuery = String(input.userQuery ?? '');
 
-  if (provider === 'grok') {
-    // Grok wraps `-p` in `<user_query>`. Session runtime instructions belong in
-    // GROK_HOME/AGENTS.md, rules, and `--system-prompt-override`, not this payload.
-    const parts = [`User request:\n${userQuery}`];
+  if (usesInstructionFiles(provider)) {
+    const parts: string[] = [];
     if (conversationPrefill) {
       parts.push(conversationPrefill);
     }
     if (attachmentPromptSection) {
       parts.push(attachmentPromptSection);
     }
+    parts.push(userQuery);
     return parts.join('\n\n');
   }
 

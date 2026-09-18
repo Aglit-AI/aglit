@@ -1,11 +1,19 @@
 import {
   conflictsWithConcreteRemoteChatSession,
+  normalizeExplicitRemoteAgentId,
   resolveRemoteChatSessionId,
 } from './remoteChatRouteSession';
 
-const CONCRETE_PATH = '/devices/device-1/workspaces/workspace-1/chats/new-session';
+const CONCRETE_PATH = '/employees/device-1/chats/new-session';
 
 describe('remoteChatRouteSession', () => {
+  it('preserves an explicit root assistant for a concrete chat instead of selecting another agent', () => {
+    expect(normalizeExplicitRemoteAgentId(' root-agent ', true)).toBe('root-agent');
+    expect(normalizeExplicitRemoteAgentId('root-agent', false)).toBeNull();
+    expect(normalizeExplicitRemoteAgentId('aglit-agle-agent', true)).toBe('aglit-agle-agent');
+    expect(normalizeExplicitRemoteAgentId(' ', true)).toBeNull();
+  });
+
   it('keeps a concrete pathname authoritative over stale hydrated store state', () => {
     expect(
       resolveRemoteChatSessionId({
@@ -18,7 +26,7 @@ describe('remoteChatRouteSession', () => {
   it('uses hydrated state when the route does not name a concrete chat', () => {
     expect(
       resolveRemoteChatSessionId({
-        pathname: '/devices/device-1/workspaces/workspace-1/chats',
+        pathname: '/employees/device-1/chats',
         storedSessionId: 'created-session',
       })
     ).toBe('created-session');
@@ -30,7 +38,7 @@ describe('remoteChatRouteSession', () => {
   });
 
   it('keeps the routed store session authoritative after a transient pathname flatten', () => {
-    const flattenedPath = '/devices/device-1/workspaces/workspace-1/chats';
+    const flattenedPath = '/employees/device-1/chats';
 
     expect(
       conflictsWithConcreteRemoteChatSession(flattenedPath, 'old-session', 'new-session')
@@ -41,13 +49,13 @@ describe('remoteChatRouteSession', () => {
   });
 
   it('keeps a concrete pathname authoritative over a stale routed store value', () => {
-    expect(conflictsWithConcreteRemoteChatSession(CONCRETE_PATH, 'old-session', 'old-session')).toBe(
-      true
-    );
+    expect(
+      conflictsWithConcreteRemoteChatSession(CONCRETE_PATH, 'old-session', 'old-session')
+    ).toBe(true);
   });
 
   it('keeps the mounted session authoritative when both pathname and route store are stale', () => {
-    const flattenedPath = '/devices/device-1/workspaces/workspace-1/chats';
+    const flattenedPath = '/employees/device-1/chats';
 
     expect(
       conflictsWithConcreteRemoteChatSession(

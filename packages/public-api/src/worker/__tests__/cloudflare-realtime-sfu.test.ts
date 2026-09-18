@@ -1,7 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import {
   CloudflareRealtimeConfigurationError,
-  REALTIME_PUBLISHER_LEASE_SECONDS,
   buildCloudflareRealtimeScopePrefix,
   buildCloudflareRealtimeParticipantId,
   callCloudflareRealtime,
@@ -23,10 +22,6 @@ const createEnv = () => ({
 });
 
 describe('Cloudflare Realtime SFU adapter', () => {
-  it('keeps publisher lease persistence at Cloudflare KV minimum TTL', () => {
-    expect(REALTIME_PUBLISHER_LEASE_SECONDS).toBeGreaterThanOrEqual(60);
-  });
-
   it('creates sessions with server-side bearer credentials', async () => {
     const fetchMock = jest.fn<typeof fetch>(async (input, init) => {
       expect(String(input)).toBe(

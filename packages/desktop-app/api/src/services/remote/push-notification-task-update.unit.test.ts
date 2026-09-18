@@ -74,7 +74,7 @@ test('task updates preserve rich proof and exact scoped chat deep link', async (
   const payload = calls[0]?.[1] as any;
   const sensitivePayload = calls[0]?.[2] as any;
   const expectedDeepLink =
-    'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1?taskId=task-1&ticketId=AGLE-900';
+    'aglit-ai://employees/device-1/chats/session-1?taskId=task-1&ticketId=AGLE-900';
   expect(payload.type).toBe('task_updated');
   expect(payload.title).toBe('Verify rich mobile notifications');
   expect(payload.body).toBe('Agle updated this task');
@@ -143,7 +143,7 @@ test('approval notifications preserve exact remote session scope', async () => {
 
   const payload = calls[0]?.[1] as any;
   const sensitivePayload = calls[0]?.[2] as any;
-  const expectedDeepLink = 'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1';
+  const expectedDeepLink = 'aglit-ai://employees/device-1/chats/session-1';
   expect(payload.data.deepLink).toBe(expectedDeepLink);
   expect(sensitivePayload.deepLink).toBe(expectedDeepLink);
 });

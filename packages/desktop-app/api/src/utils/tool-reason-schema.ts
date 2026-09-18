@@ -9,6 +9,21 @@ const DEFAULT_APPROVAL_IMAGE_DESCRIPTION =
 const DEFAULT_RISK_SCORE_DESCRIPTION =
   'Risk score for this action from 0 to 100. Use 0-25 for low-risk reads/drafts/setup-only actions, 26-75 for reversible edits or moderate side effects, and 76-100 for high-risk actions like sending emails, purchases/checkouts, deleting data, publishing, credentials, or security changes.';
 
+const markReasonRequired = (schema: ExtendedJSONSchema): void => {
+  const reason = schema.properties?.x_aglit_ai_tool_reason;
+  if (!reason || typeof reason !== 'object') return;
+  const description =
+    typeof reason.description === 'string' ? reason.description : DEFAULT_REASON_DESCRIPTION;
+  schema.properties.x_aglit_ai_tool_reason = {
+    ...reason,
+    type: 'string',
+    minLength: Math.max(typeof reason.minLength === 'number' ? reason.minLength : 0, 1),
+    description: description.startsWith('Required on every tool call.')
+      ? description
+      : `Required on every tool call. ${description}`,
+  };
+};
+
 interface FrameworkParamSpec {
   name: string;
   description: string;
@@ -68,6 +83,9 @@ export function addOptionalReasonToSchema(
     };
   }
 
+  if (normalizedSchema.required?.includes('x_aglit_ai_tool_reason')) {
+    markReasonRequired(normalizedSchema);
+  }
   return normalizedSchema;
 }
 
@@ -144,6 +162,10 @@ export function enforceReasonRequirementOnSchema(
   }
 
   normalizedSchema.required = requiredFields;
+  markReasonRequired(normalizedSchema);
+  if (normalizedSchema.required?.includes('x_aglit_ai_tool_reason')) {
+    markReasonRequired(normalizedSchema);
+  }
   return normalizedSchema;
 }
 
@@ -233,5 +255,8 @@ export function addFrameworkParamsToSchema(
     normalizedSchema.required = requiredFields;
   }
 
+  if (normalizedSchema.required?.includes('x_aglit_ai_tool_reason')) {
+    markReasonRequired(normalizedSchema);
+  }
   return normalizedSchema;
 }

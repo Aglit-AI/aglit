@@ -6,6 +6,24 @@ export const CHROME_APP_ID = 'com.google.Chrome';
 const ICE_GATHERING_TIMEOUT_MS = 1_500;
 export const WEBRTC_FIRST_ICE_CANDIDATE_TIMEOUT_MS = 350;
 export const FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
+export const EDITING_KEYS = [
+  ['tab', 'Tab'],
+  ['escape', 'Esc'],
+  ['backspace', '⌫'],
+  ['delete', 'Del'],
+  ['space', 'Space'],
+] as const;
+export const NAVIGATION_KEYS = [
+  ['home', 'Home'],
+  ['up', '↑'],
+  ['pageup', 'PgUp'],
+  ['left', '←'],
+  ['down', '↓'],
+  ['right', '→'],
+  ['end', 'End'],
+  ['enter', 'Enter'],
+  ['pagedown', 'PgDn'],
+] as const;
 export const WEBRTC_SOFT_RETRY_DELAY_MS = 450;
 export const WEBRTC_SOFT_RETRY_LIMIT = 3;
 export const WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL = 'aglit-input-reliable';

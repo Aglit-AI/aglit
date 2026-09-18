@@ -3,7 +3,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import { buildAglitEmailLogoHtml, type EmailTrigger, type ToolPresentation } from '@aglit-ai/types';
+import {
+  buildAglitEmailLogoHtml,
+  buildRemoteBrowserRoutePath,
+  matchRemoteBrowserRoute,
+  type EmailTrigger,
+  type ToolPresentation,
+} from '@aglit-ai/types';
 
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { PathManager } from '../../utils/path-manager';
@@ -687,7 +693,7 @@ function buildWorkspaceLink(
   const subdomain = deriveWorkspaceSubdomain(slug, companyId);
   const targetPath =
     options?.runtimePath && trimmedDeviceId
-      ? `/devices/${encodeURIComponent(trimmedDeviceId)}`
+      ? buildRemoteBrowserRoutePath('deviceChat', { employeeId: trimmedDeviceId })
       : '/remote-access';
   if (subdomain) {
     return `https://${subdomain}.aglit.ai${targetPath}?${query}`;
@@ -706,9 +712,11 @@ function readUrlContext(value: string | null | undefined): {
   try {
     const url = new URL(trimmed);
     const pathParts = url.pathname.split('/').filter(Boolean);
+    const employeeRoute = matchRemoteBrowserRoute(url.pathname);
     const devicesIndex = pathParts.indexOf('devices');
     const workspacesIndex = pathParts.indexOf('workspaces');
     const deviceId =
+      toNonEmptyString(employeeRoute?.params.employeeId) ??
       toNonEmptyString(url.searchParams.get('deviceId')) ??
       (devicesIndex >= 0 ? toNonEmptyString(pathParts[devicesIndex + 1]) : null);
     const workspaceId =
@@ -775,10 +783,12 @@ function buildAuditSessionUrl(baseUrl: string, agentId: string, sessionId: strin
   const url = new URL(baseUrl);
   const context = readUrlContext(url.toString());
 
-  if (context.deviceId && context.workspaceId) {
-    url.pathname = `/devices/${encodeURIComponent(context.deviceId)}/workspaces/${encodeURIComponent(
-      context.workspaceId
-    )}/chats/${encodeURIComponent(sessionId)}`;
+  if (context.deviceId) {
+    url.pathname = buildRemoteBrowserRoutePath('deviceChatSession', {
+      employeeId: context.deviceId,
+      sessionId,
+    });
+    url.searchParams.set('agentId', agentId);
     url.searchParams.delete('deviceId');
     url.searchParams.delete('workspaceId');
     url.searchParams.delete('sessionId');

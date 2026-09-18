@@ -60,10 +60,7 @@ const ROOT_AGENT_ID = 'root-agent';
 
 function isWorkspaceScopedRequest(req: Request): boolean {
   const originalUrl = typeof req.originalUrl === 'string' ? req.originalUrl : req.url || '';
-  if (
-    originalUrl.startsWith('/remote-access/api') ||
-    /^\/devices\/[^/]+\/workspaces\/[^/]+/.test(originalUrl)
-  ) {
+  if (originalUrl.startsWith('/remote-access/api') || /^\/employees\/[^/]+/.test(originalUrl)) {
     return true;
   }
 

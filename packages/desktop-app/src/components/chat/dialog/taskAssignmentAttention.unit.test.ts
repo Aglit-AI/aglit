@@ -46,7 +46,7 @@ it('rejects failed, stale, future, wrong-workspace and incomplete receipts', () 
     metadata: {
       employeeTask: {
         ...tool.metadata.employeeTask,
-        employee: { chatPath: '/devices/device/workspaces/workspace/chats/chat' },
+        employee: { chatPath: '/employees/device/chats/chat' },
       },
     },
   };

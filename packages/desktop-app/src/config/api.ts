@@ -47,7 +47,7 @@ const isRemoteRuntimeSurfaceRoute = (): boolean => {
     isRemoteBrowserRoutePath(pathname) ||
     pathname === '/remote-access' ||
     pathname.startsWith('/remote-access/') ||
-    pathname.startsWith('/devices/')
+    pathname.startsWith('/employees/')
   ) {
     return true;
   }
@@ -191,7 +191,7 @@ export const buildRemoteChatPath = (deviceId?: string | null): string => {
     return REMOTE_DEVICE_PATH_PREFIX;
   }
   return buildRemoteBrowserRoutePath('deviceChat', {
-    deviceId: normalizedDeviceId,
+    employeeId: normalizedDeviceId,
   });
 };
 
@@ -201,7 +201,7 @@ export const buildCanonicalRemoteDevicePath = (deviceId: string): string => {
     return REMOTE_DEVICE_PATH_PREFIX;
   }
   return buildRemoteBrowserRoutePath('deviceChat', {
-    deviceId: normalizedDeviceId,
+    employeeId: normalizedDeviceId,
   });
 };
 
@@ -215,21 +215,21 @@ export const buildCanonicalRemoteDeviceViewPath = (
   }
   if (page === 'computer') {
     return buildRemoteBrowserRoutePath('deviceChat', {
-      deviceId: normalizedDeviceId,
+      employeeId: normalizedDeviceId,
     });
   }
   if (page === 'terminal') {
     return buildRemoteBrowserRoutePath('deviceChat', {
-      deviceId: normalizedDeviceId,
+      employeeId: normalizedDeviceId,
     });
   }
   if (page === 'tasks') {
     return buildRemoteBrowserRoutePath('deviceTasks', {
-      deviceId: normalizedDeviceId,
+      employeeId: normalizedDeviceId,
     });
   }
   return buildRemoteBrowserRoutePath('deviceChat', {
-    deviceId: normalizedDeviceId,
+    employeeId: normalizedDeviceId,
   });
 };
 
@@ -304,50 +304,23 @@ export const buildRemoteAccessViewPath = (
   }
 ): string => {
   const normalizedDeviceId = getPublicRemoteDeviceId(deviceId);
-  const normalizedWorkspaceId = normalizeAgentId(workspaceId);
-  if (!normalizedDeviceId || !normalizedWorkspaceId || normalizedWorkspaceId === 'default') {
+  void workspaceId;
+  if (!normalizedDeviceId) {
     return buildRemoteChatPath(normalizedDeviceId);
   }
-  if (options?.page === 'home') {
-    return buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
-      deviceId: normalizedDeviceId,
-      workspaceId: normalizedWorkspaceId,
-    });
-  }
-  if (options?.page === 'container') {
-    return buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
-      deviceId: normalizedDeviceId,
-      workspaceId: normalizedWorkspaceId,
-    });
-  }
-  if (options?.page === 'computer') {
-    return buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
-      deviceId: normalizedDeviceId,
-      workspaceId: normalizedWorkspaceId,
-    });
-  }
-  if (options?.page === 'terminal') {
-    return buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
-      deviceId: normalizedDeviceId,
-      workspaceId: normalizedWorkspaceId,
-    });
-  }
   if (options?.page === 'tasks') {
-    return buildRemoteBrowserRoutePath('deviceWorkspaceTasks', {
-      deviceId: normalizedDeviceId,
-      workspaceId: normalizedWorkspaceId,
+    return buildRemoteBrowserRoutePath('deviceTasks', {
+      employeeId: normalizedDeviceId,
     });
   }
   if (options?.page === 'chat' && normalizeAgentId(options?.sessionId)) {
-    return buildRemoteBrowserRoutePath('deviceWorkspaceChatSession', {
-      deviceId: normalizedDeviceId,
-      workspaceId: normalizedWorkspaceId,
+    return buildRemoteBrowserRoutePath('deviceChatSession', {
+      employeeId: normalizedDeviceId,
       sessionId: normalizeAgentId(options?.sessionId)!,
     });
   }
-  return buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
-    deviceId: normalizedDeviceId,
-    workspaceId: normalizedWorkspaceId,
+  return buildRemoteBrowserRoutePath('deviceChat', {
+    employeeId: normalizedDeviceId,
   });
 };
 

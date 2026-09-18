@@ -489,6 +489,7 @@ const MiniChat = memo(function MiniChat({
             deviceId={participant.deviceId}
             displayName={participant.desktopLabel}
             previewImageSrc={participant.thumbnailUri}
+            platform={'platform' in participant ? participant.platform : undefined}
             emphasized
             selected={
               (participantInventory.selectedParticipant?.deviceId ?? chat.deviceId) ===

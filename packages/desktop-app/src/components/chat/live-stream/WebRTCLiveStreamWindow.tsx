@@ -240,7 +240,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const agentId = deviceDesktop
     ? (assignedDevices.ownerAgentId ?? deviceOwnerAgentId ?? undefined)
     : suppliedAgentId;
-  const registeredDeviceId = assignedDevices.selectedId;
+  const registeredDeviceId =
+    assignedDevices.selectedId && assignedDevices.selectedId !== deviceId
+      ? assignedDevices.selectedId
+      : null;
+  const webrtcStreamId = registeredDeviceId ? `device:${registeredDeviceId}` : streamId;
   const mediaScopeKey = JSON.stringify([
     workspaceId,
     isDeviceScopedRemoteDesktopStream({
@@ -509,6 +513,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcPollTimerRef,
     webRtcRemoteStream,
     webRtcRestartTimerRef,
+    webRtcSessionId,
     webRtcSessionIdRef,
     webRtcSinceRef,
     webRtcSoftRetryCountRef,
@@ -519,7 +524,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   } = useWebRtcViewerState({
     registeredDeviceId,
     sessionId,
-    streamId,
+    streamId: webrtcStreamId,
   });
   const [remoteCursorOverlay, setRemoteCursorOverlay] = useState<LocalCursorOverlayState>({
     visible: false,
@@ -619,6 +624,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const canDispatchDesktopInput = canDispatchRemoteDesktopInput({
     streamType,
     control: desktopInputControl,
+    isRegisteredPeripheral: selectedPeripheral,
   });
   const isRtcInteractive =
     shouldAttachOwnedDedicatedWebRtc &&
@@ -730,8 +736,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     isInteractive: isRtcInteractive && Boolean(webRtcSignalingSessionId),
     remotePlatform: event.desktopPlatform ?? null,
     sessionId,
-    streamId,
-    webrtcSessionId: registeredDeviceId ? webRtcSessionIdRef.current : webRtcSignalingSessionId,
+    streamId: webrtcStreamId,
+    webrtcSessionId: registeredDeviceId
+      ? (webRtcSessionId ?? webRtcSessionIdRef.current)
+      : webRtcSignalingSessionId,
     streamType,
     webRtcInputReliableChannelRef,
     webRtcInputVolatileChannelRef,
@@ -806,7 +814,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc:
       shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(agentId)),
-    streamId,
+    streamId: webrtcStreamId,
     streamType,
     webRtcConnectTimeoutRef,
     webRtcClientActive,
@@ -1202,32 +1210,99 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     ]
   );
 
-  const renderKeyboardActionControl = (panelPlacement: 'header' | 'dock-left') => (
+  const handleCaptureScreenshot = useCallback(() => {
+    const video = webRtcVideoRef.current;
+    if (
+      !video ||
+      video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+      !video.videoWidth ||
+      !video.videoHeight
+    ) {
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      return;
+    }
+    context.drawImage(video, 0, 0);
+    canvas.toBlob(blob => {
+      if (!blob) {
+        return;
+      }
+      const fileName = `${assignedDevices.selected?.displayName?.trim() || 'device'}-screenshot.png`;
+      const file = new File([blob], fileName, { type: 'image/png' });
+      const normalizedAttachmentSessionId =
+        typeof attachmentSessionId === 'string' && attachmentSessionId.trim().length > 0
+          ? attachmentSessionId.trim()
+          : sessionId?.trim() || null;
+      if (normalizedAttachmentSessionId) {
+        addPendingAttachments(normalizedAttachmentSessionId, [
+          {
+            file,
+            previewUrl: URL.createObjectURL(blob),
+            name: fileName,
+            mimeType: 'image/png',
+            size: blob.size,
+            source: 'webrtc-live-stream-screenshot',
+          } as any,
+        ]);
+      }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    }, 'image/png');
+  }, [
+    addPendingAttachments,
+    assignedDevices.selected?.displayName,
+    attachmentSessionId,
+    sessionId,
+    webRtcVideoRef,
+  ]);
+
+  const phoneHardwareButtons =
+    selectedPeripheral && assignedDevices.selected?.capabilities.includes('hardware_buttons')
+      ? [
+          ...(assignedDevices.selected.platform === 'android'
+            ? [{ id: 'back' as const, label: 'Back' }]
+            : []),
+          { id: 'home' as const, label: 'Home' },
+          { id: 'lock' as const, label: 'Lock' },
+          { id: 'volume-up' as const, label: 'Volume up' },
+          { id: 'volume-down' as const, label: 'Volume down' },
+        ]
+      : undefined;
+
+  const handlePhoneHardwareButton = useCallback(
+    (id: 'home' | 'back' | 'lock' | 'volume-up' | 'volume-down') => {
+      if (id === 'home') {
+        handleDeviceButton('Home');
+        return;
+      }
+      if (id === 'back') {
+        handleDeviceButton('Escape');
+        return;
+      }
+      if (id === 'lock') {
+        handleDeviceButton('Lock');
+        return;
+      }
+      if (id === 'volume-up') {
+        handleDeviceButton('VolumeUp');
+        return;
+      }
+      handleDeviceButton('VolumeDown');
+    },
+    [handleDeviceButton]
+  );
+
+  const renderKeyboardActionControl = () => (
     <div className="flex items-center gap-2">
-      {selectedPeripheral && assignedDevices.selected?.capabilities.includes('hardware_buttons') ? (
-        <div role="group" aria-label="Device navigation" className="flex items-center gap-1">
-          {assignedDevices.selected.platform === 'android' ? (
-            <button
-              type="button"
-              aria-label="Device Back"
-              disabled={!isRtcInteractive}
-              className="min-h-10 rounded-lg border border-white/15 bg-slate-900 px-3 text-xs text-white disabled:opacity-40"
-              onClick={() => handleDeviceButton('Escape')}
-            >
-              Back
-            </button>
-          ) : null}
-          <button
-            type="button"
-            aria-label="Device Home"
-            disabled={!isRtcInteractive}
-            className="min-h-10 rounded-lg border border-white/15 bg-slate-900 px-3 text-xs text-white disabled:opacity-40"
-            onClick={() => handleDeviceButton('Home')}
-          >
-            Home
-          </button>
-        </div>
-      ) : null}
       <WebRtcLiveStreamHeaderControls
         handleFixedKey={handleFixedKey}
         handleNativeKeyboardKeyDown={handleNativeKeyboardKeyDown}
@@ -1252,7 +1327,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             : undefined
         }
         onOpenComputer={onOpenComputer}
-        onOpenTerminal={onOpenTerminal}
+        onOpenTerminal={selectedPeripheral ? undefined : onOpenTerminal}
         onToggleFullscreen={onToggleFullscreen}
         onToggleStreamRotation={() => setStreamRotationEnabled(value => !value)}
         onToggleMicrophone={
@@ -1264,7 +1339,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         }
         pendingModifier={pendingModifier}
         pendingModifierLabel={pendingModifierLabel}
-        panelPlacement={panelPlacement}
+        panelPlacement="dock-left"
         pointerMode={pointerMode}
         sendPreviewLabel={sendPreviewLabel}
         setPointerMode={setPointerMode}
@@ -1276,6 +1351,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         keyboardPanelHost={keyboardPanelHost}
         showDesktopActionControls={showDesktopActionControls}
         showAppPickerControl={showAppPickerControl && !selectedPeripheral}
+        hidePointerMode={selectedPeripheral}
+        deviceHardwareButtons={phoneHardwareButtons}
+        onDeviceHardwareButton={handlePhoneHardwareButton}
+        onCaptureScreenshot={selectedPeripheral ? handleCaptureScreenshot : undefined}
         microphoneEnabled={!selectedPeripheral && viewerMicrophoneEnabled}
         speakerEnabled={!selectedPeripheral && speakerAudioEnabled}
         typeInput={typeInput}
@@ -1284,11 +1363,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     </div>
   );
 
-  const headerRightContent = showDesktopActionControls
-    ? renderKeyboardActionControl('header')
-    : undefined;
   const floatingRightContent = showDesktopActionControls
-    ? renderKeyboardActionControl('dock-left')
+    ? renderKeyboardActionControl()
     : undefined;
 
   const containerClasses = isPreview
@@ -1323,7 +1399,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   return (
     <>
       <WebRTCLiveStreamPlayer
-        key={mediaScopeKey}
+        key={JSON.stringify([workspaceId, webRtcSignalingSessionId, deviceId, webrtcStreamId])}
         mediaScopeKey={mediaScopeKey}
         deviceSelector={
           streamType === 'desktop' ? (
@@ -1333,11 +1409,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
               error={assignedDevices.error}
               onSelect={nextDeviceId => {
                 if (nextDeviceId === (registeredDeviceId ?? deviceId)) return;
-                setWebRtcInputReady(false);
-                setWebRtcConnected(false);
-                setWebRtcRemoteStream(null);
-                setRemoteCursorOverlay(previous => ({ ...previous, visible: false }));
-                setLiveDesktopDisplayBounds(null);
                 assignedDevices.setSelectedId(nextDeviceId);
               }}
             />
@@ -1346,7 +1417,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         variant={variant}
         showControls={showControls}
         stream={selectedMediaEvent}
-        rightContent={isPreview ? headerRightContent : undefined}
         floatingRightContent={floatingRightContent}
         onBack={onBack}
         className={className}
@@ -1360,9 +1430,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         isPreview={isPreview}
         isInteractive={isRtcInteractive && !appControlPickerOpen}
         onNativeFullscreenChange={setIsNativePlayerFullscreen}
-        desktopInputControl={streamType === 'desktop' ? desktopInputControl : undefined}
+        desktopInputControl={
+          streamType === 'desktop' && !selectedPeripheral ? desktopInputControl : undefined
+        }
         onTakeDesktopControl={
-          streamType === 'desktop'
+          streamType === 'desktop' && !selectedPeripheral
             ? () => {
                 const requestTakeControl = takeDesktopInputControlRef.current;
                 if (requestTakeControl) {

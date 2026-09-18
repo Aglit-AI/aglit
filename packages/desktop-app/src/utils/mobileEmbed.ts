@@ -1,6 +1,5 @@
 export const detectMobileEmbed = (): boolean => {
-
-    if (typeof window === 'undefined') {
+  if (typeof window === 'undefined') {
     return false;
   }
 
@@ -436,15 +435,9 @@ export const buildDefaultRemoteBackTarget = (): string => {
   if (typeof window === 'undefined') {
     return '/';
   }
-  const workspaceMatch = /^\/devices\/([^/]+)\/workspaces\/([^/]+)(?:\/|$)/.exec(
-    window.location.pathname
-  );
-  if (workspaceMatch) {
-    return `/devices/${workspaceMatch[1]}/workspaces/${workspaceMatch[2]}/chats`;
-  }
-  const deviceMatch = /^\/devices\/([^/]+)(?:\/|$)/.exec(window.location.pathname);
-  if (deviceMatch) {
-    return `/devices/${deviceMatch[1]}/chats`;
+  const employeeMatch = /^\/employees\/([^/]+)(?:\/|$)/.exec(window.location.pathname);
+  if (employeeMatch) {
+    return `/employees/${employeeMatch[1]}/chats`;
   }
   return '/';
 };

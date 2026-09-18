@@ -1,5 +1,4 @@
 const GENERIC_ACTION_REASONS: Record<string, string> = {
-  attach_debugger: 'Connecting to browser',
   click: 'Clicking',
   close_tab: 'Closing a tab',
   create: 'Creating an item',

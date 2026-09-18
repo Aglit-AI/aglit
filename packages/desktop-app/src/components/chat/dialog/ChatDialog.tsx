@@ -7132,6 +7132,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       sessionId={previewSessionId}
                       streamId={stream.streamId}
                       stream={stream}
+                      platform={stream.desktopPlatform}
                       displayName={
                         stream.displayName ?? stream.windowName ?? stream.appName ?? null
                       }

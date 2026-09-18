@@ -14,7 +14,5 @@ $defs:
         type: string
       run_id:
         type: string
-      workspace_id:
-        type: string
   P1EmployeeResumeOutput:
     $ref: ../task/resume.yaml#/$defs/P1TaskResumeOutput

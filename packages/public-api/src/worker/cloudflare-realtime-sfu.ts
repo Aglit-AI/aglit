@@ -7,14 +7,10 @@ const REALTIME_SCOPE_STATE_KEY_PREFIX = 'remote-desktop-realtime-scope-state:';
 const REALTIME_SOURCE_SCOPE_KEY_PREFIX = 'remote-desktop-realtime-source-scope:';
 const REALTIME_SOURCE_ACTIVE_KEY_PREFIX = 'remote-desktop-realtime-source-active:';
 const REALTIME_SESSION_TTL_SECONDS = 86_400;
-// Cloudflare KV rejects expirationTtl values below 60 seconds. Keep the logical
-// publisher lease at that platform floor so a successful Realtime connection
-// cannot fail immediately when its first heartbeat persists the lease.
-export const REALTIME_PUBLISHER_LEASE_SECONDS = 60;
 const DEFAULT_REALTIME_STREAM_ID = 'display-1';
 const CLOUDFLARE_REALTIME_REQUEST_TIMEOUT_MS = 15_000;
 const REALTIME_KV_METRIC_SAMPLE_RATE = 0.01;
-const REALTIME_READ_CACHE_TTL_SECONDS = 1;
+const REALTIME_READ_CACHE_TTL_SECONDS = 15;
 const REALTIME_SCOPE_READ_LIMIT = 32;
 const REALTIME_MEMBERSHIP_TIME_CEILING = 9_999_999_999_999;
 
@@ -407,40 +403,6 @@ export const storeCloudflareRealtimeSession = async (
   });
 };
 
-export const storeCloudflareRealtimePublisherLease = async (
-  env: CloudflareRealtimeEnv,
-  record: CloudflareRealtimeSessionRecord,
-  videoTrackName: string
-): Promise<string> => {
-  const leaseExpiresAt = new Date(
-    Date.now() + REALTIME_PUBLISHER_LEASE_SECONDS * 1_000
-  ).toISOString();
-  const leasedRecord: CloudflareRealtimeSessionRecord = {
-    ...record,
-    publisherLeaseRequired: true,
-    publisherLeaseExpiresAt: leaseExpiresAt,
-    tracks: [
-      ...(record.tracks ?? []).filter(
-        track => !(track.location === 'local' && track.kind === 'video')
-      ),
-      { location: 'local', kind: 'video', trackName: videoTrackName },
-    ],
-  };
-  await env.USER_SESSIONS.put(
-    buildCloudflareRealtimeSourceActiveKey(leasedRecord),
-    JSON.stringify(leasedRecord),
-    { expirationTtl: REALTIME_PUBLISHER_LEASE_SECONDS }
-  );
-  logRealtimeKvMetric({
-    caller: 'realtime-publisher-lease',
-    flow: 'publisher',
-    keyPrefix: REALTIME_SOURCE_ACTIVE_KEY_PREFIX,
-    writes: 1,
-    cache: 'not_applicable',
-  });
-  return leaseExpiresAt;
-};
-
 export const createCloudflareRealtimeSession = async (
   env: CloudflareRealtimeEnv,
   record: CloudflareRealtimeSessionRecord
@@ -485,18 +447,16 @@ export const loadCloudflareRealtimeSession = async (
   realtimeSessionId: string,
   options: { readOnlyCache?: boolean; caller?: string } = {}
 ): Promise<CloudflareRealtimeSessionRecord | null> => {
-  if (options.readOnlyCache) {
-    const cached = await readCachedRealtimeSession(realtimeSessionId);
-    if (cached) {
-      logRealtimeKvMetric({
-        caller: options.caller ?? 'realtime-session-load',
-        flow: 'shared',
-        keyPrefix: REALTIME_SESSION_KEY_PREFIX,
-        reads: 0,
-        cache: 'hit',
-      });
-      return cached;
-    }
+  const cached = await readCachedRealtimeSession(realtimeSessionId);
+  if (cached) {
+    logRealtimeKvMetric({
+      caller: options.caller ?? 'realtime-session-load',
+      flow: 'shared',
+      keyPrefix: REALTIME_SESSION_KEY_PREFIX,
+      reads: 0,
+      cache: 'hit',
+    });
+    return cached;
   }
   const value = await env.USER_SESSIONS.get(sessionKey(realtimeSessionId), 'text');
   logRealtimeKvMetric({
@@ -509,7 +469,7 @@ export const loadCloudflareRealtimeSession = async (
   if (!value) return null;
   try {
     const record = JSON.parse(value) as CloudflareRealtimeSessionRecord;
-    if (options.readOnlyCache && record.realtimeSessionId === realtimeSessionId) {
+    if (record.realtimeSessionId === realtimeSessionId) {
       await cacheRealtimeSession(record);
     }
     return record;

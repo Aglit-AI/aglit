@@ -5,7 +5,10 @@ import {
   resolveAglitReferenceAccessByReferenceId,
   validateAgentOrAglitApiKey,
 } from '../services/package/aglit-reference-api-key-service';
-import { getManagedWorkspaceAgent, resolveManagedWorkspacePrimaryAgentId } from '../services/workspace/workspace-service';
+import {
+  getManagedWorkspaceAgent,
+  resolveManagedWorkspacePrimaryAgentId,
+} from '../services/workspace/workspace-service';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import type {
   RemoteAccessChatConfig,
@@ -21,6 +24,7 @@ import { createDesktopPublicApiClient } from '../utils/public-api-client';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { SystemSettingsService } from '../services/system-settings-service';
+import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 
 const EMAIL_CANDIDATE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_EXACT_PATTERN_RE = EMAIL_CANDIDATE_RE;
@@ -91,7 +95,11 @@ const resolveWorkspaceAuthAgentId = async (req: RemoteAccessRequest): Promise<st
 
   const workspaceId = extractExpectedAglitReferenceId(req);
   if (!workspaceId) {
-    return null;
+    const deviceId = extractExpectedDeviceId(req);
+    const scope = deviceId
+      ? await resolveKeyBoundEmployeeScope(getStorageManager(), deviceId)
+      : null;
+    return scope?.agentId ?? null;
   }
 
   try {
@@ -436,13 +444,21 @@ const buildRemoteResolvedContextPayload = async ({
   payload.runtimeConfig = referenceAccess.runtimeConfig;
   payload.resolvedAgentId = normalizedResolvedAgentId ?? referenceAccess.primaryAssistantAgentId;
   const resolvedProfile = payload.resolvedAgentId
-    ? await getManagedWorkspaceAgent(getStorageManager(), referenceAccess.workspaceId, payload.resolvedAgentId)
+    ? await getManagedWorkspaceAgent(
+        getStorageManager(),
+        referenceAccess.workspaceId,
+        payload.resolvedAgentId
+      )
     : null;
   const isPrimaryAssistant = payload.resolvedAgentId === referenceAccess.primaryAssistantAgentId;
-  payload.resolvedAgentName = resolvedProfile?.name ?? (isPrimaryAssistant ? referenceAccess.primaryAssistantName : undefined);
-  payload.resolvedAgentShortDescription = resolvedProfile?.shortDescription ??
+  payload.resolvedAgentName =
+    resolvedProfile?.name ??
+    (isPrimaryAssistant ? referenceAccess.primaryAssistantName : undefined);
+  payload.resolvedAgentShortDescription =
+    resolvedProfile?.shortDescription ??
     (isPrimaryAssistant ? referenceAccess.primaryAssistantShortDescription : undefined);
-  const phrases = resolvedProfile?.examplePhrases ??
+  const phrases =
+    resolvedProfile?.examplePhrases ??
     (isPrimaryAssistant ? referenceAccess.primaryAssistantExamplePhrases : undefined);
   payload.resolvedAgentExamplePhrases = Array.isArray(phrases)
     ? phrases.flatMap(entry => {
@@ -458,7 +474,12 @@ const resolveReferenceAccessForRequest = async (
   req: RemoteAccessRequest,
   body?: PublicAuthRequestBody | null
 ): Promise<AglitReferenceAccess | null> => {
-  const expectedReferenceId = extractExpectedAglitReferenceId(req, body ?? null);
+  const deviceId = extractExpectedDeviceId(req, body ?? null);
+  const expectedReferenceId =
+    extractExpectedAglitReferenceId(req, body ?? null) ??
+    (deviceId
+      ? (await resolveKeyBoundEmployeeScope(getStorageManager(), deviceId))?.workspaceId
+      : undefined);
   if (!expectedReferenceId) {
     return null;
   }
@@ -473,10 +494,7 @@ const resolveReferenceAccessForRequest = async (
     );
     return null;
   }
-  return normalizeAglitAccessForRequest(
-    req,
-    referenceAccess
-  );
+  return normalizeAglitAccessForRequest(req, referenceAccess);
 };
 
 const resolveWorkspaceRemoteSessionBootstrap = async (
@@ -593,9 +611,12 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
   const codeInBody = typeof body?.code === 'string' ? body.code.trim() : '';
   const challengeIdInBody = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
   if (twoFactorRequired && !(challengeIdInBody && codeInBody)) {
-    logRemoteAccessInfo('[RemoteAccessAuth] remote-session-bootstrap:2fa-required-before-key-exchange', {
-      ...logContext,
-    });
+    logRemoteAccessInfo(
+      '[RemoteAccessAuth] remote-session-bootstrap:2fa-required-before-key-exchange',
+      {
+        ...logContext,
+      }
+    );
     // Defer key exchange. Do not call create with encryption keys.
     // The outer auth flow should have presented a challenge; client submits code first.
     // Return null so caller knows no bootstrap keys yet (will surface requiresTwoFactor in response).
@@ -701,12 +722,12 @@ const handleDeviceRemoteRouteAuthState = async (
       authMode: 'email',
       requiresApiKey: false,
       requiresEmail: false,
-      ...await buildRemoteResolvedContextPayload({
+      ...(await buildRemoteResolvedContextPayload({
         authenticatedEmail: trustedOAuthEmail,
         deviceId: expectedDeviceId,
         resolvedAgentId,
         referenceAccess,
-      }),
+      })),
       aglitAccess: referenceAccess,
     });
     return true;
@@ -725,12 +746,12 @@ const handleDeviceRemoteRouteAuthState = async (
       RemoteAccessAssetsServer.setRemoteSessionCookie(res, existingToken, host);
       res.json({
         ...buildRemoteSessionAuthSuccessPayload(tokenResult.session, existingToken, ownerSession),
-        ...await buildRemoteResolvedContextPayload({
+        ...(await buildRemoteResolvedContextPayload({
           authenticatedEmail: trustedOAuthEmail,
           deviceId: expectedDeviceId,
           resolvedAgentId,
           referenceAccess,
-        }),
+        })),
         aglitAccess: referenceAccess,
       });
       return true;
@@ -755,12 +776,12 @@ const handleDeviceRemoteRouteAuthState = async (
       }
       res.json({
         ...buildRemoteSessionAuthSuccessPayload(deviceResult.session, rotatedToken, ownerSession),
-        ...await buildRemoteResolvedContextPayload({
+        ...(await buildRemoteResolvedContextPayload({
           authenticatedEmail: trustedOAuthEmail,
           deviceId: expectedDeviceId,
           resolvedAgentId,
           referenceAccess,
-        }),
+        })),
         aglitAccess: referenceAccess,
       });
       return true;
@@ -775,12 +796,12 @@ const handleDeviceRemoteRouteAuthState = async (
       requiresApiKey: false,
       requiresEmail: false,
       requiresTwoFactor: false,
-      ...await buildRemoteResolvedContextPayload({
+      ...(await buildRemoteResolvedContextPayload({
         authenticatedEmail: trustedOAuthEmail,
         deviceId: expectedDeviceId,
         resolvedAgentId,
         referenceAccess,
-      }),
+      })),
       aglitAccess: referenceAccess,
     });
     return true;
@@ -869,11 +890,14 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   const challengeIdForCheck = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
   const codeForCheck = typeof body?.code === 'string' ? body.code.trim() : '';
   if (twoFactorRequired && !(challengeIdForCheck && codeForCheck)) {
-    logRemoteAccessInfo('[RemoteAccessAuth] device-remote-auth:2fa-code-required-before-key-exchange', {
-      authenticatedEmail: maskRemoteAuthEmailForLog(trustedOAuthEmail),
-      hasEncryptionPublicKey: true,
-      clientInstanceId: getClientInstanceId(req, body),
-    });
+    logRemoteAccessInfo(
+      '[RemoteAccessAuth] device-remote-auth:2fa-code-required-before-key-exchange',
+      {
+        authenticatedEmail: maskRemoteAuthEmailForLog(trustedOAuthEmail),
+        hasEncryptionPublicKey: true,
+        clientInstanceId: getClientInstanceId(req, body),
+      }
+    );
     // Do not perform key exchange. Return requires 2FA + a (new or pending) challenge.
     // Client must submit code first (the verify path will then include the pubkey).
     const remoteSessionService = getRemoteSessionService();
@@ -950,12 +974,12 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
     RemoteAccessAssetsServer.setRemoteSessionCookie(res, result.sessionToken, host);
     res.status(challengeId && code ? 200 : 201).json({
       ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken, ownerSession),
-      ...await buildRemoteResolvedContextPayload({
+      ...(await buildRemoteResolvedContextPayload({
         authenticatedEmail: trustedOAuthEmail,
         deviceId: expectedDeviceId,
         resolvedAgentId,
         referenceAccess,
-      }),
+      })),
       aglitAccess: referenceAccess,
       ...(result.serverEncryptionPublicKey
         ? { serverEncryptionPublicKey: result.serverEncryptionPublicKey }
@@ -989,12 +1013,12 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
     }
     res.status(200).json({
       ...buildRemoteSessionAuthSuccessPayload(result.session, rotatedToken, ownerSession),
-      ...await buildRemoteResolvedContextPayload({
+      ...(await buildRemoteResolvedContextPayload({
         authenticatedEmail: trustedOAuthEmail,
         deviceId: expectedDeviceId,
         resolvedAgentId,
         referenceAccess,
-      }),
+      })),
       aglitAccess: referenceAccess,
       ...(repairedServerEncryptionPublicKey
         ? { serverEncryptionPublicKey: repairedServerEncryptionPublicKey }
@@ -2074,12 +2098,12 @@ const createPublicRouteAuthSession = async (
         requiresApiKey: false,
         requiresEmail: false,
         authenticatedEmail: trustedOAuthEmail,
-        ...await buildRemoteResolvedContextPayload({
+        ...(await buildRemoteResolvedContextPayload({
           authenticatedEmail: trustedOAuthEmail,
           deviceId: expectedDeviceId,
           resolvedAgentId,
           referenceAccess,
-        }),
+        })),
         aglitAccess: referenceAccess,
         ...(remoteSessionBootstrap ?? {}),
       });
@@ -2198,12 +2222,12 @@ const createPublicRouteAuthSession = async (
       requiresApiKey: false,
       requiresEmail: false,
       authenticatedEmail: normalizedEmail,
-      ...await buildRemoteResolvedContextPayload({
+      ...(await buildRemoteResolvedContextPayload({
         authenticatedEmail: normalizedEmail,
         deviceId: expectedDeviceId,
         resolvedAgentId,
         referenceAccess,
-      }),
+      })),
       aglitAccess: referenceAccess,
       ...(remoteSessionBootstrap ?? {}),
     });
@@ -2293,12 +2317,12 @@ export const handleGetPublicRouteAuthState = async (
         authMode: 'email',
         requiresApiKey: false,
         requiresEmail: false,
-        ...await buildRemoteResolvedContextPayload({
+        ...(await buildRemoteResolvedContextPayload({
           authenticatedEmail: authResult.authenticatedEmail,
           deviceId: extractExpectedDeviceId(remoteReq, null),
           resolvedAgentId: agentId,
           referenceAccess: authResult.aglitAccess ?? referenceAccess ?? null,
-        }),
+        })),
         ...(authResult.sessionId ? { sessionId: authResult.sessionId } : {}),
         ...(authResult.sessionId && sessionOwnerToken
           ? {
@@ -2334,12 +2358,12 @@ export const handleGetPublicRouteAuthState = async (
       authMode: authResult.authMode,
       requiresApiKey: authResult.authMode === 'api_key',
       requiresEmail: false,
-      ...await buildRemoteResolvedContextPayload({
+      ...(await buildRemoteResolvedContextPayload({
         authenticatedEmail: authResult.authenticatedEmail,
         deviceId: extractExpectedDeviceId(remoteReq, null),
         resolvedAgentId: agentId,
         referenceAccess: authResult.aglitAccess ?? referenceAccess ?? null,
-      }),
+      })),
       ...(authResult.sessionId ? { sessionId: authResult.sessionId } : {}),
       ...(authResult.sessionId && sessionOwnerToken
         ? {

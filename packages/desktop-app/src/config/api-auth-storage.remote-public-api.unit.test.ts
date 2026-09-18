@@ -37,7 +37,7 @@ jest.mock('./remote-runtime', () => ({
 
 describe('remote public API auth headers', () => {
   beforeEach(() => {
-    window.history.replaceState({}, '', '/devices/device-test/workspaces/workspace-test/chats');
+    window.history.replaceState({}, '', '/employees/device-test/chats');
     document.cookie = 'aglit_public_chat_session=; Max-Age=0; path=/';
     document.cookie = 'aglit_csrf_token=; Max-Age=0; path=/';
     localStorage.clear();

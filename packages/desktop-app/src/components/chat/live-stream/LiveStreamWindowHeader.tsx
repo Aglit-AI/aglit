@@ -4,7 +4,6 @@ import { type CSSProperties, type ReactNode, memo } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
 import {
-  Apple,
   ExternalLink,
   Focus,
   Monitor,
@@ -14,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 
+import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 import { LiveStreamDebugButton } from './LiveStreamDebugger';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 
@@ -61,21 +61,6 @@ export interface LiveStreamWindowHeaderProps {
   hideTitleText?: boolean;
 }
 
-const WindowsPlatformIcon = ({ className }: { className?: string }) => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    viewBox="0 0 24 24"
-    fill="currentColor"
-    className={className}
-    aria-hidden="true"
-  >
-    <rect x="2" y="3" width="9" height="8" rx="0.75" />
-    <rect x="13" y="3" width="9" height="8" rx="0.75" />
-    <rect x="2" y="13" width="9" height="8" rx="0.75" />
-    <rect x="13" y="13" width="9" height="8" rx="0.75" />
-  </svg>
-);
-
 /**
  * Simplified header for LiveStreamWindow variants.
  * Shows app name with window title below and window controls.
@@ -116,11 +101,13 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   const displayIcon = !isDesktopStream ? (appIcon ?? stream?.appIcon) : null;
   const desktopPlatform = stream?.desktopPlatform?.toLowerCase?.() ?? null;
   const iconSizeClass = isPreview ? 'h-4 w-4' : 'h-[18px] w-[18px]';
+  const resolvedDesktopPlatform = normalizeDesktopPlatform(desktopPlatform);
   const desktopPlatformIcon = isDesktopStream ? (
-    desktopPlatform === 'darwin' ? (
-      <Apple className={`${iconSizeClass} shrink-0 text-slate-200`} />
-    ) : desktopPlatform === 'win32' ? (
-      <WindowsPlatformIcon className={`${iconSizeClass} shrink-0 text-slate-200`} />
+    resolvedDesktopPlatform !== 'other' ? (
+      <DesktopPlatformIcon
+        platform={resolvedDesktopPlatform}
+        className={`${iconSizeClass} shrink-0 text-slate-200`}
+      />
     ) : (
       <Monitor className={`${iconSizeClass} shrink-0 text-slate-200`} />
     )

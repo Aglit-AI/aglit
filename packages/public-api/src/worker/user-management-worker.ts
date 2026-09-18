@@ -34,6 +34,7 @@ import {
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
 import { SubscriptionService } from '../core/services/subscription-service';
 import { UserInformationService } from '../core/services/user-information-service';
+import { shouldLoadOptionalAuthUserProfile } from '../services/auth-profile-enrichment';
 import {
   AuthorizationService,
   createAuthorizationService,
@@ -2904,7 +2905,7 @@ const resolveStoredUserByEmail = async (
   };
 };
 
-const AUTH_PROFILE_ENRICHMENT_TIMEOUT_MS = 1_500;
+const AUTH_PROFILE_ENRICHMENT_TIMEOUT_MS = 250;
 const AUTH_PROFILE_CACHE_TTL_MS = 30_000;
 const AUTH_PROFILE_CACHE_MAX_ENTRIES = 256;
 
@@ -3134,24 +3135,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
       return;
     }
   }
-  // Never log raw Cookie headers (they can contain session IDs, CSRF tokens, etc.).
-  const cookieNames =
-    cookieHeader
-      ?.split(';')
-      .map(part => part.trim())
-      .filter(Boolean)
-      .map(part => part.split('=')[0]?.trim())
-      .filter(Boolean) ?? [];
-  infoLog('🍪 [Auth] Cookie header received:', {
-    hasCookieHeader: Boolean(cookieHeader),
-    cookieNames: cookieNames.slice(0, 20),
-  });
-  infoLog('🍪 [Auth] Looking for cookie name:', authService.getSessionCookieName());
   const sessionId = authService.extractSessionFromCookie(cookieHeader);
-  infoLog(
-    '🍪 [Auth] Extracted session ID:',
-    sessionId ? `${sessionId.substring(0, 8)}...` : 'none'
-  );
 
   if (sessionId) {
     let session;
@@ -3185,7 +3169,9 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
         }
       }
 
-      const userProfile = await loadOptionalAuthUserProfile(userService, session.userId);
+      const userProfile = shouldLoadOptionalAuthUserProfile(c.req.path)
+        ? await loadOptionalAuthUserProfile(userService, session.userId)
+        : null;
 
       c.set('authenticatedUser', {
         id: session.userId,
@@ -3258,7 +3244,9 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
         );
       }
 
-      const userProfile = await loadOptionalAuthUserProfile(userService, session.userId);
+      const userProfile = shouldLoadOptionalAuthUserProfile(c.req.path)
+        ? await loadOptionalAuthUserProfile(userService, session.userId)
+        : null;
 
       const authenticatedUser = {
         id: session.userId,

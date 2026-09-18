@@ -9,7 +9,7 @@ describe('isLongLivedRemoteChatProxyRequest', () => {
     ).toBe(true);
     expect(
       isLongLivedRemoteChatProxyRequest(
-        '/remote-access/api/devices/device-1/workspaces/workspace-1/chats/session-1/remote-desktop/webrtc/sessions/webrtc-1/events'
+        '/remote-access/api/employees/device-1/chats/session-1/remote-desktop/webrtc/sessions/webrtc-1/events'
       )
     ).toBe(true);
     expect(

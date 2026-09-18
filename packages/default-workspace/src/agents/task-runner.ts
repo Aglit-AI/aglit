@@ -69,6 +69,7 @@ export const TASK_RUNNER_AGENT: AgentConfig = {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.AGLIT_CONTAINER_SANDBOX,
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.BROWSER_ONLY,
   },
+  harness: 'hermes',
   providerSettings: {
     chatProvider: 'aglit',
     chatModel: DEFAULT_AGLIT_MODEL,

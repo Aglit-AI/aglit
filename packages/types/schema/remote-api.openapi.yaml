@@ -64,38 +64,19 @@ x-aglit-browser-routes:
     path: /tasks
     page: tasks
   deviceHome:
-    path: /devices/{deviceId}
-    # Legacy incomplete entry route. The client resolves the workspace and
-    # replaces this URL with the canonical chats route before rendering.
-    page: new-chat
-  deviceWorkspaceHome:
-    path: /devices/{deviceId}/workspaces/{workspaceId}
-    # Legacy incomplete entry route. Kept so the static SPA asset can load and
-    # immediately replace the URL with /chats.
+    path: /employees/{employeeId}
     page: new-chat
   deviceFileEditor:
-    path: /devices/{deviceId}/files
-    page: file-editor
-  deviceWorkspaceFileEditor:
-    path: /devices/{deviceId}/workspaces/{workspaceId}/files
+    path: /employees/{employeeId}/files
     page: file-editor
   deviceTasks:
-    path: /devices/{deviceId}/tasks
-    page: tasks
-  deviceWorkspaceTasks:
-    path: /devices/{deviceId}/workspaces/{workspaceId}/tasks
+    path: /employees/{employeeId}/tasks
     page: tasks
   deviceChat:
-    path: /devices/{deviceId}/chats
-    page: new-chat
-  deviceWorkspaceChat:
-    path: /devices/{deviceId}/workspaces/{workspaceId}/chats
+    path: /employees/{employeeId}/chats
     page: new-chat
   deviceChatSession:
-    path: /devices/{deviceId}/chats/{sessionId}
-    page: chat
-  deviceWorkspaceChatSession:
-    path: /devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}
+    path: /employees/{employeeId}/chats/{sessionId}
     page: chat
 components:
   securitySchemes:
@@ -578,6 +559,8 @@ paths:
         '404':
           description: Invalid, expired, or unknown capability
 
+  /system/remote-desktop/realtime/publisher/presence:
+    $ref: runtime-api.openapi.yaml#/paths/~1system~1remote-desktop~1realtime~1publisher~1presence
   /system/remote-desktop/realtime/publisher/orchestrate:
     $ref: runtime-api.openapi.yaml#/paths/~1system~1remote-desktop~1realtime~1publisher~1orchestrate
 

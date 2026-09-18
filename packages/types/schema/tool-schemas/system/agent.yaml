@@ -1210,7 +1210,7 @@ p1_agent:
 
       Provider:
         type: string
-        enum: [ aglit, claude, codex, gemini, grok, qwen, copilot, ollama, mock, custom ]
+        enum: [ aglit, claude, codex, gemini, grok, hermes, qwen, copilot, ollama, mock, custom ]
         description: "Supported AI providers."
 
       TTSProvider:
@@ -1537,6 +1537,10 @@ p1_agent:
             additionalProperties:
               $ref: '#/$defs/AgentToolContext'
             description: Tool ID to agent specific tool context.
+          harness:
+            type: string
+            enum: [codex, hermes, long-horizon-hermes]
+            description: "When set, use this harness instead of a provider adapter."
           providerSettings:
             $ref: '#/$defs/ProviderModelSettings'
             description: Provider settings.

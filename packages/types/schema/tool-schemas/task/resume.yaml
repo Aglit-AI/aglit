@@ -13,8 +13,6 @@ $defs:
       run_id:
         type: string
         description: Optional exact durable run id; defaults to the newest paused run for task_id.
-      workspace_id:
-        type: string
   P1TaskResumeOutput:
     type: object
     additionalProperties: false

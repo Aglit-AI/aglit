@@ -9,8 +9,6 @@ import {
 import { ROOT_AGENT, ROOT_AGENT_ID, ROOT_AGENT_PROFILES } from './agents/root-agent';
 import { TASK_RUNNER_AGENT, TASK_RUNNER_PROFILES } from './agents/task-runner';
 import { DEFAULT_WORKSPACE_TASKS } from './tasks/index';
-import { MYRA_CUSTOM_TOOLS } from './tools/myra-tools';
-import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools';
 
 type ResourceWithId = {
   id: string;
@@ -52,7 +50,7 @@ export const DEFAULT_WORKSPACE_PACKAGE = {
   resources: {
     agents: [ROOT_AGENT, GIZMO_AGENT, GROK_AGENT, MYRA_PERSONALIZATION_AGENT, TASK_RUNNER_AGENT],
     tasks: DEFAULT_WORKSPACE_TASKS,
-    customTools: [...ROOT_AGENT_CUSTOM_TOOLS, ...MYRA_CUSTOM_TOOLS],
+    customTools: [],
     widgets: [],
     skills: [],
     browserProfiles: dedupeById([

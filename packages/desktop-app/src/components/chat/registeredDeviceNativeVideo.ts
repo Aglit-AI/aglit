@@ -6,49 +6,50 @@ import {
   splitAnnexBNals,
 } from './registeredDeviceNativeAnnexB';
 
-type GeneratorTrack = MediaStreamTrack & { writable: WritableStream<VideoFrame> };
+const NATIVE_VIDEO_CAPTURE_FPS = 15;
 
-function createOutputTrack(): {
+function createOutputTrack(
+  width: number,
+  height: number
+): {
   mediaStream: MediaStream;
   push: (frame: VideoFrame) => Promise<void>;
   stop: () => void;
 } {
-  const Generator = (
-    globalThis as typeof globalThis & {
-      MediaStreamTrackGenerator?: new (options: { kind: 'video' }) => GeneratorTrack;
-    }
-  ).MediaStreamTrackGenerator;
-  if (Generator) {
-    const track = new Generator({ kind: 'video' });
-    track.contentHint = 'detail';
-    const writer = track.writable.getWriter();
-    return {
-      mediaStream: new MediaStream([track]),
-      push: frame => writer.write(frame),
-      stop: () => {
-        void writer.abort().catch(() => undefined);
-        track.stop();
-      },
-    };
-  }
+  // MediaStreamTrackGenerator is present in Electron but WebRTC does not
+  // send those tracks. canvas.captureStream is the publisher that actually
+  // produces RTP frames for the production viewer.
+  // Size the canvas from the H.264 config, draw the first decoded frame, then
+  // open captureStream. Capturing the initial fillRect leaves the sender on a
+  // black 1180x2556 surface even after later drawImage calls.
   const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d', { alpha: false, desynchronized: true });
+  canvas.width = Math.max(1, width);
+  canvas.height = Math.max(1, height);
+  const context = canvas.getContext('2d', { alpha: false });
   if (!context || typeof canvas.captureStream !== 'function') {
     throw new Error('Continuous native video decoding is unavailable');
   }
-  const stream = canvas.captureStream(0);
-  const [track] = stream.getVideoTracks();
-  if (track) track.contentHint = 'detail';
+  let stream: MediaStream | null = null;
+  let track: (MediaStreamTrack & { requestFrame?: () => void }) | null = null;
+  const ensureStream = () => {
+    if (stream) return stream;
+    stream = canvas.captureStream(0);
+    track = (stream.getVideoTracks()[0] ?? null) as typeof track;
+    if (!track?.requestFrame) {
+      stream = canvas.captureStream(NATIVE_VIDEO_CAPTURE_FPS);
+      track = (stream.getVideoTracks()[0] ?? null) as typeof track;
+    }
+    if (track) track.contentHint = 'detail';
+    return stream;
+  };
   return {
-    mediaStream: stream,
+    get mediaStream() {
+      return ensureStream();
+    },
     push: async frame => {
-      if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-        canvas.width = frame.displayWidth;
-        canvas.height = frame.displayHeight;
-      }
-      context.drawImage(frame, 0, 0);
-      const requestFrame = (track as MediaStreamTrack & { requestFrame?: () => void }).requestFrame;
-      requestFrame?.call(track);
+      context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+      ensureStream();
+      track?.requestFrame?.();
     },
     stop: () => {
       track?.stop();
@@ -64,14 +65,14 @@ export async function createRegisteredNativeVideo(
     abort();
     throw new Error('Continuous native video decoding is unavailable');
   }
-  const output = createOutputTrack();
   const reader = source.getReader();
+  let publisher: ReturnType<typeof createOutputTrack> | null = null;
   let stopped = false;
   let configured = false;
   let needsKey = true;
-  let resolveReady!: () => void;
+  let resolveReady!: (mediaStream: MediaStream) => void;
   let rejectReady!: (error: unknown) => void;
-  const ready = new Promise<void>((resolve, reject) => {
+  const ready = new Promise<MediaStream>((resolve, reject) => {
     resolveReady = resolve;
     rejectReady = reject;
   });
@@ -82,25 +83,26 @@ export async function createRegisteredNativeVideo(
     abort();
     void reader.cancel().catch(() => undefined);
     if (decoder.state !== 'closed') decoder.close();
-    output.stop();
+    publisher?.stop();
   };
   const fail = (error: unknown) => {
     if (stopped) return;
     rejectReady(error);
     cleanup();
-    output.mediaStream.getVideoTracks()[0]?.dispatchEvent(new Event('ended'));
+    publisher?.mediaStream.getVideoTracks()[0]?.dispatchEvent(new Event('ended'));
   };
   const decoder = new VideoDecoder({
     output: frame => {
-      if (stopped) {
+      if (stopped || !publisher) {
         frame.close();
         return;
       }
-      void output
+      const currentPublisher = publisher;
+      void currentPublisher
         .push(frame)
         .then(() => {
           clearTimeout(startupTimer);
-          resolveReady();
+          resolveReady(currentPublisher.mediaStream);
         }, fail)
         .finally(() => frame.close());
     },
@@ -169,6 +171,7 @@ export async function createRegisteredNativeVideo(
         }
         codedWidth = config.codedWidth;
         codedHeight = config.codedHeight;
+        publisher ??= createOutputTrack(codedWidth, codedHeight);
         needsKey = true;
       } else if (kind === 2 || kind === 3) {
         if (!codedWidth || !codedHeight || !length || (needsKey && kind !== 2)) {
@@ -197,7 +200,7 @@ export async function createRegisteredNativeVideo(
           configured = true;
         }
         if (!configured) throw new Error('Native video keyframe required');
-        if (decoder.decodeQueueSize > 8) throw new Error('Native video decoder cannot keep up');
+        if (decoder.decodeQueueSize > 24) continue;
         const sampleNals = nals.filter(nal => {
           const type = nal[0] & 0x1f;
           return type !== 9;
@@ -219,9 +222,9 @@ export async function createRegisteredNativeVideo(
   };
   void pump().catch(fail);
   try {
-    await ready;
+    const mediaStream = await ready;
     if (stopped) throw new Error('Native video stopped during startup');
-    return { mediaStream: output.mediaStream, cleanup };
+    return { mediaStream, cleanup };
   } catch (error) {
     cleanup();
     throw error;

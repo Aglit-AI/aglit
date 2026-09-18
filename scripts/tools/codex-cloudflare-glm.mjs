@@ -27,7 +27,7 @@ The long-running --serve mode never falls back to personal Wrangler OAuth.
 Overrides: CLOUDFLARE_ACCOUNT_ID, AGLIT_GLM_WRANGLER_CONFIG,
            AGLIT_GLM_CODEX_BIN (real Codex binary), AGLIT_GLM_PYTHON.
 No default settings are changed. The local authenticated adapter exits with Codex.
-Reasoning effort is omitted upstream due to the LiteLLM 1.101.0 mapping mismatch.
+Reasoning effort is forwarded to Cloudflare's OpenAI-compatible endpoint.
 Only the local Codex exec path is validated; this does not register a product provider.`);
   process.exit(0);
 }
@@ -143,7 +143,7 @@ try {
           api_base: `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1`,
           api_key: 'os.environ/CLOUDFLARE_GLM_TOKEN',
           use_chat_completions_api: true,
-          additional_drop_params: ['reasoning_effort'],
+          allowed_openai_params: ['reasoning_effort'],
           extra_headers: { 'x-session-affinity': affinity },
         },
         model_info: { mode: 'chat', supports_vision: true, supports_function_calling: true },

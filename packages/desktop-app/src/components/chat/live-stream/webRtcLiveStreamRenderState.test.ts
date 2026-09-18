@@ -126,7 +126,7 @@ describe('snapshot fallback status visibility', () => {
 });
 
 describe('preserved WebRTC frame visibility', () => {
-  it('keeps the last decoded frame visible while a foreground reconnect bootstraps', () => {
+  it('never shows a stale last-decoded frame', () => {
     expect(
       shouldShowPreservedWebRtcFrame({
         hasPreservedFrame: true,
@@ -134,10 +134,7 @@ describe('preserved WebRTC frame visibility', () => {
         webRtcBootstrapping: true,
         hasRenderableVideo: true,
       })
-    ).toBe(true);
-  });
-
-  it('keeps the last decoded frame visible after returning from a hidden tab', () => {
+    ).toBe(false);
     expect(
       shouldShowPreservedWebRtcFrame({
         hasPreservedFrame: true,
@@ -145,7 +142,7 @@ describe('preserved WebRTC frame visibility', () => {
         webRtcBootstrapping: false,
         hasRenderableVideo: false,
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('reveals live video only after reconnection and decoding both complete', () => {

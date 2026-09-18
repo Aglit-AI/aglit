@@ -7,6 +7,7 @@ import { Terminal } from 'lucide-react';
 
 import { TerminalStreamView } from '../live-stream/TerminalStreamView';
 import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
+import { isTerminalProofImagePath } from '../live-stream/terminalAssetPath';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
 import { useIsTimelineToolPreview } from './TimelineToolPreviewContext';
 
@@ -138,6 +139,9 @@ export const TerminalSnapshotPreview = memo(
       return null;
     }
 
+    const proofImageFrame =
+      frame && 'path' in frame && isTerminalProofImagePath(frame.path) ? frame : null;
+
     const effectiveStreamId =
       streamId ?? windowId ?? (frame && 'path' in frame ? frame.path : null);
     if (effectiveStreamId) {
@@ -161,6 +165,9 @@ export const TerminalSnapshotPreview = memo(
             resolveStreamById={resolveStreamById}
             resolveAssetUrl={resolveAssetUrl}
             preferLiveStreamFrames
+            proofImagePath={
+              proofImageFrame ? (proofImageFrame as { path: string }).path : undefined
+            }
           />
         </div>
       );

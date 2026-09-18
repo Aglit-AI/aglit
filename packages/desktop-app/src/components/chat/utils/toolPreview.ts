@@ -594,6 +594,32 @@ const getWindowIdentityForStream = (stream: LiveStream | null | undefined): stri
 const getAliasIdentityForStream = (stream: LiveStream | null | undefined): string | null =>
   getTabIdentityForStream(stream) ?? getWindowIdentityForStream(stream);
 
+const WINDOW_SCOPED_BROWSER_ACTIONS = new Set(['list', 'list_windows', 'list_tabs', 'open_tab']);
+
+const isWindowScopedBrowserPreview = (normalizedToolId: string, action: string | null): boolean =>
+  normalizedToolId.startsWith('p1_browser') &&
+  Boolean(action && WINDOW_SCOPED_BROWSER_ACTIONS.has(action));
+
+const preferWindowVariantStream = (
+  stream: LiveStream | null,
+  streams: LiveStream[]
+): LiveStream | null => {
+  if (!stream?.tabId) {
+    return stream;
+  }
+  const windowKey = getWindowIdentityForStream(stream);
+  if (!windowKey) {
+    return stream;
+  }
+  const windowStream = streams.find(candidate => {
+    if (candidate.tabId) {
+      return false;
+    }
+    return getWindowIdentityForStream(candidate) === windowKey;
+  });
+  return windowStream ?? stream;
+};
+
 const getStreamRecencyScore = (stream: LiveStream): number => {
   const frames = Array.isArray(stream.frames) ? stream.frames : [];
   const lastFrameTimestamp =
@@ -712,7 +738,7 @@ export const resolveToolPreviewFrame = ({
       action === 'search_paths' ||
       action === 'search_content' ||
       action === 'image_to_text');
-  const isReadOnlySearchPreview = (isTerminalTool && action === 'query') || isFileReadOnlyPreview;
+  const isReadOnlySearchPreview = isFileReadOnlyPreview;
   const isFileMutationPreview =
     isFileTool &&
     (action === 'write' ||
@@ -784,6 +810,14 @@ export const resolveToolPreviewFrame = ({
     resolvedStream = findStreamForToolPreview(normalizedToolId, streams, hints);
     if (resolvedStream) {
       resolvedStreamId = resolvedStream.streamId;
+    }
+  }
+
+  if (isWindowScopedBrowserPreview(normalizedToolId, action) && resolvedStream) {
+    const windowStream = preferWindowVariantStream(resolvedStream, streams);
+    if (windowStream && windowStream !== resolvedStream) {
+      resolvedStream = windowStream;
+      resolvedStreamId = windowStream.streamId ?? resolvedStreamId;
     }
   }
 

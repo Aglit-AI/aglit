@@ -11,8 +11,8 @@ import { RemoteWorkspaceDeviceSelector } from './RemoteWorkspaceDeviceSelector';
 
 jest.mock('@/config/api', () => ({
   buildRemoteAccessViewPath: jest.fn(
-    (deviceId: string, workspaceId: string, options?: { page?: string }) =>
-      `/devices/${deviceId}/workspaces/${workspaceId}/${options?.page === 'tasks' ? 'tasks' : 'chats'}`
+    (deviceId: string, _workspaceId: string, options?: { page?: string }) =>
+      `/employees/${deviceId}/${options?.page === 'tasks' ? 'tasks' : 'chats'}`
   ),
   resolveWorkspaceIconUrl: jest.fn((workspaceId: string, iconUrl?: string | null) => {
     return iconUrl || `/workspace-icons/${workspaceId}.png`;
@@ -1082,7 +1082,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     );
     expect(secondEmployeeLink).toBeTruthy();
     expect(secondEmployeeLink?.getAttribute('href')).toBe(
-      `/devices/${secondDevice.deviceId}/workspaces/${workspace.id}/chats`
+      `/employees/${secondDevice.deviceId}/chats`
     );
 
     await act(async () => {

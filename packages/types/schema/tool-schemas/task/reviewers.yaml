@@ -20,8 +20,6 @@ $defs:
     additionalProperties: false
     required: [workspaceId, reviewers, defaultReviewerId]
     properties:
-      workspaceId:
-        type: string
       reviewers:
         type: array
         minItems: 1
@@ -38,9 +36,6 @@ $defs:
       action:
         type: string
         const: get_reviewers
-      workspace_id:
-        type: string
-        minLength: 1
   P1TaskSetReviewersInput:
     type: object
     additionalProperties: false
@@ -49,9 +44,6 @@ $defs:
       action:
         type: string
         const: set_reviewers
-      workspace_id:
-        type: string
-        minLength: 1
       reviewers:
         type: array
         minItems: 1

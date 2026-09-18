@@ -3,10 +3,8 @@ import { container, singleton } from 'tsyringe';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { ChangeDirectoryTool } from './change-directory-tool';
 import { CloseTerminalTool } from './close-terminal';
 import { OpenTerminalTool } from './open-terminal';
-import { QueryTool } from './query-tool';
 import { SnapshotTerminalTool } from './snapshot-terminal';
 import { TypeTool } from './type-tool';
 import { ViewTerminalTool } from './view-terminal';
@@ -16,15 +14,7 @@ import {
   TERMINAL_SESSION_TOOL_ID,
 } from './terminal-tool-utils';
 
-type TerminalSessionAction =
-  | 'open'
-  | 'type'
-  | 'list'
-  | 'view'
-  | 'snapshot'
-  | 'close'
-  | 'change_directory'
-  | 'query';
+type TerminalSessionAction = 'open' | 'type' | 'list' | 'view' | 'snapshot' | 'close';
 type TerminalSessionRequestedAction = TerminalSessionAction;
 
 function assertNever(x: never): never {
@@ -37,8 +27,6 @@ export class TerminalSessionTool {
   private readonly viewTool = new ViewTerminalTool();
   private readonly snapshotTool = new SnapshotTerminalTool();
   private readonly closeTool = new CloseTerminalTool();
-  private readonly changeDirectoryTool = new ChangeDirectoryTool();
-  private readonly queryTool = new QueryTool();
 
   get id(): string {
     return 'p1_terminal';
@@ -75,22 +63,20 @@ export class TerminalSessionTool {
       throw new Error('Arguments must be an object.');
     }
     const action = args.action as TerminalSessionRequestedAction | undefined;
-    if (
-      !action ||
-      !['open', 'type', 'list', 'view', 'snapshot', 'close', 'change_directory', 'query'].includes(
-        action
-      )
-    ) {
+    if ((args.action as string) === 'query') {
       throw new Error(
-        'action must be one of: open, type, list, view, snapshot, close, change_directory, query.'
+        'p1_terminal action "query" was removed. Use action "type" with text set to the command. Approval is decided by risk score.'
       );
     }
-    if (action === 'change_directory') {
-      if (typeof args.path !== 'string' || args.path.length === 0) {
-        throw new Error(
-          'path is required and must be a non-empty string for change_directory action.'
-        );
-      }
+    if ((args.action as string) === 'change_directory') {
+      throw new Error(
+        'p1_terminal action "change_directory" was removed. Use action "type" with text like "cd <path>".'
+      );
+    }
+    if (!action || !['open', 'type', 'list', 'view', 'snapshot', 'close'].includes(action)) {
+      throw new Error(
+        'action must be one of: open, type, list, view, snapshot, close. Use type to run commands including cd; approval is decided by risk score.'
+      );
     }
     if (action === 'open' && (typeof args.name !== 'string' || args.name.trim().length === 0)) {
       throw new Error('name is required and must be a non-empty string for open action.');
@@ -101,11 +87,6 @@ export class TerminalSessionTool {
       }
       if (args.submit_command !== undefined && typeof args.submit_command !== 'boolean') {
         throw new Error('submit_command must be a boolean for type action when provided.');
-      }
-    }
-    if (action === 'query') {
-      if (typeof args.command !== 'string' || args.command.length === 0) {
-        throw new Error('command is required and must be a non-empty string for query action.');
       }
     }
     if (
@@ -299,12 +280,6 @@ export class TerminalSessionTool {
       }
       case 'close':
         result = await this.closeTool.execute(terminalService, rest, context);
-        break;
-      case 'change_directory':
-        result = await this.changeDirectoryTool.execute(terminalService, rest, context);
-        break;
-      case 'query':
-        result = await this.queryTool.execute(terminalService, rest, context);
         break;
       default:
         assertNever(action);

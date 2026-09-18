@@ -12,7 +12,7 @@ import {
 } from 'react';
 
 import { type TerminalFrame, type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { Apple, Files, Loader2, MonitorSmartphone, PanelsTopLeft } from 'lucide-react';
+import { Files, Loader2, MonitorSmartphone } from 'lucide-react';
 
 import {
   type SessionStreamMap,
@@ -26,6 +26,7 @@ import {
 } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
+import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { TerminalStreamView } from './TerminalStreamView';
 import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
@@ -57,6 +58,8 @@ interface CollapsedStreamPreviewProps {
   allowLiveWebRtcPreview?: boolean;
   /** Backend-provided cached image for a target without a live stream event yet. */
   previewImageSrc?: string | null;
+  /** OS for desktop thumbnails; same Apple/Windows mark as the employee dropdown. */
+  platform?: string | null;
 }
 
 function StreamPreviewInteractiveCard({
@@ -124,6 +127,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   liveSurfaceTargetRef,
   allowLiveWebRtcPreview = true,
   previewImageSrc,
+  platform,
 }: CollapsedStreamPreviewProps) {
   const storedLiveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
@@ -325,7 +329,14 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }
 
   const { appIcon } = displayEntry ?? {};
-  const isDesktopPreviewStream = displayEntry ? isDesktopLiveStream(displayEntry) : false;
+  const isDesktopPreviewStream =
+    Boolean(platform) || (displayEntry ? isDesktopLiveStream(displayEntry) : false);
+  const desktopOsIcon = (
+    <CollapsedDesktopOsIcon
+      platform={platform ?? displayEntry?.desktopPlatform}
+      className="h-full w-full shrink-0 text-slate-100"
+    />
+  );
   const shouldRenderLiveWebRtcPreview =
     allowLiveWebRtcPreview && displayEntry
       ? shouldUseCollapsedWebRtcPreview(displayEntry, selected)
@@ -339,12 +350,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
         <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           {isDesktopPreviewStream ? (
-            <CollapsedPreviewIconBox>
-              <DevicePlatformIcon
-                platform={normalizeDesktopPlatform(displayEntry.desktopPlatform)}
-                className="h-full w-full shrink-0 text-slate-100"
-              />
-            </CollapsedPreviewIconBox>
+            <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
           ) : (
             <CollapsedPreviewIconBox>
               <ToolPillIcon
@@ -395,12 +401,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
       <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
         {isDesktopPreviewStream ? (
-          <CollapsedPreviewIconBox>
-            <DevicePlatformIcon
-              platform={normalizeDesktopPlatform(displayEntry?.desktopPlatform)}
-              className="h-full w-full shrink-0 text-slate-100"
-            />
-          </CollapsedPreviewIconBox>
+          <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
         ) : (
           <CollapsedPreviewIconBox>
             <ToolPillIcon
@@ -637,6 +638,36 @@ function SessionFileActivityCollapsedPreview({
   items: SessionFileActivityItem[];
   onSelectFile: () => void;
 }) {
+  const fileListRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const list = fileListRef.current;
+    if (!list) {
+      return;
+    }
+    const onWheel = (event: WheelEvent) => {
+      if (Math.abs(event.deltaX) < Math.abs(event.deltaY)) {
+        return;
+      }
+      let node: HTMLElement | null = list.parentElement;
+      while (node) {
+        const overflowX = window.getComputedStyle(node).overflowX;
+        if (
+          (overflowX === 'auto' || overflowX === 'scroll') &&
+          node.scrollWidth > node.clientWidth + 1
+        ) {
+          node.scrollLeft += event.deltaX;
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        node = node.parentElement;
+      }
+    };
+    list.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      list.removeEventListener('wheel', onWheel);
+    };
+  }, []);
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-slate-100 pt-3 text-slate-900">
       <div className="flex items-center gap-1 border-b border-slate-300 px-1.5 py-1 text-[9px] font-medium leading-4 text-slate-500">
@@ -646,8 +677,9 @@ function SessionFileActivityCollapsedPreview({
         </span>
       </div>
       <div
+        ref={fileListRef}
         data-testid="session-file-activity-file-list"
-        className="pointer-events-auto min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        className="pointer-events-auto min-h-0 flex-1 overflow-y-auto overscroll-y-contain"
       >
         {items.map(item => (
           <button
@@ -842,37 +874,16 @@ function capTerminalPreviewContent(content: string): string {
   return normalized.slice(-1400);
 }
 
-type DevicePlatform = 'mac' | 'win' | 'linux';
-
-function normalizeDesktopPlatform(platform?: string | null): DevicePlatform | undefined {
-  const normalized = platform?.trim().toLowerCase();
-  if (!normalized) {
-    return undefined;
-  }
-  if (normalized === 'darwin' || normalized === 'mac' || normalized === 'macos') {
-    return 'mac';
-  }
-  if (normalized === 'win32' || normalized === 'windows' || normalized === 'win') {
-    return 'win';
-  }
-  if (normalized === 'linux') {
-    return 'linux';
-  }
-  return undefined;
-}
-
-const DevicePlatformIcon = ({
+function CollapsedDesktopOsIcon({
   platform,
   className,
 }: {
-  platform?: DevicePlatform;
+  platform?: string | null;
   className?: string;
-}) => {
-  if (platform === 'mac') {
-    return <Apple className={className} aria-hidden="true" />;
+}) {
+  const resolved = normalizeDesktopPlatform(platform);
+  if (resolved === 'other') {
+    return <MonitorSmartphone className={className} aria-hidden="true" />;
   }
-  if (platform === 'win') {
-    return <PanelsTopLeft className={className} aria-hidden="true" />;
-  }
-  return <MonitorSmartphone className={className} aria-hidden="true" />;
-};
+  return <DesktopPlatformIcon platform={resolved} className={className} />;
+}

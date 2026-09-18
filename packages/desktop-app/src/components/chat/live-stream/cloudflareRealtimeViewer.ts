@@ -35,7 +35,7 @@ import { viewerHasRemoteDesktopControl } from './remoteDesktopInputControl';
 
 const RECONNECT_DELAY_MS = 1_500;
 const RECONNECT_MAX_DELAY_MS = 15_000;
-const SOURCE_RETRY_DELAYS_MS = [0, 2_000, 3_000, 5_000, 8_000] as const;
+const SOURCE_RETRY_DELAYS_MS = [0] as const;
 const MISSING_TRACK_RETRY_DELAYS_MS = [1_500, 3_000, 6_000, 10_000] as const;
 const INPUT_HEARTBEAT_INTERVAL_MS = 1_000;
 const RELIABLE_INPUT_ACK_TIMEOUT_MS = 750;
@@ -289,7 +289,11 @@ export class CloudflareRealtimeViewer {
         inputDebugId,
         type: pendingPayload?.type,
       });
-      if (pendingPayload) this.emitReliableDeliveryFailure(pendingPayload);
+      // A slow native helper must not HTTP-replay keystrokes while the DataChannel
+      // is still open. That duplicate path is what made typing and mouse degrade.
+      if (pendingPayload && this.inputChannel?.readyState !== 'open') {
+        this.emitReliableDeliveryFailure(pendingPayload);
+      }
     }, RELIABLE_INPUT_ACK_TIMEOUT_MS);
     timer.unref?.();
     this.pendingReliableInputAckTimers.set(inputDebugId, timer);
@@ -922,11 +926,7 @@ export class CloudflareRealtimeViewer {
           bufferedAmount: channel.bufferedAmount,
         });
       }
-      if (
-        !this.pendingInputHeartbeat &&
-        channel.bufferedAmount === 0 &&
-        this.pendingReliableInputAcks.size === 0
-      ) {
+      if (!this.pendingInputHeartbeat && channel.bufferedAmount === 0) {
         const heartbeat = {
           type: 'inputPing' as const,
           nonce: `${now.toString(36)}-${++this.inputHeartbeatSequence}`,

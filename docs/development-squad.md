@@ -6,6 +6,14 @@ and UI are unchanged. Only the local transport registrations and runtime data di
 Production tasks do not exist in the development database; use real development
 tasks instead of copying production task/session records.
 
+Each device belongs to exactly one workspace. Team members use the shared workspace
+manifest, including its harness configuration and role defaults; employee selection
+does not select or create a separate workspace. The backend resolves the workspace
+and employee profile from the registered device and its installed identity key.
+Public navigation uses `/employees/<deviceId>/chats` without workspace identifiers.
+The normal local launcher supplies `https://app.aglit.dev` as the publisher callback
+origin; set `DEV_PUBLISHER_CALLBACK_ORIGIN` explicitly when using another HTTPS dev origin.
+
 ## Start the coordinator
 
 Use the existing authenticated `https://app.aglit.dev/` surface on the coordinator.
@@ -59,6 +67,13 @@ with it. A disconnected forward reports a transport failure; restore the connect
 and restart the coordinator. There is no custom retry loop. Unknown host keys are never accepted
 automatically. No production registration, private-key distribution, or device
 bootstrap is performed by this transport setup.
+
+Choose an unused coordinator port for each SSH `origin`; do not assume the example
+port is free. Startup now checks those ports before writing the local Squad
+registrations. An occupied port fails explicitly and leaves its existing owner
+running. This prevents an old local runtime from occupying the address intended
+for a remote employee. Check the reached runtime's device alias as well as health
+before testing manager delegation.
 
 ## Start each participating development runtime
 

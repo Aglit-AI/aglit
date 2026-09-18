@@ -373,7 +373,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
 
   app.use(REMOTE_ACCESS_API_PREFIX, workspaceRuntimeApiRouter);
   app.use(REMOTE_ACCESS_SHELL_PREFIX, workspaceChatStaticRouter);
-  app.use('/devices', workspaceChatStaticRouter);
+  app.use('/employees', workspaceChatStaticRouter);
   app.get('/remote-desktop-host', serveDesktopSpaHtml);
   app.get('/chats', remoteAccessSecurity, serveRemoteChatPage);
   app.get('/chats/:sessionId', remoteAccessSecurity, serveRemoteChatPage);

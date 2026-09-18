@@ -78,6 +78,22 @@ describe('useRemoteScopeStore', () => {
     });
   });
 
+  it('retains authenticated employee context when its workspace-free URL is rehydrated', () => {
+    useRemoteScopeStore.getState().applyContext({
+      workspaceId: 'workspace-1',
+      deviceId: 'agle-device',
+      resolvedAgentId: 'aglit-agle-agent',
+    });
+    const context = useRemoteScopeStore.getState().activeContext;
+    useRemoteScopeStore.getState().setRouteScope({ deviceId: 'agle-device' });
+    expect(useRemoteScopeStore.getState().activeContext).toBe(context);
+    expect(useRemoteScopeStore.getState().workspaceId).toBe('workspace-1');
+
+    useRemoteScopeStore.getState().setRouteScope({ deviceId: 'mike-device' });
+    expect(useRemoteScopeStore.getState().activeContext).toBeNull();
+    expect(useRemoteScopeStore.getState().workspaceId).toBeNull();
+  });
+
   it('clears an unscoped employee identity when switching devices in one workspace', () => {
     useRemoteScopeStore.setState({
       workspaceId: 'workspace-1',

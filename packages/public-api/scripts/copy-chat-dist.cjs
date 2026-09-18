@@ -26,7 +26,9 @@ const defaultDesktopDist = path.resolve(
   __dirname,
   args.has('--dev') ? '../../desktop-app/dist-dev' : '../../desktop-app/dist'
 );
-let desktopDist = defaultDesktopDist;
+let desktopDist = process.env.AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR?.trim()
+  ? path.resolve(process.env.AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR.trim())
+  : defaultDesktopDist;
 let isolatedDesktopBuildDir = null;
 const webAppPublicDir = path.resolve(__dirname, '../../web-app/public');
 const targetDirName =
@@ -448,6 +450,7 @@ if (shouldBuildDesktopBundle) {
 }
 
 const reuseExistingChatDist =
+  !process.env.AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR?.trim() &&
   Boolean(getPublicDistIndex()) && (shouldSkipBuild || publicBundleIsFresh);
 
 if (!reuseExistingChatDist && !existsSync(desktopDist)) {

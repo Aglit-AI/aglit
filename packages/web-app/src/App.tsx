@@ -7,8 +7,8 @@ import { isLocalWebAppHost, isLocalWebDevHost } from './config';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
 import { useTypedTranslation } from './i18n';
 import { HomePage } from './pages/HomePage';
-import { resolveAppHostUnknownRouteRecoveryPath } from './utils/appRouteRecovery';
 import { initAnalytics, trackPageView } from './utils/analytics';
+import { resolveAppHostUnknownRouteRecoveryPath } from './utils/appRouteRecovery';
 import {
   buildAlternateLanguageLinks,
   buildOgAlternateLocales,
@@ -143,7 +143,7 @@ const resolveRemoteDocumentRedirectUrl = (to: string): string => {
     return nextUrl.toString();
   }
   if (
-    nextUrl.pathname.startsWith('/devices/') ||
+    nextUrl.pathname.startsWith('/employees/') ||
     nextUrl.pathname.startsWith('/remote-access/') ||
     nextUrl.pathname.startsWith('/agents/')
   ) {
@@ -213,7 +213,11 @@ function UnknownRouteRecovery() {
       window.location.pathname || '/'
     );
     if (recoveryPath) {
-      return <HardDocumentRedirect to={`${recoveryPath}${window.location.search}${window.location.hash}`} />;
+      return (
+        <HardDocumentRedirect
+          to={`${recoveryPath}${window.location.search}${window.location.hash}`}
+        />
+      );
     }
   }
 
@@ -482,6 +486,12 @@ function App() {
             {/* /agents/* and /remote-access/* routes are proxied to worker in dev, served by worker in prod */}
             <Route
               path="/remote-access/*"
+              element={
+                <HardDocumentRedirect to={location.pathname + location.search + location.hash} />
+              }
+            />
+            <Route
+              path="/employees/*"
               element={
                 <HardDocumentRedirect to={location.pathname + location.search + location.hash} />
               }

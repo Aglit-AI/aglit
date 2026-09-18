@@ -15,11 +15,7 @@ describe('remoteWorkspaceAuthRedirect', () => {
   });
 
   it('builds a production app login redirect for browser-hosted scoped app routes', () => {
-    expect(
-      buildRemoteWorkspaceLoginUrl(
-        'https://app.aglit.ai/devices/device123/workspaces/workspace123/chats'
-      )
-    ).toBe(
+    expect(buildRemoteWorkspaceLoginUrl('https://app.aglit.ai/employees/device123/chats')).toBe(
       'https://app.aglit.ai/?redirectTo=https%3A%2F%2Fapp.aglit.ai%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats&login=1'
     );
   });
@@ -48,8 +44,7 @@ describe('remoteWorkspaceAuthRedirect', () => {
   });
 
   it('preserves the local app host and does not recursively wrap an existing login URL', () => {
-    const scopedRoute =
-      'http://app.localhost:8788/devices/device123/workspaces/workspace123/chats/session123';
+    const scopedRoute = 'http://app.localhost:8788/employees/device123/chats/session123';
     const loginUrl = buildRemoteWorkspaceLoginUrl(scopedRoute);
     expect(loginUrl).toBe(
       'http://app.localhost:8788/?redirectTo=http%3A%2F%2Fapp.localhost%3A8788%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats%2Fsession123&login=1'

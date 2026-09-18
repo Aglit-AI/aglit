@@ -20,6 +20,7 @@ interface PathManagerCache {
   geminiCliPath: string | null;
   qwenCliPath: string | null;
   grokCliPath: string | null;
+  hermesCliPath: string | null;
   copilotCliPath: string | null;
   initialized: boolean;
 }
@@ -35,6 +36,7 @@ function getPathCache(): PathManagerCache {
       geminiCliPath: null,
       qwenCliPath: null,
       grokCliPath: null,
+      hermesCliPath: null,
       copilotCliPath: null,
       initialized: false,
     };
@@ -1166,6 +1168,104 @@ export class PathManager {
    * - Dev: the current workspace build, never the runtime-emulation cache.
    * - Prod: dist-electron/... or app.asar.unpacked/dist-electron/... under resources.
    */
+  static getDevMcpStdioLaunchArgs(fallbackCommandPath: string): string[] {
+    if (process.env.NODE_ENV === 'production') {
+      return [this.getShortPath(fallbackCommandPath)];
+    }
+    const workspaceRoot = this.findWorkspaceRoot();
+    if (workspaceRoot) {
+      // Supervised dev already has an immutable MCP build. Execute that exact
+      // generation instead of transpiling live sources during every cold start.
+      const configuredDist = process.env.AGLIT_ELECTRON_DIST_DIR?.trim();
+      if (configuredDist) {
+        const standaloneDir = path.resolve(
+          workspaceRoot,
+          'packages',
+          'desktop-app',
+          configuredDist,
+          'desktop-app',
+          'standalone'
+        );
+        const stagedServer = path.join(standaloneDir, 'mcp-stdio-server.js');
+        const stagedBundle = path.join(standaloneDir, 'mcp-stdio-server.bundle.js');
+        if (
+          path.resolve(fallbackCommandPath) === stagedServer &&
+          fs.existsSync(stagedServer) &&
+          fs.existsSync(stagedBundle)
+        ) {
+          return [this.getShortPath(stagedServer)];
+        }
+      }
+      const tsxCli = path.join(workspaceRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+      const mcpSource = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'api',
+        'src',
+        'standalone',
+        'mcp-stdio-server.ts'
+      );
+      if (fs.existsSync(tsxCli) && fs.existsSync(mcpSource)) {
+        return [
+          tsxCli,
+          '--tsconfig',
+          path.join(workspaceRoot, 'packages', 'desktop-app', 'api', 'tsconfig.json'),
+          mcpSource,
+        ];
+      }
+    }
+    const newest = this.getNewestDevMcpStandalonePath();
+    return [this.getShortPath(newest || fallbackCommandPath)];
+  }
+
+  static getNewestDevMcpStandalonePath(): string | null {
+    const workspaceRoot = this.findWorkspaceRoot();
+    if (!workspaceRoot) {
+      return null;
+    }
+    const generationsRoot = path.join(
+      workspaceRoot,
+      'packages',
+      'desktop-app',
+      'dist-dev-electron',
+      'generations'
+    );
+    if (!fs.existsSync(generationsRoot)) {
+      return null;
+    }
+    let newestPath: string | null = null;
+    let newestMtime = 0;
+    for (const entry of fs.readdirSync(generationsRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      const stub = path.join(
+        generationsRoot,
+        entry.name,
+        'desktop-app',
+        'standalone',
+        'mcp-stdio-server.js'
+      );
+      const bundle = path.join(
+        generationsRoot,
+        entry.name,
+        'desktop-app',
+        'standalone',
+        'mcp-stdio-server.bundle.js'
+      );
+      if (!fs.existsSync(stub) || !fs.existsSync(bundle)) {
+        continue;
+      }
+      const mtime = fs.statSync(bundle).mtimeMs;
+      if (mtime > newestMtime) {
+        newestMtime = mtime;
+        newestPath = stub;
+      }
+    }
+    return newestPath;
+  }
+
   static getMCPStandalonePath(): string {
     // Development generations receive their own immutable AGLIT_ELECTRON_DIST_DIR.
     // The supervisor's emulated runtime root can still point at its original build.
@@ -1492,6 +1592,52 @@ export class PathManager {
     );
   }
 
+  static getHermesCliPath(): string {
+    const cache = getPathCache();
+    const cachedPath = this.getValidCachedRuntimePath(cache.hermesCliPath);
+    if (cachedPath) {
+      return cachedPath;
+    }
+    const binaryName = process.platform === 'win32' ? 'hermes.exe' : 'hermes';
+    const candidates: string[] = [];
+    const envPath = process.env.AGLIT_HERMES_CLI_PATH?.trim();
+    if (envPath) {
+      candidates.push(envPath);
+    }
+    const home = os.homedir();
+    candidates.push(path.join(home, '.hermes', 'hermes-agent', 'venv', 'bin', binaryName));
+    candidates.push(path.join(home, '.hermes', 'bin', binaryName));
+    candidates.push(path.join(home, '.local', 'bin', binaryName));
+    try {
+      const which = spawnSync(process.platform === 'win32' ? 'where' : 'which', [binaryName], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      if (which.status === 0 && typeof which.stdout === 'string') {
+        const first = which.stdout
+          .split(/\r?\n/)
+          .map(line => line.trim())
+          .find(Boolean);
+        if (first) {
+          candidates.push(first);
+        }
+      }
+    } catch {
+      // PATH lookup is best-effort.
+    }
+    candidates.push(path.join('/usr/local/bin', binaryName));
+    candidates.push(path.join('/opt/homebrew/bin', binaryName));
+    for (const candidatePath of candidates) {
+      if (candidatePath && fs.existsSync(candidatePath)) {
+        cache.hermesCliPath = path.resolve(candidatePath);
+        return cache.hermesCliPath;
+      }
+    }
+    throw new Error(
+      `Hermes CLI executable not found.\nPaths checked:\n${candidates.join('\n')}\nInstall Hermes Agent (https://hermes-agent.nousresearch.com) or set AGLIT_HERMES_CLI_PATH.`
+    );
+  }
+
   static getCopilotCliPath(): string {
     const cache = getPathCache();
     const cachedPath = this.getValidCachedRuntimePath(cache.copilotCliPath);
@@ -1561,6 +1707,7 @@ export class PathManager {
     cache.geminiCliPath = null;
     cache.qwenCliPath = null;
     cache.grokCliPath = null;
+    cache.hermesCliPath = null;
     cache.copilotCliPath = null;
   }
 

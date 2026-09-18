@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 
 import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 import { WEBRTC_RETRY_EVENT, getWebRtcLiveStreamKey } from './webRtcLiveStreamState';
@@ -14,7 +14,11 @@ type UseWebRtcViewerStateOptions = {
 // is still being established. Visibility is presentation state, not viewer ownership; turning the
 // client off here tears down the peer/session and makes an ordinary tab switch look like a remount.
 // Native mobile backgrounding still suspends only that device's viewer.
-export const useWebRtcViewerState = ({ sessionId, streamId, registeredDeviceId }: UseWebRtcViewerStateOptions) => {
+export const useWebRtcViewerState = ({
+  sessionId,
+  streamId,
+  registeredDeviceId,
+}: UseWebRtcViewerStateOptions) => {
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
   const [webRtcConnected, setWebRtcConnected] = useState(false);
   const [webRtcBootstrapping, setWebRtcBootstrapping] = useState(false);
@@ -38,7 +42,22 @@ export const useWebRtcViewerState = ({ sessionId, streamId, registeredDeviceId }
   const webRtcInputReliableChannelRef = useRef<RemoteDesktopInputTransport | null>(null);
   const webRtcInputVolatileChannelRef = useRef<RemoteDesktopInputTransport | null>(null);
   const webRtcPollTimerRef = useRef<number | null>(null);
-  const webRtcSessionIdRef = useRef<string | null>(null);
+  const [webRtcSessionId, setWebRtcSessionId] = useState<string | null>(null);
+  const webRtcSessionIdValueRef = useRef<string | null>(null);
+  // Phone taps/type need the WebRTC session id in React state. Writing only a
+  // ref left interaction.isReady false after the host finished connecting.
+  const webRtcSessionIdRef = useMemo<MutableRefObject<string | null>>(
+    () => ({
+      get current() {
+        return webRtcSessionIdValueRef.current;
+      },
+      set current(next) {
+        webRtcSessionIdValueRef.current = next;
+        setWebRtcSessionId(previous => (previous === next ? previous : next));
+      },
+    }),
+    []
+  );
   const webRtcSinceRef = useRef(0);
   const webRtcConnectedRef = useRef(false);
   const webRtcHasConnectedRef = useRef(false);
@@ -49,7 +68,11 @@ export const useWebRtcViewerState = ({ sessionId, streamId, registeredDeviceId }
   const webRtcInstanceTokenRef = useRef(0);
   const webRtcSoftRetryCountRef = useRef(0);
   const webRtcStateKey = useMemo(
-    () => getWebRtcLiveStreamKey(sessionId, registeredDeviceId ? `${streamId}:${registeredDeviceId}` : streamId),
+    () =>
+      getWebRtcLiveStreamKey(
+        sessionId,
+        registeredDeviceId ? `${streamId}:${registeredDeviceId}` : streamId
+      ),
     [sessionId, streamId, registeredDeviceId]
   );
 
@@ -62,7 +85,8 @@ export const useWebRtcViewerState = ({ sessionId, streamId, registeredDeviceId }
 
   useEffect(() => {
     webRtcHasConnectedRef.current = false;
-  }, [webRtcStateKey]);
+    webRtcSessionIdRef.current = null;
+  }, [webRtcSessionIdRef, webRtcStateKey]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -196,6 +220,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId, registeredDeviceId }
     webRtcPollTimerRef,
     webRtcRemoteStream,
     webRtcRestartTimerRef,
+    webRtcSessionId,
     webRtcSessionIdRef,
     webRtcSinceRef,
     webRtcSoftRetryCountRef,

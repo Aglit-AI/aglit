@@ -16,9 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { ToolDetailDialog } from '../../ToolDetailDialog';
 import { resolveToolAppIcon } from '../../shared/toolPresentationModel';
 
-jest.mock('react', () =>
-  jest.requireActual('../../../../../../../node_modules/react')
-);
+jest.mock('react', () => jest.requireActual('../../../../../../../node_modules/react'));
 jest.mock('@/i18n', () => ({
   useTypedTranslation: () => ({
     t: (key: string, values?: Record<string, unknown>) => {
@@ -1039,7 +1037,8 @@ const getSchemaToolIdsForAudit = (): string[] => {
   const all = getAllToolIds()
     .slice()
     .sort((a, b) => a.localeCompare(b));
-  const pinned = ALWAYS_INCLUDE_SCHEMA_TOOL_IDS.filter(toolId => all.includes(toolId));
+  const available = new Set<string>(all);
+  const pinned = ALWAYS_INCLUDE_SCHEMA_TOOL_IDS.filter(toolId => available.has(toolId));
   const remaining = all.filter(toolId => !ALWAYS_INCLUDE_SCHEMA_TOOL_IDS.includes(toolId as any));
   return [...pinned, ...remaining].slice(0, MAX_SCHEMA_TOOLS_IN_AUDIT);
 };

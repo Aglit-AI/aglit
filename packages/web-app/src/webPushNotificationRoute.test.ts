@@ -30,14 +30,11 @@ describe.each(workerPaths)('notification routing in %s', workerPath => {
   it('translates a native scoped deep link to the exact remote web session route', () => {
     expect(
       buildNotificationUrl(workerPath, {
-        deepLink:
-          'aglit-ai://devices/device%201/workspaces/workspace%2F1/chats/session%2F1?taskId=task-1&ticketId=AGLE-1',
+        deepLink: 'aglit-ai://employees/device%201/chats/session%2F1?taskId=task-1&ticketId=AGLE-1',
         agentId: 'child-agent',
         sessionId: 'wrong-session',
       })
-    ).toBe(
-      '/devices/device%201/workspaces/workspace%2F1/chats/session%2F1?taskId=task-1&ticketId=AGLE-1'
-    );
+    ).toBe('/employees/device%201/chats/session%2F1?taskId=task-1&ticketId=AGLE-1');
   });
 
   it('builds the scoped route from payload identifiers before using the legacy agent route', () => {
@@ -49,6 +46,6 @@ describe.each(workerPaths)('notification routing in %s', workerPath => {
         agentId: 'child-agent',
         sessionId: 'session-1',
       })
-    ).toBe('/devices/device-1/workspaces/workspace-1/chats/session-1');
+    ).toBe('/employees/device-1/chats/session-1');
   });
 });

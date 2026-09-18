@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 
+import { DesktopPlatformIcon } from '../chat/shared/DesktopPlatformIcon';
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 
 interface RemoteWorkspaceDeviceSelectorProps {
@@ -699,19 +700,10 @@ const DevicePlatformBrandIcon = ({
   className?: string;
 }) => {
   if (platform === 'mac') {
-    return (
-      <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="currentColor">
-        <path d="M16.4 2.2c.1 1.1-.3 2.1-1 2.9-.8.9-1.9 1.5-3 1.4-.1-1.1.3-2.1 1-2.9.8-.9 1.9-1.5 3-1.4z" />
-        <path d="M20.1 17.3c-.4.9-.7 1.3-1.2 2.1-.8 1.2-1.9 2.7-3.2 2.7-1.2 0-1.5-.8-3.1-.8s-2 .8-3.1.8c-1.4 0-2.4-1.3-3.2-2.5-2.2-3.3-2.4-7.2-1.1-9.3.9-1.5 2.4-2.4 3.8-2.4 1.5 0 2.4.8 3.6.8s1.9-.8 3.6-.8c1.3 0 2.7.7 3.6 2-3.2 1.8-2.7 6.3.4 7.4z" />
-      </svg>
-    );
+    return <DesktopPlatformIcon platform="apple" className={className} />;
   }
   if (platform === 'win') {
-    return (
-      <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="currentColor">
-        <path d="M3 5.1 10.7 4v7.3H3V5.1zm8.6-1.2L21 2.6v8.7h-9.4V3.9zM3 12.4h7.7v7.3L3 18.6v-6.2zm8.6 0H21v8.7l-9.4-1.3v-7.4z" />
-      </svg>
-    );
+    return <DesktopPlatformIcon platform="windows" className={className} />;
   }
   if (platform === 'linux') {
     return (
@@ -1025,18 +1017,26 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
       ? lastNonEmptyFlattenedWorkspaceOptionsRef.current
       : flattenedWorkspaceOptions;
   const employeeSections = Array.from(
-    visibleFlattenedWorkspaceOptions.reduce((sections, option) => {
-      const team = option.device.employeeTeam;
-      const key = team?.id ?? 'other';
-      const section = sections.get(key) ?? { label: team?.name ?? 'Other', options: [] };
-      section.options.push(option);
-      sections.set(key, section);
-      return sections;
-    }, new Map<string, { label: string; options: typeof visibleFlattenedWorkspaceOptions }>() )
+    visibleFlattenedWorkspaceOptions
+      .reduce((sections, option) => {
+        const team = option.device.employeeTeam;
+        const key = team?.id ?? 'other';
+        const section = sections.get(key) ?? { label: team?.name ?? 'Other', options: [] };
+        section.options.push(option);
+        sections.set(key, section);
+        return sections;
+      }, new Map<string, { label: string; options: typeof visibleFlattenedWorkspaceOptions }>())
       .values()
-  ).sort((a, b) => a.label.localeCompare(b.label)).map(section => ({ ...section, options: [...section.options].sort((a, b) =>
-    Number(b.device.employeeTeam?.role === 'Manager') - Number(a.device.employeeTeam?.role === 'Manager')
-  ) }));
+  )
+    .sort((a, b) => a.label.localeCompare(b.label))
+    .map(section => ({
+      ...section,
+      options: [...section.options].sort(
+        (a, b) =>
+          Number(b.device.employeeTeam?.role === 'Manager') -
+          Number(a.device.employeeTeam?.role === 'Manager')
+      ),
+    }));
   const exactFlattenedSelectedOption = visibleFlattenedWorkspaceOptions.find(
     option =>
       option.workspace.id === selectedWorkspace?.id &&
@@ -1270,8 +1270,7 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
                     const metaLine = option.description.trim();
                     const deviceWorkspaceId = workspace.id || selectedWorkspaceId;
                     const rawDevicePreviewSrc =
-                      devicePreviewSrcs?.[device.deviceId] ||
-                      device.lastDesktopFrameUrl;
+                      devicePreviewSrcs?.[device.deviceId] || device.lastDesktopFrameUrl;
                     const normalizedDevicePreviewSrc =
                       typeof rawDevicePreviewSrc === 'string' &&
                       rawDevicePreviewSrc.trim().length > 0
@@ -1304,9 +1303,12 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
                       !devicePreviewFailed
                         ? devicePreviewSrc
                         : null;
-                    const deviceTypeLine = [formatDeviceTypeLine(device),
+                    const deviceTypeLine = [
+                      formatDeviceTypeLine(device),
                       ...(device.attachedDevices ?? []).map(attached => attached.displayName),
-                    ].filter(Boolean).join(' · ');
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
                     const tooltip = getDeviceTooltip(device, option.email, metaLine);
                     const isDeletable = canDeleteDevice(device);
                     const href = getEmployeeOptionHref(device.deviceId, workspace.id);
@@ -1380,9 +1382,19 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-[13px] font-semibold text-neutral-950">
-                              {isPendingSelection ? `Contacting ${option.label}...` : <>
-                                {option.label}{device.employeeTeam ? <span className="text-xs font-normal"> ({device.employeeTeam.role})</span> : null}
-                              </>}
+                              {isPendingSelection ? (
+                                `Contacting ${option.label}...`
+                              ) : (
+                                <>
+                                  {option.label}
+                                  {device.employeeTeam ? (
+                                    <span className="text-xs font-normal">
+                                      {' '}
+                                      ({device.employeeTeam.role})
+                                    </span>
+                                  ) : null}
+                                </>
+                              )}
                             </span>
                             {metaLine ? (
                               <span className="mt-0.5 block truncate text-[11px] text-neutral-500">

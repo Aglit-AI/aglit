@@ -370,7 +370,7 @@ export const Sidebar = memo(function Sidebar({
       }
       if (view === 'chat' && sessionId?.trim()) {
         return buildRemoteBrowserRoutePath('deviceChatSession', {
-          deviceId: remoteSidebarDeviceId,
+          employeeId: remoteSidebarDeviceId,
           sessionId: sessionId.trim(),
         });
       }

@@ -13,6 +13,8 @@ interface ProviderSettingsState {
   // LLM Provider settings
   chatProvider: Provider | null;
   chatModel: string | null;
+  aglitRoutedProvider: Provider | null;
+  aglitRoutedModel: string | null;
   chatEndpointId: string | null;
   visionProvider: Provider | null;
   visionModel: string | null;
@@ -183,6 +185,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // LLM Provider settings
     chatProvider: null,
     chatModel: null,
+    aglitRoutedProvider: null,
+    aglitRoutedModel: null,
     chatEndpointId: null,
     visionProvider: null,
     visionModel: null,
@@ -255,6 +259,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         set({
           chatProvider: settings.chatProvider,
           chatModel: settings.chatModel ?? null,
+          aglitRoutedProvider: (settings as any).aglitRoutedProvider ?? null,
+          aglitRoutedModel: (settings as any).aglitRoutedModel ?? null,
           chatEndpointId: (settings as any).chatEndpointId ?? null,
           visionProvider: settings.visionProvider,
           visionModel: settings.visionModel ?? null,
@@ -262,8 +268,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           // TTS settings
           ttsProvider: (settings as any).ttsProvider ?? 'cartesia',
           ttsModel: (settings as any).ttsModel ?? 'sonic-3.5',
-          ttsVoice:
-            (settings as any).ttsVoice ?? CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,
+          ttsVoice: (settings as any).ttsVoice ?? CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,
           ttsSpeed: (settings as any).ttsSpeed ?? 1.0,
           ttsEndpointId: (settings as any).ttsEndpointId ?? null,
           voicePersonality: (settings as any).voicePersonality ?? 'casual',
