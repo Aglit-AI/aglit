@@ -3,6 +3,7 @@ import { existsSync } from 'fs';
 import { homedir } from 'os';
 import { promisify } from 'util';
 import * as path from 'path';
+import { enableManagedExtensionDeveloperMode } from './managed-chrome-extension-developer-mode';
 
 const execFileAsync = promisify(execFile);
 
@@ -101,6 +102,7 @@ export async function bootstrapManagedChromeExtensionWorker(
     { timeout: 6500 }
   );
   const owned = JSON.parse(stdout.trim()) as { windowId: number; tabId: number };
+  const enableDeveloperModeScript = `(${enableManagedExtensionDeveloperMode.toString()})(document.querySelector('extensions-manager').shadowRoot.querySelector('extensions-toolbar').shadowRoot.querySelector('#devMode'))`;
   try {
     await execFileAsync(
       '/usr/bin/osascript',
@@ -133,10 +135,14 @@ export async function bootstrapManagedChromeExtensionWorker(
           return JSON.parse(state).item;
         }
         let item = readExtension();
+        // An installed current unpacked bundle is also disabled when Developer mode
+        // is turned off. Restore the prerequisite before deciding whether to install.
+        evaluate(${JSON.stringify(enableDeveloperModeScript)});
+        waitFor(() => evaluate('document.querySelector("extensions-manager").shadowRoot.querySelector("extensions-toolbar").shadowRoot.querySelector("#devMode")?.getAttribute("aria-pressed") === "true"'), 'Managed unpacked extension requires Developer mode');
+        item = readExtension();
         if (!item || item.version !== version) {
           const title = 'Aglit extension setup ' + args[0];
           evaluate('document.title = ' + JSON.stringify(title));
-          evaluate('const toolbar = document.querySelector("extensions-manager").shadowRoot.querySelector("extensions-toolbar").shadowRoot; const toggle = toolbar.querySelector("#devMode"); if (toggle && !toggle.checked) toggle.click();');
           waitFor(() => evaluate('Boolean(document.querySelector("extensions-manager").shadowRoot.querySelector("extensions-toolbar").shadowRoot.querySelector("#loadUnpacked"))'), 'Chrome Load unpacked control unavailable');
           window.index = 1;
           chrome.activate();

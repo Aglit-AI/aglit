@@ -77,15 +77,26 @@ try {
   $enabledDeveloperMode = $false
   do {
     $load = Find-Control $owned 'Load unpacked' ([System.Windows.Automation.ControlType]::Button)
-    if ($load) { break }
+    if ($load -and -not $load.Current.IsOffscreen -and $load.Current.IsEnabled) { break }
     $developer = Find-Control $owned 'Developer mode' ([System.Windows.Automation.ControlType]::Button)
     if ($developer -and -not $enabledDeveloperMode) {
-      Invoke-Control $developer
+      if (-not $developer.Current.IsEnabled) { throw 'Chrome policy prevents enabling Developer mode' }
+      $togglePattern = $null
+      $legacyPattern = $null
+      if ($developer.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$togglePattern)) {
+        $isOn = $togglePattern.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On
+      } elseif ($developer.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$legacyPattern)) {
+        # STATE_SYSTEM_PRESSED / STATE_SYSTEM_CHECKED expose the toggle state.
+        $isOn = ($legacyPattern.Current.State -band 24) -ne 0
+      } else {
+        throw 'Chrome Developer mode state is unavailable; refusing to toggle blindly'
+      }
+      if (-not $isOn) { Invoke-Control $developer }
       $enabledDeveloperMode = $true
     }
     Start-Sleep -Milliseconds 250
   } while ((Get-Date) -lt $deadline)
-  if (-not $load) { throw 'Chrome Load unpacked control is unavailable' }
+  if (-not $load -or $load.Current.IsOffscreen -or -not $load.Current.IsEnabled) { throw 'Chrome Developer mode did not expose Load unpacked' }
   Invoke-Control $load
   $picker = $null
   do {
