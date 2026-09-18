@@ -391,6 +391,51 @@ describe('User management auth routes', () => {
     jest.clearAllMocks();
   });
 
+  it.each(['same-origin', 'cross-site', undefined])(
+    'establishes a browser socket session only for same-origin verified OAuth (%s)',
+    async site => {
+      const env = createEnv();
+      const now = new Date().toISOString();
+      await env.USER_REGISTRY.put(
+        'user:google_google-77',
+        JSON.stringify({
+          id: 'google_google-77',
+          userId: 'public-google-77',
+          email: 'allen@aglit.ai',
+          firstName: 'Meridian',
+          lastName: 'Member',
+          createdAt: now,
+          updatedAt: now,
+          provider: 'google',
+          plan: 'Free',
+          isAutomaticRenewalDisabled: false,
+        })
+      );
+      await env.EMAIL_TO_USER_ID.put('allen@aglit.ai', 'google_google-77');
+      authState.bearerUser = { id: 'google-77', email: 'allen@aglit.ai' };
+      const response = await app.request(
+        'https://app.aglit.ai/me',
+        {
+          headers: {
+            Authorization: 'Bearer verified-token',
+            ...(site ? { 'Sec-Fetch-Site': site } : {}),
+          },
+        },
+        env
+      );
+      expect(response.status).toBe(200);
+      if (site === 'same-origin') {
+        expect(mockAuthService.createSession).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 'google_google-77' })
+        );
+        expect(response.headers.get('Set-Cookie')).toContain('HttpOnly');
+        expect(response.headers.get('Set-Cookie')).toContain('csrf-token');
+      } else {
+        expect(mockAuthService.createSession).not.toHaveBeenCalled();
+      }
+    }
+  );
+
   it('rejects requests without authentication', async () => {
     const response = await app.request('/me', { method: 'GET' }, createEnv());
 

@@ -6065,6 +6065,30 @@ app.get('/me', requireAuth, async c => {
     );
   }
 
+  // Browser WebSockets cannot attach the OAuth Authorization header used by fetch.
+  // Establish the normal signed host session only after consolidated OAuth validation
+  // and only for same-origin browser requests; never exchange spoof/model identities.
+  const authContext = c.get('authContext');
+  if (
+    authContext?.source === 'oauth-token' &&
+    !authContext.isImpersonating &&
+    c.req.header('Sec-Fetch-Site') === 'same-origin' &&
+    isSecureRequest(c.req.url)
+  ) {
+    const authService = c.get('authService') as AuthorizationService;
+    const userService = c.get('userService');
+    const user = await userService.getUserByEmail(authenticatedUser.email);
+    if (user && user.id === authenticatedUser.id) {
+      const session = await authService.createSession(user);
+      c.header(
+        'Set-Cookie',
+        `${authService.getSessionCookieName()}=${authService.toSessionCookieValue(session)}; ${authService.getSecureCookieOptions({ secure: true, sameSite: 'Lax' })}`,
+        { append: true }
+      );
+      c.set('sessionCsrfToken', session.csrfToken);
+    }
+  }
+
   // A readable CSRF cookie can be evicted or left stale independently of the
   // HttpOnly host session cookie (for example after login/session transfer or
   // a browser restore). Re-issue the token proven by the consolidated session
