@@ -60,7 +60,7 @@ const withDevRemoteHtmlProxyFix = (options: ProxyOptions): ProxyOptions => ({
       delete proxyRes.headers['content-security-policy-report-only'];
     });
 
-    options.configure?.(proxy);
+    options.configure?.(proxy, options);
   },
 });
 
@@ -193,17 +193,7 @@ function appHtmlPlugin(): Plugin {
 // Runs on port 6173 in development
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => ({
-  plugins: [
-    appHtmlPlugin(),
-    micromarkUtilSymbolAlias(),
-    react({
-      jsxRuntime: 'automatic',
-      // Ensure production JSX runtime in production builds
-      ...(mode === 'production' && {
-        jsxImportSource: undefined,
-      }),
-    }),
-  ],
+  plugins: [appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: localAppBindHost,
@@ -390,23 +380,16 @@ export default defineConfig(({ mode, command }) => ({
     // app-shell chunks on a disjoint path so a worker deploy cannot serve its SPA
     // fallback for a Pages chunk and trigger strict MIME failures.
     assetsDir: 'app-assets',
-    // Use esbuild for faster builds, it strips debug info automatically
-    minify: 'esbuild',
+    // Vite 8 uses the native Oxc minifier.
+    minify: 'oxc',
     sourcemap: false, // Don't generate source maps in production
-    commonjsOptions: {
-      include: [/node_modules/],
-    },
-    rollupOptions: {
+    rolldownOptions: {
       // Use app.html as entry point and rename to index.html after build.
       input: './app.html',
+      output: { minify: mode === 'production' ? { compress: { dropDebugger: true } } : false },
     },
   },
-  esbuild: {
-    // Keep console logs for debugging, only drop debugger in production
-    ...(mode === 'production' && {
-      drop: ['debugger'],
-    }),
-  },
+
   optimizeDeps: {
     exclude: [
       '@aglit-ai/types',
@@ -415,10 +398,15 @@ export default defineConfig(({ mode, command }) => ({
       'micromark-factory-title',
       'micromark-util-symbol',
     ],
-    force: true, // Always re-optimize deps to prevent stale cache issues
-    esbuildOptions: {
-      define: {
-        'process.env.NODE_ENV': JSON.stringify(command === 'serve' ? 'development' : 'production'),
+    // Reuse the dependency cache; force only for explicit cache recovery.
+    force: process.env.AGLIT_VITE_FORCE_OPTIMIZE_DEPS === '1',
+    rolldownOptions: {
+      transform: {
+        define: {
+          'process.env.NODE_ENV': JSON.stringify(
+            command === 'serve' ? 'development' : 'production'
+          ),
+        },
       },
     },
   },

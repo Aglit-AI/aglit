@@ -3,14 +3,15 @@ import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import react from '@vitejs/plugin-react-swc';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
-import type { Plugin, ProxyOptions } from 'vite';
+import type { Plugin, ProxyOptions, UserConfig } from 'vite';
 import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
 
-const { resolveDevRemoteAccessOrigin, shouldUsePackagedDataOwner } = require('./scripts/dev-user-data') as {
-  resolveDevRemoteAccessOrigin: (env: Record<string, string | undefined>) => string;
-  shouldUsePackagedDataOwner: (env: Record<string, string | undefined>) => boolean;
-};
+const { resolveDevRemoteAccessOrigin, shouldUsePackagedDataOwner } =
+  require('./scripts/dev-user-data') as {
+    resolveDevRemoteAccessOrigin: (env: Record<string, string | undefined>) => string;
+    shouldUsePackagedDataOwner: (env: Record<string, string | undefined>) => boolean;
+  };
 
 const reactPath = path.resolve(__dirname, '../../node_modules/react');
 const reactDomPath = path.resolve(__dirname, '../../node_modules/react-dom');
@@ -20,11 +21,6 @@ const micromarkUtilSymbolPath = path.resolve(
   monorepoNodeModulesPath,
   'micromark-util-symbol/lib/default.js'
 );
-
-const parsePositiveInteger = (value: string | undefined): number | undefined => {
-  const parsed = Number.parseInt(String(value || '').trim(), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
-};
 
 const DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL = 'https://app.aglit.ai/api';
 
@@ -90,7 +86,11 @@ const rewriteViteClientHmrForPublicHttpsOrigin = (): Plugin => ({
           encoding = undefined;
         }
         if (chunk) {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), encoding));
+          chunks.push(
+            Buffer.isBuffer(chunk)
+              ? chunk
+              : Buffer.from(String(chunk), typeof encoding === 'string' ? encoding : undefined)
+          );
         }
         cb?.(null);
         return true;
@@ -105,7 +105,11 @@ const rewriteViteClientHmrForPublicHttpsOrigin = (): Plugin => ({
           encoding = undefined;
         }
         if (chunk) {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), encoding));
+          chunks.push(
+            Buffer.isBuffer(chunk)
+              ? chunk
+              : Buffer.from(String(chunk), typeof encoding === 'string' ? encoding : undefined)
+          );
         }
         let body = Buffer.concat(chunks).toString('utf8');
         body = body
@@ -201,7 +205,7 @@ const loadMonorepoEnv = (mode: string): Record<string, string> => {
   return parsed;
 };
 
-export default defineConfig(async ({ mode, command }) => {
+export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   // Load env file based on mode
   const monorepoEnv = loadMonorepoEnv(mode);
   const baseEnv = loadEnv(mode, process.cwd(), '');
@@ -217,7 +221,8 @@ export default defineConfig(async ({ mode, command }) => {
   const loopbackHost = env.VITE_LOOPBACK_HOST || '127.0.0.1';
   const apiBaseUrl = env.VITE_API_BASE_URL || `http://${loopbackHost}:${serverPort}`;
   // Shared data requires the signed worker boundary even when only Vite was launched.
-  const usePublicApiDev = env.AGLIT_DEV_WITH_PUBLIC_API === '1' ||
+  const usePublicApiDev =
+    env.AGLIT_DEV_WITH_PUBLIC_API === '1' ||
     (command === 'serve' && shouldUsePackagedDataOwner(env));
   const localPublicApiTarget =
     env.AGLIT_LOCAL_PUBLIC_API_ORIGIN ||
@@ -232,18 +237,14 @@ export default defineConfig(async ({ mode, command }) => {
   const desktopPort = isLocalDevBuild
     ? '5174'
     : env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
-  const localRemoteAccessOrigin = command === 'serve'
-    ? resolveDevRemoteAccessOrigin(env)
-    : new URL(
-        env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN ||
-          `http://${loopbackHost}:${isBundledBuild ? '49118' : '49218'}`
-      ).origin;
-  const remoteAccessProxyTarget =
-    usePublicApiDev ? localPublicApiTarget : localRemoteAccessOrigin;
-  const maxParallelFileOps =
-    parsePositiveInteger(
-      env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || env.ROLLUP_MAX_PARALLEL_FILE_OPS
-    ) || 16;
+  const localRemoteAccessOrigin =
+    command === 'serve'
+      ? resolveDevRemoteAccessOrigin(env)
+      : new URL(
+          env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN ||
+            `http://${loopbackHost}:${isBundledBuild ? '49118' : '49218'}`
+        ).origin;
+  const remoteAccessProxyTarget = usePublicApiDev ? localPublicApiTarget : localRemoteAccessOrigin;
   // Gzip-size reporting recompresses every emitted asset and does not affect
   // the bundle. Keep it opt-in for this large desktop build so routine deploys
   // do not pay that CPU cost.
@@ -294,7 +295,7 @@ export default defineConfig(async ({ mode, command }) => {
         proxyReq.setHeader('x-aglit-local-dev-surface', '1');
       });
 
-      options.configure?.(proxy);
+      options.configure?.(proxy, options);
     },
   });
 
@@ -330,15 +331,6 @@ export default defineConfig(async ({ mode, command }) => {
       'import.meta.env.VITE_API_PORT': JSON.stringify(serverPort),
       'import.meta.env.VITE_PUBLIC_API_BASE_URL': JSON.stringify(publicApiTarget),
       __AGLIT_SUBDOMAIN_PROXY_PORT__: JSON.stringify(process.env.VITE_SUBDOMAIN_PROXY_PORT || ''),
-    },
-    esbuild: {
-      sourcemap: false, // Disable sourcemaps for faster dev builds
-      minifyIdentifiers: minifyBuild,
-      minifySyntax: minifyBuild,
-      minifyWhitespace: minifyBuild,
-      legalComments: 'none', // Remove comments in production
-      treeShaking: true,
-      logLevel: 'error', // Reduce console noise
     },
     server: {
       host: desktopHost,
@@ -491,10 +483,9 @@ export default defineConfig(async ({ mode, command }) => {
       // Vite/nodemon/Wrangler from reacting to thousands of transient build files.
       outDir: buildOutDir,
       sourcemap: false, // Disable for faster builds
-      minify: minifyBuild ? 'esbuild' : false, // Minify production builds unless disabled for managed fast deploys
+      minify: minifyBuild ? 'oxc' : false, // Minify production builds unless disabled for managed fast deploys
       target: 'esnext',
-      rollupOptions: {
-        ...(maxParallelFileOps ? { maxParallelFileOps } : {}),
+      rolldownOptions: {
         // Multiple entry points for main app and overlay windows
         input: mainEntryOnly
           ? { main: path.resolve(__dirname, 'index.html') }
@@ -574,14 +565,16 @@ export default defineConfig(async ({ mode, command }) => {
       ],
       // Forced pre-bundling is CPU/memory heavy; enable only when explicitly requested.
       force: forceOptimizeDeps,
-      esbuildOptions: {
-        target: 'esnext',
-        define: {
-          'process.env.NODE_ENV': JSON.stringify(jsxRuntimeNodeEnv),
-          // Bump only when the optimized-dependency cache contract changes. This revision
-          // invalidates dependency URLs cached before app.localhost stopped forwarding Vite's
-          // immutable headers, so existing local Chrome profiles recover without manual cleanup.
-          __AGLIT_VITE_DEP_CACHE_SCHEMA__: JSON.stringify('app-localhost-no-immutable-v1'),
+      rolldownOptions: {
+        transform: {
+          target: 'esnext',
+          define: {
+            'process.env.NODE_ENV': JSON.stringify(jsxRuntimeNodeEnv),
+            // Bump only when the optimized-dependency cache contract changes. This revision
+            // invalidates dependency URLs cached before app.localhost stopped forwarding Vite's
+            // immutable headers, so existing local Chrome profiles recover without manual cleanup.
+            __AGLIT_VITE_DEP_CACHE_SCHEMA__: JSON.stringify('app-localhost-no-immutable-v1'),
+          },
         },
       },
     },

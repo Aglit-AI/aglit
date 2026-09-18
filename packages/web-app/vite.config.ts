@@ -43,7 +43,7 @@ const withDevRemoteHtmlProxyFix = (options: ProxyOptions): ProxyOptions => ({
       delete proxyRes.headers['content-security-policy-report-only'];
     });
 
-    options.configure?.(proxy);
+    options.configure?.(proxy, options);
   },
 });
 
@@ -54,10 +54,7 @@ function micromarkUtilSymbolAlias(): Plugin {
     resolveId(source) {
       const specifier = source.split('?')[0];
 
-      if (
-        specifier === 'micromark-util-symbol' ||
-        specifier.startsWith('micromark-util-symbol/')
-      ) {
+      if (specifier === 'micromark-util-symbol' || specifier.startsWith('micromark-util-symbol/')) {
         return micromarkUtilSymbolEntry;
       }
 
@@ -69,20 +66,13 @@ function micromarkUtilSymbolAlias(): Plugin {
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => ({
   logLevel: 'warn', // Only show warnings and errors, hide transformation logs
-  plugins: [
-    micromarkUtilSymbolAlias(),
-    react({
-      jsxRuntime: 'automatic',
-      // Ensure production JSX runtime in production builds
-      ...(mode === 'production' && {
-        jsxImportSource: undefined,
-      }),
-    }),
-  ],
+  plugins: [micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: process.env.VITE_WEB_HOST || '127.0.0.1',
-    port: parseInt(process.env.VITE_WEB_APP_PORT || process.env.AGLIT_LOCAL_WEB_VITE_PORT || LOCAL_WEB_VITE_PORT),
+    port: parseInt(
+      process.env.VITE_WEB_APP_PORT || process.env.AGLIT_LOCAL_WEB_VITE_PORT || LOCAL_WEB_VITE_PORT
+    ),
     strictPort: true,
     allowedHosts: true,
     proxy: {
@@ -158,12 +148,15 @@ export default defineConfig(({ mode, command }) => ({
     __DEV__: JSON.stringify(mode !== 'production'),
   },
   build: {
-    // Use esbuild for faster builds, it strips debug info automatically
-    minify: 'esbuild',
-    sourcemap: false, // Don't generate source maps in production
-    commonjsOptions: {
-      include: [/node_modules/],
+    // Vite 8 uses the native Oxc minifier.
+    minify: 'oxc',
+    rolldownOptions: {
+      output: {
+        minify:
+          mode === 'production' ? { compress: { dropConsole: true, dropDebugger: true } } : false,
+      },
     },
+    sourcemap: false, // Don't generate source maps in production
   },
   optimizeDeps: {
     // Exclude workspace packages from pre-bundling to enable HMR
@@ -175,18 +168,18 @@ export default defineConfig(({ mode, command }) => ({
       'micromark-util-character',
       'micromark-util-symbol',
     ],
-    force: true, // Always re-optimize deps to prevent stale cache issues
-    esbuildOptions: {
-      define: {
-        'process.env.NODE_ENV': JSON.stringify(command === 'serve' ? 'development' : 'production'),
+    // Reuse the dependency cache; force only for explicit cache recovery.
+    force: process.env.AGLIT_VITE_FORCE_OPTIMIZE_DEPS === '1',
+    rolldownOptions: {
+      transform: {
+        define: {
+          'process.env.NODE_ENV': JSON.stringify(
+            command === 'serve' ? 'development' : 'production'
+          ),
+        },
       },
     },
   },
-  esbuild: {
-    // Remove console logs and debugger in production
-    ...(mode === 'production' && {
-      drop: ['console', 'debugger'],
-    }),
-  },
+
   cacheDir: 'node_modules/.vite-web',
 }));
