@@ -63,6 +63,7 @@ export const waitForSharedPublisherPresence = (
       origin
     );
     wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+    wsUrl.searchParams.set('deviceId', scope.deviceId);
     wsUrl.searchParams.set('streamId', scope.streamId);
     let socket: WebSocket;
     try {
