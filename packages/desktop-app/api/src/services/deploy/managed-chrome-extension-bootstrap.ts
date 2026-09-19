@@ -140,7 +140,11 @@ export async function bootstrapManagedChromeExtensionWorker(
         evaluate(${JSON.stringify(enableDeveloperModeScript)});
         waitFor(() => evaluate('document.querySelector("extensions-manager").shadowRoot.querySelector("extensions-toolbar").shadowRoot.querySelector("#devMode")?.getAttribute("aria-pressed") === "true"'), 'Managed unpacked extension requires Developer mode');
         item = readExtension();
-        if (!item || item.version !== version) {
+        // A CRX can be present at the expected version yet unusable (for example,
+        // Chrome marks a locally served CRX DISABLE_NOT_VERIFIED). In that state
+        // version equality is not proof that the managed extension is usable.
+        // Load the verified unpacked bundle so Chrome replaces the disabled copy.
+        if (!item || item.version !== version || item.state !== 'ENABLED') {
           const title = 'Aglit extension setup ' + args[0];
           evaluate('document.title = ' + JSON.stringify(title));
           waitFor(() => evaluate('Boolean(document.querySelector("extensions-manager").shadowRoot.querySelector("extensions-toolbar").shadowRoot.querySelector("#loadUnpacked"))'), 'Chrome Load unpacked control unavailable');
