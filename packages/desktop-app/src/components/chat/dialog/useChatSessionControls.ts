@@ -11,6 +11,7 @@ import { runtimeAPI } from '../../../api/runtime-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { scheduleForegroundResume } from '../../../utils/foregroundResume';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
@@ -166,6 +167,7 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
       return;
     }
 
+    useRemoteNewChatLaunchStore.getState().clearLaunch(targetSessionId);
     markSessionStoppedLocally(targetSessionId);
     setLocallyAborted(true);
 
@@ -292,10 +294,7 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
           void sessionEventsManager
             .subscribeToSession(sessionIdRef.current!, targetAgentId)
             .catch(err => {
-              console.warn(
-                `[ChatDialogController] Failed to resubscribe on ${source}`,
-                err
-              );
+              console.warn(`[ChatDialogController] Failed to resubscribe on ${source}`, err);
             });
         }
       });

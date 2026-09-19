@@ -269,7 +269,10 @@ import { type ChatSessionTaskMetadata, TaskService } from '../../../../task/task
 import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
 import { getAgentWorkspaceId, resolveWorkspaceScope } from './workspace-scope';
 import { runIdempotentQueuedChatMessage } from './chat-queue-idempotency';
-import { shouldResumeInactiveChatSession } from './chat-inactive-resume-policy';
+import {
+  shouldReleaseManualStopForFollowUp,
+  shouldResumeInactiveChatSession,
+} from './chat-inactive-resume-policy';
 import { extractLatestGrokSessionId } from '../../../../provider/adapters/grok-adapter';
 import { COMPLETION_REVIEWER_AUTHOR } from '../../../../chat/message-author';
 
@@ -680,7 +683,7 @@ export class ChatTool extends ChatInvocationTool {
         !deliveredToWaitingClarification
       ) {
         try {
-          const { invokeSession, wasSessionUserCancelled } =
+          const { clearUserCancelledFlag, invokeSession, wasSessionUserCancelled } =
             await import('../../../../chat/chat-orchestrator-service');
           // A task run registers a synthetic `provider: task` invocation so the run remains
           // auditable while its chat provider starts. That record is not a provider owner and can
@@ -689,9 +692,22 @@ export class ChatTool extends ChatInvocationTool {
           const hasRunningInvocation = resumeAfterDeadClarification
             ? false
             : hasProviderInvocationOwnerForSession(sessionId);
-          const manuallyStopped = wasSessionUserCancelled(sessionId);
           const explicitInactiveResume = (args as { resume_inactive_session?: boolean })
             .resume_inactive_session;
+          let manuallyStopped = wasSessionUserCancelled(sessionId);
+          if (
+            shouldReleaseManualStopForFollowUp({
+              manuallyStopped,
+              userInitiated,
+              explicitInactiveResume,
+            })
+          ) {
+            // A manual stop blocks automatic recovery, but a later composer submission is an
+            // explicit request to continue this same chat. The renderer can clear only its local
+            // stopped marker; release the backend cancellation barrier before evaluating resume.
+            clearUserCancelledFlag(sessionId);
+            manuallyStopped = false;
+          }
           const allowInactiveResume = explicitInactiveResume ?? Boolean(resolvedSession);
           const shouldResumeInactiveSession = shouldResumeInactiveChatSession({
             explicitInactiveResume,

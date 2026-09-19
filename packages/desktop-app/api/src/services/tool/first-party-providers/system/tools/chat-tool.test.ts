@@ -177,6 +177,9 @@ jest.mock('../../../../../utils/path-manager', () => ({
     getAgentsPath: jest.fn(() => TEST_AGENTS_PATH),
     getLogsPath: jest.fn(() => TEST_LOGS_PATH),
     getToolsPath: jest.fn(() => TEST_TOOLS_PATH),
+    getActiveProviderInvocationsDir: jest.fn(() =>
+      path.join(TEST_USER_DATA_PATH, 'runtime', 'active-provider-invocations')
+    ),
     getCloudflaredBinaryCandidates: jest.fn(() => []),
     findWorkspaceRoot: jest.fn(() => null),
   },
@@ -231,6 +234,7 @@ jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   markSessionAsFinalized: jest.fn(),
   clearFinalizedFlag: jest.fn(),
   clearClarificationFlag: jest.fn(),
+  clearUserCancelledFlag: jest.fn(),
   wasSessionFinalized: jest.fn().mockReturnValue(false),
   wasSessionClarificationRequested: jest.fn().mockReturnValue(false),
   wasSessionUserCancelled: jest.fn().mockReturnValue(false),

@@ -1463,11 +1463,11 @@ export class TaskService {
       if (workspaceId) {
         const expectedPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(workspaceId);
         const existingPrefix = getTaskTicketPrefix(existingTicketId);
-        // A derived workspace-id prefix is only a creation fallback. Managed workspace
-        // metadata can be briefly unavailable during generation startup; reissuing a
-        // valid ticket from AGLE-* to 5C38-* in that window causes endless ticket churn
-        // and breaks existing task links. Repair prefixes only from an explicit source.
-        if (expectedPrefix && existingPrefix !== expectedPrefix) {
+        // Public task IDs are immutable once assigned. Workspace metadata can arrive late or
+        // change while a task is alive; changing a valid TASK-/AGLE-/AGLI-style ticket here
+        // makes the same task appear under a different identity across refreshes. Only repair
+        // legacy malformed labels that were never valid public task IDs.
+        if (expectedPrefix && !existingPrefix) {
           const ticketNumber = await this.getNextTicketNumber(workspaceId);
           const previousTicketIds = Array.isArray(record.previousTicketIds)
             ? record.previousTicketIds.filter(

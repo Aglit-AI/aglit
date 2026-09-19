@@ -483,6 +483,19 @@ export const useChatInputQueue = (runtime: any) => {
                 });
               }
             }
+            if (shouldRetryQueueDelivery(lastError)) {
+              // Every attempt reached an ambiguous acknowledgement boundary. The idempotent
+              // backend may already have persisted the message, so rolling back the visible row
+              // and showing a hard failure would misreport a successfully delivered follow-up.
+              // Treat it as accepted locally; timeline reconciliation remains authoritative.
+              console.warn('[ChatDialogController] Queue delivery remains unconfirmed', {
+                sessionId: activeSessionId,
+                clientMessageId,
+                error: lastError,
+              });
+              markQueuedMessageDelivered();
+              return;
+            }
             failQueuedMessage(lastError);
           })();
           return true;

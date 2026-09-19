@@ -1333,6 +1333,9 @@ export function RemoteChatPage({
   } | null>(null);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
+  const pendingLaunchState = useRemoteNewChatLaunchStore(
+    state => state.pendingBySessionId[sessionIdParam?.trim() || '']
+  );
   const pendingRemoteNewChatLaunchSessionIdRef = useRef<string | null>(null);
   const pendingRemoteNewChatLaunchRetryAttemptsRef = useRef<Map<string, number>>(new Map());
   const pendingRemoteNewChatLaunchRetryTimersRef = useRef<Map<string, number>>(new Map());
@@ -4656,6 +4659,12 @@ export function RemoteChatPage({
   }, [agent, launchPendingScenario]);
 
   useEffect(() => {
+    const onVisibilityChange = () => setRemoteNewChatLaunchGateVersion(version => version + 1);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
+  useEffect(() => {
     return () => {
       pendingRemoteNewChatLaunchRetryTimersRef.current.forEach(timerId => {
         window.clearTimeout(timerId);
@@ -4807,7 +4816,9 @@ export function RemoteChatPage({
     }
 
     const pendingLaunch = useRemoteNewChatLaunchStore.getState().peekLaunch(normalizedSessionId);
-    if (!pendingLaunch) {
+    // Only retry a failed handoff while its chat is actually visible. An initial
+    // dispatch remains owned by NewChatPage, including across route navigation.
+    if (!pendingLaunch || pendingLaunch.dispatchState !== 'retryable' || document.hidden) {
       return;
     }
     if (pendingRemoteNewChatLaunchSessionIdRef.current === normalizedSessionId) {
@@ -4837,7 +4848,7 @@ export function RemoteChatPage({
     void (async () => {
       const launch = pendingLaunch;
       const trimmedMessage = launch.message.trim();
-      const clientMessageId = trimmedMessage ? `remote-new-chat-${normalizedSessionId}` : null;
+      const clientMessageId = launch.clientMessageId || `remote-new-chat-${normalizedSessionId}`;
       const hasMatchingOptimisticUserMessage = (initialSessionSnapshot?.messages ?? []).some(
         message =>
           message?.role === 'user' &&
@@ -4901,6 +4912,7 @@ export function RemoteChatPage({
           {
             workspaceId: launch.workspaceId ?? undefined,
             attachments: launch.attachments ?? undefined,
+            clientMessageId,
           }
         );
         if (sendResult.success === false) {
@@ -4970,6 +4982,7 @@ export function RemoteChatPage({
     isAuthenticated,
     notifyRemoteChatSessionChanged,
     remoteNewChatLaunchGateVersion,
+    pendingLaunchState,
     sessionIdParam,
   ]);
 

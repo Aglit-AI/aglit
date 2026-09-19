@@ -83,6 +83,17 @@ describe('useChatInputQueue', () => {
       updateConversation: (id: string, conversation: SessionConversation) => {
         conversations.set(id, conversation);
       },
+      removeMessageByClientId: (id: string, clientMessageId: string) => {
+        const existing = conversations.get(id);
+        if (existing) {
+          conversations.set(id, {
+            ...existing,
+            messages: existing.messages.filter(
+              message => message.clientMessageId !== clientMessageId
+            ),
+          });
+        }
+      },
       markMessageAsSent: jest.fn(),
     };
     jest.mocked(useSessionConversationStore.getState).mockReturnValue(storeState as never);
@@ -250,5 +261,81 @@ describe('useChatInputQueue', () => {
 
     expect(messageValue).toBe('newer draft');
     expect(setMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not report an acknowledgement timeout as a failed follow-up', async () => {
+    jest.useFakeTimers();
+    const sessionId = 'session-queue-unconfirmed';
+    const conversations = new Map<string, SessionConversation>();
+    conversations.set(sessionId, {
+      id: sessionId,
+      agentId: 'agent-1',
+      messages: [],
+      toolExecutions: [],
+      lastActivity: new Date(),
+    } as unknown as SessionConversation);
+    const markMessageAsSent = jest.fn();
+    jest.mocked(useSessionConversationStore.getState).mockReturnValue({
+      getConversation: (id: string) => conversations.get(id),
+      appendMessage: (id: string, message: SessionMessage) => {
+        const existing = conversations.get(id);
+        if (existing) {
+          conversations.set(id, { ...existing, messages: [...existing.messages, message] });
+        }
+      },
+      updateConversation: (id: string, conversation: SessionConversation) => {
+        conversations.set(id, conversation);
+      },
+      markMessageAsSent,
+    } as never);
+    jest.mocked(getRemoteRuntime).mockReturnValue({ workspaceId: null } as never);
+    jest.mocked(runtimeAPI.fetchJson).mockRejectedValue(new Error('connection closed'));
+
+    const showError = jest.fn();
+    let queueMessageToSession: ReturnType<typeof useChatInputQueue>['queueMessageToSession'];
+    const Harness = () => {
+      ({ queueMessageToSession } = useChatInputQueue({
+        resolvedAgent: { id: 'agent-1', name: 'Agent One' },
+        agentId: 'agent-1',
+        currentSession: conversations.get(sessionId),
+        resolvedApiAgent: null,
+        sessionId,
+        sessionIdRef: { current: sessionId },
+        showError,
+        info: jest.fn(),
+        markSessionActive: jest.fn(),
+        updateAwaitingUserMessageState: jest.fn(),
+        updateLocalSessionContext: jest.fn(),
+        appendMessageToSessionEvents: jest.fn(),
+        removeMessageFromSessionEvents: jest.fn(),
+        pendingClientMessagesRef: { current: {} },
+        queuedMessageStartRef: { current: {} },
+        lastQueuedMessageRef: { current: {} },
+        queueSubmittingRef: { current: {} },
+        setCurrentSession: jest.fn(),
+        setMessage: jest.fn(),
+        setQueueSubmitting: jest.fn(),
+      }));
+      return null;
+    };
+
+    await act(async () => root.render(<Harness />));
+    await act(async () => {
+      await expect(
+        queueMessageToSession('follow up', {
+          sessionId,
+          clearInput: true,
+          toolReason: 'test unconfirmed acknowledgement',
+        })
+      ).resolves.toBe(true);
+    });
+    await act(async () => {
+      await jest.runAllTimersAsync();
+    });
+
+    expect(runtimeAPI.fetchJson).toHaveBeenCalledTimes(6);
+    expect(markMessageAsSent).toHaveBeenCalledTimes(1);
+    expect(showError).not.toHaveBeenCalled();
+    jest.useRealTimers();
   });
 });

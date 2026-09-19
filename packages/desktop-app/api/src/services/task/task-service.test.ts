@@ -1581,7 +1581,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(persisted.lifecycleReconciliationHistory).toBeUndefined();
   });
 
-  it('reissues stale default tickets when a chat task is repaired into a workspace scope', async () => {
+  it('preserves a valid public task id when a chat task is repaired into a workspace scope', async () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ticket-repair-workspaces-'));
     writeBundledWorkspace(bundleRoot, {
       directory: 'aglit-workspace',
@@ -1611,18 +1611,18 @@ describe('TaskService email trigger runtime state', () => {
     expect(metadata).toEqual(
       expect.objectContaining({
         taskId: sourceTask.id,
-        ticketId: 'AGLE-1',
+        ticketId: 'TASK-1',
         ticketNumber: 1,
         workspaceId: 'ws_aglit',
       })
     );
 
     const repairedTask = (await taskService.getTask(sourceTask.id)) as any;
-    expect(repairedTask.ticketId).toBe('AGLE-1');
+    expect(repairedTask.ticketId).toBe('TASK-1');
     expect(repairedTask.ticketNumber).toBe(1);
-    expect(repairedTask.previousTicketIds).toEqual(['TASK-1']);
+    expect(repairedTask.previousTicketIds).toBeUndefined();
     await expect(taskService.resolveTaskByTicketId('TASK-1', 'ws_aglit')).resolves.toEqual(
-      expect.objectContaining({ id: sourceTask.id, ticketId: 'AGLE-1' })
+      expect.objectContaining({ id: sourceTask.id, ticketId: 'TASK-1' })
     );
   });
 

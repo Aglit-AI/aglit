@@ -38,7 +38,9 @@ const storageForPendingLaunches = (): Storage | null => {
 const storageKeyForSession = (sessionId: string): string => `${STORAGE_KEY_PREFIX}${sessionId}`;
 
 const isFreshPendingLaunch = (launch: PendingRemoteNewChatLaunch): boolean =>
-  Number.isFinite(launch.createdAt) && Date.now() - launch.createdAt <= PENDING_LAUNCH_TTL_MS;
+  Number.isFinite(launch.createdAt) &&
+  Date.now() >= launch.createdAt &&
+  Date.now() - launch.createdAt <= PENDING_LAUNCH_TTL_MS;
 
 const persistPendingLaunch = (launch: PendingRemoteNewChatLaunch): void => {
   try {
@@ -59,7 +61,7 @@ const readPersistedPendingLaunch = (sessionId: string): PendingRemoteNewChatLaun
       return null;
     }
     const cached = persistedPendingLaunchCache.get(sessionId);
-    if (cached?.raw === raw) {
+    if (cached?.raw === raw && isFreshPendingLaunch(cached.launch)) {
       return cached.launch;
     }
     const parsed = JSON.parse(raw) as PendingRemoteNewChatLaunch;
@@ -112,10 +114,16 @@ export const useRemoteNewChatLaunchStore = create<RemoteNewChatLaunchState>((set
       },
     }));
   },
-  peekLaunch: sessionId =>
-    get().pendingBySessionId[sessionId] ?? readPersistedPendingLaunch(sessionId),
+  peekLaunch: sessionId => {
+    const launch = get().pendingBySessionId[sessionId] ?? readPersistedPendingLaunch(sessionId);
+    if (launch && !isFreshPendingLaunch(launch)) {
+      clearPersistedPendingLaunch(sessionId);
+      return null;
+    }
+    return launch;
+  },
   consumeLaunch: sessionId => {
-    const current = get().pendingBySessionId[sessionId] ?? readPersistedPendingLaunch(sessionId);
+    const current = get().peekLaunch(sessionId);
     if (!current) {
       return null;
     }

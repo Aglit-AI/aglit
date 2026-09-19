@@ -1780,6 +1780,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
       markOptimisticRemoteSessionActive(input.sessionId, input.agentId);
 
+      const createdAt = Date.now();
       useRemoteNewChatLaunchStore.getState().setPendingLaunch({
         sessionId: input.sessionId,
         agentId: input.agentId,
@@ -1788,7 +1789,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         attachments: attachments ?? null,
         clientMessageId,
         dispatchState: 'dispatching',
-        createdAt: Date.now(),
+        createdAt,
       });
       try {
         const sendResult = await runtimeAPI.sendMessage(
@@ -1807,6 +1808,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
         useSessionConversationStore.getState().markMessageAsSent(input.sessionId, clientMessageId);
         useRemoteNewChatLaunchStore.getState().clearLaunch(input.sessionId);
       } catch (error) {
+        // A stop or expiry while the request was in flight must not resurrect it.
+        if (!useRemoteNewChatLaunchStore.getState().peekLaunch(input.sessionId)) {
+          throw error;
+        }
         useRemoteNewChatLaunchStore.getState().setPendingLaunch({
           sessionId: input.sessionId,
           agentId: input.agentId,
@@ -1815,7 +1820,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           attachments: attachments ?? null,
           clientMessageId,
           dispatchState: 'retryable',
-          createdAt: Date.now(),
+          createdAt,
         });
         console.warn('[NewChatPage] New chat dispatch is awaiting retry', {
           sessionId: input.sessionId,
@@ -6612,6 +6617,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
             launchAgentId,
           });
           markOptimisticRemoteSessionActive(resolvedSessionId, launchAgentId, agentDisplayName);
+          // Surface the session before waiting for a slow or interrupted dispatch.
+          openLaunchedTextChat(resolvedSessionId, launchAgentId);
           if (trimmedDraft.length > 0 || (initialAttachments?.length ?? 0) > 0) {
             await queuePendingRemoteNewChatLaunch({
               sessionId: resolvedSessionId,
@@ -6631,7 +6638,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             mode: 'text',
             hasPendingInitialSend: trimmedDraft.length > 0 || (initialAttachments?.length ?? 0) > 0,
           });
-          openLaunchedTextChat(resolvedSessionId, launchAgentId);
         } catch (error) {
           restoreSubmittedDraft();
           console.error('[NewChatPage] Failed to launch scoped remote chat:', {

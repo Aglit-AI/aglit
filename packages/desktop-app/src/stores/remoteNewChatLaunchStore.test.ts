@@ -5,9 +5,13 @@ import { useRemoteNewChatLaunchStore } from './remoteNewChatLaunchStore';
 
 describe('remoteNewChatLaunchStore', () => {
   beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-09-19T00:00:00Z'));
     window.sessionStorage.clear();
     useRemoteNewChatLaunchStore.setState({ pendingBySessionId: {} });
   });
+
+  afterEach(() => jest.useRealTimers());
 
   it('restores pending launch data from sessionStorage after store state is reset', () => {
     useRemoteNewChatLaunchStore.getState().setPendingLaunch({
@@ -16,6 +20,8 @@ describe('remoteNewChatLaunchStore', () => {
       workspaceId: 'workspace-1',
       message: 'hello from mobile',
       attachments: null,
+      clientMessageId: 'remote-new-chat-session-1',
+      dispatchState: 'retryable',
       createdAt: Date.now(),
     });
 
@@ -33,3 +39,33 @@ describe('remoteNewChatLaunchStore', () => {
     expect(window.sessionStorage.getItem('aglit:remote-new-chat-launch:session-1')).toBeNull();
   });
 });
+
+for (const source of ['memory', 'persisted cache'] as const) {
+  it(`expires a warmed ${source} launch without replaying it`, () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-09-19T00:00:00Z'));
+    window.sessionStorage.clear();
+    useRemoteNewChatLaunchStore.setState({ pendingBySessionId: {} });
+    try {
+      const store = useRemoteNewChatLaunchStore.getState();
+      store.setPendingLaunch({
+        sessionId: 'expiry',
+        agentId: 'agent',
+        workspaceId: null,
+        message: 'do work',
+        clientMessageId: 'launch-expiry',
+        dispatchState: 'retryable',
+        createdAt: Date.now(),
+      });
+      if (source === 'persisted cache')
+        useRemoteNewChatLaunchStore.setState({ pendingBySessionId: {} });
+      expect(store.peekLaunch('expiry')?.message).toBe('do work');
+      jest.advanceTimersByTime(5 * 60 * 1000 + 1);
+      expect(store.peekLaunch('expiry')).toBeNull();
+      expect(store.consumeLaunch('expiry')).toBeNull();
+      expect(window.sessionStorage.getItem('aglit:remote-new-chat-launch:expiry')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+}
