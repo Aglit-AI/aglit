@@ -218,7 +218,10 @@ const hasBlockedTaskEvidence = (summary: P1ChatConversationSummary): boolean => 
 };
 
 const hasNeedsAttentionEvidence = (summary: P1ChatConversationSummary): boolean =>
-  Boolean(summary.hasErrors) ||
+  (Boolean(summary.hasErrors) &&
+    !(
+      hasTerminalTaskResolution(summary) && COMPLETED_STATUSES.has(getTaskRecordStatus(summary))
+    )) ||
   Boolean(summary.hasPendingApproval) ||
   hasBlockedTaskEvidence(summary);
 

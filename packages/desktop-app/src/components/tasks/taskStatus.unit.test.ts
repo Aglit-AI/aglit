@@ -264,6 +264,28 @@ describe('getTaskStatusBucket', () => {
     ).toBe('completed');
   });
 
+  it('keeps an explicitly resolved task completed after a historical tool error', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          hasErrors: true,
+          status: 'active',
+          sessionContext: {
+            taskId: 'task-1',
+            status: 'completed',
+            recentPreviewLatestKind: 'respond_to_user',
+            task: {
+              id: 'task-1',
+              status: 'completed',
+              resolution: 'completed',
+              trigger: [],
+            },
+          },
+        })
+      )
+    ).toBe('completed');
+  });
+
   it('treats completed task metadata as done after the agent responds to the user', () => {
     expect(
       getTaskStatusBucket(
