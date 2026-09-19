@@ -5038,7 +5038,20 @@ export function createSystemRouter(
       console.warn('⚠️ [SystemRouter] Failed to connect Chrome extension during ensure:', error);
       return false;
     });
-    const current = await chromeExtensionService.ensureInstalledBundleCurrent();
+    const current = await chromeExtensionService.ensureInstalledBundleCurrent(true).catch(error => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn('⚠️ [SystemRouter] Managed Chrome extension bootstrap failed:', error);
+      return message;
+    });
+    if (typeof current === 'string') {
+      return res.json({
+        success: false,
+        error: current,
+        updated: result.updated,
+        extensionPath: result.path,
+        connected,
+      });
+    }
     return res.json({
       success: current,
       ...(current

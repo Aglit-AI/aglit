@@ -1157,7 +1157,7 @@ export class ChromeExtensionService {
     return this.getPreparedBundleIdentity()?.extensionId ?? '';
   }
 
-  async ensureInstalledBundleCurrent(): Promise<boolean> {
+  async ensureInstalledBundleCurrent(throwOnFailure = false): Promise<boolean> {
     try {
       const prepared = this.getPreparedBundleIdentity();
       if (!prepared) return false;
@@ -1202,6 +1202,7 @@ export class ChromeExtensionService {
       );
     } catch (error) {
       console.warn('⚠️ [ChromeExtensionService] Prepared bundle did not become live:', error);
+      if (throwOnFailure) throw error;
       return false;
     }
   }
