@@ -3,6 +3,8 @@ param(
   [string]$InstallScriptPath = '',
   [string]$VmName = '',
   [string]$HostSource = '',
+  [string]$ChromeExtensionSource = '',
+  [string]$ExpectedChromeExtensionVersion = '',
   [string]$RepairPackageSource = '',
   [string]$GuestUser = '',
   [string]$GuestPassword = '',
@@ -31,6 +33,8 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $InstallScriptPath = [string]$config.installScriptPath
   $VmName = [string]$config.vmName
   $HostSource = [string]$config.hostSource
+  $ChromeExtensionSource = [string]$config.chromeExtensionSource
+  $ExpectedChromeExtensionVersion = [string]$config.expectedChromeExtensionVersion
   $RepairPackageSource = [string]$config.repairPackageSource
   $GuestUser = [string]$config.guestUser
   $GuestPassword = [string]$config.guestPassword
@@ -54,6 +58,8 @@ $requiredValues = @{
   InstallScriptPath = $InstallScriptPath
   VmName = $VmName
   HostSource = $HostSource
+  ChromeExtensionSource = $ChromeExtensionSource
+  ExpectedChromeExtensionVersion = $ExpectedChromeExtensionVersion
   GuestUser = $GuestUser
   GuestPassword = $GuestPassword
   StdoutPath = $StdoutPath
@@ -189,6 +195,8 @@ $argList = @(
   '-File', $InstallScriptPath,
   '-VmName', $VmName,
   '-HostSource', $HostSource,
+  '-ChromeExtensionSource', $ChromeExtensionSource,
+  '-ExpectedChromeExtensionVersion', $ExpectedChromeExtensionVersion,
   '-GuestUser', $GuestUser,
   '-GuestPassword', $GuestPassword
 )

@@ -3,6 +3,10 @@ param(
   [string]$VmName,
   [Parameter(Mandatory = $true)]
   [string]$HostSource,
+  [Parameter(Mandatory = $true)]
+  [string]$ChromeExtensionSource,
+  [Parameter(Mandatory = $true)]
+  [string]$ExpectedChromeExtensionVersion,
   [string]$RepairPackageSource = '',
   [string]$GuestUser = 'aglit',
   [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
@@ -597,6 +601,13 @@ function Copy-AppArtifactToGuest {
 if (-not (Test-Path -LiteralPath $HostSource)) {
   throw "Host source not found: $HostSource"
 }
+if (-not (Test-Path -LiteralPath (Join-Path $ChromeExtensionSource 'manifest.json') -PathType Leaf)) {
+  throw "Canonical Chrome extension source is invalid: $ChromeExtensionSource"
+}
+$hostChromeExtensionVersion = [string](Get-Content -LiteralPath (Join-Path $ChromeExtensionSource 'manifest.json') -Raw | ConvertFrom-Json).version
+if ($hostChromeExtensionVersion -ne $ExpectedChromeExtensionVersion) {
+  throw "Canonical Chrome extension version mismatch. expected=$ExpectedChromeExtensionVersion actual=$hostChromeExtensionVersion"
+}
 
 $generatedHostArchive = ''
 $hostSourceIsDirectory = Test-Path -LiteralPath $HostSource -PathType Container
@@ -764,6 +775,7 @@ $guestState = $guestStateJson | ConvertFrom-Json
 $guestTemp = [string]$guestState.tempPath
 $guestRepairTemp = if (-not [string]::IsNullOrWhiteSpace($RepairPackageSource)) { "$guestTemp.repair.tar" } else { '' }
 $guestInstallPayloadTemp = "$guestTemp.install-payload.json"
+$guestChromeExtensionTemp = "$guestTemp.chrome-extension"
 $guestInstallResultTemp = "$guestTemp.install-result.json"
 $guestDest = [string]$guestState.appAsar
 $guestUnpackedDistElectron = [string]$guestState.appUnpackedDistElectron
@@ -796,6 +808,9 @@ try {
   }
 }
 Write-ManagedInstallTiming -Name 'copy-artifact-host-to-guest' -StartedAt $stepStartedAt -Details "method=$copyMethod"
+$stepStartedAt = Get-Date
+$chromeExtensionCopyMethod = Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $ChromeExtensionSource -GuestTempPath $guestChromeExtensionTemp
+Write-ManagedInstallTiming -Name 'copy-chrome-extension-host-to-guest' -StartedAt $stepStartedAt -Details "method=$chromeExtensionCopyMethod version=$ExpectedChromeExtensionVersion"
 $repairCopyMethod = ''
 if (-not [string]::IsNullOrWhiteSpace($RepairPackageSource) -and (Test-Path -LiteralPath $RepairPackageSource)) {
   $stepStartedAt = Get-Date
@@ -807,6 +822,8 @@ $hostUtcIsoForLaunch = [DateTime]::UtcNow.ToString('o')
 $guestInstallPayloadJson = [ordered]@{
   exePath = $guestAppExe
   tempPath = $guestTemp
+  chromeExtensionPath = $guestChromeExtensionTemp
+  expectedChromeExtensionVersion = $ExpectedChromeExtensionVersion
   repairTempPath = $guestRepairTemp
   destPath = $guestDest
   destUnpackedDistElectron = $guestUnpackedDistElectron
@@ -855,6 +872,8 @@ try {
   $payload = $payloadJson | ConvertFrom-Json
   $exePath = [string]$payload.exePath
   $tempPath = [string]$payload.tempPath
+  $chromeExtensionPath = [string]$payload.chromeExtensionPath
+  $expectedChromeExtensionVersion = [string]$payload.expectedChromeExtensionVersion
   $repairTempPath = [string]$payload.repairTempPath
   $destPath = [string]$payload.destPath
   $destUnpackedDistElectron = [string]$payload.destUnpackedDistElectron
@@ -3065,6 +3084,27 @@ const path = require('path');
     }
   }
   Add-GuestTiming -Name 'apply-payload' -StartedAt $guestStepStartedAt -Details "unpackedRuntimeOnly=$unpackedRuntimeOnly hostSourceIsDirectory=$hostSourceIsDirectory"
+
+  $guestStepStartedAt = Get-Date
+  $incomingExtensionManifest = Join-Path $chromeExtensionPath 'manifest.json'
+  if (-not (Test-Path -LiteralPath $incomingExtensionManifest -PathType Leaf)) {
+    throw "Canonical Chrome extension did not reach the guest: $incomingExtensionManifest"
+  }
+  $incomingExtensionVersion = [string](Get-Content -LiteralPath $incomingExtensionManifest -Raw | ConvertFrom-Json).version
+  if ($incomingExtensionVersion -ne $expectedChromeExtensionVersion) {
+    throw "Guest Chrome extension version mismatch before install. expected=$expectedChromeExtensionVersion actual=$incomingExtensionVersion"
+  }
+  $targetChromeExtension = Join-Path $appResourcesDir 'chrome-extension'
+  if (Test-Path -LiteralPath $targetChromeExtension) {
+    Remove-Item -LiteralPath $targetChromeExtension -Recurse -Force
+  }
+  Copy-Item -LiteralPath $chromeExtensionPath -Destination $targetChromeExtension -Recurse -Force
+  Remove-Item -LiteralPath $chromeExtensionPath -Recurse -Force -ErrorAction SilentlyContinue
+  $installedExtensionVersion = [string](Get-Content -LiteralPath (Join-Path $targetChromeExtension 'manifest.json') -Raw | ConvertFrom-Json).version
+  if ($installedExtensionVersion -ne $expectedChromeExtensionVersion) {
+    throw "Installed Chrome extension version mismatch. expected=$expectedChromeExtensionVersion actual=$installedExtensionVersion"
+  }
+  Add-GuestTiming -Name 'install-canonical-chrome-extension' -StartedAt $guestStepStartedAt -Details "version=$installedExtensionVersion"
 
   $repairArchivePresent = -not [string]::IsNullOrWhiteSpace($repairTempPath) -and (Test-Path -LiteralPath $repairTempPath -PathType Leaf)
   $guestStepStartedAt = Get-Date

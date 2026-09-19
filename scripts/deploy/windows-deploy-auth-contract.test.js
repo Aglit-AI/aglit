@@ -11,6 +11,10 @@ const guestBootstrapScript = fs.readFileSync(
   path.join(__dirname, 'bootstrap-managed-windows-guest.ps1'),
   'utf8'
 );
+const guestInstallScript = fs.readFileSync(
+  path.join(__dirname, 'install-managed-windows-app.ps1'),
+  'utf8'
+);
 const managedDeviceRegistry = JSON.parse(
   fs.readFileSync(
     path.join(__dirname, '../../packages/public-api/src/worker/managed-device-registry.json'),
@@ -69,6 +73,23 @@ test('Eglit deploys into its managed Hyper-V guest on the Windows host', () => {
   assert.equal(eglit.runtimeTarget, 'vm');
   assert.equal(eglit.rolloutHostDns, 'allens-windows.tailnet.ts.net');
   assert.equal(eglit.vmName, 'Aglit-Windows-VM');
+});
+
+test('managed Windows deploy always installs the canonical repository extension', () => {
+  assert.match(deployScript, /CHROME_EXTENSION_SOURCE="\$ROOT_DIR\/packages\/chrome-extension"/);
+  assert.match(deployScript, /upload-canonical-chrome-extension/);
+  assert.match(deployScript, /expectedChromeExtensionVersion/);
+  assert.match(guestInstallScript, /Canonical Chrome extension version mismatch/);
+  assert.match(guestInstallScript, /install-canonical-chrome-extension/);
+  assert.match(guestInstallScript, /Installed Chrome extension version mismatch/);
+});
+
+test('Miki deploys directly to its bootstrappable host without a base VM image', () => {
+  const miki = managedDeviceRegistry.find(device => device.deviceId === '9ebc83c5d85d7b0e');
+  assert.ok(miki);
+  assert.equal(miki.runtimeTarget, 'host');
+  assert.equal(miki.vmName, undefined);
+  assert.equal(miki.rolloutEnabled, true);
 });
 
 test('Windows guest bootstrap starts the VM before using PowerShell Direct', () => {

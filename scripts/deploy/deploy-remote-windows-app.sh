@@ -37,8 +37,10 @@ REMOTE_HOST_SSH_SCRIPT="$ROOT_DIR/scripts/deploy/ensure-managed-windows-host-ssh
 HOST_ID=""
 TARGET_DEVICE_ID=""
 SOURCE_APP="$ROOT_DIR/release/win-unpacked/resources"
+CHROME_EXTENSION_SOURCE="$ROOT_DIR/packages/chrome-extension"
 REPAIR_PACKAGE_ARCHIVE=""
 HOST_STAGING_PATH=""
+HOST_CHROME_EXTENSION_PATH=""
 HOST_REPAIR_PACKAGE_PATH=""
 HOST_INSTALL_SCRIPT_PATH=""
 HOST_RUNNER_SCRIPT_PATH=""
@@ -520,6 +522,13 @@ fi
 CODEX_PROXY_WRAPPER_PS1_BASE64="$(base64 < "$ROOT_DIR/scripts/tools/codex-proxy-wrapper.ps1" | tr -d '\n')"
 CODEX_SIGNED_PROXY_JS_BASE64="$(base64 < "$ROOT_DIR/scripts/tools/aglit-codex-signed-proxy.js" | tr -d '\n')"
 
+CHROME_EXTENSION_MANIFEST="$CHROME_EXTENSION_SOURCE/manifest.json"
+if [[ ! -f "$CHROME_EXTENSION_MANIFEST" ]]; then
+  echo "Canonical Chrome extension manifest is missing: $CHROME_EXTENSION_MANIFEST" >&2
+  exit 1
+fi
+EXPECTED_CHROME_EXTENSION_VERSION="$(node -e 'const manifest=require(process.argv[1]); if (!manifest.version) process.exit(1); process.stdout.write(manifest.version)' "$CHROME_EXTENSION_MANIFEST")"
+
 if [[ -z "$HOST_STAGING_PATH" ]]; then
   source_app_leaf="$(basename "$SOURCE_APP")"
   if [[ "$UNPACKED_RUNTIME_ONLY" -eq 1 && -f "$SOURCE_APP" ]]; then
@@ -539,6 +548,7 @@ fi
 if [[ -z "$HOST_INSTALL_SCRIPT_PATH" ]]; then
   HOST_INSTALL_SCRIPT_PATH="__REMOTE_HOME__\\install-managed-windows-app.ps1"
 fi
+HOST_CHROME_EXTENSION_PATH="__REMOTE_HOME__\\managed-chrome-extension-${RUN_ID}"
 if [[ -z "$HOST_RUNNER_SCRIPT_PATH" ]]; then
   HOST_RUNNER_SCRIPT_PATH="__REMOTE_HOME__\\run-managed-windows-install-host.ps1"
 fi
@@ -642,6 +652,7 @@ if [[ -z "$REMOTE_HOME_WINDOWS" ]]; then
 fi
 
 HOST_STAGING_PATH="${HOST_STAGING_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
+HOST_CHROME_EXTENSION_PATH="${HOST_CHROME_EXTENSION_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_REPAIR_PACKAGE_PATH="${HOST_REPAIR_PACKAGE_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_INSTALL_SCRIPT_PATH="${HOST_INSTALL_SCRIPT_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_RUNNER_SCRIPT_PATH="${HOST_RUNNER_SCRIPT_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
@@ -654,6 +665,7 @@ HOST_RUNNER_SCRIPT_BASENAME="$(windows_basename "$HOST_RUNNER_SCRIPT_PATH")"
 HOST_RUNTIME_INSTALL_SCRIPT_BASENAME="$(windows_basename "$HOST_RUNTIME_INSTALL_SCRIPT_PATH")"
 HOST_SSH_SCRIPT_BASENAME="$(windows_basename "$HOST_SSH_SCRIPT_PATH")"
 HOST_STAGING_SCP_PATH="$(to_scp_remote_path "$HOST_STAGING_PATH")"
+HOST_CHROME_EXTENSION_SCP_PATH="$(to_scp_remote_path "$HOST_CHROME_EXTENSION_PATH")"
 HOST_REPAIR_PACKAGE_SCP_PATH="$(to_scp_remote_path "$HOST_REPAIR_PACKAGE_PATH")"
 HOST_INSTALL_SCRIPT_SCP_PATH="$(to_scp_remote_path "$HOST_INSTALL_SCRIPT_PATH")"
 HOST_RUNNER_SCRIPT_SCP_PATH="$(to_scp_remote_path "$HOST_RUNNER_SCRIPT_PATH")"
@@ -729,6 +741,8 @@ const [
   installScriptPath,
   vmName,
   hostSource,
+  chromeExtensionSource,
+  expectedChromeExtensionVersion,
   repairPackageSource,
   guestUser,
   guestPassword,
@@ -751,6 +765,8 @@ fs.writeFileSync(outputPath, JSON.stringify({
   installScriptPath,
   vmName,
   hostSource,
+  chromeExtensionSource,
+  expectedChromeExtensionVersion,
   repairPackageSource,
   guestUser,
   guestPassword,
@@ -769,7 +785,7 @@ fs.writeFileSync(outputPath, JSON.stringify({
   installTimeoutSeconds: Number.parseInt(installTimeoutSeconds, 10) || 0,
   guestHealthWaitSeconds: Number.parseInt(guestHealthWaitSeconds, 10) || 0,
 }, null, 2));
-' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_WORKSPACE_IDS" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$MANAGED_DEVICE_ACCOUNTS_BASE64" "$CODEX_PROXY_WRAPPER_PS1_BASE64" "$CODEX_SIGNED_PROXY_JS_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS" "$ALLOW_DISRUPTIVE_CUTOVER"
+' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_CHROME_EXTENSION_PATH" "$EXPECTED_CHROME_EXTENSION_VERSION" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_WORKSPACE_IDS" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$MANAGED_DEVICE_ACCOUNTS_BASE64" "$CODEX_PROXY_WRAPPER_PS1_BASE64" "$CODEX_SIGNED_PROXY_JS_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS" "$ALLOW_DISRUPTIVE_CUTOVER"
 
 echo "Resetting host staging paths on ${SSH_HOST}"
 if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
@@ -824,6 +840,9 @@ else
     run_timed "upload-artifact-file" run_scp "$SOURCE_APP" "${SSH_HOST}:${HOST_STAGING_SCP_PATH}"
   fi
 fi
+echo "Uploading canonical Chrome extension ${EXPECTED_CHROME_EXTENSION_VERSION} to ${SSH_HOST}:${HOST_CHROME_EXTENSION_PATH}"
+run_timed "reset-host-chrome-extension" run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_CHROME_EXTENSION_PATH//\\/\\\\}') { Remove-Item -LiteralPath '${HOST_CHROME_EXTENSION_PATH//\\/\\\\}' -Recurse -Force }\""
+run_timed "upload-canonical-chrome-extension" run_scp -r "$CHROME_EXTENSION_SOURCE" "${SSH_HOST}:${HOST_CHROME_EXTENSION_SCP_PATH}"
 if [[ "$REPAIR_PACKAGE_REQUIRED" == "1" ]]; then
   echo "Uploading Windows root package repair archive to ${SSH_HOST}:${HOST_REPAIR_PACKAGE_PATH}"
   run_timed "upload-repair-package-archive" run_scp "$REPAIR_PACKAGE_ARCHIVE" "${SSH_HOST}:${HOST_REPAIR_PACKAGE_SCP_PATH}"
