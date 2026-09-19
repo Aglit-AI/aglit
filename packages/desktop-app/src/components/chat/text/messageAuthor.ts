@@ -66,6 +66,9 @@ export const resolveMessageSenderLabel = ({
     return name || 'Assistant';
   }
   const source = typeof message.metadata?.source === 'string' ? message.metadata.source : '';
+  if (source === 'local_optimistic_text_send') {
+    return 'You';
+  }
   if (UNKNOWN_USER_SOURCES.has(source)) {
     return UNKNOWN_SENDER;
   }

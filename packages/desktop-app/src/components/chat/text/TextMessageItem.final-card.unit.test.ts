@@ -3,7 +3,10 @@ import path from 'node:path';
 
 describe('assistant final response card presentation', () => {
   const source = fs.readFileSync(path.join(__dirname, 'TextMessageItem.tsx'), 'utf8');
-
+  const timelinePreviewContextSource = fs.readFileSync(
+    path.join(__dirname, '../tool-previews/TimelineToolPreviewContext.tsx'),
+    'utf8'
+  );
 
   it('renders the shared request and response preview on the nicer compact timeline card', () => {
     expect(source).toContain('showRequest={true}');
@@ -12,9 +15,11 @@ describe('assistant final response card presentation', () => {
     expect(source).not.toContain(
       'rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm'
     );
-    expect(source).toContain("const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'max-h-[160px]'");
+    expect(source).toContain('TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS');
+    expect(timelinePreviewContextSource).toContain(
+      "TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS = 'max-h-[144px]'"
+    );
     expect(source).toContain('overflow-hidden rounded-[14px]');
-    expect(source).toContain('h-full overflow-hidden');
     expect(source).toContain('data-timeline-tool-preview-card');
     expect(source).not.toContain('aria-label="Open tool details"');
     expect(source).not.toContain('preferImageOnly');

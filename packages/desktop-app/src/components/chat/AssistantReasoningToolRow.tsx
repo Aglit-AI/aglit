@@ -6,7 +6,6 @@ import type {
   ToolAnnotation,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import { ExternalLink } from 'lucide-react';
 
 import {
@@ -15,7 +14,11 @@ import {
 } from './FormattedToolRequestAndResponse';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { buildToolPillExecutions } from './shared/executeToolsModel';
-import { TimelineToolPreviewProvider } from './tool-previews/TimelineToolPreviewContext';
+import {
+  TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS,
+  TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX,
+  TimelineToolPreviewProvider,
+} from './tool-previews/TimelineToolPreviewContext';
 
 export type ToolSegment = {
   key: string;
@@ -35,8 +38,6 @@ export type ToolSegment = {
   isError: boolean;
   timedOut: boolean;
 };
-
-const TERMINAL_APP_ID = WELL_KNOWN_APP_IDS.TERMINAL;
 
 const resolveRawToolContext = (tool: ToolExecutionRecord): string | null => {
   const toolNameCandidate = tool.toolId || tool.toolName;
@@ -131,7 +132,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
 
   const canOpenStream = Boolean(row.streamId && onStreamPreviewClick);
   const hasFormatted = hasFormattedView(row.tool);
-  const previewMinHeight = row.stream?.appId === TERMINAL_APP_ID ? 180 : 150;
+  const previewMinHeight = TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX;
   const timelinePreviewValue = useMemo(
     () => ({
       frameSrc: row.frameSrc,
@@ -189,7 +190,9 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
 
   const previewNode = hasFormatted ? (
     <LazyPreview minHeight={previewMinHeight}>
-      <div className="w-full overflow-hidden rounded-[14px] max-h-[160px]">
+      <div
+        className={`w-full overflow-hidden rounded-[14px] ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
+      >
         <TimelineToolPreviewProvider value={timelinePreviewValue}>
           <FormattedToolRequestAndResponse
             execution={row.tool}

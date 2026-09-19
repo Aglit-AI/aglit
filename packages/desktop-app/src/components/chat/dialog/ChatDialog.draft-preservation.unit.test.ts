@@ -24,4 +24,19 @@ describe('chat dialog draft preservation', () => {
     expect(deleteEnd).toBeGreaterThan(deleteStart);
     expect(deleteDialog).toContain("setMessage('')");
   });
+
+  it('clears the composer after a send has been accepted', () => {
+    const sendStart = source.indexOf('const handleSend = useCallback(');
+    const sendEnd = source.indexOf('const handleQueue = useCallback(', sendStart);
+    const handleSend = source.slice(sendStart, sendEnd);
+    const optimisticMessage = handleSend.indexOf('addLocalOptimisticTextMessage(');
+    const clearComposer = handleSend.indexOf("setMessage('');", optimisticMessage);
+    const dispatchMessage = handleSend.indexOf('await handleSendMessage({', clearComposer);
+
+    expect(sendStart).toBeGreaterThan(-1);
+    expect(sendEnd).toBeGreaterThan(sendStart);
+    expect(optimisticMessage).toBeGreaterThan(-1);
+    expect(clearComposer).toBeGreaterThan(optimisticMessage);
+    expect(dispatchMessage).toBeGreaterThan(clearComposer);
+  });
 });

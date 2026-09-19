@@ -6703,6 +6703,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
       }
 
+      setMessage('');
       setLocalSendPending(true);
       try {
         if (isVoiceMode && trimmedMessage && attachmentPayloads.length === 0) {

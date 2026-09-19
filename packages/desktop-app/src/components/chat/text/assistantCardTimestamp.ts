@@ -57,12 +57,14 @@ const resolveToolActivityTimestamp = (tool: ToolExecutionRecord): number | null 
 
 export const resolveAssistantCardTimestamp = (
   messageTimestamp: Date,
-  tools: ToolExecutionRecord[]
+  tools: ToolExecutionRecord[],
+  trackToolActivity = false
 ): Date => {
   const messageTimestampValue = toTimestampValue(messageTimestamp);
   // A reply's timestamp identifies when its text was sent. Later tool updates belong to
-  // activity indicators; moving this clock makes an old reply appear newly delivered.
-  if (messageTimestampValue !== null) {
+  // activity indicators; moving this clock makes an old reply appear newly delivered. Thought
+  // cards are different: they represent the whole active reasoning chain, including tool use.
+  if (messageTimestampValue !== null && !trackToolActivity) {
     return messageTimestamp;
   }
   const activityTimestamps = tools

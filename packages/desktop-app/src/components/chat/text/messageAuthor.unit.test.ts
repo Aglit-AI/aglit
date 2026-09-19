@@ -92,4 +92,13 @@ describe('message author presentation', () => {
       })
     ).toBe('Unknown sender');
   });
+
+  it('labels a local optimistic text send as the current user', () => {
+    expect(
+      resolveMessageSenderLabel({
+        message: { metadata: { source: 'local_optimistic_text_send' } },
+        isAssistantMessage: false,
+      })
+    ).toBe('You');
+  });
 });
