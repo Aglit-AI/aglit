@@ -3,6 +3,7 @@ import {
   hasAuditedSessionHandoff,
   isSuccessfulRespondToUserToolEntry,
   hasDurableVisibleAssistantReplyAfterLatestUserMessage,
+  isVisibleAssistantReplyEntry,
   resolveProviderFinalizationRecoveryStrategy,
   shouldPromoteCompletedProviderMessage,
   shouldPublishCompletedProviderProgress,
@@ -221,6 +222,26 @@ describe('provider finalization recovery policy', () => {
         },
       ])
     ).toBe(true);
+  });
+
+  it('recognizes a visible provider reply before its durable timeline write completes', () => {
+    expect(isVisibleAssistantReplyEntry({ role: 'assistant', content: 'Already delivered.' })).toBe(
+      true
+    );
+    expect(
+      isVisibleAssistantReplyEntry({
+        role: 'assistant',
+        content: 'Internal reasoning',
+        metadata: { messageType: 'thought' },
+      })
+    ).toBe(false);
+    expect(
+      isVisibleAssistantReplyEntry({
+        role: 'assistant',
+        content: 'Hidden recovery text',
+        hiddenFromConversation: true,
+      })
+    ).toBe(false);
   });
 
   it('treats a successful respond_to_user tool as the durable handoff', () => {

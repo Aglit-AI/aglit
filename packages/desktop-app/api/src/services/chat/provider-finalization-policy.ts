@@ -107,6 +107,24 @@ type DurableReplyTimelineEntry = {
   metadata?: Record<string, unknown>;
 };
 
+export function isVisibleAssistantReplyEntry(entry: DurableReplyTimelineEntry): boolean {
+  const metadata = entry.metadata ?? {};
+  const messageType =
+    typeof metadata.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
+  return (
+    entry.role === 'assistant' &&
+    typeof entry.content === 'string' &&
+    entry.content.trim().length > 0 &&
+    entry.hidden !== true &&
+    entry.hidden_from_conversation !== true &&
+    entry.hiddenFromConversation !== true &&
+    metadata.hiddenFromConversation !== true &&
+    metadata.hidden_from_conversation !== true &&
+    messageType !== 'thought' &&
+    metadata.isReasoning !== true
+  );
+}
+
 const SUCCESSFUL_SYSTEM_TOOL_RESULT = /^(ok|success)$/i;
 
 export function isSuccessfulTerminalSystemToolResult(input: {
@@ -191,14 +209,7 @@ export function hasDurableVisibleAssistantReplyAfterLatestUserMessage(
     }
     const metadata = entry.metadata ?? {};
     return (
-      entry.role === 'assistant' &&
-      typeof entry.content === 'string' &&
-      entry.content.trim().length > 0 &&
-      entry.hidden !== true &&
-      entry.hidden_from_conversation !== true &&
-      entry.hiddenFromConversation !== true &&
-      metadata.hiddenFromConversation !== true &&
-      metadata.hidden_from_conversation !== true &&
+      isVisibleAssistantReplyEntry(entry) &&
       (metadata.messageType === 'message' || metadata.providerExitAutoFinalized === true)
     );
   });

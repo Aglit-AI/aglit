@@ -208,6 +208,7 @@ import {
 import {
   classifyInvalidCodexNativeResume,
   hasDurableVisibleAssistantReplyAfterLatestUserMessage,
+  isVisibleAssistantReplyEntry,
   shouldPromoteCompletedProviderMessage,
   shouldPublishCompletedProviderProgress,
 } from '../chat/provider-finalization-policy';
@@ -3750,6 +3751,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       let observedProviderSessionFinalized = false;
       let observedProviderClarificationRequested = false;
+      let observedProviderVisibleAssistantReply = false;
 
       const safeWrite = (event: Record<string, unknown>) => {
         captureProviderErrorHintFromEvent(event);
@@ -3825,6 +3827,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             typeof messagePayload === 'object' &&
             (messagePayload as Record<string, unknown>).role === 'assistant'
           ) {
+            if (
+              isVisibleAssistantReplyEntry(
+                messagePayload as Parameters<typeof isVisibleAssistantReplyEntry>[0]
+              )
+            ) {
+              observedProviderVisibleAssistantReply = true;
+            }
             const assistantContent = (messagePayload as Record<string, unknown>).content;
             const assistantText =
               typeof assistantContent === 'string'
@@ -7516,7 +7525,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   finalMessage: trimmedAssistantResponse,
                   hasUnresolvedTodos,
                   hasCompletedTerminalHandoff:
-                    observedProviderSessionFinalized || hasDurableVisibleAssistantReply,
+                    observedProviderSessionFinalized ||
+                    observedProviderVisibleAssistantReply ||
+                    hasDurableVisibleAssistantReply,
                   hasPendingApproval,
                   hasPendingInputRequest:
                     hasPendingInputRequest || pendingUserMessageService.hasPending(actualSessionId),
@@ -7526,7 +7537,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   finalMessage: trimmedAssistantResponse,
                   hasUnresolvedTodos,
                   hasCompletedTerminalHandoff:
-                    observedProviderSessionFinalized || hasDurableVisibleAssistantReply,
+                    observedProviderSessionFinalized ||
+                    observedProviderVisibleAssistantReply ||
+                    hasDurableVisibleAssistantReply,
                   hasPendingApproval,
                   hasPendingInputRequest:
                     hasPendingInputRequest || pendingUserMessageService.hasPending(actualSessionId),
@@ -7538,6 +7551,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     !trimmedAssistantResponse ? 'missing_final_message' : null,
                     hasUnresolvedTodos ? 'unresolved_todos' : null,
                     hasDurableVisibleAssistantReply ? 'durable_reply_already_exists' : null,
+                    observedProviderVisibleAssistantReply ? 'visible_reply_already_observed' : null,
                     hasPendingApproval ? 'pending_approval' : null,
                     hasPendingInputRequest ? 'pending_input_request' : null,
                   ].filter((value): value is string => value !== null);
@@ -7564,19 +7578,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     metadata: {
                       messageType: 'message',
                       providerExitAutoFinalized: true,
-                    },
-                  });
-                  safeWrite({
-                    type: 'message_added',
-                    message: {
-                      role: 'assistant',
-                      content: promotedMessage,
-                      timestamp: new Date(),
-                      messageType: 'message',
-                      metadata: {
-                        messageType: 'message',
-                        providerExitAutoFinalized: true,
-                      },
                     },
                   });
                   safeWrite({
