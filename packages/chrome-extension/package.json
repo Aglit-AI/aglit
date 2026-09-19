@@ -4,7 +4,7 @@
   "private": true,
   "description": "Aglit AI Chrome extension bundle",
   "scripts": {
-    "test:recovery": "node --test --test-concurrency=1 background-url-pattern.test.cjs background-screenshot.test.cjs",
+    "test:recovery": "node --test --test-concurrency=1 background-url-pattern.test.cjs background-screenshot.test.cjs background-debugger-connection.test.cjs",
     "deploy": "node ../../scripts/deploy/prepare-extension-upload.js"
   }
 }

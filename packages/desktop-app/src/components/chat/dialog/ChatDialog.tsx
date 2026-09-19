@@ -6960,6 +6960,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           taskId={linkedTaskId}
           sessionId={sessionIdForStreams ?? sessionForTimeline.id}
           agentId={agentId}
+          executionStatus={chatActiveSessionEntry?.executionStatus ?? null}
           deviceId={effectiveRemoteDeviceId}
           workspaceId={workspaceId ?? remoteRouteWorkspaceId}
         />

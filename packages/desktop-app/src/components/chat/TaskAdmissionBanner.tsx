@@ -2,11 +2,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ArrowUp, Loader2 } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
+import { resolveTaskAdmissionBannerState } from './taskAdmissionBannerState';
 
 type Props = {
   taskId: string | null;
   sessionId: string | null;
   agentId: string;
+  executionStatus?: string | null;
   deviceId?: string | null;
   workspaceId?: string | null;
 };
@@ -33,11 +35,21 @@ const taskAdmissionKey = (taskId: string, deviceId?: string | null) => [
   taskId,
 ];
 
-export function TaskAdmissionBanner({ taskId, sessionId, agentId, deviceId, workspaceId }: Props) {
+export function TaskAdmissionBanner({
+  taskId,
+  sessionId,
+  agentId,
+  executionStatus,
+  deviceId,
+  workspaceId,
+}: Props) {
+  const normalizedExecutionStatus = executionStatus?.trim().toLowerCase();
+  const hasAuthoritativeRecoveryStatus =
+    normalizedExecutionStatus === 'interrupted' || normalizedExecutionStatus === 'resuming';
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: taskId ? taskAdmissionKey(taskId, deviceId) : ['task-admission', 'disabled'],
-    enabled: Boolean(taskId),
+    enabled: Boolean(taskId) && executionStatus !== 'interrupted',
     refetchInterval: 5_000,
     queryFn: async () => {
       if (!taskId) return null;
@@ -142,22 +154,39 @@ export function TaskAdmissionBanner({ taskId, sessionId, agentId, deviceId, work
       queryClient.invalidateQueries({ queryKey: taskAdmissionKey(taskId!, deviceId) }),
   });
 
-  if (!taskId || query.isLoading || !queued) return null;
-  const reason = blockedForCapacity
-    ? 'Waiting for an employee task slot'
-    : blockedForResource
-      ? 'Waiting for a required device resource'
-      : 'Queued for employee runtime admission';
+  const bannerState = resolveTaskAdmissionBannerState({
+    executionStatus,
+    queued,
+    blockedForCapacity,
+    blockedForResource,
+  });
+  if (!bannerState.visible || (query.isLoading && !hasAuthoritativeRecoveryStatus)) return null;
   const canPrioritize =
+    queued &&
     task.priority !== 'p0' &&
     delegation.role === 'employee' &&
     Boolean(delegation.managerAgentId && delegation.managerDeviceId && delegation.originSessionId);
   return (
-    <div className="mx-3 mt-3 rounded-xl border border-amber-300/70 bg-amber-50 px-3 py-2.5 text-amber-950 shadow-sm dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-100">
+    <div
+      className={`mx-3 mt-3 rounded-xl border px-3 py-2.5 shadow-sm ${
+        bannerState.tone === 'blue'
+          ? 'border-sky-300/70 bg-sky-50 text-sky-950 dark:border-sky-700/60 dark:bg-sky-950/40 dark:text-sky-100'
+          : 'border-amber-300/70 bg-amber-50 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-100'
+      }`}
+      role="status"
+      aria-live="polite"
+    >
       <div className="flex items-start gap-2">
-        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+        {bannerState.showSpinner ? (
+          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" aria-hidden />
+        ) : (
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+        )}
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-semibold">{reason}</div>
+          <div className="text-sm font-semibold">{bannerState.title}</div>
+          {bannerState.description ? (
+            <div className="mt-0.5 text-xs opacity-80">{bannerState.description}</div>
+          ) : null}
           {blockedForCapacity && query.data?.maxConcurrentProviders ? (
             <div className="mt-0.5 text-xs opacity-80">
               {query.data.activeProviderCount} of {query.data.maxConcurrentProviders} task slots are

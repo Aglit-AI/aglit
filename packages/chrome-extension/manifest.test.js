@@ -154,8 +154,9 @@ describe('Chrome extension manifest', () => {
     const connectionHandlers = background.slice(attachStart, commandStart);
 
     expect(background).toContain('const DEBUGGER_CONNECTION_TIMEOUT_MS = 5000');
-    expect(connectionHandlers).toContain('withTimeout');
+    expect(connectionHandlers).toContain('const timer = setTimeout');
     expect(connectionHandlers).toContain('Debugger ${operation} timed out');
+    expect(connectionHandlers).toContain('return pending');
     expect(connectionHandlers).toContain("runDebuggerConnection(tabId, 'attach', timeoutMs)");
     expect(connectionHandlers).toContain(
       "runDebuggerConnection(tabId, 'detach', DEBUGGER_CONNECTION_TIMEOUT_MS)"

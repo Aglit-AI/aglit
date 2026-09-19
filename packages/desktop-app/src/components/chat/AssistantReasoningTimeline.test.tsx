@@ -296,6 +296,52 @@ describe('AssistantReasoningTimeline', () => {
     await cleanup();
   });
 
+  it('excludes system output actions that already have dedicated cards', async () => {
+    const { host, cleanup } = await renderTimeline(
+      <AssistantReasoningTimeline
+        messages={[
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: 'Reasoning remains visible',
+            timestamp: new Date('2024-01-01T00:00:00.000Z'),
+            tools: [
+              {
+                id: 'reply',
+                toolName: 'p1_system',
+                arguments: { action: 'respond_to_user', finalMessage: 'Final reply' },
+              },
+              {
+                id: 'speech',
+                toolName: 'p1_system_speak',
+                arguments: { text: 'Spoken reply' },
+              },
+              {
+                id: 'clarification',
+                toolName: 'p1_system',
+                arguments: { action: 'request_clarification' },
+              },
+              {
+                id: 'kept',
+                toolName: 'p1_file',
+                arguments: { action: 'view' },
+              },
+            ],
+          } as any,
+        ]}
+        formatTimestamp={date => date.toISOString()}
+      />
+    );
+
+    expect(host.textContent).toContain('Reasoning remains visible');
+    expect(host.querySelector('[data-tool-id="kept"]')).not.toBeNull();
+    expect(host.querySelector('[data-tool-id="reply"]')).toBeNull();
+    expect(host.querySelector('[data-tool-id="speech"]')).toBeNull();
+    expect(host.querySelector('[data-tool-id="clarification"]')).toBeNull();
+
+    await cleanup();
+  });
+
   it('assigns fallback tool executions to assistant messages when message.tools are missing', async () => {
     const { host, cleanup } = await renderTimeline(
       <AssistantReasoningTimeline

@@ -52,7 +52,7 @@ export async function createRegisteredDeviceWebRtcCapture(target: RegisteredDevi
   );
   // Race the native H.264 stream with the exact-device authenticated frame
   // endpoint. Native video remains the fast path, while a capture helper that
-  // accepts the connection but emits no bytes can no longer leave WebRTC blank.
+  // accepts the connection but emits no bytes can no longer leave the WebRTC stage blank.
   const nativeCapture = (async () => {
     const startupTimer = setTimeout(() => nativeController.abort(), 30_000);
     try {
@@ -85,6 +85,7 @@ export async function createRegisteredDeviceWebRtcCapture(target: RegisteredDevi
       nativeCapture.then(capture => ({ source: 'native' as const, capture })),
       frameCapture.then(capture => ({ source: 'frame' as const, capture })),
     ]);
+    console.info(`[RegisteredDeviceCapture] Selected ${winner.source} source`);
     if (winner.source === 'native') {
       frameController.abort();
       void frameCapture.then(capture => capture.cleanup()).catch(() => undefined);

@@ -2721,10 +2721,11 @@ const discoverRecoverableInactiveCodexSessions = (
         path.join(sessionPath, 'codex-cli.log')
       );
       const taskIds = readAutomaticProviderTaskIds([sessionId], sessionPath);
-      // Durable task scheduling is the only recovery owner for task-backed sessions. Once the
-      // provider's active record disappears, the generic inactive-session scan must not discover
-      // the same session and launch a second native resume before the durable owner reconciles it.
-      if (taskIds.length > 0) {
+      const taskRunId = typeof config?.taskRunId === 'string' ? config.taskRunId.trim() : '';
+      // Durable task scheduling owns recovery only when this session belongs to an actual durable
+      // run. Ordinary chats also receive a taskId when they are tracked on the Tasks page; treating
+      // that tracking identity as a durable owner leaves interrupted chats orphaned forever.
+      if (taskRunId) {
         seenSessionIds.add(sessionId);
         continue;
       }

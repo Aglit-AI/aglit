@@ -24,6 +24,7 @@ import {
   sanitizeDiffDisplayText,
 } from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface, inferPreviewKind } from '../../../shared/FilePreviewSurface';
+import { useIsTimelineToolPreview } from '../../../tool-previews/TimelineToolPreviewContext';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
@@ -84,7 +85,7 @@ function extractSearchPreviewLines(value: string | null | undefined): string[] {
         line.length > 0 &&
         !line.startsWith('[Tool Execution ID:') &&
         !/^Found \d+ (?:matches|files)/iu.test(line) &&
-        !/^[{}\[\],]+$/u.test(line)
+        !/^(?:[{},]|\[|\])+$/u.test(line)
     )
     .slice(0, 6);
 }
@@ -93,6 +94,7 @@ function extractSearchPreviewLines(value: string | null | undefined): string[] {
 export const FileViewResponse = memo(
   ({ args, isError, result, _meta, sessionId }: ToolResponseProps) => {
     const { t } = useTypedTranslation();
+    const isTimelinePreview = useIsTimelineToolPreview();
     const argsPath =
       typeof args.path === 'string'
         ? args.path
@@ -162,7 +164,9 @@ export const FileViewResponse = memo(
           title={t('toolResponse.fileView')}
         />
         <FilePathLabel filePath={displayFilePath} />
-        <div className="flex flex-wrap gap-2 text-[10px] text-muted-foreground">
+        <div
+          className={`${isTimelinePreview ? 'hidden' : 'flex'} flex-wrap gap-2 text-[10px] text-muted-foreground`}
+        >
           {typeof totalLines === 'number' ? <span>{totalLines} lines</span> : null}
           {isTruncated ? <span>truncated</span> : null}
           {mimeType ? <span>{mimeType}</span> : null}
@@ -175,7 +179,9 @@ export const FileViewResponse = memo(
             maxHeightClassName="max-h-[240px]"
           />
         ) : content && !show3dPreview ? (
-          <pre className="max-h-[160px] w-full min-w-0 overflow-auto rounded-lg bg-muted/35 px-3 py-2 font-mono text-[10px] text-foreground">
+          <pre
+            className={`${isTimelinePreview ? 'h-[96px]' : 'max-h-[160px]'} w-full min-w-0 overflow-auto rounded-lg bg-muted/35 px-3 py-2 font-mono text-[10px] text-foreground`}
+          >
             {content.length > 1000 ? content.slice(0, 1000) + '\n...' : content}
           </pre>
         ) : null}

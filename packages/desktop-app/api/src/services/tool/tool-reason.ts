@@ -44,8 +44,8 @@ const TOOL_ACTION_REASONS: Record<string, Record<string, string>> = {
     view: 'Viewing desktop',
   },
   p1_task: {
-    continue: 'Finding matching tasks',
-    get: 'Getting task details',
+    continue: 'Find an unfinished task to continue',
+    get: 'Get task details',
     get_run: 'Getting task run details',
     list: 'Listing tasks',
     list_runs: 'Listing task runs',

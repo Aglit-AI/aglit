@@ -16,7 +16,7 @@ describe('secure media tab and scope recovery', () => {
   });
 
   it('preserves rendered media while hidden and avoids a data-state retry loop', () => {
-    expect(source).toContain('if (!isDocumentVisible)');
+    expect(source).toContain('if (!isDocumentVisible && lastGoodSrcRef.current)');
     expect(source).toContain(
       'setIsLoading(currentUrlRef.current !== resolvedSrc || !dataSrcRef.current);'
     );
@@ -24,6 +24,11 @@ describe('secure media tab and scope recovery', () => {
     expect(streamingMediaSource).not.toMatch(/\[\s*src,\s*onSignedUrlReady,\s*dataSrc,/);
     expect(streamingMediaSource).toContain('if (!loadRequested)');
     expect(streamingMediaSource).toContain("dataSrcRef.current?.startsWith('blob:')");
+  });
+
+  it('allows the first image request while hidden so background thumbnails can render', () => {
+    expect(source).toContain('if (!isDocumentVisible && lastGoodSrcRef.current)');
+    expect(source).not.toMatch(/if \(!isDocumentVisible\) \{[\s\S]{0,300}const resolveImageSource/);
   });
 
   it('canonicalizes persisted asset URIs before loading video and audio', () => {

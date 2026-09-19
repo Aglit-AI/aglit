@@ -1371,22 +1371,29 @@ function canCaptureActionRecordingScreenshot(recording, eventRecord) {
 
 async function captureDebuggerScreenshot(tabId, params, remainingBudget) {
   const deadline = Date.now() + DEBUGGER_COMMAND_TIMEOUT_MS;
-  const budget = remainingBudget || (() => {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error('Screenshot deadline exceeded');
-    return remaining;
-  });
+  const budget =
+    remainingBudget ||
+    (() => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error('Screenshot deadline exceeded');
+      return remaining;
+    });
   try {
     return await sendDebuggerCommand(tabId, 'Page.captureScreenshot', params, budget());
   } catch (error) {
     // Some Chrome versions reject view capture outright. Surface capture is still
     // scoped to this debugger target and does not activate its tab or window.
-    if (params.fromSurface !== false ||
-        !/Only screenshots from surface are allowed/i.test(error?.message || String(error))) {
+    if (
+      params.fromSurface !== false ||
+      !/Only screenshots from surface are allowed/i.test(error?.message || String(error))
+    ) {
       throw error;
     }
     return await sendDebuggerCommand(
-      tabId, 'Page.captureScreenshot', { ...params, fromSurface: true }, budget()
+      tabId,
+      'Page.captureScreenshot',
+      { ...params, fromSurface: true },
+      budget()
     );
   }
 }
@@ -2700,33 +2707,68 @@ async function updateUserScript(message) {
 
 function runDebuggerConnection(tabId, operation, timeoutMs) {
   const previous = debuggerConnectionPromises.get(tabId) || Promise.resolve();
-  let expired = false;
-  const pending = previous.catch(() => undefined).then(() => {
-    if (expired) throw new Error(`Debugger ${operation} expired before dispatch`);
+  const deadlineAt = Date.now() + timeoutMs;
+  const timeoutError = () => new Error(`Debugger ${operation} timed out after ${timeoutMs}ms`);
+  const remainingBudget = () => Math.max(0, deadlineAt - Date.now());
+  const pending = withTimeout(
+    previous.catch(() => undefined),
+    remainingBudget(),
+    timeoutError().message
+  ).then(() => {
+    const connectionBudgetMs = remainingBudget();
+    if (connectionBudgetMs <= 0) throw timeoutError();
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = error => {
+        if (settled) return false;
+        settled = true;
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve();
+        return true;
+      };
+      const timer = setTimeout(() => {
+        finish(timeoutError());
+      }, connectionBudgetMs);
       const callback = () => {
         const err = chrome.runtime.lastError;
+        if (settled) {
+          // Chrome callbacks can arrive after our deadline. Reflect completed
+          // native state, but never settle an obsolete request a second time.
+          if (!err) {
+            if (operation === 'attach') {
+              state.attachedTabIds.add(tabId);
+              scheduleDebuggerDetach(tabId);
+            } else {
+              state.attachedTabIds.delete(tabId);
+            }
+          }
+          return;
+        }
         if (err) {
           const attachmentError = new Error(err.message);
-          if (operation === 'attach' && /another debugger|already attached/i.test(err.message || '')) {
+          if (
+            operation === 'attach' &&
+            /another debugger|already attached/i.test(err.message || '')
+          ) {
             // Chrome permits sendCommand only for the extension that owns this
             // attachment. A read-only command can reconcile lost in-memory state
             // without adopting or detaching a different debugger's connection.
             void sendDebuggerCommand(tabId, 'Runtime.getIsolateId', {}, timeoutMs).then(
               () => {
                 state.attachedTabIds.add(tabId);
-                resolve();
+                finish();
               },
-              () => reject(attachmentError)
+              () => finish(attachmentError)
             );
             return;
           }
-          reject(attachmentError);
+          finish(attachmentError);
           return;
         }
         if (operation === 'attach') state.attachedTabIds.add(tabId);
         else state.attachedTabIds.delete(tabId);
-        resolve();
+        finish();
       };
       if (operation === 'attach') chrome.debugger.attach({ tabId }, '1.3', callback);
       else chrome.debugger.detach({ tabId }, callback);
@@ -2737,10 +2779,9 @@ function runDebuggerConnection(tabId, operation, timeoutMs) {
     if (debuggerConnectionPromises.get(tabId) === pending) debuggerConnectionPromises.delete(tabId);
   };
   void pending.then(clear, clear);
-  // A JS deadline does not cancel a native callback. Retain this tab's gate until
-  // that callback settles so a late detach cannot tear down a new attachment.
-  return withTimeout(pending, timeoutMs, `Debugger ${operation} timed out after ${timeoutMs}ms`)
-    .catch(error => { expired = true; throw error; });
+  // The timeout rejects the underlying gate, not only the caller-facing wait.
+  // Otherwise a missing Chrome callback poisons this tab's connection queue forever.
+  return pending;
 }
 
 function attachDebugger(tabId, timeoutMs = DEBUGGER_CONNECTION_TIMEOUT_MS) {
@@ -2808,8 +2849,10 @@ async function withKeyedLock(lockMap, key, fn, queueTimeoutMs) {
       await Promise.race([
         previous.catch(() => undefined),
         new Promise((_, reject) => {
-          queueTimer = setTimeout(() => reject(new Error('Debugger action queue deadline exceeded')),
-            Math.max(0, queueTimeoutMs));
+          queueTimer = setTimeout(
+            () => reject(new Error('Debugger action queue deadline exceeded')),
+            Math.max(0, queueTimeoutMs)
+          );
         }),
       ]);
     } else {
@@ -2919,23 +2962,44 @@ async function dispatchMouseClick(tabId, params) {
     await withDebugger(tabId, async () => {
       const coords =
         x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
-      await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-        type: 'mouseMoved',
-        button,
-        clickCount,
-        ...coords,
-      }, remainingBudget());
+      await sendDebuggerCommand(
+        tabId,
+        'Input.dispatchMouseEvent',
+        {
+          type: 'mouseMoved',
+          button,
+          clickCount,
+          ...coords,
+        },
+        remainingBudget()
+      );
       const pressBudget = remainingBudget();
       try {
-        await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-          type: 'mousePressed', button, clickCount, ...coords,
-        }, pressBudget);
+        await sendDebuggerCommand(
+          tabId,
+          'Input.dispatchMouseEvent',
+          {
+            type: 'mousePressed',
+            button,
+            clickCount,
+            ...coords,
+          },
+          pressBudget
+        );
       } finally {
         // A timed-out press is ambiguous. Always release that same pointer;
         // never begin a replacement click or leave a native button held down.
-        await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-          type: 'mouseReleased', button, clickCount, ...coords,
-        }, 2000);
+        await sendDebuggerCommand(
+          tabId,
+          'Input.dispatchMouseEvent',
+          {
+            type: 'mouseReleased',
+            button,
+            clickCount,
+            ...coords,
+          },
+          2000
+        );
       }
     });
   });
@@ -3104,24 +3168,41 @@ async function ensureDebugger(tabId, deadlineAt) {
     if (remaining <= 0) throw new Error('Debugger attachment deadline exceeded');
     return Math.min(fallback, remaining);
   };
-  await withTabOperationLock(tabId, async () => {
-    clearDebuggerDetachTimer(tabId);
-    const connectionPending = debuggerConnectionPromises.get(tabId);
-    if (connectionPending) {
-      await withTimeout(connectionPending.catch(() => undefined),
-        budget(DEBUGGER_CONNECTION_TIMEOUT_MS), 'Debugger connection is still settling');
-    }
-    if (state.attachedTabIds.has(tabId)) {
-      return;
-    }
-    // Attach to this tab independently — Chrome allows multiple tabs to have debuggers
-    // attached simultaneously, enabling concurrent automation across different tabs.
-    await attachDebugger(tabId, budget(DEBUGGER_CONNECTION_TIMEOUT_MS));
-    state.attachedTabIds.add(tabId);
-    state.lastAttachedTabId = tabId;
-    await sendDebuggerCommand(tabId, 'Runtime.enable', undefined, budget(DEBUGGER_COMMAND_TIMEOUT_MS));
-    await sendDebuggerCommand(tabId, 'Network.enable', undefined, budget(DEBUGGER_COMMAND_TIMEOUT_MS));
-  }, Number.isFinite(deadlineAt) ? budget(DEBUGGER_CONNECTION_TIMEOUT_MS) : undefined);
+  await withTabOperationLock(
+    tabId,
+    async () => {
+      clearDebuggerDetachTimer(tabId);
+      const connectionPending = debuggerConnectionPromises.get(tabId);
+      if (connectionPending) {
+        await withTimeout(
+          connectionPending.catch(() => undefined),
+          budget(DEBUGGER_CONNECTION_TIMEOUT_MS),
+          'Debugger connection is still settling'
+        );
+      }
+      if (state.attachedTabIds.has(tabId)) {
+        return;
+      }
+      // Attach to this tab independently — Chrome allows multiple tabs to have debuggers
+      // attached simultaneously, enabling concurrent automation across different tabs.
+      await attachDebugger(tabId, budget(DEBUGGER_CONNECTION_TIMEOUT_MS));
+      state.attachedTabIds.add(tabId);
+      state.lastAttachedTabId = tabId;
+      await sendDebuggerCommand(
+        tabId,
+        'Runtime.enable',
+        undefined,
+        budget(DEBUGGER_COMMAND_TIMEOUT_MS)
+      );
+      await sendDebuggerCommand(
+        tabId,
+        'Network.enable',
+        undefined,
+        budget(DEBUGGER_COMMAND_TIMEOUT_MS)
+      );
+    },
+    Number.isFinite(deadlineAt) ? budget(DEBUGGER_CONNECTION_TIMEOUT_MS) : undefined
+  );
 }
 
 async function handleAttach(message) {
@@ -3169,7 +3250,10 @@ async function handleExecuteScript(message) {
     // A caller may have timed out while another action owned this tab. Never
     // start its script later: the caller cannot safely determine its outcome.
     if (Date.now() >= deadlineAt) {
-      return { ok: false, error: 'Script expired while waiting for its tab; no action was started.' };
+      return {
+        ok: false,
+        error: 'Script expired while waiting for its tab; no action was started.',
+      };
     }
     return executeScriptWithFallback(tab.id, message.code);
   });
@@ -3622,8 +3706,10 @@ async function handleCaptureScreenshot(message) {
     }
   };
 
-  const readyForCapture = await waitForTabDebuggerIdle(tab.id,
-    Math.min(1000, screenshotWaitTimeoutMs));
+  const readyForCapture = await waitForTabDebuggerIdle(
+    tab.id,
+    Math.min(1000, screenshotWaitTimeoutMs)
+  );
   if (!readyForCapture) {
     return {
       ok: false,
@@ -3638,36 +3724,44 @@ async function handleCaptureScreenshot(message) {
   let captureError = 'CDP screenshot returned no image';
 
   try {
-    const result = await withTabDebuggerActionLock(tab.id, async () => {
-      try {
-        remainingBudget();
-        return await withDebugger(tab.id, async () => {
-          await sendDebuggerCommand(tab.id, 'Page.enable', undefined, remainingBudget());
-          return await captureDebuggerScreenshot(
+    const result = await withTabDebuggerActionLock(
+      tab.id,
+      async () => {
+        try {
+          remainingBudget();
+          return await withDebugger(
             tab.id,
-            {
-              format: 'jpeg',
-              quality: 82,
-              fromSurface,
-              captureBeyondViewport: false,
+            async () => {
+              await sendDebuggerCommand(tab.id, 'Page.enable', undefined, remainingBudget());
+              return await captureDebuggerScreenshot(
+                tab.id,
+                {
+                  format: 'jpeg',
+                  quality: 82,
+                  fromSurface,
+                  captureBeyondViewport: false,
+                },
+                remainingBudget
+              );
             },
-            remainingBudget
+            deadlineAt
           );
-        }, deadlineAt);
-      } catch (error) {
-        // Reset only this failed attachment while its action lane is still held.
-        // Never erase another in-flight operation's count or detach underneath it.
-        if ((debuggerActiveOperationCounts.get(tab.id) || 0) === 0) {
-          clearDebuggerDetachTimer(tab.id);
-          state.attachedTabIds.delete(tab.id);
-          await Promise.race([
-            detachDebugger(tab.id).catch(() => undefined),
-            new Promise(resolve => setTimeout(resolve, 1000)),
-          ]);
+        } catch (error) {
+          // Reset only this failed attachment while its action lane is still held.
+          // Never erase another in-flight operation's count or detach underneath it.
+          if ((debuggerActiveOperationCounts.get(tab.id) || 0) === 0) {
+            clearDebuggerDetachTimer(tab.id);
+            state.attachedTabIds.delete(tab.id);
+            await Promise.race([
+              detachDebugger(tab.id).catch(() => undefined),
+              new Promise(resolve => setTimeout(resolve, 1000)),
+            ]);
+          }
+          throw error;
         }
-        throw error;
-      }
-    }, remainingBudget());
+      },
+      remainingBudget()
+    );
     if (result && result.data) {
       return { ok: true, dataUrl: `data:image/jpeg;base64,${result.data}` };
     }
@@ -4760,9 +4854,15 @@ async function handleNativeMessage(message) {
 async function handleNativeExtensionReload(message) {
   const extensionId = chrome.runtime.id;
   const extensionVersion = chrome.runtime.getManifest()?.version || null;
-  if (message?.expectedExtensionId !== extensionId ||
-      typeof message?.expectedVersion !== 'string' || !message.expectedVersion.trim()) {
-    return { ok: false, error: 'Extension reload requires the exact extension identity and target version.' };
+  if (
+    message?.expectedExtensionId !== extensionId ||
+    typeof message?.expectedVersion !== 'string' ||
+    !message.expectedVersion.trim()
+  ) {
+    return {
+      ok: false,
+      error: 'Extension reload requires the exact extension identity and target version.',
+    };
   }
   if (extensionVersion === message.expectedVersion) {
     return { ok: true, reloadScheduled: false, extensionId, extensionVersion };
@@ -4770,9 +4870,13 @@ async function handleNativeExtensionReload(message) {
   const installType = await new Promise(resolve => {
     if (!chrome.management?.getSelf) return resolve(null);
     const timer = setTimeout(() => resolve(null), 1000);
-    chrome.management.getSelf(info => { clearTimeout(timer); resolve(info?.installType || null); });
+    chrome.management.getSelf(info => {
+      clearTimeout(timer);
+      resolve(info?.installType || null);
+    });
   });
-  if (!installType) return { ok: false, error: 'Cannot establish the extension installation type.' };
+  if (!installType)
+    return { ok: false, error: 'Cannot establish the extension installation type.' };
   if (installType !== 'development') {
     // Installed CRXs must download an update through Chrome's configured policy URL.
     // A runtime reload alone cannot replace the currently installed CRX bytes.
@@ -4784,7 +4888,11 @@ async function handleNativeExtensionReload(message) {
       });
     });
     if (update.status !== 'update_available' || update.version !== message.expectedVersion) {
-      return { ok: false, error: 'Chrome has not made the exact expected extension update available.', updateStatus: update.status };
+      return {
+        ok: false,
+        error: 'Chrome has not made the exact expected extension update available.',
+        updateStatus: update.status,
+      };
     }
   }
   // Acknowledge on the authenticated native channel before this worker disconnects.

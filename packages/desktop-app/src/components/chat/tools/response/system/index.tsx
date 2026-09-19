@@ -3348,7 +3348,7 @@ export const ViewTaskResponse = memo(({ isError, result, _meta }: ToolResponsePr
     <div className="space-y-1.5">
       <ToolPreviewHeader
         icon={hasError ? <XCircle size={12} /> : <Eye size={12} />}
-        title={hasError ? t('toolResponse.viewFailed') : 'View Task'}
+        title={hasError ? t('toolResponse.viewFailed') : 'Task details'}
         tone={hasError ? 'error' : 'default'}
       />
       {task && <TaskCard task={task} accent={hasError ? 'rose' : 'blue'} />}

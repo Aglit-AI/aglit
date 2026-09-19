@@ -33,6 +33,35 @@ import { resolveToolReason } from './utils/toolReason';
 
 const MAX_ANNOTATION_OFFSET_MS = 5000;
 
+const isDedicatedOutputSystemTool = (tool: ToolExecutionRecord): boolean => {
+  const normalizedToolId = normalizeToolIdentifier(tool.toolName ?? '');
+  if (normalizedToolId !== 'p1_system' && !normalizedToolId.startsWith('p1_system_')) {
+    return false;
+  }
+  const args =
+    tool.arguments && typeof tool.arguments === 'object'
+      ? (tool.arguments as Record<string, unknown>)
+      : null;
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const explicitAction =
+    typeof args?.action === 'string'
+      ? args.action.trim().toLowerCase()
+      : typeof metadata?.action === 'string'
+        ? metadata.action.trim().toLowerCase()
+        : '';
+  const action = explicitAction
+    ? explicitAction
+    : normalizedToolId.startsWith('p1_system_')
+      ? normalizedToolId.slice('p1_system_'.length)
+      : typeof args?.finalMessage === 'string' && args.finalMessage.trim().length > 0
+        ? 'respond_to_user'
+        : '';
+  return action === 'speak' || action === 'respond_to_user' || action === 'request_clarification';
+};
+
 const findAnnotationForTimestamp = (
   stream: LiveStream | null,
   targetTimestamp: number | null
@@ -417,7 +446,9 @@ export const AssistantReasoningTimeline = memo(
       const visibleFallbackTools = dedupeFallbackTools(
         fallbackCandidates.filter(
           (tool): tool is ToolExecutionRecord =>
-            Boolean(tool) && !isToolHiddenFromConversation(tool)
+            Boolean(tool) &&
+            !isToolHiddenFromConversation(tool) &&
+            !isDedicatedOutputSystemTool(tool)
         )
       );
       if (!visibleFallbackTools.length) {
@@ -510,7 +541,9 @@ export const AssistantReasoningTimeline = memo(
           ? dedupeFallbackTools(
               fallbackToolExecutions.filter(
                 (tool): tool is ToolExecutionRecord =>
-                  Boolean(tool) && !isToolHiddenFromConversation(tool)
+                  Boolean(tool) &&
+                  !isToolHiddenFromConversation(tool) &&
+                  !isDedicatedOutputSystemTool(tool)
               )
             )
           : [];
@@ -558,7 +591,9 @@ export const AssistantReasoningTimeline = memo(
         const tools = dedupeFallbackTools(
           [...explicitTools, ...fallbackTools].filter(
             (tool): tool is ToolExecutionRecord =>
-              Boolean(tool) && !isToolHiddenFromConversation(tool)
+              Boolean(tool) &&
+              !isToolHiddenFromConversation(tool) &&
+              !isDedicatedOutputSystemTool(tool)
           )
         );
 

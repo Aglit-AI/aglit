@@ -8,6 +8,7 @@ const readyState = {
   canRequestOlderHistory: true,
   isLoadingOlderHistory: false,
   isRequestPending: false,
+  isScrollingTowardStart: true,
 };
 
 describe('shouldRequestOlderTimelineHistory', () => {
@@ -35,6 +36,16 @@ describe('shouldRequestOlderTimelineHistory', () => {
     ).toBe(false);
   });
 
+  it('does not paginate again merely because the viewport remains at the top', () => {
+    expect(
+      shouldRequestOlderTimelineHistory({
+        ...readyState,
+        scrollTop: 0,
+        isScrollingTowardStart: false,
+      })
+    ).toBe(false);
+  });
+
   it('paginates again at the top after an older page finishes', () => {
     expect(
       shouldRequestOlderTimelineHistory({
@@ -52,6 +63,7 @@ describe('shouldRequestOlderTimelineHistory', () => {
     ['when requests are disabled', { canRequestOlderHistory: false }],
     ['while an older page is loading', { isLoadingOlderHistory: true }],
     ['while an older request is pending', { isRequestPending: true }],
+    ['while scrolling away from the start', { isScrollingTowardStart: false }],
   ])('does not paginate %s', (_label, override) => {
     expect(shouldRequestOlderTimelineHistory({ ...readyState, ...override })).toBe(false);
   });

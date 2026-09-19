@@ -107,10 +107,10 @@ export function TaskAssignmentPreview({
       : undefined;
   return (
     <div
-      className="flex items-start gap-2 rounded-lg border border-border bg-muted/20 p-3 text-sm text-foreground"
+      className="flex items-start gap-1.5 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-relaxed text-foreground"
       data-task-assignment-preview
     >
-      <GitBranch size={16} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
+      <GitBranch size={12} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
       <div className="min-w-0 break-words">
         <span>
           {update
@@ -161,7 +161,7 @@ export function TaskAssignmentPreview({
                 mode: 'text',
               });
             }}
-            className="ml-2 underline underline-offset-2"
+            className="ml-1.5 font-medium underline underline-offset-2"
           >
             Open task chat
           </a>

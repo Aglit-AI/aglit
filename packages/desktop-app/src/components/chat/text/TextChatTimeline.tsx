@@ -3477,11 +3477,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [displayItems, isAtBottom, scrollToTimelineEnd]);
 
   const didInitialScrollRef = useRef(false);
-  const [initialViewportReady, setInitialViewportReady] = useState(false);
 
   useEffect(() => {
     didInitialScrollRef.current = false;
-    setInitialViewportReady(false);
   }, [session.id, sessionId]);
 
   useEffect(() => {
@@ -3499,7 +3497,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
     const markInitialViewportReady = () => {
       setIsAtBottom(true);
-      setInitialViewportReady(true);
     };
 
     const scheduleScroll = (remainingFrames: number) => {
@@ -3702,36 +3699,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     sessionId,
     trackTimelineEvent,
   ]);
-  useEffect(() => {
-    if (!initialViewportReady) {
-      return;
-    }
-    const container = scrollContainerRef.current;
-    if (!container) {
-      return;
-    }
-    if (
-      shouldRequestOlderTimelineHistory({
-        allowRequest: true,
-        scrollTop: container.scrollTop,
-        triggerOffset: TIMELINE_OLDER_HISTORY_TRIGGER_PX,
-        hasOlderHistory: effectiveHasOlderHistory,
-        canRequestOlderHistory,
-        isLoadingOlderHistory: effectiveLoadingOlderHistory,
-        isRequestPending: olderHistoryLoadPendingRef.current,
-        isAtBottom: isAtBottomRef.current,
-      })
-    ) {
-      olderHistoryLoadPendingRef.current = true;
-      void handleLoadOlderHistory();
-    }
-  }, [
-    canRequestOlderHistory,
-    effectiveHasOlderHistory,
-    effectiveLoadingOlderHistory,
-    handleLoadOlderHistory,
-    initialViewportReady,
-  ]);
   const handleStreamPreviewOpen = useCallback(
     (streamId: string, frameTimestamp?: number | null) => {
       if (!streamId) {
@@ -3773,9 +3740,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         return;
       }
 
+      let previousScrollTop = node.scrollTop;
       const updateScrollState = (allowOlderHistoryRequest = false) => {
+        const currentScrollTop = node.scrollTop;
+        const isScrollingTowardStart = currentScrollTop < previousScrollTop;
+        previousScrollTop = currentScrollTop;
         const threshold = 200;
-        const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+        const distanceFromBottom = node.scrollHeight - currentScrollTop - node.clientHeight;
         const nextIsAtBottom = distanceFromBottom <= threshold;
         if (isAtBottomRef.current !== nextIsAtBottom) {
           isAtBottomRef.current = nextIsAtBottom;
@@ -3785,13 +3756,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         if (
           shouldRequestOlderTimelineHistory({
             allowRequest: allowOlderHistoryRequest,
-            scrollTop: node.scrollTop,
+            scrollTop: currentScrollTop,
             triggerOffset: TIMELINE_OLDER_HISTORY_TRIGGER_PX,
             hasOlderHistory: effectiveHasOlderHistory,
             canRequestOlderHistory,
             isLoadingOlderHistory: effectiveLoadingOlderHistory,
             isRequestPending: olderHistoryLoadPendingRef.current,
             isAtBottom: nextIsAtBottom,
+            isScrollingTowardStart,
           })
         ) {
           olderHistoryLoadPendingRef.current = true;

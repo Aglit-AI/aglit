@@ -4,7 +4,12 @@ import { createRoot } from 'react-dom/client';
 
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { CreateOrUpdateTaskRequest, ExecuteToolsRequest, InitializeTaskRequest } from './index';
+import {
+  CreateOrUpdateTaskRequest,
+  ExecuteToolsRequest,
+  InitializeTaskRequest,
+  ViewTaskRequest,
+} from './index';
 
 jest.mock('@/i18n', () => ({
   useTypedTranslation: () => ({
@@ -121,6 +126,21 @@ describe('CreateOrUpdateTaskRequest', () => {
     expect(host.textContent).toContain('tasks');
     expect(host.textContent).toContain('Exact task filterTASK-123');
     expect(host.textContent).not.toContain('Check Existing Tasks');
+
+    await cleanup();
+  });
+});
+
+describe('ViewTaskRequest', () => {
+  it('describes the read and shows the canonical task target compactly', async () => {
+    const { host, cleanup } = await renderRequest(
+      <ViewTaskRequest args={{ action: 'get', task_id: 'AGLE-42' }} />
+    );
+
+    expect(host.textContent).toContain('Get task details');
+    expect(host.textContent).toContain('Task:');
+    expect(host.textContent).toContain('AGLE-42');
+    expect(host.textContent).not.toContain('Action');
 
     await cleanup();
   });

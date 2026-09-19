@@ -2015,9 +2015,11 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
       };
     }
 
-    // Preserve the last rendered snapshot, but do not download/decode session assets for a
-    // background tab. Visibility becoming active reruns this effect and resumes the request.
-    if (!isDocumentVisible) {
+    // Preserve an already rendered snapshot without refreshing it in a background tab. An image
+    // that has never rendered must still be requested: tool dialogs and stream thumbnails are
+    // intentionally created in background tabs, and otherwise remain blank until the whole tab is
+    // foregrounded (which may never happen).
+    if (!isDocumentVisible && lastGoodSrcRef.current) {
       return () => {
         if (retryTimeout !== null) {
           window.clearTimeout(retryTimeout);

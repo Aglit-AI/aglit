@@ -47,6 +47,8 @@ import {
   FileDeletePreview,
   FileUpdatePreview,
   FileWritePreview,
+  TerminalActionTimelinePreview,
+  TerminalSessionListPreview,
   TerminalSnapshotPreview,
   getLanguageFromPath,
 } from './tool-previews';
@@ -1265,6 +1267,53 @@ function FormattedToolRequestAndResponseComponent({
           emptyWhenNoContent={isTimelinePreview && action === 'open'}
         />
       );
+      const idCandidates = [
+        resultRecord?.terminalIds,
+        componentPreviewMeta?.terminalIds,
+        meta?.terminalIds,
+      ];
+      const terminalIds =
+        idCandidates
+          .find(Array.isArray)
+          ?.filter(
+            (value): value is string => typeof value === 'string' && value.trim().length > 0
+          ) ?? [];
+      const terminalStreams = effectiveLiveStreams.filter(isTerminalStream);
+      const listedTerminalIds =
+        terminalIds.length > 0
+          ? terminalIds
+          : terminalStreams
+              .map(stream => stream.streamId)
+              .filter((value): value is string => Boolean(value));
+      const terminalSessions = listedTerminalIds.map(id => {
+        const stream = terminalStreams.find(candidate => candidate.streamId === id);
+        return {
+          id,
+          name: stream
+            ? deriveStreamTitle(stream.appName, stream.windowName, stream.tabName)
+            : 'Terminal',
+        };
+      });
+      const renderTerminalSessionList = () => (
+        <TerminalSessionListPreview sessions={terminalSessions} />
+      );
+
+      if (isTimelinePreview) {
+        if (action === 'list' && showResponse) {
+          return renderTerminalSessionList();
+        }
+        return (
+          <TerminalActionTimelinePreview
+            action={action}
+            command={executedCommand}
+            content={terminalOutput}
+            terminalId={terminalWindowId}
+            sessions={terminalSessions}
+            isError={execution.isError}
+            isResponse={showResponse}
+          />
+        );
+      }
 
       switch (action) {
         case 'open':
@@ -1298,6 +1347,10 @@ function FormattedToolRequestAndResponseComponent({
           }
           return <CloseTerminalRequest args={args} />;
         case 'list':
+          if (showResponse) {
+            return renderTerminalSessionList();
+          }
+          return <ViewTerminalRequest args={args} />;
         default: {
           if (showResponse) {
             return renderTerminalPreview(meta?.commandCount as number | undefined);

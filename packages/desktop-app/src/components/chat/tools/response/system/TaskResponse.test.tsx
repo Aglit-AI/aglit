@@ -200,6 +200,7 @@ it('shows the public task ID in task details without showing the linked session 
       }}
     />
   );
+  expect(markup).toContain('Task details');
   expect(markup).toContain('>AGLE-42</a>');
   expect(markup).not.toContain('internal-session');
 });

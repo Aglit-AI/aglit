@@ -1932,7 +1932,7 @@ export const CompareAgentVersionsRequest = memo(({ args }: ToolRequestProps) => 
 CompareAgentVersionsRequest.displayName = 'CompareAgentVersionsRequest';
 
 // Task management
-export const CreateOrUpdateTaskRequest = memo(({ args, _meta }: ToolRequestProps) => {
+export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   const taskId = args.taskId as string | undefined;
@@ -1954,18 +1954,51 @@ export const CreateOrUpdateTaskRequest = memo(({ args, _meta }: ToolRequestProps
     typeof args.session_id === 'string' ? args.session_id : (args.sessionId as string | undefined);
   const triggerJson = formatJsonBlock(trigger, 1000);
   const sequenceJson = formatJsonBlock(sequence, 1000);
+  if (action === 'continue') {
+    return (
+      <div className="space-y-1.5">
+        <RequestHeader icon={<Search size={12} />} title="Search Existing Tasks" />
+        {(objective || (categories && categories.length > 0)) && (
+          <div className="space-y-1 rounded-md border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px]">
+            <div className="font-medium text-muted-foreground">Search terms</div>
+            {objective ? (
+              <div className="line-clamp-3 whitespace-pre-wrap text-foreground">{objective}</div>
+            ) : null}
+            {categories && categories.length > 0 ? (
+              <div className="flex flex-wrap gap-1">
+                {categories.map(category => (
+                  <span
+                    key={category as string}
+                    className="rounded border border-border/70 bg-background/70 px-1.5 py-0.5 text-[9px] text-muted-foreground"
+                  >
+                    {String(category)}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        )}
+        {followUp && followUp !== objective ? (
+          <KeyValueRow label="Follow-up message" value={followUp} />
+        ) : null}
+        <KeyValueGrid
+          rows={[
+            { label: 'Exact task filter', value: continuationTaskId, mono: true },
+            { label: 'Exact session filter', value: continuationSessionId, mono: true },
+          ]}
+        />
+      </div>
+    );
+  }
   const title =
     action === 'create_ephemeral_browser_link_task' ||
     action === 'create_ephemeral_native_link_task'
       ? 'Create Link Task'
-      : action === 'continue'
-        ? (typeof _meta?.actionLabel === 'string' && _meta.actionLabel.trim()) ||
-          t('toolRequest.updateTask')
-        : action === 'clone'
-          ? t('toolRequest.cloneTask')
-          : taskId
-            ? t('toolRequest.updateTask')
-            : t('toolRequest.createTask');
+      : action === 'clone'
+        ? t('toolRequest.cloneTask')
+        : taskId
+          ? t('toolRequest.updateTask')
+          : t('toolRequest.createTask');
   return (
     <div className="space-y-3 rounded-lg border border-border/70 bg-muted/25 p-3 text-foreground">
       <div className="flex flex-wrap items-center gap-2 text-foreground">
@@ -2128,22 +2161,12 @@ export const ListTasksRequest = memo(({ args }: ToolRequestProps) => {
 ListTasksRequest.displayName = 'ListTasksRequest';
 
 export const ViewTaskRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const action = args.action as string | undefined;
-  const taskId = args.taskId as string | undefined;
+  const taskId = (args.task_id as string | undefined) ?? (args.taskId as string | undefined);
+  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
-    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
-      <div className="flex items-center gap-2 text-slate-200">
-        <Eye size={14} className="text-blue-400" />
-        <span className="font-medium text-sm">{t('toolRequest.viewTask')}</span>
-      </div>
-      {taskId && (
-        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
-          {taskId}
-        </div>
-      )}
-      <KeyValueGrid rows={[{ label: t('toolRequest.labels.action'), value: action }]} />
-    </div>
+    <BaseRequestPreview icon={<Eye size={12} />} title="Get task details" reason={reason}>
+      <KeyValueRow label="Task" value={taskId} mono />
+    </BaseRequestPreview>
   );
 });
 ViewTaskRequest.displayName = 'ViewTaskRequest';

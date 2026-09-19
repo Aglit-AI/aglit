@@ -10,13 +10,24 @@ export function useVisibleFilePreviewExecution(
   enabled: boolean
 ) {
   const previewRef = useRef<HTMLDivElement>(null);
-  const [hydrated, setHydrated] = useState<{ key: string; execution: ToolExecutionRecord } | null>(null);
+  const [hydrated, setHydrated] = useState<{ key: string; execution: ToolExecutionRecord } | null>(
+    null
+  );
   const agentId = typeof execution.metadata?.agentId === 'string' ? execution.metadata.agentId : '';
   const id = execution.id;
   const key = JSON.stringify([agentId, sessionId, id]);
   const action = execution.arguments?.action;
-  const needsResult = enabled && execution.toolName === 'p1_file' &&
-    (action === 'update' || action === 'patch' || action === 'revert') &&
+  const toolName = execution.toolName ?? execution.toolId;
+  const needsResult =
+    enabled &&
+    (toolName === 'p1_file' || toolName === 'p1_file_view' || toolName === 'p1_file_read') &&
+    (action === 'view' ||
+      action === 'read' ||
+      action === 'update' ||
+      action === 'patch' ||
+      action === 'revert' ||
+      toolName === 'p1_file_view' ||
+      toolName === 'p1_file_read') &&
     execution.result == null;
 
   useEffect(() => {
@@ -33,19 +44,24 @@ export function useVisibleFilePreviewExecution(
       try {
         const { p1_chatTools } = await import('../../generated/tool-client');
         if (disposed) return;
-        const response = await p1_chatTools.chat({
-          action: 'get',
-          session_id: sessionId,
-          agent_id: agentId,
-          include_messages: false,
-          include_tool_executions: true,
-          include_full_tool_data: true,
-          tool_execution_limit: 1,
-          tool_execution_offset: tools.length - 1 - index,
-        }, 'UI: Hydrate visible file preview', { agentId: 'root-agent', sessionId });
-        const conversation = response.data && typeof response.data === 'object'
-          ? (response.data as { conversation?: SessionConversation }).conversation
-          : undefined;
+        const response = await p1_chatTools.chat(
+          {
+            action: 'get',
+            session_id: sessionId,
+            agent_id: agentId,
+            include_messages: false,
+            include_tool_executions: true,
+            include_full_tool_data: true,
+            tool_execution_limit: 1,
+            tool_execution_offset: tools.length - 1 - index,
+          },
+          'UI: Hydrate visible file preview',
+          { agentId: 'root-agent', sessionId }
+        );
+        const conversation =
+          response.data && typeof response.data === 'object'
+            ? (response.data as { conversation?: SessionConversation }).conversation
+            : undefined;
         const full = conversation?.toolExecutions?.find(tool => tool.id === id);
         if (!disposed && response.success && full && full.result != null) {
           setHydrated({ key, execution: full });
@@ -56,7 +72,9 @@ export function useVisibleFilePreviewExecution(
     };
     if (typeof IntersectionObserver === 'undefined') {
       void hydrate();
-      return () => { disposed = true; };
+      return () => {
+        disposed = true;
+      };
     }
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) {
@@ -65,7 +83,10 @@ export function useVisibleFilePreviewExecution(
       }
     });
     observer.observe(previewRef.current);
-    return () => { disposed = true; observer.disconnect(); };
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
   }, [agentId, execution.timestamp, id, key, needsResult, sessionId]);
 
   return {

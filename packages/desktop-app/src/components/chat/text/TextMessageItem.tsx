@@ -89,7 +89,6 @@ const toTimestampValue = (value: Date | string | number | undefined): number | n
   return null;
 };
 
-const TOOL_PREVIEW_MIN_VISIBLE_MS = 3000;
 const FILE_VIEW_TOOL_IDS = new Set(['p1_file_view', 'p1_file_read']);
 
 const getRecord = (value: unknown): Record<string, unknown> | null =>
@@ -983,6 +982,7 @@ export const MessageItem = memo(function MessageItem({
       if (
         candidate &&
         !isTaskAssignment(candidate) &&
+        !isWaitPreviewExecution(candidate) &&
         (!isFinalMessage || isPersistentFilePreviewExecution(candidate)) &&
         hasMeaningfulInlineFormattedPreview(candidate)
       ) {
@@ -1000,40 +1000,39 @@ export const MessageItem = memo(function MessageItem({
     rawFormattedPreviewTool
   );
   const formattedPreviewKeyRef = useRef<string | null>(rawFormattedPreviewToolKey);
-  const retainedWaitPreview = useMemo(() => {
-    if (!isWaitPreviewExecution(formattedPreviewTool)) return null;
-    const index = toolPillDisplayTargets.findIndex(
-      tool =>
-        resolveToolExecutionKey(tool, 'formatted-preview') ===
-        resolveToolExecutionKey(formattedPreviewTool!, 'formatted-preview')
-    );
-    for (let previous = index - 1; previous >= 0; previous -= 1) {
-      const tool = toolPillDisplayTargets[previous];
-      if (
-        !isTaskAssignment(tool) &&
-        !isWaitPreviewExecution(tool) &&
-        hasMeaningfulInlineFormattedPreview(tool)
-      )
-        return tool;
-    }
-    return null;
-  }, [formattedPreviewTool, toolPillDisplayTargets]);
-  const formattedPreviewShownAtRef = useRef<number>(rawFormattedPreviewToolKey ? Date.now() : 0);
+  const hasWaitPreviewTarget = toolPillDisplayTargets.some(isWaitPreviewExecution);
   const userPinnedPreviewKeyRef = useRef<string | null>(null);
+  const userPinnedAtLatestPreviewKeyRef = useRef<string | null>(null);
 
-  const showToolPreviewInTimeline = useCallback((tool: ToolExecutionRecord) => {
-    if (!hasMeaningfulInlineFormattedPreview(tool)) {
-      return;
-    }
-    const key = resolveToolExecutionKey(tool, 'formatted-preview');
-    userPinnedPreviewKeyRef.current = key;
-    formattedPreviewKeyRef.current = key;
-    formattedPreviewShownAtRef.current = Date.now();
-    setFormattedPreviewTool(tool);
-  }, []);
+  const showToolPreviewInTimeline = useCallback(
+    (tool: ToolExecutionRecord) => {
+      if (isWaitPreviewExecution(tool) || !hasMeaningfulInlineFormattedPreview(tool)) {
+        return;
+      }
+      const key = resolveToolExecutionKey(tool, 'formatted-preview');
+      userPinnedPreviewKeyRef.current = key;
+      userPinnedAtLatestPreviewKeyRef.current = rawFormattedPreviewToolKey;
+      formattedPreviewKeyRef.current = key;
+      setFormattedPreviewTool(tool);
+    },
+    [rawFormattedPreviewToolKey]
+  );
 
   useEffect(() => {
-    const pinnedKey = userPinnedPreviewKeyRef.current;
+    if (
+      !rawFormattedPreviewTool &&
+      hasWaitPreviewTarget &&
+      formattedPreviewTool &&
+      !isWaitPreviewExecution(formattedPreviewTool)
+    ) {
+      return;
+    }
+    let pinnedKey = userPinnedPreviewKeyRef.current;
+    if (pinnedKey && userPinnedAtLatestPreviewKeyRef.current !== rawFormattedPreviewToolKey) {
+      userPinnedPreviewKeyRef.current = null;
+      userPinnedAtLatestPreviewKeyRef.current = null;
+      pinnedKey = null;
+    }
     if (pinnedKey) {
       const pinnedTool = toolPillDisplayTargets.find(
         tool => resolveToolExecutionKey(tool, 'formatted-preview') === pinnedKey
@@ -1044,6 +1043,7 @@ export const MessageItem = memo(function MessageItem({
         return;
       }
       userPinnedPreviewKeyRef.current = null;
+      userPinnedAtLatestPreviewKeyRef.current = null;
     }
 
     const currentKey = formattedPreviewKeyRef.current;
@@ -1054,33 +1054,17 @@ export const MessageItem = memo(function MessageItem({
       return;
     }
 
-    const now = Date.now();
-    const shownAt = formattedPreviewShownAtRef.current;
-    const hasVisiblePreview = Boolean(currentKey);
-    const elapsed = shownAt > 0 ? now - shownAt : TOOL_PREVIEW_MIN_VISIBLE_MS;
-    const delay =
-      hasVisiblePreview && elapsed < TOOL_PREVIEW_MIN_VISIBLE_MS
-        ? TOOL_PREVIEW_MIN_VISIBLE_MS - elapsed
-        : 0;
-
-    const applyPreview = () => {
-      formattedPreviewKeyRef.current = rawFormattedPreviewToolKey;
-      formattedPreviewShownAtRef.current = rawFormattedPreviewToolKey ? Date.now() : 0;
-      setFormattedPreviewTool(previous =>
-        previous === rawFormattedPreviewTool ? previous : rawFormattedPreviewTool
-      );
-    };
-
-    if (delay <= 0) {
-      applyPreview();
-      return;
-    }
-
-    const timeout = window.setTimeout(applyPreview, delay);
-    return () => {
-      window.clearTimeout(timeout);
-    };
-  }, [rawFormattedPreviewTool, rawFormattedPreviewToolKey, toolPillDisplayTargets]);
+    formattedPreviewKeyRef.current = rawFormattedPreviewToolKey;
+    setFormattedPreviewTool(previous =>
+      previous === rawFormattedPreviewTool ? previous : rawFormattedPreviewTool
+    );
+  }, [
+    formattedPreviewTool,
+    hasWaitPreviewTarget,
+    rawFormattedPreviewTool,
+    rawFormattedPreviewToolKey,
+    toolPillDisplayTargets,
+  ]);
 
   useEffect(() => {
     const container = toolScrollContainerRef.current;
@@ -1465,8 +1449,7 @@ export const MessageItem = memo(function MessageItem({
                     })}
                   </div>
                 ) : null}
-                {formattedPreviewTool &&
-                (!isWaitPreviewExecution(formattedPreviewTool) || retainedWaitPreview) ? (
+                {formattedPreviewTool && !isWaitPreviewExecution(formattedPreviewTool) ? (
                   <div
                     data-prevent-assistant-dialog
                     data-timeline-tool-preview-card
@@ -1474,7 +1457,7 @@ export const MessageItem = memo(function MessageItem({
                   >
                     <TimelineToolPreviewProvider>
                       <FormattedToolRequestAndResponse
-                        execution={retainedWaitPreview ?? formattedPreviewTool}
+                        execution={formattedPreviewTool}
                         showRequest={true}
                         showResponse={true}
                         sessionId={session.id}

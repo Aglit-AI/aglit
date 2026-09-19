@@ -101,6 +101,15 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('Debug repro bar');
     expect(prompt).toContain('Capture that repro as an image or a video');
     expect(prompt).toContain(
+      'Create short imperative todos with p1_todo before the first work/inspection tool call'
+    );
+    expect(prompt).toContain(
+      'For app/site work, make the visit or live reproduction an explicit first todo'
+    );
+    expect(prompt).toContain(
+      'include a distinct discovery todo such as "Find the affected component"'
+    );
+    expect(prompt).toContain(
       'record a video of the issue and identify the exact frame that shows it'
     );
     expect(prompt).toContain('WINDOWS/Iris stream repair gate');

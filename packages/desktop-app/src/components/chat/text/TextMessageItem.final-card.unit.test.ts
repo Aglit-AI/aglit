@@ -27,7 +27,15 @@ describe('assistant final response card presentation', () => {
 
   it('pins a clicked tool pill onto the shared timeline request and response card', () => {
     expect(source).toContain('userPinnedPreviewKeyRef');
+    expect(source).toContain('userPinnedAtLatestPreviewKeyRef');
     expect(source).toContain('showToolPreviewInTimeline(clickedTool)');
+    expect(source).not.toContain('TOOL_PREVIEW_MIN_VISIBLE_MS');
+  });
+
+  it('keeps the last meaningful preview when a wait execution finishes', () => {
+    expect(source).toContain('!isWaitPreviewExecution(candidate)');
+    expect(source).toContain('hasWaitPreviewTarget');
+    expect(source).not.toContain('retainedWaitPreview');
   });
 
   it('limits markdown rendering to assistant model cards', () => {

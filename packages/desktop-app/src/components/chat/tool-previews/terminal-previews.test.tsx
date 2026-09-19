@@ -2,7 +2,11 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
 import { TimelineToolPreviewProvider } from './TimelineToolPreviewContext';
-import { TerminalSnapshotPreview } from './terminal-previews';
+import {
+  TerminalActionTimelinePreview,
+  TerminalSessionListPreview,
+  TerminalSnapshotPreview,
+} from './terminal-previews';
 
 jest.mock('@/i18n', () => ({
   useTypedTranslation: () => ({ t: (key: string) => key }),
@@ -64,20 +68,67 @@ describe('TerminalSnapshotPreview', () => {
     const { host, root } = render('command completed');
 
     expect(host.textContent).toContain('command completed');
-    expect(host.querySelector('[data-testid="terminal-compact-preview-content"]')).not.toBeNull();
+    expect(host.querySelector('pre')).not.toBeNull();
+    expect(host.querySelector('[data-testid="terminal-compact-preview-content"]')).toBeNull();
 
     root.unmount();
   });
 
-  it('preserves terminal type and executed command in the standard terminal header', () => {
+  it('renders timeline commands and output without mounting a mini terminal', () => {
     const { host, root } = render('command completed', 'pnpm test --runInBand');
 
-    expect(
-      host
-        .querySelector('[data-testid="terminal-compact-preview-content"]')
-        ?.getAttribute('data-terminal-header-title')
-    ).toBe('toolPreviews.terminal.snapshot · pnpm test --runInBand');
+    expect(host.textContent).toContain('$ pnpm test --runInBand');
+    expect(host.textContent).toContain('command completed');
+    expect(host.querySelector('[data-testid="terminal-compact-preview-content"]')).toBeNull();
 
+    root.unmount();
+  });
+});
+
+describe('TerminalSessionListPreview', () => {
+  it('renders terminal streams as horizontally scrollable native cards without terminal chrome', () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    flushSync(() => {
+      root.render(
+        <TerminalSessionListPreview
+          sessions={[
+            { id: 'terminal-1', name: 'Build watcher' },
+            { id: 'terminal-2', name: 'Test runner' },
+          ]}
+        />
+      );
+    });
+
+    expect(host.textContent).toContain('Build watcher');
+    expect(host.textContent).toContain('Test runner');
+    expect(host.querySelector('.overflow-x-auto')).not.toBeNull();
+    expect(host.querySelectorAll('.snap-start')).toHaveLength(2);
+    expect(host.querySelector('[data-testid="terminal-compact-preview-content"]')).toBeNull();
+    expect(host.querySelector('.bg-black')).toBeNull();
+    root.unmount();
+  });
+});
+
+describe('TerminalActionTimelinePreview', () => {
+  it('uses one neutral request and result box without a terminal or frame renderer', () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    flushSync(() => {
+      root.render(
+        <TerminalActionTimelinePreview
+          action="type"
+          command="pnpm test"
+          content="17 tests passed"
+          isResponse
+        />
+      );
+    });
+
+    expect(host.textContent).toContain('$ pnpm test');
+    expect(host.textContent).toContain('17 tests passed');
+    expect(host.querySelector('[data-testid="terminal-compact-preview-content"]')).toBeNull();
+    expect(host.querySelector('.bg-black')).toBeNull();
     root.unmount();
   });
 });

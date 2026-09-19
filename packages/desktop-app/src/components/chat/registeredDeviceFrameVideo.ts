@@ -85,6 +85,7 @@ export async function createRegisteredFrameVideo(
   target: RegisteredDeviceCaptureTarget,
   controller: AbortController
 ): Promise<{ mediaStream: MediaStream; cleanup: () => void }> {
+  console.info('[RegisteredDeviceCapture] Starting authenticated frame fallback');
   const firstFrame = await fetchRegisteredFrame(target, controller.signal);
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, firstFrame.width);
@@ -97,6 +98,7 @@ export async function createRegisteredFrameVideo(
   }
 
   context.drawImage(firstFrame, 0, 0, canvas.width, canvas.height);
+  console.info('[RegisteredDeviceCapture] Published first authenticated frame');
   firstFrame.close();
 
   let mediaStream = canvas.captureStream(0);

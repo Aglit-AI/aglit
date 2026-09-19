@@ -747,6 +747,57 @@ describe('Codex native stale invocation recovery', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('recovers an interrupted tracked chat that has a task id but no durable run', async () => {
+    const sessionId = 'tracked-chat-without-durable-run';
+    const sessionPath = path.join(tempHome, 'agents', 'aglit-agle-agent', 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({
+        agentId: 'aglit-agle-agent',
+        taskId: 'tracking-task-only',
+        providerSettings: { chatModel: 'smart-auto' },
+        updatedAt: new Date().toISOString(),
+      }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(sessionPath, 'todo-list.json'),
+      JSON.stringify({
+        items: [{ id: 'todo-1', status: 'pending', content: 'Finish tracked chat work' }],
+      }),
+      'utf8'
+    );
+    writeUserTimeline(sessionPath);
+    fs.writeFileSync(
+      path.join(sessionPath, 'codex-cli.log'),
+      '{"type":"thread.started","thread_id":"aaaaaaaa-2222-3333-4444-bbbbbbbbbbbb"}\n',
+      'utf8'
+    );
+
+    const stream = createStartedStream();
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: stream,
+    } as unknown as Response);
+
+    const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
+
+    expect(await recoverStaleCodexProviderInvocations()).toEqual({
+      attempted: 1,
+      nativeStarted: 1,
+      fallbackStarted: 0,
+      failed: 0,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(
+      String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body)
+    ) as Record<string, unknown>;
+    expect(body.sessionId).toBe(sessionId);
+    expect(body.codexResumeSessionId).toBe('aaaaaaaa-2222-3333-4444-bbbbbbbbbbbb');
+  }, 30_000);
+
   it('does not restart stale Codex sessions when the provider auth token is expired', async () => {
     const sessionId = 'session-auth-expired';
     const sessionPath = path.join(tempHome, 'sessions', sessionId);

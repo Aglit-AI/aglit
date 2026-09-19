@@ -4781,13 +4781,22 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
       if (!agentId) {
         await assertTargetGeneration();
-        // Agent roster HTTP was retired. Use the same configured workspace service
-        // as agent management; the candidate's authenticated tool execution still
-        // authorizes the selected employee and verifies its own generation.
+        // Agent roster HTTP was retired. Restrict workspace resources to agents that
+        // are actually persisted for this runtime; bundled resources can include
+        // code-only employees that AgentManagement cannot execute yet.
+        const storedAgents =
+          (await this.storageManager.get<Array<{ id?: string }>>('agents', 'list')) ?? [];
+        const storedAgentIds = new Set(
+          storedAgents
+            .map(agent => (typeof agent?.id === 'string' ? agent.id.trim() : ''))
+            .filter(Boolean)
+        );
         const snapshot = await getManagedResourcesSnapshot(this.storageManager);
         agentId = selectDeployCanaryAgent({
           success: true,
-          agents: snapshot.agents.map(entry => entry.agent),
+          agents: snapshot.agents
+            .map(entry => entry.agent)
+            .filter(agent => storedAgentIds.has(agent.id)),
         });
         await assertTargetGeneration();
       }
