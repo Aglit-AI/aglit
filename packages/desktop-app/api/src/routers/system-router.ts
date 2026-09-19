@@ -196,6 +196,7 @@ const getChromeExtensionPathCandidates = (): string[] => {
       : []),
     ...(process.platform === 'win32' ? windowsCandidates : []),
     path.join(installRoot, 'Contents', 'Resources', CHROME_EXTENSION_FOLDER_NAME),
+    ...PathManager.getBundledResourceCandidates(CHROME_EXTENSION_FOLDER_NAME),
     extensionFolder,
     extensionDesktopFolder,
     path.join(installRoot, CHROME_EXTENSION_FOLDER_NAME),
