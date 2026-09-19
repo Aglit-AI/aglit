@@ -3,6 +3,8 @@ import * as net from 'net';
 import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { BrowserProfile, BrowserProfileService } from '../../../profile/browser-profile-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
+import { getPreparedChromeExtensionLoadArgs } from '../../../deploy/managed-chrome-extension';
+import { PathManager } from '../../../../utils/path-manager';
 import { BrowserSession, ConsoleLogEntry, NetworkLogEntry } from './types';
 
 export class BrowserSessionManager {
@@ -380,6 +382,7 @@ export class BrowserSessionManager {
         '--disable-background-timer-throttling',
         '--disable-backgrounding-occluded-windows',
         '--disable-renderer-backgrounding',
+        ...getPreparedChromeExtensionLoadArgs(PathManager.getUserDataPath()),
         // REMOVED session-breaking flags:
         // --no-first-run (can interfere with session initialization)
         // --no-default-browser-check (safe to remove)
