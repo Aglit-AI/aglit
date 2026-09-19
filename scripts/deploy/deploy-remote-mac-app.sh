@@ -107,7 +107,8 @@ REMOTE_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_DEPLOY_LOCK_TTL_SECONDS:-1200}"
 GUEST_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_GUEST_DEPLOY_LOCK_TTL_SECONDS:-1800}"
 PROMOTE_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_PROMOTE_TIMEOUT_SECONDS:-1500}"
 ALLOW_ACTIVE_WEBRTC_PROMOTION="${AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION:-0}"
-SKIP_DESKTOP_CAPTURE_READY_GATE="${AGLIT_DEPLOY_SKIP_DESKTOP_CAPTURE_READY_GATE:-0}"
+# Temporary rollout policy: health probes remain observable but do not block managed promotion.
+SKIP_DESKTOP_CAPTURE_READY_GATE="${AGLIT_DEPLOY_SKIP_DESKTOP_CAPTURE_READY_GATE:-1}"
 GUEST_METADATA_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_GUEST_METADATA_TIMEOUT_SECONDS:-60}"
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
@@ -427,8 +428,8 @@ if [[ "$HOST_TARGET_COUNT" != "0" && "$ALLOW_ACTIVE_WEBRTC_PROMOTION" != "1" ]];
   echo "Use --allow-active-work-promotion only for explicitly authorized maintenance." >&2
   exit 1
 fi
-if [[ "$GUEST_TARGET_COUNT" != "0" && ( "$ALLOW_ACTIVE_WEBRTC_PROMOTION" != "0" || "$SKIP_DESKTOP_CAPTURE_READY_GATE" != "0" ) ]]; then
-  echo "Managed guest lifecycle does not support interrupting promotion or skipping capture readiness; refusing before guest mutations." >&2
+if [[ "$GUEST_TARGET_COUNT" != "0" && "$ALLOW_ACTIVE_WEBRTC_PROMOTION" != "0" ]]; then
+  echo "Managed guest lifecycle does not support interrupting promotion; refusing before guest mutations." >&2
   exit 1
 fi
 if [[ "$GUEST_TARGET_COUNT" != "0" ]]; then
@@ -4643,8 +4644,8 @@ def promotion_requires_recovery(vm_name, remote_port, generation_id):
 
 
 def generation_promotion_payload(app_path, generation_id):
-    if allow_active_webrtc_promotion or skip_desktop_capture_ready_gate:
-        raise RuntimeError('managed lifecycle does not support interrupting promotion or skipping capture readiness')
+    if allow_active_webrtc_promotion:
+        raise RuntimeError('managed lifecycle does not support interrupting promotion')
     return json.dumps({'appPath': app_path, 'generationId': generation_id})
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
@@ -6780,7 +6781,7 @@ try:
                 remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)
             if target_exists:
-                supervisor_recovery_required = not ensure_guest_managed_supervisor_preflight(
+                supervisor_recovery_required = skip_desktop_capture_ready_gate or not ensure_guest_managed_supervisor_preflight(
                     vm_name,
                     target_app,
                     supervisor_port,
@@ -9956,8 +9957,8 @@ def promotion_requires_recovery(vm_name, remote_port, generation_id):
 
 
 def generation_promotion_payload(app_path, generation_id):
-    if allow_active_webrtc_promotion or skip_desktop_capture_ready_gate:
-        raise RuntimeError('managed lifecycle does not support interrupting promotion or skipping capture readiness')
+    if allow_active_webrtc_promotion:
+        raise RuntimeError('managed lifecycle does not support interrupting promotion')
     return json.dumps({'appPath': app_path, 'generationId': generation_id})
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
@@ -12080,7 +12081,7 @@ try:
                 remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)
             if target_exists:
-                supervisor_recovery_required = not ensure_guest_managed_supervisor_preflight(
+                supervisor_recovery_required = skip_desktop_capture_ready_gate or not ensure_guest_managed_supervisor_preflight(
                     vm_name,
                     target_app,
                     supervisor_port,

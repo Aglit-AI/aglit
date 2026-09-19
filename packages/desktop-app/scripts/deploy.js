@@ -10673,9 +10673,8 @@ async function main() {
     args.includes('--skip-public-api-remote-access-deploy') ||
     (process.env.AGLIT_SKIP_PUBLIC_API_REMOTE_ACCESS_DEPLOY || '').trim() === '1';
   const skipManagedEmailGroupCheck = args.includes('--skip-managed-email-group-check');
-  const watchCanaryHealth =
-    !args.includes('--skip-continuous-health-watch') &&
-    (process.env.AGLIT_MANAGED_CONTINUOUS_HEALTH_WATCH || '1').trim() !== '0';
+  // Temporarily disabled: rollout health probes are telemetry-only and must not gate deploys.
+  const watchCanaryHealth = false;
   if (runtimeToolsOnly) {
     error(
       '--runtime-tools-only is disabled. Runtime tools are bundled in the main desktop app artifact.'

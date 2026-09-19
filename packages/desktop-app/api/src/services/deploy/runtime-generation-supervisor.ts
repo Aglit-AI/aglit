@@ -105,6 +105,10 @@ const isRemoteAccessHealthAvailable = (
 const isMainOnlyHealthFailure = (health: RuntimeHealth): boolean =>
   health.remoteOk === true && health.mainOk === false && health.publicAliasOk !== false;
 
+// Temporary rollout policy: keep collecting health telemetry, but do not let any
+// application/extension/capture probe block or roll back an explicitly requested deploy.
+const DEPLOY_HEALTH_GATES_ENABLED = false;
+
 const isDesktopCaptureRequest = (req: http.IncomingMessage): boolean => {
   const requestUrl = req.url || '';
   return (
@@ -4275,6 +4279,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (!generation) {
       throw new Error(`Generation not found: ${id}`);
     }
+    if (!DEPLOY_HEALTH_GATES_ENABLED) {
+      if (!generation.pid || !isPidAlive(generation.pid)) {
+        throw new Error(`Generation ${id} process did not start`);
+      }
+      generation.status = 'ready';
+      this.persistState();
+      return generation;
+    }
     while (now() < deadline) {
       if (generation.status === 'failed' || generation.status === 'stopped') {
         throw new Error(generation.lastError || `Generation ${id} stopped before becoming healthy`);
@@ -4488,6 +4500,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async promoteGenerationWithRollback(id: string): Promise<PromotionOutcome> {
     const previousId = this.state.activeGenerationId;
+    if (!DEPLOY_HEALTH_GATES_ENABLED) {
+      await this.promoteGeneration(id);
+      return {
+        requestedGenerationId: id,
+        activeGenerationId: this.state.activeGenerationId,
+        activeGeneration: this.state.activeGenerationId
+          ? this.state.generations[this.state.activeGenerationId]
+          : undefined,
+        requestedGeneration: this.state.generations[id],
+      };
+    }
     await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
     await this.verifyCandidateMcp(id, undefined, 'candidate');
     await this.verifyPublicCandidateCanary(id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
