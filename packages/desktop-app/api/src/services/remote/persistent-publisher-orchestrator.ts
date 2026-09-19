@@ -17,6 +17,27 @@ export type PersistentPublisherOrchestrationRequest = {
   publicApiBaseUrl?: string;
 };
 
+/**
+ * Older remote clients used `desktop` as the primary-display stream id while the
+ * desktop runtime and current clients use `display-1`. Treat those names as one
+ * source before the persistent publisher lifecycle sees them; otherwise a viewer
+ * refresh can tear down a healthy publisher and immediately recapture the same
+ * physical display under its other alias.
+ */
+export const normalizePersistentPublisherOrchestrationRequest = (
+  request: PersistentPublisherOrchestrationRequest
+): PersistentPublisherOrchestrationRequest => {
+  const streamId = request.streamId.trim();
+  if (
+    request.streamType !== 'desktop' ||
+    streamId.toLowerCase() !== 'desktop' ||
+    (request.displayId != null && request.displayId !== 1)
+  ) {
+    return request;
+  }
+  return { ...request, streamId: 'display-1', displayId: request.displayId ?? 1 };
+};
+
 const PUBLISHER_REQUEST_KEYS = new Set<keyof PersistentPublisherOrchestrationRequest>([
   'agentId',
   'deviceId',
@@ -70,7 +91,9 @@ export const parsePersistentPublisherOrchestrationRequest = (
   if (candidate.forceRestart !== undefined && typeof candidate.forceRestart !== 'boolean') {
     return null;
   }
-  return candidate as PersistentPublisherOrchestrationRequest;
+  return normalizePersistentPublisherOrchestrationRequest(
+    candidate as PersistentPublisherOrchestrationRequest
+  );
 };
 
 type PersistentPublisherOrchestrator = (
@@ -89,7 +112,7 @@ export const orchestrateLocalPersistentPublisher = async (
   request: PersistentPublisherOrchestrationRequest
 ): Promise<boolean> => {
   if (!localOrchestrator) return false;
-  await localOrchestrator(request);
+  await localOrchestrator(normalizePersistentPublisherOrchestrationRequest(request));
   return true;
 };
 
@@ -118,7 +141,7 @@ export const orchestrateElectronBridgePersistentPublisher = async (
           'content-type': 'application/json',
           'x-aglit-bridge-token': token,
         },
-        body: JSON.stringify(request),
+        body: JSON.stringify(normalizePersistentPublisherOrchestrationRequest(request)),
       }
     );
     return response.ok;
