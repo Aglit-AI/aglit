@@ -370,7 +370,6 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
       connectTimer.unref?.();
       const cleanupPending = () => {
         clearTimeout(connectTimer);
-        next.removeListener('error', fail);
         next.removeListener('connect', connected);
       };
       const fail = error => {
@@ -400,11 +399,6 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
             }
             settled = true;
             cleanupPending();
-            next.on('error', sessionError => {
-              lastError =
-                sessionError instanceof Error ? sessionError.message : String(sessionError);
-              invalidate(next, sessionError);
-            });
             // GOAWAY stops admission, not streams already accepted by the peer.
             next.on('goaway', () => retire(next));
             next.on('close', () => {
@@ -424,7 +418,19 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
           fail(error);
         }
       };
-      next.once('error', fail);
+      // Keep an error listener attached for the entire lifetime of the session.
+      // Removing the connect-time listener before installing the steady-state
+      // listener leaves a small window where an HTTP/2 protocol error crashes
+      // the proxy and strands every in-flight downstream response.
+      next.on('error', sessionError => {
+        if (!settled) {
+          fail(sessionError);
+          return;
+        }
+        lastError =
+          sessionError instanceof Error ? sessionError.message : String(sessionError);
+        invalidate(next, sessionError);
+      });
       next.once('connect', connected);
     }).finally(() => {
       connecting = null;

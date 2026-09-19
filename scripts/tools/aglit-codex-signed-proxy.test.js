@@ -38,6 +38,20 @@ test('installer defaults the signed proxy to direct HTTP/2 over the Mike Tailnet
   assert.match(installer, /AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2:-1/);
 });
 
+test('signed Codex proxy keeps its HTTP/2 session error listener attached for the session lifetime', () => {
+  const proxySource = fs.readFileSync(
+    path.join(process.cwd(), 'scripts/tools/aglit-codex-signed-proxy.js'),
+    'utf8'
+  );
+  const poolStart = proxySource.indexOf('function createHttp2SessionPool');
+  const poolEnd = proxySource.indexOf('\nfunction ', poolStart + 1);
+  const poolSource = proxySource.slice(poolStart, poolEnd);
+
+  assert.match(poolSource, /next\.on\('error', sessionError =>/);
+  assert.doesNotMatch(poolSource, /next\.once\('error', fail\)/);
+  assert.doesNotMatch(poolSource, /removeListener\('error'/);
+});
+
 test('signed Codex proxy preserves fast service tier and native custom namespaces', async () => {
   const received = [];
   const upstream = http.createServer((req, res) => {

@@ -958,6 +958,12 @@ const isSameRecoveryRelease = (
     candidate.developmentEntryPath === selected.developmentEntryPath
   );
 
+export const shouldBlockPublisherUpdate = (
+  current: { alive?: boolean; ready?: boolean; fingerprint?: string } | null | undefined,
+  candidateFingerprint: string | null | undefined
+): boolean =>
+  current?.alive === true && current.ready === true && candidateFingerprint !== current.fingerprint;
+
 const listProcessTreePids = async (rootPid: number): Promise<number[]> => {
   const processList = await parseProcessList();
   const childrenByParent = new Map<number, number[]>();
@@ -5917,8 +5923,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const candidatePublisher = resolvePersistentPublisherRelease(appPath);
       if (
         !this.options.developmentEntryPath &&
-        currentPublisher?.alive === true &&
-        candidatePublisher?.fingerprint !== currentPublisher.fingerprint
+        shouldBlockPublisherUpdate(currentPublisher, candidatePublisher?.fingerprint)
       ) {
         // Readiness of a new publisher does not prove existing viewers have
         // switched media sessions. Ordinary API rollouts must retain that owner.

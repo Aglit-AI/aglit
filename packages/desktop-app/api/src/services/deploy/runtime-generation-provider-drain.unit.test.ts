@@ -21,6 +21,7 @@ const {
   countLiveProviderSessionsOwnedByGeneration,
   shouldRetainGenerationForWebRtcReplacement,
   shouldRetainGenerationForPinnedSessions,
+  shouldBlockPublisherUpdate,
   RuntimeGenerationSupervisor,
 } = require('./runtime-generation-supervisor') as typeof import('./runtime-generation-supervisor');
 
@@ -252,6 +253,21 @@ describe('Windows ownership query availability', () => {
 });
 
 describe('deploy publisher continuity', () => {
+  it('allows a changed publisher to replace an alive renderer that never became ready', () => {
+    expect(
+      shouldBlockPublisherUpdate(
+        { alive: true, ready: false, fingerprint: 'stuck-publisher' },
+        'new-publisher'
+      )
+    ).toBe(false);
+    expect(
+      shouldBlockPublisherUpdate(
+        { alive: true, ready: true, fingerprint: 'live-publisher' },
+        'new-publisher'
+      )
+    ).toBe(true);
+  });
+
   it('rejects a changed publisher before selecting or starting a generation', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'publisher-promote-'));
     const candidate = path.join(directory, 'candidate.app');
@@ -263,7 +279,9 @@ describe('deploy publisher continuity', () => {
     );
     const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
     const publisher = {
-      getStatus: jest.fn().mockReturnValue({ alive: true, fingerprint: 'live-publisher' }),
+      getStatus: jest
+        .fn()
+        .mockReturnValue({ alive: true, ready: true, fingerprint: 'live-publisher' }),
       reconcile: jest.fn(),
     };
     supervisor.options = { persistentPublisherLifecycle: publisher };

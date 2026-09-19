@@ -383,7 +383,7 @@ describe('CodexAdapter prepareSession', () => {
     ).toContain('src/viewer.ts.skills.md');
   });
 
-  it('never initializes Git in an arbitrary working directory', async () => {
+  it('does not initialize synthetic Git repositories during session preparation', async () => {
     const workingDirectory = path.join(tempRoot, 'broad-working-directory');
     const sessionPath = path.join(tempRoot, 'session');
     fs.mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
@@ -391,8 +391,42 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
-    expect(fs.existsSync(path.join(sessionPath, '.git'))).toBe(true);
+    expect(fs.existsSync(path.join(sessionPath, '.git'))).toBe(false);
+    expect(fs.existsSync(path.join(sessionPath, '.codex-home', '.codex', 'memories', '.git'))).toBe(
+      false
+    );
     expect(fs.existsSync(path.join(workingDirectory, '.git'))).toBe(false);
+  });
+
+  it('does not recopy provider assets on every turn in the same API generation', async () => {
+    const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
+    const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+    const sessionPath = path.join(tempRoot, 'session');
+    const sourceSkill = path.join(appCodexDir, 'skills', '.system', 'test-skill', 'SKILL.md');
+    const sessionSkill = path.join(
+      sessionPath,
+      '.codex-home',
+      '.codex',
+      'skills',
+      '.system',
+      'test-skill',
+      'SKILL.md'
+    );
+
+    fs.mkdirSync(path.dirname(sourceSkill), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(sourceSkill, 'initial\n', 'utf8');
+    jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
+    jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
+
+    const adapter = new CodexAdapter();
+    await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+    fs.writeFileSync(sourceSkill, 'changed after preparation\n', 'utf8');
+    await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+
+    expect(fs.readFileSync(sessionSkill, 'utf8')).toBe('initial\n');
   });
 
   it('replaces stale native Codex skill directories with the host source', async () => {

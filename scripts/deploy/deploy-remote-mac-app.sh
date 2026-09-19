@@ -5182,7 +5182,7 @@ else:
     current_build['path'] = current_app
 candidate_build = build_identity(candidate_app)
 live_publisher = current_supervisor.get('persistentPublisher') or {}
-if live_publisher.get('alive') is True and (
+if live_publisher.get('alive') is True and live_publisher.get('ready') is True and (
     not candidate_build.get('publisherFingerprint')
     or candidate_build['publisherFingerprint'] != live_publisher.get('fingerprint')
 ):
@@ -10494,7 +10494,7 @@ else:
     current_build['path'] = current_app
 candidate_build = build_identity(candidate_app)
 live_publisher = current_supervisor.get('persistentPublisher') or {}
-if live_publisher.get('alive') is True and (
+if live_publisher.get('alive') is True and live_publisher.get('ready') is True and (
     not candidate_build.get('publisherFingerprint')
     or candidate_build['publisherFingerprint'] != live_publisher.get('fingerprint')
 ):

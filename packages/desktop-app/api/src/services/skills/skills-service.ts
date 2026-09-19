@@ -1,4 +1,5 @@
-import { spawnSync } from 'child_process';
+import { execFile, spawnSync } from 'child_process';
+import { promisify } from 'util';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -17,6 +18,7 @@ const NATIVE_SKILL_PREFIX = 'aglit-cuj-';
 const MAX_NATIVE_VALIDATION_SKILLS = 250;
 const MAX_NATIVE_SKILL_SOURCE_BYTES = 64 * 1024;
 const NATIVE_SKILL_EXCERPT_BYTES = 1_200;
+const execFileAsync = promisify(execFile);
 
 export interface AgentSkillsOverview {
   stored: AgentSkillsData | null;
@@ -195,6 +197,130 @@ export function materializeCodexValidationSkills({
       const destination = path.join(codexSkillsDirectory, normalizeNativeSkillName(record));
       fs.mkdirSync(destination, { recursive: true, mode: 0o700 });
       fs.writeFileSync(
+        path.join(destination, 'SKILL.md'),
+        buildNativeSkillMarkdown(record),
+        'utf8'
+      );
+      records.push(record);
+    } catch {
+      // One malformed or concurrently removed CUJ must not prevent the provider from starting.
+    }
+  }
+  return records;
+}
+
+const listValidationSkillPaths = async (projectRoot: string): Promise<string[]> => {
+  let resolvedProjectRoot: string;
+  try {
+    resolvedProjectRoot = await fs.promises.realpath(projectRoot);
+  } catch {
+    return [];
+  }
+  const resolvedHome = await fs.promises.realpath(os.homedir());
+  const resolvedFilesystemRoot = path.parse(resolvedProjectRoot).root;
+  if (resolvedProjectRoot === resolvedHome || resolvedProjectRoot === resolvedFilesystemRoot) {
+    return [];
+  }
+
+  let repositoryRoot: string;
+  try {
+    const result = await execFileAsync('git', ['rev-parse', '--show-toplevel'], {
+      cwd: resolvedProjectRoot,
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024,
+      timeout: 500,
+      windowsHide: true,
+    });
+    repositoryRoot = path.resolve(result.stdout.trim());
+  } catch {
+    return [];
+  }
+
+  const relativeProjectRoot = path.relative(repositoryRoot, resolvedProjectRoot);
+  const projectIsInRepository =
+    relativeProjectRoot === '' ||
+    (!relativeProjectRoot.startsWith('..') && !path.isAbsolute(relativeProjectRoot));
+  if (!projectIsInRepository || repositoryRoot === resolvedHome) return [];
+
+  try {
+    const result = await execFileAsync(
+      'git',
+      [
+        'ls-files',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+        '--',
+        `:(glob)*${VALIDATION_SKILL_SUFFIX}`,
+        `:(glob)**/*${VALIDATION_SKILL_SUFFIX}`,
+      ],
+      {
+        cwd: resolvedProjectRoot,
+        encoding: 'utf8',
+        maxBuffer: 256 * 1024,
+        timeout: 1_500,
+        windowsHide: true,
+      }
+    );
+    return result.stdout
+      .split('\n')
+      .map(value => value.trim())
+      .filter(value => value.toLowerCase().endsWith(VALIDATION_SKILL_SUFFIX))
+      .filter(value => !path.isAbsolute(value) && !value.split(/[\\/]/).includes('..'))
+      .slice(0, MAX_NATIVE_VALIDATION_SKILLS)
+      .map(value => path.join(resolvedProjectRoot, value));
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Provider startup runs in the desktop API process. Keep its filesystem and Git work asynchronous
+ * so a large repository or stale native-skill tree cannot freeze chat, streams, and health checks.
+ */
+export async function materializeCodexValidationSkillsAsync({
+  projectRoot,
+  codexSkillsDirectory,
+}: {
+  projectRoot: string;
+  codexSkillsDirectory: string;
+}): Promise<ProjectValidationSkillRecord[]> {
+  let canonicalProjectRoot: string;
+  try {
+    canonicalProjectRoot = await fs.promises.realpath(projectRoot);
+    if (!(await fs.promises.stat(canonicalProjectRoot)).isDirectory()) return [];
+  } catch {
+    return [];
+  }
+
+  await fs.promises.mkdir(codexSkillsDirectory, { recursive: true, mode: 0o700 });
+  const entries = await fs.promises.readdir(codexSkillsDirectory, { withFileTypes: true });
+  await Promise.all(
+    entries
+      .filter(entry => entry.isDirectory() && entry.name.startsWith(NATIVE_SKILL_PREFIX))
+      .map(entry =>
+        fs.promises.rm(path.join(codexSkillsDirectory, entry.name), {
+          recursive: true,
+          force: true,
+        })
+      )
+  );
+
+  const records: ProjectValidationSkillRecord[] = [];
+  for (const filePath of await listValidationSkillPaths(canonicalProjectRoot)) {
+    try {
+      const stat = await fs.promises.lstat(filePath);
+      if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_NATIVE_SKILL_SOURCE_BYTES) {
+        continue;
+      }
+      const record = parseProjectValidationSkillFile(
+        canonicalProjectRoot,
+        filePath,
+        await fs.promises.readFile(filePath, 'utf8')
+      );
+      const destination = path.join(codexSkillsDirectory, normalizeNativeSkillName(record));
+      await fs.promises.mkdir(destination, { recursive: true, mode: 0o700 });
+      await fs.promises.writeFile(
         path.join(destination, 'SKILL.md'),
         buildNativeSkillMarkdown(record),
         'utf8'

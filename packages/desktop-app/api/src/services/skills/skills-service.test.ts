@@ -3,7 +3,10 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 
-import { materializeCodexValidationSkills } from './skills-service';
+import {
+  materializeCodexValidationSkills,
+  materializeCodexValidationSkillsAsync,
+} from './skills-service';
 
 describe('materializeCodexValidationSkills', () => {
   let root: string;
@@ -85,5 +88,32 @@ describe('materializeCodexValidationSkills', () => {
       true
     );
     expect(fs.existsSync(path.join(codexSkillsDirectory, 'aglit-cuj-stale'))).toBe(false);
+  });
+
+  it('materializes the same CUJ catalog without blocking on synchronous Git discovery', async () => {
+    const projectRoot = path.join(root, 'async-project');
+    const sourceDirectory = path.join(projectRoot, 'src');
+    const codexSkillsDirectory = path.join(root, 'async-codex-home', 'skills');
+    fs.mkdirSync(sourceDirectory, { recursive: true });
+    expect(spawnSync('git', ['init', '-q'], { cwd: projectRoot }).status).toBe(0);
+    fs.writeFileSync(
+      path.join(sourceDirectory, 'chat.ts.skills.md'),
+      '# Keep chat responsive\n\nVerify a real reply while another stream remains healthy.\n',
+      'utf8'
+    );
+
+    const records = await materializeCodexValidationSkillsAsync({
+      projectRoot,
+      codexSkillsDirectory,
+    });
+
+    expect(records).toHaveLength(1);
+    const nativeDirectory = fs
+      .readdirSync(codexSkillsDirectory)
+      .find(name => name.startsWith('aglit-cuj-keep-chat-responsive-'));
+    expect(nativeDirectory).toBeDefined();
+    expect(
+      fs.readFileSync(path.join(codexSkillsDirectory, nativeDirectory!, 'SKILL.md'), 'utf8')
+    ).toContain('src/chat.ts.skills.md');
   });
 });
