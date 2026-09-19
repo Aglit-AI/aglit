@@ -169,6 +169,16 @@ const logResolvedOAuthUser = (userId: string, email?: string | null) => {
 
 const getChromeExtensionPathCandidates = (): string[] => {
   const installRoot = PathManager.getAppInstallationPath();
+  const canonicalMacAppExtension =
+    process.platform === 'darwin'
+      ? path.join(
+          '/Applications',
+          'Aglit AI.app',
+          'Contents',
+          'Resources',
+          CHROME_EXTENSION_FOLDER_NAME
+        )
+      : null;
   const extensionFolder = path.join(installRoot, 'packages', CHROME_EXTENSION_FOLDER_NAME);
   const extensionDesktopFolder = path.join(
     installRoot,
@@ -195,6 +205,7 @@ const getChromeExtensionPathCandidates = (): string[] => {
       ? [path.join(process.resourcesPath, CHROME_EXTENSION_FOLDER_NAME)]
       : []),
     ...(process.platform === 'win32' ? windowsCandidates : []),
+    ...(canonicalMacAppExtension ? [canonicalMacAppExtension] : []),
     path.join(installRoot, 'Contents', 'Resources', CHROME_EXTENSION_FOLDER_NAME),
     ...PathManager.getBundledResourceCandidates(CHROME_EXTENSION_FOLDER_NAME),
     extensionFolder,
