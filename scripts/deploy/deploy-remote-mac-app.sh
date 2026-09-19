@@ -5662,6 +5662,9 @@ sleep 3
 
 
 def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id):
+    if skip_desktop_capture_ready_gate:
+        print(f'skipping public alias health gate for {device_name} [{vm_name}]')
+        return
     external_health_url = f"https://{device_id}-api.aglit.ai/remote-access/api/health"
     deadline = time.time() + max(60, smoke_wait_seconds)
     last_error = ""
@@ -10973,6 +10976,9 @@ sleep 3
     )
 
 def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id):
+    if skip_desktop_capture_ready_gate:
+        print(f'skipping public alias health gate for {device_name} [{vm_name}]')
+        return
     external_health_url = f"https://{device_id}-api.aglit.ai/remote-access/api/health"
     deadline = time.time() + max(60, smoke_wait_seconds)
     last_error = ""

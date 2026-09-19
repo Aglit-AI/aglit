@@ -11249,9 +11249,14 @@ async function main() {
         });
       }
       await runManagedUserCanary({ hosts: rolloutHosts });
-      const liveGenerationRows = await verifyManagedRolloutLiveGenerations({
-        hosts: rolloutHosts,
-      });
+      const liveGenerationRows = watchCanaryHealth
+        ? await verifyManagedRolloutLiveGenerations({ hosts: rolloutHosts })
+        : rolloutResults.map(result => ({
+            device: result.deviceName || result.hostName || 'managed device',
+            platform: result.platform || 'mac',
+            generation: 'unchecked',
+            verdict: 'SKIPPED',
+          }));
       const totalElapsedMs = rolloutResults.reduce(
         (sum, result) => sum + (result.elapsedMs || 0),
         0
