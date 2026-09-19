@@ -2112,8 +2112,23 @@ PY
   fi
 }
 
+ensure_host_managed_tcc() {
+  if [[ "$HOST_TARGET_COUNT" == "0" ]]; then
+    return 0
+  fi
+  local runtime_python="$TARGET_APP/Contents/Resources/python-standalone/python/bin/python3.11"
+  local command
+  command="printf %s $(printf '%q' "$MANAGED_MACOS_TCC_SCRIPT_B64") | base64 -D | $(printf '%q' "$runtime_python") -"
+  if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
+    /bin/bash -lc "$command"
+  else
+    ssh "${SSH_BASE_ARGS[@]}" "$TAILSCALE_HOST" /bin/bash -lc "$(printf '%q' "$command")"
+  fi
+}
+
 ensure_host_google_chrome
 deploy_host_runtime_targets
+ensure_host_managed_tcc
 
 if [[ "$HOST_TARGET_COUNT" != "0" && "$GUEST_TARGET_COUNT" == "0" ]]; then
   echo "Host runtime deployment complete; skipping managed guest VM fanout for host-target device."
