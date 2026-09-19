@@ -1456,7 +1456,7 @@ deploy_host_runtime_targets() {
   echo "Deploying managed mac host runtime target(s)..."
   local host_env_cmd host_runtime_python
   host_runtime_python="$host_payload_app/Contents/Resources/python-standalone/python/bin/python3.11"
-  if [[ "$UNPACKED_RUNTIME_ONLY" == "1" ]]; then
+  if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" ]]; then
     # Runtime deltas intentionally omit the standalone Python payload. Use the
     # canonical installed bundle to apply the delta on physical host targets.
     host_runtime_python="$TARGET_APP/Contents/Resources/python-standalone/python/bin/python3.11"
