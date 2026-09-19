@@ -161,7 +161,7 @@ export async function bootstrapManagedChromeExtensionWorker(
           events.keystroke(extensionPath);
           events.keyCode(36);
           delay(0.4);
-          const select = waitFor(() => nativeWindow.sheets()[0]?.buttons().find(b => b.name() === 'Select' && b.enabled()), 'Chrome folder Select control unavailable');
+          const select = waitFor(() => nativeWindow.sheets()[0]?.buttons().find(b => ['Select', 'Open', 'Choose'].includes(b.name()) && b.enabled()), 'Chrome folder confirmation control unavailable');
           select.click();
           // Finder's folder picker can acknowledge AXPress without dismissing the
           // sheet on managed macOS guests. Select is the default button, so Enter
