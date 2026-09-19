@@ -1,5 +1,7 @@
 import type { ReactElement } from 'react';
 
+import { UserRound } from 'lucide-react';
+
 import { resolveCoreToolPillGlyph } from './ToolPillGlyph';
 
 describe('resolveCoreToolPillGlyph', () => {
@@ -12,6 +14,11 @@ describe('resolveCoreToolPillGlyph', () => {
     expect(resolveCoreToolPillGlyph('p1_terminal')).not.toBeNull();
     expect(resolveCoreToolPillGlyph('p1_file')).not.toBeNull();
     expect(resolveCoreToolPillGlyph('p1_desktop', undefined, 'view')).not.toBeNull();
+  });
+
+  it('uses a person glyph for employee tools', () => {
+    const glyph = resolveCoreToolPillGlyph('p1_employee') as ReactElement;
+    expect(glyph.type).toBe(UserRound);
   });
 
   it('renders literal target-platform marks for desktop tools', () => {

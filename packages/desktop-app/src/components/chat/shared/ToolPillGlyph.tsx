@@ -12,6 +12,7 @@ import {
   Monitor,
   Settings,
   Terminal,
+  UserRound,
   Wrench,
 } from 'lucide-react';
 
@@ -44,6 +45,9 @@ export const resolveCoreToolPillGlyph = (
   }
   if (isTaskToolName(normalized)) {
     return <CalendarClock className={className} aria-hidden="true" />;
+  }
+  if (normalized === 'p1_employee' || normalized.startsWith('p1_employee_')) {
+    return <UserRound className={className} aria-hidden="true" />;
   }
   if (normalized.startsWith('p1_desktop_') || normalized === 'p1_desktop') {
     const resolvedPlatform = normalizeDesktopPlatform(platform);

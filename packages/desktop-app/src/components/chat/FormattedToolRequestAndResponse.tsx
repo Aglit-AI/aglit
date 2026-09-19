@@ -243,6 +243,7 @@ import { ToolPreviewHeader } from './tools/components/ToolPreviewHeader';
 import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
 import { ComputerMetricsResponse } from './tools/response/system/ComputerMetricsResponse';
+import { EmployeeToolPreview } from './tools/response/system/EmployeeToolPreview';
 import { PauseUntilTaskPreview } from './tools/response/system/PauseUntilTaskPreview';
 import {
   TaskAssignmentPreview,
@@ -1033,6 +1034,17 @@ function FormattedToolRequestAndResponseComponent({
         streamIcon={previewStreamIcon}
         resolveStreamById={effectiveResolveStreamById}
         resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+      />
+    );
+  }
+  if ((typedToolId as string) === 'p1_employee') {
+    return (
+      <EmployeeToolPreview
+        args={args}
+        result={result}
+        isError={execution.isError}
+        _meta={componentPreviewMeta}
+        response={showResponse}
       />
     );
   }
