@@ -191,6 +191,9 @@ const getChromeExtensionPathCandidates = (): string[] => {
   ].filter((candidate): candidate is string => Boolean(candidate));
 
   return [
+    ...(typeof process.resourcesPath === 'string'
+      ? [path.join(process.resourcesPath, CHROME_EXTENSION_FOLDER_NAME)]
+      : []),
     ...(process.platform === 'win32' ? windowsCandidates : []),
     extensionFolder,
     extensionDesktopFolder,
