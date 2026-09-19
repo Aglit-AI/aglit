@@ -1416,9 +1416,13 @@ deploy_host_runtime_targets() {
   fi
 
   echo "Deploying managed mac host runtime target(s)..."
-  local host_env_cmd
+  local host_env_cmd host_runtime_python
+  host_runtime_python="$host_payload_app/Contents/Resources/python-standalone/python/bin/python3.11"
+  if [[ "$HOST_LOCAL_MODE" == "1" && ! -x "$host_runtime_python" ]]; then
+    host_runtime_python="$(command -v python3)"
+  fi
   host_env_cmd="$(
-    printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_RUNTIME_DEPLOY_ROOT=%q HOST_RUNTIME_DEPLOY_ID=%q HOST_RUNTIME_PAYLOAD_APP=%q HOST_RUNTIME_TARGET_APP=%q HOST_RUNTIME_SMOKE_WAIT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q python3 -c %q' \
+    printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_RUNTIME_DEPLOY_ROOT=%q HOST_RUNTIME_DEPLOY_ID=%q HOST_RUNTIME_PAYLOAD_APP=%q HOST_RUNTIME_TARGET_APP=%q HOST_RUNTIME_SMOKE_WAIT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
       '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
       '1' \
       "$DEPLOY_ROOT" \
@@ -1432,6 +1436,7 @@ deploy_host_runtime_targets() {
       "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
       "${AGLIT_MANAGED_GENERATION_NICE:-0}" \
       "${AGLIT_MANAGED_GENERATIONS_KEEP:-1}" \
+      "$host_runtime_python" \
       "$PYTHON_STDIN_ENV_BOOTSTRAP"
   )"
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
