@@ -1,0 +1,38 @@
+$defs:
+  P1EmployeeComputerLoadInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id]
+    properties:
+      action:
+        type: string
+        const: computer_load
+        description: Read one direct report's fresh CPU, memory, disk, provider-slot, and task-load snapshot before allocating work. This is read-only and does not reserve capacity.
+      employee_id:
+        type: string
+        minLength: 1
+        description: Direct-report employee ID.
+  P1EmployeeComputerLoadOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, employee, capacity]
+    properties:
+      success:
+        type: boolean
+        const: true
+      action:
+        type: string
+        const: computer_load
+      employee:
+        type: object
+        additionalProperties: false
+        required: [employee_id, name, agent_id, device_id]
+        properties:
+          employee_id: { type: string }
+          name: { type: string }
+          agent_id: { type: string }
+          device_id: { type: string }
+      capacity:
+        type: object
+        additionalProperties: true
+        description: Fresh signed snapshot from the employee laptop, including device metrics, provider slots, and bounded current task details. An unavailable status means unknown, never idle.

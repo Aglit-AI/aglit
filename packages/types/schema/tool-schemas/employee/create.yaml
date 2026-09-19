@@ -7,7 +7,7 @@ $defs:
       action:
         type: string
         const: create
-        description: Delegate a new task onto a direct report's assigned laptop. The employee runtime executes local p1_task there.
+        description: Delegate and immediately start or queue a new task on a direct report's assigned laptop. Returns the persistent employee chat even when provider capacity is full.
         x_aglit_ai_action_presentation:
           create:
             actionLabel: Delegate Task
@@ -26,7 +26,7 @@ $defs:
         type: string
         minLength: 1
         maxLength: 20000
-        description: Manager-written handoff shown verbatim with the employee task. Does not imply that execution has started.
+        description: Manager-written handoff shown verbatim with the employee task and used when its run starts.
       estimated_duration_minutes:
         type: number
         minimum: 1

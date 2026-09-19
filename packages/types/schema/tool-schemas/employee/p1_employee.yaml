@@ -1,14 +1,16 @@
 p1_employee:
   displayName: Employee
-  description: Roster and cross-device employee task operations. Use action="list" to discover your manager, teammates, and direct reports. Delegate new work with create plus employee_id, then run that returned task on the same employee. Follow up on existing employee or teammate chats with continue. Teammates may continue existing tasks only; they cannot create, run, pause, or accept work for each other. Local tasks on this laptop stay on p1_task. Cross-device calls authenticate with this laptop's managed device private key, not a user session cookie.
+  description: Roster and cross-device employee task operations. Use action="list" to discover your manager, teammates, and direct reports, and computer_load for one direct report's fresh CPU, memory, disk, provider-slot, and task-load snapshot. Delegate new work with create plus employee_id; create also starts or queues the task and returns its persistent employee chat. Use run only to recover a legacy created task that has no run. Follow up on existing employee or teammate chats with continue. Teammates may continue existing tasks only; they cannot create, run, pause, or accept work for each other. Local tasks on this laptop stay on p1_task. Cross-device calls authenticate with this laptop's managed device private key, not a user session cookie.
   x_aglit_ai_autoexecute:
     - list
+    - computer_load
     - get
     - list_runs
     - get_run
   inputSchema:
     oneOf:
       - $ref: ./list.yaml#/$defs/P1EmployeeListInput
+      - $ref: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadInput
       - $ref: ./create.yaml#/$defs/P1EmployeeCreateInput
       - $ref: ./continue.yaml#/$defs/P1EmployeeContinueInput
       - $ref: ./run.yaml#/$defs/P1EmployeeRunInput
@@ -22,6 +24,7 @@ p1_employee:
       propertyName: action
       mapping:
         list: ./list.yaml#/$defs/P1EmployeeListInput
+        computer_load: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadInput
         create: ./create.yaml#/$defs/P1EmployeeCreateInput
         continue: ./continue.yaml#/$defs/P1EmployeeContinueInput
         run: ./run.yaml#/$defs/P1EmployeeRunInput
@@ -34,6 +37,7 @@ p1_employee:
   outputSchema:
     oneOf:
       - $ref: ./list.yaml#/$defs/P1EmployeeListOutput
+      - $ref: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadOutput
       - $ref: ./create.yaml#/$defs/P1EmployeeCreateOutput
       - $ref: ./continue.yaml#/$defs/P1EmployeeContinueOutput
       - $ref: ./run.yaml#/$defs/P1EmployeeRunOutput

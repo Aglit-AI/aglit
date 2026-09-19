@@ -3,6 +3,7 @@ import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import {
   executeEmployeeTaskOperation,
+  getManagedEmployeeComputerLoad,
   listManagedEmployees,
   type EmployeeTaskReference,
 } from '../../../../devices/employee-task-dispatch';
@@ -12,6 +13,7 @@ import { container } from 'tsyringe';
 
 const EMPLOYEE_ACTIONS = new Set([
   'list',
+  'computer_load',
   'create',
   'continue',
   'run',
@@ -24,6 +26,7 @@ const EMPLOYEE_ACTIONS = new Set([
 ]);
 
 const EMPLOYEE_ID_REQUIRED = new Set([
+  'computer_load',
   'create',
   'continue',
   'run',
@@ -59,7 +62,7 @@ export class EmployeeTool extends BaseTool {
     const action = typeof args.action === 'string' ? args.action : '';
     if (!action || !EMPLOYEE_ACTIONS.has(action)) {
       return this.createErrorResult(
-        'action is required. Valid p1_employee actions: list, create, continue, run, get, get_run, list_runs, update, resume, pause_until. Local tasks stay on p1_task.'
+        'action is required. Valid p1_employee actions: list, computer_load, create, continue, run, get, get_run, list_runs, update, resume, pause_until. Local tasks stay on p1_task.'
       );
     }
     if (action === 'list') {
@@ -68,11 +71,31 @@ export class EmployeeTool extends BaseTool {
     }
     if (EMPLOYEE_ID_REQUIRED.has(action) && typeof args.employee_id !== 'string') {
       return this.createErrorResult(
-        'employee_id is required for p1_employee mutations. Use p1_task for local tasks on this laptop.'
+        'employee_id is required for employee reads and mutations. Use p1_task for local tasks on this laptop.'
       );
     }
-    const result = await executeEmployeeTaskOperation(args, context);
-    const reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
+    if (action === 'computer_load') {
+      return this.createSuccessResult(
+        await getManagedEmployeeComputerLoad(args.employee_id as string, context)
+      );
+    }
+    let result = await executeEmployeeTaskOperation(args, context);
+    let reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
+    if (action === 'create' && !result.isError && reference && context) {
+      // A delegation is useful only once it owns a durable run/chat. Start it as part of the
+      // create operation so capacity-blocked work still has one persistent conversation. Keep a
+      // distinct deterministic execution id: create and run are independently replay-safe.
+      result = await executeEmployeeTaskOperation(
+        {
+          action: 'run',
+          employee_id: args.employee_id,
+          taskId: reference.delegation.employeeTaskId,
+          focus: false,
+        },
+        { ...context, id: `${context.id}:employee-auto-run` }
+      );
+      reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
+    }
     if (!reference || !context?.agentId) {
       throw new Error('Delegated task receipt is missing');
     }

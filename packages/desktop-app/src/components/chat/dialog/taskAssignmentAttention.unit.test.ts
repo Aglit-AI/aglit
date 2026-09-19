@@ -36,6 +36,15 @@ it('uses explicit backend scope and stable assignment identity across execution 
     notification.data.eventId
   );
 });
+it('opens an automatically started chat from the create receipt', () => {
+  expect(
+    taskAssignmentAttention(
+      { ...tool, arguments: { action: 'create', employee_id: 'agle', name: 'Review' } },
+      'workspace',
+      now
+    )?.data.sessionId
+  ).toBe('child-chat');
+});
 it('rejects failed, stale, future, wrong-workspace and incomplete receipts', () => {
   expect(taskAssignmentAttention({ ...tool, isError: true }, 'workspace', now)).toBeNull();
   expect(taskAssignmentAttention(tool, 'workspace', now + 600001)).toBeNull();

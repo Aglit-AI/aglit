@@ -86,6 +86,7 @@ import {
   RemoteCameraProvider,
   type RemoteCameraRequest,
 } from '../RemoteCameraCapture';
+import { TaskAdmissionBanner } from '../TaskAdmissionBanner';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { PersistentLiveStreamSurface } from '../live-stream/PersistentLiveStreamSurface';
@@ -6952,7 +6953,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   });
 
   const timelinePane = (
-    <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full overflow-hidden">
+    <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
+      {windowed ? (
+        <TaskAdmissionBanner
+          taskId={linkedTaskId}
+          sessionId={sessionIdForStreams ?? sessionForTimeline.id}
+          agentId={agentId}
+          deviceId={effectiveRemoteDeviceId}
+          workspaceId={workspaceId ?? remoteRouteWorkspaceId}
+        />
+      ) : null}
       <TextChatTimeline
         deviceId={effectiveRemoteDeviceId}
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}

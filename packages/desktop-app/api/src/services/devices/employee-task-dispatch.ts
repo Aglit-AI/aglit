@@ -497,6 +497,52 @@ export async function listManagedEmployees(
   };
 }
 
+/** One authenticated, read-only employee load snapshot for allocation decisions. */
+export async function getManagedEmployeeComputerLoad(
+  employeeId: string,
+  context?: ToolExecutionContext,
+  workspaceId?: string
+): Promise<Record<string, unknown>> {
+  if (!context?.agentId || !safeId(employeeId))
+    throw new Error('Employee load requires a manager agent session and employee_id');
+  const storage = container.resolve(FileStorageManager);
+  const workspace = await resolveWorkspaceScope(storage, { workspaceId }, context);
+  if (!workspace.workspaceId) throw new Error('Employee load requires a company pack');
+  const sourceDeviceId =
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
+    getDeviceId();
+  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+  const self = assignments.find(
+    entry => entry.agentId === context.agentId && entry.primaryLaptopDeviceId === sourceDeviceId
+  );
+  if (!self) throw new Error('The current agent is not assigned to this employee laptop');
+  const employee = assignments.find(
+    entry => entry.employeeId === employeeId && entry.managerEmployeeId === self.employeeId
+  );
+  if (!employee) throw new Error('The requested employee is not a direct report');
+  const profile = await getManagedWorkspaceAgent(storage, workspace.workspaceId, employee.agentId);
+  if (!profile?.name) throw new Error('The code-owned employee profile is unavailable');
+  const capacity = await fetchEmployeeCapacity(
+    workspace.workspaceId,
+    self.agentId,
+    sourceDeviceId,
+    employee.employeeId,
+    context
+  );
+  return {
+    success: true,
+    action: 'computer_load',
+    employee: {
+      employee_id: employee.employeeId,
+      name: profile.name,
+      agent_id: employee.agentId,
+      device_id: employee.primaryLaptopDeviceId,
+    },
+    capacity,
+  };
+}
+
 /** The target retains its real task/run state; the manager stores only a linked receipt. */
 export async function executeEmployeeTaskOperation(
   args: Record<string, unknown>,

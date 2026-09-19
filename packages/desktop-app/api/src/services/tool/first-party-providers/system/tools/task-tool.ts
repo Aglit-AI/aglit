@@ -1041,7 +1041,7 @@ export class TaskTool extends BaseTool {
         case 'get':
           return await this.getTask(scopedArgs);
         case 'get_active_count':
-          return await this.getActiveTaskCount();
+          return await this.getActiveTaskCount(scopedArgs, context);
         case 'run':
           return await this.runTask(scopedArgs);
         case 'pause_until':
@@ -1964,6 +1964,13 @@ export class TaskTool extends BaseTool {
     const task = materializeTaskForOutput(
       await this.taskService.updateTask(existingTask.id, updateRequest)
     );
+    if (task.priority && updateRequest.priority !== undefined) {
+      const durableRuntime = container.resolve(DurableTaskRuntimeStore);
+      const activeRun = await durableRuntime.getActiveByTaskId(task.id);
+      if (activeRun && activeRun.priority !== task.priority) {
+        await durableRuntime.setPriority(activeRun.id, task.priority);
+      }
+    }
     if (existingTask.status === 'paused' && task.status === 'active') {
       const scheduler = container.resolve(TaskSchedulerService);
       await scheduler.prepareTaskForContinuation(task, {
@@ -2569,10 +2576,40 @@ export class TaskTool extends BaseTool {
   // ACTIVE COUNT
   // ─────────────────────────────────────────────────────────────
 
-  private async getActiveTaskCount(): Promise<CallToolResult> {
+  private async getActiveTaskCount(
+    args: TaskToolArgs,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const activeRuns = await container.resolve(DurableTaskRuntimeStore).listActive(500);
-    const startingCount = activeRuns.filter(run => run.state === 'starting').length;
-    const runningCount = activeRuns.filter(run => run.state === 'running').length;
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const visibleRuns: Array<{
+      taskId: string;
+      name: string;
+      priority?: Task['priority'];
+      state: string;
+      waitReason?: string;
+      sessionId?: string;
+    }> = [];
+    for (const run of activeRuns) {
+      const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
+      if (
+        !task ||
+        (scopedWorkspaceId && task.workspaceId !== scopedWorkspaceId) ||
+        (context?.agentId && getConfiguredTaskAgentId(task) !== context.agentId)
+      ) {
+        continue;
+      }
+      visibleRuns.push({
+        taskId: task.id,
+        name: task.name,
+        ...(task.priority ? { priority: task.priority } : {}),
+        state: run.state,
+        ...(run.waitReason ? { waitReason: run.waitReason } : {}),
+        ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+      });
+    }
+    const startingCount = visibleRuns.filter(run => run.state === 'starting').length;
+    const runningCount = visibleRuns.filter(run => run.state === 'running').length;
     const activeCount = startingCount + runningCount;
     const capacity = getAutomaticProviderCapacity('task-scheduler');
     const shouldQueueNewTasks = capacity.availableSlots === 0;
@@ -2593,6 +2630,7 @@ export class TaskTool extends BaseTool {
         maxConcurrentProviders: capacity.maxConcurrent,
         availableProviderSlots: capacity.availableSlots,
         shouldQueueNewTasks,
+        tasks: visibleRuns.slice(0, 20),
         advisory,
       },
       advisory

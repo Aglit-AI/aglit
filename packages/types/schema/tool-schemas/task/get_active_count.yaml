@@ -55,6 +55,29 @@ $defs:
       shouldQueueNewTasks:
         type: boolean
         description: True when the current task-provider admission capacity has no available slots. Priority does not bypass this limit.
+      tasks:
+        type: array
+        description: Bounded workspace- and agent-scoped summary of runs currently occupying provider capacity. Intended for queue explanations; it grants no task access.
+        maxItems: 20
+        items:
+          type: object
+          additionalProperties: false
+          required: [taskId, name, state]
+          properties:
+            taskId:
+              type: string
+            name:
+              type: string
+            priority:
+              type: string
+              enum: [p0, p1, p2]
+            state:
+              type: string
+              enum: [starting, running]
+            waitReason:
+              type: string
+            sessionId:
+              type: string
       advisory:
         type: string
         description: Human-readable load guidance for the calling agent.

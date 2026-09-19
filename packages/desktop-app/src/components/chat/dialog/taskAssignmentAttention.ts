@@ -16,7 +16,7 @@ export function taskAssignmentAttention(
 ) {
   if (
     normalizeToolIdentifier(tool.toolId ?? tool.toolName) !== 'p1_task' ||
-    tool.arguments?.action !== 'run' ||
+    !['create', 'run'].includes(String(tool.arguments?.action)) ||
     typeof tool.arguments.employee_id !== 'string' ||
     tool.isError ||
     tool.result == null ||
