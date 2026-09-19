@@ -29,4 +29,13 @@ describe('persisted markdown media links', () => {
     expect(source).toContain('content.matchAll(markdownTargetPattern)');
     expect(source).toContain('identities.add(getSessionMediaIdentity(href))');
   });
+
+  it('opens non-media session asset links in the shared file preview dialog', () => {
+    expect(source).toContain('const SessionAssetFileLink');
+    expect(source).toMatch(/if \(\s*isSessionAssetLink\(href\)\s*\)/);
+    expect(source).toContain('<SessionAssetFileLink');
+    expect(source).toContain('<FilePreviewSurface');
+    expect(source).toContain('event.preventDefault();');
+    expect(source).toContain('fullScreenOnCompact');
+  });
 });

@@ -25,10 +25,14 @@ import remarkGfm from 'remark-gfm';
 
 import { isExternalLink, openExternalUrl } from '../utils/externalLinks';
 import { Dialog } from './Dialog';
+import {
+  SessionResourceLink,
+  type SessionResourceScope,
+} from './chat/live-stream/SessionResourceLink';
+import { FilePreviewSurface } from './chat/shared/FilePreviewSurface';
 import { cn } from './layouts/typography';
 import { ExpandableSecureImage, ExpandableSecureVideo } from './shared/ExpandableSecureMedia';
 import { SecureAudio } from './shared/SecureMedia';
-import { SessionResourceLink, type SessionResourceScope } from './chat/live-stream/SessionResourceLink';
 
 interface MarkdownRendererProps {
   content: string;
@@ -146,6 +150,76 @@ const SessionMediaLink = ({
         className="mt-2 w-full"
       />
     </span>
+  );
+};
+
+const isSessionAssetLink = (href: string | undefined): href is string => {
+  if (!href) return false;
+  return (
+    href.startsWith('/session-assets/') ||
+    href.startsWith('aglit-ai://session/') ||
+    href.startsWith('aglit-ai-dev://session/') ||
+    href.includes('/session-assets/')
+  );
+};
+
+const getSessionAssetName = (href: string): string => {
+  const path = href.split(/[?#]/, 1)[0];
+  const encodedName = path.split('/').filter(Boolean).at(-1) || 'File';
+  try {
+    return decodeURIComponent(encodedName);
+  } catch {
+    return encodedName;
+  }
+};
+
+const SessionAssetFileLink = ({
+  href,
+  className,
+  children,
+}: {
+  href: string;
+  className?: string;
+  children: ReactNode;
+}) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const sourceUrl = resolveSessionAssetSrc([href]) ?? href;
+  const fileName = getSessionAssetName(href);
+
+  return (
+    <>
+      <a
+        href={href}
+        data-prevent-assistant-dialog
+        className={cn(
+          'text-sky-400 underline decoration-sky-400/50 underline-offset-2 transition-colors hover:text-sky-300 hover:decoration-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 rounded-sm px-0.5 py-0.5',
+          className
+        )}
+        onClick={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          setIsOpen(true);
+        }}
+      >
+        {children}
+      </a>
+      <Dialog
+        isOpen={isOpen}
+        onClose={() => setIsOpen(false)}
+        title={fileName}
+        maxWidth="5xl"
+        className="h-[min(88vh,56rem)]"
+        contentClassName="p-3"
+        fullScreenOnCompact
+      >
+        <FilePreviewSurface
+          filePath={fileName}
+          sourceUrl={sourceUrl}
+          className="h-full"
+          maxHeightClassName="max-h-[calc(88vh-8rem)]"
+        />
+      </Dialog>
+    </>
   );
 };
 
@@ -792,7 +866,11 @@ const MarkdownRendererInner = ({
       ...baseComponents,
       a: ({ className, children, href, onClick, target, rel, ...props }) => {
         if (href?.startsWith('/session-resources/')) {
-          return <SessionResourceLink href={href} scope={sessionResourceScope}>{children}</SessionResourceLink>;
+          return (
+            <SessionResourceLink href={href} scope={sessionResourceScope}>
+              {children}
+            </SessionResourceLink>
+          );
         }
         const sessionMediaKind = getSessionMediaLinkKind(href);
         if (sessionMediaKind && href && !excludedInlineMedia.has(getSessionMediaIdentity(href))) {
@@ -800,6 +878,13 @@ const MarkdownRendererInner = ({
             <SessionMediaLink href={href} kind={sessionMediaKind} className={className}>
               {children}
             </SessionMediaLink>
+          );
+        }
+        if (isSessionAssetLink(href)) {
+          return (
+            <SessionAssetFileLink href={href} className={className}>
+              {children}
+            </SessionAssetFileLink>
           );
         }
         const isExternalHref = isExternalLink(href);
