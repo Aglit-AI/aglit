@@ -992,6 +992,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       }
       videoFrameCallbackId = requestVideoFrameCallback.call(video, () => {
         videoFrameCallbackId = null;
+        // This effect can subscribe before React's separate source-attachment
+        // effect replaces an older MediaStream. Do not spend our one decoded
+        // frame signal on that old source or the new stream can remain healthy
+        // and playing behind opacity: 0 forever.
+        if (video.srcObject !== webRtcRemoteStream) {
+          scheduleFirstDecodedFrameMeasurement();
+          return;
+        }
         measureDecodedFrame();
       });
     };
@@ -2139,7 +2147,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               }
               data-aglit-remote-stream-media={mobileClient ? undefined : 'true'}
               data-aglit-mobile-remote-stream-media={mobileClient ? 'true' : undefined}
-              className={`pointer-events-none relative z-10 select-none bg-black transition-opacity duration-150 ${streamSurfaceRadiusClass} ${
+              className={`pointer-events-none relative z-10 select-none bg-black ${streamSurfaceRadiusClass} ${
                 useStableDesktopMediaSurface
                   ? 'h-full w-full object-contain'
                   : shouldUseTinyLandscapeStreamLayout
