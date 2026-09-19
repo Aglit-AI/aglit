@@ -368,7 +368,12 @@ const writeExtensionVersion = (extensionPath: string, version: string): void => 
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
 };
 
-const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; path?: string } => {
+const ensureChromeExtensionBundle = (): {
+  success: boolean;
+  updated: boolean;
+  path?: string;
+  error?: string;
+} => {
   const sourcePath = resolveChromeExtensionPath();
   if (!sourcePath) {
     return { success: false, updated: false };
@@ -438,7 +443,11 @@ const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; pa
     };
   } catch (error) {
     console.warn('⚠️ [SystemRouter] Failed to prepare Chrome extension bundle:', error);
-    return { success: false, updated: false };
+    return {
+      success: false,
+      updated: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
   }
 };
 
@@ -5019,7 +5028,10 @@ export function createSystemRouter(
   const chromeExtensionEnsureHandler = async (_req: Request, res: Response) => {
     const result = ensureChromeExtensionBundle();
     if (!result.success) {
-      return res.json({ success: false, error: 'Extension bundle not found' });
+      return res.json({
+        success: false,
+        error: result.error || 'Extension bundle not found',
+      });
     }
     const chromeExtensionService = container.resolve(ChromeExtensionService);
     const connected = await chromeExtensionService.ensureExtensionConnected().catch(error => {
