@@ -1410,6 +1410,44 @@ fi
 
 install_host_ios_bridge_for_guest_targets
 
+ensure_host_google_chrome() {
+  if [[ "$HOST_TARGET_COUNT" == "0" ]]; then
+    return 0
+  fi
+
+  local install_script
+  install_script='set -euo pipefail
+chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+if [[ -x "$chrome" ]]; then
+  exit 0
+fi
+tmp="$(mktemp -d /tmp/aglit-chrome-bootstrap.XXXXXX)"
+mount=""
+cleanup() {
+  if [[ -n "$mount" ]]; then hdiutil detach "$mount" -quiet >/dev/null 2>&1 || true; fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+for url in \
+  https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg \
+  https://dl.google.com/chrome/mac/stable/GGRO/googlechrome.dmg; do
+  if curl -fL --retry 3 --connect-timeout 20 -o "$tmp/googlechrome.dmg" "$url"; then break; fi
+done
+[[ -s "$tmp/googlechrome.dmg" ]] || { echo "Google Chrome download failed" >&2; exit 1; }
+mount="$(hdiutil attach "$tmp/googlechrome.dmg" -nobrowse -readonly | awk '\''/\/Volumes\// {sub(/^.*\/Volumes\//,"/Volumes/"); print; exit}'\'')"
+[[ -n "$mount" && -d "$mount/Google Chrome.app" ]] || { echo "Google Chrome DMG did not contain the app" >&2; exit 1; }
+rm -rf "/Applications/Google Chrome.app" 2>/dev/null || sudo -n rm -rf "/Applications/Google Chrome.app"
+cp -R "$mount/Google Chrome.app" "/Applications/Google Chrome.app" 2>/dev/null || sudo -n cp -R "$mount/Google Chrome.app" "/Applications/Google Chrome.app"
+[[ -x "$chrome" ]] || { echo "Google Chrome installation did not produce an executable" >&2; exit 1; }
+echo "Installed Google Chrome for managed host runtime."'
+
+  if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
+    /bin/bash -lc "$install_script"
+  else
+    ssh "${SSH_BASE_ARGS[@]}" "$TAILSCALE_HOST" /bin/bash -lc "$(printf '%q' "$install_script")"
+  fi
+}
+
 deploy_host_runtime_targets() {
   if [[ "$HOST_TARGET_COUNT" == "0" ]]; then
     return 0
@@ -2070,6 +2108,7 @@ PY
   fi
 }
 
+ensure_host_google_chrome
 deploy_host_runtime_targets
 
 if [[ "$HOST_TARGET_COUNT" != "0" && "$GUEST_TARGET_COUNT" == "0" ]]; then
