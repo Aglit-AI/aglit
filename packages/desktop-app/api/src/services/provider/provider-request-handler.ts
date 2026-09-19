@@ -209,6 +209,7 @@ import {
   classifyInvalidCodexNativeResume,
   hasDurableVisibleAssistantReplyAfterLatestUserMessage,
   shouldPromoteCompletedProviderMessage,
+  shouldPublishCompletedProviderProgress,
 } from '../chat/provider-finalization-policy';
 import { clearSessionTerminalState } from '../chat/session-lifecycle-state-service';
 
@@ -5733,6 +5734,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const nativeResumePrompt = buildCodexNativeRecoveryResumePrompt({
         attachmentPromptSection,
         userQuery,
+        // When Aglit inferred the native thread from an exited provider's log, retain a bounded
+        // copy of the canonical Aglit transcript in the new turn. Usually Codex already has this
+        // history and treats it as a recap. If a semantic task split or provider recovery left the
+        // inferred native thread stale, the recap prevents the follow-up from losing the original
+        // product objective entirely. Explicit recovery resumes still avoid replaying history.
+        continuityContext:
+          effectiveCodexResumeSessionId && !normalizedCodexResumeSessionId && !isRecoverySession
+            ? conversationPrefill
+            : null,
       });
       let codexResumeSessionIdForAttempt = aglitNativeModelChanged
         ? null
@@ -7511,6 +7521,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   hasPendingInputRequest:
                     hasPendingInputRequest || pendingUserMessageService.hasPending(actualSessionId),
                 });
+                const shouldPublishProgressMessage = shouldPublishCompletedProviderProgress({
+                  providerTurnCompleted: success,
+                  finalMessage: trimmedAssistantResponse,
+                  hasUnresolvedTodos,
+                  hasCompletedTerminalHandoff:
+                    observedProviderSessionFinalized || hasDurableVisibleAssistantReply,
+                  hasPendingApproval,
+                  hasPendingInputRequest:
+                    hasPendingInputRequest || pendingUserMessageService.hasPending(actualSessionId),
+                });
 
                 if (!shouldPromoteFinalMessage && !observedProviderSessionFinalized) {
                   const finalizationBlockers = [
@@ -7572,6 +7592,30 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   observedProviderSessionFinalized = true;
                   console.warn(
                     `⚠️ [ProviderInvocationRouter] Promoted completed provider final message into durable reply for session ${actualSessionId} after terminal reply delivery was missing`
+                  );
+                } else if (shouldPublishProgressMessage && trimmedAssistantResponse) {
+                  const progressMessage = trimmedAssistantResponse.trim();
+                  adapterContext.logAssistantMessage(progressMessage, {
+                    metadata: {
+                      messageType: 'message',
+                      providerExitProgressFallback: true,
+                    },
+                  });
+                  safeWrite({
+                    type: 'message_added',
+                    message: {
+                      role: 'assistant',
+                      content: progressMessage,
+                      timestamp: new Date(),
+                      messageType: 'message',
+                      metadata: {
+                        messageType: 'message',
+                        providerExitProgressFallback: true,
+                      },
+                    },
+                  });
+                  console.warn(
+                    `⚠️ [ProviderInvocationRouter] Published provider final text as a non-terminal progress reply for session ${actualSessionId}; unresolved todos remain`
                   );
                 }
                 // NOTE: We no longer emit session_stop here. A completed p1_system

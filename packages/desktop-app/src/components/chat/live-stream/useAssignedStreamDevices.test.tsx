@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
-import { useAssignedStreamDevices } from './useAssignedStreamDevices';
+import { AssignedStreamDeviceSelector, useAssignedStreamDevices } from './useAssignedStreamDevices';
 
 jest.mock('../../../api/runtime-api', () => ({
   getRuntimeAPI: jest.fn(),
@@ -63,5 +63,39 @@ describe('participant desktop selection', () => {
     } finally {
       unmount();
     }
+  });
+});
+
+describe('AssignedStreamDeviceSelector', () => {
+  it('replaces an unavailable registered-device icon with the built-in fallback', () => {
+    const { container, getAllByTestId } = render(
+      <AssignedStreamDeviceSelector
+        devices={[
+          {
+            deviceId: 'screen-1',
+            displayName: 'Screen one',
+            kind: 'laptop',
+            platform: 'other',
+            icon: '/missing-device-icon.png',
+            availability: 'online',
+            capabilities: ['screen_view'],
+          },
+          {
+            deviceId: 'screen-2',
+            displayName: 'Screen two',
+            kind: 'laptop',
+            platform: 'other',
+            availability: 'online',
+            capabilities: ['screen_view'],
+          },
+        ]}
+        selectedId="screen-1"
+        onSelect={jest.fn()}
+        error={null}
+      />
+    );
+
+    fireEvent.error(container.querySelector('img')!);
+    expect(getAllByTestId('assigned-device-icon-fallback')).toHaveLength(1);
   });
 });

@@ -13,6 +13,34 @@ import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/Desktop
 
 const inventoryRequests = new RemoteRequestGate();
 
+const AssignedDeviceIcon = ({ src }: { src?: string | null }) => {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (src && src !== failedSrc) {
+    return (
+      <img
+        src={src}
+        alt=""
+        className="h-5 w-5 shrink-0 object-contain"
+        onError={() => setFailedSrc(src)}
+      />
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      aria-hidden="true"
+      data-testid="assigned-device-icon-fallback"
+      className="h-5 w-5 shrink-0 text-slate-300"
+    >
+      <rect x="4" y="3" width="16" height="14" rx="2" />
+      <path d="M8 21h8M12 17v4" />
+    </svg>
+  );
+};
+
 /** Backend-resolved device owner, independent of the conversation's agent. */
 export function useDeviceDesktopAgentId(scope: {
   deviceId?: string | null;
@@ -159,8 +187,10 @@ export function AssignedStreamDeviceSelector({
               className="h-4 w-4 shrink-0 text-white"
             />
           ) : selected?.icon ? (
-            <img src={selected.icon} alt="" className="h-5 w-5 shrink-0 object-contain" />
-          ) : null}
+            <AssignedDeviceIcon src={selected.icon} />
+          ) : (
+            <AssignedDeviceIcon />
+          )}
           <select
             aria-label="Assigned device"
             className="min-h-10 max-w-40 bg-transparent text-sm text-white outline-none"
@@ -192,9 +222,7 @@ export function AssignedStreamDeviceSelector({
           >
             {peripherals.map(device => (
               <li key={device.deviceId} className="flex items-start gap-2 py-2">
-                {device.icon ? (
-                  <img src={device.icon} alt="" className="h-5 w-5 shrink-0 object-contain" />
-                ) : null}
+                <AssignedDeviceIcon src={device.icon} />
                 <div className="min-w-0">
                   <div className="break-words font-medium">{device.displayName}</div>
                   {device.capabilityLabels?.length ? (

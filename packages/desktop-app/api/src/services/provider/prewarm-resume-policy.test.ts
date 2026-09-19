@@ -77,4 +77,28 @@ describe('buildCodexNativeRecoveryResumePrompt', () => {
     expect(prompt).toBe('Current attachment: proof.png\n\nContinue the interrupted validation.');
     expect(prompt).not.toContain('Earlier conversation');
   });
+
+  it('can carry bounded canonical continuity context when the native thread was inferred', () => {
+    const prompt = buildCodexNativeRecoveryResumePrompt({
+      continuityContext: 'Original product objective: repair device frames.',
+      userQuery: 'The icon is still broken.',
+    });
+
+    expect(prompt).toBe(
+      'Original product objective: repair device frames.\n\nThe icon is still broken.'
+    );
+  });
+
+  it('keeps the beginning and recent tail of oversized continuity context', () => {
+    const continuityContext = `original-objective:${'a'.repeat(30_000)}:recent-product-state`;
+    const prompt = buildCodexNativeRecoveryResumePrompt({
+      continuityContext,
+      userQuery: 'Continue.',
+    });
+
+    expect(prompt).toContain('original-objective:');
+    expect(prompt).toContain('[older continuity context omitted]');
+    expect(prompt).toContain(':recent-product-state');
+    expect(prompt.length).toBeLessThan(24_100);
+  });
 });

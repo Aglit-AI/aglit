@@ -5,6 +5,7 @@ import {
   hasDurableVisibleAssistantReplyAfterLatestUserMessage,
   resolveProviderFinalizationRecoveryStrategy,
   shouldPromoteCompletedProviderMessage,
+  shouldPublishCompletedProviderProgress,
 } from './provider-finalization-policy';
 
 describe('provider finalization recovery policy', () => {
@@ -136,6 +137,40 @@ describe('provider finalization recovery policy', () => {
         providerTurnCompleted: true,
         finalMessage: 'The requested work is complete.',
         hasUnresolvedTodos: false,
+        hasCompletedTerminalHandoff: false,
+        hasPendingApproval: false,
+        hasPendingInputRequest: false,
+        ...override,
+      })
+    ).toBe(false);
+  });
+
+  it('publishes clean provider text as non-terminal progress when todos remain', () => {
+    expect(
+      shouldPublishCompletedProviderProgress({
+        providerTurnCompleted: true,
+        finalMessage: 'I found the reconnect failure and the remaining validation step.',
+        hasUnresolvedTodos: true,
+        hasCompletedTerminalHandoff: false,
+        hasPendingApproval: false,
+        hasPendingInputRequest: false,
+      })
+    ).toBe(true);
+  });
+
+  it.each([
+    ['no unresolved todos', { hasUnresolvedTodos: false }],
+    ['provider turn failed', { providerTurnCompleted: false }],
+    ['message is empty', { finalMessage: '' }],
+    ['handoff already exists', { hasCompletedTerminalHandoff: true }],
+    ['approval is pending', { hasPendingApproval: true }],
+    ['input is pending', { hasPendingInputRequest: true }],
+  ])('does not publish non-terminal progress when %s', (_label, override) => {
+    expect(
+      shouldPublishCompletedProviderProgress({
+        providerTurnCompleted: true,
+        finalMessage: 'Useful progress.',
+        hasUnresolvedTodos: true,
         hasCompletedTerminalHandoff: false,
         hasPendingApproval: false,
         hasPendingInputRequest: false,

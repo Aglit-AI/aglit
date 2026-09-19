@@ -69,6 +69,30 @@ export function shouldPromoteCompletedProviderMessage(input: {
   );
 }
 
+/**
+ * A provider's clean final text is still useful to the user when unfinished todos prevent a
+ * terminal handoff. Publish it as a non-terminal progress reply, while leaving task completion
+ * and recovery state untouched. This is intentionally narrower than terminal promotion.
+ */
+export function shouldPublishCompletedProviderProgress(input: {
+  providerTurnCompleted: boolean;
+  finalMessage: string | null | undefined;
+  hasUnresolvedTodos: boolean;
+  hasCompletedTerminalHandoff: boolean;
+  hasPendingApproval: boolean;
+  hasPendingInputRequest: boolean;
+}): boolean {
+  return (
+    input.providerTurnCompleted &&
+    typeof input.finalMessage === 'string' &&
+    input.finalMessage.trim().length > 0 &&
+    input.hasUnresolvedTodos &&
+    !input.hasCompletedTerminalHandoff &&
+    !input.hasPendingApproval &&
+    !input.hasPendingInputRequest
+  );
+}
+
 type DurableReplyTimelineEntry = {
   role?: string;
   tool_name?: string;
