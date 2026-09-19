@@ -32,6 +32,7 @@ import {
   handleSuccessfulAuditedReplyToolEvent,
   isAglitNonRetriableProviderError,
   isMajorProviderOutageStatus,
+  isSelectedModelAtCapacityError,
   readSessionProviderLockFromConversation,
   resolveAglitPublicModelProxyAccessToken,
   resolveNativeSearchWorkspacePathForTest,
@@ -580,6 +581,21 @@ describe('buildAglitFailoverThoughtMetadata', () => {
 });
 
 describe('getTransientProviderRetryDirective', () => {
+  it('classifies the selected-model capacity error as a retryable 429', () => {
+    expect(
+      getTransientProviderRetryDirective({
+        providerEventType: 'provider_error',
+        errorMessage: 'Selected model is at capacity. Please try a different model.',
+        retryAttempt: 0,
+        maxRetries: 1,
+      })
+    ).toEqual({
+      shouldRetry: true,
+      statusCode: 429,
+      retryAfterMs: null,
+    });
+  });
+
   it('retries provider quota events as 429s within the retry budget', () => {
     expect(
       getTransientProviderRetryDirective({
@@ -631,9 +647,28 @@ describe('getTransientProviderRetryDirective', () => {
 });
 
 describe('getProviderProcessRetryLimit', () => {
-  it('does not replay Codex after the CLI has already exhausted its reconnects', () => {
+  it('replays Codex once only when the selected model is temporarily at capacity', () => {
     expect(getProviderProcessRetryLimit('codex')).toBe(0);
+    expect(
+      getProviderProcessRetryLimit('codex', {
+        details: {
+          error: 'Selected model is at capacity. Please try a different model.',
+        },
+      })
+    ).toBe(1);
     expect(getProviderProcessRetryLimit('claude')).toBe(2);
+  });
+
+  it('detects selected-model capacity errors in nested provider details', () => {
+    expect(
+      isSelectedModelAtCapacityError({
+        details: {
+          error: {
+            message: 'Selected model is at capacity. Please try a different model.',
+          },
+        },
+      })
+    ).toBe(true);
   });
 });
 

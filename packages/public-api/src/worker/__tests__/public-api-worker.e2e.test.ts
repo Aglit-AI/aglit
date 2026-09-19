@@ -192,6 +192,57 @@ describe('Public API worker security and CORS', () => {
     expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
 
+  it('serves the browser OAuth callback shell before a session exists', async () => {
+    const assetFetch = jest.fn(
+      async (_request: Request) =>
+        new Response('<!doctype html><html><body>oauth-callback-shell</body></html>', {
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })
+    );
+    const env = {
+      ...createEnv(),
+      ENVIRONMENT: 'production',
+      ASSETS: { fetch: assetFetch },
+    };
+
+    const response = await app.request(
+      'https://app.aglit.ai/oauth/callback?code=google-code&state=oauth-state',
+      {
+        headers: {
+          Accept: 'text/html',
+          'Sec-Fetch-Dest': 'document',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.text()).resolves.toContain('oauth-callback-shell');
+    expect(assetFetch).toHaveBeenCalledTimes(1);
+    expect(assetFetch.mock.calls[0]?.[0].url).toBe('https://app.aglit.ai/');
+  });
+
+  it('keeps non-document OAuth requests behind authentication', async () => {
+    const env = {
+      ...createEnv(),
+      ENVIRONMENT: 'production',
+      ASSETS: { fetch: jest.fn(async () => new Response('unexpected asset')) },
+    };
+
+    const [callbackApiResponse, oauthApiResponse] = await Promise.all([
+      app.request(
+        'https://app.aglit.ai/oauth/callback?code=google-code&state=oauth-state',
+        { headers: { Accept: 'application/json' } },
+        env
+      ),
+      app.request('https://app.aglit.ai/oauth/google/auth-url', {}, env),
+    ]);
+
+    expect(callbackApiResponse.status).toBe(401);
+    expect(oauthApiResponse.status).toBe(401);
+    expect(env.ASSETS.fetch).not.toHaveBeenCalled();
+  });
+
   it('rejects the unauthenticated devices root before remote bootstrap', async () => {
     const env = {
       ...createEnv(),

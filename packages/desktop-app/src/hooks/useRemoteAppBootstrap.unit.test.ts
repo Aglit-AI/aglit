@@ -4,6 +4,15 @@ import path from 'path';
 const source = fs.readFileSync(path.resolve(__dirname, 'useRemoteAppBootstrap.tsx'), 'utf8');
 
 describe('useRemoteAppBootstrap authorization request lifecycle', () => {
+  it('exchanges the hosted Google callback before resolving remote devices', () => {
+    expect(source).toContain("window.location.pathname !== '/oauth/callback'");
+    expect(source).toContain("publicApiClient.invoke('/users/create-with-oauth'");
+    expect(source).toContain("provider: 'google'");
+    expect(source).toContain('setPublicChatAuthSessionId(payload.sessionId)');
+    expect(source).toContain('if (!savedState || savedState !== state)');
+    expect(source).toContain('if (isOAuthCallbackPending)');
+  });
+
   it('runs the initial auth check for hidden background chat routes', () => {
     const initialAuthEffectIndex = source.indexOf('const runAuthCheckRef = useRef(runAuthCheck);');
     const initialAuthInvocationIndex = source.indexOf(

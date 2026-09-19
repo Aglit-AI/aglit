@@ -941,6 +941,61 @@ describe('recovered task session identity', () => {
       })
     );
   });
+
+  it('inherits an explicit session stop when task identity is backfilled later', async () => {
+    const service = createService() as any;
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-session-late-stop-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const sessionId = 'stopped-before-task-binding';
+    const agentId = 'agent-1';
+    const configPath = path.join(tempUserData, 'sessions', sessionId, 'session-config.json');
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        sessionId,
+        agentId,
+        workspaceId: 'workspace-1',
+        taskRunId: 'run-1',
+        terminalReason: 'stopped',
+        stopAudit: [
+          {
+            explicitUserActionSource: 'stop_button',
+            taskBinding: { taskId: null },
+          },
+        ],
+      })
+    );
+    service.repairedRecoveredSessionScopes = new Set<string>();
+    service.taskService.getTaskForExecution.mockResolvedValue({
+      id: 'task-1',
+      status: 'active',
+      workspaceId: 'workspace-1',
+      sequence: {
+        tool: {
+          type: 'call-tool',
+          config: { toolId: 'p1_chat', agentId },
+        },
+      },
+    });
+
+    await expect(
+      service.repairRecoveredTaskSessionScope({
+        id: 'run-1',
+        taskId: 'task-1',
+        sessionId,
+      })
+    ).resolves.toBe(true);
+
+    expect(service.taskService.updateTask).toHaveBeenCalledWith('task-1', {
+      status: 'paused',
+      nextRunAt: null,
+    });
+    expect(service.durableRuntime.pauseTask).toHaveBeenCalledWith('task-1');
+    expect(JSON.parse(fs.readFileSync(configPath, 'utf8'))).toEqual(
+      expect.objectContaining({ taskId: 'task-1', terminalReason: 'stopped' })
+    );
+  });
 });
 
 describe('task progress notification quality', () => {

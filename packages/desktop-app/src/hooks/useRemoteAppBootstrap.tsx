@@ -40,6 +40,7 @@ import {
   isRemoteAccessAuthReady,
   resolveRemoteRuntimeApiBaseUrl,
   resolveWorkspaceIconUrl,
+  setPublicChatAuthSessionId,
 } from '../config/api';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { isRemoteDevHostLocation } from '../config/remote-route-paths';
@@ -105,6 +106,29 @@ const getTimingNow = (): number =>
 const getElapsedMs = (startedAt: number): number => Math.round(getTimingNow() - startedAt);
 
 const TRANSIENT_REMOTE_BOOTSTRAP_RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 10_000] as const;
+const GOOGLE_WEB_CLIENT_ID =
+  import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID ||
+  '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
+
+const hasHostedOAuthCallback = (): boolean => {
+  if (typeof window === 'undefined' || window.location.pathname !== '/oauth/callback') {
+    return false;
+  }
+  const params = new URLSearchParams(window.location.search);
+  return params.has('code') || params.has('error');
+};
+
+const consumeHostedOAuthState = (): string | null => {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+  const match = document.cookie.match(/(?:^|; )oauth_state=([^;]*)/);
+  const value = match ? decodeURIComponent(match[1]) : null;
+  document.cookie = `oauth_state=; path=/; Max-Age=0; SameSite=Lax${
+    window.location.protocol === 'https:' ? '; Secure' : ''
+  }`;
+  return value;
+};
 
 const resolveCurrentRemoteRouteTarget = (fallback: {
   view: RemoteRouteView;
@@ -1609,6 +1633,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     isVanityRootRemoteBootstrap;
 
   const [isInitializing, setIsInitializing] = useState(true);
+  const [isOAuthCallbackPending, setIsOAuthCallbackPending] = useState(hasHostedOAuthCallback);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   // Public workspace authorization and selected-device runtime readiness are separate.
   // Preserve the authorized shell while runtime keys or a device recover.
@@ -3052,13 +3077,87 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   const runAuthCheckRef = useRef(runAuthCheck);
   runAuthCheckRef.current = runAuthCheck;
+
   useEffect(() => {
+    if (!isOAuthCallbackPending || typeof window === 'undefined') {
+      return;
+    }
+
+    let cancelled = false;
+    const completeOAuthCallback = async () => {
+      const params = new URLSearchParams(window.location.search);
+      const providerError = params.get('error');
+      const code = params.get('code');
+      const state = params.get('state');
+      if (providerError || !code || !state) {
+        if (!cancelled) {
+          setError(providerError || 'The OAuth callback was missing required parameters.');
+          setIsInitializing(false);
+          setIsOAuthCallbackPending(false);
+        }
+        return;
+      }
+
+      const savedState = consumeHostedOAuthState();
+      if (!savedState || savedState !== state) {
+        if (!cancelled) {
+          setError('The OAuth login state did not match. Please sign in again.');
+          setIsInitializing(false);
+          setIsOAuthCallbackPending(false);
+        }
+        return;
+      }
+
+      try {
+        const payload = await publicApiClient.invoke('/users/create-with-oauth', {
+          provider: 'google',
+          authorizationCode: code,
+          redirectUri: `${window.location.origin}/oauth/callback`,
+          oauthClientId: GOOGLE_WEB_CLIENT_ID,
+        });
+        if (typeof payload.sessionId === 'string' && payload.sessionId.trim()) {
+          setPublicChatAuthSessionId(payload.sessionId);
+        }
+        if (cancelled) {
+          return;
+        }
+        window.history.replaceState(null, '', '/');
+        invalidateRemoteUserDeviceListCache();
+        rootPublicDevicesAuthMissingRef.current = false;
+        setError(null);
+        setIsInitializing(true);
+        setIsOAuthCallbackPending(false);
+        void runAuthCheckRef.current();
+      } catch (oauthError) {
+        if (!cancelled) {
+          setError(
+            oauthError instanceof Error && oauthError.message.trim()
+              ? oauthError.message
+              : 'Unable to complete Google sign-in.'
+          );
+          setIsInitializing(false);
+          setIsOAuthCallbackPending(false);
+        }
+      }
+    };
+
+    void completeOAuthCallback();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOAuthCallbackPending, publicApiClient]);
+
+  useEffect(() => {
+    if (isOAuthCallbackPending) {
+      return;
+    }
     if (isMobileEmbed && (!mobileBridgeReady || !mobileAuthBootstrapReady)) {
       return;
     }
     void runAuthCheckRef.current();
   }, [
     deviceId,
+    isOAuthCallbackPending,
     isMobileEmbed,
     mobileAuthBootstrapReady,
     mobileBridgeReady,

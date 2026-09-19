@@ -2448,15 +2448,15 @@ export class TaskSchedulerService {
     return `${run.id}:provider-restart-requested:${generationKey}:attempt-${run.attempt}:recovery-${run.updatedAt}`;
   }
 
-  private async repairRecoveredTaskSessionScope(run: DurableTaskRun): Promise<void> {
-    if (!run.sessionId || this.repairedRecoveredSessionScopes.has(run.sessionId)) return;
+  private async repairRecoveredTaskSessionScope(run: DurableTaskRun): Promise<boolean> {
+    if (!run.sessionId || this.repairedRecoveredSessionScopes.has(run.sessionId)) return false;
 
     const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
     const agentId = task ? getConfiguredTaskAgentId(task) : undefined;
     const workspaceId = task
       ? coerceOptionalString((task as Task & { workspaceId?: unknown }).workspaceId)
       : undefined;
-    if (!task || !agentId || !workspaceId) return;
+    if (!task || !agentId || !workspaceId) return false;
     const taskRecord = task as Task & {
       ticketId?: unknown;
       requestedByEmail?: unknown;
@@ -2476,6 +2476,7 @@ export class TaskSchedulerService {
       ),
     ];
     let repairedFiles = 0;
+    let inheritedStopBoundary = false;
     for (const configPath of configPaths) {
       let config: Record<string, unknown>;
       try {
@@ -2497,6 +2498,12 @@ export class TaskSchedulerService {
       const missingWorkspaceId = !coerceOptionalString(config.workspaceId);
       const missingTaskRunId = !coerceOptionalString(config.taskRunId);
       const missingTaskId = !coerceOptionalString(config.taskId);
+      // A user can stop a chat before recovery backfills its task identity. That stop is still
+      // authoritative: attaching the task later must not turn the stopped session into eligible
+      // recovery work.
+      if (missingTaskId && config.terminalReason === 'stopped') {
+        inheritedStopBoundary = true;
+      }
       const missingTicketId = Boolean(ticketId) && !coerceOptionalString(config.ticketId);
       const missingRequestedByEmail =
         Boolean(requestedByEmail) && !coerceOptionalString(config.requestedByEmail);
@@ -2526,6 +2533,15 @@ export class TaskSchedulerService {
     }
 
     this.repairedRecoveredSessionScopes.add(run.sessionId);
+    if (inheritedStopBoundary) {
+      await this.taskService.updateTask(task.id, { status: 'paused', nextRunAt: null });
+      await this.durableRuntime.pauseTask(task.id);
+      appendTaskSchedulerDebugLog('durable_runtime.late_task_binding_inherited_stop', {
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+      });
+    }
     if (repairedFiles > 0) {
       appendTaskSchedulerDebugLog('durable_runtime.session_scope_repaired', {
         taskId: run.taskId,
@@ -2536,6 +2552,7 @@ export class TaskSchedulerService {
         repairedFiles,
       });
     }
+    return inheritedStopBoundary;
   }
 
   private async rebindRecoveredDelegatedChatSession(run: DurableTaskRun): Promise<DurableTaskRun> {
@@ -2738,7 +2755,9 @@ export class TaskSchedulerService {
           discardedProgressMessages,
         });
       }
-      await this.repairRecoveredTaskSessionScope(run);
+      if (await this.repairRecoveredTaskSessionScope(run)) {
+        continue;
+      }
       if (run.ownerId && run.ownerId !== this.leaseOwnerId) {
         const adopted = await this.durableRuntime.adoptProviderOwner({
           runId: run.id,

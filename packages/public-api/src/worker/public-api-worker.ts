@@ -177,6 +177,22 @@ const API_NAMESPACE_PREFIXES = [
 const isApiNamespacePath = (pathname: string): boolean =>
   API_NAMESPACE_PREFIXES.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`));
 
+const isBrowserOAuthCallbackPageRequest = (request: Request): boolean => {
+  const url = new URL(request.url);
+  if (
+    (request.method !== 'GET' && request.method !== 'HEAD') ||
+    url.pathname !== '/oauth/callback' ||
+    !isBrowserHostedAppHostname(url.hostname)
+  ) {
+    return false;
+  }
+
+  return (
+    request.headers.get('Sec-Fetch-Dest') === 'document' ||
+    request.headers.get('Accept')?.includes('text/html') === true
+  );
+};
+
 const metadataFreeNotFoundResponse = (): Response =>
   Response.json({ error: 'Not Found' }, { status: 404 });
 
@@ -474,7 +490,10 @@ app.use('*', async (c, next) => {
     url.pathname.startsWith('/employees/') ||
     ((url.pathname === '/remote-access' || url.pathname === '/remote-access/') &&
       ['deviceId', 'workspaceId', 'sessionId', 'agentId'].some(key => url.searchParams.has(key)));
-  if (!isApiNamespacePath(c.req.path) && !isScopedNavigation) {
+  if (
+    isBrowserOAuthCallbackPageRequest(c.req.raw) ||
+    (!isApiNamespacePath(c.req.path) && !isScopedNavigation)
+  ) {
     return next();
   }
   // Only translate a pre-dispatch authentication failure for a document request.
@@ -651,6 +670,11 @@ const serveRemoteDeviceSurfaceAsset = (
 
 app.get('/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 app.on('HEAD', '/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
+// OAuth providers return the browser to this SPA route before an Aglit session
+// exists. Serve only document navigations here; every other /oauth request stays
+// behind the consolidated API authentication boundary.
+app.get('/oauth/callback', c => serveRemoteDeviceSurfaceAsset(c, '/'));
+app.on('HEAD', '/oauth/callback', c => serveRemoteDeviceSurfaceAsset(c, '/'));
 app.post('/api/demo-requests', handleDemoRequest);
 
 // Mount service-specific workers with their path prefixes.

@@ -595,8 +595,7 @@ const TRANSIENT_PROVIDER_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 const MAJOR_PROVIDER_OUTAGE_HTTP_STATUSES = new Set([502, 503, 504]);
 const AGLIT_ROTATE_HTTP_STATUSES = new Set([401, 403, 422, 429, 502, 503, 504]);
 const MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES = 2;
-export const getProviderProcessRetryLimit = (provider?: Provider): number =>
-  provider === 'codex' ? 0 : MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES;
+const SELECTED_MODEL_AT_CAPACITY_RE = /selected model is at capacity/i;
 
 const isHttpErrorStatus = (value: number): boolean =>
   Number.isInteger(value) && value >= 400 && value <= 599;
@@ -631,7 +630,8 @@ export const extractProviderHttpStatus = (value: unknown, depth: number = 0): nu
       normalized.includes('rate-limited') ||
       normalized.includes('rate limited') ||
       normalized.includes('usage limit') ||
-      normalized.includes('capacity limit')
+      normalized.includes('capacity limit') ||
+      SELECTED_MODEL_AT_CAPACITY_RE.test(normalized)
     ) {
       return 429;
     }
@@ -835,6 +835,26 @@ const collectProviderFailureHaystack = (options: {
   [options.detail, options.errorMessage, collectProviderFailureText(options.details)]
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
     .join('\n');
+
+export const isSelectedModelAtCapacityError = (options: {
+  detail?: string | null;
+  errorMessage?: string | null;
+  details?: Record<string, unknown> | null;
+}): boolean => SELECTED_MODEL_AT_CAPACITY_RE.test(collectProviderFailureHaystack(options));
+
+export const getProviderProcessRetryLimit = (
+  provider?: Provider,
+  options?: {
+    detail?: string | null;
+    errorMessage?: string | null;
+    details?: Record<string, unknown> | null;
+  }
+): number =>
+  provider === 'codex'
+    ? options && isSelectedModelAtCapacityError(options)
+      ? 1
+      : 0
+    : MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES;
 
 export const isAllCodexAccountsExhausted = (options: {
   detail?: string | null;
@@ -6389,7 +6409,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 detail?: string | null;
                 errorMessage?: string | null;
               }): boolean => {
-                const processRetryLimit = getProviderProcessRetryLimit(effectiveProviderForAgent);
+                const selectedModelAtCapacity = isSelectedModelAtCapacityError(options);
+                const processRetryLimit = getProviderProcessRetryLimit(
+                  effectiveProviderForAgent,
+                  options
+                );
                 const retryDirective = getTransientProviderRetryDirective({
                   providerEventType: options.providerEventType,
                   details: options.details,
@@ -6397,7 +6421,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   errorMessage: options.errorMessage,
                   retryAttempt: transientProviderRetryAttempt,
                   maxRetries: processRetryLimit,
-                  assistantOutputObserved: aglitAttemptProducedAssistantOutput,
+                  // Codex can surface this pre-generation failure as user-facing text. It is
+                  // still safe to replay once because the model never began the response.
+                  assistantOutputObserved:
+                    aglitAttemptProducedAssistantOutput && !selectedModelAtCapacity,
                   userCancelled: wasSessionUserCancelled(actualSessionId),
                 });
                 const failoverEventType = isAllCodexAccountsExhausted({
