@@ -3547,6 +3547,11 @@ describe('ChatTool', () => {
 
     it('keeps retrying a completed-chat follow-up through a generation handoff', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      const { readSessionConfig } = await import('../../../../chat/chat-history-service');
+      (readSessionConfig as jest.Mock).mockReturnValue({
+        agentId: 'test-agent',
+        providerSettings: { chatProvider: 'gemini', chatModel: 'gemini-2.0-flash' },
+      });
       (invokeSession as jest.Mock)
         .mockResolvedValueOnce(false)
         .mockResolvedValueOnce(false)
@@ -3575,7 +3580,11 @@ describe('ChatTool', () => {
           client_message_id: 'completed-follow-up-1',
           resume_inactive_session: true,
         } as any,
-        { agentId: 'root-agent', sessionId: 'task-session-123' }
+        {
+          agentId: 'test-agent',
+          sessionId: 'task-session-123',
+          metadata: { userInitiated: true },
+        }
       );
 
       expect(result.isError).toBe(false);
