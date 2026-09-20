@@ -47,6 +47,10 @@ export AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN REMOTE_ACCESS_SERVER_PORT
 # Compatibility variables are derived from the canonical origin only at child-process boundaries.
 export AGLIT_LOCAL_REMOTE_ACCESS_PORT="$REMOTE_ACCESS_SERVER_PORT"
 export VITE_REMOTE_ACCESS_SERVER_PORT="$REMOTE_ACCESS_SERVER_PORT"
+# The canonical local stack is isolated unless the caller explicitly opts into the packaged
+# data owner. Export the default before dotenv-backed child processes start so a platform env
+# file cannot silently switch a 55218 launch into shared-data mode and reject its own origin.
+export AGLIT_DEV_USE_PACKAGED_USER_DATA="${AGLIT_DEV_USE_PACKAGED_USER_DATA:-0}"
 export AGLIT_DEV_WITH_WEB="${AGLIT_DEV_WITH_WEB:-0}"
 export AGLIT_DEV_WITH_PUBLIC_API="${AGLIT_DEV_WITH_PUBLIC_API:-1}"
 export AGLIT_DEV_WITH_MOBILE="${AGLIT_DEV_WITH_MOBILE:-0}"

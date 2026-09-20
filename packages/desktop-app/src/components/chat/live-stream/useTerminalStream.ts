@@ -5,11 +5,10 @@ import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import {
   getApiUrl,
   getRemoteDeviceId,
-  getRemoteWorkspaceIdFromLocation,
   isRemoteChatPagePath,
 } from '../../../config/api';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../../api/runtime-api';
-import { buildRemoteWorkspaceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
+import { buildRemoteDeviceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
 
@@ -154,29 +153,25 @@ const isPublicRemoteTerminalSurface = (): boolean => {
 const buildRemoteTerminalQuery = (
   sessionId: string,
   agentId: string | null,
-  scope?: { deviceId?: string | null; workspaceId?: string | null }
+  scope?: { deviceId?: string | null }
 ): {
   sessionId?: string;
   agentId?: string;
-  workspaceId?: string;
   deviceId?: string;
 } => {
   const query: {
     sessionId?: string;
     agentId?: string;
-    workspaceId?: string;
     deviceId?: string;
   } = {};
-  const workspaceId = scope?.workspaceId ?? getRemoteWorkspaceIdFromLocation();
   const deviceId = scope?.deviceId ?? getRemoteDeviceId();
-  if (!isPublicRemoteTerminalSurface() && !workspaceId && !deviceId) {
+  if (!isPublicRemoteTerminalSurface() && !deviceId) {
     return query;
   }
 
   Object.assign(
     query,
-    buildRemoteWorkspaceAuthQuery({
-      workspaceId,
+    buildRemoteDeviceAuthQuery({
       deviceId,
     })
   );
@@ -777,7 +772,6 @@ export function useTerminalStream({
     if (
       requiresRemoteScope &&
       (!explicitScope.deviceId?.trim() ||
-        !explicitScope.workspaceId?.trim() ||
         !sessionId.trim() ||
         !explicitAgentId)
     ) {
@@ -787,7 +781,7 @@ export function useTerminalStream({
     }
     const inputScope = requiresRemoteScope
       ? {
-          ...buildRemoteWorkspaceAuthQuery(explicitScope),
+          ...buildRemoteDeviceAuthQuery(explicitScope),
           sessionId: sessionId.trim(),
           agentId: explicitAgentId!,
         }

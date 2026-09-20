@@ -272,6 +272,27 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
+  it('shows the device name and OS icon for a desktop thumbnail', async () => {
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'desktop-stream': buildDesktopStream(),
+        },
+      },
+    };
+
+    const { container, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'desktop-stream',
+      displayName: 'Agle',
+      platform: 'mac',
+    });
+
+    expect(container.textContent).toContain('Agle');
+    expect(container.querySelector('[data-platform-icon="apple"]')).not.toBeNull();
+    await cleanup();
+  });
+
   it('uses the terminal opening purpose and rejects filesystem paths as labels', async () => {
     const terminalStream = {
       ...buildTerminalStreamWithVisualFrame(),

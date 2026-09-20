@@ -44,6 +44,18 @@ test('keeps ordinary chat e2e auth events ignored', () => {
   );
 });
 
+test('the native bridge can handle an ordinary chat mismatch after WebView repair fails', () => {
+  assert.equal(
+    shouldIgnoreRemoteSessionAuthEventForChat({
+      reason: 'no_encryption_key',
+      isRemoteSurface: false,
+      mountedChatTarget: { surface: 'chat' },
+      webRepairFailed: true,
+    }),
+    false
+  );
+});
+
 test('never ignores non-e2e auth reasons', () => {
   assert.equal(
     shouldIgnoreRemoteSessionAuthEventForChat({

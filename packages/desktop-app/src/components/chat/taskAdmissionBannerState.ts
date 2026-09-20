@@ -37,6 +37,11 @@ export const resolveTaskAdmissionBannerState = ({
       showSpinner: true,
     };
   }
+  // The chat execution stream is authoritative once work has moved beyond
+  // admission. Polled task-run state can briefly remain `waiting`/`starting`.
+  if (normalizedStatus && normalizedStatus !== 'queued') {
+    return { visible: false, title: '', tone: 'amber', showSpinner: false };
+  }
   if (!queued) {
     return { visible: false, title: '', tone: 'amber', showSpinner: false };
   }

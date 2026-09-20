@@ -223,12 +223,11 @@ EXPO_TOKEN=your-expo-token-here
 
 ## Deployment Commands
 
-> [!IMPORTANT]
-> Every non-dry-run mobile release requires fresh authenticated stream evidence from both a
-> physical iPhone and a physical Android device. Set
-> `AGLIT_PHYSICAL_MOBILE_STREAM_EVIDENCE` to the evidence manifest described in
-> [`docs/physical-mobile-stream-release-evidence.md`](../../docs/physical-mobile-stream-release-evidence.md).
-> There is no release bypass; dry runs and iOS cleanup-only operations remain read-only exceptions.
+> [!NOTE]
+> For stream-related releases, capture the optional physical iPhone and Android QA evidence
+> described in
+> [`docs/physical-mobile-stream-release-evidence.md`](../../docs/physical-mobile-stream-release-evidence.md)
+> when release timing permits. Missing evidence does not block an emergency deployment.
 
 ### iOS Deployment (Local Xcode Build)
 

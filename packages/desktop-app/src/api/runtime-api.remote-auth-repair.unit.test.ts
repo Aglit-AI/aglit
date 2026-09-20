@@ -683,7 +683,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
         _meta: { stream: false },
       },
       'agent-test',
-      'workspace-test'
+      'device-test'
     );
 
     const toolCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
@@ -757,7 +757,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
         _meta: { stream: false },
       },
       'agent-test',
-      'workspace-test'
+      'device-test'
     );
 
     const toolCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
@@ -985,7 +985,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
           toolExecutionLimit: 40,
           toolExecutionOffset: 0,
         },
-        'workspace-test'
+        'device-test'
       );
 
     const [first, second] = await Promise.all([read(), read()]);
@@ -1108,7 +1108,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
           _meta: { stream: false },
         },
         'agent-test',
-        'workspace-test'
+        'device-test'
       )
     ).rejects.toBeDefined();
 
@@ -1213,7 +1213,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
         _meta: { stream: false },
       },
       'agent-test',
-      'workspace-test'
+      'device-test'
     );
 
     const toolCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
@@ -1291,7 +1291,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
         _meta: { stream: false },
       },
       'agent-test',
-      'workspace-test'
+      'device-test'
     );
 
     const toolCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>

@@ -949,7 +949,6 @@ export const useWebRtcLiveStreamViewer = ({
               },
               query: {
                 agentId: cleanupAgentId,
-                ...(workspaceId ? { workspaceId } : {}),
                 ...(deviceId ? { deviceId } : {}),
               },
               transport: 'http',
@@ -1432,8 +1431,7 @@ export const useWebRtcLiveStreamViewer = ({
               streamId: normalizedStreamId,
               ...(registeredDeviceId
                 ? {
-                    registeredDeviceId,
-                    workspaceId: workspaceId ?? undefined,
+                  registeredDeviceId,
                     deviceId: deviceId ?? undefined,
                   }
                 : {}),

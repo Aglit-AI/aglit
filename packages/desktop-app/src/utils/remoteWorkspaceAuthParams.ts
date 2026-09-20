@@ -1,19 +1,14 @@
-export interface RemoteWorkspaceAuthQueryOptions {
-  workspaceId?: string | null;
+export interface RemoteDeviceAuthQueryOptions {
   deviceId?: string | null;
   loginToken?: string | null;
 }
 
-export const buildRemoteWorkspaceAuthQuery = ({
-  workspaceId,
+export const buildRemoteDeviceAuthQuery = ({
   deviceId,
   loginToken,
-}: RemoteWorkspaceAuthQueryOptions): Record<string, string> => {
+}: RemoteDeviceAuthQueryOptions): Record<string, string> => {
   const query: Record<string, string> = {};
 
-  if (typeof workspaceId === 'string' && workspaceId.trim().length > 0) {
-    query.workspaceId = workspaceId.trim();
-  }
   if (typeof deviceId === 'string' && deviceId.trim().length > 0) {
     query.deviceId = deviceId.trim();
   }

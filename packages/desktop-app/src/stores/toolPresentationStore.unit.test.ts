@@ -29,8 +29,12 @@ jest.mock('../components/chat/shared/toolPresentationModel', () => ({
 }));
 
 jest.mock('../components/chat/shared/ToolPillGlyph', () => ({
-  resolveCoreToolPillGlyph: (_toolName: string, className?: string, action?: string) =>
-    `GEAR_GLYPH:${className ?? ''}:${action ?? ''}`,
+  resolveCoreToolPillGlyph: (
+    _toolName: string,
+    className?: string,
+    action?: string,
+    platform?: string
+  ) => `GEAR_GLYPH:${className ?? ''}:${action ?? ''}:${platform ?? ''}`,
 }));
 
 jest.mock('../components/chat/utils/toolReason', () => ({
@@ -135,7 +139,7 @@ describe('resolveToolPresentationModel wait glyph', () => {
     });
 
     expect(presentation.glyph).toBe(
-      'GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view_tool_result'
+      'GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view_tool_result:'
     );
   });
 
@@ -148,7 +152,7 @@ describe('resolveToolPresentationModel wait glyph', () => {
       } as any,
     });
 
-    expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view');
+    expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view:');
   });
 
   it('replaces a generic terminal action label with the concrete action', () => {
@@ -239,7 +243,30 @@ describe('resolveToolPresentationModel wait glyph', () => {
       } as any,
     });
 
-    expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view');
+    expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view:');
+  });
+
+  it('keeps desktop identity and nested macOS platform when presentation metadata is stale', () => {
+    const presentation = resolveToolPresentationModel({
+      execution: {
+        toolName: 'p1_desktop',
+        toolId: 'p1_desktop',
+        presentation: {
+          resolvedToolId: 'p1_browser',
+          displayName: 'Browser',
+          actionLabel: 'View',
+          appIcon: 'browser-icon',
+          appId: null,
+        },
+        arguments: { action: 'view' },
+        result: { _meta: { result: { platform: 'darwin' } } },
+      } as any,
+    });
+
+    expect(presentation.rawToolName).toBe('p1_desktop');
+    expect(presentation.glyph).toBe(
+      'GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view:darwin'
+    );
   });
 
   it.each([

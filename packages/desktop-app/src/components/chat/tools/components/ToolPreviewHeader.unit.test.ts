@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server.node';
 
 import { ToolPreviewHeader } from './ToolPreviewHeader';
+import { ToolPreviewPresentationProvider } from '../../shared/ToolPreviewPresentation';
 
 describe('ToolPreviewHeader', () => {
   it.each(['default', 'success', 'error', 'warning', 'info'] as const)(
@@ -59,5 +60,24 @@ describe('ToolPreviewHeader', () => {
     expect(markup).toContain('data-tool-preview-header-icon');
     expect(markup).toContain('bg-transparent');
     expect(markup).not.toMatch(/bg-black|border-blue|outline-blue|ring-blue/);
+  });
+
+  it('shows the tool and action once when the reason repeats the action', () => {
+    const presentation = {
+      displayName: 'Browser',
+      operationLabel: 'Read production workspace',
+      reason: 'Read production workspace',
+    } as any;
+    const markup = renderToStaticMarkup(
+      createElement(
+        ToolPreviewPresentationProvider,
+        { presentation },
+        createElement(ToolPreviewHeader, { title: 'Read production workspace' })
+      )
+    );
+
+    expect(markup).toContain('Browser');
+    expect(markup).toContain('(Read production workspace)');
+    expect(markup).not.toContain('data-tool-preview-header-reason');
   });
 });

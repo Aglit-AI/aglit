@@ -10,7 +10,7 @@ jest.mock('../config/api', () => ({
     const queryDeviceId = new URLSearchParams(window.location.search).get('deviceId');
     if (queryDeviceId) return queryDeviceId;
     const parts = window.location.pathname.split('/').filter(Boolean);
-    const deviceIndex = parts.indexOf('devices');
+    const deviceIndex = Math.max(parts.indexOf('devices'), parts.indexOf('employees'));
     return deviceIndex >= 0 ? (parts[deviceIndex + 1] ?? null) : null;
   },
   getRemoteSessionClientId: () => 'test-client-id',
@@ -206,7 +206,7 @@ describe('RuntimeAPI remote routing', () => {
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
     expect(String(url)).toMatch(/^https:\/\/example\.com\/remote-access\/api\/auth/);
     expect(String(url)).toContain('/remote-access/api/auth');
-    expect(String(url)).toContain('workspaceId=ws_demo_123');
+    expect(String(url)).not.toContain('workspaceId=');
   });
 
   it('uses the canonical remote session init route for scoped remote chats', async () => {
@@ -221,12 +221,12 @@ describe('RuntimeAPI remote routing', () => {
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
     expect(String(url)).toContain('/remote-access/api/chats/init');
-    expect(String(url)).toContain('workspaceId=ws_demo_123');
+    expect(String(url)).not.toContain('workspaceId=');
     expect(String(url)).toContain('deviceId=device_demo_123');
     expect(String(url)).not.toContain('agentId=');
   });
 
-  it('routes scoped approval decisions by device and workspace without agentId', () => {
+  it('routes scoped approval decisions by device without workspace or agent URL scope', () => {
     window.history.replaceState({}, '', '/employees/device_demo_123/chats/session_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
@@ -234,7 +234,7 @@ describe('RuntimeAPI remote routing', () => {
       '/remote-access/api/tools/approval/approval_demo_123/reject'
     );
     expect(String(url)).toContain('/remote-access/api/tools/approval/approval_demo_123/reject');
-    expect(String(url)).toContain('workspaceId=ws_demo_123');
+    expect(String(url)).not.toContain('workspaceId=');
     expect(String(url)).toContain('deviceId=device_demo_123');
     expect(String(url)).not.toContain('agentId=');
   });
@@ -269,7 +269,7 @@ describe('RuntimeAPI remote routing', () => {
 
     expect(url.pathname).toBe(entry.pathname);
     expect(url.searchParams.get('deviceId')).toBe('device_demo_123');
-    expect(url.searchParams.get('workspaceId')).toBe('ws_demo_123');
+    expect(url.searchParams.has('workspaceId')).toBe(false);
     expect(url.searchParams.has('agentId')).toBe(false);
   });
 
@@ -313,7 +313,7 @@ describe('RuntimeAPI remote routing', () => {
       ) ?? [];
     const body = JSON.parse(String(init?.body ?? '{}'));
     expect(String(url)).toContain('/remote-access/api/chats/stream');
-    expect(String(url)).toContain('workspaceId=ws_demo_123');
+    expect(String(url)).not.toContain('workspaceId=');
     expect(String(url)).not.toContain('agentId=');
     expect(body.agentId).toBe('workspace-agent-1');
     expect(body.originalPayload?.agentId).toBe('workspace-agent-1');
@@ -326,7 +326,7 @@ describe('RuntimeAPI remote routing', () => {
     const url = api.getProviderStreamUrl('workspace-agent-1');
 
     expect(String(url)).toContain('/remote-access/api/chats/stream');
-    expect(String(url)).toContain('workspaceId=ws_demo_123');
+    expect(String(url)).not.toContain('workspaceId=');
     expect(String(url)).not.toContain('agentId=');
   });
 
@@ -339,16 +339,16 @@ describe('RuntimeAPI remote routing', () => {
 
     expect(String(activeUrl)).toContain('/remote-access/api/chats/active');
     expect(String(activeUrl)).not.toContain('agentId=');
-    expect(String(activeUrl)).toContain('workspaceId=ws_demo_123');
+    expect(String(activeUrl)).not.toContain('workspaceId=');
     expect(String(activeUrl)).toContain('deviceId=device_demo_123');
 
     expect(String(sessionUrl)).toContain('/remote-access/api/chats/session_demo_123/events/stream');
     expect(String(sessionUrl)).toContain('agentId=workspace-agent-1');
-    expect(String(sessionUrl)).toContain('workspaceId=ws_demo_123');
+    expect(String(sessionUrl)).not.toContain('workspaceId=');
     expect(String(sessionUrl)).toContain('deviceId=device_demo_123');
   });
 
-  it('uses explicit agent, workspace, and device scope for remote chat history GETs', async () => {
+  it('uses explicit agent and device scope for remote chat history GETs', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
       createMockResponse(200, {
         success: true,
@@ -375,7 +375,7 @@ describe('RuntimeAPI remote routing', () => {
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
     expect(String(url)).toContain('/remote-access/api/chats/session_demo_123');
     expect(String(url)).toContain('agentId=workspace-agent-1');
-    expect(String(url)).toContain('workspaceId=ws_preserved_456');
+    expect(String(url)).not.toContain('workspaceId=');
     expect(String(url)).toContain('deviceId=device_preserved_456');
     expect(String(url)).not.toContain('deviceId=device_demo_123');
   });
@@ -410,7 +410,7 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).toContain(
       '/remote-access/api/session-assets/sessions/session_demo_123/live-streams/state.json'
     );
-    expect(String(url)).toContain('workspaceId=ws_demo_123');
+    expect(String(url)).not.toContain('workspaceId=');
     expect(String(url)).toContain('deviceId=device_demo_123');
     expect(String(url)).toContain('agentId=workspace-agent-1');
   });
@@ -523,7 +523,7 @@ describe('RuntimeAPI remote routing', () => {
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
     expect(String(url)).toContain('/remote-access/api/tools/execute');
-    expect(String(url)).toContain('workspaceId=ws_demo_123');
+    expect(String(url)).not.toContain('workspaceId=');
     expect(String(url)).toContain('deviceId=device_demo_123');
     expect(String(url)).not.toContain('/agents/workspace-agent-1/tools/execute');
   });

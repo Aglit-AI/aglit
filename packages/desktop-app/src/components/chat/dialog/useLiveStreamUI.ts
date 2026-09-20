@@ -1549,7 +1549,6 @@ export function useLiveStreamUI({
                 reason,
                 agentId: targetAgentId,
               },
-              query: workspaceId ? { workspaceId } : undefined,
             }
           );
           const result = await (isPublicLayout

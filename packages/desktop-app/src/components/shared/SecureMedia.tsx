@@ -41,6 +41,7 @@ import {
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
+import { extractSessionIdFromSessionAssetPath } from '../../utils/sessionAssetPath';
 import { shouldRetrySecureMediaStatus } from './secureMediaRetryPolicy';
 import { shouldUseAuthenticatedSessionAssetFetch } from './secureMediaRouting';
 
@@ -384,15 +385,7 @@ function extractSessionIdFromSessionAssetUrl(url: string): string | null {
     return null;
   }
   const extractFromPathname = (pathname: string): string | null => {
-    const normalizedPathname = ensureLeadingSlash(pathname);
-    const canonicalMatch = normalizedPathname.match(
-      /\/(?:remote-access\/(?:public|workspaces?|user)(?:\/api)?\/)?session-assets\/sessions\/([^/]+)/i
-    );
-    if (canonicalMatch?.[1]) {
-      return decodeURIComponent(canonicalMatch[1]);
-    }
-
-    return null;
+    return extractSessionIdFromSessionAssetPath(ensureLeadingSlash(pathname));
   };
   try {
     const base =

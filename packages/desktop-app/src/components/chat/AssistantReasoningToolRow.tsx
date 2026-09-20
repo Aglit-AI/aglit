@@ -39,18 +39,6 @@ export type ToolSegment = {
   timedOut: boolean;
 };
 
-const resolveRawToolContext = (tool: ToolExecutionRecord): string | null => {
-  const toolNameCandidate = tool.toolId || tool.toolName;
-  const toolName = typeof toolNameCandidate === 'string' ? toolNameCandidate.trim() : '';
-  const args =
-    tool.arguments && typeof tool.arguments === 'object'
-      ? (tool.arguments as Record<string, unknown>)
-      : null;
-  const action = typeof args?.action === 'string' ? args.action.trim() : '';
-  const parts = [toolName, action].filter(Boolean);
-  return parts.length > 0 ? parts.join(' · ') : null;
-};
-
 const LazyPreview = ({
   children,
   minHeight = 200,
@@ -296,7 +284,10 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
                     ? {
                         label: row.streamLabel.replace(/\s*\n\s*/g, ' · '),
                         icon: row.streamIcon,
-                        secondaryLabel: resolveRawToolContext(entry.pillTool),
+                        secondaryLabel:
+                          row.streamLabel.replace(/\s*\n\s*/g, ' · ') === row.toolDisplayName
+                            ? null
+                            : row.toolDisplayName,
                       }
                     : undefined;
                 return (

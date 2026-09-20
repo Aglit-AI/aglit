@@ -114,7 +114,7 @@ import {
   readPreferredRemoteChatDesktopSnapshot,
   readPreferredRemoteChatSurface,
 } from '../utils/remoteScopedNavigation';
-import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
+import { buildRemoteDeviceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
 import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
@@ -1617,7 +1617,7 @@ export function RemoteChatPage({
 
       try {
         const runtimeApi = getRuntimeAPI();
-        await runtimeApi.updateChatTitle(scenario.name, sessionId, effectiveWorkspaceId);
+        await runtimeApi.updateChatTitle(scenario.name, sessionId);
       } catch (error) {
         console.warn('[RemoteChatPage] Failed to update scenario session title:', {
           sessionId,
@@ -2254,7 +2254,6 @@ export function RemoteChatPage({
           },
           x_aglit_ai_tool_reason: `UI: Update default voice mode for ${targetAgentId}`,
           agentId: targetAgentId,
-          workspaceId: effectiveWorkspaceId || undefined,
         })
           .then(() => {
             trackRemoteEvent('remote_chat_mode_persist_succeeded', {
@@ -2423,8 +2422,7 @@ export function RemoteChatPage({
     }
     const params = new URLSearchParams(window.location.search);
     const authQuery = new URLSearchParams(
-      buildRemoteWorkspaceAuthQuery({
-        workspaceId: effectiveWorkspaceId,
+      buildRemoteDeviceAuthQuery({
         deviceId: getRemoteDeviceId(),
         loginToken: params.get('loginToken')?.trim() || null,
       })
@@ -5171,7 +5169,6 @@ export function RemoteChatPage({
           args: { action: 'get_config', agent_id: agentId },
           x_aglit_ai_tool_reason: `UI: Get chat config for ${agentId}`,
           agentId,
-          workspaceId: effectiveWorkspaceId || undefined,
         });
 
         console.log('[RemoteChatPage] fetchChatConfig result:', {

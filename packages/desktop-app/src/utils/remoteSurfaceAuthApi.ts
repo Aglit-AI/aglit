@@ -6,7 +6,7 @@ import {
   getRemoteSessionToken,
   getRemotePublicApiAuthHeaders,
 } from '../config/api';
-import { buildRemoteWorkspaceAuthQuery } from './remoteWorkspaceAuthParams';
+import { buildRemoteDeviceAuthQuery } from './remoteWorkspaceAuthParams';
 
 export type RemoteSurfaceAuthPayload = {
   authenticated?: boolean;
@@ -64,17 +64,6 @@ const createRemoteSurfaceAuthSignal = (): {
   };
 };
 
-const sanitizeRemoteSurfaceAuthBody = (
-  body: Record<string, unknown> | undefined
-): Record<string, unknown> | undefined => {
-  if (!body) {
-    return undefined;
-  }
-  const sanitizedBody = { ...body };
-  delete sanitizedBody.workspaceId;
-  return sanitizedBody;
-};
-
 export const buildRemoteSurfaceAuthHeaders = (
   options: Pick<RemoteSurfaceAuthRequestOptions, 'includeRemoteSessionToken' | 'headers'> = {}
 ): Record<string, string> => {
@@ -127,15 +116,14 @@ const requestRemoteSurfaceAuthEndpoint = async (
     const payload = (await runtimeAPI.requestEndpoint(endpoint, {
       method: endpoint === RuntimeApiEndpoint.AUTHENTICATE ? 'POST' : 'GET',
       params: {},
-      query: buildRemoteWorkspaceAuthQuery({
-        workspaceId: options.workspaceId ?? undefined,
+      query: buildRemoteDeviceAuthQuery({
         deviceId: options.deviceId ?? undefined,
       }),
       headers: buildRemoteSurfaceAuthHeaders({
         ...options,
         includeRemoteSessionToken,
       }),
-      body: sanitizeRemoteSurfaceAuthBody(options.body),
+      body: options.body,
       signal: authSignal.signal,
     })) as RemoteSurfaceAuthPayload | null | undefined;
 

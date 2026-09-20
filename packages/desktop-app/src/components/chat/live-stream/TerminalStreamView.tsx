@@ -851,7 +851,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       onTouchMove={handleTouchMove}
       aria-hidden={hideFromAccessibility ? true : undefined}
     >
-      {isCompact || showHeader ? (
+      {showHeader ? (
         <TerminalWindowHeader title={title} compact={isCompact} onExpand={onExpand} />
       ) : null}
       <div

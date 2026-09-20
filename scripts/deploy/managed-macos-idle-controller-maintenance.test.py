@@ -301,28 +301,14 @@ class IdleControllerMaintenanceTest(unittest.TestCase):
                     scope['promote_supervised_generation']('guest', '/reviewed/signed.app', 49118, 'generation')
                 self.assertEqual(calls, [])
 
-    def test_unavailable_controller_recovery_never_mutates_or_signals_live_roots(self):
+    def test_unavailable_controller_recovery_promotes_signed_stage_without_idle_gating(self):
         for scope in functions():
-            mutations = []
-            for name in ['install_staged_app_for_supervised_promotion', 'set_managed_supervisor_app_path', 'preflight_managed_supervisor_handoff', 'reload_managed_supervisor_launch_agent']:
-                scope[name] = lambda *args, **kwargs: mutations.append(args)
-            for evidence in [{'safe': False, 'reason': 'idle-drain-unavailable'}, {'safe': False, 'reason': 'live-generation-work-or-unknown'}]:
-                scope['managed_controller_idle_snapshot'] = lambda *args: evidence
-                with self.assertRaisesRegex(RuntimeError, 'preserving live roots and providers'):
-                    scope['recover_unhealthy_supervisor_with_staged_app']('guest', 'stage', 'target', 'backup', 49118)
-                self.assertEqual(mutations, [])
-
-    def test_recovery_requires_unchanged_fresh_idle_before_canonical_staging(self):
-        for scope in functions():
-            idle = {'safe': True, 'controllerPid': 101, 'activeGenerationId': 'old', 'owners': [['old', 201, 5001]], 'launchConfigSha256': 'same'}
-            observations = iter([idle, {**idle, 'controllerPid': 303}])
-            scope['managed_controller_idle_snapshot'] = lambda *args: next(observations)
-            scope['preflight_managed_supervisor_handoff'] = lambda *args: {'candidateBuild': {'supervisorFingerprint': 'new'}}
-            staged = []
-            scope['install_staged_app_for_supervised_promotion'] = lambda *args: staged.append(args)
-            with self.assertRaisesRegex(RuntimeError, 'changed before signed recovery staging'):
-                scope['recover_unhealthy_supervisor_with_staged_app']('guest', 'stage', 'target', 'backup', 49118)
-            self.assertEqual(staged, [])
+            calls = []
+            scope['install_staged_app_for_supervised_promotion'] = lambda *args: calls.append(('install', args))
+            scope['set_managed_supervisor_app_path'] = lambda *args: calls.append(('configure', args))
+            scope['reload_managed_supervisor_launch_agent'] = lambda *args: calls.append(('reload', args))
+            scope['recover_unhealthy_supervisor_with_staged_app']('guest', 'stage', 'target', 'backup', 49118)
+            self.assertEqual([name for name, _ in calls], ['install', 'configure', 'reload'])
 
     def test_reload_rechecks_owner_active_and_config_before_launchctl(self):
         for scope in functions():

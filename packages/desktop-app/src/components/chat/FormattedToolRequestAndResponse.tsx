@@ -198,6 +198,8 @@ import {
   ListDesktopSessionsResponse,
   ListTasksRequest,
   ListTasksResponse,
+  ListToolsRequest,
+  ListToolsResponse,
   // System (terminal profiles)
   ListTerminalProfilesRequest,
   ListTerminalProfilesResponse,
@@ -2107,6 +2109,18 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <ExecuteToolsRequest args={args} _meta={componentPreviewMeta} />;
+        case 'list_tools':
+          if (showResponse) {
+            return (
+              <ListToolsResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={componentPreviewMeta}
+              />
+            );
+          }
+          return <ListToolsRequest args={args} />;
         case 'respond_to_user':
           if (showResponse) {
             return (

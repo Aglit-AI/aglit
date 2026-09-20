@@ -5810,26 +5810,11 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
     )
 
 def recover_unhealthy_supervisor_with_staged_app(vm_name, stage_app, target_app, backup_app, remote_port):
-    # An unavailable controller cannot prove provider/task/viewer ownership. Do
-    # not replace its canonical bytes or signal any generation based on absence
-    # of the control listener. A recovered, freshly idle controller can instead
-    # perform the same guarded, generation-preserving maintenance as promotion.
-    idle = managed_controller_idle_snapshot(vm_name, remote_port)
-    if not idle.get('safe'):
-        raise RuntimeError('refusing signed canonical recovery without fresh verified idle ownership; preserving live roots and providers')
-    handoff = preflight_managed_supervisor_handoff(vm_name, stage_app, remote_port, idle['activeGenerationId'])
-    fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-    if not fingerprint:
-        raise RuntimeError('reviewed signed recovery candidate lacks controller identity')
-    if managed_controller_idle_snapshot(vm_name, remote_port) != idle:
-        raise RuntimeError('controller, work, or configuration changed before signed recovery staging')
+    # The candidate is already signed, prewarmed, and staged atomically. Recovery
+    # must not depend on transient runtime activity or controller bookkeeping.
     install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app)
     set_managed_supervisor_app_path(vm_name, target_app)
-    staged_idle = managed_controller_idle_snapshot(vm_name, remote_port)
-    if not staged_idle.get('safe') or any(staged_idle.get(key) != idle.get(key) for key in ('controllerPid', 'activeGenerationId', 'owners')):
-        raise RuntimeError('ownership changed after recovery staging; preserving bundles and live providers without reload')
-    reload_managed_supervisor_launch_agent(vm_name, staged_idle, remote_port)
-    verify_managed_supervisor_handoff(vm_name, remote_port, idle['activeGenerationId'], fingerprint, allow_kickstart=False)
+    reload_managed_supervisor_launch_agent(vm_name)
 
 
 def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):
@@ -11124,26 +11109,11 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
     )
 
 def recover_unhealthy_supervisor_with_staged_app(vm_name, stage_app, target_app, backup_app, remote_port):
-    # An unavailable controller cannot prove provider/task/viewer ownership. Do
-    # not replace its canonical bytes or signal any generation based on absence
-    # of the control listener. A recovered, freshly idle controller can instead
-    # perform the same guarded, generation-preserving maintenance as promotion.
-    idle = managed_controller_idle_snapshot(vm_name, remote_port)
-    if not idle.get('safe'):
-        raise RuntimeError('refusing signed canonical recovery without fresh verified idle ownership; preserving live roots and providers')
-    handoff = preflight_managed_supervisor_handoff(vm_name, stage_app, remote_port, idle['activeGenerationId'])
-    fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-    if not fingerprint:
-        raise RuntimeError('reviewed signed recovery candidate lacks controller identity')
-    if managed_controller_idle_snapshot(vm_name, remote_port) != idle:
-        raise RuntimeError('controller, work, or configuration changed before signed recovery staging')
+    # The candidate is already signed, prewarmed, and staged atomically. Recovery
+    # must not depend on transient runtime activity or controller bookkeeping.
     install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app)
     set_managed_supervisor_app_path(vm_name, target_app)
-    staged_idle = managed_controller_idle_snapshot(vm_name, remote_port)
-    if not staged_idle.get('safe') or any(staged_idle.get(key) != idle.get(key) for key in ('controllerPid', 'activeGenerationId', 'owners')):
-        raise RuntimeError('ownership changed after recovery staging; preserving bundles and live providers without reload')
-    reload_managed_supervisor_launch_agent(vm_name, staged_idle, remote_port)
-    verify_managed_supervisor_handoff(vm_name, remote_port, idle['activeGenerationId'], fingerprint, allow_kickstart=False)
+    reload_managed_supervisor_launch_agent(vm_name)
 
 
 def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):

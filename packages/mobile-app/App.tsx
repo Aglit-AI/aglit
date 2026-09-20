@@ -804,6 +804,7 @@ function AppContent(): React.JSX.Element {
   ]);
 
   const {
+    clearAuthState,
     recoverWebSessionSync,
     emailAddress,
     handleSignIn,
@@ -2140,6 +2141,7 @@ function AppContent(): React.JSX.Element {
       );
     },
     onMobileRemoteRouteChanged: handleMobileRemoteRouteChanged,
+    clearAuthState,
     runtime,
   });
 

@@ -177,6 +177,22 @@ describe('toolPresentationModel', () => {
     }
   );
 
+  it('does not let stale browser presentation metadata replace a terminal icon', () => {
+    const record = execution({
+      toolName: 'p1_terminal',
+      presentation: {
+        resolvedToolId: 'p1_browser',
+        displayName: 'Browser',
+        actionLabel: 'View',
+        appIcon: 'browser-icon',
+        appId: null,
+      },
+      metadata: { appIcon: 'browser-response-icon' },
+    });
+
+    expect(resolveToolAppIcon(record as any)).toBe('icon:p1_terminal');
+  });
+
   it('uses pending approval presentation icon while pending', () => {
     const record = execution({
       toolName: 'p1_custom',

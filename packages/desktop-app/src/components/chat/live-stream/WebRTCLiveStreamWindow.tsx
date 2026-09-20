@@ -976,7 +976,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
                 reason: 'UI: Control desktop from live stream app picker',
                 agentId,
               },
-              query: workspaceId ? { workspaceId } : undefined,
             }
           );
           if (!result?.success) {
@@ -1024,7 +1023,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
               source: 'user',
               userHidden: true,
               userInitiated: true,
-              workspaceId: workspaceId ?? undefined,
             }
           );
           if (!focusResult.success) {
@@ -1070,7 +1068,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             source: 'user',
             userHidden: true,
             userInitiated: true,
-            workspaceId: workspaceId ?? undefined,
           }
         );
         if (!focusResult.success) {
@@ -1099,7 +1096,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             source: 'user',
             userHidden: true,
             userInitiated: true,
-            workspaceId: workspaceId ?? undefined,
           }
         );
         if (!result.success) {
@@ -1131,7 +1127,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             source: 'user',
             userHidden: true,
             userInitiated: true,
-            workspaceId: workspaceId ?? undefined,
           }
         );
         if (!result.success) {
@@ -1191,7 +1186,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           source: 'user',
           userHidden: true,
           userInitiated: true,
-          workspaceId: workspaceId ?? undefined,
         });
       } catch (error) {
         console.warn('[WebRTCLiveStreamWindow] App focus before control failed:', error);
@@ -1302,7 +1296,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   );
 
   const renderKeyboardActionControl = () => (
-    <div className="flex items-center gap-2">
+    <div className="flex h-full w-full items-center justify-center gap-2">
       <WebRtcLiveStreamHeaderControls
         handleFixedKey={handleFixedKey}
         handleNativeKeyboardKeyDown={handleNativeKeyboardKeyDown}

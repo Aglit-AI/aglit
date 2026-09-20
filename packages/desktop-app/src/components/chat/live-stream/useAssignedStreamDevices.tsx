@@ -116,7 +116,7 @@ export function useAssignedStreamDevices(scope: {
               return await getRuntimeAPI().requestEndpoint(
                 RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES,
                 {
-                  input: { sessionId, agentId, workspaceId, deviceId },
+                  input: { sessionId, agentId, deviceId },
                   transport: 'http',
                   signal: requestController.signal,
                 }

@@ -136,9 +136,6 @@ class ApiClient {
     }
     const authPath = (() => {
       const searchParams = new URLSearchParams();
-      if (workspaceContext.workspaceId) {
-        searchParams.set('workspaceId', workspaceContext.workspaceId);
-      }
       if (workspaceContext.deviceId) {
         searchParams.set('deviceId', workspaceContext.deviceId);
       }

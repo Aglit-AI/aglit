@@ -21,7 +21,6 @@ import { CARTESIA_VOICE_AGENT_VOICE_IDS } from '@aglit-ai/types';
 import { runtimeAPI } from '../api/runtime-api';
 import {
   getRemoteSessionClientId, getRemoteSessionToken, getAccessTokenFromCookie, getRemoteUserToken, } from '../config/api';
-import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { useProviderSettingsStore } from './providerSettingsStore';
 
 // Re-export types for consumers
@@ -735,10 +734,6 @@ async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<stri
     }
     if (options?.e2eEnabled) {
       baseUrl.searchParams.set('e2e', '1');
-    }
-    const remoteRuntime = getRemoteRuntime();
-    if (hasRemoteWorkspaceContext(remoteRuntime) && remoteRuntime.workspaceId) {
-      baseUrl.searchParams.set('workspaceId', remoteRuntime.workspaceId);
     }
     if (runtimeAPI.isUserRemoteContext()) {
       const clientInstanceId = getRemoteSessionClientId();

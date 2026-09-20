@@ -19,6 +19,9 @@ type UseWebRtcViewerStateOptions = {
 // Keep short tab switches warm; long-hidden viewers release only their own peer.
 // Explicit browser-automation leases and native mobile lifecycle remain authoritative.
 const HIDDEN_VIEWER_GRACE_MS = 30_000;
+const isNativeMobileViewer = (): boolean =>
+  typeof window !== 'undefined' && (window as any).__AGLIT_MOBILE_CLIENT__ === true;
+
 export const useWebRtcViewerState = ({
   sessionId,
   streamId,
@@ -34,8 +37,8 @@ export const useWebRtcViewerState = ({
       return true;
     }
     const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-    if (mobileState === 'background') {
-      return false;
+    if (isNativeMobileViewer()) {
+      return true;
     }
     if (typeof mobileState === 'string') {
       return true;
@@ -120,8 +123,11 @@ export const useWebRtcViewerState = ({
 
     const computeIsActive = (): boolean => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-      if (mobileState === 'background') {
-        return false;
+      // iOS may suspend WebKit while another app is foregrounded, but explicitly marking the
+      // viewer inactive tears down an otherwise healthy peer and its signaling session. Keep the
+      // native viewer mounted; foreground recovery will rebuild it only if suspension broke ICE.
+      if (isNativeMobileViewer()) {
+        return true;
       }
       if (typeof mobileState === 'string') {
         return true;
@@ -148,6 +154,10 @@ export const useWebRtcViewerState = ({
     const unsubscribeVisibility = subscribeToDocumentVisibility(updateActiveState);
 
     const handlePageHide = (event: PageTransitionEvent) => {
+      if (isNativeMobileViewer()) {
+        updateActiveState();
+        return;
+      }
       if (event.persisted) {
         updateActiveState();
         return;

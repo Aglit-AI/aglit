@@ -27,6 +27,9 @@ const TOOL_PREVIEW_HEADER_TONES: Record<ToolPreviewHeaderTone, string> = {
   info: 'text-neutral-950',
 };
 
+const normalizedText = (value: ReactNode): string =>
+  typeof value === 'string' ? value.trim().toLocaleLowerCase() : '';
+
 export const ToolPreviewHeader = memo(
   ({ icon, title, tone = 'default', status, action, reason }: ToolPreviewHeaderProps) => {
     const contextualAction = useContext(ToolPreviewHeaderActionContext);
@@ -50,7 +53,14 @@ export const ToolPreviewHeader = memo(
     ) : (
       status
     );
-    const resolvedReason = presentation?.reason?.trim() || reason;
+    const candidateReason = presentation?.reason?.trim() || reason;
+    const reasonText = normalizedText(candidateReason);
+    const resolvedReason =
+      reasonText &&
+      reasonText !== normalizedText(resolvedTitle) &&
+      reasonText !== normalizedText(resolvedOperationLabel)
+        ? candidateReason
+        : null;
 
     return (
       <div

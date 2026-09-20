@@ -1183,8 +1183,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           reason === 'expired' ||
           reason === 'revoked' ||
           reason === 'no_encryption_key' ||
-          reason === 'e2e_decrypt_failed' ||
-          reason === 'client_key_mismatch';
+          reason === 'e2e_decrypt_failed';
         if (canRepairInWebView && !window.__aglitMobileWebViewRemoteAuthRepairInFlight) {
           var signingKeys = window.__AGLIT_RESTORED_SIGNING_KEYS__;
           var encryptionKeys = window.__AGLIT_RESTORED_ENCRYPTION_KEYS__;
@@ -1203,10 +1202,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             encryptionKeys.publicKeyBase64
           ) {
             window.__aglitMobileWebViewRemoteAuthRepairInFlight = true;
-            var authUrl =
-              '/remote-access/api/auth?deviceId=' +
-              encodeURIComponent(deviceId) +
-              (workspaceId ? '&workspaceId=' + encodeURIComponent(workspaceId) : '');
+            var authUrl = '/remote-access/api/auth?deviceId=' + encodeURIComponent(deviceId);
             fetch(authUrl, {
               method: 'POST',
               credentials: 'include',
@@ -1251,7 +1247,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
                   }));
                   window.ReactNativeWebView.postMessage(JSON.stringify({
                     type: 'remoteSessionAuthRequired',
-                    detail: detail
+                    detail: Object.assign({}, detail, { webRepairFailed: true })
                   }));
                   return;
                 }
@@ -1300,7 +1296,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
                 }));
                 window.ReactNativeWebView.postMessage(JSON.stringify({
                   type: 'remoteSessionAuthRequired',
-                  detail: detail
+                  detail: Object.assign({}, detail, { webRepairFailed: true })
                 }));
               })
               .finally(function() {
@@ -1311,7 +1307,10 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         }
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type: 'remoteSessionAuthRequired',
-          detail: detail
+          detail:
+            reason === 'client_key_mismatch'
+              ? Object.assign({}, detail, { webRepairFailed: true })
+              : detail
         }));
       }
     });

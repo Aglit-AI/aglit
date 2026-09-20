@@ -132,7 +132,6 @@ export function WebRtcLiveStreamHeaderControls({
   typeInputRef,
 }: WebRtcLiveStreamHeaderControlsProps) {
   const { t } = useTypedTranslation();
-  const [showQuickTypePanel, setShowQuickTypePanel] = useState(false);
   const [showAdvancedKeys, setShowAdvancedKeys] = useState(false);
   const nativeKeyboardInputRef = useRef<HTMLTextAreaElement | null>(null);
   const keyboardPanelRef = useRef<HTMLDivElement | null>(null);
@@ -212,7 +211,7 @@ export function WebRtcLiveStreamHeaderControls({
     };
   }, [isTouchLayout]);
   useEffect(() => {
-    if (!isTouchLayout || (!showTypePanel && !showQuickTypePanel)) {
+    if (!isTouchLayout || !showTypePanel) {
       document.documentElement.style.removeProperty('--aglit-mobile-type-panel-height');
       return;
     }
@@ -234,7 +233,7 @@ export function WebRtcLiveStreamHeaderControls({
       observer?.disconnect();
       document.documentElement.style.removeProperty('--aglit-mobile-type-panel-height');
     };
-  }, [isTouchLayout, showQuickTypePanel, showTypePanel]);
+  }, [isTouchLayout, showTypePanel]);
   const useHorizontalDockLayout =
     panelPlacement === 'dock-left' &&
     (isTouchLayout ? !isPhysicalLandscapeViewport : isStreamRotated);
@@ -270,7 +269,7 @@ export function WebRtcLiveStreamHeaderControls({
         : 'w-[24rem]';
 
   useEffect(() => {
-    if (!showTypePanel && !showQuickTypePanel) {
+    if (!showTypePanel) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -282,7 +281,7 @@ export function WebRtcLiveStreamHeaderControls({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [isTouchLayout, showQuickTypePanel, showTypePanel, typeInputRef]);
+  }, [isTouchLayout, showTypePanel, typeInputRef]);
 
   const canUseAppPicker = Boolean(onOpenAppPicker);
   const isMobileBrowser =
@@ -301,10 +300,7 @@ export function WebRtcLiveStreamHeaderControls({
     if (!showDesktopActionControls && showTypePanel) {
       setShowTypePanel(false);
     }
-    if (!showDesktopActionControls && showQuickTypePanel) {
-      setShowQuickTypePanel(false);
-    }
-  }, [setShowTypePanel, showDesktopActionControls, showQuickTypePanel, showTypePanel]);
+  }, [setShowTypePanel, showDesktopActionControls, showTypePanel]);
 
   useEffect(() => {
     if (!isTouchLayout && pointerMode !== 'touch') {
@@ -360,9 +356,7 @@ export function WebRtcLiveStreamHeaderControls({
   const lastPointerActivationRef = useRef(0);
   const rootDockClass =
     panelPlacement === 'dock-left'
-      ? useHorizontalDockLayout
-        ? 'relative flex h-full w-full min-w-0 justify-center'
-        : 'relative flex h-full w-full min-w-0 justify-center'
+      ? 'relative flex h-full w-full min-w-0 justify-center'
       : 'relative min-w-0 pr-1';
   const stopControlEvent = (event: React.SyntheticEvent<HTMLElement>) => {
     event.stopPropagation();
@@ -513,12 +507,8 @@ export function WebRtcLiveStreamHeaderControls({
         onClick={event => {
           event.stopPropagation();
           const opening = !showTypePanel;
-          setShowQuickTypePanel(false);
           setShowAdvancedKeys(false);
           setShowTypePanel(opening);
-          if (opening) {
-            nativeKeyboardInputRef.current?.focus({ preventScroll: true });
-          }
         }}
         className={interactiveActionButtonClass(showTypePanel)}
         title={t('liveStream.visualWindow.typeAndKeysTitle')}
@@ -526,12 +516,28 @@ export function WebRtcLiveStreamHeaderControls({
       >
         {renderActionContent(
           'Type',
-          <span className="inline-flex h-4 w-4 items-center justify-center text-sm font-bold leading-none">
-            T
-          </span>
+          <Keyboard className="h-4 w-4" aria-hidden="true" />
         )}
       </button>
     );
+    if (isTouchLayout) {
+      pushAction(
+        'native-keyboard',
+        <button
+          type="button"
+          disabled={!isInteractive}
+          {...buildActionButtonHandlers(() => {
+            setShowTypePanel(false);
+            nativeKeyboardInputRef.current?.focus({ preventScroll: true });
+          })}
+          className={interactiveActionButtonClass()}
+          title="Show native keyboard"
+          aria-label="Show native keyboard"
+        >
+          {renderActionContent('Native keyboard', <b aria-hidden="true">T</b>)}
+        </button>
+      );
+    }
   }
   for (const button of deviceHardwareButtons ?? []) {
     const icon =
@@ -749,14 +755,12 @@ export function WebRtcLiveStreamHeaderControls({
           className="pointer-events-none fixed left-0 top-0 h-px w-px border-0 bg-transparent p-0 text-base opacity-0 outline-none"
         />
       ) : null}
-      {showDesktopActionControls && (showTypePanel || showQuickTypePanel)
+      {showDesktopActionControls && showTypePanel
         ? (() => {
             const keyboardPanel = (
               <div
                 ref={keyboardPanelRef}
-                data-testid={
-                  showQuickTypePanel ? 'webrtc-quick-type-panel' : 'webrtc-keyboard-panel'
-                }
+                data-testid="webrtc-keyboard-panel"
                 className={`stream-window-panel z-40 rounded-2xl p-2 shadow-2xl ${
                   isTouchLayout
                     ? shouldPortalKeyboardPanelBelowStream

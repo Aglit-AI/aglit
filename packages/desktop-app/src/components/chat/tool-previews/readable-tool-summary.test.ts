@@ -41,4 +41,12 @@ describe('readable tool summaries', () => {
     cyclic.result = cyclic;
     expect(readableToolSummary(cyclic)).toBeNull();
   });
+
+  it('hides appended machine JSON while preserving its human summary', () => {
+    expect(
+      readableToolSummary(
+        'Found 28 tools with full schemas:\n\n{"tools":[{"name":"p1_browser"}]}'
+      )
+    ).toBe('Found 28 tools with full schemas:');
+  });
 });

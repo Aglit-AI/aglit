@@ -188,6 +188,7 @@ const normalizeDevicePreviewSrc = (
   src: string,
   options: { deviceId: string; workspaceId: string }
 ): string => {
+  void options.workspaceId;
   const trimmed = src.trim();
   if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
     return trimmed;
@@ -204,14 +205,11 @@ const normalizeDevicePreviewSrc = (
       const encodedRest = devicesProxyMatch[2] ?? '';
       url.pathname = `/remote-access/api/session-assets/${encodedRest}`;
       url.searchParams.set('deviceId', options.deviceId);
-      url.searchParams.set('workspaceId', options.workspaceId);
     } else if (url.pathname.startsWith('/session-assets/')) {
       url.pathname = `/remote-access/api${url.pathname}`;
       url.searchParams.set('deviceId', options.deviceId);
-      url.searchParams.set('workspaceId', options.workspaceId);
     } else if (url.pathname.startsWith('/remote-access/api/session-assets/')) {
       url.searchParams.set('deviceId', options.deviceId);
-      url.searchParams.set('workspaceId', options.workspaceId);
     }
 
     if (
@@ -222,7 +220,6 @@ const normalizeDevicePreviewSrc = (
         '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png';
       url.searchParams.set('agentId', 'root-agent');
       url.searchParams.set('deviceId', options.deviceId);
-      url.searchParams.set('workspaceId', options.workspaceId);
     }
 
     return /^https?:\/\//i.test(trimmed)

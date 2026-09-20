@@ -7,8 +7,8 @@ import * as path from 'path';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import {
   getAgentSessionPath,
-  getCanonicalSessionPath,
   readSessionAgentIdFromPath,
+  resolveSessionPath,
 } from '../services/chat/session-path-resolver';
 import type { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
@@ -313,6 +313,7 @@ const LIVE_STREAM_EVENT_FALLBACK_MAX_BYTES = 512 * 1024;
 // desktop sessions into every chat load.
 const LIVE_STREAM_STATE_RESPONSE_FRAME_LIMIT = 4;
 const LIVE_STREAM_STATE_RESPONSE_ANNOTATION_LIMIT = 20;
+const STALE_RUNNING_STREAM_MS = 24 * 60 * 60 * 1_000;
 const HOST_FILE_SEGMENT = 'host-file' as const;
 const PHOTO_STREAM_ICON_FALLBACK = (() => {
   const svg = `
@@ -617,15 +618,15 @@ const normalizeAssetPathForRequest = (
 
   const legacyScopedMatch = value.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
   if (legacyScopedMatch) {
-    const [, sourceAgentId, rawSessionId, remainder] = legacyScopedMatch;
+    const [, , rawSessionId, remainder] = legacyScopedMatch;
     let decodedSessionId = rawSessionId;
     try {
       decodedSessionId = decodeURIComponent(rawSessionId);
     } catch {
       decodedSessionId = rawSessionId;
     }
-    if (decodedSessionId === sessionId && sourceAgentId !== requestedAgentId) {
-      return `/session-assets/${encodeURIComponent(requestedAgentId)}/${rawSessionId}/${remainder}`;
+    if (decodedSessionId === sessionId) {
+      return `/session-assets/sessions/${rawSessionId}/${remainder}`;
     }
     return value;
   }
@@ -660,11 +661,22 @@ const normalizeAssetPathForRequest = (
 const normalizeSnapshotForRequest = (
   snapshot: LiveStreamSnapshot,
   requestedAgentId: string,
-  sessionId: string
-): LiveStreamSnapshot => {
+  sessionId: string,
+  sessionPath: string
+): LiveStreamSnapshot | null => {
   let changed = false;
 
   const normalizedSnapshot: LiveStreamSnapshot = { ...snapshot };
+  const snapshotTime = readSnapshotTime(snapshot);
+  if (
+    snapshot.status === 'running' &&
+    snapshotTime > 0 &&
+    Date.now() - snapshotTime > STALE_RUNNING_STREAM_MS
+  ) {
+    normalizedSnapshot.status = 'ended';
+    normalizedSnapshot.appIcon = null;
+    changed = true;
+  }
   const streamId = typeof snapshot.streamId === 'string' ? snapshot.streamId : '';
   const appId = typeof snapshot.appId === 'string' ? snapshot.appId : '';
   if (appId === 'file' && streamId.startsWith('photo-')) {
@@ -700,24 +712,58 @@ const normalizeSnapshotForRequest = (
   }
 
   const frames = Array.isArray(normalizedSnapshot.frames) ? normalizedSnapshot.frames : [];
-  const normalizedFrames = frames.map(frame => {
+  let visualPointerCount = 0;
+  const normalizedFrames = frames.flatMap(frame => {
     if (!frame || typeof frame !== 'object') {
-      return frame;
+      return [frame];
     }
     const record = frame as Record<string, unknown>;
     if (typeof record.path !== 'string' || record.path.length === 0) {
-      return frame;
+      return [frame];
     }
     const normalizedPath = normalizeAssetPathForRequest(record.path, requestedAgentId, sessionId);
+    if (record.type === 'visual') {
+      visualPointerCount += 1;
+      const sessionAssetPrefix = `/session-assets/sessions/${encodeURIComponent(sessionId)}/`;
+      const protocolPrefix = `aglit-ai://session/sessions/${encodeURIComponent(sessionId)}/`;
+      const relativePath = normalizedPath.startsWith(sessionAssetPrefix)
+        ? normalizedPath.slice(sessionAssetPrefix.length)
+        : normalizedPath.startsWith(protocolPrefix)
+          ? normalizedPath.slice(protocolPrefix.length)
+          : null;
+      if (relativePath !== null) {
+      const decodedSegments = relativePath
+        .split('/')
+        .filter(Boolean)
+        .map(segment => {
+          try {
+            return decodeURIComponent(segment);
+          } catch {
+            return segment;
+          }
+        });
+        const assetPath = path.resolve(sessionPath, ...decodedSegments);
+        if (!isPathWithinRoot(assetPath, sessionPath) || !fs.existsSync(assetPath)) {
+          changed = true;
+          return [];
+        }
+      }
+    }
     if (normalizedPath === record.path) {
-      return frame;
+      return [frame];
     }
     changed = true;
-    return {
+    return [{
       ...record,
       path: normalizedPath,
-    };
+    }];
   });
+
+  if (visualPointerCount > 0 && !normalizedFrames.some(frame => {
+    return Boolean(frame && typeof frame === 'object' && (frame as Record<string, unknown>).type === 'visual');
+  })) {
+    return null;
+  }
 
   if (!changed) {
     return snapshot;
@@ -737,9 +783,7 @@ const candidateAgentsForSession = (
   const normalizedRequestedAgentId = requestedAgentId.trim();
   const candidates: string[] = [normalizedRequestedAgentId];
   try {
-    const sessionPath = storageManager.getFullFilePath(['sessions', sessionId], {
-      ensureParent: false,
-    });
+    const sessionPath = resolveSessionPath(storageManager, { sessionId });
     if (!fs.existsSync(sessionPath)) {
       return candidates;
     }
@@ -816,9 +860,8 @@ const framePathExistsForSession = async (
           return segment;
         }
       });
-    const assetPath = storageManager.getFullFilePath(['sessions', sessionId, ...decodedSegments], {
-      ensureDirectory: false,
-    });
+    const sessionPath = resolveSessionPath(storageManager, { sessionId });
+    const assetPath = path.join(sessionPath, ...decodedSegments);
     return fs.promises.access(assetPath).then(
       () => true,
       () => false
@@ -885,9 +928,9 @@ const readLiveStreamEventSnapshots = async (
   sessionId: string,
   storageManager: FileStorageManager
 ): Promise<LiveStreamSnapshot[]> => {
-  const eventsPath = storageManager.getFullFilePath(
-    ['sessions', sessionId, ...LIVE_STREAM_EVENTS_SEGMENTS],
-    { ensureDirectory: false }
+  const eventsPath = path.join(
+    resolveSessionPath(storageManager, { sessionId }),
+    ...LIVE_STREAM_EVENTS_SEGMENTS
   );
 
   try {
@@ -962,9 +1005,10 @@ const loadMergedLiveStreamState = async (
     }
   }
 
-  const statePath = storageManager.getFullFilePath(
-    ['sessions', sessionId, 'live-streams', 'state.json'],
-    { ensureDirectory: false, ensureParent: false }
+  const statePath = path.join(
+    resolveSessionPath(storageManager, { sessionId }),
+    'live-streams',
+    'state.json'
   );
   {
     try {
@@ -999,14 +1043,23 @@ const loadMergedLiveStreamState = async (
     return null;
   }
 
-  const normalized = Array.from(merged.entries()).map(([mergeKey, snapshot]) => {
-    const normalizedSnapshot = normalizeSnapshotForRequest(snapshot, requestedAgentId, sessionId);
+  const resolvedSessionPath = resolveSessionPath(storageManager, { sessionId });
+  const normalized = Array.from(merged.entries()).flatMap(([mergeKey, snapshot]) => {
+    const normalizedSnapshot = normalizeSnapshotForRequest(
+      snapshot,
+      requestedAgentId,
+      sessionId,
+      resolvedSessionPath
+    );
+    if (!normalizedSnapshot) {
+      return [];
+    }
     const normalizedStreamId =
       typeof normalizedSnapshot.streamId === 'string' &&
       normalizedSnapshot.streamId.trim().length > 0
         ? normalizedSnapshot.streamId.trim()
         : mergeKey;
-    return [normalizedStreamId, normalizedSnapshot];
+    return [[normalizedStreamId, normalizedSnapshot] as const];
   });
   return Object.fromEntries(normalized);
 };
@@ -1150,18 +1203,16 @@ export function createSessionAssetsRouter(
         return res.status(400).json({ error: 'Invalid capture mode' });
       }
       const sessionId = req.params.sessionId;
+      const explicitAgentId =
+        (typeof req.params.agentId === 'string' && req.params.agentId.trim()) ||
+        (typeof req.query.agentId === 'string' && req.query.agentId.trim()) ||
+        null;
+      const pointerSessionPath = sessionId
+        ? resolveSessionPath(deps.storageManager, { sessionId })
+        : null;
       const agentId =
-        (typeof req.params.agentId === 'string' && req.params.agentId.trim().length > 0
-          ? req.params.agentId.trim()
-          : null) ||
-        (sessionId
-          ? readSessionAgentIdFromPath(
-              deps.storageManager.getFullFilePath(['sessions', sessionId], {
-                ensureParent: false,
-              })
-            )
-          : null) ||
-        (typeof req.query.agentId === 'string' ? req.query.agentId : '') ||
+        (pointerSessionPath ? readSessionAgentIdFromPath(pointerSessionPath) : null) ||
+        explicitAgentId ||
         (sessionId ? readDevelopmentSiblingSessionAgentId(deps.storageManager, sessionId) : null) ||
         'root-agent';
       const rawAssetPath = (req.params as unknown as { assetPath?: string | string[] }).assetPath;
@@ -1281,36 +1332,12 @@ export function createSessionAssetsRouter(
         }
         assetPath = hostFilePath;
       } else {
-        const ownedSessionRoot = getAgentSessionPath(deps.storageManager, agentId, sessionId, {
-          ensureParent: false,
-        });
-        const legacySessionRoot = getCanonicalSessionPath(deps.storageManager, sessionId, {
-          ensureParent: false,
-        });
-        const legacyOwner = fs.existsSync(legacySessionRoot)
-          ? readSessionAgentIdFromPath(legacySessionRoot)
-          : null;
         relativeAssetPath = path.join(...relativeSegments);
-        const ownedAssetPath = path.resolve(ownedSessionRoot, relativeAssetPath);
-        const compatibleLegacyAssetPath = path.resolve(legacySessionRoot, relativeAssetPath);
-        const ownedSessionExists = fs.existsSync(ownedSessionRoot);
-        const ownedAssetExists = fs.existsSync(ownedAssetPath);
-        const compatibleLegacyAssetExists =
-          legacyOwner === agentId && fs.existsSync(compatibleLegacyAssetPath);
-        // Agent/session-scoped assets live under agents/<agentId>/sessions/<sessionId>.
-        // The global sessions tree is only a compatibility fallback for legacy sessions that
-        // are unowned or explicitly owned by the requested agent. A migrated session may have a
-        // new owned conversation directory while its older proof media still lives in the legacy
-        // tree, so choose the compatible legacy file before entering the bounded processing wait.
-        if (ownedAssetExists) {
-          sessionRoot = ownedSessionRoot;
-        } else if (compatibleLegacyAssetExists) {
-          sessionRoot = legacySessionRoot;
-        } else if (ownedSessionExists || (legacyOwner && legacyOwner !== agentId)) {
-          sessionRoot = ownedSessionRoot;
-        } else {
-          sessionRoot = legacySessionRoot;
-        }
+        // Session media is canonical only under agents/<agentId>/sessions/<sessionId>.
+        // Global session trees must be migrated instead of being served as a runtime fallback.
+        sessionRoot =
+          pointerSessionPath ??
+          getAgentSessionPath(deps.storageManager, agentId, sessionId, { ensureParent: false });
         assetPath = path.resolve(sessionRoot, relativeAssetPath);
         if (!fs.existsSync(assetPath)) {
           const developmentSiblingAsset = resolveDevelopmentSiblingAsset(

@@ -771,7 +771,6 @@ export const useWebRtcLiveStreamInteractions = ({
         },
         query: {
           agentId: resolvedAgentId,
-          ...(workspaceId ? { workspaceId } : {}),
           ...(deviceId ? { deviceId } : {}),
         },
         transport: 'http',
@@ -4704,7 +4703,6 @@ export const useWebRtcLiveStreamInteractions = ({
         },
         query: {
           agentId,
-          ...(workspaceId ? { workspaceId } : {}),
         },
       }
     );

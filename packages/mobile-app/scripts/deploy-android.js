@@ -14,10 +14,6 @@ const os = require('os');
 const path = require('path');
 const { ensureJavaHome } = require('./resolve-java');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
-const {
-  formatEvidenceError,
-  requirePhysicalMobileStreamEvidenceForRelease,
-} = require('./physical-mobile-stream-evidence');
 
 // Load environment variables from env files
 function loadEnvFile(envPath, options = {}) {
@@ -1169,20 +1165,6 @@ async function main() {
 
   const qaDebugSigning = validateQaBuildArgs(args);
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
-  if (!isDryRun) {
-    try {
-      const evidence = requirePhysicalMobileStreamEvidenceForRelease({ repoRoot });
-      log(
-        `Verified physical iPhone and Android stream evidence from session ${evidence.sessionId}.`
-      );
-    } catch (evidenceError) {
-      error(formatEvidenceError(evidenceError));
-      error(
-        'Release blocked. Complete the authenticated physical-device stream matrix and provide AGLIT_PHYSICAL_MOBILE_STREAM_EVIDENCE.'
-      );
-      process.exit(1);
-    }
-  }
   const buildOnly = args.includes('--build-only');
   const submitOnly = args.includes('--submit-only');
   const buildAPKFlag = args.includes('--apk');

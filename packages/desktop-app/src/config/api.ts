@@ -439,13 +439,6 @@ export const getPublicRemoteDeviceId = (deviceId: string | null | undefined): st
   return normalizedDeviceId || null;
 };
 
-const getRemoteAgentId = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  return normalizeAgentId(readMetaContent('aglit-remote-agent-id'));
-};
-
 export const getRemoteDeviceId = (): string | null => {
   if (typeof window !== 'undefined') {
     const headerDeviceId = normalizeDeviceId(
@@ -472,10 +465,6 @@ export const getRemoteDeviceId = (): string | null => {
   return null;
 };
 
-const getRemoteWorkspaceReferenceId = (): string | null => {
-  return getRemoteWorkspaceIdFromLocation();
-};
-
 const isRemoteApiPath = (pathname: string): boolean => pathname.startsWith(REMOTE_API_PREFIX);
 
 const isRemoteChatsCollectionPath = (pathname: string): boolean =>
@@ -483,8 +472,7 @@ const isRemoteChatsCollectionPath = (pathname: string): boolean =>
 
 const isScopedRemoteApiRequest = (
   pathname: string,
-  search: string,
-  fallbackWorkspaceId: string | null
+  _search: string
 ): boolean => {
   if (!isRemoteApiPath(pathname)) {
     return false;
@@ -492,27 +480,16 @@ const isScopedRemoteApiRequest = (
   if (isRemoteChatsCollectionPath(pathname)) {
     return false;
   }
-  try {
-    const params = new URLSearchParams(search ? search.replace(/^\?/, '') : '');
-    const queryWorkspaceId = normalizeAgentId(params.get('workspaceId'));
-    if (queryWorkspaceId) {
-      return true;
-    }
-  } catch {
-    // Ignore malformed search and fall through to location/runtime fallback.
-  }
-  return Boolean(fallbackWorkspaceId);
+  return true;
 };
 
 const ensureRemoteAgentQuery = (value: string): string => {
   if (typeof window === 'undefined') {
     return value;
   }
-  const agentId = getRemoteAgentId();
   const deviceId = getRemoteDeviceId();
-  const workspaceId = getRemoteWorkspaceReferenceId();
   const { sessionId, sessionOwnerToken, auditToken } = getResolvedPublicAuthContext();
-  if (!agentId && !deviceId && !workspaceId && !sessionId && !sessionOwnerToken && !auditToken) {
+  if (!deviceId && !sessionId && !sessionOwnerToken && !auditToken) {
     return value;
   }
 
@@ -520,14 +497,9 @@ const ensureRemoteAgentQuery = (value: string): string => {
     if (!isRemoteApiPath(pathname)) {
       return `${pathname}${search}${hash}`;
     }
-    const isScopedRemoteRequest = isScopedRemoteApiRequest(pathname, search, workspaceId);
-    const shouldKeepRequestUserScoped = isRemoteChatsCollectionPath(pathname);
-    const shouldAppendWorkspaceId = !shouldKeepRequestUserScoped;
+    const isScopedRemoteRequest = isScopedRemoteApiRequest(pathname, search);
     const params = new URLSearchParams(search ? search.replace(/^\?/, '') : '');
     const hasDeviceParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'deviceid');
-    const hasReferenceParam = Array.from(params.keys()).some(
-      key => key.toLowerCase() === 'workspaceid'
-    );
     const hasSessionIdParam = Array.from(params.keys()).some(
       key => key.toLowerCase() === 'sessionid'
     );
@@ -539,9 +511,6 @@ const ensureRemoteAgentQuery = (value: string): string => {
     );
     if (deviceId && !hasDeviceParam) {
       params.append('deviceId', deviceId);
-    }
-    if (shouldAppendWorkspaceId && workspaceId && !hasReferenceParam) {
-      params.append('workspaceId', workspaceId);
     }
     if (!isScopedRemoteRequest && sessionId && !hasSessionIdParam) {
       params.append('sessionId', sessionId);
@@ -562,15 +531,10 @@ const ensureRemoteAgentQuery = (value: string): string => {
       if (!isRemoteApiPath(url.pathname)) {
         return value;
       }
-      const isScopedRemoteRequest = isScopedRemoteApiRequest(url.pathname, url.search, workspaceId);
-      const shouldKeepRequestUserScoped = isRemoteChatsCollectionPath(url.pathname);
-      const shouldAppendWorkspaceId = !shouldKeepRequestUserScoped;
+      const isScopedRemoteRequest = isScopedRemoteApiRequest(url.pathname, url.search);
       const params = url.searchParams;
       const hasDeviceParam = Array.from(params.keys()).some(
         key => key.toLowerCase() === 'deviceid'
-      );
-      const hasReferenceParam = Array.from(params.keys()).some(
-        key => key.toLowerCase() === 'workspaceid'
       );
       const hasSessionIdParam = Array.from(params.keys()).some(
         key => key.toLowerCase() === 'sessionid'
@@ -583,9 +547,6 @@ const ensureRemoteAgentQuery = (value: string): string => {
       );
       if (deviceId && !hasDeviceParam) {
         params.append('deviceId', deviceId);
-      }
-      if (shouldAppendWorkspaceId && workspaceId && !hasReferenceParam) {
-        params.append('workspaceId', workspaceId);
       }
       if (!isScopedRemoteRequest && sessionId && !hasSessionIdParam) {
         params.append('sessionId', sessionId);
@@ -802,9 +763,8 @@ export const getApiUrl = (path: string = '') => {
 
 export const getScopedPackageResourceUrl = (path: string, workspaceId?: string | null): string => {
   const baseUrl = getApiUrl(path);
-  const normalizedReferenceId =
-    typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : null;
-  if (!normalizedReferenceId || typeof window === 'undefined') {
+  void workspaceId;
+  if (typeof window === 'undefined') {
     return baseUrl;
   }
 
@@ -815,9 +775,6 @@ export const getScopedPackageResourceUrl = (path: string, workspaceId?: string |
 
   try {
     const url = new URL(baseUrl, window.location.origin);
-    if (!url.searchParams.has('workspaceId')) {
-      url.searchParams.set('workspaceId', normalizedReferenceId);
-    }
     const deviceId = getRemoteDeviceId();
     if (deviceId && !url.searchParams.has('deviceId')) {
       url.searchParams.set('deviceId', deviceId);
@@ -869,18 +826,13 @@ export const resolveWorkspaceBrandingUrl = (
       ? `${getRemoteRuntimeApiBase()?.prefixPath ?? REMOTE_API_PREFIX}${normalizedPath.slice('/api'.length)}`
       : normalizedPath;
   const resolved = getApiUrl(scopedPath);
-  const normalizedWorkspaceId =
-    typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : null;
-
-  if (!normalizedWorkspaceId || typeof window === 'undefined') {
+  void workspaceId;
+  if (typeof window === 'undefined') {
     return resolved;
   }
 
   try {
     const url = new URL(resolved, window.location.origin);
-    if (!url.searchParams.has('workspaceId')) {
-      url.searchParams.set('workspaceId', normalizedWorkspaceId);
-    }
     const deviceId = getRemoteDeviceId();
     if (deviceId && !url.searchParams.has('deviceId')) {
       url.searchParams.set('deviceId', deviceId);

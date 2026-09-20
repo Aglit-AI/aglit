@@ -188,8 +188,9 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     expect(controls?.webRtcClientActive).toBe(true);
   });
 
-  it('suspends only the current native mobile viewer while the app is backgrounded', () => {
+  it('keeps the native mobile viewer mounted while the app is backgrounded', () => {
     visibilityState = 'hidden';
+    (window as any).__AGLIT_MOBILE_CLIENT__ = true;
     (window as any).__AGLIT_MOBILE_APP_STATE__ = 'active';
     renderHarness();
 
@@ -198,7 +199,7 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
       window.dispatchEvent(new Event('aglitMobileAppStateChange'));
     });
 
-    expect(controls?.webRtcClientActive).toBe(false);
+    expect(controls?.webRtcClientActive).toBe(true);
 
     act(() => {
       (window as any).__AGLIT_MOBILE_APP_STATE__ = 'active';
@@ -206,6 +207,19 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     });
 
     expect(controls?.webRtcClientActive).toBe(true);
+    delete (window as any).__AGLIT_MOBILE_CLIENT__;
+  });
+
+  it('does not release a native mobile viewer on pagehide during an app switch', () => {
+    (window as any).__AGLIT_MOBILE_CLIENT__ = true;
+    renderHarness();
+
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+    });
+
+    expect(controls?.webRtcClientActive).toBe(true);
+    delete (window as any).__AGLIT_MOBILE_CLIENT__;
   });
 
   it('reactivates the viewer when the tab becomes visible again', () => {

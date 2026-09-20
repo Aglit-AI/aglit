@@ -117,8 +117,7 @@ const appendNotificationContext = (deepLink: string, data: NotificationTargetDat
       return deepLink;
     }
     const deviceId = readNonEmptyString(data, 'deviceId');
-    const workspaceId = readNonEmptyString(data, 'workspaceId');
-    if (deviceId && workspaceId && url.hostname === 'session') {
+    if (deviceId && url.hostname === 'session') {
       const sessionId =
         readNonEmptyString(data, 'sessionId') ?? url.pathname.split('/').filter(Boolean).at(1);
       if (sessionId) {
@@ -133,9 +132,6 @@ const appendNotificationContext = (deepLink: string, data: NotificationTargetDat
     }
     if (deviceId && url.hostname !== 'devices' && !url.searchParams.has('deviceId')) {
       url.searchParams.set('deviceId', deviceId);
-    }
-    if (workspaceId && url.hostname !== 'devices' && !url.searchParams.has('workspaceId')) {
-      url.searchParams.set('workspaceId', workspaceId);
     }
     if (hasProofImage(data) && !url.searchParams.has('audit')) {
       url.searchParams.set('audit', '1');
@@ -161,7 +157,6 @@ export function buildMobileNotificationDeepLink(
 
   const agentId = readNotificationAgentId(notificationData, sessionId) ?? 'root-agent';
   const deviceId = readNonEmptyString(notificationData, 'deviceId');
-  const workspaceId = readNonEmptyString(notificationData, 'workspaceId');
   if (deviceId) {
     const params = new URLSearchParams();
     if (hasProofImage(notificationData)) {
@@ -174,9 +169,6 @@ export function buildMobileNotificationDeepLink(
   const params = new URLSearchParams();
   if (deviceId) {
     params.set('deviceId', deviceId);
-  }
-  if (workspaceId) {
-    params.set('workspaceId', workspaceId);
   }
   if (hasProofImage(notificationData)) {
     params.set('audit', '1');

@@ -56,4 +56,15 @@ describe('resolveTaskAdmissionBannerState', () => {
       }).visible
     ).toBe(false);
   });
+
+  it('hides stale admission state after the execution is running', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        executionStatus: 'running',
+        queued: true,
+        blockedForCapacity: false,
+        blockedForResource: false,
+      }).visible
+    ).toBe(false);
+  });
 });

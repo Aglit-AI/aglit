@@ -10,7 +10,7 @@ import {
 import { buildRemoteSessionHeaders } from '@aglit-ai/crypto/remote-session';
 import { getRemotePublicApiAuthHeaders, getRemoteUserEmail } from '../config/api-auth-storage';
 
-type Scope = { deviceId: string; workspaceId: string };
+type Scope = { deviceId: string };
 type Session = {
   token: string;
   clientInstanceId: string;
@@ -19,7 +19,7 @@ type Session = {
 };
 
 // Explicit request scopes cannot borrow the selected page's mutable credentials.
-// Keep one handshake per account/device/workspace; never commit it to page bootstrap state.
+// Keep one handshake per account/device; never commit it to page bootstrap state.
 const sessions = new Map<string, Promise<Session>>();
 let sessionAccount: string | null = null;
 
@@ -54,7 +54,6 @@ async function authenticate(scope: Scope): Promise<Session> {
     window.location.origin
   );
   url.searchParams.set('deviceId', scope.deviceId);
-  url.searchParams.set('workspaceId', scope.workspaceId);
   const response = await fetch(url, {
     method: 'POST',
     credentials: 'include',
@@ -69,7 +68,6 @@ async function authenticate(scope: Scope): Promise<Session> {
     body: JSON.stringify({
       clientInstanceId,
       deviceId: scope.deviceId,
-      workspaceId: scope.workspaceId,
       signingPublicKey: signing.publicKeyBase64,
       signingKeyAlgorithm: signing.algorithm,
       encryptionPublicKey: encryption.publicKeyBase64,
@@ -119,7 +117,7 @@ export async function requestScopedRemoteJson<T>(
     sessions.clear();
     sessionAccount = account;
   }
-  const key = JSON.stringify([scope.deviceId, scope.workspaceId]);
+  const key = scope.deviceId;
   let pending = sessions.get(key);
   if (!pending) {
     pending = authenticate(scope);

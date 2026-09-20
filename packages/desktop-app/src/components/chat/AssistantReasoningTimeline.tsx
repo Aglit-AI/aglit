@@ -763,7 +763,7 @@ export const AssistantReasoningTimeline = memo(
                 (typeof preview.metadataLabel === 'string' ? preview.metadataLabel : null) ??
                 candidateStream?.windowName ??
                 candidateStream?.appName ??
-                resolvedStreamId ??
+                toolDisplayName ??
                 null
               );
             })(),

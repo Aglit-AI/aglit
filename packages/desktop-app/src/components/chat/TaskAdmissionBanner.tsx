@@ -168,11 +168,7 @@ export function TaskAdmissionBanner({
     Boolean(delegation.managerAgentId && delegation.managerDeviceId && delegation.originSessionId);
   return (
     <div
-      className={`mx-3 mt-3 rounded-xl border px-3 py-2.5 shadow-sm ${
-        bannerState.tone === 'blue'
-          ? 'border-sky-300/70 bg-sky-50 text-sky-950 dark:border-sky-700/60 dark:bg-sky-950/40 dark:text-sky-100'
-          : 'border-amber-300/70 bg-amber-50 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-100'
-      }`}
+      className="mx-3 mt-3 rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-neutral-950 shadow-sm dark:border-neutral-800 dark:bg-black dark:text-neutral-50"
       role="status"
       aria-live="polite"
     >
@@ -217,7 +213,7 @@ export function TaskAdmissionBanner({
             type="button"
             onClick={() => prioritize.mutate()}
             disabled={prioritize.isPending}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/70 bg-white/70 px-2 py-1 text-xs font-semibold hover:bg-white disabled:opacity-60 dark:bg-black/20 dark:hover:bg-black/30"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-neutral-300 bg-white px-2 py-1 text-xs font-semibold hover:bg-neutral-50 disabled:opacity-60 dark:border-neutral-700 dark:bg-black dark:hover:bg-neutral-900"
             title="Set this task to P0 so it is selected before lower-priority queued work. Running tasks are not interrupted."
           >
             {prioritize.isPending ? (

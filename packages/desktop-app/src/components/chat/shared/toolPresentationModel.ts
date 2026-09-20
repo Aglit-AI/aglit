@@ -281,6 +281,14 @@ const resolveExecutionToolId = (
   execution: ToolExecutionRecord,
   pendingApproval?: SessionPausedAction | null
 ): string => {
+  // Core gateway identity must come from the execution itself. Presentation
+  // metadata can be copied from a nearby browser stream, but it must never turn
+  // a terminal execution into a browser (or vice versa).
+  const executionToolName = normalizeToolIdentifier(execution.toolName);
+  if (shouldUseStableCoreToolIcon(executionToolName)) {
+    return resolveStableCoreToolIconId(executionToolName);
+  }
+
   const fromPresentation = resolveExecutionPresentation(execution, pendingApproval)?.resolvedToolId;
   if (typeof fromPresentation === 'string' && fromPresentation.trim().length > 0) {
     return normalizeToolIdentifier(fromPresentation) || fromPresentation.trim();
@@ -326,6 +334,15 @@ export const resolveToolAppIcon = (
   const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
   if (shouldPreferCoreToolGlyph(resolvedToolId) || shouldPreferCoreToolGlyph(execution.toolName)) {
     return null;
+  }
+
+  // Browser and terminal use stable family icons. Do this before inspecting
+  // response metadata so a stale appIcon from another stream cannot leak in.
+  if (
+    shouldUseStableCoreToolIcon(resolvedToolId) ||
+    shouldUseStableCoreToolIcon(execution.toolName)
+  ) {
+    return deriveToolIcon(resolveStableCoreToolIconId(execution.toolName || resolvedToolId));
   }
 
   const executionMetadata = toRecord(execution.metadata);
@@ -385,16 +402,6 @@ export const resolveToolAppIcon = (
       });
     }
     return selected;
-  }
-
-  // Backend execution/presentation metadata is authoritative. Browser actions carry the
-  // canonical Chrome icon there, so only fall back to the stable core icon when no backend
-  // icon was provided. This also keeps terminal identity stable for legacy executions.
-  if (
-    shouldUseStableCoreToolIcon(resolvedToolId) ||
-    shouldUseStableCoreToolIcon(execution.toolName)
-  ) {
-    return deriveToolIcon(resolveStableCoreToolIconId(resolvedToolId || execution.toolName));
   }
 
   const websiteCandidates: Array<unknown> = [

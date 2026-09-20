@@ -47,6 +47,7 @@ import {
 } from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
+import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import {
@@ -693,6 +694,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     useState<TerminalSessionDescriptor | null>(null);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const effectiveRemoteDeviceId = deviceId?.trim() || remoteRouteDeviceId;
+  const effectiveRemoteDevice = useRemoteBootstrapStore(state =>
+    state.remoteHeaderDevices.find(device => device.deviceId === effectiveRemoteDeviceId)
+  );
   const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
   const routeRemoteSurfaceChatOpen = useRemoteRouteStore(state => state.remoteSurfaceChatOpen);
@@ -7144,9 +7148,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       sessionId={previewSessionId}
                       streamId={stream.streamId}
                       stream={stream}
-                      platform={stream.desktopPlatform}
+                      platform={stream.desktopPlatform ?? effectiveRemoteDevice?.platform}
                       displayName={
-                        stream.displayName ?? stream.windowName ?? stream.appName ?? null
+                        isDesktopStream(stream)
+                          ? (effectiveRemoteDevice?.deviceName ??
+                            stream.displayName ??
+                            stream.windowName ??
+                            stream.appName ??
+                            null)
+                          : (stream.displayName ?? stream.windowName ?? stream.appName ?? null)
                       }
                       workspaceId={workspaceId}
                       deviceId={effectiveRemoteDeviceId}

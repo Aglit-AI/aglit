@@ -38,4 +38,15 @@ export async function logoutRemoteAuthSession(params: {
       // Best effort only.
     }
   }
+
+  try {
+    const mobileBridge = (
+      window as Window & {
+        ReactNativeWebView?: { postMessage?: (message: string) => void };
+      }
+    ).ReactNativeWebView;
+    mobileBridge?.postMessage?.(JSON.stringify({ type: 'mobileAccountSignOut' }));
+  } catch {
+    // The web logout is already complete; native notification is best effort.
+  }
 }

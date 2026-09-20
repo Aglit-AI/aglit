@@ -16,11 +16,16 @@ export const shouldIgnoreRemoteSessionAuthEventForChat = ({
   reason,
   isRemoteSurface,
   mountedChatTarget,
+  webRepairFailed = false,
 }: {
   reason: string;
   isRemoteSurface: boolean;
   mountedChatTarget: unknown;
+  webRepairFailed?: boolean;
 }): boolean => {
+  if (webRepairFailed) {
+    return false;
+  }
   if (!REMOTE_SESSION_E2E_MISMATCH_REASONS.has(reason)) {
     return false;
   }

@@ -27,5 +27,17 @@ test('keeps physical-device WebViews inspectable only in development builds', ()
   );
 
   assert.match(source, /webviewDebuggingEnabled=\{__DEV__\}/);
-  assert.match(source, /mobile-auth-webview-\$\{__DEV__ \? 'inspectable' : 'production'\}/);
+  assert.match(source, /buildMobileWebViewInstanceKey\(\{ reloadKey, inspectable: __DEV__ \}\)/);
+});
+
+test('hands a rejected client encryption keypair to native regeneration', () => {
+  const source = fs.readFileSync(
+    path.resolve(testDirectory, 'useMobileWebViewBridgeScript.ts'),
+    'utf8'
+  );
+
+  const webRepairReasons =
+    source.match(/var canRepairInWebView =([\s\S]*?);\n        if \(/)?.[1] ?? '';
+  assert.doesNotMatch(webRepairReasons, /client_key_mismatch/);
+  assert.match(source, /reason === 'client_key_mismatch'[\s\S]*webRepairFailed: true/);
 });

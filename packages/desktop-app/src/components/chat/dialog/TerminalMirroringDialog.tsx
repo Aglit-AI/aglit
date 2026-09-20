@@ -428,7 +428,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       agentId: deviceId ? (agentId ?? undefined) : shouldResolveWorkspaceAgent ? undefined : (agentId ?? undefined),
       deviceId: deviceId ?? undefined,
       sessionId,
-      workspaceId: shouldResolveWorkspaceAgent ? workspaceId.trim() : undefined,
       x_aglit_ai_tool_reason: 'UI: Open terminal stream',
       userInitiated: true,
     });

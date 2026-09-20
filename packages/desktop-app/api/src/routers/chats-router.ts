@@ -2272,16 +2272,24 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const listEmployeeStreamDevicesHandler = async (req: Request, res: Response) => {
-    const workspaceId =
-      typeof req.query.workspaceId === 'string' ? req.query.workspaceId.trim() : '';
     const agentId = typeof req.query.agentId === 'string' ? req.query.agentId.trim() : '';
     const primaryLaptopDeviceId =
       typeof req.query.deviceId === 'string' ? req.query.deviceId.trim() : '';
-    if (!workspaceId || !agentId || !primaryLaptopDeviceId) {
+    if (!agentId || !primaryLaptopDeviceId) {
       return res
         .status(400)
-        .json({ error: 'Explicit workspaceId, agentId, and deviceId are required' });
+        .json({ error: 'Explicit agentId and deviceId are required' });
     }
+    const registeredLaptop = managedDeviceRegistrations.devices.find(
+      candidate => candidate.descriptor.deviceId === primaryLaptopDeviceId
+    );
+    const registeredWorkspaceIds = registeredLaptop?.workspaceIds ?? [];
+    if (registeredWorkspaceIds.length !== 1) {
+      return res.status(403).json({
+        error: 'Employee device must resolve to exactly one internal assignment scope',
+      });
+    }
+    const workspaceId = registeredWorkspaceIds[0]!;
     let assignments;
     try {
       assignments = await getManagedWorkspaceDeviceAssignments(storageManager, workspaceId);

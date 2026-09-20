@@ -298,7 +298,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     };
     return (
       <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
-        <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
+        <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           <CollapsedPreviewIconBox>
             <Files className="h-full w-full shrink-0 text-slate-100" />
           </CollapsedPreviewIconBox>
@@ -348,7 +348,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   if ((shouldRenderLiveWebRtcPreview || liveSurfaceTargetRef) && displayEntry) {
     return (
       <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
-        <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
+        <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           {isDesktopPreviewStream ? (
             <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
           ) : (
@@ -399,7 +399,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   return (
     <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
-      <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
+      <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
         {isDesktopPreviewStream ? (
           <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
         ) : (
@@ -430,6 +430,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             className="h-full w-full"
             variant="compact"
             title={previewDisplayName ?? 'Terminal'}
+            showHeader={false}
             autoScroll
             disableScroll
             streamId={previewEntry?.streamId ?? streamId}
@@ -533,7 +534,7 @@ function getCollapsedPreviewDisplayName(
     return null;
   }
   if (entry.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
-    return 'Desktop';
+    return normalizeCollapsedPreviewDisplayName(preferredDisplayName) ?? 'Desktop';
   }
   if (isTerminalStream(entry)) {
     const terminalRecord = entry as NonNullable<SessionStreamMap[string]> & {
@@ -669,7 +670,7 @@ function SessionFileActivityCollapsedPreview({
     };
   }, []);
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-slate-100 pt-3 text-slate-900">
+    <div className="flex h-full w-full flex-col overflow-hidden bg-slate-100 text-slate-900">
       <div className="flex items-center gap-1 border-b border-slate-300 px-1.5 py-1 text-[9px] font-medium leading-4 text-slate-500">
         <Files className="h-3 w-3 text-slate-500" />
         <span>

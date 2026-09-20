@@ -55,7 +55,6 @@ export function SessionResourceLink({
             input: {
               sessionId: scope.sessionId,
               agentId: scope.agentId,
-              workspaceId: scope.workspaceId,
               deviceId: scope.deviceId,
             },
             transport: 'http',

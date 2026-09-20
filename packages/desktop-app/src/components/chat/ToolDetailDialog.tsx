@@ -739,9 +739,12 @@ function ToolDetailDialogComponent({
     </div>
   );
   const headerToolExecution = isExecuteToolsBatch ? previewExecution : detailExecution;
-  const approvalHeaderPresentation = isApprovalMode
+  const dialogHeaderPresentation = !isExecuteToolsBatch
     ? {
-        label: formatToolPresentationCaption(presentation),
+        label: formatToolPresentationCaption({
+          ...presentation,
+          reason: null,
+        }),
         icon: presentation.icon,
       }
     : undefined;
@@ -753,7 +756,7 @@ function ToolDetailDialogComponent({
           pendingToolApproval={isExecuteToolsBatch ? null : pendingApproval}
           executeToolsChildren={visibleExecuteToolsChildren}
           maxLabelLength={96}
-          presentationOverride={approvalHeaderPresentation}
+          presentationOverride={dialogHeaderPresentation}
         />
       ) : null}
     </span>

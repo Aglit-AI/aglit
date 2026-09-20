@@ -3401,7 +3401,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               source: 'user',
               userHidden: true,
               userInitiated: true,
-              workspaceId: effectiveRemoteWorkspaceTaskScopeId ?? undefined,
             }
           )
           .catch(error => {
@@ -3432,7 +3431,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               source: 'user',
               userHidden: true,
               userInitiated: true,
-              workspaceId: effectiveRemoteWorkspaceTaskScopeId ?? undefined,
             }
           )
           .catch(error => {
@@ -4829,7 +4827,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               ...(autostartDeviceId ? { deviceId: autostartDeviceId } : {}),
             },
             query: {
-              ...(autostartWorkspaceId ? { workspaceId: autostartWorkspaceId } : {}),
               ...(autostartDeviceId ? { deviceId: autostartDeviceId } : {}),
             },
           }
@@ -5105,7 +5102,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               ...(deviceId ? { deviceId } : {}),
             },
             query: {
-              ...(workspaceId ? { workspaceId } : {}),
               ...(deviceId ? { deviceId } : {}),
             },
           }
@@ -5507,7 +5503,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               source: 'user',
               userHidden: true,
               userInitiated: true,
-              workspaceId,
             }
           );
           if (!openResult.success) {
@@ -5533,7 +5528,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               source: 'user',
               userHidden: true,
               userInitiated: true,
-              workspaceId,
             }
           );
           const viewPayload = getToolPayload(viewResult);
@@ -5560,7 +5554,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               source: 'user',
               userHidden: true,
               userInitiated: true,
-              workspaceId,
             }
           );
           if (!typeResult.success) {
@@ -5595,7 +5588,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               source: 'user',
               userHidden: true,
               userInitiated: true,
-              workspaceId,
             }
           );
           if (!openResult.success) {
@@ -5627,7 +5619,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               source: 'user',
               userHidden: true,
               userInitiated: true,
-              workspaceId,
             }
           );
           if (!viewResult.success) {
@@ -5689,7 +5680,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   source: 'user',
                   userHidden: true,
                   userInitiated: true,
-                  workspaceId,
                 }
               );
               if (!typeResult.success && !isTerminalCommandBlockedError(typeResult.error)) {
@@ -5732,7 +5722,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 source: 'user',
                 userHidden: true,
                 userInitiated: true,
-                workspaceId,
               }
             );
             if (listTabsResult.success) {
@@ -5774,7 +5763,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 source: 'user',
                 userHidden: true,
                 userInitiated: true,
-                workspaceId,
               }
             );
             if (viewResult.success) {
@@ -5819,7 +5807,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 source: 'user',
                 userHidden: true,
                 userInitiated: true,
-                workspaceId,
               }
             );
             if (!browserResult.success) {
@@ -5982,7 +5969,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 source: 'user',
                 userHidden: true,
                 userInitiated: true,
-                workspaceId,
               }
             );
             if (!desktopResult.success) {
@@ -6001,7 +5987,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   source: 'user',
                   userHidden: true,
                   userInitiated: true,
-                  workspaceId,
                 }
               );
               if (!openResult.success) {
@@ -6025,7 +6010,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   source: 'user',
                   userHidden: true,
                   userInitiated: true,
-                  workspaceId,
                 }
               );
             }

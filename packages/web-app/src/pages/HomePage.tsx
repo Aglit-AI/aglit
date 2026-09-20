@@ -553,10 +553,7 @@ const loadRemoteWorkspaceReferences = async (
   if (normalizedCompanyId) {
     url.searchParams.set('companyId', normalizedCompanyId);
   }
-  const normalizedWorkspaceId = options?.workspaceId?.trim() || '';
-  if (normalizedWorkspaceId) {
-    url.searchParams.set('workspaceId', normalizedWorkspaceId);
-  }
+  void options?.workspaceId;
 
   const headers: HeadersInit = {
     Accept: 'application/json',

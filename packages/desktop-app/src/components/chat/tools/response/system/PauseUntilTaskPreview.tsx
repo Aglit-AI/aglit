@@ -59,7 +59,7 @@ export const PauseUntilTaskPreview = memo(({ args, result, _meta, isError, respo
         ...(employeeId ? { employee_id: employeeId } : {}),
         ...(explicitWorkspaceId ? { workspaceId: explicitWorkspaceId } : {}),
       }, 'UI: Check whether the task is still paused', {
-        agentId: agentId!, sessionId: sessionId!, workspaceId: explicitWorkspaceId, deviceId: explicitDeviceId,
+        agentId: agentId!, sessionId: sessionId!, deviceId: explicitDeviceId,
         userInitiated: false, hiddenFromConversation: true, persistExecution: false,
       });
       if (!mounted.current || atGeneration !== generation.current) return;
@@ -116,7 +116,7 @@ export const PauseUntilTaskPreview = memo(({ args, result, _meta, isError, respo
         action: 'resume', task_id: taskId!, run_id: runId!,
         ...(employeeId ? { employee_id: employeeId } : {}),
       }, 'UI: Resume the paused task', {
-        agentId: agentId!, sessionId: sessionId!, workspaceId: explicitWorkspaceId, deviceId: explicitDeviceId,
+        agentId: agentId!, sessionId: sessionId!, deviceId: explicitDeviceId,
         userInitiated: true, hiddenFromConversation: false, persistExecution: true,
       });
       if (!result.success) throw new Error('The task could not be resumed.');

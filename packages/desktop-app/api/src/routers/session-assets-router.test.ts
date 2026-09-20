@@ -188,6 +188,10 @@ describe('session-assets-router host-file text serving', () => {
       'final.png'
     );
     fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+    fs.writeFileSync(
+      path.join(tempRoot, 'agents', agentId, 'sessions', sessionId, 'session-config.json'),
+      JSON.stringify({ agentId })
+    );
     fs.writeFileSync(proofPath, 'scoped-proof');
     const storageManager = {
       userDataPath: tempRoot,
@@ -211,20 +215,18 @@ describe('session-assets-router host-file text serving', () => {
     expect(response.body.toString()).toBe('scoped-proof');
   });
 
-  it('serves an ownership-compatible legacy asset after the session directory is migrated', async () => {
+  it('resolves a canonical session pointer to its unique owned session without query scope', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
     const agentId = 'aglit-agle-agent';
-    const sessionId = 'migrated-proof-session';
+    const sessionId = 'canonical-pointer-session';
     const ownedSessionPath = path.join(tempRoot, 'agents', agentId, 'sessions', sessionId);
-    const legacySessionPath = path.join(tempRoot, 'sessions', sessionId);
-    const legacyProofPath = path.join(legacySessionPath, 'proofs', 'recording.mov');
-    fs.mkdirSync(ownedSessionPath, { recursive: true });
-    fs.mkdirSync(path.dirname(legacyProofPath), { recursive: true });
+    const proofPath = path.join(ownedSessionPath, 'proofs', 'final.png');
+    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
     fs.writeFileSync(
-      path.join(legacySessionPath, 'session-config.json'),
+      path.join(ownedSessionPath, 'session-config.json'),
       JSON.stringify({ agentId })
     );
-    fs.writeFileSync(legacyProofPath, 'legacy-recording');
+    fs.writeFileSync(proofPath, 'owned-proof');
     const storageManager = {
       userDataPath: tempRoot,
       getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
@@ -239,12 +241,20 @@ describe('session-assets-router host-file text serving', () => {
     );
 
     const response = await request(app)
-      .get(`/session-assets/sessions/${sessionId}/proofs/recording.mov`)
+      .get(`/session-assets/sessions/${sessionId}/proofs/final.png`)
       .set('x-aglit-vm-proxy', '1')
       .query({ maxRetries: 1 });
 
     expect(response.status).toBe(200);
-    expect(response.body.toString()).toBe('legacy-recording');
+    expect(response.body.toString()).toBe('owned-proof');
+
+    const obsoleteScopedResponse = await request(app)
+      .get(`/session-assets/root-agent/${sessionId}/proofs/final.png`)
+      .set('x-aglit-vm-proxy', '1')
+      .query({ maxRetries: 1 });
+
+    expect(obsoleteScopedResponse.status).toBe(200);
+    expect(obsoleteScopedResponse.body.toString()).toBe('owned-proof');
   });
 
   it('serves production sibling proof media during local dev validation', async () => {
@@ -285,7 +295,7 @@ describe('session-assets-router host-file text serving', () => {
     expect(response.body.toString()).toBe('production-recording');
   });
 
-  it('does not serve a legacy global proof owned by a different agent', async () => {
+  it('serves an exact legacy session pointer regardless of an obsolete agent prefix', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
     const sessionId = 'proof-session';
     const legacySessionPath = path.join(tempRoot, 'sessions', sessionId);
@@ -313,9 +323,8 @@ describe('session-assets-router host-file text serving', () => {
       .set('x-aglit-vm-proxy', '1')
       .query({ maxRetries: 1 });
 
-    expect(response.status).toBe(202);
-    expect(response.body).toMatchObject({ status: 'processing' });
-    expect(response.body.toString()).not.toContain('other-agent-proof');
+    expect(response.status).toBe(200);
+    expect(response.body.toString()).toBe('other-agent-proof');
   });
 
   it('does not hold missing live-stream latest.png for the default 10s retry window', async () => {
@@ -376,9 +385,12 @@ describe('session-assets-router host-file text serving', () => {
 
   it('returns only a bounded live-stream state tail for large persisted sessions', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
+    const agentId = 'root-agent';
     const sessionId = 'large-stream-session';
-    const statePath = path.join(tempRoot, 'sessions', sessionId, 'live-streams', 'state.json');
+    const sessionPath = path.join(tempRoot, 'agents', agentId, 'sessions', sessionId);
+    const statePath = path.join(sessionPath, 'live-streams', 'state.json');
     fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(path.join(sessionPath, 'session-config.json'), JSON.stringify({ agentId }));
     fs.writeFileSync(
       statePath,
       JSON.stringify({
@@ -405,6 +417,10 @@ describe('session-assets-router host-file text serving', () => {
       }),
       'utf8'
     );
+    fs.mkdirSync(path.join(sessionPath, 'frames'), { recursive: true });
+    for (let index = 96; index < 100; index += 1) {
+      fs.writeFileSync(path.join(sessionPath, 'frames', `frame-${index}.png`), 'frame');
+    }
 
     const storageManager = {
       userDataPath: tempRoot,
@@ -421,8 +437,7 @@ describe('session-assets-router host-file text serving', () => {
 
     const response = await request(app)
       .get(`/session-assets/sessions/${sessionId}/live-streams/state.json`)
-      .set('x-aglit-vm-proxy', '1')
-      .query({ agentId: 'root-agent' });
+      .set('x-aglit-vm-proxy', '1');
 
     expect(response.status).toBe(200);
     expect(response.body['display-1']).toMatchObject({
@@ -433,5 +448,100 @@ describe('session-assets-router host-file text serving', () => {
     expect(response.body['display-1'].frames).toHaveLength(4);
     expect(response.body['display-1'].frames[3].timestamp).toBe(99);
     expect(response.body['display-1'].annotations).toHaveLength(20);
+  });
+
+  it('treats stale persisted running streams as snapshots without stale app identity', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'stale-browser-stream';
+    const sessionPath = path.join(tempRoot, 'agents', agentId, 'sessions', sessionId);
+    const statePath = path.join(sessionPath, 'live-streams', 'state.json');
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(path.join(sessionPath, 'session-config.json'), JSON.stringify({ agentId }));
+    fs.writeFileSync(
+      statePath,
+      JSON.stringify({
+        browser: {
+          streamId: 'browser',
+          sessionId,
+          agentId,
+          appId: 'com.google.Chrome',
+          appName: 'Google',
+          windowId: '123',
+          windowName: 'Google',
+          appIcon: 'https://google.example/icon.png',
+          status: 'running',
+          updatedAt: Date.now() - 2 * 24 * 60 * 60 * 1_000,
+          frames: [],
+        },
+      })
+    );
+    const storageManager = {
+      userDataPath: tempRoot,
+      getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
+    } as any;
+    const app = express();
+    app.use(
+      '/session-assets',
+      createSessionAssetsRouter(
+        { storageManager },
+        { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
+      )
+    );
+
+    const response = await request(app)
+      .get(`/session-assets/sessions/${sessionId}/live-streams/state.json`)
+      .set('x-aglit-vm-proxy', '1');
+
+    expect(response.status).toBe(200);
+    expect(response.body.browser).toMatchObject({ status: 'ended', appIcon: null });
+  });
+
+  it('omits a stream whose visual pointers do not resolve to files', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'dangling-browser-stream';
+    const sessionPath = path.join(tempRoot, 'agents', agentId, 'sessions', sessionId);
+    const statePath = path.join(sessionPath, 'live-streams', 'state.json');
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(path.join(sessionPath, 'session-config.json'), JSON.stringify({ agentId }));
+    fs.writeFileSync(
+      statePath,
+      JSON.stringify({
+        browser: {
+          streamId: 'browser',
+          sessionId,
+          agentId,
+          appId: 'com.google.Chrome',
+          status: 'ended',
+          frames: [
+            {
+              type: 'visual',
+              path: `/session-assets/root-agent/${sessionId}/browsers/123/missing.png`,
+              timestamp: Date.now(),
+            },
+          ],
+        },
+      })
+    );
+    const storageManager = {
+      userDataPath: tempRoot,
+      getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
+    } as any;
+    const app = express();
+    app.use(
+      '/session-assets',
+      createSessionAssetsRouter(
+        { storageManager },
+        { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
+      )
+    );
+
+    const response = await request(app)
+      .get(`/session-assets/sessions/${sessionId}/live-streams/state.json`)
+      .set('x-aglit-vm-proxy', '1');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({});
   });
 });

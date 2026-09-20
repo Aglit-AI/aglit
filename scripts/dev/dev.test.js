@@ -129,6 +129,10 @@ test('shared dev ports do not overlap the managed generation pool', () => {
     /default_local_remote_access_origin="http:\/\/127\.0\.0\.1:49118"/
   );
   assert.match(tmuxScript, /AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN/);
+  assert.match(
+    tmuxScript,
+    /export AGLIT_DEV_USE_PACKAGED_USER_DATA="\$\{AGLIT_DEV_USE_PACKAGED_USER_DATA:-0\}"/
+  );
   assert.match(tmuxScript, /local_remote_access_origin_matches/);
   assert.match(desktopOnlyScript, /devEnv\.SERVER_PORT \|\|= '55217'/);
   assert.match(

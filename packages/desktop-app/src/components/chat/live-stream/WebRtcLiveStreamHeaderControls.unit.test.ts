@@ -17,7 +17,9 @@ jest.mock(
 );
 
 jest.mock('./webRtcLiveStreamShared', () => ({
+  EDITING_KEYS: [],
   FUNCTION_KEYS: ['F1', 'F2'],
+  NAVIGATION_KEYS: [],
   isKeyboardCaptureEnterInputType: (inputType: string) =>
     inputType === 'insertLineBreak' || inputType === 'insertParagraph',
 }));
@@ -240,7 +242,7 @@ describe('WebRtcLiveStreamHeaderControls', () => {
     expect(handleRemoteControlCopyShortcut).toHaveBeenCalledTimes(1);
   });
 
-  it('opens the native keyboard input and its touch type panel', () => {
+  it('separates the touch type panel from the native OS keyboard action', () => {
     Object.defineProperty(navigator, 'maxTouchPoints', {
       configurable: true,
       value: 1,
@@ -258,9 +260,16 @@ describe('WebRtcLiveStreamHeaderControls', () => {
     });
 
     expect(setShowTypePanel).toHaveBeenCalledWith(true);
-    expect(focusSpy).toHaveBeenCalled();
+    expect(focusSpy).not.toHaveBeenCalled();
     expect(document.querySelector('[data-testid="webrtc-quick-type-panel"]')).toBeNull();
     expect(document.body.textContent).not.toContain('F1');
+
+    flushSync(() => {
+      getButtonByName('Show native keyboard').click();
+    });
+
+    expect(setShowTypePanel).toHaveBeenCalledWith(false);
+    expect(focusSpy).toHaveBeenCalledTimes(1);
   });
 
   it('submits the visible DOM value when native automation has not updated React state', () => {

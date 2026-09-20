@@ -126,6 +126,7 @@ export function useMobileChatWebViewBridge(props: any) {
     onMobileDesktopStreamStateChange,
     onMobileSessionReplyResult,
     onMobileRemoteRouteChanged,
+    clearAuthState,
   } = props;
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
   const runtimeErrorRecoveryKeyRef = useRef<string | null>(null);
@@ -309,6 +310,13 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
+        return;
+      }
+
+      if (parsed.type === 'mobileAccountSignOut') {
+        if (typeof clearAuthState === 'function') {
+          await clearAuthState();
+        }
         return;
       }
 
@@ -1365,6 +1373,7 @@ export function useMobileChatWebViewBridge(props: any) {
             reason,
             isRemoteSurface: messageIsRemoteSurface,
             mountedChatTarget,
+            webRepairFailed: parsed.detail?.webRepairFailed === true,
           })
         ) {
           const now = Date.now();
@@ -1641,6 +1650,7 @@ export function useMobileChatWebViewBridge(props: any) {
       closeChatModal,
       closeActiveView,
       closeForFatalAuthFailure,
+      clearAuthState,
       deriveAESKey,
       derivedAesKeyRef,
       encryptionKeysRef,

@@ -42,7 +42,7 @@ jest.mock('../AnchoredDialog', () => ({
     footer?: React.ReactNode;
   }) => (
     <div>
-      {title}
+      <div data-testid="anchored-dialog-title">{title}</div>
       {description}
       {headerExtra}
       {children}
@@ -230,7 +230,34 @@ describe('ToolDetailDialog', () => {
       />
     );
 
-    expect(host.textContent).toContain('Browser (Close Tab) Closing approval details');
+    const title = host.querySelector('[data-testid="anchored-dialog-title"]');
+    expect(title?.textContent).toContain('Browser (Close Tab)');
+    expect(title?.textContent).not.toContain('Closing approval details');
+    await cleanup();
+  });
+
+  it('uses the backend action label instead of the tool reason in a completed dialog header', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={
+          {
+            toolName: 'p1_file',
+            displayName: 'File',
+            arguments: {
+              action: 'search_content',
+              x_aglit_ai_tool_reason: 'Finding the affected dialog',
+            },
+            result: null,
+          } as any
+        }
+        onClose={jest.fn()}
+      />
+    );
+
+    const title = host.querySelector('[data-testid="anchored-dialog-title"]');
+    expect(title?.textContent).toContain('File (Search Content)');
+    expect(title?.textContent).not.toContain('Finding the affected dialog');
+
     await cleanup();
   });
 
@@ -544,7 +571,10 @@ describe('ToolDetailDialog', () => {
             id: 'historic-terminal',
             toolName: 'p1_terminal',
             arguments: { action: 'type' },
-            metadata: { isExecuting: false, afterFrame: { path: '/session-assets/source/terminal.ansi?deviceId=mike' } },
+            metadata: {
+              isExecuting: false,
+              afterFrame: { path: '/session-assets/source/terminal.ansi?deviceId=mike' },
+            },
             result: { content: [{ type: 'text', text: 'PID PPID COMM' }] },
           } as any
         }

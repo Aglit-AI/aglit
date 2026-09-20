@@ -1012,52 +1012,64 @@ ExecuteToolsResponse.displayName = 'ExecuteToolsResponse';
 // p1_system action: list_tools
 export const ListToolsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
-  const output = extractTypedOutput<{ tools?: unknown[]; count?: number }>(result, _meta);
+  const output = extractTypedOutput<{ tools?: unknown[]; count?: number; total?: number }>(
+    result,
+    _meta
+  );
   const tools = Array.isArray(output?.tools) ? output?.tools : [];
-  const toolCount = output?.count ?? tools.length;
+  const toolCount = output?.count ?? output?.total ?? tools.length;
   return (
-    <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-3">
-      <div className="flex items-center gap-1.5 text-neutral-950">
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-foreground">
         {isError ? <XCircle size={12} /> : <List size={12} />}
-        <span className="font-medium">
+        <span className="text-[11px] font-medium">
           {isError
             ? t('toolResponse.listFailed')
             : t('toolResponse.toolsFound', { count: toolCount })}
         </span>
       </div>
       {tools.length > 0 && (
-        <div className="space-y-1">
-          {tools.slice(0, 4).map((tool, index) => {
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
+          {tools.map((tool, index) => {
             const record = toRecord(tool);
             if (!record) return null;
-            const name = typeof record.name === 'string' ? record.name : 'Tool';
-            const id = typeof record.id === 'string' ? record.id : undefined;
+            const id =
+              typeof record.id === 'string'
+                ? record.id
+                : typeof record.name === 'string'
+                  ? record.name
+                  : undefined;
+            const name =
+              typeof record.displayName === 'string'
+                ? record.displayName
+                : typeof record.name === 'string'
+                  ? record.name
+                  : 'Tool';
             const description =
               typeof record.description === 'string' ? record.description : undefined;
-            const category = typeof record.category === 'string' ? record.category : undefined;
+            const categories = Array.isArray(record.categories)
+              ? record.categories.filter((value): value is string => typeof value === 'string')
+              : typeof record.category === 'string'
+                ? [record.category]
+                : [];
             return (
               <div
                 key={id || index}
-                className="rounded border border-slate-800/70 bg-slate-950/40 p-3 space-y-1"
+                title={description}
+                className="min-w-[150px] max-w-[210px] shrink-0 rounded border border-border/70 bg-muted/25 px-2 py-1.5"
               >
-                <div className="flex items-center gap-1.5 text-slate-200">
-                  <span className="text-xs font-medium">{name}</span>
-                  {id && <span className="text-[11px] font-mono text-slate-500">{id}</span>}
+                <div className="flex min-w-0 items-center gap-1.5 text-foreground">
+                  <Wrench size={10} className="shrink-0 text-muted-foreground" />
+                  <span className="truncate text-[10px] font-medium">{name}</span>
                 </div>
-                {description && <div className="text-xs text-slate-400">{description}</div>}
-                {category && (
-                  <span className="inline-flex rounded-full border border-slate-600/40 bg-slate-800/40 px-2 py-0.5 text-[11px] text-slate-300">
-                    {category}
-                  </span>
-                )}
+                <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[9px] text-muted-foreground">
+                  {categories[0] ? <span className="shrink-0">{categories[0]}</span> : null}
+                  {categories[0] && id ? <span aria-hidden="true">·</span> : null}
+                  {id ? <span className="truncate font-mono">{id}</span> : null}
+                </div>
               </div>
             );
           })}
-          {tools.length > 4 && (
-            <div className="text-xs text-slate-500">
-              {t('toolResponse.moreToolsCount', { count: tools.length - 4 })}
-            </div>
-          )}
         </div>
       )}
     </div>

@@ -73,15 +73,24 @@ const resolveExecutionPlatform = (
   const metadata = toRecord(execution?.metadata);
   const directMeta = toRecord(executionRecord?._meta);
   const result = toRecord(execution?.result);
+  const resultMetadata = toRecord(result?.metadata);
   const resultMeta = toRecord(result?._meta);
+  const resultMetaResult = toRecord(resultMeta?.result);
+  const directMetaResult = toRecord(directMeta?.result);
   const pendingMetadata = toRecord(pendingApproval?.tool?.metadata);
   const candidates = [
     metadata?.platform,
     metadata?.runtimePlatform,
     directMeta?.platform,
     directMeta?.runtimePlatform,
+    directMetaResult?.platform,
+    directMetaResult?.runtimePlatform,
+    resultMetadata?.platform,
+    resultMetadata?.runtimePlatform,
     resultMeta?.platform,
     resultMeta?.runtimePlatform,
+    resultMetaResult?.platform,
+    resultMetaResult?.runtimePlatform,
     pendingMetadata?.platform,
     pendingMetadata?.runtimePlatform,
   ];
@@ -373,7 +382,13 @@ export const resolveToolPresentationModel = ({
   const normalizedExecution = execution ?? buildExecutionFromPendingApprovalModel(pendingApproval);
   const executionArgs = toRecord(normalizedExecution?.arguments);
 
+  const executionToolName = normalizePresentationToolName(normalizedExecution?.toolName);
+  const executionCoreFamily =
+    executionToolName === 'p1_desktop' || executionToolName?.startsWith('p1_desktop_')
+      ? 'p1_desktop'
+      : resolveStableCoreToolFamily(executionToolName ?? '');
   const rawToolName =
+    executionCoreFamily ??
     normalizePresentationToolName(normalizedExecution?.presentation?.resolvedToolId) ??
     normalizePresentationToolName(normalizedExecution?.toolId) ??
     normalizePresentationToolName(normalizedExecution?.toolName) ??

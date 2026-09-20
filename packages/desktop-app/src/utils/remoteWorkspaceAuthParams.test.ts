@@ -1,15 +1,13 @@
-import { buildRemoteWorkspaceAuthQuery } from './remoteWorkspaceAuthParams';
+import { buildRemoteDeviceAuthQuery } from './remoteWorkspaceAuthParams';
 
-describe('buildRemoteWorkspaceAuthQuery', () => {
-  it('builds workspace-scoped auth query params', () => {
+describe('buildRemoteDeviceAuthQuery', () => {
+  it('builds employee device auth query params', () => {
     expect(
-      buildRemoteWorkspaceAuthQuery({
-        workspaceId: 'workspace_123',
+      buildRemoteDeviceAuthQuery({
         deviceId: 'device_123',
         loginToken: 'login_token_123',
       })
     ).toEqual({
-      workspaceId: 'workspace_123',
       deviceId: 'device_123',
       loginToken: 'login_token_123',
     });
@@ -17,8 +15,7 @@ describe('buildRemoteWorkspaceAuthQuery', () => {
 
   it('omits empty values', () => {
     expect(
-      buildRemoteWorkspaceAuthQuery({
-        workspaceId: '  ',
+      buildRemoteDeviceAuthQuery({
         deviceId: 'device_123',
         loginToken: ' ',
       })

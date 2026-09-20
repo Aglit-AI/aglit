@@ -2055,7 +2055,7 @@ paths:
     get:
       operationId: listEmployeeStreamDevices
       summary: List assigned devices and desktop participants in this chat
-      description: Requires consolidated authenticated workspace/device access. IDs are routing context only; private transport and credential fields are never returned.
+      description: Requires consolidated authenticated employee device access. Internal assignment scope is derived from the registered device; private transport and credential fields are never returned.
       tags: [Session]
       x-remote-access: true
       security:
@@ -2064,10 +2064,6 @@ paths:
       parameters:
         - name: sessionId
           in: path
-          required: true
-          schema: { type: string, minLength: 1 }
-        - name: workspaceId
-          in: query
           required: true
           schema: { type: string, minLength: 1 }
         - name: agentId
@@ -2099,7 +2095,7 @@ paths:
                     items:
                       $ref: '#/components/schemas/ChatDesktopParticipant'
         '400':
-          description: Required explicit scope fields are missing
+          description: Required explicit employee scope fields are missing
         '401':
           description: Authentication required; no device metadata returned
         '403':

@@ -7,7 +7,7 @@ import { AppWindow, ChevronDown, Globe2, Loader2, MousePointer2, RefreshCw } fro
 
 import { typedApi } from '../../../api/desktop-api';
 import { getRuntimeAPI } from '../../../api/runtime-api';
-import { getRemoteDeviceId, getRemoteWorkspaceIdFromLocation } from '../../../config/api';
+import { getRemoteDeviceId } from '../../../config/api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
@@ -131,11 +131,8 @@ const fetchRemotePickerJson = async <T,>(
   if (sessionId?.trim()) {
     url.searchParams.set('sessionId', sessionId.trim());
   }
-  const scopedWorkspaceId =
-    workspaceId?.trim() || runtime.workspaceId?.trim() || getRemoteWorkspaceIdFromLocation();
-  if (scopedWorkspaceId) {
-    url.searchParams.set('workspaceId', scopedWorkspaceId);
-  }
+  void workspaceId;
+  void runtime.workspaceId;
   const scopedDeviceId = deviceId?.trim() || getRemoteDeviceId();
   if (scopedDeviceId) {
     url.searchParams.set('deviceId', scopedDeviceId);
@@ -420,7 +417,6 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
         source: 'user',
         userHidden: true,
         userInitiated: true,
-        workspaceId: workspaceId ?? undefined,
       }),
       7000,
       'Timed out loading applications from the desktop tool.'
@@ -444,7 +440,6 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
           source: 'user',
           userHidden: true,
           userInitiated: true,
-          workspaceId: workspaceId ?? undefined,
         }
       ),
       7000,
