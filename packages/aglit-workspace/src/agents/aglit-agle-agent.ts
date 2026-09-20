@@ -15,6 +15,7 @@ import {
 
 export const AGLIT_BASE_AGENT_ID = 'aglit-agle-agent';
 export const AGLIT_BASE_AGENT_NAME = 'Agle';
+const AGLIT_SQUAD_TOOL_IDS = [...Object.keys(IC_TOOL_ACTIONS), 'p1_passwords'] as ToolId[];
 
 const MODEL_PROXY_GUIDANCE =
   '- Route all model inference through the configured Aglit model proxy and its authenticated durable gateway. Never use direct provider APIs, personal provider OAuth, or native-provider fallback to recover a task. If proxy access fails, pause affected retries, repair the existing proxy through authorized recovery, and verify a real proxied response before resuming.';
@@ -78,7 +79,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: AGLIT_BASE_AGENT_ID,
   baseAgentId: 'root-agent',
   name: AGLIT_BASE_AGENT_NAME,
-  version: 34,
+  version: 35,
   shortDescription: 'Aglit software engineer',
   examplePhrases: [
     { phrase: 'Fix the issue in this chat and verify it in the app.', tags: ['hero'] },
@@ -87,7 +88,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   ],
   description:
     'Implements delegated product work, recovers blockers, and returns verified results and proof to the manager. Owns physical iPhone and Android testing through assigned host bridges; consult current hardware inventory because registration does not prove a connected or controllable phone. Sole deployment owner for Aglit Squad; reserves capacity for authorized, verified releases.',
-  toolIds: Object.keys(IC_TOOL_ACTIONS) as ToolId[],
+  toolIds: AGLIT_SQUAD_TOOL_IDS,
   orgRole: 'ic',
   startDirectory: '~/Projects/aglit-ai',
   securityConfig: {
@@ -115,7 +116,9 @@ export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Miki'].m
     name === 'Brian'
       ? `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${DEMO_ACCOUNT_GUIDANCE}`
       : `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
-  ...(name === 'Brian' ? DEMO_EMPLOYEE_CONTENT : {}),
+  ...(name === 'Brian'
+    ? { ...DEMO_EMPLOYEE_CONTENT, toolIds: Object.keys(IC_TOOL_ACTIONS) as ToolId[] }
+    : {}),
 }));
 
 export const MANAGER_TASK_GUIDANCE = `- Break large objectives into smaller, independently useful tasks before delegation so each employee can finish an outcome without overloading a context window. Give each task one owner, explicit acceptance criteria, dependencies, and a concise self-contained handoff containing only relevant facts, decisions, artifact links, and proof requirements. Do not copy the full manager conversation or combine employee timelines. Keep ordinary steps and validation within the same task; split again when scope expands, preserving completed work and a short durable handoff. High complexity never means assigning an entire unbounded project to one context.

@@ -46,7 +46,7 @@ function run(): void {
   assert.equal(AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId, agent.id);
   assert.equal(
     resources.agents.find(candidate => candidate.id === 'aglit-agle-agent')?.version,
-    34,
+    35,
     'Agle must adopt the Squad account guidance through a fresh code-owned version.'
   );
   const assignments = resources.deviceAssignments ?? [];
@@ -78,8 +78,8 @@ function run(): void {
   ];
   const demoAgentIds = ['aglit-milly-agent', 'aglit-brian-agent'];
   for (const agentId of squadAgentIds) {
-    const prompt =
-      resources.agents.find(candidate => candidate.id === agentId)?.extendedSystemPrompt ?? '';
+    const squadAgent = resources.agents.find(candidate => candidate.id === agentId);
+    const prompt = squadAgent?.extendedSystemPrompt ?? '';
     assert.ok(
       prompt.includes(SQUAD_ACCOUNT_GUIDANCE),
       `${agentId} must use the Squad development account.`
@@ -88,10 +88,11 @@ function run(): void {
       !prompt.includes(DEMO_ACCOUNT_GUIDANCE),
       `${agentId} must not receive Demo account credentials guidance.`
     );
+    assert.ok(squadAgent?.toolIds?.includes('p1_passwords'), `${agentId} must access credentials.`);
   }
   for (const agentId of demoAgentIds) {
-    const prompt =
-      resources.agents.find(candidate => candidate.id === agentId)?.extendedSystemPrompt ?? '';
+    const demoAgent = resources.agents.find(candidate => candidate.id === agentId);
+    const prompt = demoAgent?.extendedSystemPrompt ?? '';
     assert.ok(
       prompt.includes(DEMO_ACCOUNT_GUIDANCE),
       `${agentId} must use the Demo Google account.`
@@ -99,6 +100,10 @@ function run(): void {
     assert.ok(
       !prompt.includes(SQUAD_ACCOUNT_GUIDANCE),
       `${agentId} must not receive Squad development-account guidance.`
+    );
+    assert.ok(
+      !demoAgent?.toolIds?.includes('p1_passwords'),
+      `${agentId} must not access passwords.`
     );
   }
   for (const managerId of ['aglit-mike-agent', 'aglit-milly-agent']) {
