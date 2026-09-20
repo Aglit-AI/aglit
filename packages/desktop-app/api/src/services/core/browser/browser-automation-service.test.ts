@@ -341,6 +341,48 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(playwrightNavigation).not.toHaveBeenCalled();
   });
 
+  it('uses controlled real Chrome when the default extension session is unavailable', async () => {
+    const service = createService();
+    service.chromeExtensionService = {};
+    service.browserProfileServiceRef.getProfile.mockResolvedValue(null);
+    service.navigateWithChromeExtension.mockResolvedValue({
+      success: false,
+      sessionId: 'session-1',
+      url: 'https://example.com/',
+      title: '',
+      error: 'extension unavailable',
+    });
+    const playwrightNavigation = jest
+      .spyOn(PlaywrightBrowserProvider.prototype, 'navigateToUrl')
+      .mockResolvedValue({
+        success: true,
+        sessionId: 'session-1',
+        windowId: 'controlled-chrome-window',
+        url: 'https://example.com/',
+        title: 'Example Domain',
+      });
+
+    const result = await service.navigateToUrl(
+      'session-1',
+      undefined,
+      'https://example.com/',
+      { runtime: 'chrome', startInFocus: false },
+      'root-agent'
+    );
+
+    expect(result).toEqual(
+      expect.objectContaining({ success: true, windowId: 'controlled-chrome-window' })
+    );
+    expect(playwrightNavigation).toHaveBeenCalledWith(
+      'session-1',
+      undefined,
+      'https://example.com/',
+      expect.objectContaining({ forcePlaywright: true, runtime: 'chrome' }),
+      'root-agent',
+      0
+    );
+  });
+
   it('prefers the tracked browser window id when resolving extension stream window identity', () => {
     const service = createService();
     service.extensionSessions.set('session-1', {

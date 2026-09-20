@@ -61,6 +61,22 @@ const LINUX_CHROME_EXECUTABLE_CANDIDATES = [
   '/usr/bin/chromium-browser',
 ] as const;
 const LINUX_CHROMIUM_SNAP_COMMON_ROOT = path.join(os.homedir(), 'snap', 'chromium', 'common');
+const OWNED_CHROME_PROFILE_RELATIVE_PATH = path.join('browser', 'controlled-chrome');
+
+export const buildOwnedChromeBootstrapArgs = (options: {
+  profilePath: string;
+  extensionPath: string;
+  bootstrapUrl: string;
+}): string[] => [
+  `--user-data-dir=${options.profilePath}`,
+  '--remote-debugging-address=127.0.0.1',
+  '--remote-debugging-port=0',
+  `--load-extension=${options.extensionPath}`,
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--new-window',
+  options.bootstrapUrl,
+];
 
 const shellSingleQuote = (value: string): string => `'${value.replace(/'/g, `'"'"'`)}'`;
 
@@ -398,7 +414,6 @@ export class ChromeExtensionService {
       type === 'switchTab'
     );
   }
-
   private isNativeConnectionClosedError(value: unknown): boolean {
     const text = typeof value === 'string' ? value : String(value ?? '');
     const normalized = text.toLowerCase();
@@ -572,58 +587,21 @@ export class ChromeExtensionService {
     }
   }
 
-  private buildLinuxExtensionLoadArgs(): string[] {
-    const extensionPath = this.resolveBundledExtensionPathForBootstrap();
-    if (!extensionPath) {
-      return [];
-    }
-    return [`--load-extension=${extensionPath}`];
+  private resolveOwnedChromeProfilePath(): string {
+    const profilePath = path.join(
+      PathManager.getUserDataPath(),
+      OWNED_CHROME_PROFILE_RELATIVE_PATH
+    );
+    fs.mkdirSync(profilePath, { recursive: true, mode: 0o700 });
+    return profilePath;
   }
 
-  private buildLinuxChromeBootstrapArgs(
-    preferredProfile: string | null,
-    bootstrapUrl: string
-  ): string[] {
-    return [
-      ...(preferredProfile ? [`--profile-directory=${preferredProfile}`] : []),
-      ...this.buildLinuxExtensionLoadArgs(),
-      '--new-window',
-      bootstrapUrl,
-    ];
-  }
-
-  private async isChromeProcessRunning(): Promise<boolean> {
-    try {
-      if (process.platform === 'darwin') {
-        await execFileAsync('/usr/bin/pgrep', ['-x', 'Google Chrome'], { timeout: 2000 });
-        return true;
-      }
-
-      if (process.platform === 'win32') {
-        const { stdout: output } = await execFileAsync(
-          'tasklist.exe',
-          ['/FI', 'IMAGENAME eq chrome.exe', '/NH'],
-          {
-            encoding: 'utf8',
-            timeout: 2000,
-            windowsHide: true,
-          }
-        );
-        return /\bchrome\.exe\b/i.test(output);
-      }
-
-      for (const processName of ['chrome', 'google-chrome', 'chromium', 'chromium-browser']) {
-        try {
-          await execFileAsync('pgrep', ['-x', processName], { timeout: 2000 });
-          return true;
-        } catch {
-          // Continue through the known browser process names.
-        }
-      }
-    } catch {
-      return false;
-    }
-    return false;
+  private spawnOwnedChrome(
+    command: string,
+    args: string[],
+    options: Parameters<typeof spawn>[2]
+  ): ReturnType<typeof spawn> {
+    return spawn(command, args, options);
   }
 
   private async bootstrapChromeWindowForExtension(
@@ -640,38 +618,26 @@ export class ChromeExtensionService {
       return false;
     }
 
-    const preferredProfile = this.resolvePreferredProfileDirectoryForExtension();
-    if (!preferredProfile) {
-      console.warn(
-        `⚠️ [ChromeExtensionService] Refusing extension recovery without a verified extension-bearing Chrome profile (${reason})`
-      );
-      return false;
-    }
-    if (await this.isChromeProcessRunning()) {
-      console.warn(
-        `⚠️ [ChromeExtensionService] Chrome is already running; waiting for its existing extension-bearing profile instead of launching another window (${reason})`
-      );
-      return false;
-    }
-    const profileArgs = preferredProfile ? [`--profile-directory=${preferredProfile}`] : [];
     const bundledExtensionPath = this.resolveBundledExtensionPathForBootstrap();
-    const extensionArgs = bundledExtensionPath ? [`--load-extension=${bundledExtensionPath}`] : [];
+    if (!bundledExtensionPath) {
+      console.warn(
+        `⚠️ [ChromeExtensionService] Refusing controlled Chrome bootstrap without a prepared extension bundle (${reason})`
+      );
+      return false;
+    }
+    const profilePath = this.resolveOwnedChromeProfilePath();
     const bootstrapUrl = this.resolveBootstrapWindowUrl(preferredUrl);
+    const launchArgs = buildOwnedChromeBootstrapArgs({
+      profilePath,
+      extensionPath: bundledExtensionPath,
+      bootstrapUrl,
+    });
 
     try {
       if (process.platform === 'darwin') {
-        const proc = spawn(
+        const proc = this.spawnOwnedChrome(
           '/usr/bin/open',
-          [
-            '-g',
-            '-a',
-            'Google Chrome',
-            '--args',
-            ...profileArgs,
-            ...extensionArgs,
-            '--new-tab',
-            bootstrapUrl,
-          ],
+          ['-g', '-n', '-a', 'Google Chrome', '--args', ...launchArgs],
           { detached: true, stdio: 'ignore' }
         );
         proc.unref();
@@ -694,15 +660,11 @@ export class ChromeExtensionService {
         if (!executable) {
           return false;
         }
-        const proc = spawn(
-          executable,
-          [...profileArgs, ...extensionArgs, '--new-window', bootstrapUrl],
-          {
-            detached: true,
-            stdio: 'ignore',
-            windowsHide: true,
-          }
-        );
+        const proc = this.spawnOwnedChrome(executable, launchArgs, {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
         proc.unref();
         await this.sleep(700);
         return true;
@@ -715,14 +677,10 @@ export class ChromeExtensionService {
         );
         return false;
       }
-      const proc = spawn(
-        executable,
-        this.buildLinuxChromeBootstrapArgs(preferredProfile, bootstrapUrl),
-        {
-          detached: true,
-          stdio: 'ignore',
-        }
-      );
+      const proc = this.spawnOwnedChrome(executable, launchArgs, {
+        detached: true,
+        stdio: 'ignore',
+      });
       proc.unref();
       await this.sleep(2500);
       return true;
@@ -798,7 +756,6 @@ export class ChromeExtensionService {
       return storedPort;
     }
     this.lastNativeHostPortCanonicalizationCheckMs = now;
-
     const discoveredPort = await this.discoverNativeHostPort();
     if (discoveredPort !== null) {
       if (discoveredPort !== storedPort) {
@@ -1597,8 +1554,7 @@ export class ChromeExtensionService {
   }
 
   /**
-   * Request a download via the Chrome extension
-   * This uses Chrome's native downloads API which handles:
+   * Request a download via the Chrome extension   * This uses Chrome's native downloads API which handles:
    * - Authentication (preserves cookies)
    * - No CORS restrictions
    * - Real-time progress tracking
@@ -2798,7 +2754,6 @@ export class ChromeExtensionService {
           error: `Native messaging host script not found at ${hostScriptPath ?? 'unknown path'}`,
         };
       }
-
       let hostExecutablePath = hostScriptPath;
 
       if (platform === 'darwin' || platform === 'linux') {

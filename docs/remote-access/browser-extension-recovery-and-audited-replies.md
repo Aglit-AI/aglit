@@ -5,10 +5,10 @@
 Chrome profile identifiers are routing context, not proof that a safe automation target is active. When the extension connection is temporarily unavailable, recovery follows a deny-by-default policy:
 
 1. Reinstall or rediscover the native host and reuse an already connected extension port when one exists.
-2. Resolve an existing configured profile, the existing managed `Profile 1`, or an existing extension-bearing profile. Never create a profile during recovery.
-3. If Chrome is already running, do not launch another process, tab, or window. The current extension-bearing window remains the only eligible target while the service waits for it to reconnect.
-4. If no eligible existing profile can be verified, fail closed.
-5. Only when Chrome is not running and a verified profile exists may recovery launch that profile with background/no-focus flags.
+2. Resolve the prepared Aglit extension bundle. If its manifest is unavailable, fail closed.
+3. Launch or reuse a Chrome instance with an Aglit-owned user-data directory. Personal Chrome profiles and processes are never restarted or modified.
+4. Bind the Chrome DevTools endpoint to `127.0.0.1` on an ephemeral port and load the prepared extension at process start.
+5. Treat the authenticated native-host handshake as the extension readiness gate; a process launch alone is not success.
 
 Tab-scoped background reads preserve the same boundary. A `view` request binds its explicit `tabId` into the tracked extension session before capture, then captures that exact tab with focus disabled. It never activates another tab or falls back to an ambient active target; an unresolvable explicit tab fails closed.
 
@@ -17,7 +17,7 @@ sequenceDiagram
     participant Tool as Browser tool
     participant Bridge as Chrome extension service
     participant Host as Native host
-    participant Chrome as Existing Chrome
+    participant Chrome as Aglit-owned Chrome
 
     Tool->>Bridge: open or recover
     Bridge->>Host: rediscover connected port
@@ -25,11 +25,11 @@ sequenceDiagram
         Host-->>Bridge: authenticated extension port
         Bridge-->>Tool: reuse extension session
     else extension unavailable
-        Bridge->>Bridge: verify extension-bearing profile
-        alt Chrome already running or profile unknown
-            Bridge-->>Tool: fail closed (no launch, no focus change)
-        else Chrome stopped and profile verified
-            Bridge->>Chrome: background launch verified profile
+        Bridge->>Bridge: verify prepared extension bundle
+        alt bundle missing
+            Bridge-->>Tool: fail closed
+        else bundle ready
+            Bridge->>Chrome: background launch owned profile + loopback CDP
             Chrome-->>Bridge: extension reconnects
         end
     end
