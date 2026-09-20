@@ -21,9 +21,15 @@ function loadManager(runtimeAPI: Record<string, unknown>): Manager {
     '../../stores/sessionHistoryStore': { useSessionHistoryStore: { getState: () => ({}) } },
     '../../stores/voiceServiceStore': { useVoiceServiceStore: { getState: () => ({}) } },
     '../../analytics': { default: {} },
-    '../../config/api': { getPublicChatAuthSessionId: () => null, isRemoteAccessPagePath: () => false },
+    '../../config/api': {
+      getPublicChatAuthSessionId: () => null,
+      isRemoteAccessPagePath: () => false,
+    },
     '../../config/remote-route-paths': { isRemoteDeviceOnlySurfaceRoutePath: () => true },
-    '../../config/remote-runtime': { getRemoteRuntime: () => ({ enabled: false }), isUserRemoteRuntime: () => false },
+    '../../config/remote-runtime': {
+      getRemoteRuntime: () => ({ enabled: false }),
+      isUserRemoteRuntime: () => false,
+    },
     '../useConversationPipeline': { createConversationPipeline: () => ({}) },
     '../../utils/symmetricCrypto': {},
     './asyncSubscriptionClaims': { AsyncSubscriptionClaims },
@@ -38,7 +44,9 @@ function loadManager(runtimeAPI: Record<string, unknown>): Manager {
   return exports.sessionEventsManager as Manager;
 }
 
-const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+const settle = async () => {
+  for (let i = 0; i < 12; i++) await Promise.resolve();
+};
 
 describe('retained session event streams', () => {
   let manager: Manager;
@@ -58,11 +66,21 @@ describe('retained session event streams', () => {
     (fetch as jest.Mock).mockImplementation(async (_url, { signal }) => {
       let resolveRead: (value: unknown) => void;
       let rejectRead: (error: unknown) => void;
-      const read = () => new Promise((resolve, reject) => { resolveRead = resolve; rejectRead = reject; });
-      signal.addEventListener('abort', () => rejectRead?.(new DOMException('Aborted', 'AbortError')));
+      const read = () =>
+        new Promise((resolve, reject) => {
+          resolveRead = resolve;
+          rejectRead = reject;
+        });
+      signal.addEventListener('abort', () =>
+        rejectRead?.(new DOMException('Aborted', 'AbortError'))
+      );
       streams.push({
         signal,
-        emit: event => resolveRead({ done: false, value: new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`) }),
+        emit: event =>
+          resolveRead({
+            done: false,
+            value: new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`),
+          }),
         end: () => resolveRead({ done: true }),
       });
       return { ok: true, headers: { get: () => null }, body: { getReader: () => ({ read }) } };
@@ -105,7 +123,9 @@ describe('retained session event streams', () => {
     await settle();
     streams[0].emit({ type: 'session_stop' });
     await settle();
-    expect(manager.getSessionEvents('session')).toEqual([expect.objectContaining({ type: 'session_stop' })]);
+    expect(manager.getSessionEvents('session')).toEqual([
+      expect.objectContaining({ type: 'session_stop' }),
+    ]);
     expect(streams[0].signal.aborted).toBe(false);
     streams[0].end();
     await settle();
@@ -120,24 +140,51 @@ describe('retained session event streams', () => {
     expect(streams).toHaveLength(2);
   });
 
+  it('deduplicates one durable message delivered by session and global streams', () => {
+    const message = {
+      role: 'assistant',
+      content: 'The audited reply is ready.',
+      timestamp: '2026-09-20T20:18:37.339Z',
+      metadata: { source: 'respond_to_user', fromRespondToUserTool: true },
+    };
+
+    manager.injectEvent('session', {
+      type: 'message_added',
+      timestamp: '2026-09-20T20:18:37.400Z',
+      message,
+    } as any);
+    manager.injectEvent('session', {
+      type: 'message_added',
+      timestamp: '2026-09-20T20:18:37.800Z',
+      message,
+    } as any);
+
+    expect(manager.getSessionEvents('session')).toEqual([
+      expect.objectContaining({ type: 'message_added', message }),
+    ]);
+  });
+
   it.each([
     ['agent', 'agent-b', scope],
     ['device', 'agent', { ...scope, deviceId: 'device-b' }],
     ['workspace', 'agent', { ...scope, workspaceId: 'workspace-b' }],
-  ])('rebinds when the %s changes without retaining old events', async (_label, agent, nextScope) => {
-    const releaseA = manager.retainSession('session', 'agent', scope);
-    await settle();
-    streams[0].emit({ type: 'session_stop' });
-    await settle();
-    const releaseB = manager.retainSession('session', agent as string, nextScope as typeof scope);
-    await settle();
-    expect(streams).toHaveLength(2);
-    expect(streams[0].signal.aborted).toBe(true);
-    expect(urls).toHaveBeenLastCalledWith('session', agent, nextScope);
-    expect(manager.getSessionEvents('session')).toEqual([]);
-    releaseA();
-    expect(streams[1].signal.aborted).toBe(false);
-    releaseB();
-    expect(streams[1].signal.aborted).toBe(true);
-  });
+  ])(
+    'rebinds when the %s changes without retaining old events',
+    async (_label, agent, nextScope) => {
+      const releaseA = manager.retainSession('session', 'agent', scope);
+      await settle();
+      streams[0].emit({ type: 'session_stop' });
+      await settle();
+      const releaseB = manager.retainSession('session', agent as string, nextScope as typeof scope);
+      await settle();
+      expect(streams).toHaveLength(2);
+      expect(streams[0].signal.aborted).toBe(true);
+      expect(urls).toHaveBeenLastCalledWith('session', agent, nextScope);
+      expect(manager.getSessionEvents('session')).toEqual([]);
+      releaseA();
+      expect(streams[1].signal.aborted).toBe(false);
+      releaseB();
+      expect(streams[1].signal.aborted).toBe(true);
+    }
+  );
 });

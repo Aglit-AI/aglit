@@ -414,7 +414,8 @@ class SessionEventsManager {
   /** Shared views own a bounded lease; closing one view must not close another's stream. */
   retainSession(sessionId: string, agentId: string, scope: SessionEventScope): () => void {
     const lease = this.retainedSessions.get(sessionId) ?? {
-      count: 0, preexisting: this.isSubscribed(sessionId),
+      count: 0,
+      preexisting: this.isSubscribed(sessionId),
     };
     lease.count += 1;
     this.retainedSessions.set(sessionId, lease);
@@ -542,10 +543,19 @@ class SessionEventsManager {
   /**
    * Start tracking events for a session
    */
-  async subscribeToSession(sessionId: string, agentId: string, scope?: SessionEventScope): Promise<void> {
+  async subscribeToSession(
+    sessionId: string,
+    agentId: string,
+    scope?: SessionEventScope
+  ): Promise<void> {
     const previousStore = this.sessions.get(sessionId);
     const previousScope = previousStore?.scope;
-    if (scope && (previousStore?.agentId !== agentId || previousScope?.deviceId !== scope.deviceId || previousScope?.workspaceId !== scope.workspaceId)) {
+    if (
+      scope &&
+      (previousStore?.agentId !== agentId ||
+        previousScope?.deviceId !== scope.deviceId ||
+        previousScope?.workspaceId !== scope.workspaceId)
+    ) {
       this.unsubscribeFromSession(sessionId);
     }
     const isOverlay = typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
@@ -843,7 +853,11 @@ class SessionEventsManager {
         })();
 
         // Use RuntimeAPI for consistent URL generation across all contexts
-        let url = runtimeAPI.getSessionEventsStreamUrl(sessionId, resolvedAgentId ?? undefined, store?.scope);
+        let url = runtimeAPI.getSessionEventsStreamUrl(
+          sessionId,
+          resolvedAgentId ?? undefined,
+          store?.scope
+        );
         const isPublicRemoteContext =
           typeof window !== 'undefined' &&
           getRemoteRuntime().enabled &&
@@ -1568,14 +1582,6 @@ class SessionEventsManager {
       return null;
     }
 
-    const rawTimestamp = (event as { timestamp?: unknown }).timestamp;
-    const timestamp =
-      typeof rawTimestamp === 'number'
-        ? rawTimestamp
-        : typeof rawTimestamp === 'string'
-          ? Date.parse(rawTimestamp) || rawTimestamp
-          : '';
-
     const data = event as { data?: unknown; event?: unknown; message?: unknown } as {
       data?: Record<string, unknown>;
       event?: Record<string, unknown>;
@@ -1583,6 +1589,16 @@ class SessionEventsManager {
     };
 
     const message = (data.message ?? data.data) as Record<string, unknown> | undefined;
+    const rawTimestamp =
+      type === 'message_added' && message?.timestamp != null
+        ? message.timestamp
+        : (event as { timestamp?: unknown }).timestamp;
+    const timestamp =
+      typeof rawTimestamp === 'number'
+        ? rawTimestamp
+        : typeof rawTimestamp === 'string'
+          ? Date.parse(rawTimestamp) || rawTimestamp
+          : '';
     const messageRole = typeof message?.role === 'string' ? message.role : '';
     const messageContent =
       typeof message?.content === 'string' ? message.content.trim().slice(0, 120) : '';
@@ -1764,15 +1780,20 @@ class SessionEventsManager {
    * Notify all listeners that a session received events (throttled)
    */
   private notifyListeners(sessionId: string): void {
-    scheduleSessionNotification(this.notifyTimers, sessionId, () => {
-      for (const listener of this.listeners) {
-        try {
-          listener(sessionId);
-        } catch (error) {
-          sessionEventsDebugWarn('⚠️ [SessionEventsManager] Listener error:', error);
+    scheduleSessionNotification(
+      this.notifyTimers,
+      sessionId,
+      () => {
+        for (const listener of this.listeners) {
+          try {
+            listener(sessionId);
+          } catch (error) {
+            sessionEventsDebugWarn('⚠️ [SessionEventsManager] Listener error:', error);
+          }
         }
-      }
-    }, this.NOTIFY_THROTTLE_MS);
+      },
+      this.NOTIFY_THROTTLE_MS
+    );
   }
 
   /**
