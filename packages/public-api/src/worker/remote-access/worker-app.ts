@@ -169,6 +169,7 @@ const REMOTE_ACCESS_PROXY_ROUTE_PATTERNS = [
   '/employees/icons',
   '/employees/icons/*',
   ...REMOTE_ACCESS_PAGE_ENTRIES,
+  ...REMOTE_ACCESS_PAGE_ENTRIES.map(route => `${route}/`),
 ] as const;
 const MANAGED_DEVICE_REGISTRY_ENTRIES =
   normalizeManagedDeviceRegistryEntries(managedDeviceRegistryRaw);
@@ -6576,6 +6577,16 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const canonicalPathname = isPrimaryAppRootRequest
     ? REMOTE_ACCESS_PAGE_PREFIX
     : canonicalizeRemoteAccessPath(rawPathname);
+  if (
+    requestHostname === 'app.aglit.ai' &&
+    (earlyNormalizedPathname === REMOTE_ACCESS_PAGE_PREFIX ||
+      earlyNormalizedPathname === `${REMOTE_ACCESS_PAGE_PREFIX}/`) &&
+    SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())
+  ) {
+    const redirectUrl = new URL(url.toString());
+    redirectUrl.pathname = '/';
+    return Response.redirect(redirectUrl.toString(), 302);
+  }
   if (canonicalPathname === REMOTE_ACCESS_LEGACY_CHAT_AUTH_PATH) {
     return c.json(
       {

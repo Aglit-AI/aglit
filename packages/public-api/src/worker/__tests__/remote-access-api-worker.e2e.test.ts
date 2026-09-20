@@ -3849,6 +3849,42 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     jest.clearAllMocks();
   });
 
+  it('redirects trailing-slash employee routes to their canonical path before authentication', async () => {
+    const app = createApp();
+
+    const deviceResponse = await app.request(
+      'https://app.aglit.ai/employees/device-shared/?from=markdown',
+      { method: 'GET' },
+      createProdEnv() as any
+    );
+    expect(deviceResponse.status).toBe(302);
+    expect(deviceResponse.headers.get('location')).toBe(
+      'https://app.aglit.ai/employees/device-shared?from=markdown'
+    );
+
+    const chatResponse = await app.request(
+      'https://app.aglit.ai/employees/device-shared/chats/session-1/',
+      { method: 'GET' },
+      createProdEnv() as any
+    );
+    expect(chatResponse.status).toBe(302);
+    expect(chatResponse.headers.get('location')).toBe(
+      'https://app.aglit.ai/employees/device-shared/chats/session-1'
+    );
+  });
+
+  it('redirects the legacy Anywhere Access page to the unified app root', async () => {
+    const app = createApp();
+    const response = await app.request(
+      'https://app.aglit.ai/remote-access/?login=1',
+      { method: 'GET' },
+      createProdEnv() as any
+    );
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe('https://app.aglit.ai/?login=1');
+  });
+
   it('serves the workspace page entry before tunnel resolution for workspace entry requests', async () => {
     const app = createApp();
     const env = {
@@ -3938,7 +3974,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
   });
 
-  it('serves the metadata-free login shell instead of redirecting to marketing', async () => {
+  it('serves the metadata-free login shell at the unified app root', async () => {
     const app = createApp();
     const env = {
       ...createProdEnv(),
@@ -3954,7 +3990,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     };
 
     const response = await app.request(
-      'https://app.aglit.ai/remote-access?login=1',
+      'https://app.aglit.ai/?login=1',
       { method: 'GET' },
       env as any
     );
