@@ -44,6 +44,11 @@ function run(): void {
   }
   assert.equal(agent?.id, 'aglit-mike-agent', 'Mike must be the manager.');
   assert.equal(AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId, agent.id);
+  assert.equal(
+    resources.agents.find(candidate => candidate.id === 'aglit-agle-agent')?.version,
+    34,
+    'Agle must adopt the Squad account guidance through a fresh code-owned version.'
+  );
   const assignments = resources.deviceAssignments ?? [];
   const manager = assignments.find(entry => entry.agentId === agent.id)!;
   assert.equal(manager.managerEmployeeId, undefined);
