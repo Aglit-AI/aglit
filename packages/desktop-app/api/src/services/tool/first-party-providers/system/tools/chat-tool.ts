@@ -554,7 +554,9 @@ export class ChatTool extends ChatInvocationTool {
     );
     const continuationAuthor = getTaskContinuationAuthor(context);
     const executionMetadata = context?.metadata as Record<string, unknown> | undefined;
-    const userInitiated = executionMetadata?.userInitiated === true;
+    const userInitiated =
+      executionMetadata?.userInitiated === true ||
+      (args as QueueMessageInput & { __userInitiated?: boolean }).__userInitiated === true;
     // The UI hides the p1_chat transport execution itself, but a user-authored
     // follow-up must remain visible. Keep explicit hidden messages private while
     // separating tool-call presentation from the queued user turn's visibility.

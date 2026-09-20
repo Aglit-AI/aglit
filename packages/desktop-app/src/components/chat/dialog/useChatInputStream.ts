@@ -126,8 +126,12 @@ export const useChatInputStream = (
       const isScopedRemoteContext = runtimeAPI.hasScopedRemoteContext();
       const isPublicRemoteContext = runtimeAPI.isSharedRemoteContext() || isScopedRemoteContext;
       const isKnownEndedSession = Boolean(activeSessionId && endedSessionsMap[activeSessionId]);
+      const isKnownStoppedSession = Boolean(
+        activeSessionId && storeActiveSession?.status === 'stopped'
+      );
       const completedSessionSendGates = resolveCompletedSessionSendGates({
         sessionEnded: isKnownEndedSession,
+        sessionStopped: isKnownStoppedSession,
         sendInFlight: isSendingRef.current,
         sessionStreaming: Boolean(
           storeActiveSession &&
@@ -137,11 +141,12 @@ export const useChatInputStream = (
           pendingToolApproval?.status
         ),
       });
-      if (isKnownEndedSession && activeSessionId) {
+      if ((isKnownEndedSession || isKnownStoppedSession) && activeSessionId) {
         // Completion can reach the UI before the previous request's finally block and persisted
         // provider lease finish releasing. A follow-up is a new turn, so an ended session must not
         // inherit those transient busy gates and fall into the active-session queue.
         isSendingRef.current = completedSessionSendGates.sendInFlight;
+        clearLocalStoppedSession(activeSessionId);
         awaitingUserMessageRef.current[activeSessionId] = false;
         hiddenUntilUserMessageRef.current[activeSessionId] = false;
         runtime.updateLocalSessionContext(activeSessionId, {

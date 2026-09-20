@@ -43,4 +43,20 @@ describe('resolveCompletedSessionSendGates', () => {
       pendingApproval: false,
     });
   });
+
+  it('clears stale busy gates for the first follow-up to a stopped chat', () => {
+    expect(
+      resolveCompletedSessionSendGates({
+        sessionEnded: false,
+        sessionStopped: true,
+        sendInFlight: true,
+        sessionStreaming: true,
+        pendingApproval: true,
+      })
+    ).toEqual({
+      sendInFlight: false,
+      sessionStreaming: false,
+      pendingApproval: false,
+    });
+  });
 });

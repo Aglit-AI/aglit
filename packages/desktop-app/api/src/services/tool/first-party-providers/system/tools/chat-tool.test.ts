@@ -3295,6 +3295,42 @@ describe('ChatTool', () => {
       });
     });
 
+    it('treats a hidden composer transport as user input and releases a manual stop', async () => {
+      const { clearUserCancelledFlag, wasSessionUserCancelled } =
+        await import('../../../../chat/chat-orchestrator-service');
+      const { readSessionConfig } = await import('../../../../chat/chat-history-service');
+      (readSessionConfig as jest.Mock).mockReturnValueOnce({ agentId: 'test-agent' });
+      (wasSessionUserCancelled as jest.Mock).mockReturnValueOnce(true);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          session_id: 'test-session-123',
+          agent_id: 'test-agent',
+          message: 'Use this before the next terminal call.',
+          resume_inactive_session: true,
+          __userInitiated: true,
+        } as any,
+        {
+          agentId: 'test-agent',
+          sessionId: 'test-session-123',
+          hiddenFromConversation: true,
+          metadata: { hiddenFromConversation: true },
+        }
+      );
+
+      expect(result).toMatchObject({ isError: false });
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+        'test-session-123',
+        'Use this before the next terminal call.',
+        expect.objectContaining({
+          hiddenFromConversation: false,
+          source: 'queued_user_message',
+        })
+      );
+      expect(clearUserCancelledFlag).toHaveBeenCalledWith('test-session-123');
+    });
+
     it('delivers a follow-up to a live request_clarification waiter without resuming', async () => {
       const { invokeSession, hasProviderInvocationOwnerForSession } =
         await import('../../../../chat/chat-orchestrator-service');
