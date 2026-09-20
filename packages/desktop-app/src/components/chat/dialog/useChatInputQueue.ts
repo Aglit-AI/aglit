@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import type { SessionConversation, SessionMessage, ToolExecutionRequest } from '@aglit-ai/types';
 
@@ -10,6 +10,11 @@ import { useSessionConversationStore } from '../../../stores/sessionConversation
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ensureClientMessageId } from './chatDialogStateHistory';
+import {
+  getPersistedQueuedMessages,
+  persistQueuedMessage,
+  removePersistedQueuedMessage,
+} from './durableQueuedMessages';
 
 const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
 const QUEUED_MESSAGE_DELIVERY_TIMEOUT_MS = 15000;
@@ -95,6 +100,8 @@ type QueueMessageOptions = {
   toast?: string;
   noSessionMessage?: string;
   toolReason: string;
+  clientMessageId?: string;
+  replayingPersistedMessage?: boolean;
 };
 
 const hasQueuedUserMessage = (
@@ -134,6 +141,7 @@ const hasQueuedUserMessage = (
 };
 
 export const useChatInputQueue = (runtime: any) => {
+  const replayedPersistedMessageIdsRef = useRef(new Set<string>());
   const {
     resolvedAgent,
     agentId,
@@ -226,8 +234,16 @@ export const useChatInputQueue = (runtime: any) => {
           source: 'queued_user_message',
         },
         status: 'queued',
+        ...(options.clientMessageId ? { clientMessageId: options.clientMessageId } : {}),
       };
       const clientMessageId = ensureClientMessageId(queuedMessage);
+      persistQueuedMessage({
+        sessionId: activeSessionId,
+        agentId: activeAgentId,
+        clientMessageId,
+        message: trimmed,
+        createdAt: now,
+      });
       appendMessageToSessionEvents(activeSessionId, queuedMessage);
       if (currentSession?.id === activeSessionId) {
         const storeMsgCount = storeConversation?.messages?.length ?? 0;
@@ -313,6 +329,7 @@ export const useChatInputQueue = (runtime: any) => {
       };
 
       const failQueuedMessage = (error: unknown) => {
+        removePersistedQueuedMessage(clientMessageId);
         removeQueuedMessage();
         delete queuedMessageStartRef.current[activeSessionId];
         if (
@@ -334,6 +351,7 @@ export const useChatInputQueue = (runtime: any) => {
       };
 
       const markQueuedMessageDelivered = (toast?: string) => {
+        removePersistedQueuedMessage(clientMessageId);
         console.log('[ChatDialogController] Queue message delivered to backend', {
           sessionId: activeSessionId,
           clientMessageId,
@@ -531,6 +549,26 @@ export const useChatInputQueue = (runtime: any) => {
       updateLocalSessionContext,
     ]
   );
+
+  useEffect(() => {
+    const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+    if (!activeSessionId) return;
+    const persisted = getPersistedQueuedMessages(activeSessionId);
+    void (async () => {
+      for (const queued of persisted) {
+        if (replayedPersistedMessageIdsRef.current.has(queued.clientMessageId)) continue;
+        replayedPersistedMessageIdsRef.current.add(queued.clientMessageId);
+        await queueMessageToSession(queued.message, {
+          sessionId: queued.sessionId,
+          agentId: queued.agentId,
+          clearInput: false,
+          toolReason: 'Resume queued follow-up after reload',
+          clientMessageId: queued.clientMessageId,
+          replayingPersistedMessage: true,
+        });
+      }
+    })();
+  }, [currentSession?.id, queueMessageToSession, sessionId, sessionIdRef]);
 
   const appendQueuedMessageLocally = useCallback(
     (text: string, targetSessionId: string | null) => {
