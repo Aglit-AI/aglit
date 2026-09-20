@@ -2,6 +2,7 @@ import { participantDisplayName } from '@aglit-ai/types';
 
 const UNKNOWN_SENDER = 'Unknown sender';
 const UNKNOWN_USER_SOURCES = new Set(['tool_rejection_reason', 'manager_task_follow_up']);
+const LOCAL_OPTIMISTIC_ID_PREFIX = 'local-optimistic-';
 
 type PersistedSpeaker = {
   kind: 'agent' | 'user';
@@ -52,7 +53,11 @@ export const resolveMessageSenderLabel = ({
   agentName,
   requesterEmail,
 }: {
-  message: { metadata?: Record<string, unknown> };
+  message: {
+    id?: string;
+    clientMessageId?: string;
+    metadata?: Record<string, unknown>;
+  };
   isAssistantMessage: boolean;
   agentName?: string | null;
   requesterEmail?: string | null;
@@ -66,7 +71,10 @@ export const resolveMessageSenderLabel = ({
     return name || 'Assistant';
   }
   const source = typeof message.metadata?.source === 'string' ? message.metadata.source : '';
-  if (source === 'local_optimistic_text_send') {
+  const isLocalOptimisticEcho = [message.id, message.clientMessageId].some(
+    value => typeof value === 'string' && value.startsWith(LOCAL_OPTIMISTIC_ID_PREFIX)
+  );
+  if (source === 'local_optimistic_text_send' || isLocalOptimisticEcho) {
     return 'You';
   }
   if (UNKNOWN_USER_SOURCES.has(source)) {

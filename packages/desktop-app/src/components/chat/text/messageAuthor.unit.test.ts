@@ -101,4 +101,17 @@ describe('message author presentation', () => {
       })
     ).toBe('You');
   });
+
+  it('keeps a reconciled local echo labeled while authenticated author metadata is loading', () => {
+    expect(
+      resolveMessageSenderLabel({
+        message: {
+          clientMessageId: 'local-optimistic-session-1-abc',
+          metadata: { source: 'manager_task_follow_up' },
+        },
+        isAssistantMessage: false,
+        requesterEmail: 'allen@aglit.ai',
+      })
+    ).toBe('You');
+  });
 });
