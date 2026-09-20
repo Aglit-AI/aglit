@@ -7,6 +7,11 @@ import { getPreparedChromeExtensionLoadArgs } from '../../../deploy/managed-chro
 import { PathManager } from '../../../../utils/path-manager';
 import { BrowserSession, ConsoleLogEntry, NetworkLogEntry } from './types';
 
+export const PLAYWRIGHT_CHROME_DEFAULT_ARGS_TO_KEEP_DISABLED = [
+  '--enable-unsafe-swiftshader',
+  '--disable-extensions',
+] as const;
+
 export class BrowserSessionManager {
   public sessions: Map<string, BrowserSession> = new Map();
   private defaultSessionId = 'default';
@@ -419,7 +424,10 @@ export class BrowserSessionManager {
           viewport: { width: 1280, height: 720 },
           // Disable SwiftShader software rendering - use real GPU to reduce CPU usage
           // SwiftShader causes 60%+ CPU on idle pages with animations
-          ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
+          // Playwright disables extensions by default. Keeping that flag while also
+          // passing --load-extension starts a visible Chrome window whose Aglit
+          // bridge can never connect and which eventually degrades to an empty tab.
+          ignoreDefaultArgs: [...PLAYWRIGHT_CHROME_DEFAULT_ARGS_TO_KEEP_DISABLED],
         });
         console.log(
           `🌐 [BrowserSessionManager] Launched persistent context in headed (visible) mode`
@@ -435,7 +443,7 @@ export class BrowserSessionManager {
           headless: false, // Always run in headed (visible) mode
           args: commonArgs,
           // Disable SwiftShader software rendering - use real GPU to reduce CPU usage
-          ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
+          ignoreDefaultArgs: [...PLAYWRIGHT_CHROME_DEFAULT_ARGS_TO_KEEP_DISABLED],
         });
         console.log(
           `🌐 [BrowserSessionManager] Launched isolated browser in headed (visible) mode`
