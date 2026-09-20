@@ -85,7 +85,7 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
   if (
     parsed.version !== 1 ||
     ids.some(key => !isEmployeeDelegationId(parsed[key])) ||
-    !/^et-[a-f0-9]{40}(?![\s\S])/.test(String(parsed.employeeTaskId))
+    !isEmployeeDelegationId(parsed.employeeTaskId)
   )
     throw new Error('Invalid employee delegation scope');
   const hasTicket = ticketFields.some(key => parsed[key] !== undefined);

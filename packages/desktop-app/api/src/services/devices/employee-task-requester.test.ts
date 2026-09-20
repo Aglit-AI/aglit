@@ -59,6 +59,31 @@ test('signed requester survives parsing while model-supplied recipient overrides
   );
 });
 
+test('peer reads accept a canonical task ticket while preserving exact task binding', () => {
+  const peerScope = { ...scope, employeeTaskId: 'AGLI-485' };
+  const parsed = parseEmployeeTaskRequest({
+    method: 'tools/call',
+    delegation: peerScope,
+    params: {
+      name: 'p1_task',
+      arguments: { action: 'get', taskId: 'AGLI-485' },
+    },
+  });
+  assert.equal(parsed.delegation.employeeTaskId, 'AGLI-485');
+  assert.throws(
+    () =>
+      parseEmployeeTaskRequest({
+        method: 'tools/call',
+        delegation: peerScope,
+        params: {
+          name: 'p1_task',
+          arguments: { action: 'get', taskId: 'AGLI-486' },
+        },
+      }),
+    /Delegated task mismatch/
+  );
+});
+
 test('delegated complexity is explicit and rejects unsupported levels', () => {
   const request = (action: string, complexity: unknown) => ({
     method: 'tools/call',
