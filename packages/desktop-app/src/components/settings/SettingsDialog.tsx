@@ -88,7 +88,6 @@ type SettingsSidebarTab =
   | 'billing'
   | 'account'
   | 'company'
-  | 'anywhere-access'
   | 'preferences'
   | 'accessibility'
   | 'ai'
@@ -675,7 +674,6 @@ export const SettingsDialog = memo(function SettingsDialog({
       tab === 'devices' ||
       tab === 'billing' ||
       tab === 'ai' ||
-      tab === 'anywhere-access' ||
       tab === 'preferences' ||
       tab === 'accessibility' ||
       tab === 'system' ||
@@ -728,12 +726,6 @@ export const SettingsDialog = memo(function SettingsDialog({
         Icon: CreditCard,
       },
       {
-        id: 'anywhere-access',
-        label: 'Anywhere Access',
-        description: t('settingsDialog.anywhereAccessDescription'),
-        Icon: Earth,
-      },
-      {
         id: 'preferences',
         label: t('settings.preferences'),
         description: 'Language, voice, approvals, and desktop behavior.',
@@ -773,9 +765,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = useState(true);
   const [builderAccessDeviceId, setBuilderAccessDeviceId] = useState('');
   const [builderAccessDeviceName, setBuilderAccessDeviceName] = useState('');
-  const [builderAccessDeviceNameDraft, setBuilderAccessDeviceNameDraft] = useState('');
-  const [isSavingBuilderAccess, setIsSavingBuilderAccess] = useState(false);
-  const [isSavingBuilderAccessDeviceName, setIsSavingBuilderAccessDeviceName] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isActivatingEmergencyKillSwitch, setIsActivatingEmergencyKillSwitch] = useState(false);
   const [isLoginDialogOpen, setIsLoginDialogOpen] = useState(false);
@@ -918,7 +907,6 @@ export const SettingsDialog = memo(function SettingsDialog({
           if (typeof response.settings.remoteAccessDeviceName === 'string') {
             const deviceName = response.settings.remoteAccessDeviceName.trim();
             setBuilderAccessDeviceName(deviceName);
-            setBuilderAccessDeviceNameDraft(deviceName);
           }
         }
       } catch (error) {
@@ -1093,105 +1081,6 @@ export const SettingsDialog = memo(function SettingsDialog({
       setIsActivatingEmergencyKillSwitch(false);
     }
   }, [t]);
-
-  const handleAnywhereAccessToggle = async (enabled: boolean) => {
-    setIsSavingBuilderAccess(true);
-    try {
-      const response = await typedApi.put('/system/settings/anywhere-access', {
-        enableAnywhereAccess: enabled,
-        requireTwoFactor: builderAccessTwoFactorEnabled,
-      });
-
-      setBuilderAccessEnabled(enabled);
-      if (typeof response?.requireTwoFactor === 'boolean') {
-        setBuilderAccessTwoFactorEnabled(response.requireTwoFactor);
-      }
-    } catch (error: any) {
-      console.error('Failed to update anywhere access:', error);
-      alert(error.message || t('settingsDialog.anywhereAccessUpdateFailed'));
-    } finally {
-      setIsSavingBuilderAccess(false);
-    }
-  };
-
-  const handleAnywhereTwoFactorToggle = async (enabled: boolean) => {
-    if (!builderAccessEnabled) {
-      setBuilderAccessTwoFactorEnabled(enabled);
-      return;
-    }
-
-    setIsSavingBuilderAccess(true);
-    try {
-      const response = await typedApi.put('/system/settings/anywhere-access', {
-        enableAnywhereAccess: builderAccessEnabled,
-        requireTwoFactor: enabled,
-      });
-
-      if (typeof response?.requireTwoFactor === 'boolean') {
-        setBuilderAccessTwoFactorEnabled(response.requireTwoFactor);
-      } else {
-        setBuilderAccessTwoFactorEnabled(enabled);
-      }
-    } catch (error: any) {
-      console.error('Failed to update anywhere access 2FA:', error);
-      alert(error.message || t('settingsDialog.twoFactorUpdateFailed'));
-    } finally {
-      setIsSavingBuilderAccess(false);
-    }
-  };
-
-  const handleAnywhereDeviceNameSave = async () => {
-    const nextDeviceName = builderAccessDeviceNameDraft.trim();
-    if (!nextDeviceName) {
-      alert('Device name is required.');
-      return;
-    }
-
-    setIsSavingBuilderAccessDeviceName(true);
-    try {
-      const settingsResponse = await typedApi.call<{ success?: boolean; error?: string }>({
-        method: 'PUT',
-        path: '/system/user-settings',
-        body: {
-          remoteAccessDeviceName: nextDeviceName,
-        },
-      });
-
-      if (!settingsResponse?.success) {
-        throw new Error(settingsResponse?.error || 'Failed to save device name');
-      }
-
-      if (user && builderAccessDeviceId) {
-        const syncResponse = await typedApi.call<{
-          success?: boolean;
-          error?: string;
-          message?: string;
-        }>({
-          method: 'POST',
-          path: '/users/me/devices',
-          body: {
-            deviceId: builderAccessDeviceId,
-            deviceName: nextDeviceName,
-            enabled: true,
-          },
-        });
-
-        if (!syncResponse?.success) {
-          throw new Error(
-            syncResponse?.error || syncResponse?.message || 'Failed to sync device name'
-          );
-        }
-      }
-
-      setBuilderAccessDeviceName(nextDeviceName);
-      setBuilderAccessDeviceNameDraft(nextDeviceName);
-    } catch (error: any) {
-      console.error('Failed to update anywhere access device name:', error);
-      alert(error.message || 'Failed to update device name.');
-    } finally {
-      setIsSavingBuilderAccessDeviceName(false);
-    }
-  };
 
   const openSetupStepper = useCallback(
     async (step?: string) => {
@@ -1522,16 +1411,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             label: t('settings.deleteAccount'),
             description: t('settingsDialog.deleteAccountDescription'),
             Icon: Trash2,
-          },
-        ];
-      case 'anywhere-access':
-        return [
-          {
-            id: 'account-anywhere-access',
-            label: 'Anywhere Access',
-            description: t('settingsDialog.anywhereAccessDescription'),
-            Icon: Earth,
-            status: builderAccessEnabled ? 'On' : 'Off',
           },
         ];
       case 'company':
@@ -2188,7 +2067,6 @@ export const SettingsDialog = memo(function SettingsDialog({
         if (typeof response.status?.deviceName === 'string') {
           const deviceName = response.status.deviceName.trim();
           setBuilderAccessDeviceName(deviceName);
-          setBuilderAccessDeviceNameDraft(deviceName);
         }
       } catch {
         if (!cancelled) {
@@ -2716,97 +2594,6 @@ export const SettingsDialog = memo(function SettingsDialog({
               </p>
             )}
             {spoofError && <p className="mt-2 text-[11px] text-red-300">{spoofError}</p>}
-          </div>
-        );
-      case 'account-anywhere-access':
-        return (
-          <div className={settingsCardClassName}>
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-700/50">
-                <Earth size={18} className="text-slate-300" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-slate-100">Anywhere Access</p>
-                <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                  {t('settingsDialog.anywhereAccessDescription')}
-                </p>
-              </div>
-            </div>
-            <div className="mt-5 space-y-4">
-              <label className="block space-y-2">
-                <span className="block text-xs text-slate-200">Device Name</span>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <input
-                    type="text"
-                    value={builderAccessDeviceNameDraft}
-                    onChange={event => setBuilderAccessDeviceNameDraft(event.target.value)}
-                    placeholder={builderAccessDeviceName || 'This computer'}
-                    className="min-w-0 flex-1 rounded-lg border border-slate-600/50 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-sky-400"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleAnywhereDeviceNameSave()}
-                    disabled={
-                      isSavingBuilderAccessDeviceName ||
-                      builderAccessDeviceNameDraft.trim().length === 0 ||
-                      builderAccessDeviceNameDraft.trim() === builderAccessDeviceName.trim()
-                    }
-                    className="inline-flex items-center justify-center rounded-lg border border-slate-600/50 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {isSavingBuilderAccessDeviceName ? 'Saving...' : 'Save'}
-                  </button>
-                </div>
-                <p className="text-[11px] leading-5 text-slate-500">
-                  This label appears in remote approvals, session lists, and device pickers.
-                </p>
-              </label>
-              {user ? (
-                <>
-                  <div
-                    className="flex items-center justify-between"
-                    title={t('settingsDialog.twoFactorTooltip')}
-                  >
-                    <div>
-                      <p className="text-xs text-slate-200">
-                        {t('settingsDialog.twoFactorRequired')}
-                      </p>
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Keep a second factor enabled before allowing remote access.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)}
-                      disabled={isSavingBuilderAccess}
-                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                        builderAccessTwoFactorEnabled ? 'bg-sky-500' : 'bg-slate-600/50'
-                      } disabled:cursor-not-allowed disabled:opacity-60`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                          builderAccessTwoFactorEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
-                    disabled={isSavingBuilderAccess}
-                    title={t('settingsDialog.anywhereAccessToggleTooltip')}
-                    className={`w-full rounded-lg border px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                      builderAccessEnabled
-                        ? 'border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20'
-                        : 'border-slate-600/40 bg-slate-700/50 text-slate-100 hover:bg-slate-700/70'
-                    }`}
-                  >
-                    {builderAccessEnabled ? t('common.action.disable') : t('common.action.enable')}
-                  </button>
-                </>
-              ) : (
-                <p className="text-[11px] text-slate-500">{t('settings.signInRequired')}</p>
-              )}
-            </div>
           </div>
         );
       case 'account-delete':

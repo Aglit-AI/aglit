@@ -5,7 +5,6 @@ export type SettingsTab =
   | 'menu'
   | 'account'
   | 'company'
-  | 'anywhere-access'
   | 'preferences'
   | 'accessibility'
   | 'ai'

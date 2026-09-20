@@ -781,12 +781,6 @@ export const Sidebar = memo(function Sidebar({
   const settingsPreferenceItems = React.useMemo(
     () => [
       {
-        key: 'anywhere-access',
-        label: 'Anywhere Access',
-        tab: 'anywhere-access' as const,
-        Icon: Earth,
-      },
-      {
         key: 'preferences',
         label: 'Preferences',
         tab: 'preferences' as const,
@@ -819,16 +813,7 @@ export const Sidebar = memo(function Sidebar({
     []
   );
   const openSettingsDetail = React.useCallback(
-    (
-      tab:
-        | 'account'
-        | 'accessibility'
-        | 'ai'
-        | 'anywhere-access'
-        | 'preferences'
-        | 'system'
-        | 'developer'
-    ) => {
+    (tab: 'account' | 'accessibility' | 'ai' | 'preferences' | 'system' | 'developer') => {
       openSettings(tab);
     },
     [openSettings]
