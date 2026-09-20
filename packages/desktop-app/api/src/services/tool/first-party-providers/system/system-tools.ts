@@ -110,6 +110,7 @@ import {
   clearClarificationFlag,
 } from '../../../chat/chat-orchestrator-service';
 import { PendingUserMessageService } from '../../../chat/pending-user-message-service';
+import { coldStopResidentProviderProcessesForSession } from '../../../chat/provider-process-tree-service';
 import { isInternalQueuedMessageSource } from '../../../chat/hidden-user-message-projection';
 import { persistSessionTerminalState } from '../../../chat/session-lifecycle-state-service';
 import { ConversationSearchService } from '../../../chat/conversation-search-service';
@@ -5502,7 +5503,12 @@ export class SystemToolsProvider {
         reason: 'stop_session',
         pausedByUser: true,
       });
-      if (!release.success) {
+      // A provider can outlive its in-memory/persisted invocation lease across an
+      // API restart or rollout. The chat stop route already sweeps those resident
+      // process trees; keep the p1_system fallback equally authoritative so a UI
+      // fallback cannot report success while Codex is still running.
+      const stoppedResidentTrees = await coldStopResidentProviderProcessesForSession(sessionId);
+      if (!release.success && release.remainingPids.length > 0 && stoppedResidentTrees === 0) {
         return {
           content: [{ type: 'text', text: JSON.stringify({ success: false, sessionId, release }) }],
           isError: true,
@@ -5520,6 +5526,7 @@ export class SystemToolsProvider {
             message: 'Session stopped',
             cancelledToolExecutions,
             releasedInvocations: release.releasedInvocations,
+            stoppedResidentTrees,
           },
         },
       };

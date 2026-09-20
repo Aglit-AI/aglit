@@ -9,6 +9,10 @@ Provider handoff and cleanup have separate owners:
 `stop_session` is a user cancellation/pause operation. It is not a rollout handoff and must not be
 used to free provider admission.
 
+Both the chat stop route and the `p1_system stop_session` fallback sweep resident provider process
+trees by the session-scoped MCP bridge. This remains necessary when a runtime restart or rollout
+has lost the in-memory or persisted invocation lease but the native Codex process is still alive.
+
 Runtime-owned teardown verifies release boundaries for the resident provider tree. It atomically
 persists each matching lease as `releasing`, terminates the process group, waits for the tree to exit
 (escalating after the grace period), and only then atomically persists `released`. Success is
