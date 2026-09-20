@@ -6437,6 +6437,15 @@ function copyManagedWindowsWorkspaceRuntimePackages(runtimeRootDir) {
       sourceDir,
       nodeModulesRoot,
     });
+    // Workspace packages are copied from the macOS checkout, where their nested
+    // node_modules may contain host-native optional dependencies (for example
+    // @esbuild/darwin-arm64). The dependency closure above already stages the
+    // target packages at the payload root, so nested build-host dependencies
+    // must not ride along in a Windows runtime delta.
+    fs.rmSync(path.join(nodeModulesRoot, packageName, 'node_modules'), {
+      recursive: true,
+      force: true,
+    });
     copiedPackages.push(packageName);
   }
   // This portable SDK must load from the isolated payload, without build-host dependencies.
