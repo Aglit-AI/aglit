@@ -57,6 +57,7 @@ import {
   StandardVisualActionPreview,
   isStandardVisualAction,
 } from './tool-previews/StandardVisualActionPreview';
+import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import { TimelinePreview } from './tool-previews/TimelinePreview';
 import {
   useIsTimelineToolPreview,
@@ -247,7 +248,6 @@ import { ToolPreviewHeader } from './tools/components/ToolPreviewHeader';
 import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
 import { ComputerMetricsResponse } from './tools/response/system/ComputerMetricsResponse';
-import { EmployeeToolPreview } from './tools/response/system/EmployeeToolPreview';
 import { PauseUntilTaskPreview } from './tools/response/system/PauseUntilTaskPreview';
 import {
   TaskAssignmentPreview,
@@ -374,17 +374,16 @@ const renderFallbackSummary = (
   isError = false,
   payload?: unknown
 ): React.ReactElement => (
-  <div className="space-y-1 py-1">
-    <ToolPreviewHeader title={title} tone={isError ? 'error' : 'default'} />
-    <p
-      className={`whitespace-pre-wrap break-words text-xs ${isError ? 'text-rose-600' : 'text-muted-foreground'}`}
-    >
-      {readableToolSummary(payload) ??
-        (isError
-          ? 'The action could not be completed. Open tool details for more information.'
-          : title)}
-    </p>
-  </div>
+  <StandardToolPreview
+    fallbackTitle={title}
+    isError={isError}
+    summary={
+      readableToolSummary(payload) ??
+      (isError
+        ? 'The action could not be completed. Open tool details for more information.'
+        : title)
+    }
+  />
 );
 
 const toTrimmedString = (value: unknown): string | null => {
@@ -1038,17 +1037,6 @@ function FormattedToolRequestAndResponseComponent({
         streamIcon={previewStreamIcon}
         resolveStreamById={effectiveResolveStreamById}
         resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-      />
-    );
-  }
-  if ((typedToolId as string) === 'p1_employee') {
-    return (
-      <EmployeeToolPreview
-        args={args}
-        result={result}
-        isError={execution.isError}
-        _meta={componentPreviewMeta}
-        response={showResponse}
       />
     );
   }

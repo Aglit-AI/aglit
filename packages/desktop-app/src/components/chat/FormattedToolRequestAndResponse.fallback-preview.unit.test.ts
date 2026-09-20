@@ -18,6 +18,12 @@ describe('generic tool timeline previews', () => {
   it('uses audited presentation labels before internal tool identifiers', () => {
     expect(source).toContain('toTrimmedString(previewMeta?.actionLabel)');
     expect(source).toContain('toTrimmedString(previewMeta?.displayName)');
+    expect(source).toContain('<StandardToolPreview');
+  });
+
+  it('does not add tool-specific branches for standard presentation changes', () => {
+    expect(source).not.toContain("(typedToolId as string) === 'p1_employee'");
+    expect(source).not.toContain('resolveEmployeePreviewText');
   });
 
   it('falls back for chat actions without specialized renderers', () => {
