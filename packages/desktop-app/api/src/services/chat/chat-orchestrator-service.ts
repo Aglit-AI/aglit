@@ -1388,6 +1388,13 @@ const pruneDeadActiveProviderInvocations = (): number => {
     if (entry.status && entry.status !== 'active' && entry.status !== 'starting') {
       continue;
     }
+    // A provider can temporarily become unobservable while an MCP/first-party tool is still
+    // executing (for example during a slow network-backed tool call). The tool counter is the
+    // authoritative in-process signal for that interval. Pruning the provider entry here makes
+    // recent-chat serialization fall back to `completed`, even though the turn is still running.
+    if ((activeToolCounts.get(entry.sessionId) ?? 0) > 0) {
+      continue;
+    }
     if (typeof entry.pid !== 'number' || !Number.isFinite(entry.pid)) {
       // Cross-generation cancellation can terminate a provider tree from the new owner while the
       // old Electron process still retains its in-memory registry entry. Keep fresh pid-less

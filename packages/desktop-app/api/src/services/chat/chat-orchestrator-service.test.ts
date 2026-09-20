@@ -229,6 +229,40 @@ describe('chat-orchestrator persisted invocation refresh', () => {
 
     state.persistedInvocationRecordsCache.delete(`${streamId}.json`);
   });
+
+  it('keeps a provider active while a latency-bound tool is still executing', () => {
+    const state = (globalThis as any).__aglit_chat_orchestrator_hmr_state__;
+    const streamId = `${TEST_STREAM_PREFIX}${Date.now()}-slow-tool`;
+    const sessionId = 'test-orchestrator-slow-tool-session';
+
+    orchestrator.registerProviderInvocation(
+      streamId,
+      {
+        agentId: 'root-agent',
+        sessionId,
+        startTime: Date.now() - 60_000,
+        lastActivity: Date.now() - 60_000,
+        status: 'active',
+        pid: 424_299,
+      },
+      { persist: false }
+    );
+    state.activeToolCounts.set(sessionId, 1);
+    jest.spyOn(process, 'kill').mockImplementation(() => {
+      const error = new Error('missing process') as NodeJS.ErrnoException;
+      error.code = 'ESRCH';
+      throw error;
+    });
+
+    expect(orchestrator.getActiveProviderInvocations(true)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ streamId, sessionId, status: 'active' })])
+    );
+
+    state.activeToolCounts.delete(sessionId);
+    expect(orchestrator.getActiveProviderInvocations(true)).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ streamId })])
+    );
+  });
 });
 
 describe('chat-orchestrator duplicate provider ownership', () => {
