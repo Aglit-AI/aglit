@@ -970,6 +970,12 @@ const RECOVERY_SCAFFOLD_MARKERS = [
 export const containsRecoveryScaffold = (value: string): boolean =>
   RECOVERY_SCAFFOLD_MARKERS.some(marker => value.includes(marker));
 
+export const shouldQueueActiveSessionFollowUp = (input: {
+  query: unknown;
+  isRecoverySession: boolean;
+}): input is { query: string; isRecoverySession: false } =>
+  typeof input.query === 'string' && input.query.trim().length > 0 && !input.isRecoverySession;
+
 export const shouldClearDurablePauseForInvocation = (options: {
   isExplicitUserFollowUp: boolean;
   isSubInvocation: boolean;
@@ -3453,6 +3459,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             if (placeholderAgeMs > 2 * 60_000) {
               unregisterProviderInvocation(existing.streamId, { persist: false });
             } else {
+              // The provider process has not attached yet, but this is still a real user turn.
+              // Persist it before returning the startup receipt so it is delivered as soon as
+              // the placeholder becomes a live provider (or is recovered after startup).
+              if (shouldQueueActiveSessionFollowUp({ query, isRecoverySession })) {
+                await queueFollowUpMessage(sessionId, query, 'text_barge_in_starting');
+              }
               res.status(202).json({
                 status: 'in_progress',
                 sessionId,
@@ -3464,7 +3476,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           } else {
             // A recovery request is internal orchestration, not a new user turn. If the original
             // provider is still alive, reuse it without queueing recovery prose into its context.
-            if (query && !isRecoverySession) {
+            if (shouldQueueActiveSessionFollowUp({ query, isRecoverySession })) {
               await queueFollowUpMessage(sessionId, query, 'text_barge_in');
             }
             console.warn(
