@@ -114,6 +114,7 @@ const MiniChat = memo(function MiniChat({
   );
   const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
   const isSessionActive = deriveSessionActivityState(activeSession).isRunActive;
+  const hasPendingApproval = activeSession?.hasPendingApproval === true;
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
   const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
     taskId: linkedTaskId,
@@ -255,7 +256,7 @@ const MiniChat = memo(function MiniChat({
     }
     const observerAvailable =
       typeof window !== 'undefined' && typeof window.IntersectionObserver !== 'undefined';
-    if (observerAvailable && !isRuntimeSurfaceVisible && !hasPendingLaunch) {
+    if (observerAvailable && !isRuntimeSurfaceVisible && !hasPendingLaunch && !hasPendingApproval) {
       return;
     }
     if (hasAuthoritativeConversation) {
@@ -345,6 +346,7 @@ const MiniChat = memo(function MiniChat({
     minimized,
     isRuntimeSurfaceVisible,
     hasPendingLaunch,
+    hasPendingApproval,
     hasAuthoritativeConversation,
     chat.sessionId,
     chat.agentId,
@@ -455,7 +457,10 @@ const MiniChat = memo(function MiniChat({
   }, [chat.examplePhrases, chat.participants, renderedChat.agentId, storedAgent, storedAgentName]);
 
   const shouldMountRuntimeSurface =
-    !minimized && (isDocumentVisible ? isRuntimeSurfaceVisible : keepRuntimeMountedWhileHidden);
+    !minimized &&
+    (isDocumentVisible
+      ? isRuntimeSurfaceVisible || hasPendingApproval
+      : keepRuntimeMountedWhileHidden);
   const desktopPreviewParticipants =
     participantInventory.participants.length > 0
       ? participantInventory.participants

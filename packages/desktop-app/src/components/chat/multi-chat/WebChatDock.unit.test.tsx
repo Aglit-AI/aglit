@@ -14,6 +14,7 @@ const mockGetChat = jest.fn().mockResolvedValue({ success: false });
 let mockConversation: Record<string, unknown> | undefined;
 let mockCachedConversation: Record<string, unknown> | undefined = { messages: [{}] };
 let mockStoredAgentName = 'Agent';
+let mockActiveSessions: Record<string, Record<string, unknown>> = {};
 const mockUpdateConversation = jest.fn();
 const mockMarkConversationHydrated = jest.fn();
 let mockChatParticipants: Array<{
@@ -136,7 +137,7 @@ jest.mock('../../../stores/sessionConversationStore', () => ({
 jest.mock('../../../stores/sessionStreamingStore', () => ({
   deriveSessionActivityState: () => ({ isRunActive: false }),
   useSessionStreamingStore: (selector: (state: unknown) => unknown) =>
-    selector({ activeSessions: {}, isActive: () => false }),
+    selector({ activeSessions: mockActiveSessions, isActive: () => false }),
 }));
 
 const mockUpdateChat = jest.fn();
@@ -169,6 +170,7 @@ describe('WebChatDock presentation handoff', () => {
     mockConversation = undefined;
     mockCachedConversation = { messages: [{}] };
     mockStoredAgentName = 'Agent';
+    mockActiveSessions = {};
     mockChatParticipants = [];
     mockSelectParticipant.mockReset();
     window.sessionStorage.clear();
@@ -724,6 +726,54 @@ describe('WebChatDock presentation handoff', () => {
           .querySelector('[aria-label="Persistent stream chat"]')
           ?.getAttribute('data-chat-runtime-mounted')
       ).toBe('false');
+    } finally {
+      view.unmount();
+      window.IntersectionObserver = originalIntersectionObserver;
+    }
+  });
+
+  it('keeps an offscreen chat runtime mounted while it has a pending approval', async () => {
+    mockConversation = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      agentName: 'Agent',
+      messages: [{ id: 'cached-message', role: 'assistant', content: 'Cached reply' }],
+      sessionContext: {},
+      title: 'Persistent stream chat',
+    };
+    mockActiveSessions = {
+      'session-1': { hasPendingApproval: true },
+    };
+    const originalIntersectionObserver = window.IntersectionObserver;
+    class TestIntersectionObserver implements IntersectionObserver {
+      readonly root = null;
+      readonly rootMargin = '0px';
+      readonly thresholds = [0];
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      disconnect = jest.fn();
+      observe = (target: Element) => {
+        this.callback([{ isIntersecting: false, target } as IntersectionObserverEntry], this);
+      };
+      takeRecords = () => [];
+      unobserve = jest.fn();
+    }
+    window.IntersectionObserver = TestIntersectionObserver;
+    const view = render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+
+    try {
+      await waitFor(() => expect(view.getByTestId('chat-dialog-probe')).toBeTruthy());
+      expect(
+        view.container
+          .querySelector('[aria-label="Persistent stream chat"]')
+          ?.getAttribute('data-chat-runtime-mounted')
+      ).toBe('true');
+      expect(mockGetChat).toHaveBeenCalledWith(
+        'session-1',
+        'agent-1',
+        expect.objectContaining({ includeMessages: true }),
+        'workspace-1',
+        'device-1'
+      );
     } finally {
       view.unmount();
       window.IntersectionObserver = originalIntersectionObserver;
