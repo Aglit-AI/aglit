@@ -725,6 +725,7 @@ class SSESubscriptionManager {
       agentId: session?.agentId,
       stoppedAt,
     });
+    sessionEventsManager.unsubscribeFromSession(sessionId);
     if (!options?.suppressEnded) {
       this.markSessionEnded(sessionId);
     }
@@ -1540,16 +1541,22 @@ class SSESubscriptionManager {
         const isSnapshotActive = !normalizedStatus || normalizedStatus === 'active';
         if (isSnapshotActive) {
           const localStop = this.localStoppedSessions.get(sessionId);
-          const snapshotLastActivity = snapshot.lastActivity ?? 0;
-          const stoppedAt = localStop?.stoppedAt ?? 0;
           const sameAgent =
             !localStop?.agentId ||
             !snapshot.agentId ||
             localStop.agentId.trim() === snapshot.agentId.trim();
-          const hasClearlyNewerActivity =
-            snapshotLastActivity > 0 && stoppedAt > 0 && snapshotLastActivity > stoppedAt + 1500;
 
-          if (!sameAgent || !hasClearlyNewerActivity) {
+          // A provider that ignored termination can keep advancing lastActivity. That is not a
+          // resume signal: accepting it revives a user-stopped chat and lets output continue
+          // after the Stop button has disappeared. Only an explicit follow-up (handled by
+          // follow_up_received) or a new provider stream may clear this tombstone.
+          const previousStreamId = this.sessions.get(sessionId)?.streamId;
+          const hasNewStream =
+            Boolean(snapshot.streamId) &&
+            Boolean(previousStreamId) &&
+            snapshot.streamId !== previousStreamId;
+
+          if (!sameAgent || !hasNewStream) {
             debugLog(
               `👻 [SSEManager] Ignoring active snapshot due to local stop override: ${sessionId}`
             );
@@ -1557,7 +1564,7 @@ class SSESubscriptionManager {
           }
 
           debugLog(
-            `✅ [SSEManager] Clearing local stop override for real resumed activity: ${sessionId}`
+            `✅ [SSEManager] Clearing local stop override for replacement stream: ${sessionId}`
           );
           this.localStoppedSessions.delete(sessionId);
         }
@@ -1751,6 +1758,18 @@ class SSESubscriptionManager {
 
     // Get the most recent event
     const lastEvent = events[events.length - 1];
+
+    // Stop is a user-owned lifecycle boundary. A provider that has not exited yet may still
+    // flush text or tool events; those events must not revive the chat. Only an explicit
+    // follow-up is allowed to start it again.
+    if (
+      this.localStoppedSessions.has(sessionId) &&
+      lastEvent.type !== 'follow_up_received' &&
+      lastEvent.type !== 'session_finalized' &&
+      lastEvent.type !== 'session_stop'
+    ) {
+      return;
+    }
 
     // Track message streaming state
     if (lastEvent.type === 'message_start' || lastEvent.type === 'text_delta') {

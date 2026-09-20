@@ -10,8 +10,7 @@ export type TransientChatLifecycleOrigin =
   | 'proxy_timeout';
 
 export const parseExplicitChatStopSource = (value: unknown): ExplicitChatStopSource | null =>
-  typeof value === 'string' &&
-  EXPLICIT_CHAT_STOP_SOURCES.includes(value as ExplicitChatStopSource)
+  typeof value === 'string' && EXPLICIT_CHAT_STOP_SOURCES.includes(value as ExplicitChatStopSource)
     ? (value as ExplicitChatStopSource)
     : null;
 
@@ -26,5 +25,27 @@ export const runExplicitChatStop = async <T>(
   return {
     accepted: true,
     result: await stop(explicitSource),
+  };
+};
+
+export const ensureExplicitChatStopCompleted = async ({
+  waitForCompletion,
+  forceStop,
+  gracefulTimeoutMs = 10_000,
+  forcedTimeoutMs = 2_000,
+}: {
+  waitForCompletion: (timeoutMs: number) => Promise<boolean>;
+  forceStop: () => Promise<void> | void;
+  gracefulTimeoutMs?: number;
+  forcedTimeoutMs?: number;
+}): Promise<{ forced: boolean; finished: boolean }> => {
+  if (await waitForCompletion(gracefulTimeoutMs)) {
+    return { forced: false, finished: true };
+  }
+
+  await forceStop();
+  return {
+    forced: true,
+    finished: await waitForCompletion(forcedTimeoutMs),
   };
 };

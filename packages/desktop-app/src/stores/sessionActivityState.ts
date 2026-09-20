@@ -41,39 +41,34 @@ export const deriveSessionActivityState = (
     hasDurableExecutionActiveStatus ||
     durableExecutionStatus === 'interrupted' ||
     durableExecutionStatus === 'blocked';
-  const hasDurableStatus =
-    hasDurableUnfinishedStatus || durableExecutionStatus === 'completed';
+  const hasDurableStatus = hasDurableUnfinishedStatus || durableExecutionStatus === 'completed';
   const hasDurableCompletedStatus = durableExecutionStatus === 'completed';
   const isEnded =
-    hasDurableCompletedStatus ||
-    (!hasDurableUnfinishedStatus && entry?.status === 'ended');
-  const isStopped =
-    !isEnded && !hasDurableUnfinishedStatus && entry?.status === 'stopped';
-  const isUnfinished =
-    !isEnded && (hasDurableUnfinishedStatus || (!isStopped && Boolean(entry)));
+    hasDurableCompletedStatus || (!hasDurableUnfinishedStatus && entry?.status === 'ended');
+  const isStopped = !isEnded && !hasDurableUnfinishedStatus && entry?.status === 'stopped';
+  const isUnfinished = !isEnded && (hasDurableUnfinishedStatus || (!isStopped && Boolean(entry)));
   const isNeedsAttention = durableExecutionStatus === 'blocked';
-  const canShowRunControls =
-    options?.optimisticRunActive === true ||
-    (!isStopped &&
-      !isEnded &&
-      (!hasDurableStatus || hasDurableExecutionActiveStatus));
   const hasActivePausedAction = isNativeApprovalPausedAction(entry?.pausedAction);
   const isAwaitingUserMessage = !isStopped && !isEnded && entry?.awaitingUserMessage === true;
   const isClarificationWait =
     isAwaitingUserMessage && !hasActivePausedAction && entry?.hasPendingApproval !== true;
   const hasActiveStatus =
     entry?.status === 'active' && entry?.prewarm !== true && !isClarificationWait;
+  const hasLiveRunSignal =
+    entry?.isStreaming === true || entry?.hasPendingApproval === true || hasActivePausedAction;
+  const canShowRunControls =
+    options?.optimisticRunActive === true ||
+    (!isStopped &&
+      !isEnded &&
+      (!hasDurableStatus || hasDurableExecutionActiveStatus || hasLiveRunSignal));
   const isRunActive =
     !isClarificationWait &&
     canShowRunControls &&
     Boolean(
       options?.optimisticRunActive === true ||
       hasDurableExecutionActiveStatus ||
-      (!hasDurableStatus &&
-        (hasActiveStatus ||
-          entry?.isStreaming === true ||
-          entry?.hasPendingApproval === true ||
-          hasActivePausedAction)) ||
+      hasLiveRunSignal ||
+      (!hasDurableStatus && (hasActiveStatus || hasLiveRunSignal)) ||
       false
     );
 

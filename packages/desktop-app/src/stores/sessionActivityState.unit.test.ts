@@ -25,6 +25,20 @@ describe('deriveSessionActivityState durable task status', () => {
     });
   });
 
+  it('shows Stop when an interrupted task still has a live provider stream', () => {
+    expect(
+      deriveSessionActivityState({
+        status: 'active',
+        executionStatus: 'interrupted',
+        isStreaming: true,
+      })
+    ).toMatchObject({
+      isUnfinished: true,
+      isRunActive: true,
+      canShowRunControls: true,
+    });
+  });
+
   it('marks blocked task work as unfinished attention without execution controls', () => {
     expect(
       deriveSessionActivityState({ status: 'stopped', executionStatus: 'blocked' })

@@ -45,7 +45,10 @@ import {
   subscribeToOwnerSessionEvents,
 } from './session-events-owner-relay';
 import { coldStopResidentProviderProcessesForSession } from '../services/chat/provider-process-tree-service';
-import { parseExplicitChatStopSource } from '../services/chat/chat-stop-request-policy';
+import {
+  ensureExplicitChatStopCompleted,
+  parseExplicitChatStopSource,
+} from '../services/chat/chat-stop-request-policy';
 import { persistSessionTerminalState } from '../services/chat/session-lifecycle-state-service';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
@@ -1419,10 +1422,21 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       const waitForExitPromise = (async () => {
         try {
-          const finished = await waitForSessionCompletion(sessionId, 10000);
-          if (!finished) {
+          const completion = await ensureExplicitChatStopCompleted({
+            waitForCompletion: timeoutMs => waitForSessionCompletion(sessionId, timeoutMs),
+            forceStop: async () => {
+              killProcessBySessionId(sessionId, 'SIGKILL', { markUserCancelled: false });
+              await coldStopResidentProviderProcessesForSession(sessionId);
+            },
+          });
+          if (completion.forced) {
             console.warn(
-              `⚠️ [ChatsRouter] Session ${sessionId} still active after SIGTERM; preserving it for resumable recovery`
+              `⚠️ [ChatsRouter] Session ${sessionId} still active after SIGTERM; forcing termination for explicit user stop`
+            );
+          }
+          if (!completion.finished) {
+            console.error(
+              `❌ [ChatsRouter] Session ${sessionId} remained active after forced termination`
             );
           }
         } catch (waitError) {
@@ -2276,9 +2290,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const primaryLaptopDeviceId =
       typeof req.query.deviceId === 'string' ? req.query.deviceId.trim() : '';
     if (!agentId || !primaryLaptopDeviceId) {
-      return res
-        .status(400)
-        .json({ error: 'Explicit agentId and deviceId are required' });
+      return res.status(400).json({ error: 'Explicit agentId and deviceId are required' });
     }
     const registeredLaptop = managedDeviceRegistrations.devices.find(
       candidate => candidate.descriptor.deviceId === primaryLaptopDeviceId

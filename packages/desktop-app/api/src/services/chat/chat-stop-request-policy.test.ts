@@ -1,4 +1,4 @@
-import { runExplicitChatStop } from './chat-stop-request-policy';
+import { ensureExplicitChatStopCompleted, runExplicitChatStop } from './chat-stop-request-policy';
 
 describe('chat stop request policy', () => {
   it.each([
@@ -37,4 +37,32 @@ describe('chat stop request policy', () => {
       expect(stopChat).toHaveBeenCalledWith(source);
     }
   );
+});
+
+describe('explicit chat stop completion', () => {
+  it('does not force a provider that exits during the graceful window', async () => {
+    const waitForCompletion = jest.fn(async () => true);
+    const forceStop = jest.fn();
+
+    await expect(
+      ensureExplicitChatStopCompleted({ waitForCompletion, forceStop })
+    ).resolves.toEqual({ forced: false, finished: true });
+    expect(waitForCompletion).toHaveBeenCalledWith(10_000);
+    expect(forceStop).not.toHaveBeenCalled();
+  });
+
+  it('forces a provider that ignores graceful termination', async () => {
+    const waitForCompletion = jest
+      .fn<Promise<boolean>, [number]>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    const forceStop = jest.fn(async () => undefined);
+
+    await expect(
+      ensureExplicitChatStopCompleted({ waitForCompletion, forceStop })
+    ).resolves.toEqual({ forced: true, finished: true });
+    expect(forceStop).toHaveBeenCalledTimes(1);
+    expect(waitForCompletion).toHaveBeenNthCalledWith(1, 10_000);
+    expect(waitForCompletion).toHaveBeenNthCalledWith(2, 2_000);
+  });
 });

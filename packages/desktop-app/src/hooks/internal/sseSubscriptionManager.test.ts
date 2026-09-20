@@ -136,7 +136,8 @@ describe('sseSubscriptionManager session lifecycle state', () => {
       jest.advanceTimersByTime(30_001);
       expect(manager.computeIsClientActive()).toBe(false);
     } finally {
-      if (originalVisibility) Object.defineProperty(document, 'visibilityState', originalVisibility);
+      if (originalVisibility)
+        Object.defineProperty(document, 'visibilityState', originalVisibility);
       else delete (document as any).visibilityState;
       jest.useRealTimers();
     }
@@ -188,6 +189,41 @@ describe('sseSubscriptionManager session lifecycle state', () => {
       awaitingUserMessage: false,
     });
     expect(manager.getSession(sessionId).pausedAction).toBeNull();
+  });
+
+  it('does not revive a locally stopped session from newer activity on the same stream', () => {
+    const sessionId = 'session-stop-race';
+    manager.updateSessions([
+      makeSnapshot(sessionId, { streamId: 'stream-stop-race', lastActivity: 1000 }),
+    ]);
+
+    manager.markSessionStoppedLocally(sessionId, { suppressEnded: true });
+    const stoppedAt = manager.localStoppedSessions.get(sessionId).stoppedAt;
+
+    manager.updateSessions([
+      makeSnapshot(sessionId, {
+        streamId: 'stream-stop-race',
+        lastActivity: stoppedAt + 5000,
+        status: 'active',
+      }),
+    ]);
+
+    expect(manager.hasLocalStoppedSession(sessionId)).toBe(true);
+    expect(manager.getSession(sessionId)).toBeUndefined();
+  });
+
+  it('ignores late text events after a local stop', () => {
+    const sessionId = 'session-stop-late-text';
+    manager.updateSessions([makeSnapshot(sessionId)]);
+    manager.markSessionStoppedLocally(sessionId, { suppressEnded: true });
+
+    sessionEventsManagerMock.injectEvent(sessionId, { type: 'text_delta', text: 'too late' });
+    manager.handleSessionEvent(sessionId);
+
+    expect(manager.getSession(sessionId)).toMatchObject({
+      status: 'stopped',
+      messageStreamActive: false,
+    });
   });
 
   it('refreshes recents and task queries when a title creates a task', () => {
