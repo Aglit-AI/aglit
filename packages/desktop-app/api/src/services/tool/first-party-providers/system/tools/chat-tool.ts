@@ -36,6 +36,8 @@ type ViewInput = Extract<P1ChatInput, { action: 'view' }>;
 type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
 type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
 type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_settings' }>;
+
+const INACTIVE_FOLLOW_UP_RETRY_DELAYS_MS = [50, 250, 1_000] as const;
 type ChatHistoryInput = Extract<
   P1ChatInput,
   {
@@ -804,14 +806,20 @@ export class ChatTool extends ChatInvocationTool {
                   return false;
                 });
               resumedInactiveSession = await invokeInactiveFollowUp();
-              if (!resumedInactiveSession && !hasProviderInvocationOwnerForSession(sessionId)) {
-                // A seamless generation handoff can briefly reject the first provider start
-                // before either generation owns the session. Retry once on the next turn of
-                // the event loop so one user follow-up is sufficient to wake the chat.
-                await new Promise(resolve => setTimeout(resolve, 50));
-                if (!hasProviderInvocationOwnerForSession(sessionId)) {
-                  resumedInactiveSession = await invokeInactiveFollowUp();
+              for (const retryDelayMs of INACTIVE_FOLLOW_UP_RETRY_DELAYS_MS) {
+                if (resumedInactiveSession) break;
+
+                // Managed deploys can leave the accepting generation alive before the next
+                // generation is ready to own provider work. A single event-loop retry is too
+                // short for that handoff and turns an acknowledged follow-up into an orphaned
+                // mailbox entry. Give the durable owner a bounded recovery window, while
+                // stopping immediately if another generation acquires the session.
+                await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+                if (hasProviderInvocationOwnerForSession(sessionId)) {
+                  resumedInactiveSession = true;
+                  break;
                 }
+                resumedInactiveSession = await invokeInactiveFollowUp();
               }
               if (resumedInactiveSession) {
                 console.log(

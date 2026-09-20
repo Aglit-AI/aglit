@@ -3545,9 +3545,13 @@ describe('ChatTool', () => {
       );
     });
 
-    it('retries one completed-chat follow-up when the first inactive dispatch loses ownership', async () => {
+    it('keeps retrying a completed-chat follow-up through a generation handoff', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
-      (invokeSession as jest.Mock).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      (invokeSession as jest.Mock)
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(true);
 
       const fsModule = jest.requireMock('fs') as typeof import('fs');
       const existsSyncMock = fsModule.existsSync as jest.Mock;
@@ -3575,15 +3579,22 @@ describe('ChatTool', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(invokeSession).toHaveBeenCalledTimes(2);
+      expect(invokeSession).toHaveBeenCalledTimes(4);
       expect(invokeSession).toHaveBeenLastCalledWith(
         expect.objectContaining({
           agentId: 'test-agent',
           sessionId: 'task-session-123',
-          query: 'Continue once.',
+          query: expect.stringContaining('New follow-ups are waiting in the durable mailbox'),
         })
       );
-      expect(mockPendingUserMessageService.queue).not.toHaveBeenCalled();
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+        'task-session-123',
+        'Continue once.',
+        expect.objectContaining({
+          idempotencyKey: 'completed-follow-up-1',
+          source: 'queued_user_message',
+        })
+      );
       expect(result._meta?.resumedInactiveSession).toBe(true);
 
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
