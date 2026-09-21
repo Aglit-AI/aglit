@@ -1574,7 +1574,7 @@ requires_openai_auth = false
       } catch {}
       if (-not $signerReady) {
         try {
-          $legacySignerHealth = Invoke-RestMethod -Uri 'http://127.0.0.1:49281/health' -TimeoutSec 5
+          $legacySignerHealth = Invoke-RestMethod -Uri 'http://127.0.0.1:49281/health' -TimeoutSec 30
           $legacySignerTarget = [uri]([string]$legacySignerHealth.targetBaseUrl)
           $legacySignerReady = $legacySignerHealth.ok -eq $true -and
             $legacySignerTarget.Scheme -eq 'https' -and
