@@ -80,27 +80,6 @@ type OwnedChromeCdpTarget = {
   webSocketDebuggerUrl?: string;
 };
 
-const OWNED_CHROME_CDP_MESSAGE_TYPES = new Set([
-  'ping',
-  'status',
-  'listTabs',
-  'openTab',
-  'navigateTab',
-  'closeTab',
-  'switchTab',
-  'getPageInfo',
-  'executeScript',
-  'evalRuntime',
-  'captureScreenshot',
-  'dispatchMouseClick',
-  'dispatchMouseWheel',
-  'insertText',
-  'dispatchKeyEvent',
-  'sendDebuggerCommand',
-  'setFileInputFiles',
-  'setNetworkPolicy',
-]);
-
 const shellSingleQuote = (value: string): string => `'${value.replace(/'/g, `'"'"'`)}'`;
 
 export const buildDarwinNativeHostWrapper = (options: {
@@ -2184,9 +2163,6 @@ export class ChromeExtensionService {
     const outboundMessage = this.ensureNativeMessageRequestIdentity(message);
     if (await this.isOwnedChromeCdpAvailable()) {
       return await this.sendOwnedChromeCdpMessage(outboundMessage, timeoutMs);
-    }
-    if (OWNED_CHROME_CDP_MESSAGE_TYPES.has(String(outboundMessage?.type ?? ''))) {
-      throw new Error('Aglit-owned Chrome debugging endpoint is unavailable');
     }
     let port = await this.resolveNativeHostPort();
     if (port === null) {

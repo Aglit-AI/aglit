@@ -76,7 +76,9 @@ export function groupChatCards(
         id: `reasoning-${first.data.id ?? first.timestamp.toISOString()}`,
         role: 'assistant',
         messageType: 'thought',
-        content: thoughtMessage?.content || 'View reasoning',
+        // Synthetic reasoning cards are represented by their compact duration link.
+        // Do not leak an internal expansion label into the visible chat timeline.
+        content: thoughtMessage?.content || '',
         attachments: thoughtMessage?.attachments,
         metadata: {
           ...(thoughtMessage?.metadata ?? {}),
@@ -116,7 +118,10 @@ export function groupChatCards(
         (getMessageAuthor(item.data)?.id ?? defaultAuthorId)
     )
       flush();
-    if (getChatCardKind(item.data) === 'thought' && segment.some(entry => getChatCardKind(entry.data) !== 'thought')) {
+    if (
+      getChatCardKind(item.data) === 'thought' &&
+      segment.some(entry => getChatCardKind(entry.data) !== 'thought')
+    ) {
       flush();
     }
     segment.push(item);

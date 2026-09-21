@@ -428,9 +428,9 @@ describe('ChatTimeline', () => {
       },
     }));
     expect(collapseAssistantTimelineItems(items).map(item => item.data.content)).toEqual([
-      'View reasoning',
+      '',
       'Reply from agent-a',
-      'View reasoning',
+      '',
       'Reply from agent-b',
     ]);
   });
@@ -1007,7 +1007,7 @@ describe('ChatTimeline', () => {
       'start',
       'Working on it.',
       'interrupt',
-      'View reasoning',
+      '',
       'Final after interruption.',
     ]);
   });
@@ -2873,7 +2873,7 @@ describe('ChatTimeline', () => {
     );
     const visibleText = assistantCards.map(item => item.data?.content).filter(Boolean);
 
-    expect(visibleText).toEqual(['View reasoning', fullReply]);
+    expect(visibleText).toEqual([fullReply]);
     expect(assistantCards.some(item => item.data?.metadata?.fromSpeakTool === true)).toBe(false);
   });
 

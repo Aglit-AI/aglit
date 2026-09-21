@@ -908,6 +908,39 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     }
   });
 
+  it('falls back to the live extension bridge when owned Chrome debugging is unavailable', async () => {
+    const http = require('node:http');
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+    jest.spyOn(service, 'isOwnedChromeCdpAvailable').mockResolvedValue(false);
+    jest.spyOn(service, 'ensureSharedSecret').mockReturnValue('fixture-authorization');
+    const requests: Array<{ type: string; active: boolean }> = [];
+    const server = http.createServer((req: any, res: any) => {
+      let body = '';
+      req.on('data', (chunk: Buffer) => {
+        body += chunk.toString();
+      });
+      req.on('end', () => {
+        const message = JSON.parse(body);
+        requests.push({ type: message.type, active: message.active });
+        res.end(JSON.stringify({ ok: true, tabId: 73, windowId: 19 }));
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const port = server.address().port;
+      jest.spyOn(service, 'resolveNativeHostPort').mockResolvedValue(port);
+      await expect(
+        service.sendNativeMessage(
+          { type: 'openTab', url: 'https://example.com/', active: false },
+          5000
+        )
+      ).resolves.toMatchObject({ ok: true, tabId: 73, windowId: 19 });
+      expect(requests).toEqual([{ type: 'openTab', active: false }]);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
   it('reloads the exact prepared extension and waits for its live target version', async () => {
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     const key = Buffer.from('extension-key-fixture').toString('base64');
