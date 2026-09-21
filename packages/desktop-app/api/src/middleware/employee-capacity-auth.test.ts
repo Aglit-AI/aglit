@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { readFileSync, promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as contract from '../../../../types/src/employee-task-delegation';
@@ -290,6 +290,123 @@ test('desktop snapshot principal needs both proofs and destination key; creates 
     await auth(mismatched, mismatchResponse);
     assert.equal(mismatchResponse.code, 403);
     assert.equal(authenticated.has(mismatched), false);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('desktop create admission claims deterministic scope without hydrating task storage', async () => {
+  const directory = await fs.mkdtemp(path.join(tmpdir(), 'aglit-create-auth-'));
+  try {
+    const keys = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    await fs.writeFile(path.join(directory, 'app-rsa-key.pem'), keys.privateKey);
+    const common = sharedMocks(keys.publicKey);
+    const authenticated = new WeakSet();
+    const taskScope = {
+      ...scope,
+      originSessionId: 'manager-session',
+      employeeTaskId: '',
+    };
+    taskScope.employeeTaskId =
+      'et-' +
+      createHash('sha256')
+        .update(
+          JSON.stringify([
+            taskScope.workspaceId,
+            taskScope.managerEmployeeId,
+            taskScope.employeeId,
+            taskScope.sourceDeviceId,
+            taskScope.targetDeviceId,
+            taskScope.agentId,
+            taskScope.originSessionId,
+            taskScope.requestId,
+          ])
+        )
+        .digest('hex')
+        .slice(0, 40);
+    const createBody = {
+      method: 'tools/call',
+      params: {
+        name: 'p1_task',
+        arguments: { action: 'create', name: 'Delegation smoke test' },
+      },
+      delegation: taskScope,
+    };
+    const mocks = {
+      '@aglit-ai/types/employee-task-delegation': contract,
+      '@aglit-ai/types/device-registration': common.catalog,
+      '../../../../public-api/src/worker/managed-device-registry.json': {},
+      '../../../../public-api/src/worker/registered-device-catalog.json': {},
+      '../../../../public-api/src/worker/managed-device-registry-types': common.normalize,
+      '../../../../public-api/src/worker/third-party-api/device-signature-auth': common.signed,
+      tsyringe: { container: { resolve: () => ({ userDataPath: directory }) } },
+      '../services/core/file-storage-manager': {},
+      '../services/task/task-service': {},
+      '../services/task/task-definition-contract': {},
+      '../services/devices/employee-task-binding': {
+        assertEmployeeTaskBinding: () => {
+          throw new Error('create admission must not hydrate task storage');
+        },
+      },
+      '../services/asset/employee-file-transfer-scope': {},
+      '../services/tool/tool-input-schema-validation': {
+        validateGeneratedToolInput: () => ({ ok: true }),
+      },
+      '../services/workspace/workspace-service': {
+        getManagedWorkspaceDeviceAssignments: async () => assignments,
+      },
+      '../utils/remote-worker-identity': {
+        verifyRemoteWorkerIdentity: () => ({ ok: true }),
+      },
+      './employee-task-principal': { authenticatedEmployeeRequests: authenticated },
+    };
+    const auth = load(
+      path.resolve('packages/desktop-app/api/src/middleware/employee-task-delegation-auth.ts'),
+      mocks
+    ).authenticateEmployeeTaskDelegation;
+    const req = {
+      method: 'POST',
+      originalUrl: route,
+      headers: { 'x-aglit-device-id': 'source' },
+      body: createBody,
+    };
+    const res = {
+      code: 200,
+      status(value: number) {
+        this.code = value;
+        return this;
+      },
+      json() {
+        return this;
+      },
+    };
+    assert.equal(await auth(req, res), true);
+    assert.equal(res.code, 200);
+    assert.equal(authenticated.has(req), true);
+    assert.deepEqual((req as any).employeeTaskDelegation, taskScope);
+    assert.equal((req as any).body._meta.sessionId, `${taskScope.employeeTaskId}-control`);
+    const sessionConfig = JSON.parse(
+      await fs.readFile(
+        path.join(
+          directory,
+          'agents',
+          taskScope.agentId,
+          'sessions',
+          `${taskScope.employeeTaskId}-control`,
+          'session-config.json'
+        ),
+        'utf8'
+      )
+    );
+    assert.equal(sessionConfig.employeeControlScope.requestId, undefined);
+    assert.equal(
+      (await fs.readdir(path.join(directory, 'employee-delegation', 'requests'))).length,
+      1
+    );
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
   }

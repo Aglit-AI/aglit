@@ -204,22 +204,28 @@ export async function authenticateEmployeeTaskDelegation(
             ).slice(0, 40)
       )
         return deny(403, 'Employee task creation scope mismatch');
-      const tasks = container.resolve(TaskService);
-      assertEmployeeTaskBinding(
-        await tasks.getTaskForExecution(scope.employeeTaskId, scope.workspaceId),
-        scope,
-        String(args!.action)
-      );
-      const runId = args!.runId ?? args!.run_id;
-      const sessionId = args!.session_id;
-      if (runId || sessionId) {
-        const runs = await tasks.listTaskRuns(scope.employeeTaskId);
-        if (
-          !runs.some(
-            run => (!runId || run.id === runId) && (!sessionId || run.chatSessionId === sessionId)
+      // A create request uses a deterministic, signed task id and is claimed below before the
+      // tool can mutate state. Hydrating the task catalog here is unnecessary for a task that
+      // must not exist yet and can make admission depend on unrelated managed-task state.
+      // Every operation on an existing task still proves its persisted employee binding.
+      if (args!.action !== 'create') {
+        const tasks = container.resolve(TaskService);
+        assertEmployeeTaskBinding(
+          await tasks.getTaskForExecution(scope.employeeTaskId, scope.workspaceId),
+          scope,
+          String(args!.action)
+        );
+        const runId = args!.runId ?? args!.run_id;
+        const sessionId = args!.session_id;
+        if (runId || sessionId) {
+          const runs = await tasks.listTaskRuns(scope.employeeTaskId);
+          if (
+            !runs.some(
+              run => (!runId || run.id === runId) && (!sessionId || run.chatSessionId === sessionId)
+            )
           )
-        )
-          return deny(403, 'Employee task run scope mismatch');
+            return deny(403, 'Employee task run scope mismatch');
+        }
       }
     }
     const claimsRoot = path.join(storage.userDataPath, 'employee-delegation', 'requests');
