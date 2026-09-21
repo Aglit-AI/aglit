@@ -255,7 +255,7 @@ function Resolve-WorkingGuestCredential {
   param(
     [string]$VmName,
     [object[]]$Candidates,
-    [int]$TimeoutSeconds = 12
+    [int]$TimeoutSeconds = 45
   )
 
   $errors = New-Object System.Collections.Generic.List[string]
