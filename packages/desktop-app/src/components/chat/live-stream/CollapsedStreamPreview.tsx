@@ -474,7 +474,11 @@ function shouldUseCollapsedWebRtcPreview(
   // This also prevents a disconnected thumbnail peer from replacing a usable frame with a blank
   // surface after the stream has been open for a while.
   if (entry.appId === WELL_KNOWN_APP_IDS.DESKTOP || isBrowserPreview) {
-    return selected;
+    // A collapsed card is navigation, not the canonical viewer. Prefer the persisted
+    // audit frame whenever one exists: mounting a second WebRTC peer can connect before
+    // it has decoded a frame and replace a valid browser thumbnail with a black surface.
+    // The selected stream remains live in the persistent stream stage.
+    return selected && getRenderableVisualFrames(entry).length === 0;
   }
   return false;
 }

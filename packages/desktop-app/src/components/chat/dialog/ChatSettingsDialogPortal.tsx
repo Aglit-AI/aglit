@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 
-import type { P1ChatInput, ProviderModelSettings } from '@aglit-ai/types';
+import type { LiveStream, P1ChatInput, ProviderModelSettings } from '@aglit-ai/types';
 
 import analyticsService from '../../../analytics';
 import { executeTool } from '../../../hooks/useToolsAPI';
@@ -10,6 +10,7 @@ import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { ChatSessionSettingsDialog } from './ChatSessionSettingsDialog';
 import type {
   ChatConfigSection,
+  ChatSettingsParticipant,
   SessionConfigSummary,
   VoiceControls,
 } from './ChatSessionSettingsDialog';
@@ -48,6 +49,11 @@ interface ChatSettingsDialogPortalProps {
     sessionId?: string | null;
     agentId?: string | null;
   };
+  participants?: readonly ChatSettingsParticipant[];
+  auditStreams?: readonly LiveStream[];
+  onOpenAuditStream?: (stream: LiveStream) => void;
+  workspaceId?: string | null;
+  deviceId?: string | null;
 }
 
 const emptyProfiles: SessionProfilesSummary = {};
@@ -95,6 +101,11 @@ export function ChatSettingsDialogPortal({
   onTrackInteraction,
   voiceControls,
   analyticsContext,
+  participants,
+  auditStreams,
+  onOpenAuditStream,
+  workspaceId,
+  deviceId,
 }: ChatSettingsDialogPortalProps) {
   const resolvedSessionId = sessionId ?? null;
   const sessionState = useChatSettingsStore(
@@ -172,6 +183,16 @@ export function ChatSettingsDialogPortal({
     if (!resolvedSessionId) return;
     closeSettings(resolvedSessionId);
   }, [closeSettings, resolvedSessionId]);
+
+  const handleOpenAuditStream = useCallback(
+    (stream: LiveStream) => {
+      if (resolvedSessionId) {
+        closeSettings(resolvedSessionId);
+      }
+      onOpenAuditStream?.(stream);
+    },
+    [closeSettings, onOpenAuditStream, resolvedSessionId]
+  );
 
   const handleConfigSectionChange = useCallback(
     (section: ChatConfigSection) => {
@@ -395,6 +416,11 @@ export function ChatSettingsDialogPortal({
       providerSettingsDisabledReason={effectiveProviderSettingsDisabledReason}
       voiceControls={voiceControls}
       analyticsContext={analyticsContext}
+      participants={participants}
+      auditStreams={auditStreams}
+      onOpenAuditStream={handleOpenAuditStream}
+      workspaceId={workspaceId}
+      deviceId={deviceId}
     />
   );
 }

@@ -1,18 +1,23 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 
 import {
+  type LiveStream,
   ProviderModelSettings,
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import { Download, Trash2, X } from 'lucide-react';
+import { Download, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
+import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { buildSessionExportData, downloadJson } from '../../../utils/downloadUtils';
 import { Dialog } from '../../Dialog';
+import { GlassSelectMenu } from '../../shared/GlassSelectMenu';
+import { SecureImage } from '../../shared/SecureMedia';
+import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { ToolSummaryList } from '../shared/ToolSummaryRow';
 import { SessionAudioTab } from './SessionAudioTab';
@@ -24,7 +29,15 @@ import { SessionSecurityTab } from './SessionSecurityTab';
 // Re-export types for backwards compatibility
 export type { SessionConfigSummary, ProfileSecurityData, SessionProfilesSummary };
 
-export type ChatSessionSettingsTab = 'details' | 'audio' | 'session' | 'tools' | 'profiles';
+export type ChatSessionSettingsTab =
+  | 'participants'
+  | 'approval'
+  | 'audit'
+  | 'details'
+  | 'audio'
+  | 'session'
+  | 'tools'
+  | 'profiles';
 /** @deprecated Use ChatSessionSettingsTab instead */
 export type ChatConfigSection = 'session' | 'tools' | 'profiles';
 export type RecordingLikeState =
@@ -104,7 +117,22 @@ interface ChatSessionSettingsDialogProps {
     sessionId?: string | null;
     agentId?: string | null;
   };
+  participants?: readonly ChatSettingsParticipant[];
+  auditStreams?: readonly LiveStream[];
+  onOpenAuditStream?: (stream: LiveStream) => void;
+  workspaceId?: string | null;
+  deviceId?: string | null;
 }
+
+export type ChatSettingsParticipant = {
+  agentId: string;
+  deviceId: string;
+  sessionId: string;
+  displayName: string;
+  desktopLabel: string;
+  thumbnailUri?: string | null;
+  isActive?: boolean;
+};
 
 export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog({
   isOpen,
@@ -134,6 +162,11 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   providerSettingsDisabledReason,
   voiceControls,
   analyticsContext,
+  participants = [],
+  auditStreams = [],
+  onOpenAuditStream,
+  workspaceId,
+  deviceId,
 }: ChatSessionSettingsDialogProps) {
   const { t } = useTypedTranslation();
   // Suppress unused variable warnings - these may be used in future iterations
@@ -273,11 +306,47 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   );
 
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
+    { id: 'participants', label: 'Participants' },
+    { id: 'approval', label: 'Approval method' },
+    { id: 'audit', label: 'Audit' },
     { id: 'details', label: t('common.sessionSettings.tabs.details') },
     { id: 'audio', label: t('common.sessionSettings.tabs.audio') },
     { id: 'tools', label: t('common.sessionSettings.tabs.tools') },
     { id: 'profiles', label: t('common.sessionSettings.tabs.security') },
   ];
+
+  const toolApprovalMode = useProviderSettingsStore(state => state.toolApprovalMode);
+  const setToolApprovalMode = useProviderSettingsStore(state => state.setToolApprovalMode);
+  const approvalModeValue = autoApproveTools
+    ? 'approve-all'
+    : toolApprovalMode === 'all'
+      ? 'manual'
+      : toolApprovalMode;
+  const approvalModeOptions = useMemo(
+    () => [
+      { value: 'intelligent', label: 'Smart selection' },
+      { value: 'manual', label: t('common.sessionSettings.manual') },
+      { value: 'read_only', label: t('common.sessionSettings.perToolConfig') },
+      { value: 'approve-all', label: t('common.sessionSettings.approveAll') },
+    ],
+    [t]
+  );
+  const handleApprovalModeChange = useCallback(
+    (value: string) => {
+      trackSettingsEvent('chat_approval_mode_changed', { approval_mode: value });
+      if (value === 'approve-all') {
+        onAutoApproveChange(true);
+        return;
+      }
+      onAutoApproveChange(false);
+      if (value === 'manual') {
+        void setToolApprovalMode('all');
+      } else if (value === 'intelligent' || value === 'read_only') {
+        void setToolApprovalMode(value);
+      }
+    },
+    [onAutoApproveChange, setToolApprovalMode, trackSettingsEvent]
+  );
 
   const displaySessionId = sessionId ?? t('common.sessionSettings.unavailable');
 
@@ -370,6 +439,100 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
           </div>
         </div>
 
+        {activeTab === 'participants' ? (
+          <div className="space-y-2">
+            {participants.length > 0 ? (
+              participants.map(participant => (
+                <div
+                  key={`${participant.agentId}:${participant.deviceId}:${participant.sessionId}`}
+                  className="flex items-center gap-3 rounded-lg border border-slate-700/70 bg-slate-950/45 p-2.5"
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-400">
+                    {participant.thumbnailUri ? (
+                      <SecureImage
+                        src={participant.thumbnailUri}
+                        alt=""
+                        className="h-full w-full object-cover"
+                        fallback={<Users className="h-4 w-4" />}
+                      />
+                    ) : (
+                      <Users className="h-4 w-4" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-semibold text-slate-100">
+                      {participant.displayName}
+                    </div>
+                    <div className="truncate text-[11px] text-slate-400">
+                      {participant.desktopLabel}
+                    </div>
+                  </div>
+                  <span
+                    className={`h-2 w-2 rounded-full ${participant.isActive ? 'bg-emerald-400' : 'bg-slate-600'}`}
+                    aria-label={participant.isActive ? 'Active' : 'Inactive'}
+                  />
+                </div>
+              ))
+            ) : (
+              <div className="rounded-lg border border-slate-700/70 bg-slate-950/45 p-4 text-center text-xs text-slate-400">
+                No additional participants are connected to this chat.
+              </div>
+            )}
+          </div>
+        ) : null}
+        {activeTab === 'approval' ? (
+          <div className="rounded-lg border border-slate-700/70 bg-slate-950/45 p-3">
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-300">
+                <ShieldCheck className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-semibold text-slate-100">Approval method</div>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  Smart selection asks only when an action needs your review.
+                </p>
+                <GlassSelectMenu
+                  value={approvalModeValue}
+                  options={approvalModeOptions}
+                  onChange={handleApprovalModeChange}
+                  ariaLabel="Approval method"
+                  align="start"
+                  buttonClassName="mt-3 min-w-[12rem] justify-between px-2.5 py-1.5 text-xs font-medium text-white"
+                />
+              </div>
+            </div>
+          </div>
+        ) : null}
+        {activeTab === 'audit' ? (
+          <div className="space-y-2">
+            <p className="text-[11px] leading-5 text-slate-400">
+              Open a preview to review its frames, actions, and focus controls.
+            </p>
+            {auditStreams.length > 0 ? (
+              <div className="flex max-w-full flex-wrap gap-2">
+                {auditStreams.map(stream => (
+                  <CollapsedStreamPreview
+                    key={`${stream.sessionId}:${stream.streamId}`}
+                    sessionId={stream.sessionId}
+                    streamId={stream.streamId}
+                    stream={stream}
+                    displayName={
+                      stream.displayName ?? stream.tabName ?? stream.windowName ?? stream.appName
+                    }
+                    workspaceId={workspaceId}
+                    deviceId={deviceId}
+                    allowLiveWebRtcPreview={false}
+                    onExpand={() => onOpenAuditStream?.(stream)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-lg border border-slate-700/70 bg-slate-950/45 p-4 text-center text-xs text-slate-400">
+                No auditable stream activity has been recorded yet.
+              </div>
+            )}
+          </div>
+        ) : null}
         {activeTab === 'details' || activeTab === 'session' ? (
           <SessionDetailsTab
             sessionConfigSummary={sessionConfigSummary}

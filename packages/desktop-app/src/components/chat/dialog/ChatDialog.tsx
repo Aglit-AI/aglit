@@ -106,6 +106,7 @@ import {
   SKETCH_WINDOW_NAME,
 } from '../sketch/sketchConstants';
 import { TextChatTimeline } from '../text/TextChatTimeline';
+import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { resolvePendingApprovalRequest, resolvePendingToolReason } from '../utils/toolReason';
 import { ActivityStreamDialog } from './ActivityStreamDialog';
 import { ChatAutopilotConfirmDialog } from './ChatAutopilotConfirmDialog';
@@ -197,7 +198,6 @@ import {
   isFreshPublicVisualStream,
   resolveCollapsedPreviewClickAction,
   shouldAllowPublicSidebarStreamPane,
-  shouldMountCollapsedPreviewActivityDialog,
   shouldShowCollapsedStreamPreviews,
   shouldUseMobileFullscreenStreamLayout,
 } from './useLiveStreamUIHelpers';
@@ -7019,20 +7019,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
       if (clickAction === 'open-desktop-fullscreen' || clickAction === 'focus-target') {
-        if (
-          shouldMountCollapsedPreviewActivityDialog({
-            isCompactPublicViewport,
-            isMiniChat: isMiniChatDialog,
-          })
-        ) {
-          setActivityDialogStream(stream);
-        } else {
-          // Compact public chat must keep a single WebRTC viewer. The activity
-          // dialog plus the persistent surface overflows the JS stack on iOS.
-          setActivityDialogStream(null);
-          setHasExplicitPublicStreamExpansion(true);
-        }
+        // Thumbnail clicks navigate the canonical stage. Audit frames remain available
+        // from Settings > Audit without mounting a competing WebRTC viewer.
+        setActivityDialogStream(null);
+        setHasExplicitPublicStreamExpansion(true);
         openLiveStreamWithTracking(previewSessionId, stream.streamId, 'collapsed_preview');
+        void focusLiveStreamPreviewTarget({
+          stream,
+          agentId: stream.agentId || agentId,
+          sessionId: stream.sessionId || previewSessionId,
+          workspaceId: sharedWorkspaceId,
+          deviceId: effectiveRemoteDeviceId,
+        }).catch(error => {
+          console.warn('[ChatDialog] Failed to focus collapsed stream target:', error);
+        });
         if (isDesktopSplitLayout) {
           setIsSplitStreamPaneCollapsed(false);
         }
@@ -7041,12 +7041,31 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     [
       agentId,
+      effectiveRemoteDeviceId,
       handleOpenTerminal,
-      isCompactPublicViewport,
       isDesktopSplitLayout,
-      isMiniChatDialog,
       openLiveStreamWithTracking,
+      sharedWorkspaceId,
     ]
+  );
+
+  const terminalStreamsForChat = useMemo(
+    () =>
+      orderedStreams.filter(
+        stream => resolveCollapsedPreviewClickAction(stream) === 'open-terminal-dialog'
+      ),
+    [orderedStreams]
+  );
+
+  const auditStreams = useMemo(
+    () =>
+      getVisibleCollapsedStreams({
+        orderedStreams,
+        isPublicLayout: false,
+        shouldRenderPublicSplitLayout: false,
+        livePublicPaneStream: null,
+      }),
+    [orderedStreams]
   );
   const visibleCollapsedStreams = useMemo(() => {
     const fileActivityStreams = getSessionFileActivityCollapsedStreams(orderedStreams, {
@@ -7429,6 +7448,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onToggleChat={handleRemoteSurfaceToggleChat}
           ensureSessionId={ensureSessionForVoice}
           initialTerminalSession={preferredTerminalSession}
+          availableTerminalStreams={terminalStreamsForChat}
           onClose={() => setTerminalDialogOpen(false)}
           useUniversalWindowedSizing={useUniversalWindowedSizing}
         />
@@ -7778,7 +7798,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       deviceId={expandedStreamParticipant?.deviceId ?? effectiveRemoteDeviceId}
       onClose={() => {
         setActivityDialogStream(null);
-        closeLiveStreamWithTracking();
       }}
     />
   ) : null;
@@ -7798,6 +7817,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       executeTool={executeTool}
       ensureSessionId={ensureSessionForVoice}
       initialTerminalSession={thumbnailTerminalSession ?? preferredTerminalSession}
+      availableTerminalStreams={terminalStreamsForChat}
       onClose={() => {
         setThumbnailTerminalSession(null);
         setTerminalDialogOpen(false);
@@ -7835,6 +7855,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         sessionId: analyticsSessionId,
         agentId: analyticsAgentId,
       }}
+      participants={sharedParticipants}
+      auditStreams={auditStreams}
+      onOpenAuditStream={setActivityDialogStream}
+      workspaceId={sharedWorkspaceId}
+      deviceId={effectiveRemoteDeviceId}
     />
   );
   const remoteCameraProviderProps = {

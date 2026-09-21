@@ -83,7 +83,7 @@ export const en = {
         visionAiProvider: 'Vision AI Provider',
         approvalMode: 'Approval Mode',
         approveAll: 'Autopilot',
-        intelligent: 'Intelligent Approval',
+        intelligent: 'Smart selection',
         perToolConfig: 'Readonly',
         manual: 'Manual',
         sessionId: 'Session ID',

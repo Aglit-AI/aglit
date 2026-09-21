@@ -401,7 +401,7 @@ export function getVisibleCollapsedStreams({
     return true;
   });
   if (!isPublicLayout) {
-    return renderableStreams;
+    return collapseTerminalStreamsToLatest(renderableStreams);
   }
   const suppressPaneStream = livePublicPaneStream ?? intendedPublicPaneStream ?? null;
   const isPrimaryPaneStream = (stream: LiveStream): boolean => {
@@ -448,13 +448,30 @@ export function getVisibleCollapsedStreams({
     seenUrlKeys.add(key);
     return true;
   });
-  return dedupedStreams
-    .map((stream, index) => ({ stream, index }))
-    .sort((a, b) => {
-      const desktopDelta = Number(isDesktopStream(b.stream)) - Number(isDesktopStream(a.stream));
-      return desktopDelta || a.index - b.index;
-    })
-    .map(entry => entry.stream);
+  return collapseTerminalStreamsToLatest(
+    dedupedStreams
+      .map((stream, index) => ({ stream, index }))
+      .sort((a, b) => {
+        const desktopDelta = Number(isDesktopStream(b.stream)) - Number(isDesktopStream(a.stream));
+        return desktopDelta || a.index - b.index;
+      })
+      .map(entry => entry.stream)
+  );
+}
+
+/** Keep terminal navigation compact while retaining every terminal in the detail dialog. */
+export function collapseTerminalStreamsToLatest(streams: readonly LiveStream[]): LiveStream[] {
+  let terminalIncluded = false;
+  return streams.filter(stream => {
+    if (!isTerminalStream(stream)) {
+      return true;
+    }
+    if (terminalIncluded) {
+      return false;
+    }
+    terminalIncluded = true;
+    return true;
+  });
 }
 
 export function shouldAllowPublicSidebarStreamPane({

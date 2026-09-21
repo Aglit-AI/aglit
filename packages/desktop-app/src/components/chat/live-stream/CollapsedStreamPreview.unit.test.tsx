@@ -246,7 +246,7 @@ describe('CollapsedStreamPreview', () => {
   });
 
   it('does not nest stream controls inside a native button', async () => {
-    const desktopStream = buildDesktopStream();
+    const desktopStream = buildDesktopStream('');
     mockLiveStreamState = {
       streams: {
         'session-1': {
@@ -927,7 +927,7 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
-  it('prefers WebRTC over remote frames for selected running browser streams', async () => {
+  it('keeps a persisted remote frame for selected running browser thumbnails', async () => {
     const remoteFramePath =
       '/remote-access/api/session-assets/sessions/session-1/live-streams/web/frame.png';
     mockLiveStreamState = {
@@ -955,10 +955,8 @@ describe('CollapsedStreamPreview', () => {
       selected: true,
     });
 
-    expect(queryByTestId('collapsed-preview-frame')).toBeNull();
-    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
-      'web-stream'
-    );
+    expect(queryByTestId('collapsed-webrtc-preview')).toBeNull();
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(remoteFramePath);
     await cleanup();
   });
 
@@ -985,7 +983,7 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
-  it('connects the selected desktop preview through WebRTC', async () => {
+  it('keeps the selected desktop thumbnail on its persisted frame', async () => {
     mockLiveStreamState = {
       streams: {
         'session-1': {
@@ -1002,9 +1000,9 @@ describe('CollapsedStreamPreview', () => {
       selected: true,
     });
 
-    expect(queryByTestId('collapsed-preview-frame')).toBeNull();
-    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
-      'desktop-stream'
+    expect(queryByTestId('collapsed-webrtc-preview')).toBeNull();
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(
+      '/frames/desktop-last-frame.png'
     );
     await cleanup();
   });
@@ -1072,9 +1070,9 @@ describe('CollapsedStreamPreview', () => {
       selected: true,
     });
 
-    expect(queryByTestId('collapsed-preview-frame')).toBeNull();
-    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
-      'desktop-stream'
+    expect(queryByTestId('collapsed-webrtc-preview')).toBeNull();
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(
+      '/frames/desktop-backend-frame.png'
     );
     await cleanup();
   });

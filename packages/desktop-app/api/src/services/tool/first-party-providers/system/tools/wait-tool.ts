@@ -181,7 +181,8 @@ export class WaitTool extends BaseTool {
       string,
       unknown
     >;
-    const receivedMessage = output.interruptedByUserMessage === true;
+    const receivedMessage =
+      output.interruptedByUserMessage === true || output.interruptedByAgentMessage === true;
     const stillExecuting = output.isExecuting === true;
     const failed = response.isError === true || output.isError === true;
     const elapsed =
@@ -197,7 +198,9 @@ export class WaitTool extends BaseTool {
         ? 'New message received'
         : stillExecuting
           ? 'Waiting for the current action'
-          : 'Wait finished';
+          : output.mode === 'mailbox'
+            ? 'No new messages'
+            : 'Wait finished';
     const statusDetail = failed
       ? 'The wait could not complete.'
       : receivedMessage
@@ -491,7 +494,12 @@ export class WaitTool extends BaseTool {
             }
             const internalMessage = isInternalQueuedMessageSource(messageSource);
             return {
-              content: [{ type: 'text', text: 'Wait interrupted\nA new message arrived.' }],
+              content: [
+                {
+                  type: 'text',
+                  text: formatUserInterruptNotice(nextMessage, internalMessage),
+                },
+              ],
               isError: false,
               _meta: {
                 windowId: 'system',
@@ -604,7 +612,12 @@ export class WaitTool extends BaseTool {
         const actualWaitSeconds = (actualWaitMs / 1000).toFixed(2);
         const internalMessage = isInternalQueuedMessageSource(messageSource);
         return {
-          content: [{ type: 'text', text: 'Wait interrupted\nA new message arrived.' }],
+          content: [
+            {
+              type: 'text',
+              text: formatUserInterruptNotice(nextMessage, internalMessage),
+            },
+          ],
           isError: false,
           _meta: {
             windowId: 'system',
@@ -641,6 +654,7 @@ export class WaitTool extends BaseTool {
         : `Waited ${actualWaitSeconds} seconds.`;
       return this.createSuccessResult(
         {
+          mode: 'mailbox',
           requestedSeconds: hasExplicitSeconds ? requestedSeconds : seconds,
           effectiveSeconds: seconds,
           actualSeconds: parseFloat(actualWaitSeconds),

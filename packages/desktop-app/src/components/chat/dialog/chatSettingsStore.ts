@@ -50,7 +50,7 @@ const DEFAULT_SESSION_PROFILES: SessionProfilesSummary = {};
 
 const createDefaultSessionState = (): SessionSettingsState => ({
   isOpen: false,
-  activeTab: 'details',
+  activeTab: 'participants',
   configSection: 'session',
   sessionConfigSummary: DEFAULT_SESSION_CONFIG_SUMMARY,
   toolSummary: [],

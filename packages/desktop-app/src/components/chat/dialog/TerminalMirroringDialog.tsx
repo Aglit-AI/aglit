@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { InferToolOutput, ToolInput, TypedToolId } from '@aglit-ai/types';
+import type { InferToolOutput, LiveStream, ToolInput, TypedToolId } from '@aglit-ai/types';
 
 import type { ExecuteToolOptions, ToolExecutionResult } from '../../../hooks/useToolsAPI';
 import { isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
@@ -39,6 +39,8 @@ type TerminalMirroringDialogProps = {
     options: ExecuteToolOptions<TToolId, TArgs>
   ) => Promise<ToolExecutionResult<InferToolOutput<TToolId, TArgs>>>;
   initialTerminalSession?: TerminalSessionDescriptor | null;
+  /** Every terminal observed in the chat, including delegated participant sessions. */
+  availableTerminalStreams?: readonly LiveStream[];
   allowOpenChatButton?: boolean;
   chatOpen?: boolean;
   onOpenChat?: () => void;
@@ -251,6 +253,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   showInfo,
   executeTool,
   initialTerminalSession = null,
+  availableTerminalStreams = [],
   onBack,
   onClose,
   useUniversalWindowedSizing: _useUniversalWindowedSizing,
@@ -279,7 +282,11 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   }, [initialTerminalSession?.sessionId, targetSessionId]);
 
   const terminalSessions = useMemo(() => {
-    const descriptors: TerminalSessionOption[] = liveTerminalStreams
+    const streamsByIdentity = new Map<string, LiveStream>();
+    for (const stream of [...availableTerminalStreams, ...liveTerminalStreams]) {
+      streamsByIdentity.set(`${stream.sessionId}:${stream.streamId}`, stream);
+    }
+    const descriptors: TerminalSessionOption[] = Array.from(streamsByIdentity.values())
       .filter(isTerminalStream)
       .map(stream => ({
         label:
@@ -317,7 +324,13 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     return disambiguateTerminalLabels(
       Array.from(byKey.values()).sort((a, b) => b.updatedAt - a.updatedAt)
     );
-  }, [agentId, liveTerminalStreams, selectedTerminalSession, terminalSessionTargetId]);
+  }, [
+    agentId,
+    availableTerminalStreams,
+    liveTerminalStreams,
+    selectedTerminalSession,
+    terminalSessionTargetId,
+  ]);
 
   const selectedTerminalSessionKey = terminalDescriptorKey(selectedTerminalSession);
   const fallbackTerminalSession =
@@ -425,7 +438,11 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
         action: 'open',
         name: dialogTitle,
       },
-      agentId: deviceId ? (agentId ?? undefined) : shouldResolveWorkspaceAgent ? undefined : (agentId ?? undefined),
+      agentId: deviceId
+        ? (agentId ?? undefined)
+        : shouldResolveWorkspaceAgent
+          ? undefined
+          : (agentId ?? undefined),
       deviceId: deviceId ?? undefined,
       sessionId,
       x_aglit_ai_tool_reason: 'UI: Open terminal stream',
@@ -505,6 +522,38 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     />
   );
 
+  const terminalRail =
+    terminalSessions.length > 0 ? (
+      <aside className="flex w-44 shrink-0 flex-col overflow-y-auto border-r border-slate-800 bg-slate-950/95 p-2">
+        <div className="px-2 pb-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+          Terminal sessions
+        </div>
+        <div className="space-y-1">
+          {terminalSessions.map(({ label, descriptor, status }) => {
+            const key = getTerminalSessionKey(descriptor);
+            const selected = key === selectedTerminalSelectionKey;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => handleTerminalSessionKeyChange(key)}
+                className={`w-full rounded-md px-2.5 py-2 text-left text-xs transition ${
+                  selected
+                    ? 'bg-sky-500/15 text-sky-100 ring-1 ring-sky-400/30'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <span className="block truncate font-medium">{label}</span>
+                <span className="mt-0.5 block text-[10px] text-slate-500">
+                  {status === 'running' ? 'Running' : 'Previous session'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </aside>
+    ) : null;
+
   if (embedded) {
     return (
       <div className="h-full min-h-0 w-full overflow-hidden bg-slate-950">
@@ -520,7 +569,8 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
             mobileEmbedMode
             metadata={{
               surface: 'remote-device-terminal',
-              deviceId, workspaceId,
+              deviceId,
+              workspaceId,
               userInitiated: true,
               agentId: agentId ?? undefined,
             }}
@@ -532,28 +582,27 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   }
 
   return (
-    <ChatSurfaceDialog
-      isOpen={true}
-      onClose={handleClose}
-      title={dialogTitle}
-      headerExtra={terminalHeader}
-    >
-      <div className="flex h-full min-h-0 flex-col bg-[#1c1e23]">
-        <TerminalPtySurface
-          key={`remote-terminal-${terminalLaunchKey}`}
-          launchTerminal={launchTerminal}
-          selectedSession={fallbackTerminalSession}
-          onSessionChange={handleTerminalSessionChange}
-          title={dialogTitle}
-          onStatusChange={handleTerminalStatusChange}
-          metadata={{
-            surface: 'remote-device-terminal',
-              deviceId, workspaceId,
-            userInitiated: true,
-            agentId: agentId ?? undefined,
-          }}
-          agentId={agentId}
-        />
+    <ChatSurfaceDialog isOpen={true} onClose={handleClose} title={dialogTitle}>
+      <div className="flex h-full min-h-0 bg-[#1c1e23]">
+        {terminalRail}
+        <div className="min-w-0 flex-1">
+          <TerminalPtySurface
+            key={`remote-terminal-${terminalLaunchKey}`}
+            launchTerminal={launchTerminal}
+            selectedSession={fallbackTerminalSession}
+            onSessionChange={handleTerminalSessionChange}
+            title={dialogTitle}
+            onStatusChange={handleTerminalStatusChange}
+            metadata={{
+              surface: 'remote-device-terminal',
+              deviceId,
+              workspaceId,
+              userInitiated: true,
+              agentId: agentId ?? undefined,
+            }}
+            agentId={agentId}
+          />
+        </div>
       </div>
     </ChatSurfaceDialog>
   );

@@ -119,7 +119,6 @@ describe('TerminalMirroringDialog', () => {
       expect.objectContaining({
         toolName: 'p1_terminal',
         agentId: undefined,
-        workspaceId: 'workspace-1',
         sessionId: 'chat-session-1',
       })
     );
@@ -151,7 +150,6 @@ describe('TerminalMirroringDialog', () => {
       expect.objectContaining({
         toolName: 'p1_terminal',
         agentId: 'root-agent',
-        workspaceId: undefined,
         sessionId: 'chat-session-2',
       })
     );
@@ -166,9 +164,8 @@ describe('TerminalMirroringDialog', () => {
       },
     });
 
-    let rendered: ReturnType<typeof render> | null = null;
     await act(async () => {
-      rendered = render(
+      render(
         <TerminalMirroringDialog
           {...baseProps}
           targetSessionId="chat-session-3"
@@ -179,7 +176,7 @@ describe('TerminalMirroringDialog', () => {
       );
     });
 
-    await waitFor(() => expect(rendered!.getByTestId('terminal-stream-view')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('terminal-stream-view')).toBeTruthy());
     expect(mockUseTerminalStreamCalls).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -287,11 +284,11 @@ describe('TerminalMirroringDialog', () => {
       );
     }
 
-    let rendered: ReturnType<typeof render> | null = null;
     await act(async () => {
-      rendered = render(
+      render(
         <TerminalMirroringDialog
           {...baseProps}
+          embedded={false}
           targetSessionId="chat-session-6"
           agentId="root-agent"
           workspaceId={null}
@@ -301,20 +298,21 @@ describe('TerminalMirroringDialog', () => {
       );
     });
 
-    const select = rendered!.container.querySelector<HTMLSelectElement>(
-      '#remote-terminal-session-select'
+    const terminalButtons = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('aside button')
     );
-    expect(select).not.toBeNull();
+    const newerTerminalButton = terminalButtons.find(button =>
+      button.textContent?.includes('Terminal 1')
+    );
+    expect(newerTerminalButton).toBeDefined();
     expect(mockTerminalStreamViewMounts).toBe(1);
     expect(executeTool).not.toHaveBeenCalled();
 
     await act(async () => {
-      fireEvent.change(select!, {
-        target: { value: 'chat-session-6:terminal-stream-b:terminal-window-b' },
-      });
+      fireEvent.click(newerTerminalButton!);
     });
 
-    expect(select!.value).toBe('chat-session-6:terminal-stream-b:terminal-window-b');
+    expect(newerTerminalButton!.className).toContain('ring-sky-400/30');
     expect(mockTerminalStreamViewMounts).toBe(1);
     expect(executeTool).not.toHaveBeenCalled();
   });
@@ -359,11 +357,11 @@ describe('TerminalMirroringDialog', () => {
       'root-agent'
     );
 
-    let rendered: ReturnType<typeof render> | null = null;
     await act(async () => {
-      rendered = render(
+      render(
         <TerminalMirroringDialog
           {...baseProps}
+          embedded={false}
           targetSessionId="chat-session-5"
           agentId="root-agent"
           workspaceId={null}
@@ -372,12 +370,10 @@ describe('TerminalMirroringDialog', () => {
       );
     });
 
-    const options = Array.from(
-      rendered!.container.querySelectorAll<HTMLSelectElement>(
-        '#remote-terminal-session-select option'
-      )
-    ).map(option => option.textContent);
-    expect(options).toEqual(['Terminal 1 - Running', 'Terminal 2 - Running']);
+    const options = Array.from(document.querySelectorAll<HTMLButtonElement>('aside button')).map(
+      option => option.textContent?.replace(/\s+/g, ' ').trim()
+    );
+    expect(options).toEqual(['Terminal 1Running', 'Terminal 2Running']);
   });
 
   it('uses the shared Dialog card for overlay terminals instead of a full-window pane', async () => {

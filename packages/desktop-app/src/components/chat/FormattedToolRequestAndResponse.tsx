@@ -53,11 +53,11 @@ import {
   getLanguageFromPath,
 } from './tool-previews';
 import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
+import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import {
   StandardVisualActionPreview,
   isStandardVisualAction,
 } from './tool-previews/StandardVisualActionPreview';
-import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import { TimelinePreview } from './tool-previews/TimelinePreview';
 import {
   useIsTimelineToolPreview,
@@ -199,11 +199,11 @@ import {
   ListDesktopSessionsResponse,
   ListTasksRequest,
   ListTasksResponse,
-  ListToolsRequest,
-  ListToolsResponse,
   // System (terminal profiles)
   ListTerminalProfilesRequest,
   ListTerminalProfilesResponse,
+  ListToolsRequest,
+  ListToolsResponse,
   MarkTodoDoneRequest,
   MarkTodoDoneResponse,
   MobileDeviceRequest,
@@ -244,7 +244,6 @@ import {
   WaitRequest,
   WaitResponse,
 } from './tools';
-import { ToolPreviewHeader } from './tools/components/ToolPreviewHeader';
 import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
 import { ComputerMetricsResponse } from './tools/response/system/ComputerMetricsResponse';
@@ -1296,7 +1295,7 @@ function FormattedToolRequestAndResponseComponent({
           <TerminalActionTimelinePreview
             action={action}
             command={executedCommand}
-            content={terminalOutput}
+            output={terminalOutput}
             terminalId={terminalWindowId}
             sessions={terminalSessions}
             isError={execution.isError}

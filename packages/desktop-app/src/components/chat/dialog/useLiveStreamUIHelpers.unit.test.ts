@@ -1,9 +1,23 @@
 import {
+  collapseTerminalStreamsToLatest,
   getCompactPublicCollapsedStreams,
   getSessionFileActivityCollapsedStreams,
   resolveCollapsedPreviewClickAction,
   shouldMountCollapsedPreviewActivityDialog,
 } from './useLiveStreamUIHelpers';
+
+describe('collapseTerminalStreamsToLatest', () => {
+  it('keeps the newest terminal card while preserving non-terminal streams', () => {
+    const newestTerminal = { streamId: 'terminal-new', appId: 'terminal' } as any;
+    const olderTerminal = { streamId: 'terminal-old', appId: 'terminal' } as any;
+    const browser = { streamId: 'browser-1', appId: 'browser' } as any;
+
+    expect(collapseTerminalStreamsToLatest([newestTerminal, browser, olderTerminal])).toEqual([
+      newestTerminal,
+      browser,
+    ]);
+  });
+});
 
 describe('resolveCollapsedPreviewClickAction', () => {
   it('opens a terminal dialog, file preview, or focuses the live target', () => {

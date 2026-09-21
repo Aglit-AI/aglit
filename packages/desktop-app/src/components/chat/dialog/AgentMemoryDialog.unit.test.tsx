@@ -85,7 +85,7 @@ describe('AgentMemoryDialog', () => {
     });
   });
 
-  it('populates agent settings from initial config when remote tool hydration fails', async () => {
+  it('hydrates agent settings as root and falls back to the initial config on failure', async () => {
     const fetchMock = jest.fn(async () => ({
       json: async () => ({ success: false }),
     }));
@@ -127,6 +127,10 @@ describe('AgentMemoryDialog', () => {
     await waitFor(() => {
       expect(screen.getByText('remote tool unavailable')).toBeTruthy();
     });
+    await waitFor(() => expect(executeToolMock).toHaveBeenCalledTimes(6));
+    expect(executeToolMock.mock.calls.every(([request]) => request.agentId === 'root-agent')).toBe(
+      true
+    );
   });
 
   it('shows the refined sections with live energy and clickable design artifacts', async () => {

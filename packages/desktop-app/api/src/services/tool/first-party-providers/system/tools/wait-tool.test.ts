@@ -53,14 +53,42 @@ describe('WaitTool', () => {
     expect(firstText).toContain('[USER MESSAGE] hello');
   });
 
+  it('includes authenticated agent coordination in provider-visible text', async () => {
+    const pending = container.resolve(PendingUserMessageService);
+    pending.queue('session-agent-message', 'Transfer the final proof into the manager session.', {
+      source: 'agent_coordination',
+    });
+
+    const result = await new WaitTool().execute({ seconds: 30 }, {
+      sessionId: 'session-agent-message',
+      agentId: 'agent-1',
+    } as any);
+
+    expect(result.isError).toBe(false);
+    expect(result._meta?.x_aglit_user_msg).toBeUndefined();
+    expect(result._meta?.x_aglit_agent_messages).toEqual([
+      'Transfer the final proof into the manager session.',
+    ]);
+    expect(result._meta?.result).toMatchObject({
+      interruptedByAgentMessage: true,
+      mode: 'coordination_message',
+      statusLabel: 'New message received',
+    });
+    expect((result as any).content?.[0]).toMatchObject({ type: 'text' });
+    expect((result as any).content?.[0]?.text).toContain('[INTERNAL UPDATES]');
+    expect((result as any).content?.[0]?.text).toContain(
+      'Transfer the final proof into the manager session.'
+    );
+  });
+
   it('describes a completed mailbox wait without exposing internal instructions', async () => {
     const pending = container.resolve(PendingUserMessageService);
     const wait = jest.spyOn(pending, 'waitForMessage').mockResolvedValueOnce(null);
     try {
-      const result = await new WaitTool().execute(
-        { seconds: 1 },
-        { sessionId: 'empty-mailbox', agentId: 'agent-1' } as any
-      );
+      const result = await new WaitTool().execute({ seconds: 1 }, {
+        sessionId: 'empty-mailbox',
+        agentId: 'agent-1',
+      } as any);
       expect(result._meta?.result).toMatchObject({
         statusLabel: 'No new messages',
         statusDetail: expect.stringContaining('The assistant can continue.'),
