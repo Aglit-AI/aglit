@@ -2,9 +2,75 @@ import {
   collapseTerminalStreamsToLatest,
   getCompactPublicCollapsedStreams,
   getSessionFileActivityCollapsedStreams,
+  getVisibleCollapsedStreams,
   resolveCollapsedPreviewClickAction,
+  resolveStreamCreationTimestamp,
   shouldMountCollapsedPreviewActivityDialog,
 } from './useLiveStreamUIHelpers';
+import { buildSessionFileActivityStream } from '../live-stream/sessionFileActivityStream';
+
+describe('stream thumbnail creation ordering', () => {
+  it('ignores later tool updates when resolving creation time', () => {
+    expect(
+      resolveStreamCreationTimestamp({
+        createdAt: 100,
+        timestamp: 900,
+        updatedAt: 1_000,
+        latestAnnotationTimestamp: 1_100,
+      } as any)
+    ).toBe(100);
+  });
+
+  it('preserves newest-created input order without promoting desktop', () => {
+    const browser = {
+      streamId: 'browser-new',
+      appId: 'browser',
+      createdAt: 300,
+      status: 'running',
+    } as any;
+    const desktop = {
+      streamId: 'desktop-old',
+      appId: 'desktop',
+      createdAt: 100,
+      status: 'running',
+    } as any;
+
+    expect(
+      getVisibleCollapsedStreams({
+        orderedStreams: [browser, desktop],
+        isPublicLayout: true,
+        suppressPublicStreamPane: true,
+        shouldRenderPublicSplitLayout: false,
+        livePublicPaneStream: null,
+      }).map(stream => stream.streamId)
+    ).toEqual(['browser-new', 'desktop-old']);
+  });
+
+  it('keeps the Files aggregate anchored to its first file stream', () => {
+    const aggregate = buildSessionFileActivityStream('session-1', [
+      {
+        streamId: 'file-new',
+        sessionId: 'session-1',
+        appId: 'file',
+        createdAt: 300,
+        timestamp: 500,
+        frames: [{ type: 'file', operation: 'update', summary: 'new', after: '', timestamp: 500 }],
+      } as any,
+      {
+        streamId: 'file-first',
+        sessionId: 'session-1',
+        appId: 'file',
+        createdAt: 100,
+        timestamp: 100,
+        frames: [
+          { type: 'file', operation: 'create', summary: 'first', after: '', timestamp: 100 },
+        ],
+      } as any,
+    ]);
+
+    expect(aggregate?.createdAt).toBe(100);
+  });
+});
 
 describe('collapseTerminalStreamsToLatest', () => {
   it('keeps the newest terminal card while preserving non-terminal streams', () => {
@@ -135,5 +201,14 @@ describe('getCompactPublicCollapsedStreams', () => {
     expect(getCompactPublicCollapsedStreams([browserStream, filesStream], [filesStream])).toEqual([
       filesStream,
     ]);
+  });
+
+  it('orders compact desktop and files thumbnails by creation time', () => {
+    const olderDesktop = { ...desktopStream, createdAt: 100 };
+    const newerFiles = { ...filesStream, createdAt: 200 };
+
+    expect(
+      getCompactPublicCollapsedStreams([newerFiles, olderDesktop, browserStream], [newerFiles])
+    ).toEqual([newerFiles, olderDesktop]);
   });
 });

@@ -9,10 +9,11 @@ import {
   isStreamRunning,
   isTerminalStream,
 } from '../../../stores/liveStreamStore';
+import { collapseSessionFileActivityStreams } from '../live-stream/sessionFileActivityStream';
 import {
-  collapseSessionFileActivityStreams,
-  isSessionFileActivityStream,
-} from '../live-stream/sessionFileActivityStream';
+  compareStreamCreationDesc,
+  resolveStreamCreationTimestamp,
+} from './useLiveStreamUIHelpers';
 
 const EMPTY_PARTICIPANT_SESSIONS: readonly string[] = [];
 
@@ -56,7 +57,9 @@ export const filterPublicStreamsForSession = (
   handoffSessionId?: string | null,
   participantSessionIds: readonly string[] = []
 ): LiveStream[] =>
-  streams.filter(stream => publicStreamMatchesSession(stream, sessionId, handoffSessionId, participantSessionIds));
+  streams.filter(stream =>
+    publicStreamMatchesSession(stream, sessionId, handoffSessionId, participantSessionIds)
+  );
 
 export const mergeLiveStreamsWithRetainedVisuals = (
   currentStreams: LiveStream[],
@@ -126,7 +129,12 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
 
   const matchesRetainedPublicStreamSession = useCallback(
     (stream: LiveStream): boolean =>
-      publicStreamMatchesSession(stream, retainedPublicStreamSessionId, handoffStreamSessionId, participantSessionIds),
+      publicStreamMatchesSession(
+        stream,
+        retainedPublicStreamSessionId,
+        handoffStreamSessionId,
+        participantSessionIds
+      ),
     [handoffStreamSessionId, retainedPublicStreamSessionId, participantSessionIds]
   );
 
@@ -191,13 +199,15 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       ? filterPublicStreamsForSession(
           storeLiveStreams,
           retainedPublicStreamSessionId,
-          handoffStreamSessionId, participantSessionIds
+          handoffStreamSessionId,
+          participantSessionIds
         )
       : storeLiveStreams;
     const retainedVisualStreams = filterPublicStreamsForSession(
       retainedPublicStreams,
       retainedPublicStreamSessionId,
-      handoffStreamSessionId, participantSessionIds
+      handoffStreamSessionId,
+      participantSessionIds
     );
     const explicitlyInactive =
       storeSessionEnded ||
@@ -421,27 +431,17 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
         (candidateFrames > 0 && existingFrames === 0) ||
         (candidateFrames === existingFrames && candidateRecency > existingRecency);
       if (preferCandidate) {
-        normalizedStreams[existingIndex] = stream;
+        normalizedStreams[existingIndex] = {
+          ...stream,
+          createdAt: Math.min(
+            resolveStreamCreationTimestamp(existingStream),
+            resolveStreamCreationTimestamp(stream)
+          ),
+        };
       }
     });
 
-    const sortedStreams = normalizedStreams.sort(
-      (a, b) => resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a)
-    );
-    const desktopStreams = sortedStreams.filter(isDesktopStream);
-    const prioritizedStreams =
-      desktopStreams.length === 0
-        ? sortedStreams
-        : [...desktopStreams, ...sortedStreams.filter(stream => !isDesktopStream(stream))];
-    const collapsedStreams = collapseSessionFileActivityStreams(prioritizedStreams);
-    const fileActivityStreams = collapsedStreams.filter(isSessionFileActivityStream);
-    if (fileActivityStreams.length === 0) {
-      return collapsedStreams;
-    }
-    return [
-      ...fileActivityStreams,
-      ...collapsedStreams.filter(stream => !isSessionFileActivityStream(stream)),
-    ];
+    return collapseSessionFileActivityStreams(normalizedStreams).sort(compareStreamCreationDesc);
   }, [liveStreams, resolveStreamEntryRecency]);
 
   const visualStreams = useMemo(() => {

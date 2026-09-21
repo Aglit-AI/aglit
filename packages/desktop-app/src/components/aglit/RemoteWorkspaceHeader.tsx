@@ -237,6 +237,7 @@ export function RemoteWorkspaceHeader({
           agentId={agentConfigTarget.agentId}
           agentName={agentConfigTarget.agentName ?? undefined}
           initialAgentConfig={agentConfigTarget.initialAgentConfig ?? null}
+          equipmentDevices={agentConfigTarget.device ? [agentConfigTarget.device] : []}
         />
       ) : null}
     </>

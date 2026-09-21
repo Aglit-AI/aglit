@@ -49,6 +49,7 @@ interface RemoteWorkspaceDeviceSelectorProps {
     agentId: string;
     agentName: string;
     workspace: AglitWorkspace;
+    device?: RemoteHeaderDeviceOption;
   }) => void;
 }
 
@@ -1428,6 +1429,7 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
                                 agentId: option.agentId,
                                 agentName: option.label,
                                 workspace,
+                                device,
                               });
                             }}
                             className={`absolute top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
@@ -1845,6 +1847,7 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
                                     agentId: workspace.primaryAssistantAgentId,
                                     agentName: toWorkspaceEmployeeName(workspace),
                                     workspace,
+                                    device: selectedDevice,
                                   });
                                 }}
                                 className="absolute right-2 top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"

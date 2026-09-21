@@ -109,6 +109,15 @@ describe('AgentMemoryDialog', () => {
             desktopAppProfileId: 'apps-profile',
           },
         }}
+        equipmentDevices={[
+          {
+            deviceId: 'atlas-mac',
+            deviceName: "Atlas's MacBook Pro",
+            platform: 'mac',
+            registrationType: 'personal',
+            isHealthy: true,
+          },
+        ]}
       />
     );
 
@@ -118,11 +127,16 @@ describe('AgentMemoryDialog', () => {
         screen.getByText('Always explain the deployment risk before changing production.')
       ).toBeTruthy();
     });
+    fireEvent.click(screen.getByRole('button', { name: 'Access' }));
     expect(screen.getByText('https://app.aglit.ai')).toBeTruthy();
     expect(screen.getByText('/Users/admin/Projects/aglit-ai')).toBeTruthy();
     expect(screen.getByText('com.apple.Safari')).toBeTruthy();
     expect(screen.getByText('p1_desktop')).toBeTruthy();
     expect(screen.getByText('p1_iphone')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Equipment' }));
+    expect(screen.getByText("Atlas's MacBook Pro")).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Passwords' }));
+    expect(screen.getByText('Available')).toBeTruthy();
 
     await waitFor(() => {
       expect(screen.getByText('remote tool unavailable')).toBeTruthy();
@@ -133,7 +147,7 @@ describe('AgentMemoryDialog', () => {
     );
   });
 
-  it('shows the refined sections with live energy and clickable design artifacts', async () => {
+  it('shows refined access, equipment, energy, and approval sections', async () => {
     executeToolMock.mockImplementation(async (request: any): Promise<any> => {
       if (request.toolName === 'p1_agent' && request.args.action === 'get') {
         return {
@@ -144,6 +158,7 @@ describe('AgentMemoryDialog', () => {
               name: 'Lucas',
               systemPrompt: 'Guide the user across Aglit.',
               toolIds: ['p1_desktop', 'p1_iphone'],
+              enableAutopilotByDefault: true,
               equipment: ['MacBook Pro', 'Browser profile'],
               designArtifacts: [
                 {
@@ -191,7 +206,23 @@ describe('AgentMemoryDialog', () => {
       return { success: false, error: 'optional data unavailable' };
     });
 
-    render(<AgentMemoryDialog isOpen onClose={jest.fn()} agentId="root-agent" agentName="Lucas" />);
+    render(
+      <AgentMemoryDialog
+        isOpen
+        onClose={jest.fn()}
+        agentId="root-agent"
+        agentName="Lucas"
+        equipmentDevices={[
+          {
+            deviceId: 'lucas-mac',
+            deviceName: 'MacBook Pro',
+            platform: 'mac',
+            registrationType: 'managed',
+            isHealthy: true,
+          },
+        ]}
+      />
+    );
 
     const dialog = screen.getByRole('dialog', { name: 'Agent Settings' });
     expect(dialog.getAttribute('data-fullscreen-on-compact')).toBe('false');
@@ -215,10 +246,9 @@ describe('AgentMemoryDialog', () => {
     expect(screen.getByText('Desktop applications')).toBeTruthy();
     expect(screen.getByText('Enabled capabilities')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Designs' }));
-    expect(screen.getByRole('button', { name: /Architecture/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Agent flow/ }));
-    expect(screen.getByText(/Agent --> Access/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Designs' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Approval Settings' }));
+    expect(screen.getByText('Autopilot')).toBeTruthy();
   });
 
   it('scopes a Team Energy timeout to the Team Energy tab', async () => {
@@ -254,7 +284,7 @@ describe('AgentMemoryDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Team Energy' }));
     expect(await screen.findByText('Team Energy is temporarily unavailable.')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'System' }));
+    fireEvent.click(screen.getByRole('button', { name: 'System Prompt' }));
     expect(screen.queryByText('Team Energy is temporarily unavailable.')).toBeNull();
   });
 

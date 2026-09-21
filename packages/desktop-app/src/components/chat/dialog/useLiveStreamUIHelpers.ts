@@ -96,6 +96,28 @@ export const resolveStreamEntryRecency = (entry: LiveStream): number => {
 export const compareStreamRecencyDesc = (a: LiveStream, b: LiveStream): number =>
   resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a);
 
+/**
+ * Stable thumbnail ordering timestamp. Unlike activity recency, this deliberately ignores
+ * updatedAt and latestAnnotationTimestamp so tool activity cannot move an existing card.
+ */
+export const resolveStreamCreationTimestamp = (entry: LiveStream): number => {
+  if (typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)) {
+    return entry.createdAt;
+  }
+  const candidates = [
+    entry.timestamp,
+    entry.frames?.[0]?.timestamp,
+    entry.annotations?.[0]?.timestamp,
+  ].filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  if (candidates.length > 0) {
+    return Math.min(...candidates);
+  }
+  return 0;
+};
+
+export const compareStreamCreationDesc = (a: LiveStream, b: LiveStream): number =>
+  resolveStreamCreationTimestamp(b) - resolveStreamCreationTimestamp(a);
+
 const hasRenderablePreviewContent = (stream: LiveStream | null | undefined): boolean =>
   Boolean(
     stream &&
@@ -448,15 +470,7 @@ export function getVisibleCollapsedStreams({
     seenUrlKeys.add(key);
     return true;
   });
-  return collapseTerminalStreamsToLatest(
-    dedupedStreams
-      .map((stream, index) => ({ stream, index }))
-      .sort((a, b) => {
-        const desktopDelta = Number(isDesktopStream(b.stream)) - Number(isDesktopStream(a.stream));
-        return desktopDelta || a.index - b.index;
-      })
-      .map(entry => entry.stream)
-  );
+  return collapseTerminalStreamsToLatest(dedupedStreams);
 }
 
 /** Keep terminal navigation compact while retaining every terminal in the detail dialog. */
@@ -539,9 +553,9 @@ export function getCompactPublicCollapsedStreams(
     orderedStreams.find(stream => isRunningDesktopLiveStream(stream)) ??
     orderedStreams.find(stream => isDesktopStream(stream) && canRenderInLiveStreamSurface(stream));
   if (!desktop || files.some(stream => stream.streamId === desktop.streamId)) {
-    return files;
+    return files.sort(compareStreamCreationDesc);
   }
-  return [desktop, ...files];
+  return [desktop, ...files].sort(compareStreamCreationDesc);
 }
 
 export function shouldShowCollapsedStreamPreviews({

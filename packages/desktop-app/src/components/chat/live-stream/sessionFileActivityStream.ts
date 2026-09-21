@@ -1,10 +1,6 @@
 import type { FileFrame, LiveStream } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import {
-  getFileFrames,
-  getVisualFrames,
-  isFileStream,
-} from '../../../stores/liveStreamStore';
+import { getFileFrames, getVisualFrames, isFileStream } from '../../../stores/liveStreamStore';
 
 export const SESSION_FILE_ACTIVITY_STREAM_ID_PREFIX = 'session-file-activity:';
 
@@ -172,7 +168,9 @@ export const isTerminalFileActivityStream = (stream: LiveStream): boolean => {
   });
 };
 const isFileActivityStreamSource = (stream: LiveStream): boolean =>
-  isFileStream(stream) && !isSessionFileActivityStream(stream) && !isTerminalFileActivityStream(stream);
+  isFileStream(stream) &&
+  !isSessionFileActivityStream(stream) &&
+  !isTerminalFileActivityStream(stream);
 
 export const getSessionFileActivityItems = (
   streams: LiveStream[],
@@ -270,6 +268,15 @@ export const buildSessionFileActivityStream = (
   }
   const latestItem = items[0];
   const anyRunning = items.some(item => item.stream.status === 'running');
+  const createdAt = Math.min(
+    ...items.map(item => {
+      const streamCreatedAt = item.stream.createdAt;
+      if (typeof streamCreatedAt === 'number' && Number.isFinite(streamCreatedAt)) {
+        return streamCreatedAt;
+      }
+      return item.stream.timestamp;
+    })
+  );
   return {
     ...latestItem.stream,
     streamId: createSessionFileActivityStreamId(sessionId),
@@ -281,6 +288,7 @@ export const buildSessionFileActivityStream = (
     windowName: `${items.length} file${items.length === 1 ? '' : 's'} in this session`,
     sessionId,
     status: anyRunning ? 'running' : (latestItem.stream.status ?? 'ended'),
+    createdAt,
     timestamp: latestItem.latestTimestamp,
     updatedAt: latestItem.latestTimestamp,
     frames: [],

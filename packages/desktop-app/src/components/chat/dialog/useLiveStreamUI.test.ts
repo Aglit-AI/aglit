@@ -522,7 +522,7 @@ describe('useLiveStreamUI helper logic', () => {
     });
 
     expect(withoutDesktop.map(stream => stream.streamId)).toEqual(['browser-1']);
-    expect(withDesktop.map(stream => stream.streamId)).toEqual(['display-1', 'browser-1']);
+    expect(withDesktop.map(stream => stream.streamId)).toEqual(['browser-1', 'display-1']);
   });
 
   it('uses a full-screen stream layout after a compact public thumbnail selection', () => {
@@ -779,7 +779,7 @@ describe('useLiveStreamUI helper logic', () => {
     expect(result.map(stream => stream.streamId)).toEqual(['web-app-1']);
   });
 
-  it('pins desktop stream thumbnails before other visible thumbnails', () => {
+  it('preserves creation order instead of pinning desktop thumbnails', () => {
     const browserStream = {
       streamId: 'browser-1',
       appId: 'com.google.Chrome',
@@ -805,7 +805,7 @@ describe('useLiveStreamUI helper logic', () => {
       livePublicPaneStream: null,
     });
 
-    expect(result.map(stream => stream.streamId)).toEqual(['display-1', 'browser-1']);
+    expect(result.map(stream => stream.streamId)).toEqual(['browser-1', 'display-1']);
   });
 
   it('does not duplicate stream previews above existing public text chats', () => {

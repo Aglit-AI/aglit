@@ -3203,6 +3203,7 @@ export const TasksPage = React.memo(function TasksPage() {
         openAgentConfigForTarget({
           agentId: workspaceAgentId,
           agentName: target.agentName,
+          device: target.device,
         });
       }}
     />

@@ -7328,6 +7328,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         openAgentConfigForTarget({
           agentId: workspaceAgentId,
           agentName: target.agentName,
+          device: target.device,
         });
       }}
     />

@@ -6,20 +6,20 @@ import type { AgentFact, AgentSecurityConfig } from '@aglit-ai/types';
 import {
   AppWindow,
   Bot,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  ExternalLink,
-  FileText,
   FolderOpen,
   Globe2,
   KeyRound,
   Laptop,
   Lightbulb,
+  LockKeyhole,
   Pencil,
   Pin,
   Plus,
-  Printer,
   Shield,
+  ShieldCheck,
   Smartphone,
   Trash2,
   UserPlus,
@@ -30,6 +30,7 @@ import {
 import { getApiUrl } from '../../../config/api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { Dialog } from '../../Dialog';
+import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector';
 import { SessionSecurityTab } from './SessionSecurityTab';
 import { useSessionProfiles } from './useSessionProfiles';
 
@@ -136,9 +137,10 @@ export type AgentMemoryTab =
   | 'memory'
   | 'skills'
   | 'equipment'
+  | 'passwords'
+  | 'approvals'
   | 'proposals'
   | 'facts'
-  | 'designs'
   | 'security'
   | 'mishearings';
 
@@ -235,23 +237,9 @@ interface AgentConfigData {
   devices?: unknown;
   equipment?: unknown;
   deviceAccess?: unknown;
-  designArtifacts?: Array<{
-    id: string;
-    title: string;
-    description?: string;
-    kind: 'document' | 'diagram';
-    url?: string;
-    content?: string;
-  }>;
   securityConfig?: AgentSecurityConfig;
   securityProfileId?: string;
-}
-
-interface EquipmentItem {
-  id: string;
-  label: string;
-  detail: string;
-  icon: React.ReactNode;
+  enableAutopilotByDefault?: boolean;
 }
 
 interface TeamEnergyWindowSummary {
@@ -281,33 +269,13 @@ const formatAccessList = (values: unknown, fallback: string): string[] => {
   return normalized.length > 0 ? normalized : [fallback];
 };
 
-const stringifyEquipmentValue = (value: unknown): string | null => {
-  if (typeof value === 'string') return value.trim() || null;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (!value || typeof value !== 'object') return null;
-  const record = value as Record<string, unknown>;
-  const label =
-    record.displayName ??
-    record.name ??
-    record.label ??
-    record.deviceName ??
-    record.id ??
-    record.deviceId ??
-    null;
-  return typeof label === 'string' && label.trim() ? label.trim() : null;
-};
-
-const isPhysicalDeviceLabel = (label: string): boolean =>
-  /(macbook|\bmac\b|imac|mac mini|iphone|ipad|android|phone|tablet|windows|\bpc\b|printer|camera|headset|display|television|\btv\b)/i.test(
-    label
-  );
-
 interface AgentMemoryDialogProps {
   isOpen: boolean;
   onClose: () => void;
   agentId: string;
   agentName?: string;
   initialAgentConfig?: AgentConfigData | null;
+  equipmentDevices?: readonly RemoteHeaderDeviceOption[];
 }
 
 export const AgentMemoryDialog = memo(function AgentMemoryDialog({
@@ -316,6 +284,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   agentId,
   agentName,
   initialAgentConfig = null,
+  equipmentDevices = [],
 }: AgentMemoryDialogProps) {
   const { t } = useTypedTranslation();
   const [activeTab, setActiveTab] = useState<AgentMemoryTab>('overview');
@@ -329,7 +298,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   const [error, setError] = useState<string | null>(null);
   const [teamEnergy, setTeamEnergy] = useState<TeamEnergySummary | null>(null);
   const [teamEnergyError, setTeamEnergyError] = useState<string | null>(null);
-  const [selectedDesignId, setSelectedDesignId] = useState<string | null>(null);
   const [learningProposals, setLearningProposals] = useState<LearningProposalsFile | null>(null);
   const [loadingProposals, setLoadingProposals] = useState(false);
   const [proposalsError, setProposalsError] = useState<string | null>(null);
@@ -346,7 +314,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       devices: previous?.devices ?? initialAgentConfig.devices,
       equipment: previous?.equipment ?? initialAgentConfig.equipment,
       deviceAccess: previous?.deviceAccess ?? initialAgentConfig.deviceAccess,
-      designArtifacts: previous?.designArtifacts ?? initialAgentConfig.designArtifacts,
     }));
     setMemoryEnabled(initialAgentConfig.memoryEnabled ?? true);
   }, [initialAgentConfig, isOpen]);
@@ -1054,83 +1021,17 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       .sort();
   }, [agentConfig?.permissions]);
 
-  const equipmentItems = useMemo<EquipmentItem[]>(() => {
-    const items = new Map<string, EquipmentItem>();
-    const addItem = (item: EquipmentItem) => {
-      const key = item.id.trim().toLowerCase();
-      if (!key || items.has(key)) return;
-      items.set(key, item);
-    };
-
-    const addExplicitValues = (source: unknown, sourceLabel: string) => {
-      const values = Array.isArray(source)
-        ? source
-        : source && typeof source === 'object'
-          ? Object.values(source as Record<string, unknown>)
-          : [];
-      for (const [index, value] of values.entries()) {
-        const label = stringifyEquipmentValue(value);
-        if (!label || !isPhysicalDeviceLabel(label)) continue;
-        addItem({
-          id: `${sourceLabel}-${label}-${index}`,
-          label,
-          detail: 'Physical device',
-          icon: /iphone|ipad|android|phone|tablet/i.test(label) ? (
-            <Smartphone className="h-3.5 w-3.5" />
-          ) : (
-            <Laptop className="h-3.5 w-3.5" />
-          ),
-        });
-      }
-    };
-
-    addExplicitValues(agentConfig?.equipment, 'Configured equipment');
-    addExplicitValues(agentConfig?.devices, 'Configured device');
-    addExplicitValues(agentConfig?.deviceAccess, 'Device access');
-
-    const hasTool = (patterns: RegExp[]) =>
-      toolIds.some(toolId => patterns.some(rx => rx.test(toolId)));
-    if (hasTool([/^p1_desktop\b/, /desktop/i, /computer/i])) {
-      addItem({
-        id: 'desktop',
-        label: 'MacBook or desktop computer',
-        detail: 'Physical desktop device access',
-        icon: <Laptop className="h-3.5 w-3.5" />,
-      });
-    }
-    if (hasTool([/^p1_iphone\b/, /iphone/i, /mobile/i, /ios/i])) {
-      addItem({
-        id: 'iphone',
-        label: 'iPhone',
-        detail: 'Physical iPhone device access',
-        icon: <Smartphone className="h-3.5 w-3.5" />,
-      });
-    }
-    if (hasTool([/printer/i, /print/i])) {
-      addItem({
-        id: 'printer',
-        label: 'Printer',
-        detail: 'Printer tools enabled',
-        icon: <Printer className="h-3.5 w-3.5" />,
-      });
-    }
-    if (hasTool([/bambu/i, /3d.?printer/i])) {
-      addItem({
-        id: '3d-printer',
-        label: '3D printer',
-        detail: 'Physical 3D printer access',
-        icon: <Wrench className="h-3.5 w-3.5" />,
-      });
-    }
-
-    return Array.from(items.values());
-  }, [
-    agentConfig?.deviceAccess,
-    agentConfig?.devices,
-    agentConfig?.equipment,
-    agentConfig?.securityConfig,
-    toolIds,
-  ]);
+  const equipmentItems = useMemo(
+    () =>
+      Array.from(
+        new Map(
+          equipmentDevices
+            .filter(device => device.deviceId?.trim())
+            .map(device => [device.deviceId.trim(), device] as const)
+        ).values()
+      ),
+    [equipmentDevices]
+  );
 
   const emptyToolsById = useMemo(() => new Map<string, { id?: string; name: string }>(), []);
   const { sessionProfileIds, fetchedProfiles } = useSessionProfiles({
@@ -1192,108 +1093,40 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   );
 
   const tabs: { id: AgentMemoryTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'overview', label: 'System', icon: <Bot className="h-3.5 w-3.5" /> },
+    { id: 'overview', label: 'System Prompt', icon: <Bot className="h-3.5 w-3.5" /> },
+    { id: 'security', label: 'Access', icon: <Shield className="h-3.5 w-3.5" /> },
+    { id: 'passwords', label: 'Passwords', icon: <KeyRound className="h-3.5 w-3.5" /> },
+    { id: 'approvals', label: 'Approval Settings', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
+    { id: 'equipment', label: 'Equipment', icon: <Laptop className="h-3.5 w-3.5" /> },
     { id: 'team', label: 'Team Energy', icon: <Zap className="h-3.5 w-3.5" /> },
     { id: 'memory', label: 'Memory', icon: <Lightbulb className="h-3.5 w-3.5" /> },
     { id: 'skills', label: 'Skills & CUJs', icon: <Wrench className="h-3.5 w-3.5" /> },
-    { id: 'equipment', label: 'Equipment', icon: <Laptop className="h-3.5 w-3.5" /> },
     { id: 'facts', label: 'Facts', icon: <Pin className="h-3.5 w-3.5" /> },
-    { id: 'designs', label: 'Designs', icon: <FileText className="h-3.5 w-3.5" /> },
-    { id: 'security', label: 'Access', icon: <Shield className="h-3.5 w-3.5" /> },
   ];
 
   const renderOverviewTab = () => (
-    <div className="space-y-3">
-      <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
-          System prompt
+    <div className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-5">
+      <div className="flex items-center gap-3 border-b border-neutral-100 pb-4">
+        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-100 text-neutral-700">
+          <Bot className="h-5 w-5" />
+        </span>
+        <div>
+          <div className="text-sm font-semibold text-neutral-950">System prompt</div>
+          <p className="mt-0.5 text-[11px] text-neutral-500">
+            Core instructions used for every conversation with this agent.
+          </p>
         </div>
+      </div>
+      <div className="pt-4">
         {systemInstructions ? (
-          <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap rounded-md border border-neutral-200/70 bg-neutral-50/60 p-3 text-[11px] leading-5 text-neutral-900">
+          <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-xl bg-neutral-50 p-4 font-sans text-xs leading-5 text-neutral-800">
             {systemInstructions}
           </pre>
         ) : loading ? (
-          <p className="mt-2 text-xs text-neutral-500">Loading agent instructions...</p>
+          <p className="text-xs text-neutral-500">Loading agent instructions...</p>
         ) : (
-          <p className="mt-2 text-xs text-neutral-500">No custom system instructions found.</p>
+          <p className="text-xs text-neutral-500">No custom system instructions found.</p>
         )}
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-3">
-        {[
-          { label: 'Websites', values: websiteAccessList },
-          { label: 'Folders', values: folderAccessList },
-          { label: 'Apps', values: appAccessList },
-        ].map(section => (
-          <div
-            key={section.label}
-            className="rounded-lg border border-neutral-200/70 bg-white/70 p-3"
-          >
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
-              {section.label}
-            </div>
-            <ul className="mt-2 space-y-1 text-xs text-neutral-700">
-              {section.values.slice(0, 5).map(value => (
-                <li key={value} className="truncate">
-                  {value}
-                </li>
-              ))}
-              {section.values.length > 5 ? (
-                <li className="text-neutral-500">+{section.values.length - 5} more</li>
-              ) : null}
-            </ul>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
-            Memory state
-          </div>
-          <dl className="mt-2 space-y-1 text-xs text-neutral-700">
-            <div className="flex justify-between gap-3">
-              <dt className="text-neutral-500">General memory</dt>
-              <dd>{memories?.overall?.text ? 'Present' : 'Empty'}</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-neutral-500">App scopes</dt>
-              <dd>{Object.keys(memories?.apps ?? {}).length}</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-neutral-500">Website scopes</dt>
-              <dd>{Object.keys(memories?.websites ?? {}).length}</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-neutral-500">Facts</dt>
-              <dd>{facts.length}</dd>
-            </div>
-          </dl>
-        </div>
-        <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
-            Tool access
-          </div>
-          {toolIds.length > 0 ? (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {toolIds.slice(0, 18).map(toolId => (
-                <span
-                  key={toolId}
-                  className="rounded-full border border-neutral-200/60 bg-neutral-100/60 px-2 py-0.5 text-[10px] text-neutral-700"
-                >
-                  {toolId}
-                </span>
-              ))}
-              {toolIds.length > 18 ? (
-                <span className="rounded-full border border-neutral-200/60 px-2 py-0.5 text-[10px] text-neutral-500">
-                  +{toolIds.length - 18}
-                </span>
-              ) : null}
-            </div>
-          ) : (
-            <p className="mt-2 text-xs text-neutral-500">No explicit tool list exposed.</p>
-          )}
-        </div>
       </div>
     </div>
   );
@@ -1377,46 +1210,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       </div>
     );
   };
-
-  const renderDesignsTab = () => (
-    <div className="space-y-3">
-      <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
-          Repo-backed design sources
-        </div>
-        <div className="mt-2 space-y-2 text-xs text-neutral-700">
-          <div className="rounded-md border border-neutral-200/60 bg-neutral-50/40 p-2">
-            <div className="font-semibold text-neutral-950">PRD.md</div>
-            <div className="mt-1 text-neutral-500">
-              Primary product requirements document for canary expectations and feature proof.
-            </div>
-          </div>
-          <div className="rounded-md border border-neutral-200/60 bg-neutral-50/40 p-2">
-            <div className="font-semibold text-neutral-950">architecture.md</div>
-            <div className="mt-1 text-neutral-500">
-              Repo architecture notes. Agent-maintained notes should point back here when they
-              describe durable product architecture.
-            </div>
-          </div>
-        </div>
-      </div>
-      <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
-          Agent config data flow
-        </div>
-        <pre className="mt-2 overflow-auto rounded-md border border-neutral-200/70 bg-neutral-50/60 p-3 text-[11px] leading-5 text-neutral-700">
-          {`mermaid
-flowchart LR
-  Task[Task run] --> Agent[Agent config]
-  Agent --> Prompt[System instructions]
-  Agent --> Memory[Global and scoped learnings]
-  Agent --> Access[Permissions and masked secrets]
-  Agent --> Designs[Repo-backed PRD and architecture notes]
-  Designs --> User[Agent settings dialog]`}
-        </pre>
-      </div>
-    </div>
-  );
 
   const renderSecurityTab = () => (
     <div className="space-y-3">
@@ -1540,71 +1333,6 @@ flowchart LR
     );
   };
 
-  const renderDesignsTabV2 = () => {
-    const artifacts = agentConfig?.designArtifacts ?? [];
-    const selectedArtifact = artifacts.find(artifact => artifact.id === selectedDesignId) ?? null;
-    const handleOpenArtifact = (artifact: (typeof artifacts)[number]) => {
-      if (artifact.kind === 'diagram' && artifact.content) {
-        setSelectedDesignId(current => (current === artifact.id ? null : artifact.id));
-        return;
-      }
-      if (!artifact.url) return;
-      if (window.electronAPI?.openExternal) {
-        void window.electronAPI.openExternal(artifact.url);
-      } else {
-        window.open(artifact.url, '_blank', 'noopener,noreferrer');
-      }
-    };
-
-    return (
-      <div className="space-y-3">
-        {artifacts.length > 0 ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            {artifacts.map(artifact => (
-              <button
-                key={artifact.id}
-                type="button"
-                onClick={() => handleOpenArtifact(artifact)}
-                className="group rounded-xl border border-neutral-200/80 bg-white/75 p-3.5 text-left transition hover:border-sky-400/40 hover:bg-white"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-sky-400/15 bg-sky-400/10 text-sky-300">
-                    <FileText className="h-4 w-4" />
-                  </span>
-                  <ExternalLink className="h-3.5 w-3.5 text-neutral-500 transition group-hover:text-sky-600" />
-                </div>
-                <div className="mt-3 text-xs font-semibold text-neutral-950">{artifact.title}</div>
-                {artifact.description ? (
-                  <p className="mt-1 text-[11px] leading-4 text-neutral-600">
-                    {artifact.description}
-                  </p>
-                ) : null}
-                <div className="mt-3 text-[10px] font-medium uppercase tracking-wide text-sky-300/80">
-                  {artifact.kind === 'diagram' ? 'View diagram' : 'Open document'}
-                </div>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="rounded-xl border border-dashed border-neutral-200/80 bg-neutral-50/40 px-4 py-6 text-center text-xs text-neutral-600">
-            No design documents or diagrams are configured for this agent.
-          </div>
-        )}
-
-        {selectedArtifact?.content ? (
-          <div className="rounded-xl border border-sky-400/20 bg-neutral-50/70 p-3">
-            <div className="text-[11px] font-semibold text-neutral-900">
-              {selectedArtifact.title}
-            </div>
-            <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-[11px] leading-5 text-neutral-700">
-              {selectedArtifact.content}
-            </pre>
-          </div>
-        ) : null}
-      </div>
-    );
-  };
-
   const renderSecurityTabV2 = () => {
     const accessSections = [
       {
@@ -1612,112 +1340,89 @@ flowchart LR
         description: 'Browser destinations',
         values: websiteAccessList,
         icon: <Globe2 className="h-4 w-4" />,
-        accent: 'text-sky-300 bg-sky-400/10 border-sky-400/15',
+        accent: 'bg-sky-50 text-sky-700',
       },
       {
         label: 'Apps',
         description: 'Desktop applications',
         values: appAccessList,
         icon: <AppWindow className="h-4 w-4" />,
-        accent: 'text-violet-300 bg-violet-400/10 border-violet-400/15',
+        accent: 'bg-violet-50 text-violet-700',
       },
       {
         label: 'Folders',
         description: 'Readable or writable locations',
         values: folderAccessList,
         icon: <FolderOpen className="h-4 w-4" />,
-        accent: 'text-emerald-300 bg-emerald-400/10 border-emerald-400/15',
+        accent: 'bg-emerald-50 text-emerald-700',
       },
       {
         label: 'Tools',
         description: 'Enabled capabilities',
         values: toolIds.length > 0 ? toolIds : ['No explicit tools exposed.'],
         icon: <Wrench className="h-4 w-4" />,
-        accent: 'text-amber-300 bg-amber-400/10 border-amber-400/15',
+        accent: 'bg-amber-50 text-amber-700',
       },
     ];
 
     return (
-      <div className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2">
+      <div className="space-y-4">
+        <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
           {accessSections.map(section => (
             <div
               key={section.label}
-              className="rounded-xl border border-neutral-200/80 bg-white/75 p-3.5"
+              className="border-b border-neutral-100 p-4 last:border-b-0 sm:p-5"
             >
-              <div className="flex items-center gap-3">
+              <div className="flex items-start gap-3">
                 <span
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${section.accent}`}
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${section.accent}`}
                 >
                   {section.icon}
                 </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-neutral-950">{section.label}</span>
-                    <span className="rounded-full bg-neutral-100 px-1.5 py-0.5 text-[9px] text-neutral-600">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-sm font-semibold text-neutral-950">{section.label}</span>
+                    <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-600">
                       {section.values.length}
                     </span>
                   </div>
-                  <p className="text-[10px] text-neutral-500">{section.description}</p>
+                  <p className="mt-0.5 text-[11px] text-neutral-500">{section.description}</p>
+                  <div className="mt-3 overflow-hidden rounded-xl border border-neutral-100 bg-neutral-50/70">
+                    {section.values.map(value => (
+                      <div
+                        key={value}
+                        className="flex min-w-0 items-center gap-2 border-b border-neutral-100 px-3 py-2.5 last:border-b-0"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                        <span className="min-w-0 break-all text-[11px] leading-4 text-neutral-700">
+                          {value}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {section.values.slice(0, 12).map(value => (
-                  <span
-                    key={value}
-                    title={value}
-                    className="max-w-full truncate rounded-full border border-neutral-200/70 bg-neutral-50/60 px-2 py-1 text-[10px] text-neutral-700"
-                  >
-                    {value}
-                  </span>
-                ))}
-                {section.values.length > 12 ? (
-                  <span className="rounded-full border border-neutral-200/70 px-2 py-1 text-[10px] text-neutral-500">
-                    +{section.values.length - 12} more
-                  </span>
-                ) : null}
               </div>
             </div>
           ))}
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="rounded-xl border border-neutral-200/80 bg-neutral-50/45 p-3.5">
-            <div className="flex items-center gap-2 text-[11px] font-semibold text-neutral-700">
-              <Shield className="h-3.5 w-3.5 text-emerald-300" />
-              Permissions
-            </div>
-            {permissionsSummary.length > 0 ? (
-              <ul className="mt-2 space-y-1 text-[11px] text-neutral-600">
-                {permissionsSummary.map(item => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-2 text-[11px] text-neutral-500">
-                No additional structured permissions.
-              </p>
-            )}
+        <div className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center gap-2 text-[11px] font-semibold text-neutral-700">
+            <Shield className="h-3.5 w-3.5 text-emerald-600" />
+            Permissions
           </div>
-          <div className="rounded-xl border border-neutral-200/80 bg-neutral-50/45 p-3.5">
-            <div className="flex items-center gap-2 text-[11px] font-semibold text-neutral-700">
-              <KeyRound className="h-3.5 w-3.5 text-sky-300" />
-              Sensitive access
-            </div>
-            <p className="mt-2 text-[11px] leading-4 text-neutral-500">
-              Passwords, payment data, API keys, and other secrets stay masked in Agent Settings.
+          {permissionsSummary.length > 0 ? (
+            <ul className="mt-2 space-y-1 text-[11px] text-neutral-600">
+              {permissionsSummary.map(item => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-[11px] text-neutral-500">
+              No additional structured permissions.
             </p>
-          </div>
+          )}
         </div>
-
-        {riskInstructions ? (
-          <div className="rounded-xl border border-neutral-200/80 bg-neutral-50/45 p-3.5">
-            <div className="text-[11px] font-semibold text-neutral-700">Risk instructions</div>
-            <p className="mt-2 whitespace-pre-wrap text-[11px] leading-4 text-neutral-600">
-              {riskInstructions}
-            </p>
-          </div>
-        ) : null}
       </div>
     );
   };
@@ -2137,43 +1842,158 @@ flowchart LR
     );
   };
 
+  const renderPasswordsTab = () => {
+    const hasPasswordAccess = toolIds.includes('p1_passwords');
+    return (
+      <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
+        <div className="flex items-start gap-3 p-4 sm:p-5">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-700">
+            <LockKeyhole className="h-5 w-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-3">
+              <div className="text-sm font-semibold text-neutral-950">Managed passwords</div>
+              <span
+                className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+                  hasPasswordAccess
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-neutral-100 text-neutral-500'
+                }`}
+              >
+                {hasPasswordAccess ? 'Available' : 'No access'}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] leading-5 text-neutral-500">
+              {hasPasswordAccess
+                ? 'This agent can use all managed website credentials and device passcodes available on its assigned device.'
+                : 'The Passwords capability is not enabled for this agent.'}
+            </p>
+          </div>
+        </div>
+        {hasPasswordAccess ? (
+          <div className="border-t border-neutral-100 bg-neutral-50/60 px-4 py-3 sm:px-5">
+            <div className="flex items-center gap-2 text-[11px] text-neutral-600">
+              <KeyRound className="h-3.5 w-3.5" />
+              Secret values are always masked and are only retrieved during an expected sign-in.
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  const renderApprovalSettingsTab = () => {
+    const autopilotByDefault = agentConfig?.enableAutopilotByDefault === true;
+    return (
+      <div className="space-y-4">
+        <div className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-5">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-700">
+              <ShieldCheck className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-semibold text-neutral-950">Default approval mode</div>
+              <p className="mt-1 text-[11px] text-neutral-500">
+                Applied when a new conversation starts with this agent.
+              </p>
+              <div className="mt-4 flex items-center justify-between rounded-xl border border-neutral-100 bg-neutral-50 px-3 py-3">
+                <div>
+                  <div className="text-xs font-semibold text-neutral-900">
+                    {autopilotByDefault ? 'Autopilot' : 'Workspace default'}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-neutral-500">
+                    {autopilotByDefault
+                      ? 'Tools run without individual approval prompts.'
+                      : 'Uses the approval mode configured for the workspace.'}
+                  </div>
+                </div>
+                <span
+                  className={`h-2.5 w-2.5 rounded-full ${
+                    autopilotByDefault ? 'bg-emerald-500' : 'bg-neutral-400'
+                  }`}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+        {riskInstructions ? (
+          <div className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-5">
+            <div className="text-xs font-semibold text-neutral-950">Risk instructions</div>
+            <p className="mt-2 whitespace-pre-wrap text-[11px] leading-5 text-neutral-600">
+              {riskInstructions}
+            </p>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
   const renderEquipmentTab = () => (
     <div className="space-y-3">
-      <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
-          Equipment
-        </div>
-        <p className="mt-2 text-xs leading-5 text-neutral-700">
-          Devices and hardware surfaces this agent can use, based on configured device metadata,
-          security profiles, and enabled tools.
-        </p>
-      </div>
-
       {equipmentItems.length > 0 ? (
-        <div className="grid gap-2 sm:grid-cols-2">
-          {equipmentItems.map(item => (
-            <div key={item.id} className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
-              <div className="flex items-start gap-2">
-                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200/70 bg-neutral-50/60 text-neutral-900">
-                  {item.icon}
+        equipmentItems.map(device => {
+          const specs = [
+            device.specs?.marketingName ?? device.specs?.modelName ?? device.specs?.model,
+            device.specs?.osVersion,
+            device.specs?.memoryGb ? `${device.specs.memoryGb} GB memory` : null,
+            device.specs?.storageGb ? `${device.specs.storageGb} GB storage` : null,
+          ].filter((value): value is string => typeof value === 'string' && value.length > 0);
+          const attachedCount = Array.isArray(device.attachedDevices)
+            ? device.attachedDevices.length
+            : 0;
+          return (
+            <div
+              key={device.deviceId}
+              className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm"
+            >
+              <div className="flex items-start gap-3 p-4 sm:p-5">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-700">
+                  <Laptop className="h-5 w-5" />
                 </span>
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-semibold text-neutral-950">
-                    {item.label}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="truncate text-sm font-semibold text-neutral-950">
+                      {device.deviceName}
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        device.isHealthy === false
+                          ? 'bg-neutral-100 text-neutral-500'
+                          : 'bg-emerald-50 text-emerald-700'
+                      }`}
+                    >
+                      {device.isHealthy === false ? 'Offline' : 'Available'}
+                    </span>
                   </div>
-                  <div className="mt-1 break-words text-[11px] leading-4 text-neutral-600">
-                    {item.detail}
-                  </div>
+                  <p className="mt-1 text-[11px] capitalize text-neutral-500">
+                    {device.platform ?? 'computer'} · {device.registrationType ?? 'personal'}
+                  </p>
+                </div>
+              </div>
+              <div className="border-t border-neutral-100 bg-neutral-50/60 px-4 py-3 sm:px-5">
+                <div className="space-y-2 text-[11px] text-neutral-600">
+                  {specs.map(spec => (
+                    <div key={spec} className="flex items-center gap-2">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                      <span>{spec}</span>
+                    </div>
+                  ))}
+                  {attachedCount > 0 ? (
+                    <div className="flex items-center gap-2">
+                      <Smartphone className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                      <span>
+                        {attachedCount} attached device{attachedCount === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
               </div>
             </div>
-          ))}
-        </div>
+          );
+        })
       ) : (
-        <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3 text-xs leading-5 text-neutral-600">
-          No structured equipment metadata is exposed for this agent yet. Desktop, mobile, printer,
-          and other device access will appear here when the agent config or enabled tools provide
-          it.
+        <div className="rounded-2xl border border-dashed border-neutral-200 bg-neutral-50 px-5 py-8 text-center text-xs leading-5 text-neutral-500">
+          Open Agent Settings from the device dropdown to see this agent&apos;s assigned equipment.
         </div>
       )}
     </div>
@@ -2645,7 +2465,6 @@ flowchart LR
   // migrated to the refined tab implementations above. Reading the bindings keeps
   // strict builds honest without exposing the retired tabs in the UI.
   void renderTeamEnergyTab;
-  void renderDesignsTab;
   void renderSecurityTab;
   void renderProposalsTab;
   void renderMishearingsTab;
@@ -2722,8 +2541,9 @@ flowchart LR
             {activeTab === 'memory' && renderLearningsTab()}
             {activeTab === 'skills' && renderSkillsTab()}
             {activeTab === 'equipment' && renderEquipmentTab()}
+            {activeTab === 'passwords' && renderPasswordsTab()}
+            {activeTab === 'approvals' && renderApprovalSettingsTab()}
             {activeTab === 'facts' && renderFactsTab()}
-            {activeTab === 'designs' && renderDesignsTabV2()}
             {activeTab === 'security' && renderSecurityTabV2()}
           </div>
         </div>
