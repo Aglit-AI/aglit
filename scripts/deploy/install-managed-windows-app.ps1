@@ -734,7 +734,10 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     'managed-runtime-*',
     'managed-fast-*',
     'managed-resources-*',
-    'app-*.asar.new*'
+    'app-*.asar.new*',
+    'preserved-runtime-*',
+    'preserved-electron-main-*',
+    'aglit-*.tar*'
   )
   $staleManagedArtifacts = Get-ChildItem -LiteralPath $managedStagingDir -Force -ErrorAction SilentlyContinue |
     Where-Object {
@@ -2958,14 +2961,35 @@ const path = require('path');
         Where-Object { $_.Name -like '*.stage' } |
         ForEach-Object {
           Write-Output "Removing leftover Windows generation stage $($_.FullName)"
-          Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-DirectoryRobust -Path $_.FullName
         }
+
+      $protectedDeployRoots = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+      foreach ($protectedAppPath in @(
+        [string]$supervisorStatus.supervisor.process.appPath
+      ) + @($supervisorStatus.supervisor.generations.PSObject.Properties | ForEach-Object { [string]$_.Value.appPath })) {
+        if ([string]::IsNullOrWhiteSpace($protectedAppPath)) { continue }
+        $protectedRoot = [IO.Path]::GetFullPath((Split-Path -Parent $protectedAppPath)).TrimEnd('\')
+        if ($protectedRoot.StartsWith(([IO.Path]::GetFullPath($deploysRoot).TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) {
+          [void]$protectedDeployRoots.Add($protectedRoot)
+        }
+      }
+      foreach ($immutableContainerName in @('controllers', 'generations')) {
+        $immutableContainer = Join-Path $deploysRoot $immutableContainerName
+        if (-not (Test-Path -LiteralPath $immutableContainer)) { continue }
+        Get-ChildItem -LiteralPath $immutableContainer -Directory -Force -ErrorAction SilentlyContinue |
+          Where-Object { -not $protectedDeployRoots.Contains([IO.Path]::GetFullPath($_.FullName).TrimEnd('\')) } |
+          ForEach-Object {
+            Write-Output "Removing unreferenced Windows $immutableContainerName bundle $($_.FullName)"
+            Remove-DirectoryRobust -Path $_.FullName
+          }
+      }
     }
     Get-ChildItem -LiteralPath (Split-Path -Parent $liveResourcesDir) -Force -ErrorAction SilentlyContinue |
       Where-Object { $_.Name -like 'resources.managed-*' } |
       ForEach-Object {
         Write-Output "Removing leftover Windows resources copy $($_.FullName)"
-        Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-DirectoryRobust -Path $_.FullName
       }
     if (Test-Path -LiteralPath $stagedResourcesDir) {
       Remove-Item -LiteralPath $stagedResourcesDir -Recurse -Force -ErrorAction Stop
