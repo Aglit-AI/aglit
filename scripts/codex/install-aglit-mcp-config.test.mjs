@@ -60,3 +60,41 @@ approval_mode = "approve"
   assert.match(repaired, /\[mcp_servers\."aglit"\.tools\.p1_chat\]/);
   assert.match(repaired, /tool_timeout_sec = 3153600000/);
 });
+
+test('refuses to overwrite a Codex config with duplicate tables', () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-codex-config-'));
+  const configPath = path.join(tempDir, 'config.toml');
+  const malformed = `[projects."/tmp/project"]
+trust_level = "trusted"
+
+[projects."/tmp/project"]
+trust_level = "trusted"
+`;
+  fs.writeFileSync(configPath, malformed, 'utf8');
+
+  const result = spawnSync(
+    process.execPath,
+    [
+      scriptPath,
+      '--config',
+      configPath,
+      '--mcp-path',
+      mcpPath,
+      '--node',
+      process.execPath,
+      '--server-port',
+      '49117',
+      '--user-data-path',
+      tempDir,
+    ],
+    { encoding: 'utf8' }
+  );
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /duplicate TOML table/);
+  assert.equal(fs.readFileSync(configPath, 'utf8'), malformed);
+  assert.equal(
+    fs.readdirSync(tempDir).some(name => name.startsWith('config.toml.tmp-')),
+    false
+  );
+});

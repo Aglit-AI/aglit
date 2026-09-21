@@ -35,11 +35,34 @@ for (let i = 2; i < process.argv.length; i += 1) {
 }
 
 const readOption = (name, fallback) => {
-  const value = args.get(name) ?? process.env[`AGLIT_CODEX_MCP_${name.toUpperCase().replaceAll('-', '_')}`];
+  const value =
+    args.get(name) ?? process.env[`AGLIT_CODEX_MCP_${name.toUpperCase().replaceAll('-', '_')}`];
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : fallback;
 };
 
 const escapeToml = value => String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+
+const assertNoDuplicateTomlTables = (content, source) => {
+  const seen = new Set();
+  const duplicates = new Set();
+  for (const line of content.split(/\r?\n/)) {
+    const match = line.match(/^\s*\[(?!\[)([^\]]+)\]\s*(?:#.*)?$/);
+    if (!match) {
+      continue;
+    }
+    const table = match[1].trim();
+    if (seen.has(table)) {
+      duplicates.add(table);
+    }
+    seen.add(table);
+  }
+  if (duplicates.size > 0) {
+    throw new Error(
+      `${source} contains duplicate TOML table(s): ${[...duplicates].join(', ')}. ` +
+        'Refusing to overwrite a malformed Codex configuration.'
+    );
+  }
+};
 
 const resolveDefaultUserDataPath = () => {
   const explicit = process.env.AGLIT_USER_DATA_PATH;
@@ -92,13 +115,9 @@ const resolveServerPort = async explicitPort => {
   if (explicitPort) {
     return explicitPort;
   }
-  const candidates = [
-    process.env.SERVER_PORT,
-    process.env.PORT,
-    '49117',
-    '49217',
-    '49218',
-  ].filter((port, index, ports) => port && ports.indexOf(port) === index);
+  const candidates = [process.env.SERVER_PORT, process.env.PORT, '49117', '49217', '49218'].filter(
+    (port, index, ports) => port && ports.indexOf(port) === index
+  );
   for (const candidate of candidates) {
     if (await probeHealth(candidate)) {
       return candidate;
@@ -126,6 +145,7 @@ if (!fs.existsSync(mcpPath)) {
 
 fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
 const current = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
+assertNoDuplicateTomlTables(current, configPath);
 const serverPattern = new RegExp(
   `\\n?\\[mcp_servers\\."${escapedServerName}"\\][\\s\\S]*?(?=\\n\\[[^\\n]+\\]|\\s*$)`,
   'gm'
@@ -169,8 +189,18 @@ const cleaned = current
   .replace(orphanedAglitMcpEnvLinePattern, '\n')
   .trimEnd();
 const next = `${cleaned}\n${block}`.trimStart();
+assertNoDuplicateTomlTables(next, 'Generated Codex configuration');
 
-fs.writeFileSync(configPath, `${next.trimEnd()}\n`, { encoding: 'utf8', mode: 0o600 });
+const temporaryConfigPath = `${configPath}.tmp-${process.pid}`;
+try {
+  fs.writeFileSync(temporaryConfigPath, `${next.trimEnd()}\n`, {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+  fs.renameSync(temporaryConfigPath, configPath);
+} finally {
+  fs.rmSync(temporaryConfigPath, { force: true });
+}
 console.log(
   JSON.stringify(
     {
