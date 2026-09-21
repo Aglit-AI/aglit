@@ -22,6 +22,8 @@ $fixture = Join-Path ([System.IO.Path]::GetTempPath()) ('aglit-resources-transac
 try {
   foreach ($scenario in @('validation-failure', 'publish-failure', 'success')) {
     $caseRoot = Join-Path $fixture $scenario
+    $appRoot = $caseRoot
+    $generationBaselineRoot = $caseRoot
     $appResourcesDir = Join-Path $caseRoot 'resources'
     $appRuntimeRoot = Join-Path $appResourcesDir 'app.asar.unpacked'
     $destUnpackedDistElectron = Join-Path $appRuntimeRoot 'dist-electron'
@@ -32,10 +34,17 @@ try {
     $payload = 'Set-Content -LiteralPath $destPath -Value "replacement"' + "`n"
     if ($scenario -eq 'validation-failure') { $payload += 'throw "injected readiness failure"' + "`n" }
     if ($scenario -eq 'publish-failure') { $payload += 'Remove-Item -LiteralPath $stagedResourcesDir -Recurse -Force' + "`n" }
+    $resourcesInstallLock = [System.IO.File]::Open(
+      "$appResourcesDir.managed-install.lock",
+      [System.IO.FileMode]::OpenOrCreate,
+      [System.IO.FileAccess]::ReadWrite,
+      [System.IO.FileShare]::None
+    )
     $failed = $false
-    try { . ([scriptblock]::Create($setup + $payload + $commit)) } catch { $failed = $true }
+    $failure = $null
+    try { . ([scriptblock]::Create($setup + $payload + $commit)) } catch { $failed = $true; $failure = $_ }
     if ($scenario -eq 'success') {
-      if ($failed) { throw 'Successful publish unexpectedly failed' }
+      if ($failed) { throw "Successful publish unexpectedly failed: $($failure.Exception.Message) $($failure.ScriptStackTrace)" }
       if ((Get-Content -Raw $livePath).Trim() -ne 'replacement') { throw 'Replacement was not published' }
       if ((Get-Content -Raw (Join-Path $previousResourcesDir 'app.asar')).Trim() -ne 'original') { throw 'Previous resources not retained' }
     } else {

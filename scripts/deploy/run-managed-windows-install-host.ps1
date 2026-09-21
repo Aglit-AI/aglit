@@ -189,6 +189,43 @@ function Test-ManagedInstallResultSucceeded {
   )
 }
 
+function Stop-TimedOutGuestManagedInstaller {
+  param(
+    [string]$TargetVmName,
+    [string]$TargetGuestUser,
+    [string]$TargetGuestPassword,
+    [datetime]$StartedAt
+  )
+
+  $securePassword = ConvertTo-SecureString $TargetGuestPassword -AsPlainText -Force
+  $credential = New-Object System.Management.Automation.PSCredential($TargetGuestUser, $securePassword)
+  $earliestUtc = $StartedAt.AddMinutes(-2).ToUniversalTime().ToString('o')
+  $stoppedPids = @(
+    Invoke-Command -VMName $TargetVmName -Credential $credential -ScriptBlock {
+      param([string]$EarliestUtc)
+
+      $earliest = [datetime]::Parse(
+        $EarliestUtc,
+        [Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::RoundtripKind
+      ).ToUniversalTime()
+      Get-CimInstance Win32_Process -ErrorAction Stop |
+        Where-Object {
+          $_.Name -in @('powershell.exe', 'pwsh.exe') -and
+          $_.CreationDate.ToUniversalTime() -ge $earliest -and
+          [string]$_.CommandLine -match 'ManagedStaging' -and
+          [string]$_.CommandLine -match '\.installer\.ps1' -and
+          [string]$_.CommandLine -match '\.install-payload\.json'
+        } |
+        ForEach-Object {
+          Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop
+          $_.ProcessId
+        }
+    } -ArgumentList $earliestUtc -ErrorAction Stop
+  )
+  return $stoppedPids
+}
+
 $argList = @(
   '-ExecutionPolicy', 'Bypass',
   '-NoProfile',
@@ -253,6 +290,16 @@ try {
     try {
       Stop-Process -Id $installProcess.Id -Force -ErrorAction SilentlyContinue
     } catch {}
+    try {
+      $stoppedGuestInstallers = @(Stop-TimedOutGuestManagedInstaller `
+        -TargetVmName $VmName `
+        -TargetGuestUser $GuestUser `
+        -TargetGuestPassword $GuestPassword `
+        -StartedAt $installStartedAt)
+      Add-Content -LiteralPath $StderrPath -Value "[host-runner] stopped timed-out guest managed installer count=$($stoppedGuestInstallers.Count)"
+    } catch {
+      Add-Content -LiteralPath $StderrPath -Value "[host-runner] failed to stop timed-out guest managed installer: $($_.Exception.Message)"
+    }
     "[host-runner] install timed out after $effectiveInstallTimeoutSeconds seconds" | Out-File -LiteralPath $StderrPath -Encoding UTF8 -Append -Force
     $exitCode = 124
   } else {

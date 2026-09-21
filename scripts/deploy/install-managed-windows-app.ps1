@@ -718,6 +718,18 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
   $canonicalAppExe = Join-Path $canonicalAppRoot 'Aglit AI.exe'
   $canonicalAppAsar = Join-Path $canonicalAppRoot 'resources\app.asar'
   $canonicalUnpackedDistElectron = Join-Path $canonicalAppRoot 'resources\app.asar.unpacked\dist-electron'
+  $resourcesInstallLockPath = "$(Split-Path -Parent $canonicalAppAsar).managed-install.lock"
+  $installLockAvailable = $false
+  try {
+    $installLockProbe = [System.IO.File]::Open(
+      $resourcesInstallLockPath,
+      [System.IO.FileMode]::OpenOrCreate,
+      [System.IO.FileAccess]::ReadWrite,
+      [System.IO.FileShare]::None
+    )
+    $installLockProbe.Dispose()
+    $installLockAvailable = $true
+  } catch {}
   $credentialStartupDir = Join-Path $credentialProfileRoot 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'
   $runtimeStartupDir = Join-Path $runtimeProfileRoot 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'
   $managedStagingDir = Join-Path $runtimeProfileRoot 'AppData\Local\Aglit AI\ManagedStaging'
@@ -739,30 +751,32 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     'preserved-electron-main-*',
     'aglit-*.tar*'
   )
-  $staleManagedArtifacts = Get-ChildItem -LiteralPath $managedStagingDir -Force -ErrorAction SilentlyContinue |
-    Where-Object {
-      $artifactName = $_.Name
-      @($staleManagedArtifactPatterns | Where-Object { $artifactName -like $_ }).Count -gt 0
-    }
-  foreach ($staleManagedArtifact in $staleManagedArtifacts) {
-    # Windows PowerShell's Remove-Item -Recurse still fails on deeply nested
-    # node_modules trees. The extended-length path plus the .NET filesystem APIs
-    # delete the same tightly scoped artifact without that legacy path traversal.
-    $artifactPath = $staleManagedArtifact.FullName
-    $extendedArtifactPath = if ($artifactPath.StartsWith('\\')) {
-      '\\?\UNC\' + $artifactPath.Substring(2)
-    } else {
-      '\\?\' + $artifactPath
-    }
-    try {
-      if ($staleManagedArtifact.PSIsContainer) {
-        [System.IO.Directory]::Delete($extendedArtifactPath, $true)
-      } else {
-        [System.IO.File]::Delete($extendedArtifactPath)
+  if ($installLockAvailable) {
+    $staleManagedArtifacts = Get-ChildItem -LiteralPath $managedStagingDir -Force -ErrorAction SilentlyContinue |
+      Where-Object {
+        $artifactName = $_.Name
+        @($staleManagedArtifactPatterns | Where-Object { $artifactName -like $_ }).Count -gt 0
       }
-    } catch {
-      if (Test-Path -LiteralPath $artifactPath) {
-        throw
+    foreach ($staleManagedArtifact in $staleManagedArtifacts) {
+      # Windows PowerShell's Remove-Item -Recurse still fails on deeply nested
+      # node_modules trees. The extended-length path plus the .NET filesystem APIs
+      # delete the same tightly scoped artifact without that legacy path traversal.
+      $artifactPath = $staleManagedArtifact.FullName
+      $extendedArtifactPath = if ($artifactPath.StartsWith('\\')) {
+        '\\?\UNC\' + $artifactPath.Substring(2)
+      } else {
+        '\\?\' + $artifactPath
+      }
+      try {
+        if ($staleManagedArtifact.PSIsContainer) {
+          [System.IO.Directory]::Delete($extendedArtifactPath, $true)
+        } else {
+          [System.IO.File]::Delete($extendedArtifactPath)
+        }
+      } catch {
+        if (Test-Path -LiteralPath $artifactPath) {
+          throw
+        }
       }
     }
   }
@@ -808,6 +822,7 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     appUnpackedDistElectron = $canonicalUnpackedDistElectron
     startupDir = $runtimeStartupDir
     tempPath = $tempPath
+    installLockAvailable = $installLockAvailable
   } | ConvertTo-Json -Compress
 }
 Write-ManagedInstallTiming -Name 'discover-guest-state' -StartedAt $stepStartedAt
@@ -827,6 +842,10 @@ $guestRuntimeUserName = [string]$guestState.runtimeUserName
 $guestRuntimeProfileRoot = [string]$guestState.runtimeProfileRoot
 $guestCredentialStartupDir = [string]$guestState.credentialStartupDir
 $guestStartupDir = [string]$guestState.startupDir
+
+if ($guestState.installLockAvailable -ne $true) {
+  throw 'Another managed Windows install owns the guest install lock; refusing before artifact copy.'
+}
 
 if ([string]::IsNullOrWhiteSpace($guestTemp) -or [string]::IsNullOrWhiteSpace($guestDest) -or [string]::IsNullOrWhiteSpace($guestAppExe) -or [string]::IsNullOrWhiteSpace($guestUnpackedDistElectron) -or [string]::IsNullOrWhiteSpace($guestRuntimeUserName) -or [string]::IsNullOrWhiteSpace($guestRuntimeProfileRoot) -or [string]::IsNullOrWhiteSpace($guestStartupDir) -or [string]::IsNullOrWhiteSpace($guestCredentialStartupDir)) {
   throw "Guest path discovery failed. appExe='$guestAppExe' appAsar='$guestDest' unpacked='$guestUnpackedDistElectron' runtimeUser='$guestRuntimeUserName' runtimeProfile='$guestRuntimeProfileRoot' startupDir='$guestStartupDir' credentialStartupDir='$guestCredentialStartupDir' tempPath='$guestTemp'"
@@ -948,6 +967,10 @@ try {
   $progressPath = "$resultPath.progress.log"
   $guestInstallStartedAt = Get-Date
   $guestTimings = New-Object System.Collections.Generic.List[object]
+  $resourcesInstallLock = $null
+  $resourcesPublished = $false
+  $liveResourcesDir = ''
+  $previousResourcesDir = ''
   function Add-GuestTiming {
     param(
       [string]$Name,
@@ -972,6 +995,12 @@ try {
   }
 
 	  try {
+	  $resourcesInstallLock = [System.IO.File]::Open(
+	    "$(Split-Path -Parent $destPath).managed-install.lock",
+	    [System.IO.FileMode]::OpenOrCreate,
+	    [System.IO.FileAccess]::ReadWrite,
+	    [System.IO.FileShare]::None
+	  )
 	  function Stop-ManagedAglitRuntime {
 	    foreach ($taskName in @('Aglit AI Prod Startup', 'Aglit AI Prod Interactive Recovery')) {
 	      try { Disable-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Out-Null } catch {}
@@ -2941,12 +2970,6 @@ const path = require('path');
   $stagedResourcesDir = "$liveResourcesDir.managed-stage"
   $previousResourcesDir = "$liveResourcesDir.managed-previous-$transactionId"
   $resourcesPublished = $false
-  $resourcesInstallLock = [System.IO.File]::Open(
-    "$liveResourcesDir.managed-install.lock",
-    [System.IO.FileMode]::OpenOrCreate,
-    [System.IO.FileAccess]::ReadWrite,
-    [System.IO.FileShare]::None
-  )
   try {
     $previousResourcesToRetire = @(
       Get-ChildItem -LiteralPath (Split-Path -Parent $liveResourcesDir) -Directory -Force |

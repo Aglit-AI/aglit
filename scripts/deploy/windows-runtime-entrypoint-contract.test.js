@@ -6,6 +6,34 @@ const { spawnSync } = require('node:child_process');
 
 const installerPath = path.join(__dirname, 'install-managed-windows-app.ps1');
 const installer = fs.readFileSync(installerPath, 'utf8');
+const hostRunner = fs.readFileSync(path.join(__dirname, 'run-managed-windows-install-host.ps1'), 'utf8');
+
+test('Windows install ownership is checked before copying and held for the full guest install', () => {
+  const discovery = installer.slice(
+    installer.indexOf('$guestStateJson = Invoke-GuestCommandWithRetry'),
+    installer.indexOf('$copyMethod = Copy-AppArtifactToGuest')
+  );
+  assert.ok(discovery.includes('installLockAvailable = $installLockAvailable'));
+  assert.ok(discovery.includes("throw 'Another managed Windows install owns the guest install lock; refusing before artifact copy.'"));
+  const guestInstall = installer.slice(installer.indexOf('$guestInstallScriptBlock = {'));
+  assert.ok(guestInstall.indexOf('[System.IO.FileShare]::None') < guestInstall.indexOf('function Stop-ManagedAglitRuntime'));
+  assert.ok(guestInstall.includes('if ($null -ne $resourcesInstallLock) { $resourcesInstallLock.Dispose() }'));
+});
+
+test('Windows host timeouts reap only the matching managed guest installer', () => {
+  const cleanup = hostRunner.slice(
+    hostRunner.indexOf('function Stop-TimedOutGuestManagedInstaller'),
+    hostRunner.indexOf('$argList = @(')
+  );
+  assert.ok(cleanup.includes("$_.Name -in @('powershell.exe', 'pwsh.exe')"));
+  assert.ok(cleanup.includes("[string]$_.CommandLine -match 'ManagedStaging'"));
+  assert.ok(cleanup.includes("[string]$_.CommandLine -match '\\.installer\\.ps1'"));
+  assert.ok(cleanup.includes("[string]$_.CommandLine -match '\\.install-payload\\.json'"));
+  assert.ok(cleanup.includes('$_.CreationDate.ToUniversalTime() -ge $earliest'));
+  assert.doesNotMatch(cleanup, /Aglit AI|chrome|cloudflared|node\.exe/);
+  const timeoutBranch = hostRunner.slice(hostRunner.indexOf('if (-not $installProcess.WaitForExit'));
+  assert.ok(timeoutBranch.includes('Stop-TimedOutGuestManagedInstaller'));
+});
 
 test('Windows recovery timeouts admit bounded windows without silently shortening them', () => {
   const launcher = path.join(__dirname, 'deploy-remote-windows-app.sh');
@@ -32,7 +60,7 @@ test('Windows recovery timeouts admit bounded windows without silently shortenin
   assert.match(tooShort.stderr, /at least 2325/);
   assert.doesNotMatch(installer, /guestHealthWaitSeconds = 300/);
   assert.match(installer, /\[ValidateRange\(5, 900\)\]/);
-  assert.match(installer, /\$guestInstallTimeoutSeconds = \[Math\]::Max\(10, \$LaunchWaitSeconds\) \+ \(2 \* \$GuestHealthWaitSeconds\) \+ 360/);
+  assert.match(installer, /\$guestInstallTimeoutSeconds = \[Math\]::Max\(1800, \[Math\]::Max\(10, \$LaunchWaitSeconds\) \+ \(2 \* \$GuestHealthWaitSeconds\) \+ 1200\)/);
 });
 
 test('runtime-only Windows installs retain the existing Electron entrypoint', () => {
@@ -73,7 +101,7 @@ test('Windows payload deletion is isolated until staged readiness succeeds', () 
   const transaction = installer.slice(staging, installer.indexOf('Grant-RuntimeAppAccess -RootPath $appRoot', publish));
   assert.ok(transaction.includes('[System.IO.Directory]::Move($previousResourcesDir, $liveResourcesDir)'));
   assert.ok(transaction.includes('$resourcesInstallLock.Dispose()'));
-  assert.ok(transaction.includes('[System.IO.FileShare]::None'));
+  assert.ok(installer.includes('[System.IO.FileShare]::None'));
   assert.doesNotMatch(transaction, /Remove-(?:Item|DirectoryRobust|ManagedPayloadTarget)[^\n]*\$(?:liveResourcesDir|previousResourcesDir)/);
 });
 
