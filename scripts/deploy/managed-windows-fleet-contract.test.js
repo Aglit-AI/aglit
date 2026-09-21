@@ -15,7 +15,10 @@ test('Windows VM capture resolves and flattens the attached checkpoint chain', (
   assert.equal(windowsImage.restorePath, 'Projects\\aglit-vms\\windows\\WinDev2407Eval.vhdx');
   assert.match(source, /Get-VMHardDiskDrive -VMName/);
   assert.match(source, /Source VM .* must be Off before capture/);
-  assert.match(source, /Convert-VHD -Path \$attachedPath -DestinationPath \$temporaryPath -VHDType Dynamic/);
+  assert.match(
+    source,
+    /Convert-VHD -Path \$attachedPath -DestinationPath \$temporaryPath -VHDType Dynamic/
+  );
   assert.match(source, /Capture path must not overwrite any disk in the active VM chain/);
   assert.match(source, /format = 'aglit-windows-vm-capture-v1'/);
   assert.match(source, /capture,\n\s+};/);
@@ -23,7 +26,10 @@ test('Windows VM capture resolves and flattens the attached checkpoint chain', (
   assert.match(source, /partPrefix: `\$\{chunkPartPrefix\(image\)\}\/\$\{captureId\}`/);
   assert.match(source, /Windows capture identity does not match upload namespace/);
   assert.match(source, /reusePreparedCapture: args\['reuse-capture'\] === '1'/);
-  assert.match(source, /Prepared Windows capture provenance does not match the current source VM disk chain/);
+  assert.match(
+    source,
+    /Prepared Windows capture provenance does not match the current source VM disk chain/
+  );
   assert.match(source, /runRemotePowerShell\(target, psScript\)/);
   assert.match(source, /Optimize-VHD -Path \$capturePath -Mode Full/);
 });
@@ -42,10 +48,22 @@ test('Windows bootstrap and install fail closed on fleet readiness', () => {
   assert.match(install, /required 1440x900/);
 });
 
-test('interactive stream has one cursor owner and no Windows focus sleep', () => {
-  const host = read(
-    'packages/desktop-app/src/components/chat/RemoteDesktopWebRtcHost.tsx'
+test('Windows workspace source deltas preserve unchanged dependency closures', () => {
+  const deploy = read('packages/desktop-app/scripts/deploy.js');
+
+  assert.match(
+    deploy,
+    /function shouldIncludeManagedWindowsWorkspaceRuntimeDependencies[\s\S]*?packages\/sdk\/package\.json[\s\S]*?packages\/types\/package\.json/
   );
+  assert.match(
+    deploy,
+    /copyManagedWindowsWorkspaceRuntimePackages\(unpackedRootDir, \{[\s\S]*?includeDependencies: includeWorkspaceRuntimeDependencies/
+  );
+  assert.match(deploy, /Omitted unchanged Windows SDK\/types dependency closures/);
+});
+
+test('interactive stream has one cursor owner and no Windows focus sleep', () => {
+  const host = read('packages/desktop-app/src/components/chat/RemoteDesktopWebRtcHost.tsx');
   const windowsInput = read(
     'packages/desktop-app/api/src/services/tool/first-party-providers/desktop/platforms/windows/WindowsDesktopAutomation.ts'
   );

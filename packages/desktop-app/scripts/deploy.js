@@ -6393,24 +6393,29 @@ function validateManagedWindowsElectronRuntimeNodeModules(runtimeRootDir) {
   }
 }
 
-function copyManagedWindowsWorkspaceRuntimePackages(runtimeRootDir) {
+function copyManagedWindowsWorkspaceRuntimePackages(
+  runtimeRootDir,
+  { includeDependencies = true } = {}
+) {
   const nodeModulesRoot = path.join(runtimeRootDir, 'node_modules');
-  const closure = collectProviderRuntimeDependencyClosure({
-    nodeModulesRoot: path.join(DESKTOP_APP_DIR, 'node_modules'),
-    entryPackages: Array.from(MANAGED_WINDOWS_LOCAL_RUNTIME_PACKAGE_DIRS.keys()),
-    targetPlatform: 'win32',
-    targetArch: 'x64',
-  });
-  if (closure.missing.length > 0) {
-    throw new Error(`Managed Windows SDK dependencies missing: ${closure.missing.join(', ')}`);
-  }
-  for (const dependency of closure.resolved) {
-    if (MANAGED_WINDOWS_LOCAL_RUNTIME_PACKAGE_DIRS.has(dependency.name)) continue;
-    copyPackageToNodeModules({
-      packageName: dependency.name,
-      sourceDir: dependency.packageDir,
-      nodeModulesRoot,
+  if (includeDependencies) {
+    const closure = collectProviderRuntimeDependencyClosure({
+      nodeModulesRoot: path.join(DESKTOP_APP_DIR, 'node_modules'),
+      entryPackages: Array.from(MANAGED_WINDOWS_LOCAL_RUNTIME_PACKAGE_DIRS.keys()),
+      targetPlatform: 'win32',
+      targetArch: 'x64',
     });
+    if (closure.missing.length > 0) {
+      throw new Error(`Managed Windows SDK dependencies missing: ${closure.missing.join(', ')}`);
+    }
+    for (const dependency of closure.resolved) {
+      if (MANAGED_WINDOWS_LOCAL_RUNTIME_PACKAGE_DIRS.has(dependency.name)) continue;
+      copyPackageToNodeModules({
+        packageName: dependency.name,
+        sourceDir: dependency.packageDir,
+        nodeModulesRoot,
+      });
+    }
   }
   const copiedPackages = [];
   for (const [packageName, sourceDir] of MANAGED_WINDOWS_LOCAL_RUNTIME_PACKAGE_DIRS.entries()) {
@@ -6579,6 +6584,22 @@ function shouldIncludeManagedWindowsWorkspaceRuntimePackages(changedFiles) {
       normalized === 'packages/desktop-app/package.json' ||
       normalized.startsWith('packages/sdk/') ||
       normalized.startsWith('packages/types/')
+    );
+  });
+}
+
+function shouldIncludeManagedWindowsWorkspaceRuntimeDependencies(changedFiles) {
+  if (!Array.isArray(changedFiles)) {
+    return true;
+  }
+  return changedFiles.some(filePath => {
+    const normalized = normalizeOptionalString(filePath);
+    return (
+      normalized === 'pnpm-lock.yaml' ||
+      normalized === 'package.json' ||
+      normalized === 'packages/desktop-app/package.json' ||
+      normalized === 'packages/sdk/package.json' ||
+      normalized === 'packages/types/package.json'
     );
   });
 }
@@ -7008,6 +7029,9 @@ async function prepareManagedWindowsFastPayload({
     const includeWorkspaceRuntimePackages =
       process.platform === 'win32' ||
       shouldIncludeManagedWindowsWorkspaceRuntimePackages(changedFiles);
+    const includeWorkspaceRuntimeDependencies =
+      process.platform === 'win32' ||
+      shouldIncludeManagedWindowsWorkspaceRuntimeDependencies(changedFiles);
     fs.mkdirSync(stageDir, { recursive: true });
     fs.mkdirSync(unpackedRootDir, { recursive: true });
     if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
@@ -7038,7 +7062,9 @@ async function prepareManagedWindowsFastPayload({
         fs.rmSync(stagedRuntimeDir, { recursive: true, force: true });
         fs.cpSync(seededRuntimeDir, stagedRuntimeDir, { recursive: true });
         copyManagedWindowsElectronRuntimeNodeModules(stagedRuntimeDir);
-        copyManagedWindowsWorkspaceRuntimePackages(stagedRuntimeDir);
+        copyManagedWindowsWorkspaceRuntimePackages(stagedRuntimeDir, {
+          includeDependencies: includeWorkspaceRuntimeDependencies,
+        });
         validateManagedWindowsElectronRuntimeNodeModules(stagedRuntimeDir);
       } else {
         log(
@@ -7046,13 +7072,17 @@ async function prepareManagedWindowsFastPayload({
         );
         pruneManagedWindowsRuntimeFromFastPayload(distElectronDir);
         if (includeWorkspaceRuntimePackages) {
-          copyManagedWindowsWorkspaceRuntimePackages(path.join(distElectronDir, 'runtime'));
+          copyManagedWindowsWorkspaceRuntimePackages(path.join(distElectronDir, 'runtime'), {
+            includeDependencies: includeWorkspaceRuntimeDependencies,
+          });
         }
       }
     } else {
       pruneManagedWindowsRuntimeFromFastPayload(distElectronDir);
       if (includeWorkspaceRuntimePackages) {
-        copyManagedWindowsWorkspaceRuntimePackages(path.join(distElectronDir, 'runtime'));
+        copyManagedWindowsWorkspaceRuntimePackages(path.join(distElectronDir, 'runtime'), {
+          includeDependencies: includeWorkspaceRuntimeDependencies,
+        });
       }
     }
     const includeRootNodeModules = shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles);
@@ -7070,7 +7100,14 @@ async function prepareManagedWindowsFastPayload({
     // more than an hour. Ship both copies only when those workspace packages or
     // their dependency manifests actually changed.
     if (includeWorkspaceRuntimePackages) {
-      copyManagedWindowsWorkspaceRuntimePackages(unpackedRootDir);
+      copyManagedWindowsWorkspaceRuntimePackages(unpackedRootDir, {
+        includeDependencies: includeWorkspaceRuntimeDependencies,
+      });
+      if (!includeWorkspaceRuntimeDependencies) {
+        log(
+          'Omitted unchanged Windows SDK/types dependency closures from both fast-delta runtime roots.'
+        );
+      }
     } else {
       log(
         'Omitted unchanged Windows SDK/types workspace packages from both fast-delta runtime roots; VM preserves its existing copies.'
