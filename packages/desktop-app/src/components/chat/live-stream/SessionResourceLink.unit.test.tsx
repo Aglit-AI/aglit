@@ -186,4 +186,9 @@ it('selects the authorized employee device before focusing its exact tab', async
       JSON.stringify([origin.sessionId, origin.agentId, origin.workspaceId, origin.deviceId])
     ]
   ).toBe('employee-device');
+  expect(select).toHaveBeenCalledWith({
+    sessionId: 'employee-chat',
+    streamId: 'browser:42',
+    source: 'session_resource_link',
+  });
 });

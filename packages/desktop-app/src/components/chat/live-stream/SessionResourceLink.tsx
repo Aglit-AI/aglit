@@ -133,7 +133,7 @@ export function SessionResourceLink({
     }
     setStatus('');
     useFocusedLiveStreamStore.getState().focusStream({
-      sessionId: scope.sessionId,
+      sessionId: targetScope.sessionId,
       streamId: stream.streamId,
       source: 'session_resource_link',
     });
