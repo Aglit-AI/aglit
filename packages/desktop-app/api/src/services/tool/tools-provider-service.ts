@@ -6,6 +6,7 @@ import { inject, singleton, delay } from 'tsyringe';
 
 import { perfLog } from '../../utils/perf-log';
 import { attachSessionResourceLink } from './session-resource-links';
+import { buildPendingUserMessageNotice } from './pending-user-message-notice';
 import { StreamStateRepository } from '../live-stream/stream-state-repository';
 import {
   ProviderDescriptor,
@@ -165,17 +166,6 @@ const formatPendingUserMessage = (pendingMessages: string[]): string | null => {
   const message = pendingMessages.map(unwrapInternalFollowUpEnvelope).filter(Boolean).join('\n\n');
   return message || null;
 };
-
-const buildPendingUserMessageNotice = (message: string, skippedTool = false): string =>
-  [
-    skippedTool
-      ? '[SYSTEM HINT] A user barge-in was already waiting, so the requested tool was not executed. Immediately call p1_system with action="speak" to acknowledge the user message before any other tool or extended reasoning.'
-      : '[SYSTEM HINT] A user barge-in arrived while the tool was running. Immediately call p1_system with action="speak" to acknowledge the user message before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue or pivot to the latest user direction so subsequent reasoning starts in a new thought card.',
-    '',
-    '[INSTRUCTIONS] User follow-up received while the tool was running. Acknowledge it with the speak action, then follow the latest direction.',
-    '',
-    '[USER MESSAGE] ' + message,
-  ].join('\n');
 
 const tokenizeRecommendationText = (value: string): string[] =>
   (value.toLowerCase().replace(/_/g, ' ').match(RECOMMENDED_TOOL_TOKEN_REGEX) || []) as string[];
