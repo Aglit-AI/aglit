@@ -28,51 +28,60 @@ const parseEnvFile = filePath => {
   return result;
 };
 
-const candidateFiles = [
-  path.join(os.homedir(), '.aglit-ai', 'codex-proxy-secrets.env'),
-  path.join(repoRoot, '.env.local'),
-  path.join(repoRoot, '.env.development'),
-];
+const decodeBase64KeyMaterial = material => {
+  const decoded = Buffer.from(material, 'base64');
+  const decodedText = decoded.toString('utf8').trim();
+  return decodedText.includes('BEGIN ') ? decodedText : decoded;
+};
 
-let publicKeyMaterial = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?.trim() || '';
-let privateKeyMaterial = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim() || '';
-
-for (const candidate of candidateFiles) {
-  const values = parseEnvFile(candidate);
-  publicKeyMaterial ||= values.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?.trim() || '';
-  privateKeyMaterial ||= values.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim() || '';
-}
-
-const normalizePublicKey = material => {
-  const key = material.includes('BEGIN PUBLIC KEY')
-    ? crypto.createPublicKey(material)
-    : crypto.createPublicKey({
-        key: Buffer.from(material, 'base64'),
-        format: 'der',
-        type: 'spki',
-      });
+export const normalizePublicKey = material => {
+  const decoded = material.includes('BEGIN ') ? material : decodeBase64KeyMaterial(material);
+  const key =
+    typeof decoded === 'string'
+      ? crypto.createPublicKey(decoded)
+      : crypto.createPublicKey({ key: decoded, format: 'der', type: 'spki' });
   return key.export({ format: 'der', type: 'spki' }).toString('base64');
 };
 
-if (publicKeyMaterial) {
-  process.stdout.write(normalizePublicKey(publicKeyMaterial));
-  process.exit(0);
-}
+export const derivePublicKeyFromPrivateKey = material => {
+  const decoded = material.includes('BEGIN ') ? material : decodeBase64KeyMaterial(material);
+  const privateKey =
+    typeof decoded === 'string'
+      ? crypto.createPrivateKey(decoded)
+      : crypto.createPrivateKey({ key: decoded, format: 'der', type: 'pkcs8' });
+  return crypto
+    .createPublicKey(privateKey)
+    .export({ format: 'der', type: 'spki' })
+    .toString('base64');
+};
 
-if (!privateKeyMaterial) {
-  console.error(
-    'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY is unavailable and no private key was available to derive it.'
-  );
-  process.exit(1);
-}
+const main = () => {
+  const candidateFiles = [
+    path.join(os.homedir(), '.aglit-ai', 'codex-proxy-secrets.env'),
+    path.join(repoRoot, '.env.local'),
+    path.join(repoRoot, '.env.development'),
+  ];
+  let publicKeyMaterial = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?.trim() || '';
+  let privateKeyMaterial = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim() || '';
 
-const privateKey = privateKeyMaterial.includes('BEGIN PRIVATE KEY')
-  ? crypto.createPrivateKey(privateKeyMaterial)
-  : crypto.createPrivateKey({
-      key: Buffer.from(privateKeyMaterial, 'base64'),
-      format: 'der',
-      type: 'pkcs8',
-    });
-process.stdout.write(
-  crypto.createPublicKey(privateKey).export({ format: 'der', type: 'spki' }).toString('base64')
-);
+  for (const candidate of candidateFiles) {
+    const values = parseEnvFile(candidate);
+    publicKeyMaterial ||= values.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?.trim() || '';
+    privateKeyMaterial ||= values.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim() || '';
+  }
+
+  if (publicKeyMaterial) {
+    process.stdout.write(normalizePublicKey(publicKeyMaterial));
+    return;
+  }
+  if (!privateKeyMaterial) {
+    throw new Error(
+      'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY is unavailable and no private key was available to derive it.'
+    );
+  }
+  process.stdout.write(derivePublicKeyFromPrivateKey(privateKeyMaterial));
+};
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}
