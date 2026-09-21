@@ -725,6 +725,24 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     New-Item -ItemType Directory -Path $managedStagingDir -Force | Out-Null
   }
 
+  # The host serializes deployments per managed device, so anything left in this
+  # dedicated staging directory predates the current install. Remove only known
+  # installer artifacts before allocating the next payload. This prevents failed
+  # delta copies from accumulating until the guest disk is full while leaving the
+  # live app, sessions and all other profile data untouched.
+  $staleManagedArtifactPatterns = @(
+    'managed-runtime-*',
+    'managed-fast-*',
+    'managed-resources-*',
+    'app-*.asar.new*'
+  )
+  Get-ChildItem -LiteralPath $managedStagingDir -Force -ErrorAction SilentlyContinue |
+    Where-Object {
+      $artifactName = $_.Name
+      @($staleManagedArtifactPatterns | Where-Object { $artifactName -like $_ }).Count -gt 0
+    } |
+    Remove-Item -Recurse -Force -ErrorAction Stop
+
   $tempLeaf = if ($using:hostSourceIsDirectory) {
     if ($using:UnpackedRuntimeOnly) {
       "managed-runtime-{0}" -f [guid]::NewGuid().ToString('N')

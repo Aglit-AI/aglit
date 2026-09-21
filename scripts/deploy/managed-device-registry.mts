@@ -182,9 +182,27 @@ const readRegistry = (registryPath: string): ManagedRegistryDevice[] => {
   if (!Array.isArray(raw)) {
     throw new Error(`Managed device registry is not an array: ${registryPath}`);
   }
-  return raw
+  const registry = raw
     .map(entry => normalizeDevice(entry))
     .filter((entry): entry is ManagedRegistryDevice => Boolean(entry));
+
+  for (const device of registry) {
+    if (device.rolloutEnabled !== true || device.platform !== 'mac') {
+      continue;
+    }
+    if (normalizeRuntimeTarget(device.runtimeTarget) === 'host') {
+      throw new Error(
+        `Managed ARM device "${device.deviceName}" must target a guest VM; runtimeTarget "host" is not supported.`
+      );
+    }
+    if (!device.vmName) {
+      throw new Error(
+        `Managed ARM device "${device.deviceName}" must declare vmName for guest-VM deployment.`
+      );
+    }
+  }
+
+  return registry;
 };
 
 const allowSecretRestore = (): boolean =>
@@ -382,10 +400,16 @@ if (command === 'resolve-windows') {
         deviceName: device.deviceName || device.deviceId || device.vmName,
         productionDeployment: device.productionDeployment === true,
         sourceAccess: device.sourceAccess,
-        ...(device.sourceAccess === 'demo-only' ? {
-          demoIsolationScriptBase64: fs.readFileSync(new URL('./managed-demo-isolation.py', import.meta.url)).toString('base64'),
-          demoModelProviderScriptBase64: fs.readFileSync(new URL('./managed-demo-model-provider.py', import.meta.url)).toString('base64'),
-        } : {}),
+        ...(device.sourceAccess === 'demo-only'
+          ? {
+              demoIsolationScriptBase64: fs
+                .readFileSync(new URL('./managed-demo-isolation.py', import.meta.url))
+                .toString('base64'),
+              demoModelProviderScriptBase64: fs
+                .readFileSync(new URL('./managed-demo-model-provider.py', import.meta.url))
+                .toString('base64'),
+            }
+          : {}),
         ...(normalizeString(device.rolloutHostDns) ? { dns: device.dns } : {}),
         vmName: device.vmName,
         remotePort: DEFAULT_REMOTE_PORT,
