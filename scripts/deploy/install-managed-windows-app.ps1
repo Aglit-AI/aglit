@@ -2961,7 +2961,11 @@ const path = require('path');
         Where-Object { $_.Name -like '*.stage' } |
         ForEach-Object {
           Write-Output "Removing leftover Windows generation stage $($_.FullName)"
-          Remove-DirectoryRobust -Path $_.FullName
+          try {
+            Remove-DirectoryRobust -Path $_.FullName
+          } catch {
+            Write-Warning "Preserving a locked Windows generation stage until its processes exit. path=$($_.FullName) error=$($_.Exception.Message)"
+          }
         }
 
       $protectedDeployRoots = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -2981,7 +2985,11 @@ const path = require('path');
           Where-Object { -not $protectedDeployRoots.Contains([IO.Path]::GetFullPath($_.FullName).TrimEnd('\')) } |
           ForEach-Object {
             Write-Output "Removing unreferenced Windows $immutableContainerName bundle $($_.FullName)"
-            Remove-DirectoryRobust -Path $_.FullName
+            try {
+              Remove-DirectoryRobust -Path $_.FullName
+            } catch {
+              Write-Warning "Preserving a locked Windows $immutableContainerName bundle until its processes exit. path=$($_.FullName) error=$($_.Exception.Message)"
+            }
           }
       }
     }
