@@ -10,13 +10,13 @@ type RecoverConnectedWebRtcVideoOptions = {
 const hasLiveVideoTrack = (stream: MediaStream): boolean =>
   stream.getVideoTracks().some(track => track.readyState === 'live');
 
-const applyAutoplaySafeAudioState = (
+export const applyWebRtcMediaElementAudioState = (
   video: HTMLVideoElement,
-  _speakerAudioEnabled: boolean
+  speakerAudioEnabled: boolean
 ): void => {
-  video.muted = true;
-  video.defaultMuted = true;
-  video.volume = 0;
+  video.muted = !speakerAudioEnabled;
+  video.defaultMuted = !speakerAudioEnabled;
+  video.volume = speakerAudioEnabled ? 1 : 0;
 };
 
 export const recoverConnectedWebRtcVideoElement = ({
@@ -41,7 +41,7 @@ export const recoverConnectedWebRtcVideoElement = ({
     video.srcObject = remoteStream;
   }
 
-  applyAutoplaySafeAudioState(video, speakerAudioEnabled);
+  applyWebRtcMediaElementAudioState(video, speakerAudioEnabled);
   try {
     void video.play().catch(error => onPlayError?.(error));
   } catch (error) {

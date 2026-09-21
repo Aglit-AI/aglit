@@ -123,6 +123,7 @@ import {
   hasCanonicalApprovalPreview,
   resolveSessionScopedApprovalImage,
 } from './approval-image-policy';
+import { createApprovalNotificationPreview } from './approval-notification-preview';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
 import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution';
@@ -5572,6 +5573,58 @@ export class AgentManagementService {
           ...streamIdentityHints,
         };
 
+        let notificationPreviewSourceImage = normalizeOptionalString(
+          args.x_aglit_ai_tool_approval_image
+        );
+        if (
+          !notificationPreviewSourceImage &&
+          hasCanonicalVisualContext &&
+          requestSessionId &&
+          sessionPath
+        ) {
+          try {
+            const latestFrame =
+              await this.getLiveStreamController()?.getLatestVisualFrameForIdentity({
+                agentId,
+                sessionId: requestSessionId,
+                streamId: streamIdentityHints.streamId,
+                appId: streamIdentityHints.appId,
+                windowId: streamIdentityHints.windowId,
+                tabId: streamIdentityHints.tabId,
+                tabName: streamIdentityHints.tabName,
+                windowName: streamIdentityHints.windowName,
+              });
+            notificationPreviewSourceImage = await resolveSessionScopedApprovalImage({
+              imageAssetUri: latestFrame?.frame?.path,
+              agentId,
+              sessionId: requestSessionId,
+              sessionPath,
+            });
+          } catch (error) {
+            verboseLog(
+              '⚠️ [AgentManagementService] Could not resolve approval notification frame:',
+              error
+            );
+          }
+        }
+
+        const notificationApprovalImage =
+          requestSessionId && sessionPath
+            ? await createApprovalNotificationPreview({
+                agentId,
+                sessionId: requestSessionId,
+                sessionPath,
+                toolExecutionId: pendingEntry.id,
+                agentName: agentConfig.name || 'Agent',
+                displayName: toolDisplayName,
+                actionLabel: pendingToolActionLabel,
+                approvalRequest,
+                toolReason: normalizedToolReason,
+                toolArgs: this.formatApprovalNotificationToolArgs(resolvedToolId, args),
+                sourceImageAssetUri: notificationPreviewSourceImage,
+              })
+            : null;
+
         if (sessionPath) {
           await this.logPendingApproval(
             agentId,
@@ -5690,7 +5743,9 @@ export class AgentManagementService {
               toolPresentation.actionLabel,
               pendingToolAppIcon,
               this.formatApprovalNotificationToolArgs(resolvedToolId, args),
-              normalizeOptionalString(args.x_aglit_ai_tool_approval_image) ?? undefined
+              notificationApprovalImage ??
+                normalizeOptionalString(args.x_aglit_ai_tool_approval_image) ??
+                undefined
             );
           }
         }

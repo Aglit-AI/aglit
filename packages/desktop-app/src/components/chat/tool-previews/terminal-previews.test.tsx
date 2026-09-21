@@ -119,7 +119,7 @@ describe('TerminalActionTimelinePreview', () => {
         <TerminalActionTimelinePreview
           action="type"
           command="pnpm test"
-          content="17 tests passed"
+          output="17 tests passed"
           isResponse
         />
       );
@@ -129,6 +129,43 @@ describe('TerminalActionTimelinePreview', () => {
     expect(host.textContent).toContain('17 tests passed');
     expect(host.querySelector('[data-testid="terminal-compact-preview-content"]')).toBeNull();
     expect(host.querySelector('.bg-black')).toBeNull();
+    root.unmount();
+  });
+
+  it('renders a completed view when structured output is empty', () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    flushSync(() => {
+      root.render(
+        <TerminalActionTimelinePreview
+          action="view"
+          status="idle"
+          terminalId="terminal-1"
+          isResponse
+        />
+      );
+    });
+
+    expect(host.textContent).toContain('View terminal output · terminal-1');
+    expect(host.textContent).toContain('idle');
+    root.unmount();
+  });
+
+  it('renders structured terminal output directly', () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    flushSync(() => {
+      root.render(
+        <TerminalActionTimelinePreview
+          action="view"
+          output="promotion completed"
+          terminalId="terminal-1"
+          isResponse
+        />
+      );
+    });
+
+    expect(host.textContent).toContain('promotion completed');
     root.unmount();
   });
 });

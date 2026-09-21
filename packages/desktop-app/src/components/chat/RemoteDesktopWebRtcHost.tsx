@@ -23,6 +23,10 @@ import {
   waitForIceGatheringComplete,
 } from './live-stream/webRtcLiveStreamShared';
 import { publishWebRtcQualityDebugState } from './live-stream/webRtcQualityDebugState';
+import {
+  attachRemoteAudioTrack,
+  stopRemoteAudioPlayback,
+} from './live-stream/webRtcRemoteAudioPlayback';
 import { nextWebRtcHttpSignalingPollDelayMs } from './live-stream/webRtcSignalingPollDelay';
 import { createRegisteredDeviceWebRtcCapture } from './registeredDeviceWebRtcCapture';
 import {
@@ -165,6 +169,7 @@ type ActiveWebRtcHostConnection = {
   peer: RTCPeerConnection;
   mediaStream: MediaStream;
   mediaCleanup: (() => void) | null;
+  viewerAudioElement: HTMLAudioElement | null;
   pollTimer: number | null;
   perfStatsTimer: number | null;
   perfStatsInFlight: boolean;
@@ -1628,6 +1633,8 @@ export function RemoteDesktopWebRtcHostProvider({
     connection.pendingMoveMessage = null;
     connection.pendingTypeInputBatch = null;
     connection.pendingScrollInputBatch = null;
+    stopRemoteAudioPlayback(connection.viewerAudioElement);
+    connection.viewerAudioElement = null;
     try {
       if (connection.mediaCleanup) {
         connection.mediaCleanup();
@@ -3105,6 +3112,7 @@ export function RemoteDesktopWebRtcHostProvider({
           peer,
           mediaStream: displayStream,
           mediaCleanup,
+          viewerAudioElement: null,
           pollTimer: null,
           perfStatsTimer: null,
           perfStatsInFlight: false,
@@ -3719,6 +3727,29 @@ export function RemoteDesktopWebRtcHostProvider({
           if (event.track.kind !== 'audio') {
             return;
           }
+          if (request.sendViewerMicrophoneAudio !== true) {
+            console.warn('[RemoteDesktopWebRtcHost] Ignoring unexpected viewer audio track', {
+              sessionId: currentSessionId,
+              streamId: request.streamId,
+              webrtcSessionId: request.webrtcSessionId,
+            });
+            return;
+          }
+          const audio = connection.viewerAudioElement ?? new Audio();
+          connection.viewerAudioElement = audio;
+          attachRemoteAudioTrack({
+            audio,
+            streams: event.streams,
+            track: event.track,
+            onPlayError: error => {
+              console.warn('[RemoteDesktopWebRtcHost] Failed to play viewer microphone audio', {
+                sessionId: currentSessionId,
+                streamId: request.streamId,
+                webrtcSessionId: request.webrtcSessionId,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            },
+          });
           logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Received viewer audio track', {
             sessionId: currentSessionId,
             streamId: request.streamId,

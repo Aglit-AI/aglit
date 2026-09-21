@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
+import { deriveECDHPublicKeyBase64 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 
@@ -9,6 +10,10 @@ import {
   registerDeviceWithBackend as registerDeviceWithBackendWithContext,
   registerForPushNotificationsAsync as registerForPushNotificationsAsyncWithContext,
 } from '../notifications/mobilePushRegistration';
+import {
+  prepareNotificationEncryptionIdentity,
+  type NotificationEncryptionKeyStore,
+} from '../notifications/mobilePushEncryptionIdentity';
 
 type UsePushNotificationsProps = {
   hasSession: boolean;
@@ -16,7 +21,9 @@ type UsePushNotificationsProps = {
   userEmail: string | null;
   accessTokenVersion: number;
   getAuthHeaders: () => Record<string, string>;
+  encryptionPrivateKey: string | null;
   encryptionPublicKey: string | null;
+  notificationEncryptionKeyStore?: NotificationEncryptionKeyStore;
   pushTokenStorageKey: string;
   apiBaseUrl: string;
   appVersion: string;
@@ -30,7 +37,9 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     userEmail,
     accessTokenVersion,
     getAuthHeaders,
+    encryptionPrivateKey,
     encryptionPublicKey,
+    notificationEncryptionKeyStore,
     pushTokenStorageKey,
     apiBaseUrl,
     appVersion,
@@ -70,14 +79,21 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
           return;
         }
 
-        const normalizedEncryptionPublicKey = encryptionPublicKey?.trim() ?? '';
-        if (!normalizedEncryptionPublicKey) {
+        const encryptionIdentity = await prepareNotificationEncryptionIdentity({
+          privateKeyBase64: encryptionPrivateKey,
+          publicKeyBase64: encryptionPublicKey,
+          keyStore: notificationEncryptionKeyStore,
+          derivePublicKeyBase64: deriveECDHPublicKeyBase64,
+        });
+        if (!encryptionIdentity.ready) {
           console.warn(
-            '[PushNotifications] Remote auth bootstrap completed without an encryption public key'
+            '[PushNotifications] Refusing registration without a verified notification encryption identity',
+            { reason: encryptionIdentity.reason }
           );
           updateNotificationsEnabled(false);
           return;
         }
+        const normalizedEncryptionPublicKey = encryptionIdentity.publicKeyBase64;
 
         const registrationKey = `${userEmail}::${Platform.OS}::${normalizedEncryptionPublicKey}`;
         if (pushRegistrationStateRef.current.completedKey === registrationKey) {
@@ -127,6 +143,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     void setupPushNotifications();
   }, [
     accessTokenVersion,
+    encryptionPrivateKey,
     encryptionPublicKey,
     hasSession,
     getAuthHeaders,
@@ -134,6 +151,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     apiBaseUrl,
     appVersion,
     onNotificationsEnabledChange,
+    notificationEncryptionKeyStore,
     remoteAuthBootstrapReady,
     updateNotificationsEnabled,
     userEmail,

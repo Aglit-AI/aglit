@@ -1,47 +1,45 @@
 import { resolveTaskAdmissionBannerState } from './taskAdmissionBannerState';
 
 describe('resolveTaskAdmissionBannerState', () => {
-  it('explains that interrupted work is safe and will resume automatically', () => {
+  const defaults = {
+    queued: false,
+    paused: false,
+    awaitingClarification: false,
+    blockedForCapacity: false,
+    blockedForResource: false,
+  };
+
+  it('shows interrupted work as paused', () => {
     expect(
       resolveTaskAdmissionBannerState({
+        ...defaults,
         executionStatus: 'interrupted',
-        queued: false,
-        blockedForCapacity: false,
-        blockedForResource: false,
       })
     ).toEqual({
       visible: true,
-      title: 'Agent was interrupted',
-      description:
-        'This task is safe and will resume automatically when an agent slot is available.',
-      tone: 'amber',
-      showSpinner: false,
+      title: 'Task paused',
+      description: 'This task is paused and can continue when an employee runtime is available.',
+      kind: 'paused',
     });
   });
 
-  it('shows active recovery separately from capacity waiting', () => {
+  it('hides active recovery', () => {
     expect(
       resolveTaskAdmissionBannerState({
+        ...defaults,
         executionStatus: 'resuming',
         queued: true,
-        blockedForCapacity: true,
-        blockedForResource: false,
       })
-    ).toMatchObject({
-      visible: true,
-      title: 'Resuming task',
-      tone: 'blue',
-      showSpinner: true,
-    });
+    ).toEqual({ visible: false, title: '' });
   });
 
   it('preserves the existing capacity admission message', () => {
     expect(
       resolveTaskAdmissionBannerState({
+        ...defaults,
         executionStatus: 'queued',
         queued: true,
         blockedForCapacity: true,
-        blockedForResource: false,
       }).title
     ).toBe('Waiting for an employee task slot');
   });
@@ -49,10 +47,8 @@ describe('resolveTaskAdmissionBannerState', () => {
   it('stays hidden for ordinary running work', () => {
     expect(
       resolveTaskAdmissionBannerState({
+        ...defaults,
         executionStatus: 'running',
-        queued: false,
-        blockedForCapacity: false,
-        blockedForResource: false,
       }).visible
     ).toBe(false);
   });
@@ -60,10 +56,30 @@ describe('resolveTaskAdmissionBannerState', () => {
   it('hides stale admission state after the execution is running', () => {
     expect(
       resolveTaskAdmissionBannerState({
+        ...defaults,
         executionStatus: 'running',
         queued: true,
-        blockedForCapacity: false,
-        blockedForResource: false,
+      }).visible
+    ).toBe(false);
+  });
+
+  it.each(['completed', 'failed', 'cancelled', 'stopped'])('hides terminal status %s', status => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        executionStatus: status,
+        queued: true,
+      }).visible
+    ).toBe(false);
+  });
+
+  it('hides clarification waits even when durable admission state is queued', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        executionStatus: 'queued',
+        queued: true,
+        awaitingClarification: true,
       }).visible
     ).toBe(false);
   });

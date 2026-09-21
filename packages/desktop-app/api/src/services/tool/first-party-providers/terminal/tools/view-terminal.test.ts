@@ -76,5 +76,11 @@ describe('ViewTerminalTool', () => {
     expect(payload.outputSource).toBe('backlog');
     expect(payload.output).toContain('pass 4');
     expect(payload.output).toContain('"ok": true');
+    expect(result._meta.result).toMatchObject({
+      windowId: 'terminal-1',
+      workingDirectory: '/tmp',
+      outputSource: 'backlog',
+    });
+    expect(result._meta.result.output).toContain('pass 4');
   });
 });

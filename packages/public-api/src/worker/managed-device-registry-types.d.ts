@@ -108,4 +108,3 @@ export declare const assertManagedDeviceRegistryInvariants: (
   registry: ManagedDeviceRegistry
 ) => ManagedDeviceRegistry;
 export declare const normalizeManagedDeviceRegistry: (value: unknown) => ManagedDeviceRegistry;
-//# sourceMappingURL=managed-device-registry-types.d.ts.map

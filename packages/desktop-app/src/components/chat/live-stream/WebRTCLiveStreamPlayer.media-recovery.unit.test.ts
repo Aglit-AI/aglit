@@ -1,6 +1,9 @@
 /** @jest-environment jsdom */
 
-import { recoverConnectedWebRtcVideoElement } from './webRtcMediaElementRecovery';
+import {
+  applyWebRtcMediaElementAudioState,
+  recoverConnectedWebRtcVideoElement,
+} from './webRtcMediaElementRecovery';
 
 describe('recoverConnectedWebRtcVideoElement', () => {
   it('reattaches and resumes a connected hidden viewer that lost decoded readiness', async () => {
@@ -55,6 +58,20 @@ describe('recoverConnectedWebRtcVideoElement', () => {
     decodedFrameCallback?.();
     expect(onDecodedFrame).toHaveBeenCalledTimes(1);
     await Promise.resolve();
+  });
+
+  it('unmutes remote speaker playback when the user enables audio', () => {
+    const video = {
+      defaultMuted: true,
+      muted: true,
+      volume: 0,
+    } as HTMLVideoElement;
+
+    applyWebRtcMediaElementAudioState(video, true);
+
+    expect(video.muted).toBe(false);
+    expect(video.defaultMuted).toBe(false);
+    expect(video.volume).toBe(1);
   });
 
   it('does not attempt recovery without a connected live video track', () => {

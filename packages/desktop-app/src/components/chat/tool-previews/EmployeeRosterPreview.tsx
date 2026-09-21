@@ -31,6 +31,41 @@ const stateLabels: Record<string, string> = {
   draft: 'Draft',
 };
 
+export type EmployeeWorkloadSummary = {
+  active: number | null;
+  queued: number | null;
+  paused: number | null;
+  total: number | null;
+};
+
+export function readEmployeeWorkloadSummary(
+  employee: Record<string, unknown>
+): EmployeeWorkloadSummary {
+  const capacity = record(employee.capacity);
+  const available = capacity?.status === 'available' && capacity.incomplete !== true;
+  if (!available) return { active: null, queued: null, paused: null, total: null };
+
+  const active = count(capacity.active_count);
+  const queued = count(capacity.queued_count);
+  const paused = count(capacity.paused_count);
+  const knownCounts = [active, queued, paused].filter((value): value is number => value !== null);
+  return {
+    active,
+    queued,
+    paused,
+    total: knownCounts.length === 3 ? knownCounts.reduce((sum, value) => sum + value, 0) : null,
+  };
+}
+
+export function readEmployeeRosterEntries(roster: Record<string, unknown>) {
+  return [
+    ...records([roster.self]).map(employee => ({ employee, relationship: 'Self' })),
+    ...records([roster.manager]).map(employee => ({ employee, relationship: 'Manager' })),
+    ...records(roster.employees).map(employee => ({ employee, relationship: 'Direct report' })),
+    ...records(roster.teammates).map(employee => ({ employee, relationship: 'Teammate' })),
+  ];
+}
+
 export function readEmployeeRoster(value: unknown, depth = 0): Record<string, unknown> | null {
   if (depth > 4) return null;
   if (typeof value === 'string') {
@@ -79,6 +114,7 @@ function EmployeeCard({
 }) {
   const capacity = record(employee.capacity);
   const available = capacity?.status === 'available' && capacity.incomplete !== true;
+  const workload = readEmployeeWorkloadSummary(employee);
   const device = record(capacity?.device);
   const slots = available ? count(device?.available_provider_slots) : null;
   const maximum = available ? count(device?.max_concurrent_providers) : null;
@@ -97,6 +133,28 @@ function EmployeeCard({
       <p className="mt-1 line-clamp-3 break-words text-xs text-foreground">
         {text(employee.description) ?? 'Role not provided'}
       </p>
+      <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Workload summary">
+        {workload.total !== null ? (
+          <>
+            <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium text-foreground">
+              {workload.total} {workload.total === 1 ? 'task' : 'tasks'}
+            </span>
+            <span className="rounded-md bg-emerald-500/10 px-2 py-1 text-xs text-emerald-700 dark:text-emerald-300">
+              {workload.active} active
+            </span>
+            <span className="rounded-md bg-amber-500/10 px-2 py-1 text-xs text-amber-700 dark:text-amber-300">
+              {workload.queued} queued
+            </span>
+            <span className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
+              {workload.paused} paused
+            </span>
+          </>
+        ) : (
+          <span className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
+            Workload unknown
+          </span>
+        )}
+      </div>
       <div className="mt-3 space-y-1 text-xs text-foreground">
         {devices.length ? (
           devices.map((assigned, index) => (
@@ -126,7 +184,7 @@ function EmployeeCard({
         </p>
       </div>
       <div className="mt-3 border-t border-border pt-2">
-        <p className="text-xs font-medium text-muted-foreground">Last reported work</p>
+        <p className="text-xs font-medium text-muted-foreground">Task summaries</p>
         {tasks.length ? (
           <ul className="mt-1 space-y-2">
             {tasks.slice(0, 3).map((task, index) => {
@@ -148,7 +206,7 @@ function EmployeeCard({
             })}
             {tasks.length > 3 && (
               <li className="text-xs text-muted-foreground">
-                {tasks.length - 3} more reported tasks
+                {tasks.length - 3} more task summaries
               </li>
             )}
           </ul>
@@ -183,11 +241,7 @@ export function EmployeeRosterPreview({
   const roster = readEmployeeRoster(result) ?? readEmployeeRoster(metadata);
   if (!roster)
     return <p className="text-sm text-muted-foreground">Employee roster details unavailable.</p>;
-  const entries = [
-    ...records([roster.self]).map(employee => ({ employee, relationship: 'Self' })),
-    ...records([roster.manager]).map(employee => ({ employee, relationship: 'Manager' })),
-    ...records(roster.employees).map(employee => ({ employee, relationship: 'Direct report' })),
-  ];
+  const entries = readEmployeeRosterEntries(roster);
   return (
     <section aria-label="Employee roster" className="w-full min-w-0 space-y-3">
       <h3 className="text-sm font-semibold text-foreground">Employee roster</h3>

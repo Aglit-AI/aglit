@@ -52,7 +52,11 @@ other waiter for that approval.
 
 ## Presentation
 
-The approval dialog presents the tool identity, reason, primary preview, and only the approval controls needed for the action. It does not add a redundant “Approval Actions” heading. When an explicit approval image exists, it appears above the standard request/stream preview and its agent/session-scoped URI is preserved end to end. Native notifications use `<Agent> needs approval (<TASK-ID>)`, keep the approval reason in the body, expose only `Approve` and `Reject`, and carry the same scoped image as rich media.
+The approval dialog presents the tool identity, reason, primary preview, and only the approval controls needed for the action. It does not add a redundant “Approval Actions” heading. When an explicit approval image exists, it appears above the standard request/stream preview and its agent/session-scoped URI is preserved end to end.
+
+Native notifications use `<Agent> needs approval (<TASK-ID>)`, keep the approval request in the decrypted body, and expose only `Approve` and `Reject`. Before push delivery, the desktop runtime renders a notification-sized image from the same canonical approval presentation fields. When an exact-session browser or desktop pre-action frame is available, the rendered card embeds that frame; otherwise it renders the request shell without invented visual context. The generated card is persisted under the same agent/session scope and uses the existing per-device encrypted rich-media relay.
+
+Push registration is fail-closed on one verified encryption identity. The mobile app derives the public key from the private key, writes that private key to the notification extension's native key store, reads it back, and verifies the derived key again before registering the public key. A mismatch prevents registration instead of silently producing generic privacy-envelope notifications.
 
 ## Regression coverage
 

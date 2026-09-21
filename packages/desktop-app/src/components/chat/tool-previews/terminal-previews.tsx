@@ -16,6 +16,7 @@ interface TerminalSnapshotPreviewProps {
   executedCommand?: string | null;
   commandCount?: number;
   content?: string | null;
+  status?: string | null;
   windowId?: string;
   terminalSessionId?: string | null;
   streamLabel?: string | null;
@@ -36,7 +37,8 @@ export interface TerminalSessionPreviewItem {
 interface TerminalActionTimelinePreviewProps {
   action: string;
   command?: string | null;
-  content?: string | null;
+  output?: string | null;
+  status?: string | null;
   isError?: boolean;
   isResponse: boolean;
   terminalId?: string | null;
@@ -82,66 +84,6 @@ export const TerminalSessionListPreview = memo(
 );
 TerminalSessionListPreview.displayName = 'TerminalSessionListPreview';
 
-const readTerminalField = (value: string, label: string): string | undefined => {
-  const match = value.match(new RegExp(`\\*\\*${label}:\\*\\*\\s*([^\\n]+)`, 'iu'));
-  return match?.[1]?.trim() || undefined;
-};
-
-const parseTerminalPreviewContent = (
-  value: string | null | undefined
-): { content?: string; status?: string } => {
-  const trimmed = value?.trim();
-  if (!trimmed) return {};
-
-  try {
-    // Terminal view responses append navigation help after their JSON payload.
-    const payload = trimmed.split(/\n\s*\*\*Explore Terminal History\*\*/u, 1)[0];
-    const parsed = JSON.parse(payload) as unknown;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const record = parsed as Record<string, unknown>;
-      const isTransportEnvelope = [
-        'eventCount',
-        'bufferEntries',
-        'isDelta',
-        'windowId',
-        'sessionId',
-        'workingDirectory',
-        'shell',
-        'exitCode',
-      ].some(key => key in record);
-      if (isTransportEnvelope) {
-        const nestedContent = record.output ?? record.content ?? record.error ?? record.message;
-        return parseTerminalPreviewContent(
-          typeof nestedContent === 'string' ? nestedContent : undefined
-        );
-      }
-    }
-  } catch {
-    // Ordinary command output is not JSON.
-  }
-
-  const workingDirectory = readTerminalField(trimmed, 'Working Directory');
-  const shell = readTerminalField(trimmed, 'Shell');
-  const status = [workingDirectory, shell].filter(Boolean).join(' · ') || undefined;
-  const commandOutput = trimmed.match(/\*\*(?:Command )?Output\*\*\s*```[^\n]*\n([\s\S]*?)```/iu);
-  if (commandOutput) {
-    return { content: commandOutput[1]?.trim() || undefined, status };
-  }
-
-  const error = readTerminalField(trimmed, 'Error');
-  const isToolNarrative =
-    trimmed.includes('Terminal Session ID') ||
-    trimmed.includes('Input Sent to Terminal') ||
-    trimmed.includes('Query Executed') ||
-    trimmed.includes('Explore Terminal History') ||
-    trimmed.includes('Terminal Session Creation Error');
-  if (isToolNarrative) {
-    return { content: error, status };
-  }
-
-  return { content: trimmed, status };
-};
-
 const formatTerminalAction = (action: string): string => {
   switch (action) {
     case 'type':
@@ -164,20 +106,20 @@ export const TerminalActionTimelinePreview = memo(
   ({
     action,
     command,
-    content,
+    output,
+    status,
     isError = false,
     isResponse,
     terminalId,
     sessions = [],
   }: TerminalActionTimelinePreviewProps) => {
-    const parsed = parseTerminalPreviewContent(content);
     const normalizedCommand = command?.trim().replace(/\s+/g, ' ');
     const requestText = normalizedCommand
       ? `$ ${normalizedCommand}`
       : terminalId
         ? `${formatTerminalAction(action)} · ${terminalId}`
         : formatTerminalAction(action);
-    const resultText = parsed.content ?? parsed.status;
+    const resultText = output?.trim() || status?.trim();
 
     return (
       <div className="min-w-0 overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-800">
@@ -234,6 +176,7 @@ export const TerminalSnapshotPreview = memo(
     executedCommand,
     commandCount,
     content,
+    status,
     windowId,
     terminalSessionId,
     streamLabel,
@@ -252,9 +195,7 @@ export const TerminalSnapshotPreview = memo(
     const terminalHeaderTitle = normalizedExecutedCommand
       ? `${previewTitle} · ${normalizedExecutedCommand}`
       : previewTitle;
-    const parsedPreview = parseTerminalPreviewContent(content);
-    const fallbackContent = parsedPreview.content;
-    const status = parsedPreview.status;
+    const fallbackContent = content?.trim() || undefined;
 
     if (isTimelinePreview && (normalizedExecutedCommand || fallbackContent)) {
       return (

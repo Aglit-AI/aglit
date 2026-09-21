@@ -2,48 +2,51 @@ export type TaskAdmissionBannerState = {
   visible: boolean;
   title: string;
   description?: string;
-  tone: 'amber' | 'blue';
-  showSpinner: boolean;
+  kind?: 'queued' | 'paused';
 };
 
 export const resolveTaskAdmissionBannerState = ({
   executionStatus,
   queued,
+  paused,
+  awaitingClarification,
   blockedForCapacity,
   blockedForResource,
 }: {
   executionStatus?: string | null;
   queued: boolean;
+  paused: boolean;
+  awaitingClarification: boolean;
   blockedForCapacity: boolean;
   blockedForResource: boolean;
 }): TaskAdmissionBannerState => {
   const normalizedStatus = executionStatus?.trim().toLowerCase();
-  if (normalizedStatus === 'interrupted') {
-    return {
-      visible: true,
-      title: 'Agent was interrupted',
-      description:
-        'This task is safe and will resume automatically when an agent slot is available.',
-      tone: 'amber',
-      showSpinner: false,
-    };
+  if (awaitingClarification) {
+    return { visible: false, title: '' };
   }
-  if (normalizedStatus === 'resuming') {
+  if (normalizedStatus === 'paused' || normalizedStatus === 'interrupted') {
     return {
       visible: true,
-      title: 'Resuming task',
-      description: 'The agent is restoring this task from its last saved state.',
-      tone: 'blue',
-      showSpinner: true,
+      title: 'Task paused',
+      description: 'This task is paused and can continue when an employee runtime is available.',
+      kind: 'paused',
     };
   }
   // The chat execution stream is authoritative once work has moved beyond
   // admission. Polled task-run state can briefly remain `waiting`/`starting`.
   if (normalizedStatus && normalizedStatus !== 'queued') {
-    return { visible: false, title: '', tone: 'amber', showSpinner: false };
+    return { visible: false, title: '' };
+  }
+  if (paused) {
+    return {
+      visible: true,
+      title: 'Task paused',
+      description: 'This task is paused and can continue when an employee runtime is available.',
+      kind: 'paused',
+    };
   }
   if (!queued) {
-    return { visible: false, title: '', tone: 'amber', showSpinner: false };
+    return { visible: false, title: '' };
   }
   return {
     visible: true,
@@ -52,7 +55,7 @@ export const resolveTaskAdmissionBannerState = ({
       : blockedForResource
         ? 'Waiting for a required device resource'
         : 'Queued for employee runtime admission',
-    tone: 'amber',
-    showSpinner: false,
+    description: 'This task has not started yet.',
+    kind: 'queued',
   };
 };

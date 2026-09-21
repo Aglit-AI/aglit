@@ -561,11 +561,21 @@ interface MessageItemProps {
   isSessionActive: boolean;
   wasSessionManuallyStopped: boolean;
   truncateToOneLine?: boolean;
+  compactReasoningDurationMs?: number | null;
   agentName?: string | null;
   pendingToolApproval?: SessionPausedAction | null;
   approvingToolId?: string | null;
   compactSpacing?: boolean;
 }
+
+export const formatWorkedDuration = (durationMs: number): string => {
+  const seconds = Math.max(1, Math.round(durationMs / 1000));
+  if (seconds < 60) {
+    return `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
+  }
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+};
 
 const AttachmentList = ({
   session,
@@ -746,6 +756,7 @@ export const MessageItem = memo(function MessageItem({
   isSessionActive,
   wasSessionManuallyStopped,
   truncateToOneLine = false,
+  compactReasoningDurationMs = null,
   agentName,
   pendingToolApproval,
   approvingToolId,
@@ -1186,6 +1197,36 @@ export const MessageItem = memo(function MessageItem({
     },
     [approvingToolId]
   );
+
+  if (
+    isThinkingAssistant &&
+    compactReasoningDurationMs !== null &&
+    assistantMessageKey &&
+    onAssistantCardClick
+  ) {
+    return (
+      <div className={containerClass}>
+        <div
+          className="chat-message-font w-full pl-4 pr-1 py-2"
+          data-chat-card-kind="thought"
+          data-compact-reasoning-link
+        >
+          <button
+            type="button"
+            className="text-sm font-medium text-neutral-950 underline decoration-neutral-400 underline-offset-2 transition-colors hover:text-neutral-700"
+            onClick={() =>
+              onAssistantCardClick(assistantMessageKey, message as AssistantChainMessage)
+            }
+          >
+            View reasoning
+          </button>
+          <div className="mt-1 text-[11px] leading-4 text-neutral-500">
+            Worked for {formatWorkedDuration(compactReasoningDurationMs)}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={containerClass}>

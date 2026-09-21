@@ -513,6 +513,14 @@ _Source: persisted backlog_${trimmedBacklog.truncated ? '\n_Output truncated; us
             newBytes: terminalBuffer.length,
             outputTruncatedForChat: trimmedBacklog.truncated,
             originalOutputLength: trimmedBacklog.originalLength,
+            result: {
+              sessionId,
+              windowId,
+              workingDirectory: session.workingDirectory,
+              processStatus: 'idle',
+              output: terminalBuffer,
+              outputSource: 'backlog',
+            },
           },
         };
 
@@ -544,6 +552,12 @@ Use \`p1_terminal\` with \`{"action":"type"}\` to send input (include \\n for En
           windowId,
           headless: true,
           commandCount: 0,
+          result: {
+            sessionId,
+            windowId,
+            workingDirectory: session.workingDirectory,
+            processStatus: 'idle',
+          },
         },
       };
 
@@ -595,6 +609,12 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
           isProcessRunning,
           alternateScreenActive: session.alternateScreenActive || false,
           terminalTitle: session.terminalTitle,
+          result: {
+            sessionId,
+            windowId,
+            workingDirectory: session.workingDirectory,
+            processStatus,
+          },
         },
       };
 
@@ -724,6 +744,7 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
         alternateScreenActive: session.alternateScreenActive || false,
         terminalTitle: session.terminalTitle,
         ...workingDirectoryMeta,
+        result: { ...terminalState, hint },
       },
     };
 

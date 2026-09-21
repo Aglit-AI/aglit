@@ -68,8 +68,8 @@ export const resolveCoreToolPillGlyph = (
   if (normalized === 'p1_custom' || normalized.startsWith('p1_custom_')) {
     return null;
   }
-  // Browser pills should prefer resolved site favicon when available.
-  // Returning null here lets callers fall back to resolveToolAppIcon().
+  // Browser pills use the canonical presentation appIcon when available.
+  // Returning null here lets the shared preview render that backend value.
   if (normalized.startsWith('p1_browser_') || normalized === 'p1_browser') {
     return null;
   }

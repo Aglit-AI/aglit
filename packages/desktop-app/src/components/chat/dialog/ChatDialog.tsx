@@ -6959,16 +6959,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const timelinePane = (
     <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
-      {windowed ? (
-        <TaskAdmissionBanner
-          taskId={linkedTaskId}
-          sessionId={sessionIdForStreams ?? sessionForTimeline.id}
-          agentId={agentId}
-          executionStatus={chatActiveSessionEntry?.executionStatus ?? null}
-          deviceId={effectiveRemoteDeviceId}
-          workspaceId={workspaceId ?? remoteRouteWorkspaceId}
-        />
-      ) : null}
       <TextChatTimeline
         deviceId={effectiveRemoteDeviceId}
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
@@ -6995,6 +6985,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         loadingOlderHistory={loadingOlderHistory}
         onLoadOlderHistory={loadOlderHistory}
       />
+      {windowed ? (
+        <TaskAdmissionBanner
+          taskId={linkedTaskId}
+          sessionId={sessionIdForStreams ?? sessionForTimeline.id}
+          agentId={agentId}
+          executionStatus={chatActiveSessionEntry?.executionStatus ?? null}
+          awaitingClarification={awaitingUserMessage}
+          deviceId={effectiveRemoteDeviceId}
+          workspaceId={workspaceId ?? remoteRouteWorkspaceId}
+        />
+      ) : null}
     </div>
   );
 

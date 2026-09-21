@@ -3633,6 +3633,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       !isActivelyStreaming &&
       !effectiveShowHiddenMessages &&
       !hasToolActivity;
+    const followingItem = displayItems[index + 1];
+    const compactReasoningDurationMs =
+      getChatCardKind(messageData) === 'thought' && followingItem
+        ? Math.max(0, followingItem.timestamp.getTime() - item.timestamp.getTime())
+        : null;
 
     return (
       <>
@@ -3651,6 +3656,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           isSessionActive={isAssistantTurnActive}
           wasSessionManuallyStopped={wasSessionManuallyStopped}
           truncateToOneLine={shouldTruncate}
+          compactReasoningDurationMs={compactReasoningDurationMs}
           agentName={agentName}
           pendingToolApproval={pendingToolApproval}
           approvingToolId={approvingToolId}

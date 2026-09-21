@@ -1,5 +1,8 @@
+import { useState } from 'react';
+import ReactDOM from 'react-dom';
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, ArrowUp, Loader2 } from 'lucide-react';
+import { ArrowUp, Clock3, Loader2, X } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
 import { resolveTaskAdmissionBannerState } from './taskAdmissionBannerState';
@@ -9,6 +12,7 @@ type Props = {
   sessionId: string | null;
   agentId: string;
   executionStatus?: string | null;
+  awaitingClarification?: boolean;
   deviceId?: string | null;
   workspaceId?: string | null;
 };
@@ -40,9 +44,11 @@ export function TaskAdmissionBanner({
   sessionId,
   agentId,
   executionStatus,
+  awaitingClarification = false,
   deviceId,
   workspaceId,
 }: Props) {
+  const [reviewOpen, setReviewOpen] = useState(false);
   const normalizedExecutionStatus = executionStatus?.trim().toLowerCase();
   const hasAuthoritativeRecoveryStatus =
     normalizedExecutionStatus === 'interrupted' || normalizedExecutionStatus === 'resuming';
@@ -120,6 +126,12 @@ export function TaskAdmissionBanner({
   const waitReason = String(durableState.wait_reason ?? currentActive?.waitReason ?? '');
   const blockedForCapacity = state === 'waiting' && waitReason === 'max_concurrency';
   const blockedForResource = state === 'waiting' && waitReason === 'exclusive_resource_busy';
+  const paused = state === 'paused';
+  const waitingForClarification =
+    awaitingClarification ||
+    ['awaiting_clarification', 'awaiting_user', 'input_required', 'needs_input'].includes(
+      waitReason
+    );
   const queued = state === 'waiting' || state === 'starting';
   const otherActiveTasks = (query.data?.activeTasks ?? []).filter(
     item => item.taskId !== taskId && (item.state === 'running' || item.state === 'starting')
@@ -157,6 +169,8 @@ export function TaskAdmissionBanner({
   const bannerState = resolveTaskAdmissionBannerState({
     executionStatus,
     queued,
+    paused,
+    awaitingClarification: waitingForClarification,
     blockedForCapacity,
     blockedForResource,
   });
@@ -166,65 +180,111 @@ export function TaskAdmissionBanner({
     task.priority !== 'p0' &&
     delegation.role === 'employee' &&
     Boolean(delegation.managerAgentId && delegation.managerDeviceId && delegation.originSessionId);
-  return (
-    <div
-      className="mx-3 mt-3 rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-neutral-950 shadow-sm dark:border-neutral-800 dark:bg-black dark:text-neutral-50"
-      role="status"
-      aria-live="polite"
-    >
-      <div className="flex items-start gap-2">
-        {bannerState.showSpinner ? (
-          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" aria-hidden />
-        ) : (
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-        )}
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-semibold">{bannerState.title}</div>
-          {bannerState.description ? (
-            <div className="mt-0.5 text-xs opacity-80">{bannerState.description}</div>
-          ) : null}
-          {blockedForCapacity && query.data?.maxConcurrentProviders ? (
-            <div className="mt-0.5 text-xs opacity-80">
-              {query.data.activeProviderCount} of {query.data.maxConcurrentProviders} task slots are
-              currently occupied. Running work will not be interrupted.
-            </div>
-          ) : null}
-          {otherActiveTasks.length > 0 ? (
-            <div className="mt-2 space-y-1 text-xs">
-              <div className="font-medium opacity-75">Currently working on</div>
-              {otherActiveTasks.slice(0, 3).map(item => (
-                <div key={`${item.taskId}:${item.state}`} className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                  <span className="shrink-0 uppercase opacity-60">{item.priority ?? 'p2'}</span>
+  const detailDialog =
+    reviewOpen && typeof document !== 'undefined'
+      ? ReactDOM.createPortal(
+          <div className="fixed inset-0 z-[100015] flex items-end justify-center p-4 sm:items-center">
+            <button
+              type="button"
+              aria-label="Close task admission details"
+              className="absolute inset-0 bg-black/35"
+              onClick={() => setReviewOpen(false)}
+            />
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="task-admission-title"
+              className="relative z-10 w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-4 text-neutral-950 shadow-2xl dark:border-neutral-800 dark:bg-neutral-950 dark:text-white"
+            >
+              <div className="flex items-start gap-3">
+                <Clock3 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <h2 id="task-admission-title" className="text-sm font-semibold">
+                    {bannerState.title}
+                  </h2>
+                  {bannerState.description ? (
+                    <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
+                      {bannerState.description}
+                    </p>
+                  ) : null}
                 </div>
-              ))}
-            </div>
-          ) : null}
-          {prioritize.error ? (
-            <div className="mt-2 text-xs text-red-700 dark:text-red-300">
-              {prioritize.error instanceof Error
-                ? prioritize.error.message
-                : 'Unable to prioritize'}
-            </div>
-          ) : null}
-        </div>
-        {canPrioritize ? (
+                <button
+                  type="button"
+                  aria-label="Close"
+                  className="rounded-lg p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950 dark:hover:bg-neutral-900 dark:hover:text-white"
+                  onClick={() => setReviewOpen(false)}
+                >
+                  <X className="h-4 w-4" aria-hidden />
+                </button>
+              </div>
+              {blockedForCapacity && query.data?.maxConcurrentProviders ? (
+                <p className="mt-3 text-xs text-neutral-600 dark:text-neutral-300">
+                  {query.data.activeProviderCount} of {query.data.maxConcurrentProviders} task slots
+                  are occupied. Running work will not be interrupted.
+                </p>
+              ) : null}
+              {otherActiveTasks.length > 0 ? (
+                <div className="mt-3 border-t border-neutral-200 pt-3 text-xs dark:border-neutral-800">
+                  <div className="mb-1.5 font-semibold">Currently working on</div>
+                  <div className="space-y-1.5">
+                    {otherActiveTasks.slice(0, 3).map(item => (
+                      <div key={`${item.taskId}:${item.state}`} className="flex items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                        <span className="shrink-0 uppercase text-neutral-500">
+                          {item.priority ?? 'p2'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              {prioritize.error ? (
+                <p className="mt-3 text-xs text-red-700 dark:text-red-300">
+                  {prioritize.error instanceof Error
+                    ? prioritize.error.message
+                    : 'Unable to prioritize'}
+                </p>
+              ) : null}
+              {canPrioritize ? (
+                <div className="mt-4 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => prioritize.mutate()}
+                    disabled={prioritize.isPending}
+                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-semibold hover:bg-neutral-50 disabled:opacity-60 dark:border-neutral-700 dark:hover:bg-neutral-900"
+                  >
+                    {prioritize.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                    ) : (
+                      <ArrowUp className="h-3.5 w-3.5" aria-hidden />
+                    )}
+                    Move to front
+                  </button>
+                </div>
+              ) : null}
+            </section>
+          </div>,
+          document.body
+        )
+      : null;
+  return (
+    <>
+      <div className="mx-3 mb-3 mt-2 flex w-auto justify-start" role="status" aria-live="polite">
+        <div className="chat-message-agent-bubble chat-message-font flex w-full max-w-[720px] items-center gap-3 rounded-3xl border px-4 py-3 !border-black !bg-black !text-white">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-white">{bannerState.title}</p>
+          </div>
           <button
             type="button"
-            onClick={() => prioritize.mutate()}
-            disabled={prioritize.isPending}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-neutral-300 bg-white px-2 py-1 text-xs font-semibold hover:bg-neutral-50 disabled:opacity-60 dark:border-neutral-700 dark:bg-black dark:hover:bg-neutral-900"
-            title="Set this task to P0 so it is selected before lower-priority queued work. Running tasks are not interrupted."
+            className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black hover:!bg-neutral-200"
+            data-testid="task-admission-review-button"
+            onClick={() => setReviewOpen(true)}
           >
-            {prioritize.isPending ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-            ) : (
-              <ArrowUp className="h-3.5 w-3.5" aria-hidden />
-            )}
-            Move to front
+            Review
           </button>
-        ) : null}
+        </div>
       </div>
-    </div>
+      {detailDialog}
+    </>
   );
 }

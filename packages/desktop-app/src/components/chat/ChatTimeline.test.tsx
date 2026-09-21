@@ -256,6 +256,77 @@ const baseProps = () => ({
 });
 
 describe('ChatTimeline', () => {
+  it('collapses reasoning into a worked-time link once another card follows', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      startTime: new Date(1000),
+      lastActivity: new Date(67000),
+      sessionContext: {},
+      toolExecutions: [],
+      messages: [
+        { role: 'user', content: 'Please help', timestamp: new Date(1000) },
+        {
+          role: 'assistant',
+          content: 'Working through the request',
+          messageType: 'thought',
+          timestamp: new Date(7000),
+        },
+        {
+          role: 'assistant',
+          content: 'Done',
+          timestamp: new Date(67000),
+          metadata: { source: 'respond_to_user' },
+        },
+      ],
+    };
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+    try {
+      const compactReasoning = host.querySelector('[data-compact-reasoning-link]');
+      expect(compactReasoning?.textContent).toContain('View reasoning');
+      expect(compactReasoning?.textContent).toContain('Worked for 1 minute');
+      expect(compactReasoning?.textContent).not.toContain('Working through the request');
+
+      fireEvent.click(compactReasoning?.querySelector('button') as HTMLButtonElement);
+      expect(host.textContent).toContain('AssistantReasoningTimeline');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('keeps the latest reasoning card expanded until another card appears', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      startTime: new Date(1000),
+      lastActivity: new Date(7000),
+      sessionContext: {},
+      toolExecutions: [],
+      messages: [
+        { role: 'user', content: 'Please help', timestamp: new Date(1000) },
+        {
+          role: 'assistant',
+          content: 'Still working through the request',
+          messageType: 'thought',
+          timestamp: new Date(7000),
+        },
+      ],
+    };
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+    try {
+      expect(host.querySelector('[data-compact-reasoning-link]')).toBeNull();
+      expect(host.textContent).toContain('Still working through the request');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it.each(['respond_to_user', 'request_clarification'])(
     'keeps %s expanded when an earlier thought repeats its text',
     async action => {

@@ -34,4 +34,3 @@ export declare const buildCanonicalThirdPartyDeviceRequest: (params: {
   deviceId: string;
   bodySha256: string;
 }) => string;
-//# sourceMappingURL=device-signature-auth.d.ts.map

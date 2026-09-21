@@ -14,7 +14,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { ToolDetailDialog } from '../../ToolDetailDialog';
-import { resolveToolAppIcon } from '../../shared/toolPresentationModel';
 
 jest.mock('react', () => jest.requireActual('../../../../../../../node_modules/react'));
 jest.mock('@/i18n', () => ({
@@ -70,20 +69,6 @@ const describeIconSource = (execution: ToolExecutionRecord): string => {
   if (presentationIcon) {
     return 'presentation.appIcon';
   }
-  const resolvedToolId =
-    toOptionalString(presentation?.resolvedToolId) ??
-    toOptionalString(toRecord(execution.metadata)?.resolvedToolId) ??
-    execution.toolName;
-  const schemaIcon = toOptionalString(
-    (getToolSchema(resolvedToolId) as Record<string, unknown> | undefined)?.appIcon
-  );
-  if (schemaIcon) {
-    return 'tool-schema.appIcon';
-  }
-  const derivedIcon = resolveToolAppIcon(execution);
-  if (derivedIcon) {
-    return 'derived';
-  }
   return 'none';
 };
 
@@ -91,12 +76,9 @@ const resolveIconAudit = (
   execution: ToolExecutionRecord
 ): { icon: string | null; source: string; resolvedToolId: string } => {
   const presentation = toRecord(execution.presentation);
-  const resolvedToolId =
-    toOptionalString(presentation?.resolvedToolId) ??
-    toOptionalString(toRecord(execution.metadata)?.resolvedToolId) ??
-    execution.toolName;
+  const resolvedToolId = toOptionalString(presentation?.resolvedToolId) ?? execution.toolName;
   return {
-    icon: resolveToolAppIcon(execution),
+    icon: toOptionalString(presentation?.appIcon),
     source: describeIconSource(execution),
     resolvedToolId,
   };

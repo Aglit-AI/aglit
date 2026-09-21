@@ -15,6 +15,7 @@ import {
   getRemoteSessionToken,
   resolveRemoteSessionBaseUrl,
 } from '../utils/remoteSessionApi';
+import { parseSseJsonData, splitSseBuffer } from '../utils/sse';
 
 export interface ActiveSession {
   streamId: string;
@@ -171,22 +172,16 @@ export function useActiveSessionsStream(
         }
 
         buffer += decoder.decode(value, { stream: true });
-        const segments = buffer.split('\n\n');
-        buffer = segments.pop() || '';
+        const parsedBuffer = splitSseBuffer(buffer);
+        const { segments } = parsedBuffer;
+        buffer = parsedBuffer.remainder;
 
         for (const segment of segments) {
-          const trimmed = segment.trim();
-          if (!trimmed.startsWith('data: ')) {
-            continue;
-          }
-
-          const payload = trimmed.slice(6);
-          if (!payload) {
-            continue;
-          }
-
           try {
-            let event = JSON.parse(payload);
+            let event = parseSseJsonData(segment);
+            if (!event) {
+              continue;
+            }
             if (isEncryptedResponse && webPublicApiSecurity.isEncryptedEnvelope(event)) {
               try {
                 event = await webPublicApiSecurity.decryptPayload(event);
@@ -204,6 +199,9 @@ export function useActiveSessionsStream(
                 }
                 continue;
               }
+            }
+            if (!event || typeof event !== 'object' || Array.isArray(event)) {
+              continue;
             }
             if (event.type === 'sessions' && Array.isArray(event.sessions)) {
               const newSessions = new Map<string, ActiveSession>();
