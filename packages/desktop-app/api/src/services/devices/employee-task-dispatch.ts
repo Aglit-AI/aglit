@@ -96,6 +96,36 @@ const safeId = (value: unknown): value is string =>
 
 const EMPLOYEE_TASK_ID_RE = /^et-[a-f0-9]{40}$/;
 
+function adoptEmployeeCreatedTicket(
+  result: CallToolResult,
+  reference: EmployeeTaskReference
+): void {
+  const outcome = result._meta?.result;
+  const task =
+    outcome && typeof outcome === 'object' && !Array.isArray(outcome)
+      ? (outcome as Record<string, unknown>).task
+      : null;
+  const taskRecord =
+    task && typeof task === 'object' && !Array.isArray(task)
+      ? (task as Record<string, unknown>)
+      : null;
+  const ticketId = taskRecord?.ticketId;
+  const ticketNumber = taskRecord?.ticketNumber;
+  if (
+    typeof ticketId !== 'string' ||
+    !Number.isSafeInteger(ticketNumber) ||
+    Number(ticketNumber) < 1 ||
+    !ticketId.endsWith(`-${ticketNumber}`)
+  ) {
+    throw new Error('Employee did not persist a canonical task ticket');
+  }
+  reference.delegation = {
+    ...reference.delegation,
+    canonicalTicketId: ticketId,
+    canonicalTicketNumber: Number(ticketNumber),
+  };
+}
+
 export const isEmployeeTaskReceiptId = (value: unknown): value is string =>
   typeof value === 'string' && EMPLOYEE_TASK_ID_RE.test(value);
 
@@ -1035,6 +1065,7 @@ export async function executeEmployeeTaskOperation(
     }
     if (creationResult.isError) return creationResult;
     assertEmployeeTaskCreationIdentity(creationResult, reference.delegation.employeeTaskId);
+    adoptEmployeeCreatedTicket(creationResult, reference);
     reference.creationIntent!.confirmedAt = new Date().toISOString();
     await saveEmployeeTaskReference(storage, context.agentId, reference);
   }
@@ -1061,6 +1092,7 @@ export async function executeEmployeeTaskOperation(
   if (args.action === 'create' && !result.isError && reference.creationIntent) {
     // A signed response is not proof that execution retained delegation scope.
     assertEmployeeTaskCreationIdentity(result, reference.delegation.employeeTaskId);
+    adoptEmployeeCreatedTicket(result, reference);
     reference.creationIntent.confirmedAt = new Date().toISOString();
   }
   if (outcome && typeof outcome === 'object' && !Array.isArray(outcome)) {

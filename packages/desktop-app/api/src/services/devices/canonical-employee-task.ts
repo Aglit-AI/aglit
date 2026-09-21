@@ -199,6 +199,12 @@ export async function ensureCanonicalManagerTask(
       };
       task = await tasks.createTask(payload, {
         taskId: scope.employeeTaskId,
+        ...(scope.canonicalTicketId && scope.canonicalTicketNumber
+          ? {
+              ticketId: scope.canonicalTicketId,
+              ticketNumber: scope.canonicalTicketNumber,
+            }
+          : {}),
         delegatedExecution: execution,
       });
     }

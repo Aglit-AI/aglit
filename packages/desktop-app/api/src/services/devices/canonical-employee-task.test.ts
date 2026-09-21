@@ -33,9 +33,10 @@ function setup() {
         schemaVersion: 1,
         createdAt: '2026-09-09T00:00:00.000Z',
         updatedAt: '2026-09-09T00:00:00.000Z',
-        ticketNumber: nextTicket,
-        ticketId: `AGLE-${nextTicket++}`,
+        ticketNumber: identity.ticketNumber ?? nextTicket,
+        ticketId: identity.ticketId ?? `AGLE-${nextTicket}`,
       };
+      nextTicket++;
       const admission = validateTaskDefinition(row, { persisted: true });
       assert.equal(admission.accepted, true, JSON.stringify(admission));
       rows.set(row.id, row);
@@ -110,6 +111,18 @@ test('manager inbox delegation allocates a top-level employee task without a man
   assert.equal(task.id, 'et-child');
   assert.equal(task.parentTaskId, undefined);
   assert.equal(task.delegatedExecution?.originSessionId, 'manager-session');
+});
+
+test('manager adopts the ticket allocated by the employee task', async () => {
+  const s = setup();
+  delete s.reference.parentTaskId;
+  s.reference.delegation.canonicalTicketId = 'AGLE-77';
+  s.reference.delegation.canonicalTicketNumber = 77;
+  const task = await ensureCanonicalManagerTask(s.tasks, s.reference, 'manager-agent', {
+    name: 'Adopt employee task',
+  });
+  assert.equal(task.ticketId, 'AGLE-77');
+  assert.equal(task.ticketNumber, 77);
 });
 
 test('legacy completed receipt links without restarting or recreating worker state', async () => {

@@ -1386,11 +1386,6 @@ export class TaskTool extends BaseTool {
     let trustedIdentity: Parameters<TaskService['createTask']>[1];
     if (args._employeeTaskDelegation) {
       const scope = args._employeeTaskDelegation;
-      if (!scope.canonicalTicketId || !scope.canonicalTicketNumber) {
-        return this.createErrorResult(
-          'The manager must persist a canonical task ticket before employee execution'
-        );
-      }
       const assignments = await getManagedWorkspaceDeviceAssignments(
         container.resolve(FileStorageManager),
         scope.workspaceId
@@ -1399,8 +1394,12 @@ export class TaskTool extends BaseTool {
       if (!manager) return this.createErrorResult('Canonical manager assignment is unavailable');
       trustedIdentity = {
         taskId: scope.employeeTaskId,
-        ticketId: scope.canonicalTicketId,
-        ticketNumber: scope.canonicalTicketNumber,
+        ...(scope.canonicalTicketId && scope.canonicalTicketNumber
+          ? {
+              ticketId: scope.canonicalTicketId,
+              ticketNumber: scope.canonicalTicketNumber,
+            }
+          : {}),
         delegatedExecution: delegatedTaskExecution(scope, manager.agentId, 'employee'),
       };
     }

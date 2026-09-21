@@ -3421,15 +3421,6 @@ export class TaskService {
       lastRunAt: undefined,
       nextRunAt: undefined,
     };
-    if (
-      trustedIdentity?.delegatedExecution?.role === 'employee' &&
-      (!trustedIdentity.ticketId ||
-        !Number.isSafeInteger(trustedIdentity.ticketNumber) ||
-        trustedIdentity.ticketNumber! < 1 ||
-        !trustedIdentity.ticketId.endsWith(`-${trustedIdentity.ticketNumber}`))
-    ) {
-      throw new Error('Employee execution requires a canonical manager ticket');
-    }
     const task = await this.assignTaskTicketFields(taskWithoutTicket, {
       workspaceId,
       now,
