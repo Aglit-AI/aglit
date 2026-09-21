@@ -302,6 +302,7 @@ export type VisualLiveStreamWindowProps = VisualStreamWindowProps;
 export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   event,
   workspaceId,
+  deviceId,
   interactionBlocked = false,
   suppressInteractionBlockedNotice = false,
   browserProfileId,
@@ -900,7 +901,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
               includeSnapshots: true,
               tail: 50,
             },
-            workspaceId ?? undefined
+            workspaceId ?? undefined,
+            deviceId ?? undefined
           );
           const snapshots = payload?.snapshots ? Object.values(payload.snapshots) : [];
           if (snapshots.length === 0) {

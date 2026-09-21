@@ -53,7 +53,6 @@ import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { ToolIcon } from '../shared/ToolIcon';
-import { resolveCoreToolPillGlyph } from '../shared/ToolPillGlyph';
 import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import {
@@ -1694,17 +1693,6 @@ type SubtasksDialogProps = {
 const formatSubtaskStatus = (status: SubsessionSummary['status']): string =>
   status.charAt(0).toUpperCase() + status.slice(1);
 
-const resolveSubtaskIconPresentation = (subtask: SubsessionSummary) => {
-  const appIcon = subtask.toolPresentation?.appIcon ?? null;
-  const resolvedToolId = subtask.toolPresentation?.resolvedToolId ?? 'p1_chat';
-  return {
-    icon: appIcon,
-    glyph: appIcon
-      ? null
-      : resolveCoreToolPillGlyph(resolvedToolId, 'h-3.5 w-3.5 shrink-0 text-white'),
-  };
-};
-
 const SubtasksDialog = memo(function SubtasksDialog({
   parentMessage,
   formatTimestamp,
@@ -1856,7 +1844,6 @@ const SubtasksDialog = memo(function SubtasksDialog({
       <div className="max-h-[68vh] overflow-y-auto p-2">
         {subtasks.map(subtask => {
           const isLoading = loadingSessionId === subtask.childSessionId;
-          const toolIconPresentation = resolveSubtaskIconPresentation(subtask);
           return (
             <button
               key={`${subtask.childAgentId}:${subtask.childSessionId}`}
@@ -1869,7 +1856,7 @@ const SubtasksDialog = memo(function SubtasksDialog({
                   <Loader2 size={15} className="animate-spin" />
                 ) : (
                   <ToolIcon
-                    presentation={toolIconPresentation}
+                    toolPresentation={subtask.toolPresentation}
                     iconClassName="h-4 w-4 rounded-sm"
                   />
                 )}
@@ -2893,7 +2880,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     ? 'max-h-[70vh]'
     : 'max-h-[70vh] sm:max-h-[76vh]';
   const examplePhraseCount = trimmedExamplePhrases.length;
-  const targetVisibleCount = isCompactExampleCarousel ? 1 : 3;
+  const targetVisibleCount = isCompactExampleCarousel ? 1 : 2;
   const visibleExampleCount = Math.min(
     targetVisibleCount,
     examplePhraseCount || targetVisibleCount
@@ -3012,8 +2999,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     setCarouselAutoSwipeDisabled(false);
   }, [examplePhraseCount, isDialogOpen, session.id]);
 
-  // Calculate number of pages (groups of 3)
-  const swipeablePageCount = Math.ceil(trimmedExamplePhrases.length / 3);
+  // Calculate number of pages (groups of 2)
+  const swipeablePageCount = Math.ceil(trimmedExamplePhrases.length / 2);
 
   const compactCarouselRef = useCallback((node: HTMLDivElement | null) => {
     compactCarouselNodeRef.current = node;
@@ -4060,7 +4047,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             >
               {useSwipeableCarousel ? (
                 /* Swipeable horizontal carousel with dots - used when narrow or compact */
-                /* Each "page" shows 3 phrases stacked vertically (rows) */
+                /* Each "page" shows 2 phrases stacked vertically (rows) */
                 <>
                   <div
                     ref={compactCarouselRef}
@@ -4069,8 +4056,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                     aria-label={t('chat.timeline.examplePhrasesCarousel')}
                   >
                     {Array.from({ length: swipeablePageCount }, (_, pageIndex) => {
-                      const startIdx = pageIndex * 3;
-                      const pageItems = trimmedExamplePhrases.slice(startIdx, startIdx + 3);
+                      const startIdx = pageIndex * 2;
+                      const pageItems = trimmedExamplePhrases.slice(startIdx, startIdx + 2);
                       return (
                         <div
                           key={pageIndex}
@@ -4093,9 +4080,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                     })}
                   </div>
                   <div className="mt-1 sticky bottom-0 z-10 flex flex-col items-center gap-0.5 bg-slate-950/50 py-0.5">
-                    <span className="text-[10px] text-slate-500">
-                      {t('chat.timeline.swipeToViewMore')}
-                    </span>
                     {swipeablePageCount > 1 ? (
                       <div
                         className="flex items-center gap-1.5"

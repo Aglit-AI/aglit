@@ -2133,6 +2133,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     useLiveStreams({
       agentId,
       workspaceId,
+      deviceId: effectiveRemoteDeviceId,
       currentSessionId: currentSession?.id ?? null,
       currentSessionAgentId: currentSession?.agentId ?? null,
       resolvedAgentId: resolvedAgent?.id ?? null,

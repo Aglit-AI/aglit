@@ -207,7 +207,11 @@ jest.mock('../../stores/agentStore', () => ({
         {
           id: 'test-agent',
           name: 'Test Agent',
-          examplePhrases: [{ phrase: 'Run tests' }],
+          examplePhrases: [
+            { phrase: 'Run tests' },
+            { phrase: 'Review changes' },
+            { phrase: 'Open a pull request' },
+          ],
         },
       ],
     };
@@ -511,7 +515,7 @@ describe('ChatTimeline', () => {
 
   it('renders example phrases and forwards selection', async () => {
     // Empty timeline should show example phrase chips when enabled.
-    // examplePhrases now come from agentStore mock ('Run tests')
+    // examplePhrases now come from agentStore mock.
     const onExamplePhraseSelect = jest.fn();
     const { host, cleanup } = await renderTimeline(
       <ChatTimeline
@@ -538,6 +542,9 @@ describe('ChatTimeline', () => {
       button.textContent?.includes('"Run tests"')
     );
     expect(phraseButton).toBeDefined();
+    const carousel = host.querySelector('[aria-label="Example phrases carousel"]');
+    expect(carousel?.firstElementChild?.children).toHaveLength(2);
+    expect(host.textContent).not.toContain('Swipe to view more');
 
     fireEvent.click(phraseButton!);
     await new Promise(resolve => setTimeout(resolve, 0));

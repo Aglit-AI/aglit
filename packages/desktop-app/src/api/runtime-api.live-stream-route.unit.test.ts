@@ -2,6 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const runtimeApiSource = fs.readFileSync(path.resolve(__dirname, './runtime-api.ts'), 'utf8');
+const chatDialogSource = fs.readFileSync(
+  path.resolve(__dirname, '../components/chat/dialog/ChatDialog.tsx'),
+  'utf8'
+);
+const useLiveStreamsSource = fs.readFileSync(
+  path.resolve(__dirname, '../components/chat/dialog/useLiveStreams.ts'),
+  'utf8'
+);
 
 describe('runtime live-stream state route contract', () => {
   it('builds the state path with explicit agent and session scope', () => {
@@ -23,7 +31,21 @@ describe('runtime live-stream state route contract', () => {
     expect(runtimeApiSource).toContain('liveStreamStateRequestCache.get(cacheKey)');
     expect(runtimeApiSource).toContain('getRemoteDeviceId() ??');
     expect(runtimeApiSource).toContain(
-      'const state = await this.getLiveStreamState(sessionId, targetAgentId, targetWorkspaceId);'
+      `const state = await this.getLiveStreamState(
+        sessionId,
+        targetAgentId,
+        targetWorkspaceId,
+        deviceId
+      );`
+    );
+    expect(runtimeApiSource).toContain('appendDeviceIdIfProvided(scopedStatePath, deviceId)');
+  });
+
+  it('forwards the selected employee device through chat stream hydration', () => {
+    expect(chatDialogSource).toContain('deviceId: effectiveRemoteDeviceId');
+    expect(useLiveStreamsSource).toContain(
+      `workspaceId ?? undefined,
+              deviceId ?? undefined`
     );
   });
 });

@@ -6,12 +6,13 @@ import {
   normalizeParticipantEmails,
   participantDisplayName,
 } from '@aglit-ai/types';
-import { Copy, Plus, Settings, Trash2, UserPlus, X } from 'lucide-react';
+import { Bot, Copy, Plus, Settings, Trash2, UserPlus, X } from 'lucide-react';
 
 import { buildRemoteAccessViewPath } from '../../../config/api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { type MiniChatDescriptor, useWebChatDockStore } from '../../../stores/webChatDockStore';
 import { participantsFromSession } from '../../../utils/sessionParticipants';
+import { AgentMemoryDialog } from '../dialog/AgentMemoryDialog';
 
 type MiniChatSettingsPopoverProps = {
   chat: MiniChatDescriptor;
@@ -49,7 +50,15 @@ export function MiniChatSettingsPopover({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
   const inviteUrl = useMemo(() => inviteUrlForChat(chat), [chat]);
+  const agentName = useMemo(
+    () =>
+      chat.participants.find(participant => participant.id === chat.agentId)?.name?.trim() ||
+      chat.title.trim() ||
+      'Assistant',
+    [chat.agentId, chat.participants, chat.title]
+  );
   const invitedEmails = useMemo(
     () =>
       chat.participants
@@ -118,7 +127,8 @@ export function MiniChatSettingsPopover({
       participants: participantsFromSession({
         agentId: chat.agentId,
         agentName: chat.participants.find(participant => participant.id === chat.agentId)?.name,
-        agentImageUrl: chat.participants.find(participant => participant.id === chat.agentId)?.imageUrl,
+        agentImageUrl: chat.participants.find(participant => participant.id === chat.agentId)
+          ?.imageUrl,
         sessionContext: { participantEmails },
         existing: chat.participants,
       }),
@@ -240,116 +250,142 @@ export function MiniChatSettingsPopover({
   };
 
   return (
-    <div className="relative">
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={() => setOpen(current => !current)}
-        className={buttonClassName}
-        aria-label="Chat settings"
-        aria-expanded={open}
-        title="Chat settings"
-      >
-        <Settings className={iconClassName} aria-hidden="true" />
-      </button>
-      {open
-        ? createPortal(
-            <div
-              ref={panelRef}
-              className={`fixed z-[2147483646] flex flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-[0_16px_40px_rgba(15,23,42,0.18)] ${
-                isMini ? 'w-[260px]' : 'w-[300px]'
-              }`}
-              style={panelStyle}
-              role="dialog"
-              aria-label="Chat participants"
-            >
-              <div className="flex items-center justify-between border-b border-neutral-200 px-3 py-2">
-                <div className="flex items-center gap-1.5 text-sm font-semibold">
-                  <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                  Participants
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setOpen(false)}
-                  className={buttonClassName}
-                  aria-label="Close settings"
-                >
-                  <X className={iconClassName} aria-hidden="true" />
-                </button>
-              </div>
-              <div className="space-y-2 px-3 py-2">
-                <p className="text-[11px] leading-snug text-neutral-500">
-                  Invite people by email so they can open and reply in this same chat.
-                </p>
-                <div className="flex gap-1.5">
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={event => setEmail(event.target.value)}
-                    onKeyDown={event => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault();
-                        void handleAdd();
-                      }
-                    }}
-                    placeholder="allen@aglit.ai"
-                    className="h-8 min-w-0 flex-1 rounded-md border border-neutral-200 bg-neutral-50 px-2 text-xs text-neutral-950 outline-none focus:border-neutral-400"
-                    disabled={busy}
-                  />
+    <>
+      <div className="relative">
+        <button
+          ref={buttonRef}
+          type="button"
+          onClick={() => setOpen(current => !current)}
+          className={buttonClassName}
+          aria-label="Chat settings"
+          aria-expanded={open}
+          title="Chat settings"
+        >
+          <Settings className={iconClassName} aria-hidden="true" />
+        </button>
+        {open
+          ? createPortal(
+              <div
+                ref={panelRef}
+                className={`fixed z-[2147483646] flex flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-[0_16px_40px_rgba(15,23,42,0.18)] ${
+                  isMini ? 'w-[260px]' : 'w-[300px]'
+                }`}
+                style={panelStyle}
+                role="dialog"
+                aria-label="Chat participants"
+              >
+                <div className="flex items-center justify-between border-b border-neutral-200 px-3 py-2">
+                  <div className="flex items-center gap-1.5 text-sm font-semibold">
+                    <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Participants
+                  </div>
                   <button
                     type="button"
-                    onClick={() => void handleAdd()}
-                    disabled={busy}
-                    className="inline-flex h-8 items-center gap-1 rounded-md bg-neutral-950 px-2 text-[11px] font-semibold text-white disabled:opacity-60"
+                    onClick={() => setOpen(false)}
+                    className={buttonClassName}
+                    aria-label="Close settings"
                   >
-                    <Plus className="h-3 w-3" aria-hidden="true" />
-                    Add
+                    <X className={iconClassName} aria-hidden="true" />
                   </button>
                 </div>
-                {error ? <div className="text-[11px] text-rose-600">{error}</div> : null}
-                <div className="max-h-32 space-y-1 overflow-y-auto">
-                  {invitedEmails.length === 0 ? (
-                    <div className="text-[11px] text-neutral-400">No invited emails yet.</div>
-                  ) : (
-                    invitedEmails.map(participantEmail => (
-                      <div
-                        key={participantEmail}
-                        className="flex items-center justify-between gap-2 rounded-md bg-neutral-50 px-2 py-1"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-medium text-neutral-950">
-                            {participantDisplayName(participantEmail)}
-                          </div>
-                          <div className="truncate text-[10px] text-neutral-500">
-                            {participantEmail}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleRemove(participantEmail)}
-                          disabled={busy}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-200 hover:text-neutral-950"
-                          aria-label={`Remove ${participantEmail}`}
+                <div className="space-y-2 px-3 py-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      setAgentSettingsOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-2 text-left transition hover:border-neutral-300 hover:bg-neutral-100"
+                  >
+                    <Bot className="h-4 w-4 shrink-0 text-neutral-600" aria-hidden="true" />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-semibold text-neutral-950">
+                        Agent settings
+                      </span>
+                      <span className="block truncate text-[10px] text-neutral-500">
+                        System prompt, approvals, passwords, equipment, access
+                      </span>
+                    </span>
+                  </button>
+                  <p className="text-[11px] leading-snug text-neutral-500">
+                    Invite people by email so they can open and reply in this same chat.
+                  </p>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={event => setEmail(event.target.value)}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          void handleAdd();
+                        }
+                      }}
+                      placeholder="allen@aglit.ai"
+                      className="h-8 min-w-0 flex-1 rounded-md border border-neutral-200 bg-neutral-50 px-2 text-xs text-neutral-950 outline-none focus:border-neutral-400"
+                      disabled={busy}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleAdd()}
+                      disabled={busy}
+                      className="inline-flex h-8 items-center gap-1 rounded-md bg-neutral-950 px-2 text-[11px] font-semibold text-white disabled:opacity-60"
+                    >
+                      <Plus className="h-3 w-3" aria-hidden="true" />
+                      Add
+                    </button>
+                  </div>
+                  {error ? <div className="text-[11px] text-rose-600">{error}</div> : null}
+                  <div className="max-h-32 space-y-1 overflow-y-auto">
+                    {invitedEmails.length === 0 ? (
+                      <div className="text-[11px] text-neutral-400">No invited emails yet.</div>
+                    ) : (
+                      invitedEmails.map(participantEmail => (
+                        <div
+                          key={participantEmail}
+                          className="flex items-center justify-between gap-2 rounded-md bg-neutral-50 px-2 py-1"
                         >
-                          <Trash2 className="h-3 w-3" aria-hidden="true" />
-                        </button>
-                      </div>
-                    ))
-                  )}
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-medium text-neutral-950">
+                              {participantDisplayName(participantEmail)}
+                            </div>
+                            <div className="truncate text-[10px] text-neutral-500">
+                              {participantEmail}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemove(participantEmail)}
+                            disabled={busy}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-200 hover:text-neutral-950"
+                            aria-label={`Remove ${participantEmail}`}
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyLink()}
+                    className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-neutral-200 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50"
+                  >
+                    <Copy className="h-3 w-3" aria-hidden="true" />
+                    {copied ? 'Link copied' : 'Copy chat link'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyLink()}
-                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-neutral-200 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50"
-                >
-                  <Copy className="h-3 w-3" aria-hidden="true" />
-                  {copied ? 'Link copied' : 'Copy chat link'}
-                </button>
-              </div>
-            </div>,
-            document.body
-          )
-        : null}
-    </div>
+              </div>,
+              document.body
+            )
+          : null}
+      </div>
+      <AgentMemoryDialog
+        isOpen={agentSettingsOpen}
+        onClose={() => setAgentSettingsOpen(false)}
+        agentId={chat.agentId}
+        agentName={agentName}
+      />
+    </>
   );
 }

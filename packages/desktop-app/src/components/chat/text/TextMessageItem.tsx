@@ -15,7 +15,6 @@ import type {
   SessionConversation,
   SessionMessageAttachment,
   SessionPausedAction,
-  SubsessionSummary,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import {
@@ -46,7 +45,6 @@ import { stripPastedTags } from '../PastedContentInput';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from '../shared/ToolExecutionPill';
 import { ToolIcon } from '../shared/ToolIcon';
-import { resolveCoreToolPillGlyph } from '../shared/ToolPillGlyph';
 import {
   buildToolPillExecutions,
   filterExecuteToolsChildExecutions,
@@ -345,17 +343,6 @@ const resolveMessageContentText = (content: unknown, depth = 0): string => {
     return resolveMessageContentText(record.parts, depth + 1);
   }
   return '';
-};
-
-const resolveSubtaskIconPresentation = (subtask: SubsessionSummary) => {
-  const appIcon = subtask.toolPresentation?.appIcon ?? null;
-  const resolvedToolId = subtask.toolPresentation?.resolvedToolId ?? 'p1_chat';
-  return {
-    icon: appIcon,
-    glyph: appIcon
-      ? null
-      : resolveCoreToolPillGlyph(resolvedToolId, 'h-3 w-3 shrink-0 text-sky-100'),
-  };
 };
 
 const formatAttachmentUrl = (
@@ -1522,8 +1509,9 @@ export const MessageItem = memo(function MessageItem({
                     className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-950 bg-slate-800 text-sky-200 shadow-sm"
                   >
                     <ToolIcon
-                      presentation={resolveSubtaskIconPresentation(subtask)}
+                      toolPresentation={subtask.toolPresentation}
                       iconClassName="h-3 w-3 rounded-sm"
+                      glyphClassName="h-3 w-3 shrink-0 text-sky-100"
                     />
                   </span>
                 ))}

@@ -96,10 +96,7 @@ function getScopedAglitReferenceId(): string | null {
   );
 }
 
-function withRemoteDeviceContext(
-  path: string,
-  options?: { deviceId?: string | null }
-): string {
+function withRemoteDeviceContext(path: string, options?: { deviceId?: string | null }): string {
   const deviceId = options?.deviceId?.trim() || getRemoteDeviceId();
   if (!deviceId || typeof window === 'undefined') {
     return path;
@@ -1264,9 +1261,7 @@ const extractSessionIdFromPath = (path: string): string | null => {
     }
 
     const normalizedPath = normalizeRequestPath(path);
-    const pathMatches = [
-      normalizedPath.match(/\/chats\/([^/?#]+)(?:\/|$)/),
-    ];
+    const pathMatches = [normalizedPath.match(/\/chats\/([^/?#]+)(?:\/|$)/)];
     for (const pathMatch of pathMatches) {
       if (!pathMatch?.[1]) {
         continue;
@@ -3269,10 +3264,7 @@ export class RuntimeAPI {
   /**
    * Update chat title.
    */
-  async updateChatTitle(
-    title: string,
-    sessionId?: string
-  ): Promise<{ success: boolean }> {
+  async updateChatTitle(title: string, sessionId?: string): Promise<{ success: boolean }> {
     const targetSessionId = sessionId ?? this.sessionId;
     if (!targetSessionId) {
       throw new Error('Session ID is required');
@@ -3486,7 +3478,8 @@ export class RuntimeAPI {
     sessionId: string,
     agentId: string,
     options?: LiveStreamSnapshotQueryOptions,
-    workspaceId?: string | null
+    workspaceId?: string | null,
+    deviceId?: string | null
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
     const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
     const targetWorkspaceId = workspaceId ?? getScopedAglitReferenceId();
@@ -3495,7 +3488,12 @@ export class RuntimeAPI {
       throw new Error('Agent ID is required');
     }
     if (this.isSharedRemoteContext() || isScopedRemoteAccessRoute) {
-      const state = await this.getLiveStreamState(sessionId, targetAgentId, targetWorkspaceId);
+      const state = await this.getLiveStreamState(
+        sessionId,
+        targetAgentId,
+        targetWorkspaceId,
+        deviceId
+      );
       return state ? { events: [], snapshots: state } : null;
     } else {
       // Desktop and agent-bound remote sessions: use full snapshots endpoint.
@@ -3683,9 +3681,7 @@ export class RuntimeAPI {
     const scopedBasePath = targetAgentId
       ? appendQueryParamIfMissing(basePath, 'agentId', targetAgentId)
       : basePath;
-    const path = scope
-      ? withRemoteDeviceContext(scopedBasePath, scope)
-      : scopedBasePath;
+    const path = scope ? withRemoteDeviceContext(scopedBasePath, scope) : scopedBasePath;
     return buildUrlForContext(this.context, path, { skipRemoteContext: Boolean(scope) });
   }
 
@@ -4512,18 +4508,26 @@ export const runtimeAPI = {
   getLiveStreamState(
     sessionId: string,
     agentId: string,
-    workspaceId?: string | null
+    workspaceId?: string | null,
+    deviceId?: string | null
   ): Promise<Record<string, any> | null> {
-    return getRuntimeAPI().getLiveStreamState(sessionId, agentId, workspaceId);
+    return getRuntimeAPI().getLiveStreamState(sessionId, agentId, workspaceId, deviceId);
   },
 
   getLiveStreamSnapshots(
     sessionId: string,
     agentId: string,
     options?: LiveStreamSnapshotQueryOptions,
-    workspaceId?: string | null
+    workspaceId?: string | null,
+    deviceId?: string | null
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
-    return getRuntimeAPI().getLiveStreamSnapshots(sessionId, agentId, options, workspaceId);
+    return getRuntimeAPI().getLiveStreamSnapshots(
+      sessionId,
+      agentId,
+      options,
+      workspaceId,
+      deviceId
+    );
   },
 
   // Generic fetch method
@@ -4704,11 +4708,7 @@ export const runtimeAPI = {
   },
 
   // Tool execution
-  executeTool<T = any>(
-    request: any,
-    agentId?: string,
-    deviceId?: string | null
-  ): Promise<T> {
+  executeTool<T = any>(request: any, agentId?: string, deviceId?: string | null): Promise<T> {
     return getRuntimeAPI().executeTool<T>(request, agentId, deviceId);
   },
 

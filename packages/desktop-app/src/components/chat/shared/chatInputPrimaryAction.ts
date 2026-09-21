@@ -5,7 +5,7 @@ export function resolveChatInputPrimaryActionMode(options: {
   canEnqueueMessage: boolean;
   showSpeakAction: boolean;
 }): ChatInputPrimaryActionMode {
-  if (options.hasAbortAction && !options.canEnqueueMessage) {
+  if (options.hasAbortAction) {
     return 'stop';
   }
   if (options.canEnqueueMessage) {
