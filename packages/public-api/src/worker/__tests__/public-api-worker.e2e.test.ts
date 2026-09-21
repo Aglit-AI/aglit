@@ -192,6 +192,23 @@ describe('Public API worker security and CORS', () => {
     expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
 
+  it('canonicalizes trailing-slash employee pages before parent authentication', async () => {
+    const env = { ...createEnv(), ENVIRONMENT: 'production' };
+    const response = await app.request(
+      'https://app.aglit.ai/employees/device-shared/chats/session-1/?from=browser',
+      {
+        method: 'GET',
+        headers: { Accept: 'text/html', 'Sec-Fetch-Dest': 'document' },
+      },
+      env
+    );
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe(
+      'https://app.aglit.ai/employees/device-shared/chats/session-1?from=browser'
+    );
+  });
+
   it('serves the browser OAuth callback shell before a session exists', async () => {
     const assetFetch = jest.fn(
       async (_request: Request) =>

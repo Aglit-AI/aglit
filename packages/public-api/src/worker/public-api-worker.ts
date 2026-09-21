@@ -58,6 +58,7 @@ import {
 import { verifyThirdPartyDeviceRequest } from './third-party-api/device-signature-auth';
 import { matchManagedDeviceRealtimeAuthRoute } from './remote-access/realtime-handlers';
 import { isManagedDeviceViewerAuthorized } from './remote-access/worker-app';
+import { canonicalizeRemoteAccessPath } from './remote-access/shell-path-rewrite';
 import { authenticateEmployeeRequest } from './remote-access/employee-task-delegation-auth';
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
@@ -479,6 +480,19 @@ app.use(
     logPrefix: '[PublicAPI]',
   })
 );
+
+// Canonical page URLs before the authentication boundary builds redirectTo.
+// Otherwise an unauthenticated trailing-slash request is redirected to login
+// with the stale path and never reaches the remote-access child router.
+app.use('*', async (c, next) => {
+  const url = new URL(c.req.url);
+  const canonicalPathname = canonicalizeRemoteAccessPath(url.pathname);
+  if (canonicalPathname !== url.pathname && (c.req.method === 'GET' || c.req.method === 'HEAD')) {
+    url.pathname = canonicalPathname;
+    return Response.redirect(url.toString(), 302);
+  }
+  return next();
+});
 
 // Consolidated pre-dispatch boundary. Scoped/API requests initialize the same
 // auth services and execute the same deny-by-default policy as user routes
