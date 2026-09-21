@@ -59,6 +59,41 @@ it('atomically starts or queues a newly created employee task', async () => {
   );
 });
 
+it('retries auto-run once when exact recovery proves the delegated task is still draft', async () => {
+  const execute = executeEmployeeTaskOperation as jest.Mock;
+  execute
+    .mockResolvedValueOnce({ content: [], _meta: { employeeTask: reference } })
+    .mockResolvedValueOnce({
+      content: [],
+      _meta: {
+        employeeTask: reference,
+        result: { action: 'get', task: { id: 'et-task', status: 'draft' } },
+      },
+    })
+    .mockResolvedValueOnce({
+      content: [],
+      _meta: {
+        employeeTask: reference,
+        result: { action: 'run', runId: 'run-1', sessionId: 'employee-chat' },
+      },
+    });
+  jest.spyOn(container, 'resolve').mockReturnValue({
+    getDelegatedTaskForExecution: jest.fn().mockResolvedValue({ id: 'et-task' }),
+  } as any);
+
+  await new EmployeeTool().execute(
+    { action: 'create', employee_id: 'agle', name: 'Retry safe launch' },
+    { id: 'create-retry', agentId: 'manager', sessionId: 'manager-chat' } as any
+  );
+
+  expect(execute).toHaveBeenCalledTimes(3);
+  expect(execute).toHaveBeenNthCalledWith(
+    3,
+    { action: 'run', employee_id: 'agle', taskId: 'et-task', focus: false },
+    expect.objectContaining({ id: 'create-retry:employee-auto-run-retry' })
+  );
+});
+
 it('scopes a created delegation through the exact local delegated-task lookup', async () => {
   const execute = executeEmployeeTaskOperation as jest.Mock;
   execute

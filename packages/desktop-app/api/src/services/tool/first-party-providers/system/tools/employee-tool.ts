@@ -38,6 +38,23 @@ const EMPLOYEE_ID_REQUIRED = new Set([
   'pause_until',
 ]);
 
+const recoveredDraftHasNoRun = (result: CallToolResult): boolean => {
+  const outcome = result._meta?.result;
+  if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)) return false;
+  const record = outcome as Record<string, unknown>;
+  const task =
+    record.task && typeof record.task === 'object' && !Array.isArray(record.task)
+      ? (record.task as Record<string, unknown>)
+      : null;
+  return (
+    record.action === 'get' &&
+    task?.status === 'draft' &&
+    typeof record.runId !== 'string' &&
+    typeof record.sessionId !== 'string' &&
+    typeof task.chatSessionId !== 'string'
+  );
+};
+
 export class EmployeeTool extends BaseTool {
   get id(): string {
     return 'p1_employee';
@@ -102,6 +119,20 @@ export class EmployeeTool extends BaseTool {
         { ...context, id: `${context.id}:employee-auto-run` }
       );
       reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
+      if (!result.isError && reference && recoveredDraftHasNoRun(result)) {
+        // The exact recovery read proves the first launch did not allocate a run or session.
+        // Retry once with a distinct signed execution id; never retry an admitted launch.
+        result = await executeEmployeeTaskOperation(
+          {
+            action: 'run',
+            employee_id: args.employee_id,
+            taskId: reference.delegation.employeeTaskId,
+            focus: false,
+          },
+          { ...context, id: `${context.id}:employee-auto-run-retry` }
+        );
+        reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
+      }
     }
     // Preserve the concrete employee-side validation/transport failure. Trying to
     // scope a failed auto-run as a canonical task replaces the useful cause with a
