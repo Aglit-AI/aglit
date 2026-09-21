@@ -2,6 +2,11 @@ import { participantDisplayName } from '@aglit-ai/types';
 
 const UNKNOWN_SENDER = 'Unknown sender';
 const UNKNOWN_USER_SOURCES = new Set(['tool_rejection_reason', 'manager_task_follow_up']);
+const LOCAL_OPTIMISTIC_USER_SOURCES = new Set([
+  'local_optimistic_text_send',
+  'remote_new_chat_handoff',
+  'remote_scoped_launch',
+]);
 const LOCAL_OPTIMISTIC_ID_PREFIX = 'local-optimistic-';
 
 type PersistedSpeaker = {
@@ -74,7 +79,7 @@ export const resolveMessageSenderLabel = ({
   const isLocalOptimisticEcho = [message.id, message.clientMessageId].some(
     value => typeof value === 'string' && value.startsWith(LOCAL_OPTIMISTIC_ID_PREFIX)
   );
-  if (source === 'local_optimistic_text_send' || isLocalOptimisticEcho) {
+  if (LOCAL_OPTIMISTIC_USER_SOURCES.has(source) || isLocalOptimisticEcho) {
     return 'You';
   }
   if (UNKNOWN_USER_SOURCES.has(source)) {

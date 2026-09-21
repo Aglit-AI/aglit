@@ -102,6 +102,18 @@ describe('message author presentation', () => {
     ).toBe('You');
   });
 
+  it.each(['remote_new_chat_handoff', 'remote_scoped_launch'])(
+    'labels a %s optimistic new-chat send as the current user',
+    source => {
+      expect(
+        resolveMessageSenderLabel({
+          message: { metadata: { source } },
+          isAssistantMessage: false,
+        })
+      ).toBe('You');
+    }
+  );
+
   it('keeps a reconciled local echo labeled while authenticated author metadata is loading', () => {
     expect(
       resolveMessageSenderLabel({
