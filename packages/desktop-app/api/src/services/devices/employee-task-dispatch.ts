@@ -12,7 +12,10 @@ import path from 'node:path';
 import { container } from 'tsyringe';
 import type { CallToolResult } from '@aglit-ai/types';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
-import { isEmployeePeerCoordinationAction } from '@aglit-ai/types/employee-task-delegation';
+import {
+  employeeTaskCreationRequestId,
+  isEmployeePeerCoordinationAction,
+} from '@aglit-ai/types/employee-task-delegation';
 import {
   readManagedDeviceIdentity,
   signedManagedDeviceRequest,
@@ -781,14 +784,12 @@ export async function executeEmployeeTaskOperation(
       if (legacyManagerTask?.id === legacyManagerTaskId) {
         await taskService.updateTask(legacyManagerTask.id, { chatSessionId: null });
       }
-      await patchSessionConfigFile(
-        path.join(callerSessionPath, 'session-config.json'),
-        () => ({ taskId: undefined, task_id: undefined })
-      );
+      await patchSessionConfigFile(path.join(callerSessionPath, 'session-config.json'), () => ({
+        taskId: undefined,
+        task_id: undefined,
+      }));
     }
-    const requester =
-      callerConfig?.remoteAuth?.userEmail ??
-      callerConfig?.requestedByEmail;
+    const requester = callerConfig?.remoteAuth?.userEmail ?? callerConfig?.requestedByEmail;
     const requestedByEmail =
       typeof requester === 'string' ? requester.trim().toLowerCase() : undefined;
     const duplicate = findRecentDuplicateCreation(
@@ -965,8 +966,13 @@ export async function executeEmployeeTaskOperation(
     };
   }
   const baseUrl = getPublicApiBaseUrl();
-  const invoke = async (action: string, input: Record<string, unknown>, id: string) => {
+  const invoke = async (
+    action: string,
+    input: Record<string, unknown>,
+    options: { deliveryRequestId?: string; creationRequestId?: string } = {}
+  ) => {
     context.abortSignal?.throwIfAborted();
+    const deliveryRequestId = options.deliveryRequestId ?? randomUUID();
     const payload = await signedManagedDeviceRequest({
       baseUrl,
       path: `/remote-access/api/agents/${encodeURIComponent(employee.agentId)}/tools/execute`,
@@ -982,7 +988,11 @@ export async function executeEmployeeTaskOperation(
             action,
           },
         },
-        delegation: { ...reference.delegation, requestId: id },
+        delegation: {
+          ...reference.delegation,
+          requestId: deliveryRequestId,
+          ...(options.creationRequestId ? { creationRequestId: options.creationRequestId } : {}),
+        },
       },
       timeoutMs: 45000,
       ...(context.abortSignal
@@ -1039,7 +1049,7 @@ export async function executeEmployeeTaskOperation(
     const verified = await invoke(
       'get',
       { taskId: reference.delegation.employeeTaskId },
-      readRequestId
+      { deliveryRequestId: readRequestId }
     );
     reference = reconcileCreationIdentity(
       reference,
@@ -1058,19 +1068,13 @@ export async function executeEmployeeTaskOperation(
     try {
       // Reuse the original creation identity. Destination replay claims remain intact:
       // an already consumed mutation can only be recovered by reading its task.
-      creationResult = await invoke(
-        'create',
-        reference.creationIntent!.arguments,
-        reference.delegation.requestId
-      );
+      creationResult = await invoke('create', reference.creationIntent!.arguments, {
+        creationRequestId: employeeTaskCreationRequestId(reference.delegation),
+      });
     } catch (creationError) {
       context.abortSignal?.throwIfAborted();
       try {
-        creationResult = await invoke(
-          'get',
-          { taskId: reference.delegation.employeeTaskId },
-          randomUUID()
-        );
+        creationResult = await invoke('get', { taskId: reference.delegation.employeeTaskId });
       } catch (recoveryError) {
         throw new Error(
           `Employee task creation failed and exact recovery read also failed. Create: ${
@@ -1088,13 +1092,19 @@ export async function executeEmployeeTaskOperation(
     await saveEmployeeTaskReference(storage, context.agentId, reference);
   }
   try {
-    result = await invoke(String(args.action), input, requestId);
+    result = await invoke(
+      String(args.action),
+      input,
+      args.action === 'create'
+        ? { creationRequestId: employeeTaskCreationRequestId(reference.delegation) }
+        : undefined
+    );
   } catch (error) {
     context.abortSignal?.throwIfAborted();
     if (!['create', 'run'].includes(String(args.action))) throw error;
     // Never repeat a mutation. Read the preallocated task after an ambiguous response.
     try {
-      result = await invoke('get', { taskId: reference.delegation.employeeTaskId }, randomUUID());
+      result = await invoke('get', { taskId: reference.delegation.employeeTaskId });
     } catch (recoveryError) {
       throw new Error(
         `Employee task ${String(args.action)} failed and exact recovery read also failed. Operation: ${

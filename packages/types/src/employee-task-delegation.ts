@@ -73,7 +73,11 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
     'requestId',
   ];
   const ticketFields = ['canonicalTicketId', 'canonicalTicketNumber'];
-  const parsed = exact(value, ['version', ...ids], [...ticketFields, 'requestedByEmail']);
+  const parsed = exact(
+    value,
+    ['version', ...ids],
+    [...ticketFields, 'requestedByEmail', 'creationRequestId']
+  );
   if (
     parsed.requestedByEmail !== undefined &&
     (typeof parsed.requestedByEmail !== 'string' ||
@@ -85,6 +89,7 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
   if (
     parsed.version !== 1 ||
     ids.some(key => !isEmployeeDelegationId(parsed[key])) ||
+    (parsed.creationRequestId !== undefined && !isEmployeeDelegationId(parsed.creationRequestId)) ||
     !isEmployeeDelegationId(parsed.employeeTaskId)
   )
     throw new Error('Invalid employee delegation scope');
@@ -103,16 +108,22 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
     [
       'version',
       ...ids,
+      ...(parsed.creationRequestId ? ['creationRequestId'] : []),
       ...(hasTicket ? ticketFields : []),
       ...(parsed.requestedByEmail ? ['requestedByEmail'] : []),
     ].map(key => [key, parsed[key]])
   ) as unknown as EmployeeTaskDelegation;
 }
 
+export function employeeTaskCreationRequestId(scope: EmployeeTaskDelegation): string {
+  return scope.creationRequestId ?? scope.requestId;
+}
+
 /** Ticket linkage may be added to legacy records; ownership fields never change. */
 export function employeeTaskOwnership(scope: EmployeeTaskDelegation): Record<string, unknown> {
   const {
     requestId: _request,
+    creationRequestId: _creationRequest,
     canonicalTicketId: _ticket,
     canonicalTicketNumber: _number,
     ...ownership

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  employeeTaskCreationRequestId,
+  employeeTaskOwnership,
   parseEmployeeTaskDelegation,
   parseEmployeeTaskRequest,
 } from '@aglit-ai/types/employee-task-delegation';
@@ -18,6 +20,22 @@ const scope = {
   requestId: 'request',
   requestedByEmail: 'requester@example.com',
 };
+
+test('delivery identity is distinct from stable creation identity', () => {
+  const retried = parseEmployeeTaskDelegation({
+    ...scope,
+    requestId: 'delivery-request-2',
+    creationRequestId: 'creation-request-1',
+  });
+  assert.equal(retried.requestId, 'delivery-request-2');
+  assert.equal(employeeTaskCreationRequestId(retried), 'creation-request-1');
+  assert.deepEqual(employeeTaskOwnership(retried), employeeTaskOwnership(scope));
+  assert.equal(employeeTaskCreationRequestId(parseEmployeeTaskDelegation(scope)), 'request');
+  assert.throws(
+    () => parseEmployeeTaskDelegation({ ...scope, creationRequestId: 'bad request id' }),
+    /delegation scope/
+  );
+});
 
 test('removed progress reports are rejected at the signed delegation boundary', () => {
   assert.throws(
