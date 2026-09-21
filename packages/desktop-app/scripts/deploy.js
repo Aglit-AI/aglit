@@ -2591,6 +2591,10 @@ function shouldRunManagedDesktopTarget(target, changedFiles) {
   );
 }
 
+function shouldIncludeManagedRendererDelta(changedFiles) {
+  return shouldRunManagedDesktopTarget('build-ui', changedFiles);
+}
+
 function getGitDiffFiles(baseRef, headRef = 'HEAD', { repoRoot = REPO_ROOT } = {}) {
   const normalizedBase = normalizeOptionalString(baseRef);
   const normalizedHead = normalizeOptionalString(headRef) || 'HEAD';
@@ -4615,12 +4619,13 @@ function buildManagedFastPathArtifacts({
     log('Skipping sync-interfaces for managed fast path; no relevant tracked changes.');
   }
   let cleanedDist = false;
-  // The macOS runtime-only payload updates app.asar.unpacked/dist-electron and deliberately keeps
-  // the signed app's existing Vite assets. Rebuilding UI here cannot affect the payload; it only
-  // consumes enough CPU/memory/disk to starve the live runtime. Windows runtime deltas can include
-  // changed desktop UI assets, so callers opt into this only for a mac-only rollout.
+  // A macOS runtime delta can layer fresh Vite assets into a staged clone of the installed signed
+  // generation. Keep API-only deploys small by preserving the installed UI, but build renderer
+  // assets when the changed-file graph says the UI is part of this rollout.
+  const includeManagedRendererDelta =
+    useUnpackedRuntimeOnly && shouldIncludeManagedRendererDelta(targetChangedFiles);
   const skipManagedUiBuild =
-    (useUnpackedRuntimeOnly && preserveInstalledUi) ||
+    (useUnpackedRuntimeOnly && preserveInstalledUi && !includeManagedRendererDelta) ||
     process.env.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1';
   if (skipManagedUiBuild) {
     const existingUiIndex = path.join(DESKTOP_APP_DIR, 'dist', 'index.html');
@@ -4631,7 +4636,7 @@ function buildManagedFastPathArtifacts({
     }
     log(
       useUnpackedRuntimeOnly && !fs.existsSync(existingUiIndex)
-        ? 'Skipping build-ui for runtime-only managed delta; the guest preserves its active UI.'
+        ? 'Skipping build-ui for API/runtime-only managed delta; the guest preserves its active UI.'
         : 'Skipping build-ui for managed fast path by explicit API-only deploy override.'
     );
   } else if (shouldRunManagedDesktopTarget('build-ui', targetChangedFiles)) {
@@ -5764,8 +5769,14 @@ async function prepareManagedMacFastPayload({
         recursive: true,
       }
     );
+    const includeRendererDelta = shouldIncludeManagedRendererDelta(changedFiles);
     const uiDist = path.join(DESKTOP_APP_DIR, 'dist');
-    if (fs.existsSync(path.join(uiDist, 'index.html'))) {
+    if (includeRendererDelta) {
+      if (!fs.existsSync(path.join(uiDist, 'index.html'))) {
+        throw new Error(
+          `Managed macOS renderer delta is missing the built desktop dist: ${uiDist}`
+        );
+      }
       fs.cpSync(uiDist, path.join(unpackedDir, 'dist'), { recursive: true });
       log('Included desktop renderer assets in the managed macOS runtime delta.');
     }
@@ -5930,11 +5941,6 @@ async function prepareManagedMacFastPayload({
       }
       buildInfo.files = files.sort((left, right) => left.path.localeCompare(right.path));
       fs.writeFileSync(buildInfoPath, `${JSON.stringify(buildInfo, null, 2)}\n`, 'utf8');
-    }
-    if (fs.existsSync(path.join(DESKTOP_APP_DIR, 'dist'))) {
-      fs.cpSync(path.join(DESKTOP_APP_DIR, 'dist'), path.join(unpackedDir, 'dist'), {
-        recursive: true,
-      });
     }
     // Runtime-only rollout must update provider binaries as well as bundled JS.
     copyManagedMacUnpackedRootNodeModules(unpackedDir);
@@ -11450,5 +11456,6 @@ module.exports = {
   stageManagedMacSdkRuntime,
   validatePreparedManagedMacSdkRuntime,
   shouldRunManagedDesktopTarget,
+  shouldIncludeManagedRendererDelta,
   startManagedDeviceHealthSampler,
 };

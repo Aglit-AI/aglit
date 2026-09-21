@@ -13,6 +13,7 @@ const {
   computeManagedFastBuildSignature,
   getTrackedWorkingTreeChanges,
   getManagedRolloutChangedFiles,
+  shouldIncludeManagedRendererDelta,
 } = require('./deploy');
 
 test('managed UI and public proxy changes deploy only the main public worker', () => {
@@ -192,6 +193,20 @@ test('managed fast builds refresh bundled MCP when its business output or bridge
     shouldRunManagedDesktopTarget('prepare-runtime', ['packages/desktop-app/src/App.tsx']),
     false
   );
+});
+
+test('managed Mac fast payload includes renderer assets only for UI-affecting changes', () => {
+  assert.equal(shouldIncludeManagedRendererDelta(['packages/desktop-app/src/App.tsx']), true);
+  assert.equal(
+    shouldIncludeManagedRendererDelta(['packages/shared-ui/src/components/Button.tsx']),
+    true
+  );
+  assert.equal(
+    shouldIncludeManagedRendererDelta(['packages/desktop-app/api/src/server.ts']),
+    false
+  );
+  assert.equal(shouldIncludeManagedRendererDelta([]), false);
+  assert.equal(shouldIncludeManagedRendererDelta(null), true);
 });
 
 test('managed rollout includes committed fixes alongside unrelated dirty assets and deletions', t => {
