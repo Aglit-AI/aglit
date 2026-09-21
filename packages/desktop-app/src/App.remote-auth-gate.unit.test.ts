@@ -4,6 +4,11 @@ import path from 'node:path';
 const appSource = fs.readFileSync(path.resolve(__dirname, './App.tsx'), 'utf8');
 
 describe('scoped remote app authentication gate', () => {
+  it('renders the login dialog on the hosted login entry instead of redirecting to itself', () => {
+    expect(appSource).toContain('const isHostedLoginEntry =');
+    expect(appSource).toContain('!isHostedLoginEntry &&');
+  });
+
   it('does not mount the application shell while remote authentication is unresolved', () => {
     expect(appSource).not.toContain('shouldRenderShellWhileBooting');
     expect(appSource).not.toContain('isNoRemoteWorkspacesError');

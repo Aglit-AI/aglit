@@ -2,6 +2,8 @@ import { describe, expect, it } from '@jest/globals';
 
 import {
   buildRemoteWorkspaceLoginUrl,
+  isRemoteWorkspaceLoginEntry,
+  resolveRemoteWorkspaceLoginRedirect,
   shouldRedirectRemoteWorkspaceAuthToApp,
 } from './remoteWorkspaceAuthRedirect';
 
@@ -50,6 +52,23 @@ describe('remoteWorkspaceAuthRedirect', () => {
       'http://app.localhost:8788/?redirectTo=http%3A%2F%2Fapp.localhost%3A8788%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats%2Fsession123&login=1'
     );
     expect(buildRemoteWorkspaceLoginUrl(loginUrl)).toBe(loginUrl);
+  });
+
+  it('recognizes a hosted login entry and restores its scoped route after authentication', () => {
+    const loginUrl =
+      'https://app.aglit.ai/?login=1&redirectTo=%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats%3Fqa%3D1';
+
+    expect(isRemoteWorkspaceLoginEntry(loginUrl)).toBe(true);
+    expect(resolveRemoteWorkspaceLoginRedirect(loginUrl)).toBe(
+      'https://app.aglit.ai/devices/device123/workspaces/workspace123/chats?qa=1'
+    );
+  });
+
+  it('rejects untrusted hosted-login redirect targets', () => {
+    const loginUrl = 'https://app.aglit.ai/?login=1&redirectTo=https%3A%2F%2Fexample.com%2Fsteal';
+
+    expect(isRemoteWorkspaceLoginEntry(loginUrl)).toBe(true);
+    expect(resolveRemoteWorkspaceLoginRedirect(loginUrl)).toBeNull();
   });
 
   it('redirects only on auth_required workspace responses', () => {

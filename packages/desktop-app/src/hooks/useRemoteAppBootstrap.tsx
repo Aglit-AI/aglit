@@ -87,6 +87,10 @@ import {
   checkRemoteSurfaceAuth,
 } from '../utils/remoteSurfaceAuthApi';
 import { shouldRetryRemoteAuthCheckWithoutSession } from '../utils/remoteSurfaceAuthPayload';
+import {
+  isRemoteWorkspaceLoginEntry,
+  resolveRemoteWorkspaceLoginRedirect,
+} from '../utils/remoteWorkspaceAuthRedirect';
 import { resolveRemoteEmployeeSelectionView } from './remoteDeviceWorkspaceSelection';
 import { resolveRemoteEmployeeDocumentTitle } from './remoteEmployeeDocumentTitle';
 
@@ -1617,7 +1621,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     !scopedWorkspaceIdFromAgent
   );
   const canPromptForRemoteLogin = Boolean(
-    workspaceReferenceId || localVanityRemoteWorkspaceHost || localRemoteDevHost
+    workspaceReferenceId ||
+    localVanityRemoteWorkspaceHost ||
+    localRemoteDevHost ||
+    (typeof window !== 'undefined' && isRemoteWorkspaceLoginEntry(window.location.href))
   );
   const publicApiClient = useMemo(
     () =>
@@ -3402,6 +3409,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       );
       if (nextDeviceId) {
         setRemoteHeaderSelectedDeviceId(nextDeviceId);
+      }
+      const loginRedirectTarget =
+        typeof window === 'undefined'
+          ? null
+          : resolveRemoteWorkspaceLoginRedirect(window.location.href);
+      if (loginRedirectTarget) {
+        window.location.replace(loginRedirectTarget);
+        return;
       }
       if (nextWorkspaceId && nextDeviceId) {
         const routeTarget = resolveLiveRemoteRouteTarget({

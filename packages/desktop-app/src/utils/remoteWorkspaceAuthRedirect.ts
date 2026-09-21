@@ -2,6 +2,7 @@ import {
   buildRemoteBrowserRoutePath,
   getAppOrigin,
   getLocalAppPublicOrigin,
+  isBrowserHostedAppHostname,
   isLocalAppHostname,
   isLocalDevHostname,
   isVanityWorkspaceHostname,
@@ -58,6 +59,64 @@ export const normalizeUserFacingRemoteRedirectTarget = (currentUrl: string): str
   }
 
   return redirectUrl.toString();
+};
+
+export const isRemoteWorkspaceLoginEntry = (currentUrl: string): boolean => {
+  try {
+    const url = new URL(currentUrl);
+    return (
+      url.pathname === '/' &&
+      isBrowserHostedAppHostname(url.hostname) &&
+      url.searchParams.get('login') === '1' &&
+      readTrimmedSearchParam(url, 'redirectTo') !== null
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const resolveRemoteWorkspaceLoginRedirect = (currentUrl: string): string | null => {
+  if (!isRemoteWorkspaceLoginEntry(currentUrl)) {
+    return null;
+  }
+
+  try {
+    const loginUrl = new URL(currentUrl);
+    const rawRedirect = readTrimmedSearchParam(loginUrl, 'redirectTo');
+    if (!rawRedirect) {
+      return null;
+    }
+    const redirectUrl = new URL(rawRedirect, loginUrl.origin);
+    if (redirectUrl.protocol !== 'https:' && redirectUrl.protocol !== 'http:') {
+      return null;
+    }
+
+    const loginHost = loginUrl.hostname.toLowerCase();
+    const redirectHost = redirectUrl.hostname.toLowerCase();
+    const isSameOrigin = redirectUrl.origin === loginUrl.origin;
+    const environmentSuffix = loginHost.endsWith('.aglit.ai')
+      ? '.aglit.ai'
+      : loginHost.endsWith('.aglit.dev')
+        ? '.aglit.dev'
+        : loginHost.endsWith('.aglit.test')
+          ? '.aglit.test'
+          : loginHost.endsWith('.localhost')
+            ? '.localhost'
+            : null;
+    const isMatchingEnvironmentHost = Boolean(
+      environmentSuffix &&
+      redirectHost.endsWith(environmentSuffix) &&
+      (isLocalDevHostname(redirectHost) || isVanityWorkspaceHostname(redirectHost))
+    );
+    const hasSafeEnvironmentProtocol =
+      !environmentSuffix || environmentSuffix === '.localhost' || redirectUrl.protocol === 'https:';
+
+    return isSameOrigin || (isMatchingEnvironmentHost && hasSafeEnvironmentProtocol)
+      ? redirectUrl.toString()
+      : null;
+  } catch {
+    return null;
+  }
 };
 
 export const buildRemoteWorkspaceLoginUrl = (

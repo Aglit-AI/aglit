@@ -4,6 +4,12 @@ import path from 'path';
 const source = fs.readFileSync(path.resolve(__dirname, 'useRemoteAppBootstrap.tsx'), 'utf8');
 
 describe('useRemoteAppBootstrap authorization request lifecycle', () => {
+  it('allows the explicit hosted login entry to display authentication and restore its route', () => {
+    expect(source).toContain('isRemoteWorkspaceLoginEntry(window.location.href)');
+    expect(source).toContain('resolveRemoteWorkspaceLoginRedirect(window.location.href)');
+    expect(source).toContain('window.location.replace(loginRedirectTarget)');
+  });
+
   it('exchanges the hosted Google callback before resolving remote devices', () => {
     expect(source).toContain("window.location.pathname !== '/oauth/callback'");
     expect(source).toContain("publicApiClient.invoke('/users/create-with-oauth'");

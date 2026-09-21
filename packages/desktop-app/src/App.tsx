@@ -90,7 +90,10 @@ import {
 } from './stores/webChatDockStore';
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
-import { buildRemoteWorkspaceLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
+import {
+  buildRemoteWorkspaceLoginUrl,
+  isRemoteWorkspaceLoginEntry,
+} from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
 import { getUserTierFromPlan, isPaidPlan } from './utils/subscriptionPlans';
 
@@ -296,10 +299,13 @@ function RemoteScopedApp() {
   const remote = useRemoteAppBootstrap();
   const shouldRenderShellForUnavailableDevice =
     remote.status === 'authenticated' && isSelectedDeviceUnavailableError(remote.error);
+  const isHostedLoginEntry =
+    typeof window !== 'undefined' && isRemoteWorkspaceLoginEntry(window.location.href);
   const shouldRedirectBrowserHostedRemoteLogin =
     !isElectronDesktopContext() &&
     typeof window !== 'undefined' &&
     isBrowserHostedAppHostname(window.location.hostname) &&
+    !isHostedLoginEntry &&
     remote.status === 'needs_email' &&
     remote.showLoginDialog;
 
