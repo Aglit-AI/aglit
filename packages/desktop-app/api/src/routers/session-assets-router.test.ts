@@ -447,6 +447,9 @@ describe('session-assets-router host-file text serving', () => {
     });
     expect(response.body['display-1'].frames).toHaveLength(4);
     expect(response.body['display-1'].frames[3].timestamp).toBe(99);
+    expect(response.body['display-1'].frames[3].path).toBe(
+      `/session-assets/${agentId}/${sessionId}/frames/frame-99.png`
+    );
     expect(response.body['display-1'].annotations).toHaveLength(20);
   });
 

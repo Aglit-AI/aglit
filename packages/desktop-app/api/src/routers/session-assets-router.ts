@@ -611,14 +611,17 @@ const normalizeAssetPathForRequest = (
     return value;
   }
 
-  const scopedMatch = value.match(/^\/session-assets\/sessions\/([^/]+)\/(.+)$/);
-  if (scopedMatch) {
-    return value;
+  const canonicalAgentId = encodeURIComponent(requestedAgentId);
+  const canonicalSessionId = encodeURIComponent(sessionId);
+  const collapsedMatch = value.match(/^\/session-assets\/sessions\/([^/]+)\/(.+)$/);
+  if (collapsedMatch) {
+    const [, rawSessionId, remainder] = collapsedMatch;
+    return `/session-assets/${canonicalAgentId}/${rawSessionId}/${remainder}`;
   }
 
-  const legacyScopedMatch = value.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
-  if (legacyScopedMatch) {
-    const [, , rawSessionId, remainder] = legacyScopedMatch;
+  const scopedMatch = value.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+  if (scopedMatch) {
+    const [, , rawSessionId] = scopedMatch;
     let decodedSessionId = rawSessionId;
     try {
       decodedSessionId = decodeURIComponent(rawSessionId);
@@ -626,7 +629,7 @@ const normalizeAssetPathForRequest = (
       decodedSessionId = rawSessionId;
     }
     if (decodedSessionId === sessionId) {
-      return `/session-assets/sessions/${rawSessionId}/${remainder}`;
+      return value;
     }
     return value;
   }
@@ -646,13 +649,13 @@ const normalizeAssetPathForRequest = (
       if (relativePath.trim().length === 0) {
         break;
       }
-      return `/session-assets/sessions/${encodeURIComponent(sessionId)}/${relativePath
+      return `/session-assets/${canonicalAgentId}/${canonicalSessionId}/${relativePath
         .split('/')
         .filter(Boolean)
         .map(segment => encodeURIComponent(segment))
         .join('/')}`;
     }
-    return `/session-assets/sessions/${encodeURIComponent(sessionId)}/${HOST_FILE_SEGMENT}?path=${encodeURIComponent(value)}`;
+    return `/session-assets/${canonicalAgentId}/${canonicalSessionId}/${HOST_FILE_SEGMENT}?path=${encodeURIComponent(value)}`;
   }
 
   return value;
@@ -724,7 +727,7 @@ const normalizeSnapshotForRequest = (
     const normalizedPath = normalizeAssetPathForRequest(record.path, requestedAgentId, sessionId);
     if (record.type === 'visual') {
       visualPointerCount += 1;
-      const sessionAssetPrefix = `/session-assets/sessions/${encodeURIComponent(sessionId)}/`;
+      const sessionAssetPrefix = `/session-assets/${encodeURIComponent(requestedAgentId)}/${encodeURIComponent(sessionId)}/`;
       const protocolPrefix = `aglit-ai://session/sessions/${encodeURIComponent(sessionId)}/`;
       const relativePath = normalizedPath.startsWith(sessionAssetPrefix)
         ? normalizedPath.slice(sessionAssetPrefix.length)
