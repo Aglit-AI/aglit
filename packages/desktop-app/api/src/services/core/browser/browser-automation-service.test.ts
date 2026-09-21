@@ -1383,6 +1383,26 @@ describe('BrowserAutomationService browser profile session modes', () => {
     );
   });
 
+  it('resolves synthetic tab aliases back to their owned Chrome session', () => {
+    const service = createService();
+    jest
+      .spyOn(PlaywrightBrowserProvider.prototype, 'resolveSessionIdForAgent')
+      .mockReturnValue(undefined);
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: '1549080761',
+      browserType: 'chrome',
+      tabId: 894766525,
+      browserWindowId: 1549080761,
+    });
+    service.extensionSessionsByTabId.set('894766525', 'session-1');
+
+    expect(service.resolveSessionIdForAgent('root-agent', undefined, 'tab-894766525')).toBe(
+      'session-1'
+    );
+  });
+
   it('does not retry background extension file uploads on extension-side rejection', async () => {
     const service = createService();
     const activateTab = jest.fn().mockResolvedValue({ success: true });

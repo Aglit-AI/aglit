@@ -375,8 +375,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
     if (typeof value === 'string') {
       const trimmed = value.trim();
-      if (/^\d+$/.test(trimmed)) {
-        const parsed = Number(trimmed);
+      const numericValue = /^\d+$/.test(trimmed) ? trimmed : /^tab-(\d+)$/.exec(trimmed)?.[1];
+      if (numericValue) {
+        const parsed = Number(numericValue);
         if (Number.isFinite(parsed)) {
           return Math.trunc(parsed);
         }
@@ -3804,7 +3805,13 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const extensionWindowSessionId = Array.from(this.extensionSessions.values()).find(
       record => record.windowId === trimmedBrowserId
     )?.sessionId;
-    return this.desktopSessionsByWindowId.get(trimmedBrowserId) ?? extensionWindowSessionId;
+    const extensionTargetSessionId =
+      this.getExtensionSessionByTargetId(trimmedBrowserId)?.sessionId;
+    return (
+      this.desktopSessionsByWindowId.get(trimmedBrowserId) ??
+      extensionWindowSessionId ??
+      extensionTargetSessionId
+    );
   }
 
   async getConsoleLogSnapshot(
