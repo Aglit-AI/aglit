@@ -7,15 +7,23 @@ const base64Url = (value: Buffer): string =>
 
 const DEFAULT_MANAGED_DEVICE_REQUEST_TIMEOUT_MS = 25_000;
 
+export const managedDeviceErrorMessage = (payload: Record<string, unknown>): string => {
+  const error = payload.error;
+  if (error && typeof error === 'object' && !Array.isArray(error)) {
+    const nestedMessage = (error as Record<string, unknown>).message;
+    if (typeof nestedMessage === 'string' && nestedMessage.trim()) return nestedMessage;
+  }
+  const message = payload.message ?? error;
+  return typeof message === 'string' && message.trim() ? message : 'unknown error';
+};
+
 export const readManagedDeviceIdentity = (userDataPath: string, deviceId: string) => {
   const keyPath = path.join(userDataPath, 'app-rsa-key.pem');
   if (!fs.existsSync(keyPath)) {
     throw new Error('Managed-device private key is unavailable');
   }
   const privateKey = fs.readFileSync(keyPath, 'utf8');
-  const publicKeyDer = crypto
-    .createPublicKey(privateKey)
-    .export({ format: 'der', type: 'spki' });
+  const publicKeyDer = crypto.createPublicKey(privateKey).export({ format: 'der', type: 'spki' });
   return {
     deviceId,
     keyFingerprint: crypto.createHash('sha256').update(publicKeyDer).digest('hex'),
@@ -25,8 +33,12 @@ export const readManagedDeviceIdentity = (userDataPath: string, deviceId: string
 
 /** asset-v1 signs metadata that binds a binary stream digest before forwarding. */
 export const createManagedDeviceRequestHeaders = (options: {
-  method: 'GET' | 'POST' | 'PUT'; signedPath: string; deviceId: string;
-  privateKey: string; bodySha256: string; signatureVersion?: 'v1' | 'asset-v1';
+  method: 'GET' | 'POST' | 'PUT';
+  signedPath: string;
+  deviceId: string;
+  privateKey: string;
+  bodySha256: string;
+  signatureVersion?: 'v1' | 'asset-v1';
 }): Record<string, string> => {
   const timestamp = new Date().toISOString();
   const nonce = crypto.randomUUID();
@@ -71,16 +83,17 @@ export const signedManagedDeviceRequest = async (options: {
   const targetUrl = new URL(options.path, `${options.baseUrl.replace(/\/+$/, '')}/`);
   const signedPath = targetUrl.pathname;
   const signatureHeaders = createManagedDeviceRequestHeaders({
-    method: options.method, signedPath, deviceId: options.deviceId, privateKey: options.privateKey,
+    method: options.method,
+    signedPath,
+    deviceId: options.deviceId,
+    privateKey: options.privateKey,
     bodySha256: crypto.createHash('sha256').update(bodyText).digest('hex'),
   });
   const timeoutMs = options.timeoutMs ?? DEFAULT_MANAGED_DEVICE_REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
   const timeout = setTimeout(
     () =>
-      controller.abort(
-        new Error(`Managed-device Realtime request timed out after ${timeoutMs}ms`)
-      ),
+      controller.abort(new Error(`Managed-device Realtime request timed out after ${timeoutMs}ms`)),
     timeoutMs
   );
   timeout.unref?.();
@@ -104,8 +117,8 @@ export const signedManagedDeviceRequest = async (options: {
         : {};
     if (!response.ok) {
       throw new Error(
-        `Managed-device Realtime request failed (${response.status}): ${String(
-          payload.message ?? payload.error ?? 'unknown error'
+        `Managed-device Realtime request failed (${response.status}): ${managedDeviceErrorMessage(
+          payload
         )}`
       );
     }

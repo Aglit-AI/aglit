@@ -848,7 +848,7 @@ export class TaskTool extends BaseTool {
             'Employee task operation is outside the delegated task scope'
           );
         }
-        let task = await this.taskService.getTaskForExecution(delegation.employeeTaskId);
+        let task = await this.taskService.getDelegatedTaskForExecution(delegation.employeeTaskId);
         assertEmployeeTaskBinding(task, delegation, action);
         if (task && delegation.canonicalTicketId && delegation.canonicalTicketNumber) {
           const assignments = await getManagedWorkspaceDeviceAssignments(

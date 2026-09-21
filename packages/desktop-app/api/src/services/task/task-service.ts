@@ -3178,6 +3178,36 @@ export class TaskService {
     return null;
   }
 
+  /**
+   * Resolve an authenticated employee task by its immutable, preallocated identity.
+   *
+   * Delegated `et-…` tasks are runtime-local replicas and can never come from a bundled or
+   * managed workspace definition. Keeping this lookup exact prevents an unrelated malformed or
+   * slow managed task snapshot from blocking create, replay recovery, or lifecycle admission.
+   */
+  async getDelegatedTaskForExecution(taskId: string): Promise<Task | null> {
+    if (!/^et-[a-f0-9]{40}$/.test(taskId)) {
+      return null;
+    }
+    const local = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
+    if (!local || isTaskExpired(local)) {
+      return null;
+    }
+    const objectiveSynchronized = synchronizeGeneratedChatTaskObjective(local);
+    const admission = migrateAndValidatePersistedTaskDefinition(objectiveSynchronized);
+    if (!admission.accepted) {
+      appendTaskServiceDebugLog('delegated_task_definition.execution_rejected', {
+        taskId,
+        rejection: admission.rejection,
+      });
+      return null;
+    }
+    if (admission.migrated || objectiveSynchronized !== local) {
+      await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), admission.task);
+    }
+    return normalizeTask(admission.task);
+  }
+
   private readBundledTaskForExecution(taskId: string, workspaceId?: string): Task | null {
     const normalizedTaskId = toTrimmedString(taskId);
     if (!normalizedTaskId) {
@@ -3328,7 +3358,8 @@ export class TaskService {
     const id = trustedIdentity?.taskId ?? randomUUID();
     if (
       trustedIdentity &&
-      (!/^et-[a-f0-9]{40}$/.test(id) || (await this.getTaskForExecution(id)))
+      (!/^et-[a-f0-9]{40}$/.test(id) ||
+        (await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(id))) !== null)
     ) {
       throw new Error('Delegated task identity is invalid or already exists');
     }

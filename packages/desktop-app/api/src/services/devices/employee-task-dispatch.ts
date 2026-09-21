@@ -875,13 +875,23 @@ export async function executeEmployeeTaskOperation(
         reference.creationIntent!.arguments,
         reference.delegation.requestId
       );
-    } catch {
+    } catch (creationError) {
       context.abortSignal?.throwIfAborted();
-      creationResult = await invoke(
-        'get',
-        { taskId: reference.delegation.employeeTaskId },
-        randomUUID()
-      );
+      try {
+        creationResult = await invoke(
+          'get',
+          { taskId: reference.delegation.employeeTaskId },
+          randomUUID()
+        );
+      } catch (recoveryError) {
+        throw new Error(
+          `Employee task creation failed and exact recovery read also failed. Create: ${
+            creationError instanceof Error ? creationError.message : String(creationError)
+          }. Recovery: ${
+            recoveryError instanceof Error ? recoveryError.message : String(recoveryError)
+          }`
+        );
+      }
     }
     if (creationResult.isError) return creationResult;
     assertEmployeeTaskCreationIdentity(creationResult, reference.delegation.employeeTaskId);
@@ -894,7 +904,17 @@ export async function executeEmployeeTaskOperation(
     context.abortSignal?.throwIfAborted();
     if (!['create', 'run'].includes(String(args.action))) throw error;
     // Never repeat a mutation. Read the preallocated task after an ambiguous response.
-    result = await invoke('get', { taskId: reference.delegation.employeeTaskId }, randomUUID());
+    try {
+      result = await invoke('get', { taskId: reference.delegation.employeeTaskId }, randomUUID());
+    } catch (recoveryError) {
+      throw new Error(
+        `Employee task ${String(args.action)} failed and exact recovery read also failed. Operation: ${
+          error instanceof Error ? error.message : String(error)
+        }. Recovery: ${
+          recoveryError instanceof Error ? recoveryError.message : String(recoveryError)
+        }`
+      );
+    }
     recovered = true;
   }
   const outcome = result._meta?.result;

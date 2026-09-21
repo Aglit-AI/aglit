@@ -198,6 +198,71 @@ describe('TaskService email trigger runtime state', () => {
     expect((await taskService.getTaskForExecution(task.id))?.complexity).toBe('high');
   });
 
+  it('creates and resolves delegated identities without hydrating managed task snapshots', async () => {
+    const workspaceService =
+      require('../workspace/workspace-service') as typeof import('../workspace/workspace-service');
+    const snapshot = jest
+      .spyOn(workspaceService, 'getManagedResourcesSnapshot')
+      .mockRejectedValue(new Error('unrelated managed task snapshot is unavailable'));
+    const taskId = 'et-0123456789abcdef0123456789abcdef01234567';
+    const task = await taskService.createTask(
+      {
+        name: 'Exact delegated task',
+        workspaceId: 'workspace',
+        status: 'draft',
+        trigger: [],
+        sequence: {
+          tool: {
+            id: 'task-chat-delegated',
+            type: 'call-tool',
+            config: {
+              toolId: 'p1_chat',
+              agentId: 'employee-agent',
+              arguments: {
+                action: 'send_message',
+                message: 'Report the result.',
+                create_session_id: '{{workflow.sessionId}}',
+                await_final_message: true,
+              },
+            },
+          },
+        },
+      } as any,
+      {
+        taskId,
+        ticketId: 'AGLI-508',
+        ticketNumber: 508,
+        delegatedExecution: {
+          role: 'employee',
+          managerEmployeeId: 'manager',
+          managerDeviceId: 'manager-device',
+          managerAgentId: 'manager-agent',
+          employeeId: 'employee',
+          employeeDeviceId: 'employee-device',
+          employeeAgentId: 'employee-agent',
+          taskId,
+          originSessionId: 'manager-session',
+        },
+      }
+    );
+
+    expect(task.id).toBe(taskId);
+    await expect(taskService.getDelegatedTaskForExecution(taskId)).resolves.toMatchObject({
+      id: taskId,
+      ticketId: 'AGLI-508',
+    });
+    expect(snapshot).not.toHaveBeenCalled();
+    await expect(
+      taskService.createTask({ name: 'Duplicate' } as any, {
+        taskId,
+        ticketId: 'AGLI-508',
+        ticketNumber: 508,
+        delegatedExecution: task.delegatedExecution!,
+      })
+    ).rejects.toThrow('Delegated task identity is invalid or already exists');
+    expect(snapshot).not.toHaveBeenCalled();
+  });
+
   it('normalizes legacy completed run statuses to succeeded at the storage boundary', async () => {
     const task = await taskService.createTask({
       name: 'Normalize completed run',

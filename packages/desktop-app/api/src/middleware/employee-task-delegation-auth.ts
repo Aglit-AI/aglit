@@ -219,7 +219,7 @@ export async function authenticateEmployeeTaskDelegation(
       if (args!.action !== 'create') {
         const tasks = container.resolve(TaskService);
         assertEmployeeTaskBinding(
-          await tasks.getTaskForExecution(scope.employeeTaskId, scope.workspaceId),
+          await tasks.getDelegatedTaskForExecution(scope.employeeTaskId),
           scope,
           String(args!.action)
         );
