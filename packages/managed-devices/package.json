@@ -22,7 +22,7 @@
     "registry:sync:demo": "pnpm run registry:sync:mac && pnpm run registry:sync:windows && pnpm run registry:sync:linux",
     "deploy:canary": "corepack pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --tags canary --watch-canary-health --force-unlock --skip-managed-email-group-check",
     "deploy:linux": "corepack pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --os linux --watch-canary-health --force-unlock --skip-managed-email-group-check",
-    "deploy:demo": "pnpm run deploy:canary && pnpm run deploy:linux",
+    "deploy:demo": "corepack pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --tags demo --force-unlock --skip-managed-email-group-check",
     "doctor:secrets": "tmpdir=$(mktemp -d) && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-mac --registry ../../packages/public-api/src/worker/managed-device-registry.json --device-id 6ff440cb793a8849 >/dev/null && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-windows --registry ../../packages/public-api/src/worker/managed-device-registry.json --device-id 7ff0961a4b103a28 >/dev/null && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-linux --registry ../../packages/public-api/src/worker/managed-device-registry.json --device-id 17c125cde5b5f413 >/dev/null && rm -rf $tmpdir"
   }
 }
