@@ -103,6 +103,12 @@ export class EmployeeTool extends BaseTool {
       );
       reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
     }
+    // Preserve the concrete employee-side validation/transport failure. Trying to
+    // scope a failed auto-run as a canonical task replaces the useful cause with a
+    // misleading "Canonical manager task is unavailable" error.
+    if (result.isError) {
+      return result;
+    }
     if (!reference && action === 'continue' && !result.isError) {
       return result;
     }

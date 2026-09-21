@@ -101,6 +101,28 @@ it('does not start a second run when a create retries an existing delegation', a
   expect(execute).toHaveBeenCalledTimes(1);
 });
 
+it('preserves the employee auto-run failure instead of replacing it with a canonical-task error', async () => {
+  const execute = executeEmployeeTaskOperation as jest.Mock;
+  const failedRun = {
+    isError: true,
+    content: [{ type: 'text', text: 'Signed employee creation was rejected' }],
+    _meta: { employeeTask: reference },
+  };
+  execute
+    .mockResolvedValueOnce({ content: [], _meta: { employeeTask: reference } })
+    .mockResolvedValueOnce(failedRun);
+  const getDelegatedTaskForExecution = jest.fn();
+  jest.spyOn(container, 'resolve').mockReturnValue({ getDelegatedTaskForExecution } as any);
+
+  await expect(
+    new EmployeeTool().execute(
+      { action: 'create', employee_id: 'agle', name: 'Expose failure' },
+      { id: 'failed-create', agentId: 'manager', sessionId: 'manager-chat' } as any
+    )
+  ).resolves.toBe(failedRun);
+  expect(getDelegatedTaskForExecution).not.toHaveBeenCalled();
+});
+
 it('returns an ID-less continuation lookup decision without requiring a receipt', async () => {
   (executeEmployeeTaskOperation as jest.Mock).mockResolvedValueOnce({
     content: [{ type: 'text', text: 'No matching task' }],
