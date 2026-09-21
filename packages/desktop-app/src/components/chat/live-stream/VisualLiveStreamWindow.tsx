@@ -30,6 +30,10 @@ import { isRemoteUserChat } from '../../../config/api';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
+import {
+  getRenderableVisualFrames,
+  getVisualFrameAssetPath,
+} from '../../../utils/visualFrameAsset';
 import { SecureImage } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
@@ -119,18 +123,6 @@ const mapSpecialKeyFromKeyboardEvent = (key: string): string | null => {
 
   return specialMap[normalized] ?? null;
 };
-
-/**
- * Extract visual frames from the event's frames array.
- */
-function getVisualFrames(frames: LiveStream['frames']): VisualFrame[] {
-  if (!Array.isArray(frames) || frames.length === 0) {
-    return [];
-  }
-  return frames.filter(
-    (frame): frame is VisualFrame => frame.type === 'visual' && isRenderableFramePath(frame.path)
-  );
-}
 
 /**
  * Get the latest annotation for footer display.
@@ -238,9 +230,6 @@ type ActiveTouchGestureState =
 const ZERO_FRAME_RECOVERY_DELAY_MS = 900;
 const ZERO_FRAME_RECOVERY_MAX_ATTEMPTS = 3;
 const zeroFrameRecoveryAttemptsByStream = new Map<string, number>();
-
-const isRenderableFramePath = (path: string | null | undefined): path is string =>
-  typeof path === 'string' && path.length > 0;
 
 const isImageHighlightingAnnotation = (
   annotation: ToolAnnotation | null
@@ -465,7 +454,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   );
 
   // Get visual frames
-  const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
+  const visualFrames = useMemo(() => getRenderableVisualFrames(frames), [frames]);
   const rawVisualFrameCount = useMemo(
     () => (Array.isArray(frames) ? frames.filter(frame => frame.type === 'visual').length : 0),
     [frames]
@@ -675,18 +664,22 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     const index = Math.min(currentFrameIndex, filteredFrames.length - 1);
     return filteredFrames[index] ?? null;
   }, [filteredFrames, currentFrameIndex]);
+  const selectedFrameAssetPath = useMemo(
+    () => getVisualFrameAssetPath(selectedFrame),
+    [selectedFrame]
+  );
 
   // Resolve selected frame source URL
   const rawFrameSrc = useMemo(() => {
-    if (!isRenderableFramePath(selectedFrame?.path)) {
+    if (!selectedFrameAssetPath) {
       return null;
     }
     return (
-      resolveSessionAssetSrc([selectedFrame.path], {
+      resolveSessionAssetSrc([selectedFrameAssetPath], {
         hostFileContext: { agentId, sessionId },
       }) ?? null
     );
-  }, [agentId, selectedFrame?.path, sessionId]);
+  }, [agentId, selectedFrameAssetPath, sessionId]);
 
   // Sign session-asset URLs for remote user chat.
   // We use URL signing instead of per-frame fetch-to-data-url so high-frequency streams
@@ -744,14 +737,14 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   }, [rawFrameSrc, signedFrameSrc]);
 
   useEffect(() => {
-    if (!selectedFrame?.path) {
+    if (!selectedFrameAssetPath) {
       return;
     }
     if (!rawFrameSrc) {
       logLiveStream('warn', '[LiveStream] Frame path unresolved', {
         streamId,
         sessionId,
-        path: selectedFrame.path,
+        path: selectedFrameAssetPath,
         appId,
         status,
         apiBaseUrl:
@@ -761,12 +754,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       console.warn('[VisualLiveStreamWindow] Frame path could not be resolved', {
         streamId,
         sessionId,
-        path: selectedFrame.path,
+        path: selectedFrameAssetPath,
         appId,
         status,
       });
     }
-  }, [appId, rawFrameSrc, selectedFrame?.path, sessionId, status, streamId]);
+  }, [appId, rawFrameSrc, selectedFrameAssetPath, sessionId, status, streamId]);
 
   // Double-buffer <img src> updates to avoid black flashes while the new frame decodes.
   const {
@@ -777,7 +770,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     resetKey: `${sessionId ?? 'unknown-session'}:${streamId ?? 'unknown-stream'}`,
   });
   const [failedFramePaths, setFailedFramePaths] = useState<string[]>([]);
-  const displayedFramePath = currentFrame?.path ?? null;
+  const displayedFramePath = getVisualFrameAssetPath(currentFrame);
   const displayedFrameFailed =
     displayedFramePath != null && failedFramePaths.includes(displayedFramePath);
   const [showFramePendingOverlay, setShowFramePendingOverlay] = useState(false);
@@ -2054,7 +2047,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             className="flex gap-1 overflow-x-auto px-2 py-2.5 scrollbar-thin scrollbar-thumb-neutral-300 scrollbar-track-neutral-100"
           >
             {filteredFrames.map((frame, idx) => {
-              const thumbSrc = resolveSessionAssetSrc([frame.path], {
+              const frameAssetPath = getVisualFrameAssetPath(frame);
+              const thumbSrc = resolveSessionAssetSrc([frameAssetPath], {
                 hostFileContext: { agentId, sessionId },
               });
               const isActive = idx === currentFrameIndex;
@@ -2065,7 +2059,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
               return (
                 <div
-                  key={`${frame.path}-${idx}`}
+                  key={`${frameAssetPath ?? frame.timestamp}-${idx}`}
                   onClick={() => {
                     setCurrentFrameIndex(idx);
                     setPinnedFrameTimestamp(frame.timestamp);
@@ -2091,7 +2085,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   >
                     <SecureImage
                       src={thumbSrc ?? ''}
-                      assetId={frame.path}
+                      assetId={frameAssetPath ?? undefined}
                       alt={t('liveStream.visualWindow.frameAlt', { index: idx + 1 })}
                       className="stream-window-thumbnail-frame h-[35px] w-[56px] rounded object-contain"
                       draggable={false}
