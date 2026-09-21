@@ -2,7 +2,7 @@ import { useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, Clock3, Loader2, X } from 'lucide-react';
+import { ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
 import { resolveTaskAdmissionBannerState } from './taskAdmissionBannerState';
@@ -55,7 +55,7 @@ export function TaskAdmissionBanner({
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: taskId ? taskAdmissionKey(taskId, deviceId) : ['task-admission', 'disabled'],
-    enabled: Boolean(taskId) && executionStatus !== 'interrupted',
+    enabled: Boolean(taskId),
     refetchInterval: 5_000,
     queryFn: async () => {
       if (!taskId) return null;
@@ -111,6 +111,7 @@ export function TaskAdmissionBanner({
       return {
         task,
         durableState,
+        latestRunId: latestRun?.id ? String(latestRun.id) : null,
         activeTasks: (Array.isArray(capacity.tasks) ? capacity.tasks : []) as ActiveTask[],
         activeProviderCount: Number(capacity.activeProviderCount) || 0,
         maxConcurrentProviders: Number(capacity.maxConcurrentProviders) || 0,
@@ -126,7 +127,13 @@ export function TaskAdmissionBanner({
   const waitReason = String(durableState.wait_reason ?? currentActive?.waitReason ?? '');
   const blockedForCapacity = state === 'waiting' && waitReason === 'max_concurrency';
   const blockedForResource = state === 'waiting' && waitReason === 'exclusive_resource_busy';
-  const paused = state === 'paused';
+  const hasPauseCondition = Boolean(durableState.wait_condition);
+  const paused =
+    state === 'paused' ||
+    (state === 'waiting' &&
+      hasPauseCondition &&
+      waitReason !== 'max_concurrency' &&
+      waitReason !== 'exclusive_resource_busy');
   const waitingForClarification =
     awaitingClarification ||
     ['awaiting_clarification', 'awaiting_user', 'input_required', 'needs_input'].includes(
@@ -166,6 +173,37 @@ export function TaskAdmissionBanner({
       queryClient.invalidateQueries({ queryKey: taskAdmissionKey(taskId!, deviceId) }),
   });
 
+  const resume = useMutation({
+    mutationFn: async () => {
+      if (!taskId || !query.data?.latestRunId) {
+        throw new Error('The paused task run is unavailable.');
+      }
+      const result = await executeTool({
+        toolName: 'p1_task',
+        args: {
+          action: 'resume',
+          task_id: taskId,
+          run_id: query.data.latestRunId,
+          ...(delegation.employeeId ? { employee_id: delegation.employeeId } : {}),
+        },
+        agentId,
+        ...(sessionId ? { sessionId } : {}),
+        ...(deviceId ? { deviceId } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
+        userInitiated: true,
+        hiddenFromConversation: false,
+        persistExecution: true,
+        x_aglit_ai_tool_reason: 'UI: Resume the paused task',
+        x_aglit_ai_risk_score: 40,
+      });
+      if (!result.success) throw new Error(result.error || 'Failed to resume task');
+    },
+    onSuccess: async () => {
+      setReviewOpen(false);
+      await queryClient.invalidateQueries({ queryKey: taskAdmissionKey(taskId!, deviceId) });
+    },
+  });
+
   const bannerState = resolveTaskAdmissionBannerState({
     executionStatus,
     queued,
@@ -173,6 +211,7 @@ export function TaskAdmissionBanner({
     awaitingClarification: waitingForClarification,
     blockedForCapacity,
     blockedForResource,
+    pauseReason: paused ? waitReason : null,
   });
   if (!bannerState.visible || (query.isLoading && !hasAuthoritativeRecoveryStatus)) return null;
   const canPrioritize =
@@ -245,6 +284,28 @@ export function TaskAdmissionBanner({
                     : 'Unable to prioritize'}
                 </p>
               ) : null}
+              {resume.error ? (
+                <p className="mt-3 text-xs text-red-700 dark:text-red-300">
+                  {resume.error instanceof Error ? resume.error.message : 'Unable to resume task'}
+                </p>
+              ) : null}
+              {paused ? (
+                <div className="mt-4 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => resume.mutate()}
+                    disabled={resume.isPending || !query.data?.latestRunId}
+                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-semibold hover:bg-neutral-50 disabled:opacity-60 dark:border-neutral-700 dark:hover:bg-neutral-900"
+                  >
+                    {resume.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                    ) : (
+                      <Play className="h-3.5 w-3.5" aria-hidden />
+                    )}
+                    {resume.isPending ? 'Resuming…' : 'Resume task'}
+                  </button>
+                </div>
+              ) : null}
               {canPrioritize ? (
                 <div className="mt-4 flex justify-end">
                   <button
@@ -273,6 +334,9 @@ export function TaskAdmissionBanner({
         <div className="chat-message-agent-bubble chat-message-font flex w-full max-w-[720px] items-center gap-3 rounded-3xl border px-4 py-3 !border-black !bg-black !text-white">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-white">{bannerState.title}</p>
+            {bannerState.description ? (
+              <p className="mt-0.5 text-xs text-neutral-300">{bannerState.description}</p>
+            ) : null}
           </div>
           <button
             type="button"

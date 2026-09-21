@@ -34,11 +34,20 @@ $defs:
       taskId:
         type: string
         description: Task ID.
+      task:
+        type: object
+        additionalProperties: false
+        description: Human-facing task context for presentation surfaces.
+        required: [name, status]
+        properties:
+          name: { type: string }
+          description: { type: string }
+          status: { type: string }
       agentId:
         type: string
         description: Agent ID configured by the task sequence for this run.
       run:
-        $ref: "#/$defs/TaskRunDef"
+        $ref: '#/$defs/TaskRunDef'
         description: Run.
       activity:
         type: object
@@ -95,8 +104,16 @@ $defs:
         additionalProperties: false
         required: [status, wait_reason, wait_condition, condition_label]
         properties:
-          status: { type: string, enum: [waiting, starting, running, paused, succeeded, failed, cancelled] }
+          status:
+            {
+              type: string,
+              enum: [waiting, starting, running, paused, succeeded, failed, cancelled],
+            }
           wait_reason: { type: [string, 'null'] }
           wait_condition: { type: [object, 'null'], additionalProperties: true }
-          condition_label: { type: [string, 'null'], description: Current backend-resolved human-readable wait condition. }
+          condition_label:
+            {
+              type: [string, 'null'],
+              description: Current backend-resolved human-readable wait condition.,
+            }
     additionalProperties: false

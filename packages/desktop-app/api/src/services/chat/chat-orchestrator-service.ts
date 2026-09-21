@@ -675,6 +675,7 @@ export const reserveAutomaticProviderStart = (options: {
   suppressRejectionLog?: boolean;
   reservationTtlMs?: number;
   releaseWhenActive?: boolean;
+  interactiveUserMessage?: boolean;
 }): AutomaticProviderAdmissionResult => {
   const p0TaskIds = new Set(
     (options.p0TaskIds ?? []).map(taskId => taskId.trim().toLowerCase()).filter(Boolean)
@@ -683,6 +684,7 @@ export const reserveAutomaticProviderStart = (options: {
     reservationId: options.reservationId,
     reservationTtlMs: options.reservationTtlMs,
     releaseWhenActive: options.releaseWhenActive,
+    interactiveUserMessage: options.interactiveUserMessage,
     ownership: {
       sessionIds: options.sessionIds,
       taskIds: options.taskIds,
@@ -1392,7 +1394,7 @@ const pruneDeadActiveProviderInvocations = (): number => {
     // executing (for example during a slow network-backed tool call). The tool counter is the
     // authoritative in-process signal for that interval. Pruning the provider entry here makes
     // recent-chat serialization fall back to `completed`, even though the turn is still running.
-    if ((activeToolCounts.get(entry.sessionId) ?? 0) > 0) {
+    if (entry.sessionId && (activeToolCounts.get(entry.sessionId) ?? 0) > 0) {
       continue;
     }
     if (typeof entry.pid !== 'number' || !Number.isFinite(entry.pid)) {

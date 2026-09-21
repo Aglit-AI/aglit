@@ -89,6 +89,19 @@ jest.mock('./shared/ToolPillIcon', () => ({
   ToolPillIcon: () => <div>ToolPillIcon</div>,
 }));
 
+jest.mock('./shared/ToolPillDisplay', () => ({
+  ToolPillDisplay: ({ tool, presentationOverride }: any) => (
+    <span>
+      {presentationOverride?.label ??
+        tool?.arguments?.action
+          ?.replace(/_/g, ' ')
+          .replace(/\b\w/g, (char: string) => char.toUpperCase()) ??
+        tool?.displayName ??
+        tool?.toolName}
+    </span>
+  ),
+}));
+
 jest.mock('@/stores/providerSettingsStore', () => ({
   useProviderSettingsStore: (selector: (state: { developerModeEnabled: boolean }) => unknown) =>
     selector({ developerModeEnabled: false }),
@@ -291,6 +304,7 @@ describe('ToolDetailDialog', () => {
         pendingApproval={
           {
             id: 'pending-1',
+            type: 'tool',
             status: 'pending',
             tool: { name: 'p1_system_wait', displayName: 'Wait', arguments: {} },
           } as any
@@ -330,6 +344,7 @@ describe('ToolDetailDialog', () => {
         pendingApproval={
           {
             id: 'pending-image',
+            type: 'tool',
             status: 'pending',
             approvalImage: '/session-assets/root-agent/session-1/proofs/mobile.png',
             tool: {
@@ -420,6 +435,38 @@ describe('ToolDetailDialog', () => {
     await cleanup();
   });
 
+  it('keeps completed get_run request and response tabs nonblank', async () => {
+    const execution = {
+      id: 'get-run-activity',
+      toolName: 'p1_task',
+      displayName: 'Task',
+      arguments: { action: 'get_run', taskId: 'task-1', runId: 'run-1' },
+      result: {
+        success: true,
+        action: 'get_run',
+        activity: {
+          status: 'available',
+          observed_at: '2026-09-21T11:56:01.687Z',
+        },
+      },
+      isError: false,
+    } as any;
+
+    const request = await renderDialog(
+      <ToolDetailDialog execution={execution} initialTab="request" onClose={jest.fn()} />
+    );
+    expect(request.host.textContent).toContain('Request details');
+    expect(request.host.textContent).toContain('get_run');
+    expect(request.host.textContent).toContain('task-1');
+    await request.cleanup();
+
+    const response = await renderDialog(
+      <ToolDetailDialog execution={execution} initialTab="response" onClose={jest.fn()} />
+    );
+    expect(response.host.textContent).toContain('Status: Available');
+    await response.cleanup();
+  });
+
   it('renders execute_tools child tabs in the shared header instead of inline pills', async () => {
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog
@@ -452,7 +499,7 @@ describe('ToolDetailDialog', () => {
       />
     );
 
-    expect(host.textContent).toContain('2 tools');
+    expect(host.textContent).toContain('Execute Tools');
     expect(host.textContent).not.toContain('System: Execute tools');
     expect(host.textContent).toContain('Navigate');
     expect(host.textContent).toContain('Type');

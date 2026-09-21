@@ -7,7 +7,7 @@ export const AGLIT_MODEL_CONFIG: WorkspaceModelConfig = {
     reasoningEffort: 'low',
   },
   roleDefaults: {
-    ic: { model: 'gpt-5.6-sol', reasoningEffort: 'low' },
+    ic: { model: 'gpt-5.6-sol', reasoningEffort: 'medium' },
     manager: { model: 'gpt-5.6-sol', reasoningEffort: 'high' },
   },
 };

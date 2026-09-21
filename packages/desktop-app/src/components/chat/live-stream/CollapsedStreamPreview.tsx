@@ -25,6 +25,7 @@ import {
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
@@ -180,11 +181,12 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     stablePreviewFrameSrcRef.current = stablePreviewFrameSrc;
   }, [stablePreviewFrameSrc]);
 
+  const latestFramePath = previewFrame ? getRenderableVisualFrameAssetPath(previewFrame) : null;
   useEffect(() => {
-    if (previewFrame?.path) {
-      setStablePreviewFramePath(previewFrame.path);
+    if (latestFramePath) {
+      setStablePreviewFramePath(latestFramePath);
     }
-  }, [previewFrame?.path]);
+  }, [latestFramePath]);
 
   useEffect(() => {
     if (terminalFrame?.path) {
@@ -192,7 +194,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     }
   }, [terminalFrame?.path]);
 
-  const latestFramePath = previewFrame ? getVisualFrameAssetCandidate(previewFrame) : null;
   const previewFrameSrc = latestFramePath
     ? (resolveSessionAssetSrc([latestFramePath], {
         hostFileContext: {
@@ -824,26 +825,12 @@ function resolveCrossSessionPreviewEntry(
 }
 
 function getRenderableVisualFrames(entry: NonNullable<SessionStreamMap[string]>) {
-  return getVisualFrames(entry).filter(frame => getVisualFrameAssetCandidate(frame) !== null);
+  return getVisualFrames(entry).filter(frame => getRenderableVisualFrameAssetPath(frame) !== null);
 }
 
-function getVisualFrameAssetCandidate(frame: VisualFrame): string | null {
-  const record = frame as VisualFrame & {
-    sessionAssetUri?: unknown;
-    url?: unknown;
-    localUri?: unknown;
-    path?: unknown;
-  };
-  const candidates = [record.sessionAssetUri, record.path, record.url, record.localUri];
-  for (const candidate of candidates) {
-    if (typeof candidate !== 'string') {
-      continue;
-    }
-    if (isRenderableVisualFrameSrc(candidate)) {
-      return candidate.trim();
-    }
-  }
-  return null;
+function getRenderableVisualFrameAssetPath(frame: VisualFrame): string | null {
+  const candidate = getVisualFrameAssetPath(frame);
+  return candidate && isRenderableVisualFrameSrc(candidate) ? candidate.trim() : null;
 }
 
 function getLatestRenderableVisualFrame(

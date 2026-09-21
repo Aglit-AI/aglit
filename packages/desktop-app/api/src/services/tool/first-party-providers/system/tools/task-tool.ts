@@ -2316,7 +2316,7 @@ export class TaskTool extends BaseTool {
         id: task.id,
         ticketId: record.ticketId,
         name: task.name,
-        status: task.status,
+        status: task.status || 'active',
         resolution: record.resolution,
         resolutionNote: truncateTaskEvidence(record.resolutionNote),
         updatedAt: record.updatedAt,
@@ -3203,6 +3203,11 @@ export class TaskTool extends BaseTool {
       action: 'get_run',
       activity,
       taskId: task.id,
+      task: {
+        name: task.name || 'Untitled task',
+        ...(task.description ? { description: task.description } : {}),
+        status: task.status || 'active',
+      },
       ...(runAgentId ? { agentId: runAgentId } : {}),
       run,
       ...(durable?.taskId === task.id

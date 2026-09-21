@@ -2998,8 +2998,26 @@ const path = require('path');
   $resourcesPublished = $false
   $managedDirectoriesToRetire = New-Object System.Collections.Generic.List[string]
   try {
+    # A failed copy can leave a complete private resources clone behind. Retiring these only after
+    # the next healthy launch can deadlock rollout when the abandoned copies consume the remaining
+    # guest disk. They are never live or rollback roots, so remove only the exact managed-stage
+    # siblings synchronously before creating this transaction's new stage.
+    $resourcesParentDir = Split-Path -Parent $liveResourcesDir
+    $resourcesLeafName = Split-Path -Leaf $liveResourcesDir
+    $abandonedResourcesStagePaths = @(
+      Get-ChildItem -LiteralPath $resourcesParentDir -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object {
+          $_.Name -like ($resourcesLeafName + '.managed-stage-*') -and
+          -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+        } |
+        Select-Object -ExpandProperty FullName
+    )
+    foreach ($abandonedResourcesStagePath in $abandonedResourcesStagePaths) {
+      Write-Output "Removing abandoned Windows resources stage before deployment: $abandonedResourcesStagePath"
+      Remove-DirectoryRobust -Path $abandonedResourcesStagePath
+    }
     $previousResourcesToRetire = @(
-      Get-ChildItem -LiteralPath (Split-Path -Parent $liveResourcesDir) -Directory -Force |
+      Get-ChildItem -LiteralPath $resourcesParentDir -Directory -Force |
         Where-Object {
           $_.Name -like ((Split-Path -Leaf $liveResourcesDir) + '.managed-previous-*') -and
           -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
@@ -3043,8 +3061,12 @@ const path = require('path');
           }
       }
     }
-    Get-ChildItem -LiteralPath (Split-Path -Parent $liveResourcesDir) -Force -ErrorAction SilentlyContinue |
-      Where-Object { $_.PSIsContainer -and $_.Name -like 'resources.managed-*' } |
+    Get-ChildItem -LiteralPath $resourcesParentDir -Force -ErrorAction SilentlyContinue |
+      Where-Object {
+        $_.PSIsContainer -and
+        $_.Name -like ($resourcesLeafName + '.managed-*') -and
+        $_.Name -notlike ($resourcesLeafName + '.managed-stage-*')
+      } |
       ForEach-Object {
         Write-Output "Queueing leftover Windows resources copy for retirement: $($_.FullName)"
         $managedDirectoriesToRetire.Add($_.FullName) | Out-Null

@@ -15,12 +15,7 @@ import {
   useState,
 } from 'react';
 
-import type {
-  ImageHighlightingAnnotation,
-  LiveStream,
-  ToolAnnotation,
-  VisualFrame,
-} from '@aglit-ai/types';
+import type { ImageHighlightingAnnotation, LiveStream, ToolAnnotation } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { Loader2, MessageCircle } from 'lucide-react';

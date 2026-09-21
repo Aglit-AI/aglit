@@ -22,6 +22,8 @@ import type {
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 
+import { getVisualFrameAssetPath } from '../utils/visualFrameAsset';
+
 const MAX_FRAME_HISTORY_PER_STREAM = 120;
 const MAX_ANNOTATION_HISTORY_PER_STREAM = 200;
 
@@ -239,7 +241,7 @@ const getFramePath = (frame?: LiveStreamFrameEntry | null): string | null => {
     return null;
   }
   if ((frame as VisualFrame).type === 'visual') {
-    return (frame as VisualFrame).path ?? null;
+    return getVisualFrameAssetPath(frame as VisualFrame);
   }
   if ((frame as FileFrame).type === 'file') {
     return (frame as FileFrame).summary ?? null;
@@ -1006,18 +1008,8 @@ export function getLatestVisualPath(event: LiveStream): string | null {
   for (let i = frames.length - 1; i >= 0; i--) {
     const frame = frames[i];
     if (frame.type === 'visual') {
-      const record = frame as VisualFrame & {
-        sessionAssetUri?: unknown;
-        url?: unknown;
-        localUri?: unknown;
-        path?: unknown;
-      };
-      const candidates = [record.sessionAssetUri, record.path, record.url, record.localUri];
-      for (const candidate of candidates) {
-        if (typeof candidate === 'string' && candidate.trim().length > 0) {
-          return candidate;
-        }
-      }
+      const candidate = getVisualFrameAssetPath(frame);
+      if (candidate) return candidate;
     }
   }
   return null;

@@ -6693,6 +6693,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       setUserMessageSentCounter(prev => prev + 1);
       clearPendingAttachment(attachmentSessionId);
+      const restoreAttachmentsAfterFailedSend = () => {
+        if (pendingAttachments.length === 0) return;
+        const attachmentStore = useAttachmentStore.getState();
+        if (attachmentStore.getPendingAttachments(attachmentSessionId).length > 0) return;
+        attachmentStore.addPendingAttachments(
+          attachmentSessionId,
+          pendingAttachments.map(attachment => ({
+            ...attachment,
+            previewUrl: attachment.previewUrl ? URL.createObjectURL(attachment.file) : undefined,
+          })) as PendingAttachmentState[]
+        );
+      };
 
       let sendClientMessageId: string | null = null;
       if (
@@ -6759,6 +6771,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             message: trimmedMessage,
             ...(attachmentPayloads.length > 0 ? { attachments: attachmentPayloads } : {}),
             ...(sendClientMessageId ? { clientMessageId: sendClientMessageId } : {}),
+            onDeliveryFailure: restoreAttachmentsAfterFailedSend,
           });
         }
       } finally {

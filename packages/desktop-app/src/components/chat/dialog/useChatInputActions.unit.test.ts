@@ -1,6 +1,8 @@
 import {
   canQueueActiveFollowUp,
   deriveChatInputRuntimeState,
+  resolveChatInputRuntimeSessionIds,
+  restoreChatDraftAfterFailedSend,
   shouldQueueFollowUpForSession,
 } from './chatInputRuntimeState';
 
@@ -19,6 +21,19 @@ const baseParams = {
 };
 
 describe('deriveChatInputRuntimeState', () => {
+  it('keeps the concrete chat session authoritative when the stream alias changes', () => {
+    expect(
+      resolveChatInputRuntimeSessionIds({
+        currentSessionId: 'chat-session',
+        sessionId: 'route-session',
+        sessionIdForStreams: 'stream-only-transient',
+      })
+    ).toEqual({
+      effectiveSessionId: 'chat-session',
+      streamSessionId: 'stream-only-transient',
+    });
+  });
+
   it('does not queue a follow-up when stale local flags disagree with an ended runtime entry', () => {
     expect(
       shouldQueueFollowUpForSession({
@@ -197,5 +212,19 @@ describe('deriveChatInputRuntimeState', () => {
     });
     expect(state.sessionIsActive).toBe(true);
     expect(state.stopAvailable).toBe(true);
+  });
+});
+
+describe('restoreChatDraftAfterFailedSend', () => {
+  it('restores the exact sent draft when delivery failed before a new draft was entered', () => {
+    expect(restoreChatDraftAfterFailedSend('', 'please retry this exact message')).toBe(
+      'please retry this exact message'
+    );
+  });
+
+  it('never overwrites a newer draft after an older send fails', () => {
+    expect(restoreChatDraftAfterFailedSend('newer draft', 'older failed message')).toBe(
+      'newer draft'
+    );
   });
 });

@@ -4488,6 +4488,9 @@ export class TaskSchedulerService {
       // resident provider is observable; expiry follows the same durable startup lease.
       reservationTtlMs: Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000),
       releaseWhenActive: true,
+      // This path is reached only because a person explicitly sent a chat message. Interactive
+      // messages must start the selected session even when background employee slots are full.
+      interactiveUserMessage: true,
     });
     if (!admission.accepted) {
       this.requestBackfillTick();

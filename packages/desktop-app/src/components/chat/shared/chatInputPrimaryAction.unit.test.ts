@@ -3,20 +3,10 @@ import { describe, expect, it } from '@jest/globals';
 import { resolveChatInputPrimaryActionMode } from './chatInputPrimaryAction';
 
 describe('resolveChatInputPrimaryActionMode', () => {
-  it('keeps Stop while an active request can be stopped, even with queued text', () => {
+  it('shows Send for queued text while an active request can be stopped', () => {
     expect(
       resolveChatInputPrimaryActionMode({
         hasAbortAction: true,
-        canEnqueueMessage: true,
-        showSpeakAction: false,
-      })
-    ).toBe('stop');
-  });
-
-  it('shows the enqueue action for queued text when no request is active', () => {
-    expect(
-      resolveChatInputPrimaryActionMode({
-        hasAbortAction: false,
         canEnqueueMessage: true,
         showSpeakAction: false,
       })

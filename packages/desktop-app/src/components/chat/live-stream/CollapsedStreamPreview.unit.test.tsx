@@ -44,8 +44,22 @@ jest.mock('./terminalLiveStreamUtils', () => ({
 }));
 
 jest.mock('../../shared/SecureMedia', () => ({
-  SecureImage: ({ src, className }: { src: string; className?: string }) => (
-    <img alt="" data-testid="collapsed-preview-frame" src={src} className={className} />
+  SecureImage: ({
+    src,
+    className,
+    assetId,
+  }: {
+    src: string;
+    className?: string;
+    assetId?: string;
+  }) => (
+    <img
+      alt=""
+      data-testid="collapsed-preview-frame"
+      data-asset-id={assetId}
+      src={src}
+      className={className}
+    />
   ),
   resolveSessionAssetSrc: (paths: string[]) => paths[0],
 }));
@@ -529,6 +543,21 @@ describe('CollapsedStreamPreview', () => {
     expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(
       '/frames/session-asset-frame.png'
     );
+    await cleanup();
+  });
+
+  it('uses a refreshed backend thumbnail as both the image source and cache identity', async () => {
+    const backendThumbnail =
+      '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?deviceId=device-1&version=2';
+    const { getByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'meridian-stream',
+      previewImageSrc: backendThumbnail,
+    });
+
+    const frame = getByTestId('collapsed-preview-frame');
+    expect(frame.getAttribute('src')).toBe(backendThumbnail);
+    expect(frame.getAttribute('data-asset-id')).toBe(backendThumbnail);
     await cleanup();
   });
 

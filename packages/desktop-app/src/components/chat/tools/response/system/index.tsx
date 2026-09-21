@@ -251,8 +251,33 @@ const TaskCard = ({
   accent?: 'slate' | 'emerald' | 'blue' | 'rose';
   showId?: boolean;
 }) => {
-  const name = readStringField(task, 'name') || readStringField(task, 'title') || 'Task';
+  const sequence =
+    task.sequence && typeof task.sequence === 'object'
+      ? (task.sequence as Record<string, unknown>)
+      : null;
+  const sequenceTool =
+    sequence?.tool && typeof sequence.tool === 'object'
+      ? (sequence.tool as Record<string, unknown>)
+      : null;
+  const sequenceConfig =
+    sequenceTool?.config && typeof sequenceTool.config === 'object'
+      ? (sequenceTool.config as Record<string, unknown>)
+      : null;
+  const sequenceMetadata =
+    sequenceConfig?.metadata && typeof sequenceConfig.metadata === 'object'
+      ? (sequenceConfig.metadata as Record<string, unknown>)
+      : null;
+  const uiPreview =
+    sequenceMetadata?.uiPreview && typeof sequenceMetadata.uiPreview === 'object'
+      ? (sequenceMetadata.uiPreview as Record<string, unknown>)
+      : null;
+  const name =
+    readStringField(uiPreview, 'title') ||
+    readStringField(task, 'name') ||
+    readStringField(task, 'title') ||
+    'Task';
   const description =
+    readStringField(uiPreview, 'subtitle') ||
     readStringField(task, 'description') ||
     readStringField(task, 'details') ||
     readStringField(task, 'prompt');
@@ -3231,12 +3256,7 @@ type TaskRunPreview = {
 const TaskRunCard = ({ run }: { run: TaskRunPreview }) => (
   <div className="space-y-1 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-foreground">
     <div className="flex min-w-0 items-center gap-1.5">
-      <span className="text-[11px] font-medium">Run</span>
-      {run.id ? (
-        <span className="truncate font-mono text-[10px] text-muted-foreground" title={run.id}>
-          {run.id}
-        </span>
-      ) : null}
+      <span className="text-[11px] font-medium">Latest run</span>
       {run.status ? (
         <span className="ml-auto text-[10px] text-muted-foreground">{run.status}</span>
       ) : null}
@@ -3265,13 +3285,38 @@ export const InspectTaskRunsResponse = memo(
       agentId?: string;
       runs?: TaskRunPreview[];
       run?: TaskRunPreview;
+      task?: {
+        name: string;
+        description?: string;
+        status: string;
+      };
+      activity?: {
+        status?: string;
+        observed_at?: string;
+        last_activity_at?: string | null;
+        blocker?: { kind?: string; message?: string };
+        messages?: Array<{ role?: string; text?: string; timestamp?: string }>;
+        tools?: Array<{
+          summary?: string;
+          display_name?: string;
+          action_label?: string;
+          tool_reason?: string;
+          is_error?: boolean;
+        }>;
+      };
+      durable_state?: { status?: string; condition_label?: string | null };
     }>(result, _meta);
     const action =
       (typeof args.action === 'string' ? args.action : undefined) ?? output?.action ?? 'list_runs';
     const runs = output?.run ? [output.run] : Array.isArray(output?.runs) ? output.runs : [];
-    const taskId = output?.taskId ?? (args.taskId as string | undefined);
     const hasError = output?.success === false || isError;
     const isSingleRun = action === 'get_run';
+    const taskStatus = output?.durable_state?.status ?? output?.run?.status ?? output?.task?.status;
+    const recentMessage = output?.activity?.messages
+      ?.slice()
+      .reverse()
+      .find(message => message.role === 'assistant');
+    const recentTools = (output?.activity?.tools ?? []).slice(-3);
 
     return (
       <div className="space-y-1.5">
@@ -3281,21 +3326,60 @@ export const InspectTaskRunsResponse = memo(
             hasError
               ? 'Task Run Inspection Failed'
               : isSingleRun
-                ? 'Task Run Details'
+                ? (output?.task?.name ?? 'Task progress')
                 : `${runs.length} Task Run${runs.length === 1 ? '' : 's'}`
           }
           tone={hasError ? 'error' : 'success'}
         />
         <KeyValueGrid
           rows={[
-            { label: 'Task', value: taskId, mono: true },
-            { label: 'Agent', value: output?.agentId, mono: true },
+            { label: 'Status', value: taskStatus },
+            { label: 'Waiting for', value: output?.durable_state?.condition_label },
+            {
+              label: 'Updated',
+              value: output?.activity?.last_activity_at ?? output?.activity?.observed_at,
+            },
           ]}
         />
+        {output?.task?.description ? (
+          <div className="line-clamp-3 text-[10px] text-muted-foreground">
+            {output.task.description}
+          </div>
+        ) : null}
+        {output?.activity?.blocker?.message ? (
+          <div className="rounded border border-amber-300/40 bg-amber-50/40 px-2 py-1.5 text-[10px] text-amber-900">
+            {output.activity.blocker.message}
+          </div>
+        ) : null}
+        {recentMessage?.text ? (
+          <div className="rounded border border-border/70 bg-muted/25 px-2 py-1.5">
+            <div className="text-[10px] font-medium text-foreground">Latest update</div>
+            <div className="line-clamp-4 text-[10px] text-muted-foreground">
+              {recentMessage.text}
+            </div>
+          </div>
+        ) : null}
+        {recentTools.map((tool, index) => {
+          const label = tool.action_label ?? tool.display_name ?? 'Task activity';
+          const detail = tool.summary ?? tool.tool_reason;
+          return (
+            <div
+              key={`${label}-${index}`}
+              className="rounded border border-border/70 bg-muted/25 px-2 py-1.5"
+            >
+              <div className={`text-[10px] font-medium ${tool.is_error ? 'text-rose-600' : ''}`}>
+                {label}
+              </div>
+              {detail ? (
+                <div className="line-clamp-2 text-[10px] text-muted-foreground">{detail}</div>
+              ) : null}
+            </div>
+          );
+        })}
         {runs.map((run, index) => (
-          <TaskRunCard key={run.id ?? `${taskId ?? 'task'}-${index}`} run={run} />
+          <TaskRunCard key={run.id ?? `task-run-${index}`} run={run} />
         ))}
-        {!hasError && runs.length === 0 ? (
+        {!hasError && runs.length === 0 && !output?.activity ? (
           <div className="text-[10px] text-muted-foreground">No runs recorded for this task.</div>
         ) : null}
       </div>

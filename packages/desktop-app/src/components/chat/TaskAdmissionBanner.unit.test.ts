@@ -23,6 +23,21 @@ describe('resolveTaskAdmissionBannerState', () => {
     });
   });
 
+  it('shows the recorded pause reason for delegated work', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        paused: true,
+        pauseReason: 'Waiting for manager review',
+      })
+    ).toEqual({
+      visible: true,
+      title: 'Task paused',
+      description: 'Waiting for manager review',
+      kind: 'paused',
+    });
+  });
+
   it('hides active recovery', () => {
     expect(
       resolveTaskAdmissionBannerState({
@@ -59,6 +74,17 @@ describe('resolveTaskAdmissionBannerState', () => {
         ...defaults,
         executionStatus: 'running',
         queued: true,
+      }).visible
+    ).toBe(false);
+  });
+
+  it('hides a stale paused state while the session is active', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        executionStatus: 'running',
+        paused: true,
+        pauseReason: 'Stale pause reason',
       }).visible
     ).toBe(false);
   });

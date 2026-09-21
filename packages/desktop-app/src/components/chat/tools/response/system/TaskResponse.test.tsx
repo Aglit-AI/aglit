@@ -146,6 +146,11 @@ describe('Task response previews', () => {
           action: 'get_run',
           taskId: 'task-uuid',
           agentId: 'aglit-agle-agent',
+          task: {
+            name: 'Validate the task timeline',
+            description: 'Confirm the latest task activity is visible and accurate.',
+            status: 'active',
+          },
           run: {
             id: 'run-uuid',
             taskId: 'task-uuid',
@@ -159,11 +164,51 @@ describe('Task response previews', () => {
       />
     );
 
-    expect(markup).toContain('Task Run Details');
+    expect(markup).toContain('Validate the task timeline');
+    expect(markup).toContain('Confirm the latest task activity is visible and accurate.');
     expect(markup).toContain('succeeded');
     expect(markup).toContain('Validated the task timeline.');
     expect(markup).toContain('2026-08-30T20:00:00.000Z');
-    expect(markup).toContain('aglit-agle-agent');
+    expect(markup).not.toContain('task-uuid');
+    expect(markup).not.toContain('run-uuid');
+    expect(markup).not.toContain('aglit-agle-agent');
+  });
+
+  it('renders get_run activity instead of an empty response', () => {
+    const markup = renderResponse(
+      <InspectTaskRunsResponse
+        args={{ action: 'get_run', taskId: 'task-uuid', runId: 'run-uuid' }}
+        result={{
+          success: true,
+          action: 'get_run',
+          task: {
+            name: 'Polish task previews',
+            description: 'Make progress understandable without internal identifiers.',
+            status: 'active',
+          },
+          activity: {
+            status: 'available',
+            observed_at: '2026-09-21T11:56:01.687Z',
+            messages: [
+              {
+                role: 'assistant',
+                text: 'The compact task preview is ready for review.',
+                timestamp: '2026-09-21T11:55:00.000Z',
+              },
+            ],
+          },
+        }}
+        isError={false}
+      />
+    );
+
+    expect(markup).toContain('Polish task previews');
+    expect(markup).toContain('Make progress understandable without internal identifiers.');
+    expect(markup).toContain('The compact task preview is ready for review.');
+    expect(markup).toContain('2026-09-21T11:56:01.687Z');
+    expect(markup).not.toContain('No runs recorded for this task.');
+    expect(markup).not.toContain('task-uuid');
+    expect(markup).not.toContain('run-uuid');
   });
 
   it('explains a continuation check that found no unfinished match', () => {

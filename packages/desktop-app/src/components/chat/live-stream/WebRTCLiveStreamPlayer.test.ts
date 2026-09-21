@@ -1,6 +1,9 @@
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
 import { shouldUseEmbeddedDesktopFullBleedLayout } from './embeddedDesktopStreamActivation';
-import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
+import {
+  getLatestVisualFramePath,
+  getRenderableVisualFrames,
+} from './webRtcLiveStreamPlayerFrames';
 import { shouldShowWebRtcFallbackFrame } from './webRtcLiveStreamRenderState';
 import { resolveLocalCursorCss, shouldRenderLocalCursorOverlay } from './localCursorOverlay';
 import {
@@ -313,6 +316,24 @@ describe('getLatestVisualFramePath', () => {
         { type: 'visual', path: '   ', timestamp: 2 },
       ])
     ).toBeNull();
+  });
+});
+
+describe('getRenderableVisualFrames', () => {
+  it('keeps agent-scoped session asset frames when the legacy path field is empty', () => {
+    const sessionAssetUri =
+      '/session-assets/aglit-agle-agent/session-1/browsers/123/live-stream/frame.png';
+    const frames = getRenderableVisualFrames([
+      {
+        type: 'visual',
+        path: '',
+        sessionAssetUri,
+        timestamp: 1,
+      } as any,
+    ]);
+
+    expect(frames).toHaveLength(1);
+    expect(getLatestVisualFramePath(frames)).toBe(sessionAssetUri);
   });
 });
 

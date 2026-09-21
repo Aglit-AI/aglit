@@ -102,6 +102,7 @@ type QueueMessageOptions = {
   toolReason: string;
   clientMessageId?: string;
   replayingPersistedMessage?: boolean;
+  onDeliveryFailure?: () => void;
 };
 
 const hasQueuedUserMessage = (
@@ -341,6 +342,7 @@ export const useChatInputQueue = (runtime: any) => {
         if (options.clearInput) {
           setMessage((current: string) => (current.trim().length > 0 ? current : trimmed));
         }
+        options.onDeliveryFailure?.();
         markSessionActive(activeSessionId, {
           lastActivity: Date.now(),
           isStreaming: false,

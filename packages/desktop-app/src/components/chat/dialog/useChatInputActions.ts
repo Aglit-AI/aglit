@@ -3,7 +3,11 @@ import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction 
 import type { ChatAttachmentPayload } from './types';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
-import { deriveChatInputRuntimeState } from './chatInputRuntimeState';
+import {
+  deriveChatInputRuntimeState,
+  resolveChatInputRuntimeSessionIds,
+  restoreChatDraftAfterFailedSend,
+} from './chatInputRuntimeState';
 
 type HandleStreamPayload = {
   message: string;
@@ -12,6 +16,7 @@ type HandleStreamPayload = {
   attachments?: ChatAttachmentPayload[] | null;
   voiceMode?: boolean;
   clientMessageId?: string;
+  onDeliveryFailure?: () => void;
 };
 
 export type UseChatInputActionsParams = {
@@ -69,12 +74,16 @@ export const useChatInputRuntimeState = ({
   canSend,
   hasPendingApprovalForMessage,
 }: UseChatInputRuntimeStateParams) => {
-  const effectiveSessionId = sessionIdForStreams ?? currentSessionId ?? sessionId ?? null;
+  const { effectiveSessionId, streamSessionId } = resolveChatInputRuntimeSessionIds({
+    sessionIdForStreams,
+    currentSessionId,
+    sessionId,
+  });
   const activeSessionEntry = useSessionStreamingStore(state =>
     effectiveSessionId ? state.activeSessions[effectiveSessionId] : undefined
   );
   const streamKeySessionEntry = useSessionStreamingStore(state =>
-    sessionIdForStreams ? state.activeSessions[sessionIdForStreams] : undefined
+    streamSessionId ? state.activeSessions[streamSessionId] : undefined
   );
   const { sessionIsActive, stopAvailable, showQueuePendingButton, sendDisabled } =
     deriveChatInputRuntimeState({
@@ -119,6 +128,7 @@ export const useChatInputActions = ({
       attachments?: ChatAttachmentPayload[] | null;
       clientMessageId?: string;
       message?: string;
+      onDeliveryFailure?: () => void;
     }) => {
       const trimmed = (options?.message ?? message).trim();
       if (!trimmed) return;
@@ -128,13 +138,26 @@ export const useChatInputActions = ({
           ? options.attachments
           : undefined;
       const clientMessageId = options?.clientMessageId?.trim() || undefined;
+      let deliveryFailureReported = false;
+      const restoreDraft = () => {
+        if (deliveryFailureReported) return;
+        deliveryFailureReported = true;
+        setMessage(current => restoreChatDraftAfterFailedSend(current, trimmed));
+        options?.onDeliveryFailure?.();
+      };
 
       setMessage('');
-      await handleStream({
-        message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
-        attachments,
-        ...(clientMessageId ? { clientMessageId } : {}),
-      });
+      try {
+        await handleStream({
+          message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+          attachments,
+          ...(clientMessageId ? { clientMessageId } : {}),
+          onDeliveryFailure: restoreDraft,
+        });
+      } catch (error) {
+        restoreDraft();
+        throw error;
+      }
     },
     [resolvedAgentName, agentId, handleStream, message, setMessage]
   );

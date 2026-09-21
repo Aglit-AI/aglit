@@ -112,6 +112,7 @@ describe('useChatInputQueue', () => {
     const setMessage = jest.fn();
     const setQueueSubmitting = jest.fn();
     const removeMessageFromSessionEvents = jest.fn();
+    const onDeliveryFailure = jest.fn();
     let queueMessageToSession: ReturnType<typeof useChatInputQueue>['queueMessageToSession'];
 
     const Harness = () => {
@@ -148,6 +149,7 @@ describe('useChatInputQueue', () => {
         sessionId,
         clearInput: true,
         toolReason: 'test pre-request rollback',
+        onDeliveryFailure,
       });
     });
 
@@ -160,6 +162,7 @@ describe('useChatInputQueue', () => {
     expect(lastQueuedMessageRef.current[sessionId]).toBeUndefined();
     expect(queueSubmittingRef.current[sessionId]).toBe(false);
     expect(setQueueSubmitting.mock.calls).toEqual([[true], [false]]);
+    expect(onDeliveryFailure).toHaveBeenCalledTimes(1);
 
     const restoreInput = setMessage.mock.calls.at(-1)?.[0];
     expect(typeof restoreInput).toBe('function');

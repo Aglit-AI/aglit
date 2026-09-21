@@ -34,7 +34,14 @@ const DEFAULT_RESERVATION_TTL_MS = 4 * 60 * 60 * 1000;
 
 // The delegated task namespace only tightens resource accounting; it grants no authority.
 export const isDelegatedEmployeeTaskOwnership = (ownership: AutomaticProviderOwnership): boolean =>
-  (ownership.taskIds ?? []).some(id => /^et-[a-f0-9]{40}$/.test(id.trim().toLowerCase().replace(/^task:/, '')));
+  (ownership.taskIds ?? []).some(id =>
+    /^et-[a-f0-9]{40}$/.test(
+      id
+        .trim()
+        .toLowerCase()
+        .replace(/^task:/, '')
+    )
+  );
 
 const normalizeIdentity = (value: string): string => value.trim().toLowerCase();
 
@@ -109,8 +116,11 @@ export class AutomaticProviderAdmissionController {
     const now = options.now ?? Date.now();
     const liveGroups = deduplicateAutomaticProviderOwnerships(options.activeOwnerships);
     for (const [id, reservation] of this.reservations) {
-      if (reservation.expiresAt <= now || (reservation.releaseWhenActive &&
-        liveGroups.some(group => overlaps(group, ownershipKeys(reservation.ownership))))) {
+      if (
+        reservation.expiresAt <= now ||
+        (reservation.releaseWhenActive &&
+          liveGroups.some(group => overlaps(group, ownershipKeys(reservation.ownership))))
+      ) {
         this.reservations.delete(id);
       }
     }
@@ -137,12 +147,16 @@ export class AutomaticProviderAdmissionController {
   }
 
   private effectiveConcurrencyLimit(
-    activeOwnerships: readonly AutomaticProviderOwnership[], maxConcurrent?: number,
+    activeOwnerships: readonly AutomaticProviderOwnership[],
+    maxConcurrent?: number,
     candidate?: AutomaticProviderOwnership
   ): number {
     const limit = maxConcurrent ?? getAutomaticProviderConcurrencyLimit();
-    const hasEmployeeWork = [...activeOwnerships, ...Array.from(this.reservations.values(), r => r.ownership),
-      ...(candidate ? [candidate] : [])].some(isDelegatedEmployeeTaskOwnership);
+    const hasEmployeeWork = [
+      ...activeOwnerships,
+      ...Array.from(this.reservations.values(), r => r.ownership),
+      ...(candidate ? [candidate] : []),
+    ].some(isDelegatedEmployeeTaskOwnership);
     // At most three feature tasks per employee, including urgent work.
     // Regular tasks competing on that runtime obey the same limit while it is occupied.
     return hasEmployeeWork ? Math.min(3, limit) : limit;
@@ -155,7 +169,10 @@ export class AutomaticProviderAdmissionController {
     now?: number;
   }): { activeCount: number; maxConcurrent: number; availableSlots: number } {
     const { activeCount } = this.getCapacityAccounting(options);
-    const maxConcurrent = this.effectiveConcurrencyLimit(options.activeOwnerships, options.maxConcurrent);
+    const maxConcurrent = this.effectiveConcurrencyLimit(
+      options.activeOwnerships,
+      options.maxConcurrent
+    );
     return { activeCount, maxConcurrent, availableSlots: Math.max(0, maxConcurrent - activeCount) };
   }
 
@@ -168,6 +185,7 @@ export class AutomaticProviderAdmissionController {
     now?: number;
     reservationTtlMs?: number;
     releaseWhenActive?: boolean;
+    interactiveUserMessage?: boolean;
   }): AutomaticProviderAdmissionResult {
     const now = options.now ?? Date.now();
     for (const [id, reservation] of this.reservations) {
@@ -178,11 +196,16 @@ export class AutomaticProviderAdmissionController {
     if (groups.some(group => overlaps(group, candidateKeys))) {
       return { accepted: false, activeCount, reason: 'already_active' };
     }
-    const maxConcurrent = this.effectiveConcurrencyLimit(options.activeOwnerships, options.maxConcurrent, options.ownership);
-    // Priority controls queue ordering; it never creates capacity. Allowing P0 work to bypass this
-    // boundary caused recovery bursts to exceed the configured provider limit, saturate the
-    // runtime, and make every existing task less likely to finish.
-    if (activeCount >= maxConcurrent) {
+    const maxConcurrent = this.effectiveConcurrencyLimit(
+      options.activeOwnerships,
+      options.maxConcurrent,
+      options.ownership
+    );
+    // Priority controls background queue ordering; it never creates capacity. A message authored
+    // and sent by the user is different: it is an explicit request to start this exact session and
+    // must not sit behind unattended employee work. Keep ownership de-duplication above intact,
+    // but allow that one interactive admission to exceed the background limit temporarily.
+    if (activeCount >= maxConcurrent && options.interactiveUserMessage !== true) {
       return { accepted: false, activeCount, reason: 'max_concurrency' };
     }
     this.reservations.set(options.reservationId, {

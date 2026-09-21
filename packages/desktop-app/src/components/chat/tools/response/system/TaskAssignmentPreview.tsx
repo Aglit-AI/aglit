@@ -74,12 +74,26 @@ export function TaskAssignmentPreview({
   const handoff = record(reference.handoff);
   const update = isTaskUpdate(args.action);
   const operationResult = record(record(reference.employee).result ?? meta.result);
+  const operationTask = record(operationResult.task);
+  const manager = text(handoff.manager_name) ?? text(managerName) ?? 'Manager';
+  const employee = text(handoff.employee_name) ?? text(reference.employeeDisplayName) ?? 'employee';
+  const title = text(handoff.task_name) ?? text(operationTask.name) ?? text(args.name) ?? 'Task';
+  const ticket =
+    text(record(reference.manager).ticketId) ??
+    text(record(reference.delegation).canonicalTicketId) ??
+    text(operationTask.ticketId);
   const requestedContent =
     args.action === 'continue'
       ? (text(args.message) ?? text(args.objective))
       : args.action === 'pause_until'
         ? text(args.reason)
         : [text(args.name), text(args.description)].filter(Boolean).join(' · ');
+  const stateContent = [
+    text(args.status) ?? text(operationTask.status),
+    text(args.priority) ?? text(operationTask.priority),
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const updateContent =
     text(requestedContent) ??
     (args.action === 'pause_until'
@@ -88,13 +102,9 @@ export function TaskAssignmentPreview({
             .filter(Boolean)
             .join(' · ')
         )
-      : undefined);
-  const manager = text(handoff.manager_name) ?? text(managerName) ?? 'Manager';
-  const employee = text(handoff.employee_name) ?? text(reference.employeeDisplayName) ?? 'employee';
-  const title = text(handoff.task_name) ?? text(args.name) ?? 'Task';
-  const ticket =
-    text(record(reference.manager).ticketId) ??
-    text(record(reference.delegation).canonicalTicketId);
+      : undefined) ??
+    text(stateContent);
+  const updateIdentity = [ticket, title === 'Task' ? undefined : title].filter(Boolean).join(': ');
   const chatPath = text(record(reference.employee).chatPath);
   const employeeScope = record(reference.employee);
   const sessionId = text(employeeScope.sessionId);
@@ -115,12 +125,14 @@ export function TaskAssignmentPreview({
         <span>
           {update
             ? isError
-              ? `${manager} couldn't update task`
-              : !updateContent
-                ? `${manager} task update: details unavailable`
-                : response
-                  ? `${manager} updated task: ${updateContent}`
-                  : `${manager} is updating task: ${updateContent}`
+              ? `${manager} couldn't update${updateIdentity ? ` ${updateIdentity}` : ' task'}`
+              : response
+                ? `${manager} updated${updateIdentity ? ` ${updateIdentity}` : ' task'}${
+                    updateContent ? `: ${updateContent}` : ''
+                  }`
+                : `${manager} is updating${updateIdentity ? ` ${updateIdentity}` : ' task'}${
+                    updateContent ? `: ${updateContent}` : ''
+                  }`
             : isError
               ? `${manager} couldn't assign ${employee}`
               : response

@@ -12,6 +12,7 @@ export const resolveTaskAdmissionBannerState = ({
   awaitingClarification,
   blockedForCapacity,
   blockedForResource,
+  pauseReason,
 }: {
   executionStatus?: string | null;
   queued: boolean;
@@ -19,8 +20,13 @@ export const resolveTaskAdmissionBannerState = ({
   awaitingClarification: boolean;
   blockedForCapacity: boolean;
   blockedForResource: boolean;
+  pauseReason?: string | null;
 }): TaskAdmissionBannerState => {
   const normalizedStatus = executionStatus?.trim().toLowerCase();
+  const normalizedPauseReason = pauseReason?.trim();
+  const pausedDescription =
+    normalizedPauseReason ||
+    'This task is paused and can continue when an employee runtime is available.';
   if (awaitingClarification) {
     return { visible: false, title: '' };
   }
@@ -28,7 +34,7 @@ export const resolveTaskAdmissionBannerState = ({
     return {
       visible: true,
       title: 'Task paused',
-      description: 'This task is paused and can continue when an employee runtime is available.',
+      description: pausedDescription,
       kind: 'paused',
     };
   }
@@ -41,7 +47,7 @@ export const resolveTaskAdmissionBannerState = ({
     return {
       visible: true,
       title: 'Task paused',
-      description: 'This task is paused and can continue when an employee runtime is available.',
+      description: pausedDescription,
       kind: 'paused',
     };
   }

@@ -35,6 +35,8 @@ import {
   buildExecuteToolsChildren,
   executeToolsChildRequiresApproval,
 } from './shared/executeToolsModel';
+import { StandardToolPreview } from './tool-previews/StandardToolPreview';
+import { readableToolSummary } from './tool-previews/readable-tool-summary';
 
 interface ToolDetailDialogProps {
   /** Tool execution record - required for completed tools, derived from pending approval for approvals */
@@ -80,46 +82,6 @@ interface ToolDetailDialogProps {
 
 type TabType = 'request' | 'response';
 
-const hasNonDevRenderableResultContent = (result: unknown, isError: boolean): boolean => {
-  if (typeof result === 'string') {
-    return result.trim().length > 0;
-  }
-  if (!result || typeof result !== 'object') {
-    return false;
-  }
-  const record = result as Record<string, unknown>;
-  const content = record.content;
-  if (Array.isArray(content)) {
-    const hasText = content.some(
-      item =>
-        item &&
-        typeof item === 'object' &&
-        (item as Record<string, unknown>).type === 'text' &&
-        typeof (item as Record<string, unknown>).text === 'string' &&
-        ((item as Record<string, unknown>).text as string).trim().length > 0
-    );
-    if (hasText) {
-      return true;
-    }
-  }
-  if (!isError && record.isError !== true) {
-    return false;
-  }
-  if (typeof record.error === 'string' && record.error.trim().length > 0) {
-    return true;
-  }
-  if (Array.isArray(content)) {
-    return content.some(
-      item =>
-        item &&
-        typeof item === 'object' &&
-        (item as Record<string, unknown>).type === 'text' &&
-        typeof (item as Record<string, unknown>).text === 'string' &&
-        ((item as Record<string, unknown>).text as string).trim().length > 0
-    );
-  }
-  return false;
-};
 /**
  * Generate a help text that demonstrates how to invoke tools via IPC
  */
@@ -495,6 +457,7 @@ function ToolDetailDialogComponent({
     return execution;
   }, [execution, hasVisibleExecuteToolsChildren, selectedExecuteToolsChild]);
   const showFormattedResponse = responseExecution ? hasFormattedView(responseExecution) : false;
+  const showStructuredRequestFallback = detailHasArguments && !detailHasRenderableRequestContent;
 
   // Extract result for JSON view
   const toolResult = useMemo(() => {
@@ -506,18 +469,13 @@ function ToolDetailDialogComponent({
     return { value: result };
   }, [responseExecution?.result]);
 
-  const responseIsError = Boolean(responseExecution?.isError ?? execution?.isError);
-  const hasResult =
-    !isApprovalMode &&
-    Boolean(toolResult) &&
-    (showFormattedResponse ||
-      developerModeEnabled ||
-      hasNonDevRenderableResultContent(responseExecution?.result, responseIsError));
+  const hasResult = !isApprovalMode && Boolean(toolResult);
   const hasRequestTab =
     hasStreamPreview ||
     detailHasRenderableRequestContent ||
+    showStructuredRequestFallback ||
     showApprovalRequestFallback ||
-    (developerModeEnabled && detailHasArguments);
+    detailHasArguments;
   const hasDetailsPanel = hasRequestTab || hasResult;
   const memoizedResultJson = useMemo(
     () => (toolResult ? JSON.stringify(toolResult, null, 2) : null),
@@ -904,7 +862,7 @@ function ToolDetailDialogComponent({
                           <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-2 font-mono text-[10px] leading-relaxed text-neutral-700">
                             {detailCurlCommand}
                           </pre>
-                        ) : showApprovalRequestFallback ? (
+                        ) : showApprovalRequestFallback || showStructuredRequestFallback ? (
                           <ApprovalRequestFallback
                             args={detailToolArguments}
                             reason={proposalReason ?? fallbackToolReason}
@@ -988,6 +946,7 @@ function ToolDetailDialogComponent({
                             execution={responseExecution ?? execution}
                             result={toolResult}
                             showRawJson={developerModeEnabled}
+                            fallbackTitle={detailPresentation.actionTitle}
                           />
                         )}
                       </div>
@@ -1016,10 +975,12 @@ const ResultContent = memo(function ResultContent({
   execution,
   result,
   showRawJson,
+  fallbackTitle,
 }: {
   execution: ToolExecutionRecord | null;
   result: any;
   showRawJson: boolean;
+  fallbackTitle: string;
 }): React.ReactElement | null {
   const { t } = useTypedTranslation();
 
@@ -1075,7 +1036,18 @@ const ResultContent = memo(function ResultContent({
     );
   }
   if (!showRawJson) {
-    return null;
+    return (
+      <StandardToolPreview
+        fallbackTitle={fallbackTitle}
+        isError={Boolean(execution?.isError)}
+        summary={
+          readableToolSummary(result) ??
+          (execution?.isError
+            ? 'The action could not be completed. Open tool details for more information.'
+            : 'The action completed successfully.')
+        }
+      />
+    );
   }
 
   return (

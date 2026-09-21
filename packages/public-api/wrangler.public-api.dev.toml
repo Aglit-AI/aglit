@@ -32,7 +32,7 @@ routes = [
 
 [assets]
 binding = "ASSETS"
-directory = "./remote-access-dist"
+directory = "./remote-access-dev-dist"
 not_found_handling = "single-page-application"
 run_worker_first = true
 
@@ -86,7 +86,6 @@ MODEL_WORKER_RESOLVE_OVERRIDE = "model-proxy-origin.aglit.ai"
 [[kv_namespaces]]
 binding = "USER_REGISTRY"
 id = "5d7cc882e6d54b7ba1e6a108e79055e7"
-remote = true
 
 [[services]]
 binding = "NOTIFICATION_CAPABILITIES"
@@ -103,7 +102,6 @@ id = "99aecf1a9c394b069baf7342883406de"
 [[kv_namespaces]]
 binding = "USER_SESSIONS"
 id = "03110ae23ff441b2bea54cdade783591"
-remote = true
 
 [[kv_namespaces]]
 binding = "SUBDOMAIN_REGISTRY"
@@ -135,7 +133,6 @@ preview_bucket_name = "aglit-package-artifacts-preview"
 [[kv_namespaces]]
 binding = "EMAIL_TO_USER_ID"
 id = "a3b06746c2b44d8b88d8b332e29cd792"
-remote = true
 
 # Push notification device tokens
 # Keys: push-device:{userId}:{deviceId} -> RegisteredPushDevice

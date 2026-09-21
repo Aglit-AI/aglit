@@ -115,6 +115,34 @@ describe('AutomaticProviderAdmissionController', () => {
     ).toMatchObject({ accepted: false, activeCount: 5, reason: 'max_concurrency' });
   });
 
+  it('admits an explicit user message when background employee capacity is full', () => {
+    const controller = new AutomaticProviderAdmissionController();
+    const result = controller.reserve({
+      reservationId: 'interactive-follow-up',
+      ownership: { sessionIds: ['selected-chat'], taskIds: ['AGLE-1301'] },
+      activeOwnerships: Array.from({ length: 3 }, (_, index) => ({
+        sessionIds: [`background-${index}`],
+        taskIds: [`et-${String(index).padStart(40, '0')}`],
+      })),
+      maxConcurrent: 3,
+      interactiveUserMessage: true,
+    });
+    expect(result).toMatchObject({ accepted: true, activeCount: 3 });
+  });
+
+  it('does not duplicate an existing provider for an explicit user message', () => {
+    const controller = new AutomaticProviderAdmissionController();
+    expect(
+      controller.reserve({
+        reservationId: 'interactive-duplicate',
+        ownership: { sessionIds: ['selected-chat'], taskIds: ['AGLE-1301'] },
+        activeOwnerships: [{ sessionIds: ['selected-chat'], taskIds: ['AGLE-1301'] }],
+        maxConcurrent: 1,
+        interactiveUserMessage: true,
+      })
+    ).toMatchObject({ accepted: false, reason: 'already_active' });
+  });
+
   it('serializes scheduler and recovery starts before either provider registers', () => {
     const controller = new AutomaticProviderAdmissionController();
     const scheduler = controller.reserve({
@@ -176,6 +204,6 @@ describe('AutomaticProviderAdmissionController', () => {
       })
     ).toBe(4);
     expect(getAutomaticProviderConcurrencyLimit({ AGLIT_MAX_TASK_CONCURRENCY: '5' })).toBe(5);
-    expect(getAutomaticProviderConcurrencyLimit({})).toBe(5);
+    expect(getAutomaticProviderConcurrencyLimit({})).toBe(3);
   });
 });

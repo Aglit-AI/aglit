@@ -4,6 +4,10 @@ import { render, screen } from '@testing-library/react';
 import { addTaskAssignmentEntries } from '../../../text/taskAssignmentTimeline';
 import { TaskAssignmentPreview, isTaskAssignment } from './TaskAssignmentPreview';
 
+jest.mock('../../../../../utils/remoteScopedNavigation', () => ({
+  navigateToRemoteScopedChatSession: jest.fn(),
+}));
+
 const meta = {
   employeeTask: {
     handoff: {
@@ -13,7 +17,13 @@ const meta = {
       task_name: 'Check metrics',
     },
     manager: { ticketId: 'AGLI-21' },
-    employee: { chatPath: '/employees/agle/chats/chat' },
+    employee: {
+      chatPath: '/devices/device/workspaces/workspace/chats/chat',
+      sessionId: 'chat',
+      agentId: 'agle-agent',
+      deviceId: 'device',
+      workspaceId: 'workspace',
+    },
   },
 };
 it('shows an assignment activity with the public ticket and real employee chat link', () => {
@@ -22,13 +32,34 @@ it('shows an assignment activity with the public ticket and real employee chat l
   );
   expect(screen.getByText('Mike assigned Agle')).toBeVisible();
   expect(screen.getByText(/AGLI-21: Check metrics/)).toBeVisible();
-  expect(screen.getByRole('link')).toHaveAttribute('href', '/employees/agle/chats/chat');
+  expect(screen.getByRole('link')).toHaveAttribute(
+    'href',
+    '/devices/device/workspaces/workspace/chats/chat'
+  );
   expect(container.textContent).not.toContain('internal-task');
 });
 it('does not claim assignment success on failure', () => {
   render(<TaskAssignmentPreview args={{}} result={{}} _meta={meta} response isError />);
   expect(screen.getByText("Mike couldn't assign Agle")).toBeVisible();
   expect(screen.queryByRole('link')).toBeNull();
+});
+it('keeps task identity when an update has no descriptive arguments', () => {
+  const { container } = render(
+    <TaskAssignmentPreview args={{ action: 'update' }} result={{}} _meta={meta} response />
+  );
+  expect(screen.getByText('Mike updated AGLI-21: Check metrics')).toBeVisible();
+  expect(container.textContent).not.toContain('details unavailable');
+});
+it('shows the task identity and new state for status-only updates', () => {
+  render(
+    <TaskAssignmentPreview
+      args={{ action: 'update', status: 'paused' }}
+      result={{}}
+      _meta={meta}
+      response
+    />
+  );
+  expect(screen.getByText('Mike updated AGLI-21: Check metrics: paused')).toBeVisible();
 });
 it('inserts one assignment before the later speak even when the task creation is retried', () => {
   const tool = {

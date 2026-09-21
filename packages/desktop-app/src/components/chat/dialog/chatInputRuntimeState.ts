@@ -21,6 +21,22 @@ export type ChatInputRuntimeStateDerivationParams = {
   streamKeySessionEntry?: SessionRuntimeEntry;
 };
 
+export const resolveChatInputRuntimeSessionIds = ({
+  sessionIdForStreams,
+  currentSessionId,
+  sessionId,
+}: {
+  sessionIdForStreams: string | null;
+  currentSessionId: string | null;
+  sessionId: string | null;
+}) => ({
+  effectiveSessionId: currentSessionId ?? sessionId ?? sessionIdForStreams ?? null,
+  streamSessionId: sessionIdForStreams,
+});
+
+export const restoreChatDraftAfterFailedSend = (currentDraft: string, sentDraft: string): string =>
+  currentDraft.trim().length > 0 ? currentDraft : sentDraft;
+
 export const shouldQueueFollowUpForSession = (entry: SessionRuntimeEntry | undefined): boolean =>
   deriveSessionActivityState(entry).isRunActive;
 

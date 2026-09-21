@@ -102,6 +102,7 @@ export const useChatInputStream = (
       attachments?: any[] | null;
       voiceMode?: boolean;
       clientMessageId?: string;
+      onDeliveryFailure?: () => void;
     }) => {
       const feTimingStart = performance.now();
       console.log(`⏱️ [FE:TIMING] handleStream started at ${new Date().toISOString()}`);
@@ -113,7 +114,14 @@ export const useChatInputStream = (
         attachments,
         voiceMode = false,
         clientMessageId: requestedClientMessageId,
+        onDeliveryFailure,
       } = payload;
+      let deliveryFailureReported = false;
+      const reportDeliveryFailure = () => {
+        if (deliveryFailureReported) return;
+        deliveryFailureReported = true;
+        onDeliveryFailure?.();
+      };
       const trimmed = userMessage.trim();
       if (!trimmed) {
         return;
@@ -173,12 +181,14 @@ export const useChatInputStream = (
           recordUserMessage,
         })
       ) {
-        await queueMessageToSession(trimmed, {
+        const delivered = await queueMessageToSession(trimmed, {
           sessionId: activeSessionId,
           agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
           clientMessageId: requestedClientMessageId,
           toolReason: 'UI: Resume completed session with durable follow-up',
+          onDeliveryFailure: reportDeliveryFailure,
         });
+        if (!delivered) reportDeliveryFailure();
         return;
       }
       const awaitingUserMessage = activeSessionId
@@ -202,13 +212,17 @@ export const useChatInputStream = (
         } else {
           if (attachments && attachments.length > 0) {
             showError('Attachments are not supported while awaiting a prewarmed message.');
+            reportDeliveryFailure();
             return;
           }
-          await queueMessageToSession(trimmed, {
+          const delivered = await queueMessageToSession(trimmed, {
             sessionId: activeSessionId,
             agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+            clientMessageId: requestedClientMessageId,
             toolReason: 'UI: Queue message for awaiting prewarm session',
+            onDeliveryFailure: reportDeliveryFailure,
           });
+          if (!delivered) reportDeliveryFailure();
           return;
         }
       }
@@ -219,6 +233,7 @@ export const useChatInputStream = (
       if (pendingApproval) {
         if (attachments && attachments.length > 0) {
           showError('Attachments are not supported while a tool approval is pending.');
+          reportDeliveryFailure();
           return;
         }
         if (isPublicRemoteContext && activeSessionId) {
@@ -228,12 +243,15 @@ export const useChatInputStream = (
           );
           markSessionActive(activeSessionId, { lastActivity: Date.now(), isStreaming: false });
         } else {
-          await queueMessageToSession(trimmed, {
+          const delivered = await queueMessageToSession(trimmed, {
             sessionId: activeSessionId,
             agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+            clientMessageId: requestedClientMessageId,
             toolReason: 'UI: Queue follow-up while tool approval pending',
             noSessionMessage: 'Start a session before sending another message.',
+            onDeliveryFailure: reportDeliveryFailure,
           });
+          if (!delivered) reportDeliveryFailure();
           return;
         }
       }
@@ -274,14 +292,18 @@ export const useChatInputStream = (
         } else {
           if (attachments && attachments.length > 0) {
             showError('Attachments are not supported while a session is active.');
+            reportDeliveryFailure();
             return;
           }
-          await queueMessageToSession(trimmed, {
+          const delivered = await queueMessageToSession(trimmed, {
             sessionId: activeSessionId,
             agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+            clientMessageId: requestedClientMessageId,
             toolReason: 'UI: Queue follow-up while session active',
             noSessionMessage: 'Start a session before sending another message.',
+            onDeliveryFailure: reportDeliveryFailure,
           });
+          if (!delivered) reportDeliveryFailure();
           return;
         }
       }
@@ -297,15 +319,19 @@ export const useChatInputStream = (
       if (isSendingRef.current) {
         if (attachments && attachments.length > 0) {
           showError('Please wait for the current response before sending attachments.');
+          reportDeliveryFailure();
           return;
         }
         const queuedSessionId = sessionId || currentSession?.id;
-        await queueMessageToSession(trimmed, {
+        const delivered = await queueMessageToSession(trimmed, {
           sessionId: queuedSessionId,
           agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+          clientMessageId: requestedClientMessageId,
           toolReason: 'UI: Queue follow-up while session active',
           noSessionMessage: 'Start a session before sending another message.',
+          onDeliveryFailure: reportDeliveryFailure,
         });
+        if (!delivered) reportDeliveryFailure();
         return;
       }
       isSendingRef.current = true;
@@ -479,6 +505,7 @@ export const useChatInputStream = (
           showError(
             error instanceof Error ? error.message : 'Unable to start session. Please try again.'
           );
+          reportDeliveryFailure();
           return;
         }
       }
@@ -486,6 +513,7 @@ export const useChatInputStream = (
       if (!resolvedSessionId) {
         setLoading(false);
         isSendingRef.current = false;
+        reportDeliveryFailure();
         return;
       }
 
@@ -512,6 +540,7 @@ export const useChatInputStream = (
         setLoading(false);
         isSendingRef.current = false;
         showError('Unable to send message because the session agent could not be resolved.');
+        reportDeliveryFailure();
         return;
       }
       const normalizedInvocationAgentName =
@@ -925,10 +954,11 @@ export const useChatInputStream = (
                     }
                   : previous
               );
-              setMessage((draft: string) => (draft.trim() ? draft : trimmed));
+              reportDeliveryFailure();
             }
             const hasRetryRemaining = !explicitlyRejected && attempt < maxRetries;
             if (!hasRetryRemaining) {
+              if (!receivedStreamEvent) reportDeliveryFailure();
               handleError(error);
               break;
             }
