@@ -815,7 +815,7 @@ $guestState = $guestStateJson | ConvertFrom-Json
 $guestTemp = [string]$guestState.tempPath
 $guestRepairTemp = if (-not [string]::IsNullOrWhiteSpace($RepairPackageSource)) { "$guestTemp.repair.tar" } else { '' }
 $guestInstallPayloadTemp = "$guestTemp.install-payload.json"
-$guestChromeExtensionTemp = "$guestTemp.chrome-extension"
+$guestChromeExtensionTemp = "$guestTemp.chrome-extension.tar"
 $guestInstallResultTemp = "$guestTemp.install-result.json"
 $guestDest = [string]$guestState.appAsar
 $guestUnpackedDistElectron = [string]$guestState.appUnpackedDistElectron
@@ -854,7 +854,16 @@ try {
 }
 Write-ManagedInstallTiming -Name 'copy-artifact-host-to-guest' -StartedAt $stepStartedAt -Details "method=$copyMethod"
 $stepStartedAt = Get-Date
-$chromeExtensionCopyMethod = Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $ChromeExtensionSource -GuestTempPath $guestChromeExtensionTemp
+$hostChromeExtensionArchive = Join-Path ([System.IO.Path]::GetTempPath()) ("aglit-managed-chrome-extension-{0}.tar" -f ([guid]::NewGuid().ToString('N')))
+try {
+  & tar.exe -cf $hostChromeExtensionArchive -C $ChromeExtensionSource .
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $hostChromeExtensionArchive -PathType Leaf)) {
+    throw "Failed to archive canonical Chrome extension: $ChromeExtensionSource"
+  }
+  $chromeExtensionCopyMethod = Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $hostChromeExtensionArchive -GuestTempPath $guestChromeExtensionTemp
+} finally {
+  Remove-Item -LiteralPath $hostChromeExtensionArchive -Force -ErrorAction SilentlyContinue
+}
 Write-ManagedInstallTiming -Name 'copy-chrome-extension-host-to-guest' -StartedAt $stepStartedAt -Details "method=$chromeExtensionCopyMethod version=$ExpectedChromeExtensionVersion"
 $repairCopyMethod = ''
 if (-not [string]::IsNullOrWhiteSpace($RepairPackageSource) -and (Test-Path -LiteralPath $RepairPackageSource)) {
@@ -3228,6 +3237,19 @@ const path = require('path');
   Add-GuestTiming -Name 'apply-payload' -StartedAt $guestStepStartedAt -Details "unpackedRuntimeOnly=$unpackedRuntimeOnly hostSourceIsDirectory=$hostSourceIsDirectory"
 
   $guestStepStartedAt = Get-Date
+  if (Test-Path -LiteralPath $chromeExtensionPath -PathType Leaf) {
+    $chromeExtensionExtractPath = "$chromeExtensionPath.extracted"
+    if (Test-Path -LiteralPath $chromeExtensionExtractPath) {
+      Remove-Item -LiteralPath $chromeExtensionExtractPath -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $chromeExtensionExtractPath -Force | Out-Null
+    & tar.exe -xf $chromeExtensionPath -C $chromeExtensionExtractPath
+    if ($LASTEXITCODE -ne 0) {
+      throw "Failed to extract canonical Chrome extension archive: $chromeExtensionPath"
+    }
+    Remove-Item -LiteralPath $chromeExtensionPath -Force -ErrorAction SilentlyContinue
+    $chromeExtensionPath = $chromeExtensionExtractPath
+  }
   $incomingExtensionManifest = Join-Path $chromeExtensionPath 'manifest.json'
   if (-not (Test-Path -LiteralPath $incomingExtensionManifest -PathType Leaf)) {
     throw "Canonical Chrome extension did not reach the guest: $incomingExtensionManifest"

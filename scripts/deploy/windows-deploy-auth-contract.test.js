@@ -79,6 +79,15 @@ test('managed Windows deploy always installs the canonical repository extension'
   assert.match(deployScript, /CHROME_EXTENSION_SOURCE="\$ROOT_DIR\/packages\/chrome-extension"/);
   assert.match(deployScript, /upload-canonical-chrome-extension/);
   assert.match(deployScript, /expectedChromeExtensionVersion/);
+  assert.match(guestInstallScript, /aglit-managed-chrome-extension-\{0\}\.tar/);
+  assert.match(
+    guestInstallScript,
+    /tar\.exe -cf \$hostChromeExtensionArchive -C \$ChromeExtensionSource \./
+  );
+  assert.match(
+    guestInstallScript,
+    /tar\.exe -xf \$chromeExtensionPath -C \$chromeExtensionExtractPath/
+  );
   assert.match(guestInstallScript, /Canonical Chrome extension version mismatch/);
   assert.match(guestInstallScript, /install-canonical-chrome-extension/);
   assert.match(guestInstallScript, /Installed Chrome extension version mismatch/);
