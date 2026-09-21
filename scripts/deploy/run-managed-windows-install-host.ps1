@@ -218,7 +218,10 @@ function Stop-TimedOutGuestManagedInstaller {
           [string]$_.CommandLine -match '\.install-payload\.json'
         } |
         ForEach-Object {
-          Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop
+          & taskkill.exe /PID $_.ProcessId /T /F 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0 -and (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue)) {
+            throw "Unable to stop timed-out managed installer process tree pid=$($_.ProcessId)"
+          }
           $_.ProcessId
         }
     } -ArgumentList $earliestUtc -ErrorAction Stop
@@ -290,20 +293,22 @@ try {
     try {
       Stop-Process -Id $installProcess.Id -Force -ErrorAction SilentlyContinue
     } catch {}
+    "[host-runner] install timed out after $effectiveInstallTimeoutSeconds seconds" | Out-File -LiteralPath $StderrPath -Encoding UTF8 -Append -Force
+    $exitCode = 124
+  } else {
+    $exitCode = [int]$installProcess.ExitCode
+  }
+  if ($exitCode -ne 0) {
     try {
       $stoppedGuestInstallers = @(Stop-TimedOutGuestManagedInstaller `
         -TargetVmName $VmName `
         -TargetGuestUser $GuestUser `
         -TargetGuestPassword $GuestPassword `
         -StartedAt $installStartedAt)
-      Add-Content -LiteralPath $StderrPath -Value "[host-runner] stopped timed-out guest managed installer count=$($stoppedGuestInstallers.Count)"
+      Add-Content -LiteralPath $StderrPath -Value "[host-runner] stopped failed guest managed installer trees count=$($stoppedGuestInstallers.Count)"
     } catch {
-      Add-Content -LiteralPath $StderrPath -Value "[host-runner] failed to stop timed-out guest managed installer: $($_.Exception.Message)"
+      Add-Content -LiteralPath $StderrPath -Value "[host-runner] failed to stop guest managed installer trees: $($_.Exception.Message)"
     }
-    "[host-runner] install timed out after $effectiveInstallTimeoutSeconds seconds" | Out-File -LiteralPath $StderrPath -Encoding UTF8 -Append -Force
-    $exitCode = 124
-  } else {
-    $exitCode = [int]$installProcess.ExitCode
   }
   Write-HostRunnerTiming -Name 'install-script-process' -StartedAt $installStartedAt -Details "exitCode=$exitCode"
 

@@ -30,9 +30,27 @@ test('Windows host timeouts reap only the matching managed guest installer', () 
   assert.ok(cleanup.includes("[string]$_.CommandLine -match '\\.installer\\.ps1'"));
   assert.ok(cleanup.includes("[string]$_.CommandLine -match '\\.install-payload\\.json'"));
   assert.ok(cleanup.includes('$_.CreationDate.ToUniversalTime() -ge $earliest'));
+  assert.ok(cleanup.includes('& taskkill.exe /PID $_.ProcessId /T /F'));
   assert.doesNotMatch(cleanup, /Aglit AI|chrome|cloudflared|node\.exe/);
   const timeoutBranch = hostRunner.slice(hostRunner.indexOf('if (-not $installProcess.WaitForExit'));
   assert.ok(timeoutBranch.includes('Stop-TimedOutGuestManagedInstaller'));
+  assert.ok(timeoutBranch.includes('if ($exitCode -ne 0)'));
+});
+
+test('Windows stale generation retirement does not block the delta critical path', () => {
+  assert.ok(installer.includes('$stagedResourcesDir = "$liveResourcesDir.managed-stage-$transactionId"'));
+  const retirement = installer.slice(
+    installer.indexOf('function Start-ManagedDirectoryRetirement'),
+    installer.indexOf('function Move-ManagedDirectoryReplacingTarget')
+  );
+  assert.ok(retirement.includes("Start-Process -FilePath 'cmd.exe'"));
+  assert.ok(retirement.includes('ProcessPriorityClass]::BelowNormal'));
+  const staging = installer.slice(
+    installer.indexOf('  # All destructive legacy payload helpers'),
+    installer.indexOf("Add-GuestTiming -Name 'apply-root-package-repair-before-delta-assert'")
+  );
+  assert.ok(staging.includes("Start-ManagedDirectoryRetirement -Path $_.FullName"));
+  assert.doesNotMatch(staging, /Remove-DirectoryRobust -Path \$_\.FullName/);
 });
 
 test('Windows recovery timeouts admit bounded windows without silently shortening them', () => {

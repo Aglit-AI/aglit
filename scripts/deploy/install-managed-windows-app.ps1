@@ -1707,6 +1707,29 @@ requires_openai_auth = false
     }
   }
 
+  function Start-ManagedDirectoryRetirement {
+    param(
+      [string]$Path,
+      [string]$Description = 'managed directory'
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
+      return
+    }
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+      throw "Refusing asynchronous retirement of reparse-point $Description at $Path"
+    }
+    $escapedPath = $Path.Replace('"', '""')
+    $retirement = Start-Process -FilePath 'cmd.exe' `
+      -ArgumentList @('/d', '/c', "rmdir /s /q `"$escapedPath`"") `
+      -WindowStyle Hidden `
+      -PassThru
+    try { $retirement.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch {}
+    Write-Output "Scheduled asynchronous retirement for $Description at $Path (pid=$($retirement.Id))"
+    $retirement.Dispose()
+  }
+
   function Move-ManagedDirectoryReplacingTarget {
     param(
       [string]$Source,
@@ -2967,7 +2990,7 @@ const path = require('path');
   $liveRuntimeRoot = $appRuntimeRoot
   $liveDistElectron = $destUnpackedDistElectron
   $transactionId = [guid]::NewGuid().ToString('N')
-  $stagedResourcesDir = "$liveResourcesDir.managed-stage"
+  $stagedResourcesDir = "$liveResourcesDir.managed-stage-$transactionId"
   $previousResourcesDir = "$liveResourcesDir.managed-previous-$transactionId"
   $resourcesPublished = $false
   try {
@@ -2983,11 +3006,11 @@ const path = require('path');
       Get-ChildItem -LiteralPath $deploysRoot -Force -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -like '*.stage' } |
         ForEach-Object {
-          Write-Output "Removing leftover Windows generation stage $($_.FullName)"
-          try {
-            Remove-DirectoryRobust -Path $_.FullName
-          } catch {
-            Write-Warning "Preserving a locked Windows generation stage until its processes exit. path=$($_.FullName) error=$($_.Exception.Message)"
+            Write-Output "Retiring leftover Windows generation stage $($_.FullName)"
+            try {
+              Start-ManagedDirectoryRetirement -Path $_.FullName -Description 'Windows generation stage'
+            } catch {
+              Write-Warning "Preserving a locked Windows generation stage until its processes exit. path=$($_.FullName) error=$($_.Exception.Message)"
           }
         }
 
@@ -3007,9 +3030,9 @@ const path = require('path');
         Get-ChildItem -LiteralPath $immutableContainer -Directory -Force -ErrorAction SilentlyContinue |
           Where-Object { -not $protectedDeployRoots.Contains([IO.Path]::GetFullPath($_.FullName).TrimEnd('\')) } |
           ForEach-Object {
-            Write-Output "Removing unreferenced Windows $immutableContainerName bundle $($_.FullName)"
+            Write-Output "Retiring unreferenced Windows $immutableContainerName bundle $($_.FullName)"
             try {
-              Remove-DirectoryRobust -Path $_.FullName
+              Start-ManagedDirectoryRetirement -Path $_.FullName -Description "Windows $immutableContainerName bundle"
             } catch {
               Write-Warning "Preserving a locked Windows $immutableContainerName bundle until its processes exit. path=$($_.FullName) error=$($_.Exception.Message)"
             }
@@ -3019,8 +3042,8 @@ const path = require('path');
     Get-ChildItem -LiteralPath (Split-Path -Parent $liveResourcesDir) -Force -ErrorAction SilentlyContinue |
       Where-Object { $_.PSIsContainer -and $_.Name -like 'resources.managed-*' } |
       ForEach-Object {
-        Write-Output "Removing leftover Windows resources copy $($_.FullName)"
-        Remove-DirectoryRobust -Path $_.FullName
+        Write-Output "Retiring leftover Windows resources copy $($_.FullName)"
+        Start-ManagedDirectoryRetirement -Path $_.FullName -Description 'Windows resources copy'
       }
     if (Test-Path -LiteralPath $stagedResourcesDir) {
       Remove-Item -LiteralPath $stagedResourcesDir -Recurse -Force -ErrorAction Stop
@@ -3894,13 +3917,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     throw 'Managed Windows app health did not become ready during the guest install readiness window'
   }
 
-  # Prune only older snapshots observed before this deployment, after staged native
+  # Retire only older snapshots observed before this deployment, after staged native
   # PTY, app health, interactive launch, and browser readiness have passed. Always
   # retain this deployment's complete previous resources as the rollback baseline.
   if ($health -and $previousResourcesMoved) {
     foreach ($retiredResourcesDir in $previousResourcesToRetire) {
       try {
-        Remove-Item -LiteralPath $retiredResourcesDir -Recurse -Force -ErrorAction Stop
+        Start-ManagedDirectoryRetirement -Path $retiredResourcesDir -Description 'older Windows resources snapshot'
       } catch {
         Write-Warning "Older Windows resources could not be retired (possibly still locked); current rollback baseline retained. path=$retiredResourcesDir error=$($_.Exception.Message)"
       }
