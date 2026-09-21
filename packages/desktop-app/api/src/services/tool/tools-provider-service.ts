@@ -796,8 +796,6 @@ export class ToolsProviderService {
         }
       }
 
-      // A successful handoff ends this turn. Late input stays in the durable mailbox
-      // for the next native invocation; failed/skipped handoffs may still accept input.
       const completedHandoff =
         toolId === 'p1_system' &&
         (args.action === 'respond_to_user' || args.action === 'request_clarification') &&
@@ -805,9 +803,12 @@ export class ToolsProviderService {
         result._meta?.action === args.action &&
         !result._meta?.x_aglit_tool_skipped_for_user_message;
 
-      // Check for and inject pending user message
+      // Check for and inject pending user messages even after a successful handoff.
+      // A follow-up can race with respond_to_user after its internal mailbox check but
+      // before this provider result is returned. Leaving that message queued strands it
+      // behind a completed session; returning it here keeps the active provider turn
+      // alive so the user is acknowledged immediately.
       if (
-        !completedHandoff &&
         enrichedContext?.sessionId &&
         this.pendingUserMessageService &&
         shouldInjectPendingUserMessages(toolId, args, enrichedContext)

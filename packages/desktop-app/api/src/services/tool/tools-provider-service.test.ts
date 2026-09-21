@@ -512,10 +512,13 @@ describe('ToolsProviderService Integration', () => {
       expect(result._meta?.x_aglit_tool_skipped_for_user_message).toBeUndefined();
     });
     it.each(['respond_to_user', 'request_clarification'])(
-      'preserves late input after successful %s',
+      'returns late input after successful %s instead of stranding it behind the handoff',
       async action => {
         const pendingService = {
-          consumeAllEntries: jest.fn().mockReturnValueOnce([]).mockReturnValueOnce([{ message: 'new direction' }]),
+          consumeAllEntries: jest
+            .fn()
+            .mockReturnValueOnce([])
+            .mockReturnValueOnce([{ message: 'new direction' }]),
         };
 
         mockFirstParty.getProviderDescriptors.mockResolvedValue([
@@ -548,10 +551,9 @@ describe('ToolsProviderService Integration', () => {
         } as any);
 
         expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(1);
-        expect(pendingService.consumeAllEntries).toHaveBeenCalledTimes(1);
-        expect(result._meta?.x_aglit_user_msg).toBeUndefined();
-        expect(pendingService.consumeAllEntries('abc')).toEqual([{ message: 'new direction' }]);
-        expect(result._meta?.x_aglit_ai_hint).toBeUndefined();
+        expect(pendingService.consumeAllEntries).toHaveBeenCalledTimes(2);
+        expect(result._meta?.x_aglit_user_msg).toBe('new direction');
+        expect(result._meta?.x_aglit_ai_hint).toContain('[USER MESSAGE] new direction');
         expect(result._meta?.x_aglit_tool_skipped_for_user_message).toBeUndefined();
       }
     );
