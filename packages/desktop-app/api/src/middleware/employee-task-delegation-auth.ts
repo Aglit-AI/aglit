@@ -78,8 +78,16 @@ export async function authenticateEmployeeTaskDelegation(
     const manifest = decoded?.manifest;
     const rawBody = decoded?.rawJson ?? JSON.stringify(req.body);
     const args = parsed?.params.arguments;
-    if (args && !validateGeneratedToolInput('p1_task', args).ok)
-      return deny(400, 'Invalid canonical task input');
+    if (args) {
+      // These two values are signed employee-handoff metadata consumed by TaskTool at runtime.
+      // They are intentionally absent from the public p1_task schema, so validate the canonical
+      // task input without them after parseEmployeeTaskRequest has checked the delegated contract.
+      const canonicalTaskArgs = { ...args };
+      delete canonicalTaskArgs.delegation_message;
+      delete canonicalTaskArgs.estimated_duration_minutes;
+      if (!validateGeneratedToolInput('p1_task', canonicalTaskArgs).ok)
+        return deny(400, 'Invalid canonical task input');
+    }
     const proofRequest = Object.create(req) as Request & { rawBody: string };
     proofRequest.rawBody = rawBody;
     if (

@@ -107,3 +107,29 @@ test('delegated complexity is explicit and rejects unsupported levels', () => {
     assert.throws(() => parseEmployeeTaskRequest(request(action, 'extreme')), /complexity/);
   }
 });
+
+test('delegated create validates signed handoff metadata', () => {
+  const request = (overrides: Record<string, unknown>) => ({
+    method: 'tools/call',
+    delegation: scope,
+    params: {
+      name: 'p1_task',
+      arguments: {
+        action: 'create',
+        name: 'Test',
+        delegation_message: 'Return the result.',
+        estimated_duration_minutes: 3,
+        ...overrides,
+      },
+    },
+  });
+  assert.doesNotThrow(() => parseEmployeeTaskRequest(request({})));
+  assert.throws(
+    () => parseEmployeeTaskRequest(request({ delegation_message: { text: 'not signed text' } })),
+    /delegation message/
+  );
+  assert.throws(
+    () => parseEmployeeTaskRequest(request({ estimated_duration_minutes: 0 })),
+    /duration estimate/
+  );
+});

@@ -178,6 +178,23 @@ export function assertEmployeeTaskArguments(
     throw new Error('Invalid task complexity');
   }
   if (
+    args.delegation_message !== undefined &&
+    (typeof args.delegation_message !== 'string' ||
+      !args.delegation_message.trim() ||
+      args.delegation_message.length > 20_000)
+  ) {
+    throw new Error('Invalid delegation message');
+  }
+  if (
+    args.estimated_duration_minutes !== undefined &&
+    (typeof args.estimated_duration_minutes !== 'number' ||
+      !Number.isSafeInteger(args.estimated_duration_minutes) ||
+      args.estimated_duration_minutes < 1 ||
+      args.estimated_duration_minutes > 43_200)
+  ) {
+    throw new Error('Invalid delegation duration estimate');
+  }
+  if (
     action === 'update' &&
     ((args.status !== undefined && args.status !== 'paused') ||
       (args.status === undefined &&

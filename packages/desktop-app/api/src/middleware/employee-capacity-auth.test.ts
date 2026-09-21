@@ -332,10 +332,16 @@ test('desktop create admission claims deterministic scope without hydrating task
       method: 'tools/call',
       params: {
         name: 'p1_task',
-        arguments: { action: 'create', name: 'Delegation smoke test' },
+        arguments: {
+          action: 'create',
+          name: 'Delegation smoke test',
+          delegation_message: 'Report hostname and UTC time.',
+          estimated_duration_minutes: 3,
+        },
       },
       delegation: taskScope,
     };
+    let validatedArgs: Record<string, unknown> | null = null;
     const mocks = {
       '@aglit-ai/types/employee-task-delegation': contract,
       '@aglit-ai/types/device-registration': common.catalog,
@@ -354,7 +360,14 @@ test('desktop create admission claims deterministic scope without hydrating task
       },
       '../services/asset/employee-file-transfer-scope': {},
       '../services/tool/tool-input-schema-validation': {
-        validateGeneratedToolInput: () => ({ ok: true }),
+        validateGeneratedToolInput: (_toolId: string, args: Record<string, unknown>) => {
+          validatedArgs = args;
+          return {
+            ok:
+              !Object.hasOwn(args, 'delegation_message') &&
+              !Object.hasOwn(args, 'estimated_duration_minutes'),
+          };
+        },
       },
       '../services/workspace/workspace-service': {
         getManagedWorkspaceDeviceAssignments: async () => assignments,
@@ -388,6 +401,14 @@ test('desktop create admission claims deterministic scope without hydrating task
     assert.equal(res.code, 200);
     assert.equal(authenticated.has(req), true);
     assert.deepEqual((req as any).employeeTaskDelegation, taskScope);
+    assert.equal(
+      JSON.stringify(validatedArgs),
+      JSON.stringify({ action: 'create', name: 'Delegation smoke test' })
+    );
+    assert.equal(
+      (req as any).body.params.arguments.delegation_message,
+      'Report hostname and UTC time.'
+    );
     assert.equal((req as any).body._meta.sessionId, `${taskScope.employeeTaskId}-control`);
     const sessionConfig = JSON.parse(
       await fs.readFile(
