@@ -54,6 +54,7 @@ type PrivateTaskSchedulerService = {
   taskService: {
     listTasks: jest.Mock;
     getTask: jest.Mock;
+    getTaskRun?: jest.Mock;
     getTaskForExecution: jest.Mock;
     updateTask: jest.Mock;
     listTaskRuns: jest.Mock;
@@ -3106,6 +3107,73 @@ describe('TaskSchedulerService polling interval', () => {
         status: 'succeeded',
         finishedAt: handoffAt,
         summary: 'Task "User handoff task" reached respond_to_user.',
+      })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: null,
+      status: 'completed',
+    });
+  });
+
+  it('converges a cancelled paused run after its completed task delivers an audited reply', async () => {
+    const service = createService();
+    const now = new Date();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-paused-handoff-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const runId = 'run-paused-handoff';
+    const startedAt = new Date(now.getTime() - 60_000).toISOString();
+    const handoffAt = new Date(now.getTime() - 30_000).toISOString();
+    writeTimelineFixture(path.join(tempUserData, 'sessions', runId), [
+      {
+        role: 'tool',
+        tool_name: 'p1_system',
+        content: 'Response delivered to the user.',
+        arguments: { action: 'respond_to_user' },
+        timestamp: handoffAt,
+      },
+    ]);
+    const task = {
+      id: 'task-paused-handoff',
+      name: 'Recovered paused task',
+      status: 'completed',
+      resolution: 'completed',
+      lastRunAt: startedAt,
+      nextRunAt: null,
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const cancelledRun = {
+      id: runId,
+      taskId: task.id,
+      startedAt,
+      finishedAt: new Date(now.getTime() - 45_000).toISOString(),
+      status: 'cancelled',
+      summary: 'Task "Recovered paused task" finalized as paused.',
+    };
+    service.taskService.listTaskRuns.mockResolvedValue([cancelledRun]);
+
+    await expect(service.stopTaskForTerminalStatus(task)).resolves.toEqual({
+      cancelRequested: false,
+      providerTerminated: false,
+      runReconciled: true,
+    });
+
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        id: cancelledRun.id,
+        status: 'succeeded',
+        finishedAt: handoffAt,
+        summary: 'Task "Recovered paused task" reached respond_to_user.',
       })
     );
     expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {

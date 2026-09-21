@@ -4739,6 +4739,25 @@ export class TaskSchedulerService {
       cancelledToolExecutions,
       providerTerminated,
     });
+    if (
+      latestRun?.status === 'cancelled' &&
+      task.status === 'completed' &&
+      task.resolution === 'completed'
+    ) {
+      const handoff = this.readTaskRunUserHandoff(latestRun);
+      if (handoff?.action === 'respond_to_user') {
+        // A pause can terminalize the run projection before a recovered provider delivers its
+        // audited reply. The completed task resolution plus that persisted handoff is enough to
+        // converge this same attempt to success without weakening explicit cancellation.
+        await this.recordUserHandoffRunningTaskRun(
+          task,
+          latestRun,
+          { type: 'handoff', ...handoff },
+          new Date()
+        );
+        return { cancelRequested, providerTerminated, runReconciled: true };
+      }
+    }
     if (!latestRun || (latestRun.status !== 'running' && latestRun.status !== 'pending')) {
       return { cancelRequested, providerTerminated, runReconciled: false };
     }
