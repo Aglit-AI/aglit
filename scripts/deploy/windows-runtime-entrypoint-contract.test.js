@@ -49,8 +49,12 @@ test('Windows stale generation retirement does not block the delta critical path
     installer.indexOf('  # All destructive legacy payload helpers'),
     installer.indexOf("Add-GuestTiming -Name 'apply-root-package-repair-before-delta-assert'")
   );
-  assert.ok(staging.includes("Start-ManagedDirectoryRetirement -Path $_.FullName"));
+  assert.ok(staging.includes('$managedDirectoriesToRetire.Add($_.FullName)'));
   assert.doesNotMatch(staging, /Remove-DirectoryRobust -Path \$_\.FullName/);
+  const healthGate = installer.indexOf("Add-GuestTiming -Name 'wait-health-endpoint'");
+  const retireCall = installer.indexOf('Start-ManagedDirectoryRetirement -Paths $retirementPaths');
+  assert.ok(retireCall > healthGate);
+  assert.ok(retirement.includes("$retirementCommands -join ' & '"));
 });
 
 test('Windows recovery timeouts admit bounded windows without silently shortening them', () => {
@@ -65,7 +69,7 @@ test('Windows recovery timeouts admit bounded windows without silently shortenin
     },
   });
   for (const health of [5, 180, 900]) {
-    const result = run(health, 2400);
+    const result = run(health, 5000);
     assert.equal(result.status, 0, result.stderr);
   }
   for (const health of [4, 901, 'invalid']) {
@@ -73,9 +77,9 @@ test('Windows recovery timeouts admit bounded windows without silently shortenin
     assert.equal(result.status, 1);
     assert.match(result.stderr, /must be between 5 and 900/);
   }
-  const tooShort = run(900, 1800);
+  const tooShort = run(900, 4000);
   assert.equal(tooShort.status, 1);
-  assert.match(tooShort.stderr, /at least 2325/);
+  assert.match(tooShort.stderr, /at least 4245/);
   assert.doesNotMatch(installer, /guestHealthWaitSeconds = 300/);
   assert.match(installer, /\[ValidateRange\(5, 900\)\]/);
   assert.match(installer, /\$guestInstallTimeoutSeconds = \[Math\]::Max\(1800, \[Math\]::Max\(10, \$LaunchWaitSeconds\) \+ \(2 \* \$GuestHealthWaitSeconds\) \+ 1200\)/);
@@ -149,7 +153,7 @@ test('packaged SDK readiness requires authenticated tool discovery on the publis
   assert.ok(probe.includes("'ipc', 'sdk-ipc.json'"));
   assert.ok(probe.includes('new URL(String(input)).origin !== publishedUrl.origin'));
   assert.ok(probe.includes('!Array.isArray(result.data.tools)'));
-  assert.ok(installer.indexOf("Add-GuestTiming -Name 'validate-authenticated-sdk-tool-discovery'") < installer.indexOf('foreach ($retiredResourcesDir in $previousResourcesToRetire)'));
+  assert.ok(installer.indexOf("Add-GuestTiming -Name 'validate-authenticated-sdk-tool-discovery'") < installer.indexOf('Start-ManagedDirectoryRetirement -Paths $retirementPaths'));
 });
 
 test('post-publication failures restore resources and keep the original deployment failure', () => {

@@ -1709,24 +1709,28 @@ requires_openai_auth = false
 
   function Start-ManagedDirectoryRetirement {
     param(
-      [string]$Path,
-      [string]$Description = 'managed directory'
+      [string[]]$Paths
     )
 
-    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
-      return
+    $retirementCommands = New-Object System.Collections.Generic.List[string]
+    foreach ($path in @($Paths)) {
+      if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path)) {
+        continue
+      }
+      $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+      if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing asynchronous retirement of reparse-point managed directory at $path"
+      }
+      $escapedPath = $path.Replace('"', '""')
+      $retirementCommands.Add("rmdir /s /q `"$escapedPath`"") | Out-Null
     }
-    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
-    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-      throw "Refusing asynchronous retirement of reparse-point $Description at $Path"
-    }
-    $escapedPath = $Path.Replace('"', '""')
+    if ($retirementCommands.Count -eq 0) { return }
     $retirement = Start-Process -FilePath 'cmd.exe' `
-      -ArgumentList @('/d', '/c', "rmdir /s /q `"$escapedPath`"") `
+      -ArgumentList @('/d', '/c', ($retirementCommands -join ' & ')) `
       -WindowStyle Hidden `
       -PassThru
     try { $retirement.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch {}
-    Write-Output "Scheduled asynchronous retirement for $Description at $Path (pid=$($retirement.Id))"
+    Write-Output "Scheduled serial asynchronous retirement for $($retirementCommands.Count) managed directories (pid=$($retirement.Id))"
     $retirement.Dispose()
   }
 
@@ -2993,6 +2997,7 @@ const path = require('path');
   $stagedResourcesDir = "$liveResourcesDir.managed-stage-$transactionId"
   $previousResourcesDir = "$liveResourcesDir.managed-previous-$transactionId"
   $resourcesPublished = $false
+  $managedDirectoriesToRetire = New-Object System.Collections.Generic.List[string]
   try {
     $previousResourcesToRetire = @(
       Get-ChildItem -LiteralPath (Split-Path -Parent $liveResourcesDir) -Directory -Force |
@@ -3006,9 +3011,9 @@ const path = require('path');
       Get-ChildItem -LiteralPath $deploysRoot -Force -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -like '*.stage' } |
         ForEach-Object {
-            Write-Output "Retiring leftover Windows generation stage $($_.FullName)"
+            Write-Output "Queueing leftover Windows generation stage for retirement: $($_.FullName)"
             try {
-              Start-ManagedDirectoryRetirement -Path $_.FullName -Description 'Windows generation stage'
+              $managedDirectoriesToRetire.Add($_.FullName) | Out-Null
             } catch {
               Write-Warning "Preserving a locked Windows generation stage until its processes exit. path=$($_.FullName) error=$($_.Exception.Message)"
           }
@@ -3030,9 +3035,9 @@ const path = require('path');
         Get-ChildItem -LiteralPath $immutableContainer -Directory -Force -ErrorAction SilentlyContinue |
           Where-Object { -not $protectedDeployRoots.Contains([IO.Path]::GetFullPath($_.FullName).TrimEnd('\')) } |
           ForEach-Object {
-            Write-Output "Retiring unreferenced Windows $immutableContainerName bundle $($_.FullName)"
+            Write-Output "Queueing unreferenced Windows $immutableContainerName bundle for retirement: $($_.FullName)"
             try {
-              Start-ManagedDirectoryRetirement -Path $_.FullName -Description "Windows $immutableContainerName bundle"
+              $managedDirectoriesToRetire.Add($_.FullName) | Out-Null
             } catch {
               Write-Warning "Preserving a locked Windows $immutableContainerName bundle until its processes exit. path=$($_.FullName) error=$($_.Exception.Message)"
             }
@@ -3042,8 +3047,8 @@ const path = require('path');
     Get-ChildItem -LiteralPath (Split-Path -Parent $liveResourcesDir) -Force -ErrorAction SilentlyContinue |
       Where-Object { $_.PSIsContainer -and $_.Name -like 'resources.managed-*' } |
       ForEach-Object {
-        Write-Output "Retiring leftover Windows resources copy $($_.FullName)"
-        Start-ManagedDirectoryRetirement -Path $_.FullName -Description 'Windows resources copy'
+        Write-Output "Queueing leftover Windows resources copy for retirement: $($_.FullName)"
+        $managedDirectoriesToRetire.Add($_.FullName) | Out-Null
       }
     if (Test-Path -LiteralPath $stagedResourcesDir) {
       Remove-Item -LiteralPath $stagedResourcesDir -Recurse -Force -ErrorAction Stop
@@ -3921,12 +3926,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   # PTY, app health, interactive launch, and browser readiness have passed. Always
   # retain this deployment's complete previous resources as the rollback baseline.
   if ($health -and $previousResourcesMoved) {
-    foreach ($retiredResourcesDir in $previousResourcesToRetire) {
-      try {
-        Start-ManagedDirectoryRetirement -Path $retiredResourcesDir -Description 'older Windows resources snapshot'
-      } catch {
-        Write-Warning "Older Windows resources could not be retired (possibly still locked); current rollback baseline retained. path=$retiredResourcesDir error=$($_.Exception.Message)"
-      }
+    $retirementPaths = @(@($managedDirectoriesToRetire) + @($previousResourcesToRetire) | Select-Object -Unique)
+    try {
+      Start-ManagedDirectoryRetirement -Paths $retirementPaths
+    } catch {
+      Write-Warning "Older Windows managed directories could not be queued for retirement; current rollback baseline retained. error=$($_.Exception.Message)"
     }
   }
 
