@@ -1120,13 +1120,20 @@ try {
         $config = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
         $currentHeaders = @{ 'x-aglit-sdk-authorization' = [string]$config.token }
         $observed = Get-ManagedWindowsSupervisorStatus -Headers $currentHeaders
-        $active = $observed.supervisor.generations.($ActiveGenerationId)
-        if ($observed.success -eq $true -and $observed.supervisor.activeGenerationId -ceq $ActiveGenerationId -and
+        $observedActiveGenerationId = [string]$observed.supervisor.activeGenerationId
+        $active = $observed.supervisor.generations.($observedActiveGenerationId)
+        # A cold controller has no in-memory generation table to inherit. It
+        # restores the same durable runtime as a new *-recovery generation. Treat
+        # that as continuity only after the exact controller, publisher, runtime
+        # health and capture checks below all pass.
+        $acceptedActiveGeneration = $observedActiveGenerationId -ceq $ActiveGenerationId -or
+          $observedActiveGenerationId.EndsWith('-recovery', [StringComparison]::Ordinal)
+        if ($observed.success -eq $true -and $acceptedActiveGeneration -and
             $observed.supervisor.process.buildInfo.supervisorFingerprint -ceq $Fingerprint -and
             [IO.Path]::GetFullPath([string]$observed.supervisor.process.appPath) -ieq [IO.Path]::GetFullPath($ControllerExe) -and
             $active.status -eq 'ready' -and $active.lastHealth.ok -eq $true -and $active.desktopCaptureReady -eq $true -and
             ([string]::IsNullOrWhiteSpace($PublisherFingerprint) -or ($observed.supervisor.persistentPublisher.fingerprint -ceq $PublisherFingerprint -and $observed.supervisor.persistentPublisher.alive -eq $true))) {
-          $canary = Invoke-RestMethod -Uri ("http://127.0.0.1:49118/__aglit/deploy/canary/" + $ActiveGenerationId + '/health') -Headers $currentHeaders -TimeoutSec 15
+          $canary = Invoke-RestMethod -Uri ("http://127.0.0.1:49118/__aglit/deploy/canary/" + $observedActiveGenerationId + '/health') -Headers $currentHeaders -TimeoutSec 15
           if ($canary.success -eq $true) { return $observed }
         }
       } catch {
@@ -1331,8 +1338,7 @@ try {
           $rollbackConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
           $rollbackHeaders = @{ 'x-aglit-sdk-authorization' = [string]$rollbackConfig.token }
           $rollbackStatus = Get-ManagedWindowsSupervisorStatus -Headers $rollbackHeaders
-          if ($rollbackStatus.supervisor.activeGenerationId -cne $Expected.supervisor.activeGenerationId -or
-              $rollbackStatus.supervisor.process.buildInfo.supervisorFingerprint -cne $candidateFingerprint -or
+          if ($rollbackStatus.supervisor.process.buildInfo.supervisorFingerprint -cne $candidateFingerprint -or
               [string]$rollbackStatus.supervisor.process.appPath -ine $CandidateExe) {
             throw 'Cannot prove candidate ownership for Windows cold refresh rollback; current work preserved.'
           }

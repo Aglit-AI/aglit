@@ -182,7 +182,7 @@ try {
   . ([scriptblock]::Create($verifyFunction.Extent.Text))
   function Get-Date { $script:clockTick++; return ([datetime]'2026-09-18T00:00:00Z').AddSeconds(181 * ($script:clockTick - 1)) }
   function Start-Sleep { param($Seconds) }
-  foreach ($scenario in @('healthy','wrong-controller','wrong-publisher','dead-publisher','wrong-active','unhealthy-active','capture-not-ready')) {
+  foreach ($scenario in @('healthy','healthy-recovery','wrong-controller','wrong-publisher','dead-publisher','wrong-active','unhealthy-active','capture-not-ready')) {
     $script:status=New-Status; $script:clockTick=0
     $script:status.supervisor.process.appPath=$candidateExe
     $script:status.supervisor.process.buildInfo.supervisorFingerprint='new-fingerprint'
@@ -191,6 +191,12 @@ try {
     $script:status.supervisor.generations.'old-active' | Add-Member noteproperty lastHealth ([pscustomobject]@{ok=$true})
     $script:status.supervisor.generations.'old-active' | Add-Member noteproperty desktopCaptureReady $true
     switch ($scenario) {
+      'healthy-recovery' {
+        $recovery = $script:status.supervisor.generations.'old-active'
+        $script:status.supervisor.generations.PSObject.Properties.Remove('old-active')
+        $script:status.supervisor.generations | Add-Member noteproperty 'gen-restored-recovery' $recovery
+        $script:status.supervisor.activeGenerationId='gen-restored-recovery'
+      }
       'wrong-controller' { $script:status.supervisor.process.buildInfo.supervisorFingerprint='wrong' }
       'wrong-publisher' { $script:status.supervisor.persistentPublisher.fingerprint='wrong' }
       'dead-publisher' { $script:status.supervisor.persistentPublisher.alive=$false }
@@ -200,8 +206,8 @@ try {
     }
     $rejected=$false
     try { Wait-ManagedWindowsControllerIdentity -Fingerprint 'new-fingerprint' -ActiveGenerationId 'old-active' -ControllerExe $candidateExe -Headers @{} -PublisherFingerprint 'new-publisher' | Out-Null } catch { $rejected=$true }
-    if ($scenario -eq 'healthy' -and $rejected) { throw 'Healthy exact owner rejected' }
-    if ($scenario -ne 'healthy' -and -not $rejected) { throw "Unsafe controller verification accepted: $scenario" }
+    if ($scenario -in @('healthy','healthy-recovery') -and $rejected) { throw "Healthy exact owner rejected: $scenario" }
+    if ($scenario -notin @('healthy','healthy-recovery') -and -not $rejected) { throw "Unsafe controller verification accepted: $scenario" }
   }
   Write-Output 'PASS actual controller/publisher fingerprint, generation health and capture verification'
 } finally { if (Test-Path $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force } }
