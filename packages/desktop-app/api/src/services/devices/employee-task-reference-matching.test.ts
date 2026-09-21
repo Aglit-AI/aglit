@@ -1,0 +1,69 @@
+import {
+  findRecentDuplicateCreation,
+  rankEmployeeTaskReferences,
+  type EmployeeTaskReferenceShape,
+} from './employee-task-reference-matching';
+
+const reference = (
+  taskId: string,
+  name: string,
+  employeeId = 'employee',
+  status = 'active'
+): EmployeeTaskReferenceShape => ({
+  delegation: {
+    employeeId,
+    workspaceId: 'workspace',
+    originSessionId: 'manager-session',
+    employeeTaskId: taskId,
+  },
+  handoff: {
+    task_name: name,
+  },
+  lastKnownStatus: { status },
+  updatedAt: '2026-09-21T00:00:00.000Z',
+});
+
+describe('employee task reference matching', () => {
+  it('resolves one matching unfinished direct-report task without requiring its id', () => {
+    const match = reference(`et-${'a'.repeat(40)}`, 'Diagnose AGLI-2426 missing assets');
+    const unrelated = reference(`et-${'b'.repeat(40)}`, 'Fix terminal previews');
+
+    expect(
+      rankEmployeeTaskReferences(
+        [unrelated, match],
+        'Diagnose AGLI-2426 missing image assets',
+        'employee'
+      )
+    ).toMatchObject([{ taskId: match.delegation.employeeTaskId, score: expect.any(Number) }]);
+  });
+
+  it('excludes completed tasks and tasks owned by another employee', () => {
+    expect(
+      rankEmployeeTaskReferences(
+        [
+          reference(`et-${'a'.repeat(40)}`, 'Diagnose missing assets', 'employee', 'completed'),
+          reference(`et-${'b'.repeat(40)}`, 'Diagnose missing assets', 'other'),
+        ],
+        'Diagnose missing assets',
+        'employee'
+      )
+    ).toEqual([]);
+  });
+
+  it('reuses a near-identical create retry from the same manager session', () => {
+    const existing = {
+      ...reference(`et-${'a'.repeat(40)}`, 'Diagnose AGLI-2426 missing assets'),
+      updatedAt: '2026-09-21T04:49:31.000Z',
+    };
+
+    expect(
+      findRecentDuplicateCreation([existing], {
+        employeeId: 'employee',
+        workspaceId: 'workspace',
+        originSessionId: 'manager-session',
+        name: 'Diagnose missing image assets',
+        now: Date.parse('2026-09-21T04:50:14.000Z'),
+      })
+    ).toBe(existing);
+  });
+});

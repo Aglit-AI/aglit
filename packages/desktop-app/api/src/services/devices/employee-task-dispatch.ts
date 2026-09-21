@@ -35,6 +35,12 @@ import {
 } from './canonical-employee-task';
 import { assertEmployeeTaskCreationIdentity } from './employee-task-result';
 import { readSessionConfig } from '../chat/chat-history-service';
+import {
+  continuationLabel,
+  findRecentDuplicateCreation,
+  rankEmployeeTaskReferences,
+  referenceStatus,
+} from './employee-task-reference-matching';
 
 export interface EmployeeTaskReference {
   delegation: EmployeeTaskDelegation;
@@ -636,6 +642,73 @@ export async function executeEmployeeTaskOperation(
   const identity = readManagedDeviceIdentity(storage.userDataPath, sourceDeviceId);
   const requestId = createHash('sha256').update(context.id).digest('hex');
   let reference: EmployeeTaskReference;
+  if (args.action === 'continue') {
+    const requestedTaskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
+    if (typeof requestedTaskId !== 'string' && !peerCoordination) {
+      const objective =
+        typeof args.objective === 'string'
+          ? args.objective.trim()
+          : typeof args.employee_instructions === 'string'
+            ? args.employee_instructions.trim()
+            : typeof args.message === 'string'
+              ? args.message.trim()
+              : '';
+      if (!objective) throw new Error('An objective is required to find an employee task');
+      const candidates = rankEmployeeTaskReferences(
+        await listOutboundReceipts(storage, context.agentId),
+        objective,
+        employee.employeeId
+      );
+      const top = candidates[0];
+      const unambiguous = Boolean(
+        top && (!candidates[1] || top.score - candidates[1].score >= 0.15)
+      );
+      if (!unambiguous || args.send_follow_up === false) {
+        const decision = unambiguous
+          ? 'continued'
+          : candidates.length > 0
+            ? 'needs_review'
+            : 'create_new';
+        const selected = unambiguous ? top : undefined;
+        return {
+          content: [
+            {
+              type: 'text',
+              text:
+                decision === 'continued' && selected
+                  ? `Matched existing employee task ${selected.ticketId ?? selected.taskId}: ${selected.name}`
+                  : decision === 'needs_review'
+                    ? 'Multiple employee tasks match this objective; choose an exact task identifier.'
+                    : 'No matching unfinished employee task exists; create a new delegation.',
+            },
+          ],
+          _meta: {
+            ...(selected ? { employeeTask: selected.reference } : {}),
+            result: {
+              success: true,
+              action: 'continue',
+              decision,
+              ...(selected
+                ? {
+                    selectedTaskId: selected.taskId,
+                    ...(selected.ticketId ? { selectedTicketId: selected.ticketId } : {}),
+                  }
+                : {}),
+              followUpQueued: false,
+              candidates: candidates.map(({ reference: _reference, ...candidate }) => candidate),
+              rationale:
+                decision === 'continued'
+                  ? 'One unfinished direct-report task matches the objective.'
+                  : decision === 'needs_review'
+                    ? 'More than one unfinished direct-report task matches the objective.'
+                    : 'No unfinished direct-report task matches the objective.',
+            },
+          },
+        };
+      }
+      args.task_id = top!.taskId;
+    }
+  }
   if (peerCoordination) {
     const taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
     if (typeof taskId !== 'string')
@@ -673,6 +746,44 @@ export async function executeEmployeeTaskOperation(
       parent.requestedByEmail;
     const requestedByEmail =
       typeof requester === 'string' ? requester.trim().toLowerCase() : undefined;
+    const duplicate = findRecentDuplicateCreation(
+      await listOutboundReceipts(storage, context.agentId),
+      {
+        employeeId: employee.employeeId,
+        workspaceId: workspace.workspaceId,
+        originSessionId: context.sessionId,
+        name: String(args.name ?? ''),
+        now: Date.now(),
+      }
+    );
+    if (duplicate) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Reused the matching delegation already being created for ${employeeProfile.name}: ${continuationLabel(duplicate)}`,
+          },
+        ],
+        _meta: {
+          employeeTask: duplicate,
+          employeeTaskCreateDisposition: 'existing',
+          result: {
+            success: true,
+            action: 'create',
+            decision: 'continued',
+            taskId: duplicate.delegation.employeeTaskId,
+            ...(duplicate.delegation.canonicalTicketId
+              ? { selectedTicketId: duplicate.delegation.canonicalTicketId }
+              : {}),
+            task: duplicate.latestResult?.task ?? {
+              id: duplicate.delegation.employeeTaskId,
+              name: continuationLabel(duplicate),
+              status: referenceStatus(duplicate),
+            },
+          },
+        },
+      };
+    }
     const employeeTaskId =
       'et-' +
       createHash('sha256')
@@ -764,7 +875,7 @@ export async function executeEmployeeTaskOperation(
     reference.handoff = { ...reference.handoff, manager_name: managerProfile.name };
   }
   const taskService = container.resolve(TaskService);
-  if (!peerCoordination) {
+  if (!peerCoordination && args.action !== 'create') {
     const canonicalTask = await ensureCanonicalManagerTask(
       taskService,
       reference,
@@ -776,6 +887,37 @@ export async function executeEmployeeTaskOperation(
       const blocked = await taskService.getIncompleteDependencyIds(canonicalTask);
       if (blocked.length) throw new Error('The canonical manager task has incomplete dependencies');
     }
+  }
+  if (args.action === 'continue' && args.send_follow_up === false) {
+    const canonicalTask = await ensureCanonicalManagerTask(
+      taskService,
+      reference,
+      context.agentId,
+      args
+    );
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `Matched existing employee task ${canonicalTask.ticketId ?? canonicalTask.id}: ${canonicalTask.name}`,
+        },
+      ],
+      _meta: {
+        employeeTask: reference,
+        result: {
+          success: true,
+          action: 'continue',
+          decision: 'continued',
+          selectedTaskId: reference.delegation.employeeTaskId,
+          ...(reference.delegation.canonicalTicketId
+            ? { selectedTicketId: reference.delegation.canonicalTicketId }
+            : {}),
+          followUpQueued: false,
+          candidates: [],
+          rationale: 'The exact delegated task exists; no follow-up was requested.',
+        },
+      },
+    };
   }
   const baseUrl = getPublicApiBaseUrl();
   const invoke = async (action: string, input: Record<string, unknown>, id: string) => {

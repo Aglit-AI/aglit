@@ -81,7 +81,14 @@ export class EmployeeTool extends BaseTool {
     }
     let result = await executeEmployeeTaskOperation(args, context);
     let reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
-    if (action === 'create' && !result.isError && reference && context) {
+    const createDisposition = result._meta?.employeeTaskCreateDisposition;
+    if (
+      action === 'create' &&
+      !result.isError &&
+      reference &&
+      context &&
+      createDisposition !== 'existing'
+    ) {
       // A delegation is useful only once it owns a durable run/chat. Start it as part of the
       // create operation so capacity-blocked work still has one persistent conversation. Keep a
       // distinct deterministic execution id: create and run are independently replay-safe.
@@ -96,6 +103,9 @@ export class EmployeeTool extends BaseTool {
       );
       reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
     }
+    if (!reference && action === 'continue' && !result.isError) {
+      return result;
+    }
     if (!reference || !context?.agentId) {
       throw new Error('Delegated task receipt is missing');
     }
@@ -106,6 +116,7 @@ export class EmployeeTool extends BaseTool {
       .resolve(TaskService)
       .getTaskForExecution(reference.delegation.employeeTaskId);
     if (!managerTask) {
+      if (action === 'create' && createDisposition === 'existing') return result;
       throw new Error('Canonical manager task is unavailable');
     }
     return scopeEmployeeTaskResult(result, reference, managerTask, context.agentId);

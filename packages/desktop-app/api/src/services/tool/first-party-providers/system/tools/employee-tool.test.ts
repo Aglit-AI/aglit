@@ -21,6 +21,10 @@ const reference = {
   updatedAt: '2026-09-18T00:00:00.000Z',
 };
 
+beforeEach(() => {
+  jest.clearAllMocks();
+});
+
 it('atomically starts or queues a newly created employee task', async () => {
   const execute = executeEmployeeTaskOperation as jest.Mock;
   execute
@@ -53,6 +57,43 @@ it('atomically starts or queues a newly created employee task', async () => {
     { id: 'et-task' },
     'manager'
   );
+});
+
+it('does not start a second run when a create retries an existing delegation', async () => {
+  const execute = executeEmployeeTaskOperation as jest.Mock;
+  execute.mockResolvedValueOnce({
+    content: [{ type: 'text', text: 'Existing delegation' }],
+    _meta: { employeeTask: reference, employeeTaskCreateDisposition: 'existing' },
+  });
+  jest.spyOn(container, 'resolve').mockReturnValue({
+    getTaskForExecution: jest.fn().mockResolvedValue({ id: 'et-task' }),
+  } as any);
+
+  await new EmployeeTool().execute(
+    { action: 'create', employee_id: 'agle', name: 'Investigate issue' },
+    { id: 'retry-execution', agentId: 'manager', sessionId: 'manager-chat' } as any
+  );
+
+  expect(execute).toHaveBeenCalledTimes(1);
+});
+
+it('returns an ID-less continuation lookup decision without requiring a receipt', async () => {
+  (executeEmployeeTaskOperation as jest.Mock).mockResolvedValueOnce({
+    content: [{ type: 'text', text: 'No matching task' }],
+    _meta: { result: { success: true, action: 'continue', decision: 'create_new' } },
+  });
+
+  const result = await new EmployeeTool().execute(
+    {
+      action: 'continue',
+      employee_id: 'agle',
+      objective: 'Investigate a new issue',
+      send_follow_up: false,
+    },
+    { id: 'lookup-execution', agentId: 'manager', sessionId: 'manager-chat' } as any
+  );
+
+  expect(result._meta?.result).toMatchObject({ decision: 'create_new' });
 });
 
 it('returns one read-only employee computer load snapshot without creating a task', async () => {
