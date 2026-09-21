@@ -4172,7 +4172,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     # and rollback as well, so remoting cannot interrupt an in-progress recovery.
     # Iris-class guests (12GB) take much longer than Eglit (32GB) to robocopy Electron
     # resources into an isolated generation stage. Do not SIGTERM that copy.
-    $guestInstallTimeoutSeconds = [Math]::Max(1800, [Math]::Max(10, $LaunchWaitSeconds) + (2 * $GuestHealthWaitSeconds) + 1200)
+    # Runtime payload extraction on slower Hyper-V disks can legitimately exceed
+    # 30 minutes. Preserve a full hour for staging, validation, and rollback; the
+    # enclosing host runner has a larger budget and reaps only this installer tree.
+    $guestInstallTimeoutSeconds = [Math]::Max(3600, [Math]::Max(10, $LaunchWaitSeconds) + (2 * $GuestHealthWaitSeconds) + 1200)
     $installInvokeOutput = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
       param($scriptPath, $payloadPath)
 

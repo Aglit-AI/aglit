@@ -83,13 +83,13 @@ $effectiveInstallTimeoutSeconds = if ($InstallTimeoutSeconds -gt 0) {
 } elseif ($env:AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS) {
   [int]$env:AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS
 } else {
-  3600
+  5400
 }
 $effectiveGuestHealthWaitSeconds = if ($GuestHealthWaitSeconds -gt 0) { $GuestHealthWaitSeconds } else { 60 }
 if ($effectiveGuestHealthWaitSeconds -lt 5 -or $effectiveGuestHealthWaitSeconds -gt 900) {
   throw 'GuestHealthWaitSeconds must be between 5 and 900.'
 }
-$guestInstallBudgetSeconds = [Math]::Max(1800, 45 + (2 * $effectiveGuestHealthWaitSeconds) + 1200)
+$guestInstallBudgetSeconds = [Math]::Max(3600, 45 + (2 * $effectiveGuestHealthWaitSeconds) + 1200)
 $minimumInstallTimeoutSeconds = 900 + $guestInstallBudgetSeconds + 300
 if ($effectiveInstallTimeoutSeconds -lt $minimumInstallTimeoutSeconds) {
   throw "InstallTimeoutSeconds must be at least $minimumInstallTimeoutSeconds to cover preparation, both readiness windows, and rollback."

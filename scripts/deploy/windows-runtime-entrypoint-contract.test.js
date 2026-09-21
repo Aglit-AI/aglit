@@ -93,10 +93,10 @@ test('Windows recovery timeouts admit bounded windows without silently shortenin
   }
   const tooShort = run(900, 4000);
   assert.equal(tooShort.status, 1);
-  assert.match(tooShort.stderr, /at least 4245/);
+  assert.match(tooShort.stderr, /at least 4800/);
   assert.doesNotMatch(installer, /guestHealthWaitSeconds = 300/);
   assert.match(installer, /\[ValidateRange\(5, 900\)\]/);
-  assert.match(installer, /\$guestInstallTimeoutSeconds = \[Math\]::Max\(1800, \[Math\]::Max\(10, \$LaunchWaitSeconds\) \+ \(2 \* \$GuestHealthWaitSeconds\) \+ 1200\)/);
+  assert.match(installer, /\$guestInstallTimeoutSeconds = \[Math\]::Max\(3600, \[Math\]::Max\(10, \$LaunchWaitSeconds\) \+ \(2 \* \$GuestHealthWaitSeconds\) \+ 1200\)/);
 });
 
 test('runtime-only Windows installs retain the existing Electron entrypoint', () => {
