@@ -736,12 +736,33 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     'managed-resources-*',
     'app-*.asar.new*'
   )
-  Get-ChildItem -LiteralPath $managedStagingDir -Force -ErrorAction SilentlyContinue |
+  $staleManagedArtifacts = Get-ChildItem -LiteralPath $managedStagingDir -Force -ErrorAction SilentlyContinue |
     Where-Object {
       $artifactName = $_.Name
       @($staleManagedArtifactPatterns | Where-Object { $artifactName -like $_ }).Count -gt 0
-    } |
-    Remove-Item -Recurse -Force -ErrorAction Stop
+    }
+  foreach ($staleManagedArtifact in $staleManagedArtifacts) {
+    # Windows PowerShell's Remove-Item -Recurse still fails on deeply nested
+    # node_modules trees. The extended-length path plus the .NET filesystem APIs
+    # delete the same tightly scoped artifact without that legacy path traversal.
+    $artifactPath = $staleManagedArtifact.FullName
+    $extendedArtifactPath = if ($artifactPath.StartsWith('\\')) {
+      '\\?\UNC\' + $artifactPath.Substring(2)
+    } else {
+      '\\?\' + $artifactPath
+    }
+    try {
+      if ($staleManagedArtifact.PSIsContainer) {
+        [System.IO.Directory]::Delete($extendedArtifactPath, $true)
+      } else {
+        [System.IO.File]::Delete($extendedArtifactPath)
+      }
+    } catch {
+      if (Test-Path -LiteralPath $artifactPath) {
+        throw
+      }
+    }
+  }
 
   $tempLeaf = if ($using:hostSourceIsDirectory) {
     if ($using:UnpackedRuntimeOnly) {
