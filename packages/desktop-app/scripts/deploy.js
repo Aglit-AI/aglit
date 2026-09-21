@@ -4900,18 +4900,6 @@ function canDeployOnlyPublicApiMainWorker(changedFiles) {
   );
 }
 
-function isManagedGuestBuildHost() {
-  if (process.env.AGLIT_MANAGED_DEVICE === '1') {
-    return true;
-  }
-  if ((process.env.AGLIT_MANAGED_DEVICE_ID || '').trim()) {
-    return true;
-  }
-  // Interactive shells on a managed guest do not inherit LaunchAgent env.
-  // Nested public-api Vite on that guest saturates the live origin (RST → 5xx).
-  return fs.existsSync('/Applications/.aglit-deploys/generations');
-}
-
 function deployPublicApiRemoteAccessBundle({ isDryRun = false, changedFiles = null } = {}) {
   if (!isDryRun) process.env.CLOUDFLARE_API_TOKEN = resolveCloudflareApiToken();
   const mainWorkerOnly = canDeployOnlyPublicApiMainWorker(changedFiles);
@@ -11174,11 +11162,7 @@ async function main() {
         verifyManagedBundleIsolation(payloadsByPlatform.mac.sourceApp);
       }
 
-      if (isManagedGuestBuildHost()) {
-        log(
-          'Skipping public API remote-access build on a managed guest; Vite/worker compile saturates the live origin.'
-        );
-      } else if (
+      if (
         !reuseManagedFastPayload &&
         !skipPublicApiRemoteAccessDeploy &&
         shouldDeployPublicApiRemoteAccessBundleForManagedRollout(managedRolloutChangedFiles)
@@ -11226,11 +11210,7 @@ async function main() {
       } else {
         log('Skipping model proxy allowlist KV sync; allowlist inputs did not change.');
       }
-      if (isManagedGuestBuildHost()) {
-        log(
-          'Skipping public API remote-access bundle deploy on a managed guest; a local Vite/worker build saturates the capture origin and 5xxs live traffic.'
-        );
-      } else if (
+      if (
         !reuseManagedFastPayload &&
         !skipPublicApiRemoteAccessDeploy &&
         shouldDeployPublicApiRemoteAccessBundleForManagedRollout(managedRolloutChangedFiles)
