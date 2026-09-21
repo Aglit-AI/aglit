@@ -2090,24 +2090,38 @@ CreateOrUpdateTaskRequest.displayName = 'CreateOrUpdateTaskRequest';
 
 export const InspectTaskRunsRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string | undefined;
-  const taskId = args.taskId as string | undefined;
-  const runId = args.runId as string | undefined;
+  const taskId = (args.taskId ?? args.task_id) as string | undefined;
+  const runId = (args.runId ?? args.run_id) as string | undefined;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
+  const taskName = args.taskName as string | undefined;
+  const taskDescription = args.taskDescription as string | undefined;
+  const taskStatus = args.taskStatus as string | undefined;
+  const runSummary = args.runSummary as string | undefined;
+  const waitingFor = args.waitingFor as string | undefined;
   const isSingleRun = action === 'get_run';
 
   return (
-    <div className="space-y-3 rounded-lg border border-border/70 bg-muted/25 p-3 text-foreground">
-      <div className="flex items-center gap-2 text-foreground">
-        <Eye size={14} />
-        <span className="text-sm font-medium">
-          {isSingleRun ? 'Inspect Task Run' : 'Inspect Task Runs'}
-        </span>
-      </div>
-      {reason ? <div className="text-xs italic text-muted-foreground">{reason}</div> : null}
+    <div className="min-w-0 space-y-1.5 text-foreground">
+      <RequestHeader
+        icon={<Eye size={12} />}
+        title={taskName ?? (isSingleRun ? 'Inspect Task Run' : 'Inspect Task Runs')}
+      />
+      {taskDescription ? (
+        <div className="line-clamp-2 text-[10px] text-muted-foreground">{taskDescription}</div>
+      ) : reason ? (
+        <div className="line-clamp-2 text-[10px] text-muted-foreground">{reason}</div>
+      ) : null}
+      {runSummary ? (
+        <div className="line-clamp-2 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] text-muted-foreground">
+          {runSummary}
+        </div>
+      ) : null}
       <KeyValueGrid
         rows={[
-          { label: 'Task', value: taskId, mono: true },
-          { label: 'Run', value: runId, mono: true },
+          { label: 'Status', value: taskStatus },
+          { label: 'Waiting for', value: waitingFor },
+          { label: 'Task ID', value: taskId, mono: true },
+          { label: 'Run ID', value: runId, mono: true },
         ]}
       />
     </div>

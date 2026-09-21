@@ -32,6 +32,8 @@ describe('p1_terminal timeline preview routing', () => {
     expect(source).toContain('return renderTerminalPreview();');
     expect(source).toContain('const terminalOutput =');
     expect(source).toContain('resultTerminalMeta?.lastOutputPreview');
+    expect(source).toContain('typedTerminalOutput?.output');
+    expect(source).toContain('extractTypedOutput<Record<string, unknown>>');
     expect(source).toContain('const executedCommand =');
     expect(source).toContain('executedCommand={executedCommand}');
   });

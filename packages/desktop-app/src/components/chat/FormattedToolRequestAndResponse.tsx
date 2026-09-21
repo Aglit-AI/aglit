@@ -252,6 +252,7 @@ import {
   TaskAssignmentPreview,
   isTaskAssignment,
 } from './tools/response/system/TaskAssignmentPreview';
+import { extractTypedOutput } from './tools/shared';
 import { useVisibleFilePreviewExecution } from './useVisibleFilePreviewExecution';
 import {
   computeClickOverlay,
@@ -1199,7 +1200,14 @@ function FormattedToolRequestAndResponseComponent({
         // so timeline previews should render the compact empty-terminal state instead.
         if (action === 'open') return null;
 
+        const typedTerminalOutput = extractTypedOutput<Record<string, unknown>>(
+          result,
+          componentPreviewMeta
+        );
         const directCandidates = [
+          typedTerminalOutput?.output,
+          typedTerminalOutput?.content,
+          typedTerminalOutput?.lastOutputPreview,
           resultRecord?.output,
           resultRecord?.content,
           componentPreviewMeta?.output,
@@ -2943,7 +2951,26 @@ function FormattedToolRequestAndResponseComponent({
             />
           );
         }
-        return <InspectTaskRunsRequest args={args} />;
+        const taskRunOutput = extractTypedOutput<{
+          task?: { name?: string; description?: string; status?: string };
+          run?: { status?: string; summary?: string };
+          durable_state?: { status?: string; condition_label?: string | null };
+        }>(result, componentPreviewMeta);
+        return (
+          <InspectTaskRunsRequest
+            args={{
+              ...args,
+              taskName: taskRunOutput?.task?.name,
+              taskDescription: taskRunOutput?.task?.description,
+              taskStatus:
+                taskRunOutput?.durable_state?.status ??
+                taskRunOutput?.run?.status ??
+                taskRunOutput?.task?.status,
+              runSummary: taskRunOutput?.run?.summary,
+              waitingFor: taskRunOutput?.durable_state?.condition_label,
+            }}
+          />
+        );
       }
       // For list action
       if (taskAction === 'list') {
