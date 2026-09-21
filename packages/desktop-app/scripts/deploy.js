@@ -6564,6 +6564,25 @@ function shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles) {
   });
 }
 
+function shouldIncludeManagedWindowsWorkspaceRuntimePackages(changedFiles) {
+  if (process.env.AGLIT_MANAGED_WINDOWS_INCLUDE_WORKSPACE_RUNTIME_PACKAGES === '1') {
+    return true;
+  }
+  if (!Array.isArray(changedFiles)) {
+    return true;
+  }
+  return changedFiles.some(filePath => {
+    const normalized = normalizeOptionalString(filePath);
+    return (
+      normalized === 'pnpm-lock.yaml' ||
+      normalized === 'package.json' ||
+      normalized === 'packages/desktop-app/package.json' ||
+      normalized.startsWith('packages/sdk/') ||
+      normalized.startsWith('packages/types/')
+    );
+  });
+}
+
 function copyManagedWindowsRuntimeRepairPackages(unpackedRootDir) {
   const nodeModulesRoot = path.join(unpackedRootDir, 'dist-electron', 'runtime', 'node_modules');
   const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
@@ -6986,6 +7005,9 @@ async function prepareManagedWindowsFastPayload({
     const seededRuntimeDir = seededRuntimeRoot
       ? path.join(seededRuntimeRoot, 'dist-electron', 'runtime')
       : null;
+    const includeWorkspaceRuntimePackages =
+      process.platform === 'win32' ||
+      shouldIncludeManagedWindowsWorkspaceRuntimePackages(changedFiles);
     fs.mkdirSync(stageDir, { recursive: true });
     fs.mkdirSync(unpackedRootDir, { recursive: true });
     if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
@@ -7023,11 +7045,15 @@ async function prepareManagedWindowsFastPayload({
           'Preserving seeded Windows native runtime on the guest for managed fast payload on non-Windows build host.'
         );
         pruneManagedWindowsRuntimeFromFastPayload(distElectronDir);
-        copyManagedWindowsWorkspaceRuntimePackages(path.join(distElectronDir, 'runtime'));
+        if (includeWorkspaceRuntimePackages) {
+          copyManagedWindowsWorkspaceRuntimePackages(path.join(distElectronDir, 'runtime'));
+        }
       }
     } else {
       pruneManagedWindowsRuntimeFromFastPayload(distElectronDir);
-      copyManagedWindowsWorkspaceRuntimePackages(path.join(distElectronDir, 'runtime'));
+      if (includeWorkspaceRuntimePackages) {
+        copyManagedWindowsWorkspaceRuntimePackages(path.join(distElectronDir, 'runtime'));
+      }
     }
     const includeRootNodeModules = shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles);
     if (includeRootNodeModules) {
@@ -7038,9 +7064,18 @@ async function prepareManagedWindowsFastPayload({
         'Omitted Windows app.asar.unpacked root node_modules from fast payload; VM preserves existing Codex/runtime packages.'
       );
     }
-    // The API and readiness probes load the SDK from the unpacked root. Ship its dependency
-    // closure there too; the guest's native-package mirror intentionally copies only select packages.
-    copyManagedWindowsWorkspaceRuntimePackages(unpackedRootDir);
+    // Preserve the target's known-good SDK/types packages for ordinary app/API
+    // deltas. Copying them into both runtime roots adds roughly twelve thousand
+    // unchanged files, which can make Windows Defender hold tar extraction for
+    // more than an hour. Ship both copies only when those workspace packages or
+    // their dependency manifests actually changed.
+    if (includeWorkspaceRuntimePackages) {
+      copyManagedWindowsWorkspaceRuntimePackages(unpackedRootDir);
+    } else {
+      log(
+        'Omitted unchanged Windows SDK/types workspace packages from both fast-delta runtime roots; VM preserves its existing copies.'
+      );
+    }
     writeManagedWindowsPayloadManifest({
       stageDir,
       patchMode,
