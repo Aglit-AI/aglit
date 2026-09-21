@@ -2,8 +2,6 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import type { SessionConversation, SessionMessage, ToolExecutionRequest } from '@aglit-ai/types';
 
-import { getRemoteRuntime } from '@/config/remote-runtime';
-
 import { runtimeAPI } from '../../../api/runtime-api';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
@@ -68,22 +66,6 @@ type ToolCallResult = {
   isError?: boolean;
   content?: Array<{ text?: string }>;
   _meta?: unknown;
-};
-
-const appendQueryParam = (path: string, key: string, value: string): string => {
-  try {
-    const target = new URL(
-      path,
-      typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
-    );
-    if (!target.searchParams.has(key)) {
-      target.searchParams.set(key, value);
-    }
-    return `${target.pathname}${target.search}${target.hash}`;
-  } catch {
-    const separator = path.includes('?') ? '&' : '?';
-    return `${path}${separator}${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
-  }
 };
 
 const extractToolResultError = (toolResult: ToolCallResult | null | undefined): string => {
@@ -375,17 +357,6 @@ export const useChatInputQueue = (runtime: any) => {
       };
 
       const deliverQueuedMessage = async () => {
-        // Resolve scope at delivery time so retries cannot reuse stale remote routing state.
-        // Keeping this inside the async delivery function also ensures synchronous setup errors
-        // are handled by the optimistic-row rollback below.
-        const remoteRuntime = getRemoteRuntime();
-        const scopedWorkspaceId =
-          typeof remoteRuntime.workspaceId === 'string' && remoteRuntime.workspaceId.trim()
-            ? remoteRuntime.workspaceId.trim()
-            : null;
-        if (scopedWorkspaceId && !activeAgentId) {
-          throw new Error('Agent ID is required to queue a scoped remote chat message');
-        }
         const requestId = `queue:${activeSessionId}:${clientMessageId}`;
         const request = {
           jsonrpc: '2.0',
@@ -418,9 +389,6 @@ export const useChatInputQueue = (runtime: any) => {
             hiddenFromConversation: true,
           },
         } as unknown as ToolExecutionRequest;
-        const path = scopedWorkspaceId
-          ? appendQueryParam('/tools/execute', 'workspaceId', scopedWorkspaceId)
-          : '/tools/execute';
         const controller = new AbortController();
         const timeoutId = window.setTimeout(
           () => controller.abort(),
@@ -428,10 +396,10 @@ export const useChatInputQueue = (runtime: any) => {
         );
         let response: ToolExecutionResponse<ToolCallResult>;
         try {
-          response = await runtimeAPI.fetchJson<ToolExecutionResponse<ToolCallResult>>(
-            'POST',
-            path,
+          response = await runtimeAPI.executeTool<ToolExecutionResponse<ToolCallResult>>(
             request,
+            activeAgentId ?? undefined,
+            null,
             {
               sessionId: activeSessionId,
               remoteTunnelRetryLimit: 0,

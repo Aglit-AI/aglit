@@ -4090,7 +4090,8 @@ export class RuntimeAPI {
   async executeTool<T = any>(
     request: ToolExecutionRequest,
     agentId?: string,
-    deviceId?: string | null
+    deviceId?: string | null,
+    options?: RuntimeRequestOptions
   ): Promise<T> {
     const runtime = getRemoteRuntime();
     const isWorkspaceScopedRemote = this.context === 'remote' && hasRemoteWorkspaceContext(runtime);
@@ -4117,14 +4118,14 @@ export class RuntimeAPI {
         this.getRoutePath(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC),
         { deviceId }
       );
-      return this.fetchJson<T>('POST', basePath, requestWithAgentContext);
+      return this.fetchJson<T>('POST', basePath, requestWithAgentContext, options);
     }
 
     const path = this.getRoutePath(RuntimeApiEndpoint.EXECUTE_AGENT_TOOL, {
       agentId: resolvedAgentId,
     });
 
-    return this.fetchJson<T>('POST', path, requestWithAgentContext);
+    return this.fetchJson<T>('POST', path, requestWithAgentContext, options);
   }
 
   async approvePendingTool(
@@ -4708,8 +4709,13 @@ export const runtimeAPI = {
   },
 
   // Tool execution
-  executeTool<T = any>(request: any, agentId?: string, deviceId?: string | null): Promise<T> {
-    return getRuntimeAPI().executeTool<T>(request, agentId, deviceId);
+  executeTool<T = any>(
+    request: any,
+    agentId?: string,
+    deviceId?: string | null,
+    options?: RuntimeRequestOptions
+  ): Promise<T> {
+    return getRuntimeAPI().executeTool<T>(request, agentId, deviceId, options);
   },
 
   approvePendingTool(

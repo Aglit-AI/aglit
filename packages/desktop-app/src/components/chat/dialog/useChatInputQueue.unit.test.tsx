@@ -1,5 +1,3 @@
-import { getRemoteRuntime } from '@/config/remote-runtime';
-
 import { act } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
 
@@ -9,13 +7,9 @@ import { runtimeAPI } from '../../../api/runtime-api';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { isQueueSubmissionLatchStale, useChatInputQueue } from './useChatInputQueue';
 
-jest.mock('@/config/remote-runtime', () => ({
-  getRemoteRuntime: jest.fn(),
-}));
-
 jest.mock('../../../api/runtime-api', () => ({
   runtimeAPI: {
-    fetchJson: jest.fn(),
+    executeTool: jest.fn(),
     isTransientRemoteTunnelError: jest.fn(() => false),
   },
 }));
@@ -62,7 +56,7 @@ describe('useChatInputQueue', () => {
     expect(isQueueSubmissionLatchStale(1_000, 21_001)).toBe(true);
   });
 
-  it('rolls back the optimistic row and releases the latch when setup fails before HTTP', async () => {
+  it('rolls back the optimistic row and releases the latch when tool delivery fails', async () => {
     const sessionId = 'session-queue-rollback';
     const conversations = new Map<string, SessionConversation>();
     conversations.set(sessionId, {
@@ -97,9 +91,14 @@ describe('useChatInputQueue', () => {
       markMessageAsSent: jest.fn(),
     };
     jest.mocked(useSessionConversationStore.getState).mockReturnValue(storeState as never);
-    jest.mocked(getRemoteRuntime).mockImplementation(() => {
-      throw new Error('remote scope unavailable');
-    });
+    jest.mocked(runtimeAPI.executeTool).mockResolvedValue({
+      jsonrpc: '2.0',
+      id: 'queue-error',
+      result: {
+        isError: true,
+        content: [{ text: 'remote scope unavailable' }],
+      },
+    } as never);
 
     const queueSubmittingRef = { current: {} as Record<string, boolean> };
     const pendingClientMessagesRef = {
@@ -154,7 +153,7 @@ describe('useChatInputQueue', () => {
     });
 
     expect(delivered).toBe(false);
-    expect(runtimeAPI.fetchJson).not.toHaveBeenCalled();
+    expect(runtimeAPI.executeTool).toHaveBeenCalledTimes(1);
     expect(conversations.get(sessionId)?.messages).toEqual([]);
     expect(removeMessageFromSessionEvents).toHaveBeenCalledTimes(1);
     expect(pendingClientMessagesRef.current[sessionId]).toBeUndefined();
@@ -193,10 +192,9 @@ describe('useChatInputQueue', () => {
       markMessageAsSent: jest.fn(),
     };
     jest.mocked(useSessionConversationStore.getState).mockReturnValue(storeState as never);
-    jest.mocked(getRemoteRuntime).mockReturnValue({ workspaceId: null } as never);
 
     let acknowledge: ((value: unknown) => void) | undefined;
-    jest.mocked(runtimeAPI.fetchJson).mockReturnValue(
+    jest.mocked(runtimeAPI.executeTool).mockReturnValue(
       new Promise(resolve => {
         acknowledge = resolve;
       }) as never
@@ -264,9 +262,7 @@ describe('useChatInputQueue', () => {
 
     expect(messageValue).toBe('newer draft');
     expect(setMessage).toHaveBeenCalledTimes(1);
-    expect(runtimeAPI.fetchJson).toHaveBeenCalledWith(
-      'POST',
-      '/tools/execute',
+    expect(runtimeAPI.executeTool).toHaveBeenCalledWith(
       expect.objectContaining({
         params: expect.objectContaining({
           name: 'p1_chat',
@@ -279,6 +275,8 @@ describe('useChatInputQueue', () => {
           }),
         }),
       }),
+      'agent-1',
+      null,
       expect.any(Object)
     );
   });
@@ -308,8 +306,7 @@ describe('useChatInputQueue', () => {
       },
       markMessageAsSent,
     } as never);
-    jest.mocked(getRemoteRuntime).mockReturnValue({ workspaceId: null } as never);
-    jest.mocked(runtimeAPI.fetchJson).mockRejectedValue(new Error('connection closed'));
+    jest.mocked(runtimeAPI.executeTool).mockRejectedValue(new Error('connection closed'));
 
     const showError = jest.fn();
     let queueMessageToSession: ReturnType<typeof useChatInputQueue>['queueMessageToSession'];
@@ -353,7 +350,7 @@ describe('useChatInputQueue', () => {
       await jest.runAllTimersAsync();
     });
 
-    expect(runtimeAPI.fetchJson).toHaveBeenCalledTimes(6);
+    expect(runtimeAPI.executeTool).toHaveBeenCalledTimes(6);
     expect(markMessageAsSent).toHaveBeenCalledTimes(1);
     expect(showError).not.toHaveBeenCalled();
     jest.useRealTimers();
