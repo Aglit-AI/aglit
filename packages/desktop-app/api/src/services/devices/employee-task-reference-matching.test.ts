@@ -1,5 +1,6 @@
 import {
   findRecentDuplicateCreation,
+  hasUnambiguousEmployeeTaskMatch,
   rankEmployeeTaskReferences,
   type EmployeeTaskReferenceShape,
 } from './employee-task-reference-matching';
@@ -49,6 +50,19 @@ describe('employee task reference matching', () => {
         'employee'
       )
     ).toEqual([]);
+  });
+
+  it('treats an exact objective as definitive despite similarly named older drafts', () => {
+    const exact = reference(`et-${'a'.repeat(40)}`, 'Confirm delegation delivery 6099');
+    const similar = reference(`et-${'b'.repeat(40)}`, 'Confirm delegation delivery');
+    const candidates = rankEmployeeTaskReferences(
+      [similar, exact],
+      'Confirm delegation delivery 6099',
+      'employee'
+    );
+
+    expect(candidates.map(candidate => candidate.score)).toEqual([1, 6 / 7]);
+    expect(hasUnambiguousEmployeeTaskMatch(candidates)).toBe(true);
   });
 
   it('reuses a near-identical create retry from the same manager session', () => {

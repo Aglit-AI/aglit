@@ -39,6 +39,7 @@ import { patchSessionConfigFile } from '../chat/session-config-utils';
 import {
   continuationLabel,
   findRecentDuplicateCreation,
+  hasUnambiguousEmployeeTaskMatch,
   rankEmployeeTaskReferences,
   referenceStatus,
 } from './employee-task-reference-matching';
@@ -692,9 +693,7 @@ export async function executeEmployeeTaskOperation(
         employee.employeeId
       );
       const top = candidates[0];
-      const unambiguous = Boolean(
-        top && (!candidates[1] || top.score - candidates[1].score >= 0.15)
-      );
+      const unambiguous = hasUnambiguousEmployeeTaskMatch(candidates);
       if (!unambiguous || args.send_follow_up === false) {
         const decision = unambiguous
           ? 'continued'

@@ -96,6 +96,17 @@ export function rankEmployeeTaskReferences<T extends EmployeeTaskReferenceShape>
     );
 }
 
+export function hasUnambiguousEmployeeTaskMatch<T extends EmployeeTaskReferenceShape>(
+  candidates: readonly EmployeeTaskReferenceMatch<T>[]
+): boolean {
+  const top = candidates[0];
+  if (!top) return false;
+  // An exact normalized objective or ticket match is definitive. Similar older drafts must not
+  // force a manager to recover an internal task id just because their names share most words.
+  if (top.score === 1 && top.reasons.includes('exact task objective match')) return true;
+  return !candidates[1] || top.score - candidates[1].score >= 0.15;
+}
+
 export function findRecentDuplicateCreation<T extends EmployeeTaskReferenceShape>(
   references: readonly T[],
   input: {
