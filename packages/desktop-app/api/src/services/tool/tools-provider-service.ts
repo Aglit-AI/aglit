@@ -169,8 +169,8 @@ const formatPendingUserMessage = (pendingMessages: string[]): string | null => {
 const buildPendingUserMessageNotice = (message: string, skippedTool = false): string =>
   [
     skippedTool
-      ? '[SYSTEM HINT] The requested tool was not executed because a user follow-up was already waiting. Use p1_system with action="speak" to acknowledge the follow-up before any other tool or extended reasoning.'
-      : '[SYSTEM HINT] Use p1_system with action="speak" to acknowledge the user\'s follow-up before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue the work so subsequent reasoning starts in a new thought card.',
+      ? '[SYSTEM HINT] A user barge-in was already waiting, so the requested tool was not executed. Immediately call p1_system with action="speak" to acknowledge the user message before any other tool or extended reasoning.'
+      : '[SYSTEM HINT] A user barge-in arrived while the tool was running. Immediately call p1_system with action="speak" to acknowledge the user message before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue or pivot to the latest user direction so subsequent reasoning starts in a new thought card.',
     '',
     '[INSTRUCTIONS] User follow-up received while the tool was running. Acknowledge it with the speak action, then follow the latest direction.',
     '',
@@ -663,11 +663,7 @@ export class ToolsProviderService {
           },
         };
       }
-      if (
-        coordinationMessages.length &&
-        toolId === 'p1_system' &&
-        args.action === 'wait'
-      ) {
+      if (coordinationMessages.length && toolId === 'p1_system' && args.action === 'wait') {
         return {
           content: [
             {
@@ -697,21 +693,33 @@ export class ToolsProviderService {
     // Keep destructive lifecycle changes on the authenticated user/runtime control path.
     const providerToolCall =
       enrichedContext?.source === 'mcp_stdio' || enrichedContext?.source === 'mcp-stdio';
-    if (providerToolCall && toolId === 'p1_chat' &&
-      ['send_message', 'queue_message'].includes(args?.action)) {
+    if (
+      providerToolCall &&
+      toolId === 'p1_chat' &&
+      ['send_message', 'queue_message'].includes(args?.action)
+    ) {
       try {
         await assertEmployeeChatDispatch(args, enrichedContext!);
       } catch (error) {
         return {
           isError: true,
-          content: [{ type: 'text', text: error instanceof Error ? error.message :
-            'Employee chat routing scope could not be verified. No chat action was performed.' }],
+          content: [
+            {
+              type: 'text',
+              text:
+                error instanceof Error
+                  ? error.message
+                  : 'Employee chat routing scope could not be verified. No chat action was performed.',
+            },
+          ],
           _meta: {
             code: 'employee_chat_target_denied',
-            ...(coordinationMessages.length ? {
-              x_aglit_agent_messages: coordinationMessages,
-              x_aglit_ai_hint: coordinationNotice(),
-            } : {}),
+            ...(coordinationMessages.length
+              ? {
+                  x_aglit_agent_messages: coordinationMessages,
+                  x_aglit_ai_hint: coordinationNotice(),
+                }
+              : {}),
           },
         };
       }

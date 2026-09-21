@@ -4,7 +4,7 @@ import {
   Bug,
   CalendarClock,
   Eye,
-  FilePenLine,
+  File,
   Image,
   Layers,
   ListChecks,
@@ -62,7 +62,7 @@ export const resolveCoreToolPillGlyph = (
     return <Eye className={className} aria-hidden="true" />;
   }
   if (normalized === 'p1_file' || normalized.startsWith('p1_file_')) {
-    return <FilePenLine className={className} aria-hidden="true" />;
+    return <File className={className} aria-hidden="true" />;
   }
   // p1_custom is a gateway; prefer provider/app icon (ChatGPT, Gemini, etc.) when available.
   if (normalized === 'p1_custom' || normalized.startsWith('p1_custom_')) {

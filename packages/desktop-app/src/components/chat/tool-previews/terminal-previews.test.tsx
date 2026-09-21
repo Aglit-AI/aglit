@@ -36,7 +36,7 @@ jest.mock('../live-stream/TerminalStreamView', () => ({
 }));
 
 describe('TerminalSnapshotPreview', () => {
-  const render = (content: string | null, executedCommand?: string) => {
+  const render = (content: string | null, executedCommand?: string, emptyWhenNoContent = false) => {
     const host = document.createElement('div');
     const root = createRoot(host);
     flushSync(() => {
@@ -48,6 +48,7 @@ describe('TerminalSnapshotPreview', () => {
             streamId="settled-terminal"
             terminalSessionId="settled-terminal"
             resolveStreamById={() => null}
+            emptyWhenNoContent={emptyWhenNoContent}
           />
         </TimelineToolPreviewProvider>
       );
@@ -60,6 +61,16 @@ describe('TerminalSnapshotPreview', () => {
 
     expect(host.textContent).toBe('');
     expect(host.querySelector('.animate-spin')).toBeNull();
+
+    root.unmount();
+  });
+
+  it('renders terminal creation as a single compact prompt', () => {
+    const { host, root } = render(null, undefined, true);
+
+    expect(host.textContent).toBe('$');
+    expect(host.querySelector('[aria-label="toolPreviews.terminal.snapshot"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="terminal-compact-preview-content"]')).toBeNull();
 
     root.unmount();
   });

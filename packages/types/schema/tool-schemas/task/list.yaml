@@ -12,6 +12,9 @@ $defs:
       prioritize_actionable:
         type: boolean
         description: Order active and paused tasks before draft and completed tasks.
+      strict_workspace_scope:
+        type: boolean
+        description: Exclude legacy tasks that do not declare the resolved workspace. The workspace is resolved from authenticated execution context, not supplied by the caller.
       range_start:
         type: string
         format: date-time

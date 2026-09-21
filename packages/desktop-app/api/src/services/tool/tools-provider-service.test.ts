@@ -193,7 +193,17 @@ describe('ToolsProviderService Integration', () => {
         expect(result._meta?.x_aglit_agent_messages).toEqual(['Cleanup correction']);
         expect(result._meta?.x_aglit_ai_hint).toContain('[INTERNAL UPDATES]');
         expect(result._meta?.x_aglit_ai_hint).toContain('Cleanup correction');
-        if (!withHuman) expect(JSON.stringify(result.content)).not.toContain('[USER MESSAGE]');
+        if (withHuman) {
+          expect(result._meta?.x_aglit_ai_hint).toContain('A user barge-in was already waiting');
+          expect(result._meta?.x_aglit_ai_hint).toContain(
+            'Immediately call p1_system with action="speak"'
+          );
+          expect(result._meta?.x_aglit_ai_hint).toContain('[USER MESSAGE] Please stop');
+        } else {
+          expect(result._meta?.x_aglit_ai_hint).not.toContain('user barge-in');
+          expect(result._meta?.x_aglit_ai_hint).not.toContain('action="speak"');
+          expect(JSON.stringify(result.content)).not.toContain('[USER MESSAGE]');
+        }
       }
     );
 
@@ -476,6 +486,11 @@ describe('ToolsProviderService Integration', () => {
       expect(pendingService.consumeAllEntries).toHaveBeenCalledWith('abc');
       expect(result._meta?.x_aglit_user_msg).toBe('first\n\nsecond');
       expect(result._meta?.x_aglit_tool_skipped_for_user_message).toBe(true);
+      expect(result._meta?.x_aglit_ai_hint).toContain('A user barge-in was already waiting');
+      expect(result._meta?.x_aglit_ai_hint).toContain(
+        'Immediately call p1_system with action="speak"'
+      );
+      expect(result._meta?.x_aglit_ai_hint).toContain('[USER MESSAGE] first\n\nsecond');
       expect(mockFirstParty.executeTool).not.toHaveBeenCalled();
 
       const waitResult = await pendingAwareService.executeTool(
@@ -571,14 +586,21 @@ describe('ToolsProviderService Integration', () => {
       );
 
       const result = await pendingAwareService.executeTool(
-        'p1_chat',
-        { action: 'send_message', message: 'hi', agent_id: 'root-agent' },
+        'p1_file',
+        { action: 'view', file_path: '/tmp/example.txt' },
         { sessionId: 'abc', source: 'mcp_stdio' } as any
       );
 
       expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(1);
       expect(pendingService.consumeAllEntries).toHaveBeenCalledTimes(2);
       expect(result._meta?.x_aglit_user_msg).toBe('new direction');
+      expect(result._meta?.x_aglit_ai_hint).toContain(
+        'A user barge-in arrived while the tool was running'
+      );
+      expect(result._meta?.x_aglit_ai_hint).toContain(
+        'Immediately call p1_system with action="speak"'
+      );
+      expect(result._meta?.x_aglit_ai_hint).toContain('[USER MESSAGE] new direction');
       expect(result._meta?.x_aglit_tool_skipped_for_user_message).toBeUndefined();
     });
     it.each(['respond_to_user', 'request_clarification'])(

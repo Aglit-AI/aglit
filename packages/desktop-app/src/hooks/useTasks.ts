@@ -420,7 +420,6 @@ export function useTasks(options?: {
                 date_field: options?.dateField ?? 'activity',
                 limit: 100,
                 ...(cursor ? { cursor } : {}),
-                ...(scope.workspaceId ? { workspaceId: scope.workspaceId } : {}),
                 ...(scope.workspaceId ? { strict_workspace_scope: true } : {}),
               },
               // Reading the board must not write a tool-execution record on every poll.

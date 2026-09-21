@@ -3,10 +3,12 @@ import React, { memo } from 'react';
 import { Wrench } from 'lucide-react';
 
 import type { ToolPresentationModel } from '../../../stores/toolPresentationStore';
+import { resolveCoreToolPillGlyph } from './ToolPillGlyph';
 import { ToolPillIcon } from './ToolPillIcon';
 
 type ToolIconProps = {
-  presentation?: Pick<ToolPresentationModel, 'glyph' | 'icon'> | null;
+  presentation?: (Pick<ToolPresentationModel, 'glyph' | 'icon'> &
+    Partial<Pick<ToolPresentationModel, 'rawToolName'>>) | null;
   src?: string | null;
   iconClassName?: string;
   fallback?: React.ReactNode;
@@ -20,6 +22,11 @@ export const ToolIcon = memo(function ToolIcon({
 }: ToolIconProps) {
   if (presentation?.glyph) {
     return <>{presentation.glyph}</>;
+  }
+
+  const semanticGlyph = resolveCoreToolPillGlyph(presentation?.rawToolName);
+  if (semanticGlyph) {
+    return <>{semanticGlyph}</>;
   }
 
   const fallbackIcon = fallback ?? (

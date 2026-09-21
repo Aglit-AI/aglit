@@ -1194,6 +1194,11 @@ function FormattedToolRequestAndResponseComponent({
           meta?.afterFrame ??
           meta?.frame) as VisualFrame | undefined) ?? null;
       const terminalOutput = (() => {
+        // Opening a terminal returns verbose setup/audit text, not terminal output. The shared
+        // tool shell already presents the action and keeps the structured identifiers available,
+        // so timeline previews should render the compact empty-terminal state instead.
+        if (action === 'open') return null;
+
         const directCandidates = [
           resultRecord?.output,
           resultRecord?.content,

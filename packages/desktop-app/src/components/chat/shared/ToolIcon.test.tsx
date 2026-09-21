@@ -14,4 +14,19 @@ describe('ToolIcon', () => {
 
     expect(getByText('G')).toBeTruthy();
   });
+
+  it('uses the shared file glyph instead of an app icon for file tools', () => {
+    const { container } = render(
+      <ToolIcon
+        presentation={{
+          rawToolName: 'p1_file',
+          glyph: null,
+          icon: 'data:image/svg+xml;base64,unused',
+        }}
+      />
+    );
+
+    expect(container.querySelector('.lucide-file')).not.toBeNull();
+    expect(container.querySelector('img')).toBeNull();
+  });
 });

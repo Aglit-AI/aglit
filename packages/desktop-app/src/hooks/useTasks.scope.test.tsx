@@ -3,12 +3,14 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 import {
   type TaskActionScope,
   useCancelTask,
   useCreateTask,
   useRunTask,
+  useTasks,
   useUpdateTask,
 } from './useTasks';
 import { executeTool } from './useToolsAPI';
@@ -66,6 +68,9 @@ const invokeAll = async (actions: ReturnType<typeof useActions>) => {
 
 beforeEach(() => {
   mockExecute.mockReset();
+  (useRemoteScopeStore as unknown as jest.Mock).mockImplementation(selector =>
+    selector({ authReady: true })
+  );
   (shouldRequireTouchId as jest.Mock).mockReturnValue(false);
   (requireTouchId as jest.Mock).mockReset();
 });
@@ -161,5 +166,27 @@ describe('Tasks mutation directory readiness', () => {
         args: { action: 'cancel', taskId: 'canonical-task' },
       })
     );
+  });
+});
+
+describe('Tasks list request scope', () => {
+  it('keeps workspace routing in the authenticated envelope and sends only schema fields', async () => {
+    mockExecute.mockResolvedValue({ success: true, data: { tasks: [], hasMore: false } });
+
+    renderHook(() => useTasks({ enabled: true, scopes: [managerScope] }), {
+      wrapper: wrapper(),
+    });
+
+    await waitFor(() => expect(mockExecute).toHaveBeenCalledTimes(1));
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: 'workspace-a',
+        args: expect.objectContaining({
+          action: 'list',
+          strict_workspace_scope: true,
+        }),
+      })
+    );
+    expect(mockExecute.mock.calls[0]?.[0]?.args).not.toHaveProperty('workspaceId');
   });
 });

@@ -229,8 +229,8 @@ export const TerminalSnapshotPreview = memo(
     const hasResolvedFrames = Boolean(resolvedStream?.frames?.length);
     if (emptyWhenNoContent && !fallbackContent) {
       return (
-        <div className="space-y-1 py-1">
-          <ToolPreviewHeader icon={<Terminal size={12} />} title={previewTitle} />
+        <div className="py-1 font-mono text-[10px] leading-4 text-neutral-500">
+          <span aria-label={previewTitle}>$</span>
           {status && (
             <div className="truncate text-[10px] text-neutral-500" title={status}>
               {status}

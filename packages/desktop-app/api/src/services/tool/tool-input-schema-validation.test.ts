@@ -40,6 +40,25 @@ describe('generated tool input validation', () => {
     ).toEqual({ ok: true });
   });
 
+  it('accepts strict authenticated workspace task lists without a caller-supplied workspace', () => {
+    expect(
+      validateGeneratedToolInput('p1_task', {
+        action: 'list',
+        strict_workspace_scope: true,
+        prioritize_actionable: true,
+      })
+    ).toEqual({ ok: true });
+    expect(
+      validateGeneratedToolInput('p1_task', {
+        action: 'list',
+        workspaceId: 'caller-controlled-workspace',
+      })
+    ).toMatchObject({
+      ok: false,
+      unknownFields: expect.arrayContaining(['workspaceId']),
+    });
+  });
+
   it('rejects unsupported task complexity before execution', () => {
     expect(
       validateGeneratedToolInput('p1_task', {
@@ -90,6 +109,7 @@ describe('generated tool input validation', () => {
     expect(
       validateGeneratedToolInput('p1_memory', {
         action: 'search',
+        agentId: 'manager-agent',
         query: 'approval lifecycle',
       })
     ).toEqual({ ok: true });

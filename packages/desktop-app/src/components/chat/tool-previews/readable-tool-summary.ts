@@ -18,8 +18,13 @@ export function readableToolSummary(value: unknown, depth = 0): string | null {
     const structuredSuffix = text.match(/\n\s*\n([[{][\s\S]*)$/u);
     if (structuredSuffix?.index !== undefined) {
       try {
-        JSON.parse(structuredSuffix[1]);
+        const structuredValue = JSON.parse(structuredSuffix[1]);
         text = text.slice(0, structuredSuffix.index).trim();
+        // Older first-party results used boilerplate plus JSON as their entire
+        // response. Keep that transport wrapper in details, not preview copy.
+        if (/^Tool execution successful:\s*$/iu.test(text)) {
+          return readableToolSummary(structuredValue, depth + 1);
+        }
       } catch {
         // Keep ordinary prose containing braces or incomplete diagnostic output.
       }
@@ -42,6 +47,16 @@ export function readableToolSummary(value: unknown, depth = 0): string | null {
   for (const key of ['structuredContent', 'result', 'content']) {
     const summary = readableToolSummary(record[key], depth + 1);
     if (summary) return summary;
+  }
+  // Compatibility for persisted results that predate backend-authored preview
+  // summaries. This stays structural and tool-agnostic so audited metadata is
+  // still authoritative and renderers do not grow tool-id conditionals.
+  if (record.activity && typeof record.activity === 'object' && !Array.isArray(record.activity)) {
+    const activity = record.activity as Record<string, unknown>;
+    if (typeof activity.status === 'string' && activity.status.trim()) {
+      const status = activity.status.trim().replace(/[_-]+/gu, ' ');
+      return `Status: ${status.charAt(0).toUpperCase()}${status.slice(1)}`;
+    }
   }
   return null;
 }

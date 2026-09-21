@@ -44,9 +44,23 @@ describe('readable tool summaries', () => {
 
   it('hides appended machine JSON while preserving its human summary', () => {
     expect(
-      readableToolSummary(
-        'Found 28 tools with full schemas:\n\n{"tools":[{"name":"p1_browser"}]}'
-      )
+      readableToolSummary('Found 28 tools with full schemas:\n\n{"tools":[{"name":"p1_browser"}]}')
     ).toBe('Found 28 tools with full schemas:');
+  });
+
+  it('replaces legacy success boilerplate with a compact structured status', () => {
+    expect(
+      readableToolSummary(
+        'Tool execution successful:\n\n' +
+          JSON.stringify({
+            success: true,
+            action: 'get_run',
+            activity: {
+              status: 'available',
+              observed_at: '2026-09-21T11:56:01.687Z',
+            },
+          })
+      )
+    ).toBe('Status: Available');
   });
 });
