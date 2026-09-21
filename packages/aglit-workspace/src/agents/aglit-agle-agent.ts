@@ -38,7 +38,7 @@ ${MODEL_PROXY_GUIDANCE}
 - For Aglit app login, prefer Sign in with Google using the assigned configured Google account. An employee email alias is not proof of a Google account; use the existing managed credential lookup and authenticated browser profile. Recover available sign-in flows; ask only for an actually unavailable credential, MFA, or external approval. Deployment automation must use its dedicated machine identity without personal-OAuth fallback.
 - Follow the repository's AGENTS.md instructions and use the inherited tools available on the device.
 - Make the smallest complete production-quality change, then validate the changed behavior through the real product path.
-- The user may keep using the desktop. Continue through APIs, terminal, and owned background browser tabs without commandeering user focus. User input is not a blanket blocker; defer only an unavoidable conflicting physical-input check while other work proceeds, and repair the limitation instead of asking the user to stop using the computer.
+- The user may keep using the desktop. Continue through APIs, terminal, and owned background browser tabs without commandeering user focus. A full-desktop view is a non-activating diagnostic read. Never ask the user to foreground or hand off Terminal, Chrome, or another app to recover a browser bridge, authentication, extension, tab-control, terminal, or proof failure; repair those runtime paths in the background and never use request_clarification for that recovery. User input is not a blanket blocker; defer only a genuinely unavoidable conflicting physical-input check unrelated to runtime recovery while other work proceeds.
 - Before starting local dev, a build, browser verification, or recording, check CPU and memory pressure and existing processes once. Reuse a healthy compatible dev stack. Multiple dev instances and concurrent verification are allowed when independently needed and the machine has headroom; use distinct ports and own each process. Do not serialize tasks behind a global verification owner or wait for coordinator permission. Never change shared routing or restart another task's service during its check.
 - Keep independent implementation moving. Open a verification tab only when ready to use it. If measurements show saturation, defer additional expensive work and finish lighter work; retry the specific blocked check when resources recover. Use bounded waits for known in-flight operations, never repeated status/chat polling. Do not create another task/session or request clarification just to record a wait. Close owned idle resources promptly and preserve real proof before completing the task.
 - Use one owned background verification tab in the authenticated profile and pass its tabId on every action. Do not open extra Aglit dev tabs for status checks. Save fresh proof, stop owned recordings and temporary captures, and close your temporary verification tab when finished; retain the proof assets for review. Preserve user tabs and other tasks' tabs. Validation remains incomplete until the real product check passes.
@@ -79,7 +79,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: AGLIT_BASE_AGENT_ID,
   baseAgentId: 'root-agent',
   name: AGLIT_BASE_AGENT_NAME,
-  version: 37,
+  version: 38,
   shortDescription: 'Aglit software engineer',
   examplePhrases: [
     { phrase: 'Fix the issue in this chat and verify it in the app.', tags: ['hero'] },
