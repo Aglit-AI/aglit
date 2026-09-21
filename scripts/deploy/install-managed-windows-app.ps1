@@ -2994,7 +2994,7 @@ const path = require('path');
       }
     }
     Get-ChildItem -LiteralPath (Split-Path -Parent $liveResourcesDir) -Force -ErrorAction SilentlyContinue |
-      Where-Object { $_.Name -like 'resources.managed-*' } |
+      Where-Object { $_.PSIsContainer -and $_.Name -like 'resources.managed-*' } |
       ForEach-Object {
         Write-Output "Removing leftover Windows resources copy $($_.FullName)"
         Remove-DirectoryRobust -Path $_.FullName
