@@ -194,6 +194,64 @@ describe('native provider generation drain', () => {
     expect(await countLiveProviderSessionsOwnedByGeneration({ pid: process.pid })).toBe(1);
     expect(await countLiveProviderSessionsOwnedByGeneration({ pid: 5678 })).toBe(0);
   });
+  it('matches a chat session id even when the registry file is named for its stream', async () => {
+    fs.writeFileSync(
+      path.join(registry, 'stream-123.json'),
+      JSON.stringify({
+        sessionId: 'chat-123',
+        streamId: 'stream-123',
+        ownerProcessPid: 1234,
+        pid: process.pid,
+        status: 'active',
+      })
+    );
+    expect(await countLiveProviderSessionsOwnedByGeneration({ pid: 1234 }, ['chat-123'])).toBe(1);
+    expect(
+      await countLiveProviderSessionsOwnedByGeneration({ pid: 1234 }, ['different-chat'])
+    ).toBe(0);
+  });
+  it('routes a reconnect to the draining generation that still owns the provider', async () => {
+    fs.writeFileSync(
+      path.join(registry, 'stream-123.json'),
+      JSON.stringify({
+        sessionId: 'chat-123',
+        streamId: 'stream-123',
+        ownerProcessPid: process.pid,
+        pid: process.pid,
+        status: 'active',
+      })
+    );
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    supervisor.persistState = jest.fn();
+    supervisor.state = {
+      activeGenerationId: 'next',
+      sessionPins: {},
+      generations: {
+        old: {
+          id: 'old',
+          status: 'draining',
+          pid: process.pid,
+          drainingSince: Date.now(),
+        },
+        next: { id: 'next', status: 'ready', pid: process.pid },
+      },
+    };
+
+    const eventRequest = {
+      method: 'GET',
+      url: '/remote-access/api/chats/chat-123/events/stream',
+      headers: { host: '127.0.0.1:49118' },
+    } as any;
+    const historyRequest = {
+      method: 'GET',
+      url: '/remote-access/api/chats/chat-123',
+      headers: { host: '127.0.0.1:49118' },
+    } as any;
+    await expect(supervisor.selectGeneration(eventRequest)).resolves.toMatchObject({ id: 'old' });
+    await expect(supervisor.selectGeneration(historyRequest)).resolves.toMatchObject({
+      id: 'next',
+    });
+  });
 });
 
 describe('Windows ownership query availability', () => {

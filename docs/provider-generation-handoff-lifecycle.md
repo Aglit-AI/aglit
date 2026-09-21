@@ -31,18 +31,21 @@ generation leaves recovery to the promoted owner after the swap grace.
 
 ## Retirement invariants
 
-The stable supervisor has one promoted-generation pointer. Promotion atomically moves all new
-HTTP, websocket, SDK, MCP, task, stream, and input admissions to that target. Requests are never
-rediscovered or pinned back onto the previous generation, and the proxy does not reject work based
-on a per-generation backlog counter.
+The stable supervisor has one promoted-generation pointer for new and unscoped work. Promotion
+atomically moves those admissions to the new target. A live provider remains process-local to the
+generation that launched it, however, so session-scoped streams, SDK calls, approvals, and message
+requests are rediscovered from the durable invocation registry and routed to that draining owner.
+This ownership is not a permanent pin: once the provider exits and its invocation record is
+removed, the same route naturally follows the promoted generation. Durable history and asset reads
+always follow the promoted generation.
 
-The previous generation receives one fixed 60-second grace for sockets and responses that were
-already in flight. The supervisor then terminates and verifies the complete old process tree.
-Provider and task continuation is recovered from durable session, native-resume, task, approval,
-and todo state by the promoted generation; stale activity counters, connected viewers,
-provider CLIs, and MCP descendants cannot extend the old Electron runtime's
-lifetime. MCP clients continue using the stable supervisor endpoint, so their target changes with
-the promoted pointer rather than with a durable generation-specific URL.
+The previous generation receives a 60-second minimum socket grace and is then eligible for drain
+checks. The supervisor preserves it while its process tree still owns a live provider, task, tool,
+or WebRTC session, and retires it only after that work reaches a terminal state. A reconnect during
+the drain therefore reaches the original in-memory stream instead of making a running turn appear
+dead. The web active-session client also retains its last confirmed snapshot across an SSE
+transport reconnect; only a subsequent server snapshot, scope change, or explicit disconnect may
+remove it.
 
 A missed health probe while the promoted runtime process is alive never creates another Electron
 generation. Automatic replacement is process-exit driven. This prevents scheduler pressure from
@@ -88,11 +91,12 @@ sequenceDiagram
         System-->>Agent: invalid action; no lifecycle side effects
     end
 
-    Supervisor->>Supervisor: atomically promote one routing pointer
-    Supervisor->>Runtime: route every new request to promoted runtime
-    Supervisor->>Runtime: allow fixed 60-second in-flight grace
-    Supervisor->>Runtime: terminate old generation tree
-    Supervisor->>Supervisor: verify captured PIDs exited and clear old pins
+    Supervisor->>Supervisor: atomically promote default routing pointer
+    Supervisor->>Runtime: route new and unscoped work to promoted runtime
+    Supervisor->>Supervisor: rediscover live session owner from invocation registry
+    Supervisor->>Runtime: route session reconnect to draining owner
+    Supervisor->>Runtime: wait for owned work to reach terminal state
+    Supervisor->>Runtime: terminate drained generation tree
     Runtime->>Runtime: reap bridge after provider-parent exit
     Supervisor->>Runtime: promoted-generation recovery sweep
     Runtime->>Provider: resume native Codex session

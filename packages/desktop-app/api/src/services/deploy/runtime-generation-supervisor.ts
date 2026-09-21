@@ -455,6 +455,37 @@ export const shouldHonorGenerationPinForRequest = (
   return true;
 };
 
+export const extractRuntimeRouteIds = (req: http.IncomingMessage): string[] => {
+  const ids = new Set<string>();
+  const add = (value: string | null | undefined) => {
+    const trimmed = typeof value === 'string' ? value.trim() : '';
+    if (trimmed) ids.add(trimmed);
+  };
+
+  const parsed = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+  for (const key of [
+    'sessionId',
+    'chatId',
+    'chatSessionId',
+    'runtimeSessionId',
+    'runtime_session_id',
+    'streamId',
+  ]) {
+    add(parsed.searchParams.get(key));
+  }
+  const runtimeSessionHeader = req.headers['x-aglit-runtime-session-id'];
+  if (Array.isArray(runtimeSessionHeader)) runtimeSessionHeader.forEach(add);
+  else add(runtimeSessionHeader);
+
+  const chatMatch =
+    parsed.pathname.match(/\/chats\/([^/?#]+)/) ||
+    parsed.pathname.match(/\/devices\/[^/]+\/workspaces\/[^/]+\/chats\/([^/?#]+)/);
+  add(chatMatch?.[1] ? decodeURIComponent(chatMatch[1]) : null);
+  const sessionMatch = parsed.pathname.match(/\/sessions\/([^/?#]+)/);
+  add(sessionMatch?.[1] ? decodeURIComponent(sessionMatch[1]) : null);
+  return [...ids];
+};
+
 const isRemoteBootstrapProxyRequest = (req: http.IncomingMessage): boolean => {
   const method = (req.method || 'GET').toUpperCase();
   if (method !== 'GET' && method !== 'HEAD' && method !== 'POST') {
@@ -857,47 +888,48 @@ const isPidAlive = (pid: number | undefined): boolean => {
   }
 };
 
-const sanitizeProviderInvocationIdForFilename = (value: string): string =>
-  value.replace(/[^a-zA-Z0-9_-]+/g, '_');
-
 export const countLiveProviderSessionsOwnedByGeneration = async (
   generation: Pick<RuntimeGeneration, 'pid'>,
-  sessionIds?: readonly string[]
+  sessionIds?: readonly string[],
+  options: { unreadableRegistryIsActive?: boolean } = {}
 ): Promise<number> => {
   if (!generation.pid) {
     return 0;
   }
   const invocationDir = PathManager.getActiveProviderInvocationsDir();
-  let ownedSessionCandidates = sessionIds;
-  if (!ownedSessionCandidates) {
-    try {
-      ownedSessionCandidates = fs
-        .readdirSync(invocationDir)
-        .filter(filename => filename.endsWith('.json'))
-        .map(filename => filename.slice(0, -5));
-    } catch (error) {
-      // An unreadable registry is not proof that the old owner is idle.
-      return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 0 : 1;
-    }
+  let invocationFiles: string[];
+  try {
+    invocationFiles = fs.readdirSync(invocationDir).filter(filename => filename.endsWith('.json'));
+  } catch (error) {
+    // An unreadable registry is not proof that the old owner is idle.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+    return options.unreadableRegistryIsActive === false ? 0 : 1;
   }
+  const requestedIds = sessionIds?.length
+    ? new Set(sessionIds.map(value => value.trim()).filter(Boolean))
+    : null;
   const ownerPids = new Set(await listProcessTreePids(generation.pid));
   const matchedStreams = new Set<string>();
-  for (const rawSessionId of ownedSessionCandidates) {
-    const sessionId = rawSessionId.trim();
-    if (!sessionId) continue;
+  for (const filename of invocationFiles) {
     try {
-      const record = JSON.parse(
-        fs.readFileSync(
-          path.join(invocationDir, `${sanitizeProviderInvocationIdForFilename(sessionId)}.json`),
-          'utf8'
-        )
-      ) as {
+      const record = JSON.parse(fs.readFileSync(path.join(invocationDir, filename), 'utf8')) as {
         streamId?: unknown;
         sessionId?: unknown;
         pid?: unknown;
         ownerProcessPid?: unknown;
         status?: unknown;
       };
+      const streamId = typeof record.streamId === 'string' ? record.streamId.trim() : '';
+      const sessionId = typeof record.sessionId === 'string' ? record.sessionId.trim() : '';
+      const filenameId = filename.slice(0, -5);
+      if (
+        requestedIds &&
+        !requestedIds.has(streamId) &&
+        !requestedIds.has(sessionId) &&
+        !requestedIds.has(filenameId)
+      ) {
+        continue;
+      }
       const ownerProcessPid = Number(record.ownerProcessPid);
       const providerPid = Number(record.pid);
       const ownerMatches = Number.isFinite(ownerProcessPid) && ownerPids.has(ownerProcessPid);
@@ -907,14 +939,10 @@ export const countLiveProviderSessionsOwnedByGeneration = async (
         (ownerMatches && Number.isFinite(providerPid) && isPidAlive(providerPid)) ||
         providerOwned
       ) {
-        matchedStreams.add(
-          typeof record.streamId === 'string' && record.streamId.trim()
-            ? record.streamId.trim()
-            : sessionId
-        );
+        matchedStreams.add(streamId || sessionId || filenameId);
       }
     } catch {
-      // A missing record means this generation no longer owns a resident provider for the id.
+      // A concurrently removed or malformed record is not a live provider invocation.
     }
   }
   return matchedStreams.size;
@@ -5686,13 +5714,37 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return null;
   }
 
-  private async selectGeneration(_req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
+  private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
+    // A promoted generation owns new work, but an already-running provider remains process-local
+    // to the generation that launched it. Rediscover that ownership from the durable invocation
+    // registry on each scoped reconnect instead of pinning a session forever. Once the provider
+    // exits and removes its record, the same route naturally moves to the promoted generation.
+    if (
+      !isDesktopCaptureRequest(req) &&
+      shouldHonorGenerationPinForRequest(req.method, req.url || '/')
+    ) {
+      const routeIds = extractRuntimeRouteIds(req);
+      if (routeIds.length > 0) {
+        const drainingGenerations = Object.values(this.state.generations)
+          .filter(
+            generation => generation.status === 'draining' && this.isGenerationRoutable(generation)
+          )
+          .sort((left, right) => (right.drainingSince ?? 0) - (left.drainingSince ?? 0));
+        for (const generation of drainingGenerations) {
+          const ownsSession = await countLiveProviderSessionsOwnedByGeneration(
+            generation,
+            routeIds,
+            { unreadableRegistryIsActive: false }
+          ).catch(() => 0);
+          if (ownsSession > 0) return generation;
+        }
+      }
+    }
+
     const active = this.getActiveGeneration();
     if (active && this.isGenerationRoutable(active)) {
-      // The stable supervisor is the only routing identity. Every new HTTP, websocket, SDK, MCP,
-      // stream, and input request follows its single promoted-generation pointer. Existing
-      // upgraded sockets may finish inside the bounded swap grace, but no new request is pinned
-      // or rediscovered onto a draining runtime.
+      // Unscoped requests and sessions without a live process-local owner follow the promoted
+      // generation. Durable reads explicitly excluded above never get trapped on an old runtime.
       return active;
     }
 
@@ -6699,10 +6751,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     await this.reapUntrackedAglitAppRoots('generation-reap');
     await this.reapOrphanGenerationProfiles();
 
-    // Promotion is an atomic pointer swap at the stable supervisor listener. MCP stdio already
-    // targets this supervisor port, so in-flight Grok/Codex tool calls follow the promoted
-    // generation once post-promotion MCP has been verified. After the swap grace and native
-    // turn drain, retire only the old Electron pid. Its pipes must survive until then.
+    // Promotion atomically changes the default target at the stable supervisor listener. Scoped
+    // reconnects to a live provider are rediscovered and continue reaching their draining owner.
+    // After the swap grace and native turn drain, retire only the old Electron pid. Its pipes must
+    // survive until then.
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId) {
         continue;
@@ -6731,10 +6783,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         continue;
       }
 
-      // Promotion is the admission handoff boundary. New HTTP, SDK, MCP, task, and stream work
-      // already routes only to the promoted generation. A forced reap is reserved for explicit
-      // shutdown/cleanup paths. Re-read the canonical state before the first destructive step
-      // because promotion may have changed the active pointer.
+      // Promotion is the default admission handoff boundary. New and unscoped work routes to the
+      // promoted generation while scoped live-provider traffic remains on this owner. A forced
+      // reap is reserved for explicit shutdown/cleanup paths. Re-read canonical state before the
+      // first destructive step because promotion may have changed the active pointer.
       const currentGeneration = this.state.generations[generation.id];
       const isStillRetirable =
         currentGeneration === generation &&

@@ -166,7 +166,9 @@ export function useActiveSessionsStream(
       while (true) {
         const { done, value } = await reader.read();
         if (done) {
-          setSessions(new Map());
+          // A deploy replaces the upstream runtime and closes this SSE connection. Keep the last
+          // confirmed snapshot visible while reconnecting; clearing it makes every live turn look
+          // terminated even though the draining generation still owns the provider.
           scheduleReconnect(() => connect());
           break;
         }
@@ -240,7 +242,6 @@ export function useActiveSessionsStream(
     } catch (error) {
       if (!controller.signal.aborted) {
         console.error('[ActiveSessionsStream] Stream error:', error);
-        setSessions(new Map());
       }
       isConnectingRef.current = false;
       scheduleReconnect(() => connect());
