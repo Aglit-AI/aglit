@@ -60,6 +60,10 @@ test('Windows workspace source deltas preserve unchanged dependency closures', (
     /copyManagedWindowsWorkspaceRuntimePackages\(unpackedRootDir, \{[\s\S]*?includeDependencies: includeWorkspaceRuntimeDependencies/
   );
   assert.match(deploy, /Omitted unchanged Windows SDK\/types dependency closures/);
+  assert.match(
+    deploy,
+    /env: includeDependencies[\s\S]*?NODE_PATH:[\s\S]*?path\.join\(DESKTOP_APP_DIR, 'node_modules'\)/
+  );
 });
 
 test('interactive stream has one cursor owner and no Windows focus sleep', () => {

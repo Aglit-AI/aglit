@@ -6455,7 +6455,25 @@ function copyManagedWindowsWorkspaceRuntimePackages(
       "const sdk = require(process.argv[1]); if (typeof sdk.createLocalHttpClient !== 'function') process.exit(1)",
       path.join(nodeModulesRoot, '@aglit-ai', 'sdk'),
     ],
-    { cwd: runtimeRootDir, stdio: 'pipe' }
+    {
+      cwd: runtimeRootDir,
+      stdio: 'pipe',
+      // A dependency-pruned delta is intentionally merged over the guest's
+      // existing runtime. Validate the copied workspace package against the
+      // deployer's complete dependency set without putting that unchanged
+      // closure back into the transmitted archive.
+      env: includeDependencies
+        ? process.env
+        : {
+            ...process.env,
+            NODE_PATH: [
+              path.join(DESKTOP_APP_DIR, 'node_modules'),
+              normalizeOptionalString(process.env.NODE_PATH),
+            ]
+              .filter(Boolean)
+              .join(path.delimiter),
+          },
+    }
   );
   if (copiedPackages.length > 0) {
     log(
