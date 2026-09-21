@@ -161,29 +161,41 @@ describe('ToolsProviderService Integration', () => {
 
   describe('executeTool', () => {
     it.each(
-      ['agent_coordination', 'task_provider_recovery', 'hidden_queued_user_message']
-        .flatMap(source => [false, true].map(withHuman => ({ source, withHuman })))
-    )('preserves internal updates without relabeling user input ($source, human=$withHuman)', async ({ source, withHuman }) => {
-      mockFirstParty.getProviderDescriptors.mockResolvedValue([
-        { id: 'p1', displayName: 'First Party', originalId: 'system', type: 'first-party' },
-      ]);
-      mockFirstParty.executeTool.mockResolvedValue({ content: [{ type: 'text', text: 'executed' }] });
-      const pendingService = {
-        consumeAllEntries: jest.fn().mockReturnValueOnce([
-          { message: 'Cleanup correction', source },
-          ...(withHuman ? [{ message: 'Please stop', source: 'queued_user_message' }] : []),
-        ]).mockReturnValue([]),
-      };
-      (service as any).pendingUserMessageService = pendingService;
-      const result = await service.executeTool('p1_file', { action: 'view' }, {
-        sessionId: 'recipient', agentId: 'root-agent', source: 'mcp_stdio',
-      } as any);
-      expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(withHuman ? 0 : 1);
-      expect(result._meta?.x_aglit_user_msg).toBe(withHuman ? 'Please stop' : undefined);
-      expect(JSON.stringify(result.content)).toContain('[INTERNAL UPDATES]');
-      expect(JSON.stringify(result.content)).toContain('Cleanup correction');
-      if (!withHuman) expect(JSON.stringify(result.content)).not.toContain('[USER MESSAGE]');
-    });
+      ['agent_coordination', 'task_provider_recovery', 'hidden_queued_user_message'].flatMap(
+        source => [false, true].map(withHuman => ({ source, withHuman }))
+      )
+    )(
+      'preserves internal updates without relabeling user input ($source, human=$withHuman)',
+      async ({ source, withHuman }) => {
+        mockFirstParty.getProviderDescriptors.mockResolvedValue([
+          { id: 'p1', displayName: 'First Party', originalId: 'system', type: 'first-party' },
+        ]);
+        mockFirstParty.executeTool.mockResolvedValue({
+          content: [{ type: 'text', text: 'executed' }],
+        });
+        const pendingService = {
+          consumeAllEntries: jest
+            .fn()
+            .mockReturnValueOnce([
+              { message: 'Cleanup correction', source },
+              ...(withHuman ? [{ message: 'Please stop', source: 'queued_user_message' }] : []),
+            ])
+            .mockReturnValue([]),
+        };
+        (service as any).pendingUserMessageService = pendingService;
+        const result = await service.executeTool('p1_file', { action: 'view' }, {
+          sessionId: 'recipient',
+          agentId: 'root-agent',
+          source: 'mcp_stdio',
+        } as any);
+        expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(withHuman ? 0 : 1);
+        expect(result._meta?.x_aglit_user_msg).toBe(withHuman ? 'Please stop' : undefined);
+        expect(result._meta?.x_aglit_agent_messages).toEqual(['Cleanup correction']);
+        expect(result._meta?.x_aglit_ai_hint).toContain('[INTERNAL UPDATES]');
+        expect(result._meta?.x_aglit_ai_hint).toContain('Cleanup correction');
+        if (!withHuman) expect(JSON.stringify(result.content)).not.toContain('[USER MESSAGE]');
+      }
+    );
 
     it('does not poll unchanged todos or demand redundant views during ordinary tool work', async () => {
       const getSummary = jest.fn().mockResolvedValue({ unresolvedItems: [{ status: 'pending' }] });
@@ -193,9 +205,15 @@ describe('ToolsProviderService Integration', () => {
       ]);
       mockFirstParty.executeTool.mockResolvedValue({ content: [{ type: 'text', text: 'match' }] });
       for (let i = 0; i < 8; i += 1) {
-        const result = await service.executeTool('p1_file', { action: 'view', file_path: 'owned.ts' }, {
-          sessionId: 'investigation', agentId: 'root-agent', source: 'mcp_stdio',
-        } as any);
+        const result = await service.executeTool(
+          'p1_file',
+          { action: 'view', file_path: 'owned.ts' },
+          {
+            sessionId: 'investigation',
+            agentId: 'root-agent',
+            source: 'mcp_stdio',
+          } as any
+        );
         expect(JSON.stringify(result.content)).not.toContain('TODO STATE CHECK REQUIRED');
       }
       expect(getSummary).not.toHaveBeenCalled();
@@ -393,7 +411,9 @@ describe('ToolsProviderService Integration', () => {
     it.each([undefined, 'sdk', 'user', 'provider_read_mirror', 'provider_native_search_mirror'])(
       'leaves pending input intact for an observer with source %s',
       async source => {
-        const pendingService = { consumeAllEntries: jest.fn().mockReturnValue([{ message: 'user correction' }]) };
+        const pendingService = {
+          consumeAllEntries: jest.fn().mockReturnValue([{ message: 'user correction' }]),
+        };
         mockFirstParty.getProviderDescriptors.mockResolvedValue([
           { id: 'p1', displayName: 'First Party', originalId: 'system', type: 'first-party' },
         ]);
@@ -476,9 +496,9 @@ describe('ToolsProviderService Integration', () => {
       const managerMessage =
         'Stop unrelated work and reply with exactly DELEGATION_E2E_FOLLOWUP_OK.';
       const pendingService = {
-        consumeAllEntries: jest.fn().mockReturnValue([
-          { message: managerMessage, source: 'agent_coordination' },
-        ]),
+        consumeAllEntries: jest
+          .fn()
+          .mockReturnValue([{ message: managerMessage, source: 'agent_coordination' }]),
       };
       mockFirstParty.getProviderDescriptors.mockResolvedValue([
         {
@@ -521,7 +541,10 @@ describe('ToolsProviderService Integration', () => {
 
     it('injects a user message that arrives while a tool is executing', async () => {
       const pendingService = {
-        consumeAllEntries: jest.fn().mockReturnValueOnce([]).mockReturnValueOnce([{ message: 'new direction' }]),
+        consumeAllEntries: jest
+          .fn()
+          .mockReturnValueOnce([])
+          .mockReturnValueOnce([{ message: 'new direction' }]),
       };
 
       mockFirstParty.getProviderDescriptors.mockResolvedValue([

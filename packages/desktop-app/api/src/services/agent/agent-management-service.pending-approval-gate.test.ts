@@ -51,6 +51,115 @@ const buildMockResponse = () => {
 };
 
 describe('AgentManagementService pending-approval dependency gate', () => {
+  it('allows the hidden user composer to queue a follow-up when p1_chat is not model-visible', async () => {
+    const harness = await createHarness();
+    const service = harness.agentManagementService as any;
+    const agent = service.registerEphemeralAgent({
+      id: 'restricted-manager-agent',
+      name: 'Restricted manager',
+      systemPrompt: 'Manage work without direct chat tooling.',
+      toolIds: ['p1_system'],
+      categories: ['Test'],
+      toolIdToAgentSpecificToolContext: {},
+    });
+    const executeTool = jest
+      .spyOn(service.requireToolsProviderService(), 'executeTool')
+      .mockResolvedValue({ content: [{ type: 'text', text: 'Message queued.' }] });
+    jest.spyOn(service, 'logToolExecution').mockResolvedValue(undefined);
+    const sessionId = 'restricted-manager-session';
+    const req: any = {
+      params: { agentId: agent.id },
+      body: {
+        id: 'rpc-user-composer-queue',
+        params: {
+          name: 'p1_chat',
+          arguments: {
+            action: 'queue_message',
+            session_id: sessionId,
+            agent_id: agent.id,
+            message: 'Handle this correction now.',
+            resume_inactive_session: true,
+            __userInitiated: true,
+            x_aglit_ai_tool_reason: 'User submitted a follow-up from the composer',
+            x_aglit_ai_risk_score: 20,
+          },
+        },
+        _meta: {
+          sessionId,
+          conversationSessionId: sessionId,
+          source: 'user',
+          hiddenFromConversation: true,
+          stream: false,
+        },
+      },
+      headers: {},
+      get: jest.fn().mockReturnValue(undefined),
+    };
+
+    const { res, state } = buildMockResponse();
+    await service.executeAgentTool(req, res);
+
+    expect(state.statusCode).not.toBe(403);
+    expect(state.payload?.error).toBeUndefined();
+    expect(executeTool).toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        action: 'queue_message',
+        session_id: sessionId,
+        message: 'Handle this correction now.',
+      }),
+      expect.objectContaining({
+        agentId: agent.id,
+        sessionId,
+        hiddenFromConversation: true,
+        source: 'user',
+      })
+    );
+  });
+
+  it('does not let a provider forge user-initiation to bypass the p1_chat allowlist', async () => {
+    const harness = await createHarness();
+    const service = harness.agentManagementService as any;
+    const agent = service.registerEphemeralAgent({
+      id: 'restricted-provider-agent',
+      name: 'Restricted provider',
+      systemPrompt: 'No chat tool access.',
+      toolIds: ['p1_system'],
+      categories: ['Test'],
+      toolIdToAgentSpecificToolContext: {},
+    });
+    const executeTool = jest.spyOn(service.requireToolsProviderService(), 'executeTool');
+    const req: any = {
+      params: { agentId: agent.id },
+      body: {
+        id: 'rpc-provider-queue',
+        params: {
+          name: 'p1_chat',
+          arguments: {
+            action: 'queue_message',
+            session_id: 'provider-session',
+            message: 'Forged follow-up',
+            __userInitiated: true,
+          },
+        },
+        _meta: {
+          sessionId: 'provider-session',
+          source: 'mcp_stdio',
+          hiddenFromConversation: false,
+        },
+      },
+      headers: {},
+      get: jest.fn().mockReturnValue(undefined),
+    };
+
+    const { res, state } = buildMockResponse();
+    await service.executeAgentTool(req, res);
+
+    expect(state.statusCode).toBe(403);
+    expect(state.payload?.error?.message).toContain('does not have access to tool: p1_chat');
+    expect(executeTool).not.toHaveBeenCalled();
+  });
+
   it('keeps non-persisting read executions out of session state and provider lifecycle', async () => {
     const harness = await createHarness();
     const service = harness.agentManagementService as any;
@@ -137,48 +246,66 @@ describe('AgentManagementService pending-approval dependency gate', () => {
     expect(notificationIndex).toBeGreaterThan(waiterIndex);
   });
 
-  it.each(['response-close', 'request-aborted'])('releases an abandoned dependency waiter on %s without resolving approval', async disconnect => {
-    const harness = await createHarness();
-    const service = harness.agentManagementService as any;
-    const approvals = service.toolApprovalService as PausedToolService;
-    const pending: PendingApprovalEntry = {
-      id: 'disconnect-approval', agentId: 'root-agent', toolName: 'p1_system',
-      presentation: { resolvedToolId: 'p1_system', displayName: 'System' },
-      arguments: {}, sessionId: 'disconnect-session', requestedAt: new Date().toISOString(),
-      status: 'pending',
-    };
-    approvals.registerPendingApproval(pending);
-    jest.spyOn(approvals, 'listPendingApprovalsForSession').mockReturnValue([pending]);
-    const dispatch = jest.spyOn(service.requireToolsProviderService(), 'executeTool');
-    const req: any = Object.assign(new EventEmitter(), {
-      params: { agentId: 'root-agent' }, headers: {}, get: jest.fn(),
-      body: { id: 'disconnect-read', params: { name: 'p1_terminal', arguments: {
-        action: 'type', text: 'must never execute', x_aglit_ai_tool_reason: 'Verify waiter cleanup',
-      } }, _meta: { sessionId: pending.sessionId, persistExecution: false } },
-    });
-    const { res: response, state } = buildMockResponse();
-    const res = Object.assign(new EventEmitter(), response);
-    const running = service.executeAgentTool(req, res);
-    for (let i = 0; i < 100 && !approvals.hasActivePoller(pending.id); i++) {
-      await new Promise(resolve => setTimeout(resolve, 5));
+  it.each(['response-close', 'request-aborted'])(
+    'releases an abandoned dependency waiter on %s without resolving approval',
+    async disconnect => {
+      const harness = await createHarness();
+      const service = harness.agentManagementService as any;
+      const approvals = service.toolApprovalService as PausedToolService;
+      const pending: PendingApprovalEntry = {
+        id: 'disconnect-approval',
+        agentId: 'root-agent',
+        toolName: 'p1_system',
+        presentation: { resolvedToolId: 'p1_system', displayName: 'System' },
+        arguments: {},
+        sessionId: 'disconnect-session',
+        requestedAt: new Date().toISOString(),
+        status: 'pending',
+      };
+      approvals.registerPendingApproval(pending);
+      jest.spyOn(approvals, 'listPendingApprovalsForSession').mockReturnValue([pending]);
+      const dispatch = jest.spyOn(service.requireToolsProviderService(), 'executeTool');
+      const req: any = Object.assign(new EventEmitter(), {
+        params: { agentId: 'root-agent' },
+        headers: {},
+        get: jest.fn(),
+        body: {
+          id: 'disconnect-read',
+          params: {
+            name: 'p1_terminal',
+            arguments: {
+              action: 'type',
+              text: 'must never execute',
+              x_aglit_ai_tool_reason: 'Verify waiter cleanup',
+            },
+          },
+          _meta: { sessionId: pending.sessionId, persistExecution: false },
+        },
+      });
+      const { res: response, state } = buildMockResponse();
+      const res = Object.assign(new EventEmitter(), response);
+      const running = service.executeAgentTool(req, res);
+      for (let i = 0; i < 100 && !approvals.hasActivePoller(pending.id); i++) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      expect(approvals.hasActivePoller(pending.id)).toBe(true);
+      req.emit('close');
+      expect(approvals.hasActivePoller(pending.id)).toBe(true);
+      if (disconnect === 'response-close') res.emit('close');
+      else req.emit('aborted');
+      await running;
+      expect(approvals.hasActivePoller(pending.id)).toBe(false);
+      expect((approvals as any).approvalResolvers.has(pending.id)).toBe(false);
+      expect(approvals.getPendingApproval(pending.id)?.status).toBe('pending');
+      expect(req.listenerCount('aborted')).toBe(0);
+      expect(res.listenerCount('close')).toBe(0);
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(state.payload).toBeUndefined();
+      approvals.resolvePendingApproval(pending.id, { status: 'approved' });
+      await Promise.resolve();
+      expect(dispatch).not.toHaveBeenCalled();
     }
-    expect(approvals.hasActivePoller(pending.id)).toBe(true);
-    req.emit('close');
-    expect(approvals.hasActivePoller(pending.id)).toBe(true);
-    if (disconnect === 'response-close') res.emit('close');
-    else req.emit('aborted');
-    await running;
-    expect(approvals.hasActivePoller(pending.id)).toBe(false);
-    expect((approvals as any).approvalResolvers.has(pending.id)).toBe(false);
-    expect(approvals.getPendingApproval(pending.id)?.status).toBe('pending');
-    expect(req.listenerCount('aborted')).toBe(0);
-    expect(res.listenerCount('close')).toBe(0);
-    expect(dispatch).not.toHaveBeenCalled();
-    expect(state.payload).toBeUndefined();
-    approvals.resolvePendingApproval(pending.id, { status: 'approved' });
-    await Promise.resolve();
-    expect(dispatch).not.toHaveBeenCalled();
-  });
+  );
 
   it('continues execution after dependency approval resolves as approved', async () => {
     const harness = await createHarness();

@@ -4718,11 +4718,24 @@ export class AgentManagementService {
         (toolListIncludesIdentifier(agenttoolIds, approvedParentCustomToolId) ||
           toolListIncludesIdentifier(sessionToolIds, approvedParentCustomToolId));
 
+      // The chat composer uses p1_chat.queue_message as a hidden transport even when
+      // p1_chat is intentionally not exposed to the agent/model. Requiring it in the
+      // agent's tool allowlist makes barge-in fail for restricted agents such as team
+      // managers. Keep this bypass limited to the exact user-authored UI envelope so a
+      // provider-originated tool call cannot gain p1_chat access this way.
+      const isUserComposerQueueTransport =
+        stableId === 'p1_chat' &&
+        args?.action === 'queue_message' &&
+        args?.__userInitiated === true &&
+        _meta?.source === 'user' &&
+        _meta?.hiddenFromConversation === true;
+
       // Check if tool is in agent's static configuration (bypass for root-agent and respond_to_user tool)
       const hasStaticAccess =
         toolListIncludesIdentifier(agenttoolIds, stableId) ||
         toolListIncludesIdentifier(sessionToolIds, stableId) ||
         hasApprovedParentCustomTool ||
+        isUserComposerQueueTransport ||
         agentId === ROOT_AGENT_ID ||
         isFinalizationTool(stableId);
 
