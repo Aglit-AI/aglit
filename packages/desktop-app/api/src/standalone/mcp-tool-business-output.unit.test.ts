@@ -68,7 +68,7 @@ describe('model-facing MCP business output', () => {
     expect(JSON.stringify(result.content)).not.toContain('p1_system');
   });
 
-  it('keeps agent coordination in _meta instead of native content', () => {
+  it('keeps agent coordination attributed and model-visible in native content', () => {
     const result = normalizeMcpBusinessOutput({
       content: [
         { type: 'text', text: 'Tool skipped\nA new message arrived before this tool started.' },
@@ -83,6 +83,10 @@ describe('model-facing MCP business output', () => {
     expect(result.structuredContent).toBeUndefined();
     expect(result.content).toEqual([
       { type: 'text', text: 'Tool skipped\nA new message arrived before this tool started.' },
+      {
+        type: 'text',
+        text: '[AGENT COORDINATION]\nOwner deploy-20260916-072325 PID 78506',
+      },
     ]);
     expect(result._meta?.x_aglit_agent_messages).toEqual([
       'Owner deploy-20260916-072325 PID 78506',
