@@ -1,4 +1,7 @@
-import { withMessageSenderContext } from '../chat/message-sender-context';
+import {
+  createAuthenticatedUserAuthor,
+  withMessageSenderContext,
+} from '../chat/message-sender-context';
 import * as crypto from 'crypto';
 import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import type { Request, Response } from 'express';
@@ -2662,9 +2665,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         taskRunIdentity: requestBodyTaskRunIdentity,
       } = req.body ?? {};
       const authenticatedSenderEmail = (req as any).remoteUser?.email ?? (req as any).userEmail;
+      const authenticatedUserAuthor = createAuthenticatedUserAuthor(authenticatedSenderEmail);
       const attributeHumanMessage = (message: string): string =>
-        !hidden && !suppressUserMessageLog && typeof authenticatedSenderEmail === 'string'
-          ? withMessageSenderContext(message, undefined, null, authenticatedSenderEmail)
+        !hidden && !suppressUserMessageLog && authenticatedUserAuthor
+          ? withMessageSenderContext(message, undefined, null, authenticatedUserAuthor.id)
           : message;
       const normalizedCodexResumeSessionId =
         typeof codexResumeSessionId === 'string' && codexResumeSessionId.trim().length > 0
@@ -2944,6 +2948,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             sourceDetail,
             messageId: userTurnId,
             clientMessageId: userTurnId,
+            ...(authenticatedUserAuthor ? { author: authenticatedUserAuthor } : {}),
           } as const;
           try {
             const chatHistoryService = container.resolve(ChatHistoryService);
@@ -3157,6 +3162,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                         source: 'waiting_user_reply',
                         messageId: userTurnId,
                         clientMessageId: userTurnId,
+                        ...(authenticatedUserAuthor ? { author: authenticatedUserAuthor } : {}),
                       },
                     });
                     emitEventToSession(sessionId, {
@@ -3171,6 +3177,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                           source: 'waiting_user_reply',
                           messageId: userTurnId,
                           clientMessageId: userTurnId,
+                          ...(authenticatedUserAuthor ? { author: authenticatedUserAuthor } : {}),
                         },
                       },
                     });
@@ -5677,6 +5684,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           metadata: {
             messageId: userTurnId,
             clientMessageId: userTurnId,
+            ...(authenticatedUserAuthor ? { author: authenticatedUserAuthor } : {}),
             provider: selectedProviderForSession ?? effectiveProviderForAgent,
             mode: 'one-shot',
             ...((selectedModelForSession ?? effectiveModelForAgent)
