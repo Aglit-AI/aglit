@@ -687,9 +687,6 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
       value: 'darwin',
     });
     const isChromeInstalledSpy = jest.spyOn(service, 'isChromeInstalled').mockResolvedValue(true);
-    const resolveExtensionSpy = jest
-      .spyOn(service, 'resolveBundledExtensionPathForBootstrap')
-      .mockReturnValue('/tmp/Aglit AI/chrome-extension');
     jest
       .spyOn(service, 'resolveOwnedChromeProfilePath')
       .mockReturnValue('/tmp/Aglit AI/controlled-chrome');
@@ -712,14 +709,12 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
 
     expect(result).toBe(true);
     expect(isChromeInstalledSpy).toHaveBeenCalled();
-    expect(resolveExtensionSpy).toHaveBeenCalled();
     expect(spawnSpy).toHaveBeenCalledWith(
       '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
       expect.arrayContaining([
         '--user-data-dir=/tmp/Aglit AI/controlled-chrome',
         '--remote-debugging-address=127.0.0.1',
         '--remote-debugging-port=0',
-        '--load-extension=/tmp/Aglit AI/chrome-extension',
       ]),
       expect.any(Object)
     );
@@ -781,19 +776,25 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     expect(spawnSpy).not.toHaveBeenCalled();
   });
 
-  it('fails closed without launching when no prepared extension bundle exists', async () => {
+  it('does not require a prepared extension bundle to launch controlled Chrome', async () => {
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     jest.spyOn(service, 'isChromeInstalled').mockResolvedValue(true);
     jest.spyOn(service, 'resolveBundledExtensionPathForBootstrap').mockReturnValue(null);
-    const spawnSpy = jest.spyOn(service, 'spawnOwnedChrome');
+    jest
+      .spyOn(service, 'resolveOwnedChromeProfilePath')
+      .mockReturnValue('/tmp/Aglit AI/controlled-chrome');
+    jest.spyOn(service, 'isOwnedChromeProcessRunning').mockResolvedValue(false);
+    const spawnSpy = jest.spyOn(service, 'spawnOwnedChrome').mockReturnValue({
+      unref: jest.fn(),
+    });
 
     const result = await service.bootstrapChromeWindowForExtension(
       'open-tab-unavailable',
       'https://app.aglit.ai/'
     );
 
-    expect(result).toBe(false);
-    expect(spawnSpy).not.toHaveBeenCalled();
+    expect(result).toBe(true);
+    expect(spawnSpy).toHaveBeenCalled();
   });
 
   it('rejects Playwright-managed Chromium symlink targets as Linux Chrome candidates', () => {
@@ -1173,7 +1174,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
         type: 'captureScreenshot',
         tabId: 42,
       }),
-      5000
+      6000
     );
     expect(firstResult).toEqual(
       expect.objectContaining({
@@ -1275,7 +1276,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
         type: 'captureScreenshot',
         tabId: 77,
       }),
-      5000
+      6000
     );
   });
 

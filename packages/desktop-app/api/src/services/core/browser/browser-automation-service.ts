@@ -2060,10 +2060,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         skipAvailabilityCheck: true,
       });
       if (!result.success) {
-        console.warn(
-          `[BrowserAutomationService] Failed to apply Chrome extension network policy for tab ${tabId}:`,
-          result.error || 'unknown error'
-        );
+        throw new Error(result.error || `Failed to apply browser network policy for tab ${tabId}`);
       }
       return;
     }
@@ -2714,12 +2711,17 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       payload = { url: navigation.url ?? url, title: navigation.title ?? '' };
       tabId = navigation.tabId ?? targetTabId;
     }
-    await this.applyChromeExtensionNetworkPolicy(tabId, allowedOrigins).catch(error => {
-      console.warn(
-        '[BrowserAutomationService] Failed to apply Chrome extension network policy:',
-        error instanceof Error ? error.message : String(error)
-      );
-    });
+    try {
+      await this.applyChromeExtensionNetworkPolicy(tabId, allowedOrigins);
+    } catch (error) {
+      return {
+        success: false,
+        sessionId,
+        error: error instanceof Error ? error.message : String(error),
+        url,
+        title: '',
+      };
+    }
 
     if (isFileUrl && typeof payload.url === 'string' && !payload.url.startsWith('file://')) {
       return {

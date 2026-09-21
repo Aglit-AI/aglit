@@ -63,18 +63,43 @@ const LINUX_CHROME_EXECUTABLE_CANDIDATES = [
 const LINUX_CHROMIUM_SNAP_COMMON_ROOT = path.join(os.homedir(), 'snap', 'chromium', 'common');
 const OWNED_CHROME_PROFILE_RELATIVE_PATH = path.join('browser', 'controlled-chrome');
 
-export const buildOwnedChromeBootstrapArgs = (options: {
-  profilePath: string;
-  extensionPath: string;
-}): string[] => [
+export const buildOwnedChromeBootstrapArgs = (options: { profilePath: string }): string[] => [
   `--user-data-dir=${options.profilePath}`,
   '--remote-debugging-address=127.0.0.1',
   '--remote-debugging-port=0',
-  `--load-extension=${options.extensionPath}`,
   '--no-first-run',
   '--no-default-browser-check',
   'about:blank',
 ];
+
+type OwnedChromeCdpTarget = {
+  id: string;
+  type: string;
+  title?: string;
+  url?: string;
+  webSocketDebuggerUrl?: string;
+};
+
+const OWNED_CHROME_CDP_MESSAGE_TYPES = new Set([
+  'ping',
+  'status',
+  'listTabs',
+  'openTab',
+  'navigateTab',
+  'closeTab',
+  'switchTab',
+  'getPageInfo',
+  'executeScript',
+  'evalRuntime',
+  'captureScreenshot',
+  'dispatchMouseClick',
+  'dispatchMouseWheel',
+  'insertText',
+  'dispatchKeyEvent',
+  'sendDebuggerCommand',
+  'setFileInputFiles',
+  'setNetworkPolicy',
+]);
 
 const shellSingleQuote = (value: string): string => `'${value.replace(/'/g, `'"'"'`)}'`;
 
@@ -307,6 +332,8 @@ export class ChromeExtensionService {
   private lastNativeHostPortCanonicalizationCheckMs = 0;
   private readonly nativeHostPortCanonicalizationIntervalMs = 5000;
   private chromeWindowBootstrapInFlight: Promise<boolean> | null = null;
+  private readonly ownedChromeTargetIdByTabId = new Map<number, string>();
+  private readonly ownedChromeTabIdByTargetId = new Map<string, number>();
   private readonly nativeMessageMaxAttempts = 2;
   private readonly nativeMessageRetryBaseBackoffMs = 250;
   // Keep the default below the tool soft-timeout. Title/href probes after every
@@ -594,6 +621,445 @@ export class ChromeExtensionService {
     return spawn(command, args, options);
   }
 
+  private readOwnedChromeDebuggingPort(): number | null {
+    try {
+      const portFile = path.join(this.resolveOwnedChromeProfilePath(), 'DevToolsActivePort');
+      const firstLine = fs.readFileSync(portFile, 'utf8').split(/\r?\n/, 1)[0]?.trim();
+      const port = Number(firstLine);
+      return Number.isSafeInteger(port) && port > 0 && port <= 65535 ? port : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchOwnedChromeCdpJson<T>(pathname: string): Promise<T | null> {
+    const port = this.readOwnedChromeDebuggingPort();
+    if (port === null) return null;
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}${pathname}`);
+      if (!response.ok) return null;
+      return (await response.json()) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  private async isOwnedChromeCdpAvailable(): Promise<boolean> {
+    const version = await this.fetchOwnedChromeCdpJson<{ webSocketDebuggerUrl?: string }>(
+      '/json/version'
+    );
+    return typeof version?.webSocketDebuggerUrl === 'string';
+  }
+
+  private ownedChromeTabIdForTarget(targetId: string): number {
+    const existing = this.ownedChromeTabIdByTargetId.get(targetId);
+    if (existing !== undefined) return existing;
+
+    const digest = crypto.createHash('sha256').update(targetId).digest();
+    let tabId = digest.readUInt32BE(0) & 0x7fffffff;
+    if (tabId === 0) tabId = 1;
+    while (
+      this.ownedChromeTargetIdByTabId.has(tabId) &&
+      this.ownedChromeTargetIdByTabId.get(tabId) !== targetId
+    ) {
+      tabId = tabId === 0x7fffffff ? 1 : tabId + 1;
+    }
+    this.ownedChromeTargetIdByTabId.set(tabId, targetId);
+    this.ownedChromeTabIdByTargetId.set(targetId, tabId);
+    return tabId;
+  }
+
+  private async listOwnedChromeCdpTargets(): Promise<OwnedChromeCdpTarget[]> {
+    const targets = await this.fetchOwnedChromeCdpJson<OwnedChromeCdpTarget[]>('/json/list');
+    const pages = Array.isArray(targets)
+      ? targets.filter(target => target?.type === 'page' && target.webSocketDebuggerUrl)
+      : [];
+    const liveTargetIds = new Set(pages.map(target => target.id));
+    for (const [targetId, tabId] of this.ownedChromeTabIdByTargetId) {
+      if (!liveTargetIds.has(targetId)) {
+        this.ownedChromeTabIdByTargetId.delete(targetId);
+        this.ownedChromeTargetIdByTabId.delete(tabId);
+      }
+    }
+    for (const target of pages) this.ownedChromeTabIdForTarget(target.id);
+    return pages;
+  }
+
+  private async resolveOwnedChromeCdpTarget(tabId?: number): Promise<OwnedChromeCdpTarget | null> {
+    const targets = await this.listOwnedChromeCdpTargets();
+    if (typeof tabId !== 'number') return targets[0] ?? null;
+    const targetId = this.ownedChromeTargetIdByTabId.get(tabId);
+    return targetId ? (targets.find(target => target.id === targetId) ?? null) : null;
+  }
+
+  private async callOwnedChromeCdp(
+    webSocketDebuggerUrl: string,
+    method: string,
+    params: Record<string, unknown> = {},
+    timeoutMs = 10000
+  ): Promise<any> {
+    return await new Promise((resolve, reject) => {
+      const socket = new WebSocket(webSocketDebuggerUrl);
+      const requestId = 1;
+      let settled = false;
+      const finish = (callback: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          socket.close();
+        } catch {
+          // Ignore close races after a terminal CDP result.
+        }
+        callback();
+      };
+      const timer = setTimeout(
+        () => finish(() => reject(new Error(`CDP command timed out: ${method}`))),
+        Math.max(1000, timeoutMs)
+      );
+      socket.onopen = () => {
+        socket.send(JSON.stringify({ id: requestId, method, params }));
+      };
+      socket.onmessage = event => {
+        try {
+          const payload = JSON.parse(String(event.data));
+          if (payload?.id !== requestId) return;
+          if (payload.error) {
+            finish(() =>
+              reject(new Error(payload.error.message || `CDP command failed: ${method}`))
+            );
+            return;
+          }
+          finish(() => resolve(payload.result ?? {}));
+        } catch (error) {
+          finish(() => reject(error instanceof Error ? error : new Error(String(error))));
+        }
+      };
+      socket.onerror = () => finish(() => reject(new Error(`CDP connection failed: ${method}`)));
+    });
+  }
+
+  private async callOwnedChromeBrowserCdp(
+    method: string,
+    params: Record<string, unknown> = {},
+    timeoutMs = 10000
+  ): Promise<any> {
+    const version = await this.fetchOwnedChromeCdpJson<{ webSocketDebuggerUrl?: string }>(
+      '/json/version'
+    );
+    if (!version?.webSocketDebuggerUrl) throw new Error('Owned Chrome CDP endpoint is unavailable');
+    return await this.callOwnedChromeCdp(version.webSocketDebuggerUrl, method, params, timeoutMs);
+  }
+
+  private async waitForOwnedChromeTarget(
+    targetId: string,
+    timeoutMs: number
+  ): Promise<OwnedChromeCdpTarget | null> {
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    let lastTarget: OwnedChromeCdpTarget | null = null;
+    while (Date.now() <= deadline) {
+      const target = (await this.listOwnedChromeCdpTargets()).find(item => item.id === targetId);
+      lastTarget = target ?? null;
+      if (target && target.url && target.url !== 'about:blank') return target;
+      if (Date.now() >= deadline) break;
+      await this.sleep(100);
+    }
+    return lastTarget;
+  }
+
+  private async sendOwnedChromeCdpMessage(message: any, timeoutMs: number): Promise<any> {
+    const type = typeof message?.type === 'string' ? message.type : '';
+    if (type === 'ping' || type === 'status') {
+      return { ok: true, connected: true, transport: 'cdp' };
+    }
+
+    if (type === 'listTabs') {
+      const targets = await this.listOwnedChromeCdpTargets();
+      const tabs = await Promise.all(
+        targets.map(async (target, index) => {
+          let windowId: number | undefined;
+          let active = index === 0;
+          try {
+            const windowResult = await this.callOwnedChromeBrowserCdp(
+              'Browser.getWindowForTarget',
+              { targetId: target.id },
+              timeoutMs
+            );
+            if (typeof windowResult?.windowId === 'number') windowId = windowResult.windowId;
+            if (target.webSocketDebuggerUrl) {
+              const visibility = await this.callOwnedChromeCdp(
+                target.webSocketDebuggerUrl,
+                'Runtime.evaluate',
+                { expression: 'document.visibilityState', returnByValue: true },
+                Math.min(timeoutMs, 2000)
+              );
+              active = visibility?.result?.value === 'visible';
+            }
+          } catch {
+            // Target metadata remains useful when window or visibility probing races a close.
+          }
+          return {
+            id: this.ownedChromeTabIdForTarget(target.id),
+            index,
+            url: target.url,
+            title: target.title,
+            active,
+            windowId,
+          };
+        })
+      );
+      return { ok: true, tabs };
+    }
+
+    if (type === 'openTab') {
+      const requestedUrl =
+        typeof message.url === 'string' && message.url ? message.url : 'about:blank';
+      const created = await this.callOwnedChromeBrowserCdp(
+        'Target.createTarget',
+        {
+          url: 'about:blank',
+          newWindow: false,
+          background: message.active === false,
+        },
+        timeoutMs
+      );
+      if (typeof created?.targetId !== 'string') {
+        return { ok: false, error: 'Chrome did not return a target id' };
+      }
+      const tabId = this.ownedChromeTabIdForTarget(created.targetId);
+      if (requestedUrl !== 'about:blank') {
+        const createdTarget = await this.resolveOwnedChromeCdpTarget(tabId);
+        if (!createdTarget?.webSocketDebuggerUrl) {
+          return { ok: false, error: 'Created Chrome tab is unavailable' };
+        }
+        await this.callOwnedChromeCdp(
+          createdTarget.webSocketDebuggerUrl,
+          'Page.navigate',
+          { url: requestedUrl },
+          timeoutMs
+        );
+      }
+      if (message.waitForLoad === true) {
+        await this.waitForOwnedChromeTarget(
+          created.targetId,
+          Number(message.timeoutMs) || timeoutMs
+        );
+      }
+      return { ok: true, tabId };
+    }
+
+    const target = await this.resolveOwnedChromeCdpTarget(message?.tabId);
+    if (!target?.webSocketDebuggerUrl) {
+      return { ok: false, error: 'Chrome tab is unavailable' };
+    }
+    const tabId = this.ownedChromeTabIdForTarget(target.id);
+
+    if (type === 'navigateTab') {
+      if (typeof message.url !== 'string' || !message.url) {
+        return { ok: false, error: 'Navigation URL is required' };
+      }
+      await this.callOwnedChromeCdp(
+        target.webSocketDebuggerUrl,
+        'Page.navigate',
+        { url: message.url },
+        timeoutMs
+      );
+      const refreshed =
+        message.waitForLoad === true
+          ? await this.waitForOwnedChromeTarget(target.id, Number(message.timeoutMs) || timeoutMs)
+          : null;
+      return {
+        ok: true,
+        tabId,
+        url: refreshed?.url ?? message.url,
+        title: refreshed?.title,
+      };
+    }
+
+    if (type === 'closeTab') {
+      await this.callOwnedChromeBrowserCdp(
+        'Target.closeTarget',
+        { targetId: target.id },
+        timeoutMs
+      );
+      return { ok: true, tabId };
+    }
+
+    if (type === 'switchTab') {
+      await this.callOwnedChromeBrowserCdp(
+        'Target.activateTarget',
+        { targetId: target.id },
+        timeoutMs
+      );
+      return { ok: true, tabId };
+    }
+
+    if (type === 'getPageInfo') {
+      return { ok: true, tabId, title: target.title, url: target.url };
+    }
+
+    if (type === 'executeScript' || type === 'evalRuntime') {
+      const expression = type === 'executeScript' ? message.code : message.expression;
+      const runtimeResult = await this.callOwnedChromeCdp(
+        target.webSocketDebuggerUrl,
+        'Runtime.evaluate',
+        {
+          expression: String(expression ?? ''),
+          awaitPromise: true,
+          returnByValue: true,
+          allowUnsafeEvalBlockedByCSP: true,
+        },
+        Number(message.timeoutMs) || timeoutMs
+      );
+      if (type === 'evalRuntime') return { ok: true, tabId, result: runtimeResult };
+      if (runtimeResult?.exceptionDetails) {
+        return {
+          ok: false,
+          tabId,
+          error:
+            runtimeResult.exceptionDetails.exception?.description ||
+            runtimeResult.exceptionDetails.text ||
+            'Runtime evaluation failed',
+        };
+      }
+      return {
+        ok: true,
+        tabId,
+        result: runtimeResult?.result?.value ?? runtimeResult?.result?.unserializableValue ?? null,
+      };
+    }
+
+    if (type === 'captureScreenshot') {
+      const result = await this.callOwnedChromeCdp(
+        target.webSocketDebuggerUrl,
+        'Page.captureScreenshot',
+        { format: 'png', fromSurface: true },
+        timeoutMs
+      );
+      return result?.data
+        ? { ok: true, tabId, dataUrl: `data:image/png;base64,${result.data}` }
+        : { ok: false, error: 'Chrome returned no screenshot data' };
+    }
+
+    if (type === 'dispatchMouseClick') {
+      const base = {
+        x: Number(message.x) || 0,
+        y: Number(message.y) || 0,
+        button: message.button || 'left',
+        clickCount: Number(message.clickCount) || 1,
+      };
+      await this.callOwnedChromeCdp(
+        target.webSocketDebuggerUrl,
+        'Input.dispatchMouseEvent',
+        { ...base, type: 'mousePressed' },
+        timeoutMs
+      );
+      await this.callOwnedChromeCdp(
+        target.webSocketDebuggerUrl,
+        'Input.dispatchMouseEvent',
+        { ...base, type: 'mouseReleased' },
+        timeoutMs
+      );
+      return { ok: true, tabId };
+    }
+
+    if (type === 'dispatchMouseWheel') {
+      await this.callOwnedChromeCdp(
+        target.webSocketDebuggerUrl,
+        'Input.dispatchMouseEvent',
+        {
+          type: 'mouseWheel',
+          x: Number(message.x) || 0,
+          y: Number(message.y) || 0,
+          deltaX: Number(message.deltaX) || 0,
+          deltaY: Number(message.deltaY) || 0,
+        },
+        timeoutMs
+      );
+      return { ok: true, tabId };
+    }
+
+    if (type === 'insertText') {
+      await this.callOwnedChromeCdp(
+        target.webSocketDebuggerUrl,
+        'Input.insertText',
+        { text: String(message.text ?? '') },
+        timeoutMs
+      );
+      return { ok: true, tabId };
+    }
+
+    if (type === 'dispatchKeyEvent') {
+      const params = {
+        type: message.keyEventType || 'keyDown',
+        key: message.key,
+        code: message.code,
+        text: message.text,
+        windowsVirtualKeyCode: message.windowsVirtualKeyCode,
+        nativeVirtualKeyCode: message.nativeVirtualKeyCode,
+        modifiers: message.modifiers,
+        commands: message.commands,
+      };
+      await this.callOwnedChromeCdp(
+        target.webSocketDebuggerUrl,
+        'Input.dispatchKeyEvent',
+        Object.fromEntries(Object.entries(params).filter(([, value]) => value !== undefined)),
+        timeoutMs
+      );
+      return { ok: true, tabId };
+    }
+
+    if (type === 'sendDebuggerCommand') {
+      const result = await this.callOwnedChromeCdp(
+        target.webSocketDebuggerUrl,
+        String(message.method ?? ''),
+        message.params && typeof message.params === 'object' ? message.params : {},
+        timeoutMs
+      );
+      return { ok: true, tabId, result };
+    }
+
+    if (type === 'setFileInputFiles') {
+      const document = await this.callOwnedChromeCdp(
+        target.webSocketDebuggerUrl,
+        'DOM.getDocument',
+        {},
+        timeoutMs
+      );
+      const node = await this.callOwnedChromeCdp(
+        target.webSocketDebuggerUrl,
+        'DOM.querySelector',
+        { nodeId: document?.root?.nodeId, selector: String(message.selector) },
+        timeoutMs
+      );
+      if (!node?.nodeId) return { ok: false, error: 'File input was not found' };
+      await this.callOwnedChromeCdp(
+        target.webSocketDebuggerUrl,
+        'DOM.setFileInputFiles',
+        { nodeId: node.nodeId, files: message.filePaths },
+        timeoutMs
+      );
+      return {
+        ok: true,
+        tabId,
+        selector: message.selector,
+        fileCount: Array.isArray(message.filePaths) ? message.filePaths.length : 0,
+      };
+    }
+
+    if (type === 'setNetworkPolicy') {
+      const allowedOrigins = Array.isArray(message.allowedOrigins) ? message.allowedOrigins : [];
+      return allowedOrigins.length === 0
+        ? { ok: true, tabId, allowedOrigins, active: false }
+        : {
+            ok: false,
+            error: 'Restricted network policies require persistent CDP interception',
+          };
+    }
+
+    return { ok: false, error: `Unsupported direct Chrome command: ${type || 'unknown'}` };
+  }
+
   private async isOwnedChromeProcessRunning(profilePath: string): Promise<boolean> {
     try {
       if (process.platform === 'win32') {
@@ -645,13 +1111,6 @@ export class ChromeExtensionService {
       return false;
     }
 
-    const bundledExtensionPath = this.resolveBundledExtensionPathForBootstrap();
-    if (!bundledExtensionPath) {
-      console.warn(
-        `⚠️ [ChromeExtensionService] Refusing controlled Chrome bootstrap without a prepared extension bundle (${reason})`
-      );
-      return false;
-    }
     const profilePath = this.resolveOwnedChromeProfilePath();
     if (await this.isOwnedChromeProcessRunning(profilePath)) {
       console.warn(
@@ -666,7 +1125,6 @@ export class ChromeExtensionService {
     this.lastChromeWindowBootstrapAttemptMs = now;
     const launchArgs = buildOwnedChromeBootstrapArgs({
       profilePath,
-      extensionPath: bundledExtensionPath,
     });
 
     try {
@@ -1058,6 +1516,9 @@ export class ChromeExtensionService {
   }
 
   private async ensureAvailable(options?: ExtensionAvailabilityOptions): Promise<boolean> {
+    if (await this.isOwnedChromeCdpAvailable()) {
+      return true;
+    }
     if (options?.skipAvailabilityCheck) {
       return true;
     }
@@ -1070,8 +1531,11 @@ export class ChromeExtensionService {
   ): Promise<boolean> {
     let available = await this.ensureAvailable(options);
     if (options?.skipAvailabilityCheck) {
-      const connectedPort = await this.discoverConnectedNativeHostPort().catch(() => null);
-      available = connectedPort !== null;
+      available = await this.isOwnedChromeCdpAvailable();
+      if (!available) {
+        const connectedPort = await this.discoverConnectedNativeHostPort().catch(() => null);
+        available = connectedPort !== null;
+      }
     }
     if (!available && options?.allowWindowBootstrap !== false) {
       const bootstrapped = await this.bootstrapChromeWindowForExtension(
@@ -1079,10 +1543,11 @@ export class ChromeExtensionService {
         url
       );
       if (bootstrapped) {
-        this.refreshAvailability();
-        available = await this.isExtensionAvailable();
+        for (let attempt = 0; attempt < 20 && !available; attempt += 1) {
+          await this.sleep(100);
+          available = await this.isOwnedChromeCdpAvailable();
+        }
         if (!available) {
-          await this.ensureNativeHostInstalled('open-tab-post-bootstrap-extension-refresh');
           this.refreshAvailability();
           available = await this.isExtensionAvailable();
         }
@@ -1717,6 +2182,12 @@ export class ChromeExtensionService {
     attempt: number = 0
   ): Promise<any> {
     const outboundMessage = this.ensureNativeMessageRequestIdentity(message);
+    if (await this.isOwnedChromeCdpAvailable()) {
+      return await this.sendOwnedChromeCdpMessage(outboundMessage, timeoutMs);
+    }
+    if (OWNED_CHROME_CDP_MESSAGE_TYPES.has(String(outboundMessage?.type ?? ''))) {
+      throw new Error('Aglit-owned Chrome debugging endpoint is unavailable');
+    }
     let port = await this.resolveNativeHostPort();
     if (port === null) {
       port = await this.recoverNativeHostPort('native-host-port-unresolved', outboundMessage);
