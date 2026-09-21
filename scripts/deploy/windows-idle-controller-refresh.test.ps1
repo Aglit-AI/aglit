@@ -141,13 +141,15 @@ try {
     return $script:status
   }
   $allowDisruptiveCutover = $false
-  $script:events = @()
-  $rejected = $false
-  try { Refresh-ManagedWindowsIdleController -CandidateExe $candidateExe -CandidateBuild $build -Expected (New-Status) -Headers @{} | Out-Null } catch {
-    $rejected = $_.Exception.Message -like '*stable SDK preserved*'
+  [IO.File]::WriteAllText($runnerPath,$runnerText)
+  $script:status=New-Status; $script:status.supervisor.process.appPath=$oldExe
+  $script:events=@();$script:badGeneration='';$script:injectFailure=$false;$script:readyPublisherRace=$false;$script:injectRace=$false
+  $expectedController = $script:status | ConvertTo-Json -Depth 10 | ConvertFrom-Json
+  Refresh-ManagedWindowsIdleController -CandidateExe $candidateExe -CandidateBuild $build -Expected $expectedController -Headers @{} | Out-Null
+  if ($script:events -notcontains 'verify-new-fingerprint' -or $script:events -notcontains 'stop-100') {
+    throw 'Ordinary idle rollout did not perform the verified controller handoff'
   }
-  if (-not $rejected -or $script:events.Count -ne 0) { throw 'Ordinary rollout restarted the stable SDK owner' }
-  Write-Output 'PASS ordinary rollout rejects disruptive controller refresh before startup mutation'
+  Write-Output 'PASS ordinary rollout refreshes the controller only after exact idle proof'
   $allowDisruptiveCutover = $true
   foreach ($scenario in @('success','candidate-failure','new-work-before-stop','ready-publisher-blocks-rollback','artifact-corrupt')) {
     [IO.File]::WriteAllText($runnerPath,$runnerText)

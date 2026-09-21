@@ -1241,9 +1241,11 @@ try {
     if ($candidateFingerprint -ceq $expectedFingerprint) { return $Expected }
     $preservingAdoption = Update-ManagedWindowsControllerService -CandidateExe $CandidateExe -CandidateBuild $CandidateBuild -Expected $Expected -Headers $Headers
     if ($null -ne $preservingAdoption) { return $preservingAdoption }
-    if (-not $allowDisruptiveCutover) {
-      throw 'Windows controller update requires a disruptive restart; stable SDK preserved. Use the explicit maintenance flag only when an SDK interruption is authorized.'
-    }
+    # A controller handoff is safe without a maintenance flag only after the
+    # transaction below proves every generation is idle, there are no session
+    # pins, tasks, provider calls or WebRTC peers, and the publisher is not
+    # serving. Recheck that proof immediately before stopping the old owner so a
+    # deploy can never turn an active session into collateral damage.
     $artifactRoot = Join-Path (Split-Path -Parent $CandidateExe) 'resources\app.asar.unpacked\dist-electron\desktop-app'
     foreach ($artifact in @('electron/runtime-supervisor.js', 'electron/runtime-generation-supervisor.js', 'api/src/services/core/sqlite-storage-worker.cjs', 'api/src/services/core/sqlite-task-list-index.cjs', 'electron/persistent-desktop-publisher.html', 'electron/persistent-desktop-publisher-preload.js', 'electron/persistent-desktop-publisher-renderer.js')) {
       $record = @($CandidateBuild.files | Where-Object { $_.path -ceq $artifact })
