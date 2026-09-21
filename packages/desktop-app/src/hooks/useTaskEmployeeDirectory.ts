@@ -34,7 +34,7 @@ export const taskDirectoryFromResponse = (response: P1EmployeeListOutput) => ({
 async function loadDirectory(scope: TaskCollectionScope) {
   const result = await executeTool({
     toolName: 'p1_employee',
-    args: { action: 'list', workspace_id: scope.workspaceId },
+    args: { action: 'list' },
     ...scope,
     persistExecution: false,
     x_aglit_ai_tool_reason: 'Load task employees',
