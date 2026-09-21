@@ -1371,7 +1371,11 @@ try {
       try {
         $temporaryAccountsPath = "$managedAccountsPath.$PID.tmp"
         [System.IO.File]::WriteAllBytes($temporaryAccountsPath, $managedAccountsBytes)
-        Copy-Item -LiteralPath $temporaryAccountsPath -Destination $managedAccountsPath -Force
+        # Use the .NET copy API so a locked live file is handled entirely by this
+        # retry loop. Copy-Item records its caught access error on the remoting
+        # job's error stream, which makes the host's Receive-Job -ErrorAction Stop
+        # abort an otherwise recoverable noninterrupting rollout.
+        [System.IO.File]::Copy($temporaryAccountsPath, $managedAccountsPath, $true)
         Remove-Item -LiteralPath $temporaryAccountsPath -Force -ErrorAction SilentlyContinue
         $wroteAccounts = $true
         break
@@ -1513,11 +1517,29 @@ requires_openai_auth = false
     $signerListener = Get-NetTCPConnection -LocalPort 49281 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($signerListener) {
       $signerReady = $false
+      $legacySignerReady = $false
       try {
         $preflight = Invoke-WebRequest -UseBasicParsing -Method POST -Uri 'http://127.0.0.1:49281/backend-api/codex/preflight' -ContentType 'application/json' -Body '{}' -TimeoutSec 15
         $signerReady = $preflight.StatusCode -eq 204 -and $preflight.Headers['x-aglit-model-gateway-preflight'] -eq 'ready'
       } catch {}
       if (-not $signerReady) {
+        try {
+          $legacySignerHealth = Invoke-RestMethod -Uri 'http://127.0.0.1:49281/health' -TimeoutSec 5
+          $legacySignerTarget = [uri]([string]$legacySignerHealth.targetBaseUrl)
+          $legacySignerReady = $legacySignerHealth.ok -eq $true -and
+            $legacySignerTarget.Scheme -eq 'https' -and
+            $legacySignerTarget.Host -eq 'app.aglit.ai' -and
+            $legacySignerTarget.IsDefaultPort -and
+            [string]::IsNullOrWhiteSpace($legacySignerTarget.UserInfo) -and
+            ($legacySignerTarget.AbsolutePath -eq '/' -or [string]::IsNullOrWhiteSpace($legacySignerTarget.AbsolutePath)) -and
+            [string]::IsNullOrWhiteSpace($legacySignerTarget.Query) -and
+            [string]::IsNullOrWhiteSpace($legacySignerTarget.Fragment)
+        } catch {}
+        if ($legacySignerReady) {
+          Write-Warning 'Preserving a healthy legacy signed proxy during this noninterrupting desktop rollout; the new proxy remains staged for a later idle handoff.'
+        }
+      }
+      if (-not $signerReady -and -not $legacySignerReady) {
         if (-not $allowDisruptiveCutover) {
           throw 'Managed model gateway preflight failed; preserve the running signer until an authorized maintenance migration.'
         }
