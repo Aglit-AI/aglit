@@ -35,6 +35,7 @@ import {
 } from './canonical-employee-task';
 import { assertEmployeeTaskCreationIdentity } from './employee-task-result';
 import { readSessionConfig } from '../chat/chat-history-service';
+import { patchSessionConfigFile } from '../chat/session-config-utils';
 import {
   continuationLabel,
   findRecentDuplicateCreation,
@@ -765,9 +766,27 @@ export async function executeEmployeeTaskOperation(
       updatedAt: new Date().toISOString(),
     };
   } else if (args.action === 'create') {
-    const callerConfig = readSessionConfig(
-      path.join(storage.userDataPath, 'agents', context.agentId, 'sessions', context.sessionId)
+    const callerSessionPath = path.join(
+      storage.userDataPath,
+      'agents',
+      context.agentId,
+      'sessions',
+      context.sessionId
     );
+    const callerConfig = readSessionConfig(callerSessionPath);
+    const legacyManagerTaskId =
+      typeof callerConfig?.taskId === 'string' ? callerConfig.taskId.trim() : '';
+    if (legacyManagerTaskId) {
+      const taskService = container.resolve(TaskService);
+      const legacyManagerTask = await taskService.resolveTaskBySessionId(context.sessionId);
+      if (legacyManagerTask?.id === legacyManagerTaskId) {
+        await taskService.updateTask(legacyManagerTask.id, { chatSessionId: null });
+      }
+      await patchSessionConfigFile(
+        path.join(callerSessionPath, 'session-config.json'),
+        () => ({ taskId: undefined, task_id: undefined })
+      );
+    }
     const requester =
       callerConfig?.remoteAuth?.userEmail ??
       callerConfig?.requestedByEmail;

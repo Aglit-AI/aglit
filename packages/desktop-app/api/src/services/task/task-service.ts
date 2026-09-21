@@ -1453,12 +1453,6 @@ export class TaskService {
     const workspaceId =
       toTrimmedString(options?.workspaceId) ?? getTaskWorkspaceId(task) ?? undefined;
 
-    // An execution replica uses the manager's ticket; never allocate or repair one locally.
-    if (task.delegatedExecution?.role === 'employee') {
-      if (!existingTicketId || !resolvedExistingTicketNumber)
-        throw new Error('Manager ticket is missing');
-      return { ...task, ticketId: existingTicketId, ticketNumber: resolvedExistingTicketNumber };
-    }
     if (existingTicketId && resolvedExistingTicketNumber) {
       if (workspaceId) {
         const expectedPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(workspaceId);

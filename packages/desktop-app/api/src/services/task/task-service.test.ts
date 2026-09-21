@@ -181,6 +181,35 @@ describe('TaskService email trigger runtime state', () => {
     jest.restoreAllMocks();
   });
 
+  it('lets an authenticated employee task allocate its canonical ticket', async () => {
+    const taskId = `et-${'a'.repeat(40)}`;
+    const task = await taskService.createTask(
+      {
+        name: 'Initialize delegated work',
+        workspaceId: 'ws_aglit',
+        status: 'draft',
+      } as any,
+      {
+        taskId,
+        delegatedExecution: {
+          role: 'employee',
+          managerEmployeeId: 'manager-employee',
+          managerDeviceId: 'manager-device',
+          managerAgentId: 'manager-agent',
+          employeeId: 'employee',
+          employeeDeviceId: 'employee-device',
+          employeeAgentId: 'employee-agent',
+          taskId,
+          originSessionId: 'manager-session',
+        },
+      }
+    );
+
+    expect(task.id).toBe(taskId);
+    expect(task.ticketId).toMatch(/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/);
+    expect(task.ticketNumber).toBeGreaterThan(0);
+  });
+
   it('persists task complexity, defaults low, and preserves it on unrelated updates', async () => {
     const task = await taskService.createTask({
       name: 'Bound an outcome',
