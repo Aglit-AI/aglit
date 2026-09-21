@@ -869,16 +869,33 @@ export class TaskTool extends BaseTool {
           );
         }
         if (task) {
-          if (action === 'create')
-            return this.createSuccessResult(
-              {
-                success: true,
-                action: 'create',
-                taskId: task.id,
-                task: materializeTaskForOutput(task),
-              },
-              `Existing delegated task: ${task.name}`
-            );
+          if (action === 'create') {
+            const runs = await this.taskService.listTaskRuns(task.id);
+            const existingRun = runs.find(entry => Boolean(entry.chatSessionId));
+            if (existingRun) {
+              return this.createSuccessResult(
+                {
+                  success: true,
+                  action: 'run',
+                  status: 'started',
+                  completionPending: true,
+                  taskId: task.id,
+                  runId: existingRun.id,
+                  sessionId: existingRun.chatSessionId,
+                  task: materializeTaskForOutput(task),
+                },
+                `Existing delegated task run: ${task.name}`
+              );
+            }
+            return await this.runDelegatedTaskAfterCreate(task, {
+              ...args,
+              action: 'run',
+              taskId: task.id,
+              focus: false,
+              workspaceId: delegation.workspaceId,
+              _employeeTaskDelegation: delegation,
+            });
+          }
           if (action === 'continue' || action === 'pause_until') {
             const runs = await this.taskService.listTaskRuns(task.id);
             const run = runs.find(
@@ -1406,6 +1423,14 @@ export class TaskTool extends BaseTool {
     const task = materializeTaskForOutput(
       await this.taskService.createTask(payload, trustedIdentity)
     );
+    if (args._employeeTaskDelegation) {
+      return await this.runDelegatedTaskAfterCreate(task, {
+        ...args,
+        action: 'run',
+        taskId: task.id,
+        focus: false,
+      });
+    }
     if (!args._employeeTaskDelegation)
       this.notifyTaskCreated(
         task,
@@ -1435,6 +1460,27 @@ export class TaskTool extends BaseTool {
         continuationGuidance ? `\n${continuationGuidance}` : ''
       }${scopeGuidance ? `\n${scopeGuidance}` : ''}`
     );
+  }
+
+  private async runDelegatedTaskAfterCreate(
+    task: Task,
+    args: TaskToolArgs
+  ): Promise<CallToolResult> {
+    const result = await this.runTask(args);
+    const outcome =
+      result._meta?.result &&
+      typeof result._meta.result === 'object' &&
+      !Array.isArray(result._meta.result)
+        ? (result._meta.result as Record<string, unknown>)
+        : {};
+    const persisted = (await this.taskService.getDelegatedTaskForExecution(task.id)) ?? task;
+    return {
+      ...result,
+      _meta: {
+        ...result._meta,
+        result: { ...outcome, task: materializeTaskForOutput(persisted) },
+      },
+    };
   }
 
   private notifyTaskCreated(task: Task, publicApiAccessToken?: string, toolReason?: string): void {

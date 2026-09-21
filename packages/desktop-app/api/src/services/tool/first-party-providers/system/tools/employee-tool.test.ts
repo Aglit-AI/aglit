@@ -59,6 +59,27 @@ it('atomically starts or queues a newly created employee task', async () => {
   );
 });
 
+it('does not send a second mutation when employee create already admitted a durable run', async () => {
+  const execute = executeEmployeeTaskOperation as jest.Mock;
+  execute.mockResolvedValueOnce({
+    content: [],
+    _meta: {
+      employeeTask: reference,
+      result: { action: 'run', status: 'started', runId: 'run-1', sessionId: 'employee-chat' },
+    },
+  });
+  jest.spyOn(container, 'resolve').mockReturnValue({
+    getDelegatedTaskForExecution: jest.fn().mockResolvedValue({ id: 'et-task' }),
+  } as any);
+
+  await new EmployeeTool().execute(
+    { action: 'create', employee_id: 'agle', name: 'Atomic employee launch' },
+    { id: 'atomic-create', agentId: 'manager', sessionId: 'manager-chat' } as any
+  );
+
+  expect(execute).toHaveBeenCalledTimes(1);
+});
+
 it('retries auto-run once when exact recovery proves the delegated task is still draft', async () => {
   const execute = executeEmployeeTaskOperation as jest.Mock;
   execute

@@ -55,6 +55,16 @@ const recoveredDraftHasNoRun = (result: CallToolResult): boolean => {
   );
 };
 
+const hasDurableRunAdmission = (result: CallToolResult): boolean => {
+  const outcome = result._meta?.result;
+  if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)) return false;
+  const record = outcome as Record<string, unknown>;
+  return (
+    record.action === 'run' &&
+    ['started', 'queued', 'waiting', 'paused'].includes(String(record.status ?? ''))
+  );
+};
+
 export class EmployeeTool extends BaseTool {
   get id(): string {
     return 'p1_employee';
@@ -109,16 +119,20 @@ export class EmployeeTool extends BaseTool {
       // A delegation is useful only once it owns a durable run/chat. Start it as part of the
       // create operation so capacity-blocked work still has one persistent conversation. Keep a
       // distinct deterministic execution id: create and run are independently replay-safe.
-      result = await executeEmployeeTaskOperation(
-        {
-          action: 'run',
-          employee_id: args.employee_id,
-          taskId: reference.delegation.employeeTaskId,
-          focus: false,
-        },
-        { ...context, id: `${context.id}:employee-auto-run` }
-      );
-      reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
+      // Current employees create and admit the task in one signed request. Retain the
+      // separate run for older deployed employees during a mixed-version rollout.
+      if (!hasDurableRunAdmission(result)) {
+        result = await executeEmployeeTaskOperation(
+          {
+            action: 'run',
+            employee_id: args.employee_id,
+            taskId: reference.delegation.employeeTaskId,
+            focus: false,
+          },
+          { ...context, id: `${context.id}:employee-auto-run` }
+        );
+        reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
+      }
       if (!result.isError && reference && recoveredDraftHasNoRun(result)) {
         // The exact recovery read proves the first launch did not allocate a run or session.
         // Retry once with a distinct signed execution id; never retry an admitted launch.

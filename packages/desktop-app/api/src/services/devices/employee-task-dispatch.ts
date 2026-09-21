@@ -1127,7 +1127,9 @@ export async function executeEmployeeTaskOperation(
     }
     if (reference.handoff && !result.isError) {
       const state = resolveEmployeeHandoffState(
-        String(args.action),
+        typeof (outcome as Record<string, unknown>).action === 'string'
+          ? String((outcome as Record<string, unknown>).action)
+          : String(args.action),
         outcome as Record<string, unknown>,
         recovered
       );
