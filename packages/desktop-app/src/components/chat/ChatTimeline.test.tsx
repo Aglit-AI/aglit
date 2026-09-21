@@ -286,8 +286,8 @@ describe('ChatTimeline', () => {
     );
     try {
       const compactReasoning = host.querySelector('[data-compact-reasoning-link]');
-      expect(compactReasoning?.textContent).toContain('View reasoning');
-      expect(compactReasoning?.textContent).toContain('Worked for 1 minute');
+      expect(compactReasoning?.textContent).toBe('Worked for 1 minute');
+      expect(compactReasoning?.textContent).not.toContain('View reasoning');
       expect(compactReasoning?.textContent).not.toContain('Working through the request');
 
       fireEvent.click(compactReasoning?.querySelector('button') as HTMLButtonElement);

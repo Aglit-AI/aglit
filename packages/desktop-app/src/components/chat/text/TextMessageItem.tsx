@@ -1213,16 +1213,13 @@ export const MessageItem = memo(function MessageItem({
         >
           <button
             type="button"
-            className="text-sm font-medium text-neutral-950 underline decoration-neutral-400 underline-offset-2 transition-colors hover:text-neutral-700"
+            className="text-[11px] leading-4 text-neutral-500 underline decoration-neutral-400 underline-offset-2 transition-colors hover:text-neutral-700"
             onClick={() =>
               onAssistantCardClick(assistantMessageKey, message as AssistantChainMessage)
             }
           >
-            View reasoning
-          </button>
-          <div className="mt-1 text-[11px] leading-4 text-neutral-500">
             Worked for {formatWorkedDuration(compactReasoningDurationMs)}
-          </div>
+          </button>
         </div>
       </div>
     );

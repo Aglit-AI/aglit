@@ -261,6 +261,23 @@ describe('useChatInputQueue', () => {
 
     expect(messageValue).toBe('newer draft');
     expect(setMessage).toHaveBeenCalledTimes(1);
+    expect(runtimeAPI.fetchJson).toHaveBeenCalledWith(
+      'POST',
+      '/tools/execute',
+      expect.objectContaining({
+        params: expect.objectContaining({
+          name: 'p1_chat',
+          arguments: expect.objectContaining({
+            action: 'queue_message',
+            session_id: sessionId,
+            message: 'follow up',
+            resume_inactive_session: true,
+            __userInitiated: true,
+          }),
+        }),
+      }),
+      expect.any(Object)
+    );
   });
 
   it('does not report an acknowledgement timeout as a failed follow-up', async () => {

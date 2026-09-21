@@ -14,7 +14,10 @@ import {
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
-import { resolveCompletedSessionSendGates } from './chatInputSessionActivity';
+import {
+  resolveCompletedSessionSendGates,
+  shouldQueueCompletedSessionFollowUp,
+} from './chatInputSessionActivity';
 import { resolveInvocationAgentId } from './resolveInvocationAgentId';
 
 export const useChatInputStream = (
@@ -159,6 +162,24 @@ export const useChatInputStream = (
           awaitingUserMessage: false,
         });
         updateAwaitingUserMessageState(activeSessionId);
+      }
+      if (
+        shouldQueueCompletedSessionFollowUp({
+          sessionEnded: isKnownEndedSession,
+          sessionStopped: isKnownStoppedSession,
+          hasSessionId: Boolean(activeSessionId),
+          hasAttachments: Boolean(attachments?.length),
+          voiceMode,
+          recordUserMessage,
+        })
+      ) {
+        await queueMessageToSession(trimmed, {
+          sessionId: activeSessionId,
+          agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+          clientMessageId: requestedClientMessageId,
+          toolReason: 'UI: Resume completed session with durable follow-up',
+        });
+        return;
       }
       const awaitingUserMessage = activeSessionId
         ? !isKnownEndedSession &&
