@@ -663,6 +663,34 @@ export class ToolsProviderService {
           },
         };
       }
+      if (
+        coordinationMessages.length &&
+        toolId === 'p1_system' &&
+        args.action === 'wait'
+      ) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'Manager or teammate message received. Handle the scoped coordination message now.',
+            },
+          ],
+          isError: false,
+          _meta: {
+            ...(enrichedContext.id ? { executionId: enrichedContext.id } : {}),
+            x_aglit_agent_messages: coordinationMessages,
+            x_aglit_ai_hint: coordinationNotice(),
+            result: {
+              action: 'wait',
+              mode: 'coordination_message',
+              interruptedByAgentMessage: true,
+              isExecuting: false,
+              statusLabel: 'Manager or teammate message received',
+              statusDetail: 'Handle the scoped coordination message now.',
+            },
+          },
+        };
+      }
     }
 
     // Agent coordination is not authority to terminate another task (or itself).

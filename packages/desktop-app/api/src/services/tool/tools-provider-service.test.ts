@@ -472,6 +472,53 @@ describe('ToolsProviderService Integration', () => {
       expect(mockFirstParty.executeTool).not.toHaveBeenCalled();
     });
 
+    it('surfaces manager coordination directly from wait instead of claiming no messages', async () => {
+      const managerMessage =
+        'Stop unrelated work and reply with exactly DELEGATION_E2E_FOLLOWUP_OK.';
+      const pendingService = {
+        consumeAllEntries: jest.fn().mockReturnValue([
+          { message: managerMessage, source: 'agent_coordination' },
+        ]),
+      };
+      mockFirstParty.getProviderDescriptors.mockResolvedValue([
+        {
+          id: 'p1',
+          displayName: 'First Party',
+          originalId: 'system',
+          type: 'first-party',
+        },
+      ]);
+      mockFirstParty.executeTool.mockResolvedValue({
+        content: [{ type: 'text', text: 'No new messages' }],
+      });
+      const pendingAwareService = new ToolsProviderService(
+        mockFirstParty,
+        mockLocal,
+        mockThirdParty,
+        mockAgentManagement,
+        mockStreamingInterceptor,
+        undefined,
+        pendingService as any,
+        mockSemanticService
+      );
+
+      const result = await pendingAwareService.executeTool(
+        'p1_system',
+        { action: 'wait', seconds: 1 },
+        { sessionId: 'employee-session', source: 'mcp_stdio' } as any
+      );
+
+      expect(result.content).toEqual([
+        expect.objectContaining({ text: expect.stringContaining('message received') }),
+      ]);
+      expect(result._meta?.x_aglit_agent_messages).toEqual([managerMessage]);
+      expect(result._meta?.result).toMatchObject({
+        mode: 'coordination_message',
+        interruptedByAgentMessage: true,
+      });
+      expect(mockFirstParty.executeTool).not.toHaveBeenCalled();
+    });
+
     it('injects a user message that arrives while a tool is executing', async () => {
       const pendingService = {
         consumeAllEntries: jest.fn().mockReturnValueOnce([]).mockReturnValueOnce([{ message: 'new direction' }]),
