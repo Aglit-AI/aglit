@@ -5419,7 +5419,12 @@ while True:
         if pid and len(sys.argv) > 1 and pid == expected['controllerPid']:
             raise RuntimeError('bootstrap retained the previous exiting owner')
         if pid:
-            os.kill(pid, 0)
+            try:
+                os.kill(pid, 0)
+            except PermissionError:
+                # EPERM proves the exact launchd-reported PID exists but belongs
+                # to another GUI identity. It is not a failed bootstrap.
+                pass
             break
     if time.monotonic() >= deadline:
         raise RuntimeError('bootstrap did not establish a verified replacement managed owner')
@@ -10719,7 +10724,12 @@ while True:
         if pid and len(sys.argv) > 1 and pid == expected['controllerPid']:
             raise RuntimeError('bootstrap retained the previous exiting owner')
         if pid:
-            os.kill(pid, 0)
+            try:
+                os.kill(pid, 0)
+            except PermissionError:
+                # EPERM proves the exact launchd-reported PID exists but belongs
+                # to another GUI identity. It is not a failed bootstrap.
+                pass
             break
     if time.monotonic() >= deadline:
         raise RuntimeError('bootstrap did not establish a verified replacement managed owner')

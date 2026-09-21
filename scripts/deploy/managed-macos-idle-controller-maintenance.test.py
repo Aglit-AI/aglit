@@ -227,7 +227,7 @@ class IdleControllerMaintenanceTest(unittest.TestCase):
                 calls.append(argv[1])
                 return next(printed) if argv[1] == 'print' else subprocess.CompletedProcess(argv, 0, '')
             namespace = {'os': __import__('os'), 'subprocess': subprocess, 'sys': type('Args', (), {'argv': ['guest', '49118']})(), 'expected': {'controllerPid': 101}, 'plistlib': __import__('plistlib')}
-            with patch('builtins.open', return_value=io.BytesIO(b'plist')), patch('plistlib.load', return_value={'ProgramArguments': ['/Applications/Aglit AI.app/Contents/MacOS/Aglit AI']}), patch('subprocess.run', side_effect=launch), patch('os.kill'), patch('time.sleep'):
+            with patch('builtins.open', return_value=io.BytesIO(b'plist')), patch('plistlib.load', return_value={'ProgramArguments': ['/Applications/Aglit AI.app/Contents/MacOS/Aglit AI']}), patch('subprocess.run', side_effect=launch), patch('os.kill', side_effect=PermissionError(1, 'Operation not permitted')), patch('time.sleep'):
                 exec(script, namespace)
             self.assertLess(calls.index('print'), calls.index('bootstrap'))
             self.assertEqual(calls[:5], ['bootout', 'print', 'print', 'enable', 'bootstrap'])
