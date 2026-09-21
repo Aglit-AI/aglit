@@ -34,7 +34,7 @@ it('atomically starts or queues a newly created employee task', async () => {
       _meta: { employeeTask: reference, result: { action: 'run', sessionId: 'employee-chat' } },
     });
   jest.spyOn(container, 'resolve').mockReturnValue({
-    getTaskForExecution: jest.fn().mockResolvedValue({ id: 'et-task' }),
+    getDelegatedTaskForExecution: jest.fn().mockResolvedValue({ id: 'et-task' }),
   } as any);
 
   await new EmployeeTool().execute(
@@ -59,6 +59,30 @@ it('atomically starts or queues a newly created employee task', async () => {
   );
 });
 
+it('scopes a created delegation through the exact local delegated-task lookup', async () => {
+  const execute = executeEmployeeTaskOperation as jest.Mock;
+  execute
+    .mockResolvedValueOnce({ content: [], _meta: { employeeTask: reference } })
+    .mockResolvedValueOnce({
+      content: [],
+      _meta: { employeeTask: reference, result: { action: 'run', sessionId: 'employee-chat' } },
+    });
+  const getDelegatedTaskForExecution = jest.fn().mockResolvedValue({ id: 'et-task' });
+  const getTaskForExecution = jest.fn().mockResolvedValue(null);
+  jest.spyOn(container, 'resolve').mockReturnValue({
+    getDelegatedTaskForExecution,
+    getTaskForExecution,
+  } as any);
+
+  await new EmployeeTool().execute(
+    { action: 'create', employee_id: 'agle', name: 'Verify exact lookup' },
+    { id: 'create-exact', agentId: 'manager', sessionId: 'manager-chat' } as any
+  );
+
+  expect(getDelegatedTaskForExecution).toHaveBeenCalledWith('et-task');
+  expect(getTaskForExecution).not.toHaveBeenCalled();
+});
+
 it('does not start a second run when a create retries an existing delegation', async () => {
   const execute = executeEmployeeTaskOperation as jest.Mock;
   execute.mockResolvedValueOnce({
@@ -66,7 +90,7 @@ it('does not start a second run when a create retries an existing delegation', a
     _meta: { employeeTask: reference, employeeTaskCreateDisposition: 'existing' },
   });
   jest.spyOn(container, 'resolve').mockReturnValue({
-    getTaskForExecution: jest.fn().mockResolvedValue({ id: 'et-task' }),
+    getDelegatedTaskForExecution: jest.fn().mockResolvedValue({ id: 'et-task' }),
   } as any);
 
   await new EmployeeTool().execute(

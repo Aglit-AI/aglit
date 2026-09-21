@@ -114,7 +114,10 @@ export class EmployeeTool extends BaseTool {
     }
     const managerTask = await container
       .resolve(TaskService)
-      .getTaskForExecution(reference.delegation.employeeTaskId);
+      // Delegated et-* tasks are local authenticated replicas. Use the exact
+      // delegated lookup so managed-workspace alias resolution cannot hide the
+      // canonical task that executeEmployeeTaskOperation just persisted.
+      .getDelegatedTaskForExecution(reference.delegation.employeeTaskId);
     if (!managerTask) {
       if (action === 'create' && createDisposition === 'existing') return result;
       throw new Error('Canonical manager task is unavailable');
