@@ -370,6 +370,7 @@ describe('initializeAgentSession', () => {
       remotelyInitiated: true,
       createdAt: '2026-05-12T10:00:00.000Z',
       updatedAt: '2026-05-12T10:00:00.000Z',
+      taskId: 'legacy-manager-inbox-task',
     });
     await writeSessionConfig(root, 'agent-remote-desktop', 'ignored-non-desktop', {
       providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
@@ -395,6 +396,12 @@ describe('initializeAgentSession', () => {
     expect(result.body.sessionId).toBe('desktop-session-newer');
     expect(result.body.provider).toBe('codex');
     expect(result.body.model).toBe('gpt-5.5');
+    const reusedConfig = await readSessionConfig(
+      root,
+      'agent-remote-desktop',
+      'desktop-session-newer'
+    );
+    expect(reusedConfig.taskId).toBeUndefined();
   });
 
   it('refreshes stale tool snapshots before reusing a remote desktop backing session', async () => {

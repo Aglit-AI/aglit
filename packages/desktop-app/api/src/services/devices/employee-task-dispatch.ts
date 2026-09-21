@@ -735,16 +735,12 @@ export async function executeEmployeeTaskOperation(
       updatedAt: new Date().toISOString(),
     };
   } else if (args.action === 'create') {
-    const parent = await container.resolve(TaskService).resolveTaskBySessionId(context.sessionId);
-    if (parent && parent.workspaceId !== workspace.workspaceId)
-      throw new Error('The manager session task belongs to a different workspace');
     const callerConfig = readSessionConfig(
       path.join(storage.userDataPath, 'agents', context.agentId, 'sessions', context.sessionId)
     );
     const requester =
       callerConfig?.remoteAuth?.userEmail ??
-      callerConfig?.requestedByEmail ??
-      parent?.requestedByEmail;
+      callerConfig?.requestedByEmail;
     const requestedByEmail =
       typeof requester === 'string' ? requester.trim().toLowerCase() : undefined;
     const duplicate = findRecentDuplicateCreation(
@@ -753,6 +749,7 @@ export async function executeEmployeeTaskOperation(
         employeeId: employee.employeeId,
         workspaceId: workspace.workspaceId,
         originSessionId: context.sessionId,
+        requestId,
         name: String(args.name ?? ''),
         now: Date.now(),
       }
@@ -816,9 +813,8 @@ export async function executeEmployeeTaskOperation(
         requestId,
         ...(requestedByEmail ? { requestedByEmail } : {}),
       },
-      ...(parent?.id ? { parentTaskId: parent.id } : {}),
       employeeDisplayName: employeeProfile.name,
-      creationIntent: { arguments: creationInput(args, parent?.id) },
+      creationIntent: { arguments: creationInput(args) },
       handoff: {
         employee_id: employee.employeeId,
         employee_name: employeeProfile.name,

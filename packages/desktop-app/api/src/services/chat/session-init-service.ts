@@ -352,6 +352,19 @@ const findReusableRemoteDesktopSession = async (
   const refreshedConfig = { ...newestMatch.sessionConfig };
   let changed = false;
 
+  // Remote desktop sessions are persistent inboxes. Older builds attached a task to the
+  // inbox itself, which then leaked into every later delegation as a parent task.
+  if ('taskId' in refreshedConfig) {
+    // writeSessionConfigFile preserves omitted durable linkage, so an explicit undefined
+    // own-property is required to remove the legacy taskId atomically.
+    refreshedConfig.taskId = undefined;
+    changed = true;
+  }
+  if ('task_id' in refreshedConfig) {
+    delete refreshedConfig.task_id;
+    changed = true;
+  }
+
   if (
     expectedToolIds.length > 0 &&
     !areToolSnapshotsEqual(refreshedConfig.toolIds, expectedToolIds)

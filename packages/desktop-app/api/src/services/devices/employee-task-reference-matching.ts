@@ -4,6 +4,7 @@ export interface EmployeeTaskReferenceShape {
     employeeTaskId: string;
     workspaceId: string;
     originSessionId: string;
+    requestId?: string;
     canonicalTicketId?: string;
   };
   creationIntent?: { arguments: Record<string, unknown> };
@@ -101,6 +102,7 @@ export function findRecentDuplicateCreation<T extends EmployeeTaskReferenceShape
     employeeId: string;
     workspaceId: string;
     originSessionId: string;
+    requestId: string;
     name: string;
     now: number;
   }
@@ -112,6 +114,7 @@ export function findRecentDuplicateCreation<T extends EmployeeTaskReferenceShape
       return (
         reference.delegation.workspaceId === input.workspaceId &&
         reference.delegation.originSessionId === input.originSessionId &&
+        reference.delegation.requestId === input.requestId &&
         Number.isFinite(updatedAt) &&
         input.now - updatedAt >= 0 &&
         input.now - updatedAt <= 10 * 60_000

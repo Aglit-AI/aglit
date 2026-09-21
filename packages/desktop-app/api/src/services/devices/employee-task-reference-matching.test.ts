@@ -15,6 +15,7 @@ const reference = (
     workspaceId: 'workspace',
     originSessionId: 'manager-session',
     employeeTaskId: taskId,
+    requestId: 'request-1',
   },
   handoff: {
     task_name: name,
@@ -61,9 +62,28 @@ describe('employee task reference matching', () => {
         employeeId: 'employee',
         workspaceId: 'workspace',
         originSessionId: 'manager-session',
+        requestId: 'request-1',
         name: 'Diagnose missing image assets',
         now: Date.parse('2026-09-21T04:50:14.000Z'),
       })
     ).toBe(existing);
+  });
+
+  it('does not let an abandoned draft from another execution block a new delegation', () => {
+    const abandoned = {
+      ...reference(`et-${'a'.repeat(40)}`, 'Confirm delegation delivery'),
+      updatedAt: '2026-09-21T04:49:31.000Z',
+    };
+
+    expect(
+      findRecentDuplicateCreation([abandoned], {
+        employeeId: 'employee',
+        workspaceId: 'workspace',
+        originSessionId: 'manager-session',
+        requestId: 'request-2',
+        name: 'Confirm delegation delivery',
+        now: Date.parse('2026-09-21T04:50:14.000Z'),
+      })
+    ).toBeNull();
   });
 });
