@@ -44,7 +44,8 @@ import {
 
 export interface EmployeeTaskReference {
   delegation: EmployeeTaskDelegation;
-  parentTaskId: string;
+  /** Legacy manager task parent. New manager inbox delegations are top-level tasks. */
+  parentTaskId?: string;
   employeeDisplayName: string;
   /** Immutable creation evidence; absent on older receipts. */
   createdAt?: string | null;
@@ -84,11 +85,11 @@ const creationFields = [
   'delegation_message',
   'estimated_duration_minutes',
 ];
-const creationInput = (args: Record<string, unknown>, parentTaskId: string) => ({
+const creationInput = (args: Record<string, unknown>, parentTaskId?: string) => ({
   ...Object.fromEntries(
     creationFields.filter(key => args[key] !== undefined).map(key => [key, args[key]])
   ),
-  parentTaskId,
+  ...(parentTaskId ? { parentTaskId } : {}),
 });
 const safeId = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(value);
@@ -250,7 +251,7 @@ async function recoverCreationIntent(
   const execution = JSON.parse(await fs.readFile(path.join(directory, matches[0]), 'utf8'));
   const args = execution.request?.arguments;
   if (
-    execution.request?.toolName !== 'p1_task' ||
+    !['p1_task', 'p1_employee'].includes(execution.request?.toolName) ||
     args?.action !== 'create' ||
     args.employee_id !== scope.employeeId ||
     (args.workspaceId !== undefined && args.workspaceId !== scope.workspaceId) ||
@@ -735,15 +736,15 @@ export async function executeEmployeeTaskOperation(
     };
   } else if (args.action === 'create') {
     const parent = await container.resolve(TaskService).resolveTaskBySessionId(context.sessionId);
-    if (!parent || parent.workspaceId !== workspace.workspaceId)
-      throw new Error('Delegate from an existing task in the current workspace');
+    if (parent && parent.workspaceId !== workspace.workspaceId)
+      throw new Error('The manager session task belongs to a different workspace');
     const callerConfig = readSessionConfig(
       path.join(storage.userDataPath, 'agents', context.agentId, 'sessions', context.sessionId)
     );
     const requester =
       callerConfig?.remoteAuth?.userEmail ??
       callerConfig?.requestedByEmail ??
-      parent.requestedByEmail;
+      parent?.requestedByEmail;
     const requestedByEmail =
       typeof requester === 'string' ? requester.trim().toLowerCase() : undefined;
     const duplicate = findRecentDuplicateCreation(
@@ -815,9 +816,9 @@ export async function executeEmployeeTaskOperation(
         requestId,
         ...(requestedByEmail ? { requestedByEmail } : {}),
       },
-      parentTaskId: parent.id,
+      ...(parent?.id ? { parentTaskId: parent.id } : {}),
       employeeDisplayName: employeeProfile.name,
-      creationIntent: { arguments: creationInput(args, parent.id) },
+      creationIntent: { arguments: creationInput(args, parent?.id) },
       handoff: {
         employee_id: employee.employeeId,
         employee_name: employeeProfile.name,
@@ -987,7 +988,8 @@ export async function executeEmployeeTaskOperation(
   const input = Object.fromEntries(
     permitted.filter(key => args[key] !== undefined).map(key => [key, args[key]])
   );
-  if (args.action === 'create') input.parentTaskId = reference.parentTaskId;
+  if (args.action === 'create' && reference.parentTaskId)
+    input.parentTaskId = reference.parentTaskId;
   if (args.action === 'run' && needsCreationIdentityReconciliation(reference)) {
     const readRequestId = randomUUID();
     const verified = await invoke(

@@ -58,7 +58,6 @@ export async function assertEmployeeManagerTaskBinding(
   const { readEmployeeTaskReference } = await import('./employee-task-dispatch');
   const reference = await readEmployeeTaskReference(storage, managerAgentId, scope.employeeTaskId);
   if (
-    !reference.parentTaskId ||
     Object.entries(employeeTaskOwnership(scope)).some(
       ([key, value]) => (reference.delegation as unknown as Record<string, unknown>)[key] !== value
     )

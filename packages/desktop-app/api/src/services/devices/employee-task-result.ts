@@ -23,7 +23,7 @@ export function scopeEmployeeTaskResult(
   const scope = reference.delegation;
   if (
     managerTask.id !== scope.employeeTaskId ||
-    managerTask.parentTaskId !== reference.parentTaskId ||
+    (managerTask.parentTaskId ?? undefined) !== reference.parentTaskId ||
     managerTask.workspaceId !== scope.workspaceId ||
     managerTask.delegatedExecution?.role !== 'manager'
   ) {
