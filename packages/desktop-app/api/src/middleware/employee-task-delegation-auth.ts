@@ -6,6 +6,7 @@ import { container } from 'tsyringe';
 import {
   parseEmployeeTaskRequest,
   parseEmployeeCapacityRequest,
+  employeeTaskCreationRequestId,
   decodeEmployeeFileTransferManifestHeader,
   isEmployeeTaskDelegationAuthorized,
   isEmployeePeerCoordinationAuthorized,
@@ -207,7 +208,7 @@ export async function authenticateEmployeeTaskDelegation(
                 scope.targetDeviceId,
                 scope.agentId,
                 scope.originSessionId,
-                scope.requestId,
+                employeeTaskCreationRequestId(scope),
               ])
             ).slice(0, 40)
       )
@@ -256,7 +257,18 @@ export async function authenticateEmployeeTaskDelegation(
     if (manifest) {
       (req as EmployeeAuthenticatedRequest).employeeFileTransfer = { manifest, claimPath };
     } else {
-      const sessionId = `${scope.employeeTaskId}-control`;
+      const binding = { ...scope };
+      delete (binding as Partial<EmployeeTaskDelegation>).requestId;
+      delete (binding as Partial<EmployeeTaskDelegation>).creationRequestId;
+      delete binding.canonicalTicketId;
+      delete binding.canonicalTicketNumber;
+      // The task owner keeps the legacy control session so existing delegated tasks remain
+      // resumable. Authorized teammates have a different signed source device and delegation
+      // origin, so they must not be forced into that immutable owner session. Give each peer
+      // delegation origin its own deterministic session instead of weakening the stored scope.
+      const sessionId = peerAuthorized
+        ? `${scope.employeeTaskId}-peer-${hash(JSON.stringify(binding)).slice(0, 16)}`
+        : `${scope.employeeTaskId}-control`;
       const targetAgentId = scope.agentId;
       const sessionPath = path.join(
         storage.userDataPath,
@@ -267,10 +279,6 @@ export async function authenticateEmployeeTaskDelegation(
       );
       await fs.mkdir(sessionPath, { recursive: true });
       const configPath = path.join(sessionPath, 'session-config.json');
-      const binding = { ...scope };
-      delete (binding as Partial<EmployeeTaskDelegation>).requestId;
-      delete binding.canonicalTicketId;
-      delete binding.canonicalTicketNumber;
       const config = {
         agentId: targetAgentId,
         sessionId,
