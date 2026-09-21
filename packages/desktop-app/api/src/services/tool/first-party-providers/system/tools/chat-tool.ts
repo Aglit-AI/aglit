@@ -38,6 +38,7 @@ type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
 type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_settings' }>;
 
 const INACTIVE_FOLLOW_UP_RETRY_DELAYS_MS = [50, 250, 1_000] as const;
+const TERMINAL_RELEASE_RETRY_DELAYS_MS = [0, 50, 250, 1_000, 2_000, 4_000] as const;
 type ChatHistoryInput = Extract<
   P1ChatInput,
   {
@@ -229,6 +230,7 @@ import {
   extractLatestCodexSessionIdFromLog,
   getActiveProviderInvocations,
   hasProviderInvocationOwnerForSession,
+  isSessionProviderExplicitlyReleased,
   isSessionActive,
   invokeSession,
   markSessionAsFinalized,
@@ -693,11 +695,32 @@ export class ChatTool extends ChatInvocationTool {
           // auditable while its chat provider starts. That record is not a provider owner and can
           // survive a generation handoff. Treating it as a running chat invocation leaves the
           // follow-up queued forever instead of restarting Codex for the existing session.
-          const hasRunningInvocation = resumeAfterDeadClarification
+          let hasRunningInvocation = resumeAfterDeadClarification
             ? false
             : hasProviderInvocationOwnerForSession(sessionId);
           const explicitInactiveResume = (args as { resume_inactive_session?: boolean })
             .resume_inactive_session;
+          // respond_to_user releases its native provider from inside the provider's own
+          // tool call. A composer follow-up can land after the final response is visible but
+          // before that one-shot process exits. Its durable lease is `releasing`, so treating
+          // it as ordinary active work leaves the new mailbox entry orphaned forever. Wait a
+          // bounded interval for that already-terminal owner to unregister, then resume the
+          // same native session below. Never interrupt a genuinely active provider here.
+          if (
+            hasRunningInvocation &&
+            userInitiated &&
+            explicitInactiveResume !== false &&
+            isSessionProviderExplicitlyReleased(sessionId)
+          ) {
+            for (const retryDelayMs of TERMINAL_RELEASE_RETRY_DELAYS_MS) {
+              if (retryDelayMs > 0) {
+                await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+              }
+              hasRunningInvocation = hasProviderInvocationOwnerForSession(sessionId);
+              if (!hasRunningInvocation) break;
+              if (!isSessionProviderExplicitlyReleased(sessionId)) break;
+            }
+          }
           let manuallyStopped = wasSessionUserCancelled(sessionId);
           if (
             shouldReleaseManualStopForFollowUp({

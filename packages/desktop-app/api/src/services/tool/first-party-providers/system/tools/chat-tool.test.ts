@@ -225,6 +225,7 @@ jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   invokeSession: jest.fn().mockResolvedValue(true),
   getActiveProviderInvocations: jest.fn().mockReturnValue([]),
   hasProviderInvocationOwnerForSession: jest.fn().mockReturnValue(false),
+  isSessionProviderExplicitlyReleased: jest.fn().mockReturnValue(false),
   hasLiveInvocationForSession: jest.fn().mockReturnValue(false),
   replaceMismatchedProviderInvocation: jest.fn().mockResolvedValue(undefined),
   emitEventToSession: (sessionId: string, event: Record<string, unknown>) =>
@@ -422,6 +423,9 @@ describe('ChatTool', () => {
     const chatOrchestratorModule = await import('../../../../chat/chat-orchestrator-service');
     (chatOrchestratorModule.invokeSession as jest.Mock).mockResolvedValue(true);
     (chatOrchestratorModule.hasProviderInvocationOwnerForSession as jest.Mock)
+      .mockReset()
+      .mockReturnValue(false);
+    (chatOrchestratorModule.isSessionProviderExplicitlyReleased as jest.Mock)
       .mockReset()
       .mockReturnValue(false);
     (chatOrchestratorModule.wasSessionFinalized as jest.Mock).mockReturnValue(false);
@@ -3329,6 +3333,57 @@ describe('ChatTool', () => {
         })
       );
       expect(clearUserCancelledFlag).toHaveBeenCalledWith('test-session-123');
+    });
+
+    it('waits for a terminal provider release before resuming a composer follow-up', async () => {
+      const {
+        invokeSession,
+        hasProviderInvocationOwnerForSession,
+        isSessionProviderExplicitlyReleased,
+      } = await import('../../../../chat/chat-orchestrator-service');
+      const { readSessionConfig } = await import('../../../../chat/chat-history-service');
+      (readSessionConfig as jest.Mock).mockReturnValue({
+        agentId: 'test-agent',
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.6-sol' },
+      });
+      jest.spyOn(chatTool as any, 'sessionExists').mockReturnValue(true);
+      (hasProviderInvocationOwnerForSession as jest.Mock)
+        .mockReturnValueOnce(true)
+        .mockReturnValue(false);
+      (isSessionProviderExplicitlyReleased as jest.Mock).mockReturnValue(true);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          session_id: 'test-session-123',
+          agent_id: 'test-agent',
+          message: 'Continue after the final response.',
+          resume_inactive_session: true,
+          __userInitiated: true,
+        } as any,
+        {
+          agentId: 'test-agent',
+          sessionId: 'test-session-123',
+          hiddenFromConversation: true,
+          metadata: { hiddenFromConversation: true },
+        }
+      );
+
+      expect(result).toMatchObject({
+        isError: false,
+        _meta: { resumedInactiveSession: true },
+      });
+      expect(hasProviderInvocationOwnerForSession).toHaveBeenCalledTimes(2);
+      expect(invokeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'test-session-123',
+          provider: 'codex',
+          codexResumeSessionId: null,
+          returnAfterStart: true,
+        })
+      );
+      (readSessionConfig as jest.Mock).mockReturnValue(null);
     });
 
     it('delivers a follow-up to a live request_clarification waiter without resuming', async () => {
