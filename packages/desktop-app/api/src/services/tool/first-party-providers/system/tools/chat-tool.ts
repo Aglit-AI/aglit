@@ -26,6 +26,7 @@ import {
 } from '../../../../chat/session-timeline-log';
 import { resolveAgentProviderSettings } from '../../../../agent/agent-provider-settings';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
+import { isSessionPersistentlyTerminal } from '../../../../chat/session-lifecycle-state-service';
 
 // Extract variant types from discriminated union
 type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
@@ -38,7 +39,7 @@ type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
 type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_settings' }>;
 
 const INACTIVE_FOLLOW_UP_RETRY_DELAYS_MS = [50, 250, 1_000] as const;
-const TERMINAL_RELEASE_RETRY_DELAYS_MS = [0, 50, 250, 1_000, 2_000, 4_000] as const;
+const TERMINAL_RELEASE_RETRY_DELAYS_MS = [0, 100, 250, 500, 1_000, 2_000, 3_000, 4_000] as const;
 type ChatHistoryInput = Extract<
   P1ChatInput,
   {
@@ -549,6 +550,11 @@ export class ChatTool extends ChatInvocationTool {
       );
     }
     const agentId = requestedAgentId;
+    const wasPersistentlyTerminal = isSessionPersistentlyTerminal(
+      sessionId,
+      agentId,
+      resolvedSession.sessionPath
+    );
     const passiveCoordination = this.isPassiveCoordinationMessage(
       agentId ?? '',
       sessionId,
@@ -710,7 +716,7 @@ export class ChatTool extends ChatInvocationTool {
             hasRunningInvocation &&
             userInitiated &&
             explicitInactiveResume !== false &&
-            isSessionProviderExplicitlyReleased(sessionId)
+            (wasPersistentlyTerminal || isSessionProviderExplicitlyReleased(sessionId))
           ) {
             for (const retryDelayMs of TERMINAL_RELEASE_RETRY_DELAYS_MS) {
               if (retryDelayMs > 0) {
@@ -718,7 +724,8 @@ export class ChatTool extends ChatInvocationTool {
               }
               hasRunningInvocation = hasProviderInvocationOwnerForSession(sessionId);
               if (!hasRunningInvocation) break;
-              if (!isSessionProviderExplicitlyReleased(sessionId)) break;
+              if (!wasPersistentlyTerminal && !isSessionProviderExplicitlyReleased(sessionId))
+                break;
             }
           }
           let manuallyStopped = wasSessionUserCancelled(sessionId);

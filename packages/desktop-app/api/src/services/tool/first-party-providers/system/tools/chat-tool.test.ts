@@ -208,6 +208,7 @@ jest.mock('fs', () => {
 const mockInvokeSessionHidden = jest.fn();
 const mockResolveCodexNativeSessionId = jest.fn().mockReturnValue(null);
 const mockHasSessionTimelineEntries = jest.fn().mockReturnValue(false);
+const mockIsSessionPersistentlyTerminal = jest.fn().mockReturnValue(false);
 const globalSessionSubscribers = new Set<
   (sessionId: string, agentId: string | undefined, event: Record<string, unknown>) => void
 >();
@@ -246,6 +247,10 @@ jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   ChatOrchestratorService: class {
     invokeSession = jest.fn();
   },
+}));
+
+jest.mock('../../../../chat/session-lifecycle-state-service', () => ({
+  isSessionPersistentlyTerminal: (...args: unknown[]) => mockIsSessionPersistentlyTerminal(...args),
 }));
 
 jest.mock('../../../../chat/session-timeline-log', () => {
@@ -409,6 +414,8 @@ describe('ChatTool', () => {
     mockHasSessionTimelineEntries.mockReturnValue(false);
     mockResolveCodexNativeSessionId.mockReset();
     mockResolveCodexNativeSessionId.mockReturnValue(null);
+    mockIsSessionPersistentlyTerminal.mockReset();
+    mockIsSessionPersistentlyTerminal.mockReturnValue(false);
     mockSystemSettingsService.getSettings.mockResolvedValue({});
     mockSessionTodoService.checkCanFinalize.mockResolvedValue({ canFinalize: true });
     mockEmailRelayService.getSessionRelayTarget.mockReset();
@@ -3335,7 +3342,7 @@ describe('ChatTool', () => {
       expect(clearUserCancelledFlag).toHaveBeenCalledWith('test-session-123');
     });
 
-    it('waits for a terminal provider release before resuming a composer follow-up', async () => {
+    it('waits for a terminal provider owner before resuming a composer follow-up', async () => {
       const {
         invokeSession,
         hasProviderInvocationOwnerForSession,
@@ -3350,7 +3357,8 @@ describe('ChatTool', () => {
       (hasProviderInvocationOwnerForSession as jest.Mock)
         .mockReturnValueOnce(true)
         .mockReturnValue(false);
-      (isSessionProviderExplicitlyReleased as jest.Mock).mockReturnValue(true);
+      (isSessionProviderExplicitlyReleased as jest.Mock).mockReturnValue(false);
+      mockIsSessionPersistentlyTerminal.mockReturnValue(true);
 
       const result: CallToolResult = await chatTool.execute(
         {
