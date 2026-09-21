@@ -57,6 +57,20 @@ test('Windows stale generation retirement does not block the delta critical path
   assert.ok(retirement.includes("$retirementCommands -join ' & '"));
 });
 
+test('Windows stale staging cleanup is deferred until the new runtime is healthy', () => {
+  const discovery = installer.slice(
+    installer.indexOf('$guestStateJson = Invoke-GuestCommandWithRetry'),
+    installer.indexOf('$copyMethod = Copy-AppArtifactToGuest')
+  );
+  assert.ok(discovery.includes('staleManagedArtifactPaths = $staleManagedArtifactPaths'));
+  assert.doesNotMatch(discovery, /\[System\.IO\.(?:Directory|File)\]::Delete/);
+  assert.ok(installer.includes('staleManagedArtifactPaths = $guestStaleManagedArtifactPaths'));
+  assert.ok(installer.includes('$staleManagedArtifactPaths = @($payload.staleManagedArtifactPaths'));
+  const healthGate = installer.indexOf("Add-GuestTiming -Name 'wait-health-endpoint'");
+  const combinedRetirement = installer.indexOf('$retirementPaths = @(@($staleManagedArtifactPaths)');
+  assert.ok(combinedRetirement > healthGate);
+});
+
 test('Windows recovery timeouts admit bounded windows without silently shortening them', () => {
   const launcher = path.join(__dirname, 'deploy-remote-windows-app.sh');
   const run = (health, install) => spawnSync('bash', [launcher, '--help'], {

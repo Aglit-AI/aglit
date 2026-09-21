@@ -738,10 +738,10 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
   }
 
   # The host serializes deployments per managed device, so anything left in this
-  # dedicated staging directory predates the current install. Remove only known
-  # installer artifacts before allocating the next payload. This prevents failed
-  # delta copies from accumulating until the guest disk is full while leaving the
-  # live app, sessions and all other profile data untouched.
+  # dedicated staging directory predates the current install. Record only known
+  # installer artifacts here, then retire them asynchronously after the new app is
+  # healthy. Traversing old node_modules trees on the discovery path can otherwise
+  # delay every delta rollout by minutes.
   $staleManagedArtifactPatterns = @(
     'managed-runtime-*',
     'managed-fast-*',
@@ -751,34 +751,16 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     'preserved-electron-main-*',
     'aglit-*.tar*'
   )
+  $staleManagedArtifactPaths = @()
   if ($installLockAvailable) {
-    $staleManagedArtifacts = Get-ChildItem -LiteralPath $managedStagingDir -Force -ErrorAction SilentlyContinue |
+    $staleManagedArtifactPaths = @(
+      Get-ChildItem -LiteralPath $managedStagingDir -Force -ErrorAction SilentlyContinue |
       Where-Object {
         $artifactName = $_.Name
         @($staleManagedArtifactPatterns | Where-Object { $artifactName -like $_ }).Count -gt 0
-      }
-    foreach ($staleManagedArtifact in $staleManagedArtifacts) {
-      # Windows PowerShell's Remove-Item -Recurse still fails on deeply nested
-      # node_modules trees. The extended-length path plus the .NET filesystem APIs
-      # delete the same tightly scoped artifact without that legacy path traversal.
-      $artifactPath = $staleManagedArtifact.FullName
-      $extendedArtifactPath = if ($artifactPath.StartsWith('\\')) {
-        '\\?\UNC\' + $artifactPath.Substring(2)
-      } else {
-        '\\?\' + $artifactPath
-      }
-      try {
-        if ($staleManagedArtifact.PSIsContainer) {
-          [System.IO.Directory]::Delete($extendedArtifactPath, $true)
-        } else {
-          [System.IO.File]::Delete($extendedArtifactPath)
-        }
-      } catch {
-        if (Test-Path -LiteralPath $artifactPath) {
-          throw
-        }
-      }
-    }
+      } |
+      Select-Object -ExpandProperty FullName
+    )
   }
 
   $tempLeaf = if ($using:hostSourceIsDirectory) {
@@ -823,6 +805,7 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     startupDir = $runtimeStartupDir
     tempPath = $tempPath
     installLockAvailable = $installLockAvailable
+    staleManagedArtifactPaths = $staleManagedArtifactPaths
   } | ConvertTo-Json -Compress
 }
 Write-ManagedInstallTiming -Name 'discover-guest-state' -StartedAt $stepStartedAt
@@ -842,6 +825,7 @@ $guestRuntimeUserName = [string]$guestState.runtimeUserName
 $guestRuntimeProfileRoot = [string]$guestState.runtimeProfileRoot
 $guestCredentialStartupDir = [string]$guestState.credentialStartupDir
 $guestStartupDir = [string]$guestState.startupDir
+$guestStaleManagedArtifactPaths = @($guestState.staleManagedArtifactPaths | ForEach-Object { [string]$_ })
 
 if ($guestState.installLockAvailable -ne $true) {
   throw 'Another managed Windows install owns the guest install lock; refusing before artifact copy.'
@@ -908,6 +892,7 @@ $guestInstallPayloadJson = [ordered]@{
   repairCopyMethod = $repairCopyMethod
   hostSourceIsDirectory = $hostSourceIsDirectory
   unpackedRuntimeOnly = [bool]$UnpackedRuntimeOnly
+  staleManagedArtifactPaths = $guestStaleManagedArtifactPaths
   allowDisruptiveCutover = [bool]$AllowDisruptiveCutover
   resultPath = $guestInstallResultTemp
 } | ConvertTo-Json -Compress
@@ -954,6 +939,7 @@ try {
   }
   $hostSourceIsDirectory = [bool]$payload.hostSourceIsDirectory
   $unpackedRuntimeOnly = [bool]$payload.unpackedRuntimeOnly
+  $staleManagedArtifactPaths = @($payload.staleManagedArtifactPaths | ForEach-Object { [string]$_ })
   $allowDisruptiveCutover = [bool]$payload.allowDisruptiveCutover
   $managedDeviceId = [string]$payload.managedDeviceId
   $managedDeviceName = [string]$payload.managedDeviceName
@@ -1722,7 +1708,11 @@ requires_openai_auth = false
         throw "Refusing asynchronous retirement of reparse-point managed directory at $path"
       }
       $escapedPath = $path.Replace('"', '""')
-      $retirementCommands.Add("rmdir /s /q `"$escapedPath`"") | Out-Null
+      if ($item.PSIsContainer) {
+        $retirementCommands.Add("rmdir /s /q `"$escapedPath`"") | Out-Null
+      } else {
+        $retirementCommands.Add("del /f /q `"$escapedPath`"") | Out-Null
+      }
     }
     if ($retirementCommands.Count -eq 0) { return }
     $retirement = Start-Process -FilePath 'cmd.exe' `
@@ -3926,7 +3916,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   # PTY, app health, interactive launch, and browser readiness have passed. Always
   # retain this deployment's complete previous resources as the rollback baseline.
   if ($health -and $previousResourcesMoved) {
-    $retirementPaths = @(@($managedDirectoriesToRetire) + @($previousResourcesToRetire) | Select-Object -Unique)
+    $retirementPaths = @(@($staleManagedArtifactPaths) + @($managedDirectoriesToRetire) + @($previousResourcesToRetire) | Select-Object -Unique)
     try {
       Start-ManagedDirectoryRetirement -Paths $retirementPaths
     } catch {
