@@ -1,295 +1,127 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
-jest.mock('@aglit-ai/types', () => ({
-  getToolSchema: () => undefined,
-  createToolPresentation: ({
-    toolName,
-    resolvedToolId,
-    displayName,
-    actionLabel,
-    appIcon,
-    appId,
-  }: any) => ({
-    resolvedToolId: resolvedToolId ?? toolName ?? 'tool',
-    displayName: displayName ?? resolvedToolId ?? toolName ?? 'tool',
-    actionLabel: actionLabel ?? null,
-    appIcon: appIcon ?? null,
-    appId: appId ?? null,
-  }),
-}));
-
-jest.mock('../components/chat/shared/toolPresentationModel', () => ({
-  doesExecutionMatchPendingApproval: () => false,
-  ensureToolExecutionPresentation: (execution: any) => execution.presentation,
-  isTaskToolName: (name?: string | null) =>
-    Boolean(name && name.toLowerCase().startsWith('p1_task')),
-  isTodoToolName: (name?: string | null) =>
-    Boolean(name && name.toLowerCase().startsWith('p1_todo')),
-  resolveToolAppIcon: jest.fn(() => null),
-}));
-
-jest.mock('../components/chat/shared/ToolPillGlyph', () => ({
-  resolveCoreToolPillGlyph: (
-    _toolName: string,
-    className?: string,
-    action?: string,
-    platform?: string
-  ) => `GEAR_GLYPH:${className ?? ''}:${action ?? ''}:${platform ?? ''}`,
-}));
-
 jest.mock('../components/chat/utils/toolReason', () => ({
-  resolvePendingApprovalRequest: () => null,
-  resolvePendingToolReason: () => null,
-  resolveToolReason: () => null,
+  resolvePendingApprovalRequest: () => 'Approve canonical action',
+  resolvePendingToolReason: () => 'Pending canonical reason',
+  resolveToolReason: () => 'Canonical reason',
 }));
 
 import {
   buildExecutionFromPendingApprovalModel,
   resolveToolPresentationModel,
 } from './toolPresentationStore';
-import { resolveToolAppIcon } from '../components/chat/shared/toolPresentationModel';
 
-const mockedResolveToolAppIcon = jest.mocked(resolveToolAppIcon);
+const execution = (overrides: Record<string, unknown> = {}) =>
+  ({
+    id: 'execution-1',
+    toolName: 'p1_terminal',
+    toolId: 'p1_terminal',
+    presentation: {
+      resolvedToolId: 'p1_terminal',
+      displayName: 'Backend Terminal',
+      actionLabel: 'Run Command',
+      appIcon: 'terminal-icon',
+      appId: null,
+    },
+    arguments: { action: 'query' },
+    result: null,
+    metadata: {},
+    ...overrides,
+  }) as any;
 
-describe('resolveToolPresentationModel wait glyph', () => {
-  it('preserves tool metadata sessionId when pending approval sessionId is missing', () => {
-    const execution = buildExecutionFromPendingApprovalModel({
-      id: 'pending-approval-session-preserve',
+describe('resolveToolPresentationModel', () => {
+  it('renders canonical backend metadata without inferring from tool name or arguments', () => {
+    const model = resolveToolPresentationModel({ execution: execution() });
+
+    expect(model.rawToolName).toBe('p1_terminal');
+    expect(model.displayName).toBe('Backend Terminal');
+    expect(model.operationLabel).toBe('Run Command');
+    expect(model.label).toBe('Run Command');
+    expect(model.icon).toBe('terminal-icon');
+    expect(model.glyph).toBeNull();
+  });
+
+  it('does not replace deliberately generic backend metadata', () => {
+    const model = resolveToolPresentationModel({
+      execution: execution({
+        toolName: 'p1_browser_click',
+        arguments: { action: 'click' },
+        presentation: {
+          resolvedToolId: 'custom.audit.surface',
+          displayName: 'Tool',
+          actionLabel: 'Approve',
+          appIcon: null,
+          appId: null,
+        },
+      }),
+    });
+
+    expect(model.rawToolName).toBe('custom.audit.surface');
+    expect(model.displayName).toBe('Tool');
+    expect(model.operationLabel).toBe('Approve');
+  });
+
+  it('uses pending approval presentation directly', () => {
+    const pendingApproval = {
+      id: 'approval-1',
       status: 'pending',
       agentId: 'root-agent',
       sessionId: null,
+      createdAt: '2026-09-20T00:00:00.000Z',
       tool: {
         name: 'p1_file',
         presentation: {
           resolvedToolId: 'p1_file',
-          displayName: 'File',
-          actionLabel: 'View',
-          appIcon: null,
+          displayName: 'Canonical File',
+          actionLabel: 'Inspect Artifact',
+          appIcon: 'file-icon',
           appId: null,
         },
-        arguments: { action: 'view', file_path: '/tmp/image.jpg' },
-        metadata: {
-          sessionId: 'session-from-tool-metadata',
-        },
+        arguments: { action: 'delete' },
+        metadata: { sessionId: 'session-from-tool' },
       },
-    } as any);
+    } as any;
 
-    expect(execution?.metadata?.sessionId).toBe('session-from-tool-metadata');
+    const built = buildExecutionFromPendingApprovalModel(pendingApproval);
+    const model = resolveToolPresentationModel({ pendingApproval });
+
+    expect(built?.presentation).toBe(pendingApproval.tool.presentation);
+    expect(built?.metadata?.sessionId).toBe('session-from-tool');
+    expect(model.displayName).toBe('Canonical File');
+    expect(model.operationLabel).toBe('Inspect Artifact');
+    expect(model.icon).toBe('file-icon');
+    expect(model.approvalRequest).toBe('Approve canonical action');
+    expect(model.reason).toBe('Pending canonical reason');
   });
 
-  it('hydrates pending approval appIcon into presentation and metadata', () => {
-    const execution = buildExecutionFromPendingApprovalModel({
-      id: 'pending-approval-icon',
+  it('adapts a persisted execution that predates required presentation metadata', () => {
+    const model = resolveToolPresentationModel({
+      execution: execution({
+        id: undefined,
+        presentation: undefined,
+        toolId: undefined,
+        toolName: 'legacy_tool',
+      }),
+    });
+
+    expect(model.rawToolName).toBe('legacy_tool');
+    expect(model.displayName).toBe('legacy_tool');
+    expect(model.actionTitle).toBe('legacy_tool');
+  });
+
+  it('adapts a persisted pending approval that predates required presentation metadata', () => {
+    const built = buildExecutionFromPendingApprovalModel({
+      id: 'approval-without-presentation',
       status: 'pending',
-      agentId: 'root-agent',
-      appIcon: '/icons/photos-app-macos.png',
-      tool: {
-        name: 'p1_photos',
-        presentation: {
-          resolvedToolId: 'p1_photos',
-          displayName: 'Photos',
-          actionLabel: 'View Random Photos',
-          appIcon: null,
-          appId: null,
-        },
-        arguments: { action: 'get_random_photos' },
-      },
+      tool: { name: 'p1_file', arguments: {} },
     } as any);
 
-    expect(execution?.presentation?.appIcon).toBe('/icons/photos-app-macos.png');
-    expect((execution?.metadata as Record<string, unknown> | undefined)?.appIcon).toBe(
-      '/icons/photos-app-macos.png'
-    );
-  });
-
-  it('prefers an available app icon over the action glyph', () => {
-    mockedResolveToolAppIcon.mockReturnValueOnce('file-icon');
-    const presentation = resolveToolPresentationModel({
-      execution: {
-        toolName: 'p1_file',
-        toolId: 'p1_file',
-        arguments: { action: 'view', file_path: '/tmp/AGENTS.md' },
-      } as any,
+    expect(built?.presentation).toEqual({
+      resolvedToolId: 'p1_file',
+      displayName: 'p1_file',
+      actionLabel: null,
+      appIcon: null,
+      appId: null,
     });
-
-    expect(presentation.icon).toBe('file-icon');
-    expect(presentation.glyph).toBeNull();
-  });
-
-  it('uses hourglass glyph for p1_system wait action', () => {
-    const presentation = resolveToolPresentationModel({
-      execution: {
-        toolName: 'p1_system',
-        toolId: 'p1_system',
-        arguments: { action: 'wait', seconds: 3 },
-      } as any,
-    });
-
-    expect(presentation.glyph).toBe('⏳');
-    expect(presentation.label).toBe('Wait 3 secs');
-  });
-
-  it('keeps non-wait p1_system actions on the default glyph', () => {
-    const presentation = resolveToolPresentationModel({
-      execution: {
-        toolName: 'p1_system',
-        toolId: 'p1_system',
-        arguments: { action: 'view_tool_result' },
-      } as any,
-    });
-
-    expect(presentation.glyph).toBe(
-      'GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view_tool_result:'
-    );
-  });
-
-  it('passes view actions to the core glyph resolver', () => {
-    const presentation = resolveToolPresentationModel({
-      execution: {
-        toolName: 'p1_file',
-        toolId: 'p1_file',
-        arguments: { action: 'view', file_path: '/tmp/AGENTS.md' },
-      } as any,
-    });
-
-    expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view:');
-  });
-
-  it('replaces a generic terminal action label with the concrete action', () => {
-    const presentation = resolveToolPresentationModel({
-      execution: {
-        toolName: 'p1_terminal',
-        toolId: 'p1_terminal',
-        presentation: {
-          resolvedToolId: 'p1_terminal',
-          displayName: 'Terminal',
-          actionLabel: 'Terminal',
-          appIcon: null,
-          appId: null,
-        },
-        arguments: { action: 'query' },
-      } as any,
-    });
-
-    expect(presentation.displayName).toBe('Terminal');
-    expect(presentation.operationLabel).toBe('Query');
-  });
-
-  it('keeps browser identity separate from the target website', () => {
-    const presentation = resolveToolPresentationModel({
-      execution: {
-        toolName: 'p1_browser',
-        toolId: 'p1_browser',
-        presentation: {
-          resolvedToolId: 'p1_browser',
-          displayName: 'Aglit',
-          actionLabel: 'View',
-          appIcon: 'google-favicon',
-          appId: null,
-        },
-        arguments: { action: 'view' },
-      } as any,
-    });
-
-    expect(presentation.displayName).toBe('Browser');
-    expect(presentation.operationLabel).toBe('View');
-  });
-
-  it('canonicalizes flattened browser identity before rendering the target website', () => {
-    const presentation = resolveToolPresentationModel({
-      execution: {
-        toolName: 'mcp__aglit__p1_browser_view',
-        toolId: 'p1_browser_view',
-        presentation: {
-          resolvedToolId: 'p1_browser_view',
-          displayName: 'Aglit',
-          actionLabel: 'View',
-          appIcon: 'google-favicon',
-          appId: null,
-        },
-        arguments: {},
-      } as any,
-    });
-
-    expect(presentation.displayName).toBe('Browser');
-    expect(presentation.operationLabel).toBe('View');
-  });
-
-  it('derives historical browser actions from a flattened tool name', () => {
-    const presentation = resolveToolPresentationModel({
-      execution: {
-        toolName: 'p1_browser_click',
-        toolId: 'p1_browser',
-        presentation: {
-          resolvedToolId: 'p1_browser',
-          displayName: 'Browser',
-          actionLabel: null,
-          appIcon: null,
-          appId: null,
-        },
-        arguments: {},
-      } as any,
-    });
-
-    expect(presentation.operationLabel).toBe('Click');
-  });
-
-  it('keeps todo view actions on the core tool glyph', () => {
-    const presentation = resolveToolPresentationModel({
-      execution: {
-        toolName: 'p1_todo',
-        toolId: 'p1_todo',
-        arguments: { action: 'view' },
-      } as any,
-    });
-
-    expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view:');
-  });
-
-  it('keeps desktop identity and nested macOS platform when presentation metadata is stale', () => {
-    const presentation = resolveToolPresentationModel({
-      execution: {
-        toolName: 'p1_desktop',
-        toolId: 'p1_desktop',
-        presentation: {
-          resolvedToolId: 'p1_browser',
-          displayName: 'Browser',
-          actionLabel: 'View',
-          appIcon: 'browser-icon',
-          appId: null,
-        },
-        arguments: { action: 'view' },
-        result: { _meta: { result: { platform: 'darwin' } } },
-      } as any,
-    });
-
-    expect(presentation.rawToolName).toBe('p1_desktop');
-    expect(presentation.glyph).toBe(
-      'GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view:darwin'
-    );
-  });
-
-  it.each([
-    ['create', 'Task Create'],
-    ['continue', 'Task Continue'],
-  ])('renders the backend action label for p1_task %s', (action, actionLabel) => {
-    const presentation = resolveToolPresentationModel({
-      execution: {
-        toolName: 'p1_task',
-        toolId: 'p1_task',
-        presentation: {
-          resolvedToolId: 'p1_task',
-          displayName: 'Task',
-          actionLabel,
-          appIcon: null,
-          appId: null,
-        },
-        arguments: { action },
-      } as any,
-    });
-
-    expect(presentation.displayName).toBe('Task');
-    expect(presentation.operationLabel).toBe(actionLabel);
-    expect(presentation.label).toBe(actionLabel);
   });
 });
