@@ -1279,29 +1279,30 @@ else
     bundled_workspace_delta_entry="__aglit_bundled_workspaces-${delta_entry_suffix}"
     bundled_action_tools_delta_entry="__aglit_action_tools-${delta_entry_suffix}"
     bundled_chrome_extension_delta_entry="__aglit_chrome_extension-${delta_entry_suffix}"
+    runtime_delta_stage_root="$(mktemp -d "${TMPDIR:-/tmp}/aglit-managed-runtime-delta.${delta_entry_suffix}.XXXXXX")"
+    runtime_delta_tar_args=(-C "$source_runtime_root" "${runtime_delta_entries[@]}")
     bundled_workspace_resources="$SOURCE_APP/Contents/Resources/workspaces"
     if [[ -d "$bundled_workspace_resources" ]]; then
-      runtime_delta_entries+=("$bundled_workspace_delta_entry")
-      rm -rf "$source_runtime_root/$bundled_workspace_delta_entry"
-      cp -R "$bundled_workspace_resources" "$source_runtime_root/$bundled_workspace_delta_entry"
+      cp -R "$bundled_workspace_resources" "$runtime_delta_stage_root/$bundled_workspace_delta_entry"
+      runtime_delta_tar_args+=(-C "$runtime_delta_stage_root" "$bundled_workspace_delta_entry")
     fi
     bundled_action_tools_resources="$SOURCE_APP/Contents/Resources/action-tools"
     if [[ -d "$bundled_action_tools_resources" ]]; then
-      runtime_delta_entries+=("$bundled_action_tools_delta_entry")
-      rm -rf "$source_runtime_root/$bundled_action_tools_delta_entry"
-      cp -R "$bundled_action_tools_resources" "$source_runtime_root/$bundled_action_tools_delta_entry"
+      cp -R "$bundled_action_tools_resources" "$runtime_delta_stage_root/$bundled_action_tools_delta_entry"
+      runtime_delta_tar_args+=(-C "$runtime_delta_stage_root" "$bundled_action_tools_delta_entry")
     fi
     bundled_chrome_extension_resources="$ROOT_DIR/packages/chrome-extension"
     if [[ ! -d "$bundled_chrome_extension_resources" ]]; then
       bundled_chrome_extension_resources="$SOURCE_APP/Contents/Resources/chrome-extension"
     fi
     if [[ -d "$bundled_chrome_extension_resources" ]]; then
-      runtime_delta_entries+=("$bundled_chrome_extension_delta_entry")
-      rm -rf "$source_runtime_root/$bundled_chrome_extension_delta_entry"
-      cp -R "$bundled_chrome_extension_resources" "$source_runtime_root/$bundled_chrome_extension_delta_entry"
+      cp -R "$bundled_chrome_extension_resources" "$runtime_delta_stage_root/$bundled_chrome_extension_delta_entry"
+      runtime_delta_tar_args+=(-C "$runtime_delta_stage_root" "$bundled_chrome_extension_delta_entry")
     fi
-    COPYFILE_DISABLE=1 tar -C "$source_runtime_root" -cf - "${runtime_delta_entries[@]}" | gzip -1 | \
-      run_host_transfer_ssh "$TAILSCALE_HOST" "
+    (
+      trap 'rm -rf "$runtime_delta_stage_root"' EXIT INT TERM
+      COPYFILE_DISABLE=1 tar -cf - "${runtime_delta_tar_args[@]}" | gzip -1 | \
+        run_host_transfer_ssh "$TAILSCALE_HOST" "
         set -e
         target_parent=$host_payload_unpacked_q
         target_resources=$host_payload_resources_q
@@ -1360,10 +1361,8 @@ else
           chmod -R a+rX \"\$target_resources/chrome-extension\" 2>/dev/null || sudo -n chmod -R a+rX \"\$target_resources/chrome-extension\"
         fi
         rmdir \"\$incoming_dir\" || true
-      "
-    rm -rf "$source_runtime_root/$bundled_workspace_delta_entry"
-    rm -rf "$source_runtime_root/$bundled_action_tools_delta_entry"
-    rm -rf "$source_runtime_root/$bundled_chrome_extension_delta_entry"
+        "
+    )
     if [[ -d "$SOURCE_APP/Contents/Frameworks" ]]; then
       while IFS= read -r framework_lib; do
         [[ -n "$framework_lib" ]] || continue

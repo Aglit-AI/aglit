@@ -60,3 +60,20 @@ test('physical Mac host runtimes do not require privileged process renicing', ()
   assert.equal((hostRuntimeDeploy.match(/'Nice': 0/g) || []).length, 2);
   assert.doesNotMatch(hostRuntimeDeploy, /'Nice': -20/);
 });
+
+test('runtime delta resources use a private stage without mutating the source bundle', () => {
+  const start = deployScript.indexOf('delta_entry_suffix="${deploy_id}-${HOST_IDENTIFIER}"');
+  const end = deployScript.indexOf('if [[ -d "$SOURCE_APP/Contents/Frameworks" ]]', start);
+  assert.ok(start > 0 && end > start);
+  const runtimeDeltaStage = deployScript.slice(start, end);
+
+  assert.match(runtimeDeltaStage, /runtime_delta_stage_root="\$\(mktemp -d /);
+  assert.match(runtimeDeltaStage, /trap 'rm -rf "\$runtime_delta_stage_root"' EXIT INT TERM/);
+  assert.match(
+    runtimeDeltaStage,
+    /runtime_delta_tar_args=\(-C "\$source_runtime_root" "\$\{runtime_delta_entries\[@\]\}"\)/
+  );
+  assert.match(runtimeDeltaStage, /runtime_delta_tar_args\+=\(-C "\$runtime_delta_stage_root"/);
+  assert.doesNotMatch(runtimeDeltaStage, /cp -R .*"\$source_runtime_root\/\$bundled_/);
+  assert.doesNotMatch(runtimeDeltaStage, /rm -rf "\$source_runtime_root\/\$bundled_/);
+});
