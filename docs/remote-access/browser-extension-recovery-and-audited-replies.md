@@ -6,9 +6,10 @@ Chrome profile identifiers are routing context, not proof that a safe automation
 
 1. Reinstall or rediscover the native host and reuse an already connected extension port when one exists.
 2. Resolve the prepared Aglit extension bundle. If its manifest is unavailable, fail closed.
-3. Launch or reuse a Chrome instance with an Aglit-owned user-data directory. Personal Chrome profiles and processes are never restarted or modified.
+3. Launch at most one Chrome process with an Aglit-owned user-data directory. Personal Chrome profiles and processes are never restarted or modified.
 4. Bind the Chrome DevTools endpoint to `127.0.0.1` on an ephemeral port and load the prepared extension at process start.
 5. Treat the authenticated native-host handshake as the extension readiness gate; a process launch alone is not success.
+6. Route every web task into a separately owned tab in that shared process. Recovery never creates a task-specific Chrome process or window and never falls back to Playwright.
 
 Tab-scoped background reads preserve the same boundary. A `view` request binds its explicit `tabId` into the tracked extension session before capture, then captures that exact tab with focus disabled. It never activates another tab or falls back to an ambient active target; an unresolvable explicit tab fails closed.
 
@@ -29,10 +30,11 @@ sequenceDiagram
         alt bundle missing
             Bridge-->>Tool: fail closed
         else bundle ready
-            Bridge->>Chrome: background launch owned profile + loopback CDP
+            Bridge->>Chrome: launch singleton owned profile + loopback CDP
             Chrome-->>Bridge: extension reconnects
         end
     end
+    Bridge->>Chrome: open task-owned tab through extension
     Tool->>Bridge: background view(explicit tabId)
     Bridge->>Bridge: bind exact tab to session
     Bridge-->>Tool: capture exact tab without focus

@@ -66,7 +66,6 @@ const OWNED_CHROME_PROFILE_RELATIVE_PATH = path.join('browser', 'controlled-chro
 export const buildOwnedChromeBootstrapArgs = (options: {
   profilePath: string;
   extensionPath: string;
-  bootstrapUrl: string;
 }): string[] => [
   `--user-data-dir=${options.profilePath}`,
   '--remote-debugging-address=127.0.0.1',
@@ -74,8 +73,7 @@ export const buildOwnedChromeBootstrapArgs = (options: {
   `--load-extension=${options.extensionPath}`,
   '--no-first-run',
   '--no-default-browser-check',
-  '--new-window',
-  options.bootstrapUrl,
+  'about:blank',
 ];
 
 const shellSingleQuote = (value: string): string => `'${value.replace(/'/g, `'"'"'`)}'`;
@@ -308,6 +306,7 @@ export class ChromeExtensionService {
   private readonly availabilityLogThrottleMs = 30000;
   private lastNativeHostPortCanonicalizationCheckMs = 0;
   private readonly nativeHostPortCanonicalizationIntervalMs = 5000;
+  private chromeWindowBootstrapInFlight: Promise<boolean> | null = null;
   private readonly nativeMessageMaxAttempts = 2;
   private readonly nativeMessageRetryBaseBackoffMs = 250;
   // Keep the default below the tool soft-timeout. Title/href probes after every
@@ -317,7 +316,6 @@ export class ChromeExtensionService {
   private lastChromeWindowBootstrapAttemptMs = 0;
   private readonly chromeWindowBootstrapCooldownMs = 60000;
   private readonly serializedTabOperations = new Map<string, Promise<void>>();
-  private static readonly BOOTSTRAP_WINDOW_URL = 'https://www.google.com/';
 
   constructor() {
     this.storageManager = new FileStorageManager();
@@ -553,14 +551,6 @@ export class ChromeExtensionService {
     }
   }
 
-  private resolveBootstrapWindowUrl(preferredUrl?: string): string {
-    const candidate = typeof preferredUrl === 'string' ? preferredUrl.trim() : '';
-    if (candidate.length > 0 && !candidate.toLowerCase().startsWith('about:blank')) {
-      return candidate;
-    }
-    return ChromeExtensionService.BOOTSTRAP_WINDOW_URL;
-  }
-
   private resolveBundledExtensionPathForBootstrap(): string | null {
     try {
       const extensionPath = this.getExtensionInstallPath();
@@ -604,16 +594,53 @@ export class ChromeExtensionService {
     return spawn(command, args, options);
   }
 
-  private async bootstrapChromeWindowForExtension(
-    reason: string,
-    preferredUrl?: string
-  ): Promise<boolean> {
-    const now = Date.now();
-    if (now - this.lastChromeWindowBootstrapAttemptMs < this.chromeWindowBootstrapCooldownMs) {
+  private async isOwnedChromeProcessRunning(profilePath: string): Promise<boolean> {
+    try {
+      if (process.platform === 'win32') {
+        const escapedProfilePath = profilePath.replace(/'/g, "''");
+        const { stdout } = await execFileAsync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `(Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe'\" | Where-Object { $_.CommandLine -like '*--user-data-dir=${escapedProfilePath}*' } | Select-Object -First 1).ProcessId`,
+          ],
+          { encoding: 'utf8', timeout: 3000, windowsHide: true }
+        );
+        return stdout.trim().length > 0;
+      }
+
+      const { stdout } = await execFileAsync('/bin/ps', ['-axo', 'command='], {
+        encoding: 'utf8',
+        timeout: 3000,
+      });
+      return stdout.split('\n').some(command => command.includes(`--user-data-dir=${profilePath}`));
+    } catch {
       return false;
     }
-    this.lastChromeWindowBootstrapAttemptMs = now;
+  }
 
+  private async bootstrapChromeWindowForExtension(
+    reason: string,
+    _preferredUrl?: string
+  ): Promise<boolean> {
+    if (this.chromeWindowBootstrapInFlight) {
+      return await this.chromeWindowBootstrapInFlight;
+    }
+
+    const bootstrap = this.bootstrapChromeWindowForExtensionOnce(reason);
+    this.chromeWindowBootstrapInFlight = bootstrap;
+    try {
+      return await bootstrap;
+    } finally {
+      if (this.chromeWindowBootstrapInFlight === bootstrap) {
+        this.chromeWindowBootstrapInFlight = null;
+      }
+    }
+  }
+
+  private async bootstrapChromeWindowForExtensionOnce(reason: string): Promise<boolean> {
     if (!(await this.isChromeInstalled().catch(() => false))) {
       return false;
     }
@@ -626,18 +653,27 @@ export class ChromeExtensionService {
       return false;
     }
     const profilePath = this.resolveOwnedChromeProfilePath();
-    const bootstrapUrl = this.resolveBootstrapWindowUrl(preferredUrl);
+    if (await this.isOwnedChromeProcessRunning(profilePath)) {
+      console.warn(
+        `⚠️ [ChromeExtensionService] Aglit-owned Chrome is already running; waiting for its extension bridge instead of launching another process (${reason})`
+      );
+      return true;
+    }
+    const now = Date.now();
+    if (now - this.lastChromeWindowBootstrapAttemptMs < this.chromeWindowBootstrapCooldownMs) {
+      return false;
+    }
+    this.lastChromeWindowBootstrapAttemptMs = now;
     const launchArgs = buildOwnedChromeBootstrapArgs({
       profilePath,
       extensionPath: bundledExtensionPath,
-      bootstrapUrl,
     });
 
     try {
       if (process.platform === 'darwin') {
         const proc = this.spawnOwnedChrome(
-          '/usr/bin/open',
-          ['-g', '-n', '-a', 'Google Chrome', '--args', ...launchArgs],
+          '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+          launchArgs,
           { detached: true, stdio: 'ignore' }
         );
         proc.unref();

@@ -2106,13 +2106,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   }
 
   private async shouldUseExtensionAutomation(options?: BrowserSecurityOptions): Promise<boolean> {
-    if (options?.forcePlaywright) {
-      return false;
-    }
-    const profileSessionMode = await this.getBrowserProfileSessionMode(options?.browserProfileId);
-    if (profileSessionMode === 'ephemeral-sandbox' || profileSessionMode === 'reusable-sandbox') {
-      return false;
-    }
     const extensionBrowserType = this.getRequestedExtensionBrowserType(options);
     if (extensionBrowserType === 'safari') {
       return Boolean(this.safariExtensionBridgeService);
@@ -2187,11 +2180,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     if (options.forcePlaywright) {
-      const extensionSession = this.getExtensionSession(sessionId);
-      await this.clearExtensionSessionState(extensionSession);
-      this.untrackDesktopSession(sessionId);
-      this.untrackExtensionSession(sessionId);
-      return super.navigateToUrl(sessionId, windowId, url, options, agentId, retryAttempt);
+      return {
+        sessionId,
+        url,
+        title: '',
+        success: false,
+        error:
+          'Playwright browser sessions are disabled. Browser automation uses the shared extension-backed Chrome process.',
+      };
     }
     const extensionAllowed = await this.shouldUseExtensionAutomation(options);
     const extensionBrowserType = this.getRequestedExtensionBrowserType(options);
@@ -2208,20 +2204,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     if (extensionAllowed) {
-      const fallBackToControlledChrome = async (): Promise<BrowserNavigationResult> => {
-        const extensionSession = this.getExtensionSession(sessionId);
-        await this.clearExtensionSessionState(extensionSession);
-        this.untrackDesktopSession(sessionId);
-        this.untrackExtensionSession(sessionId);
-        return super.navigateToUrl(
-          sessionId,
-          windowId,
-          url,
-          { ...options, forcePlaywright: true, runtime: 'chrome' },
-          agentId,
-          retryAttempt
-        );
-      };
       try {
         const extensionResult =
           extensionBrowserType === 'safari'
@@ -2229,13 +2211,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             : await this.navigateWithChromeExtension(sessionId, windowId, url, options, agentId);
         if (extensionResult.success) {
           return extensionResult;
-        }
-        if (!requiresRealBrowser && extensionBrowserType === 'chrome') {
-          console.warn(
-            '⚠️ [BrowserAutomationService] Chrome extension unavailable; using controlled real Chrome session:',
-            extensionResult.error || 'unknown error'
-          );
-          return await fallBackToControlledChrome();
         }
         return {
           sessionId,
@@ -2248,13 +2223,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         // The native host can be down (Chrome not running, dev extension not loaded, etc.).
         // Never translate an extension failure into OS-level browser automation.
         const message = error instanceof Error ? error.message : String(error);
-        if (!requiresRealBrowser && extensionBrowserType === 'chrome') {
-          console.warn(
-            '⚠️ [BrowserAutomationService] Chrome extension connection failed; using controlled real Chrome session:',
-            message
-          );
-          return await fallBackToControlledChrome();
-        }
         return {
           sessionId,
           url,
@@ -2269,7 +2237,13 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     await this.clearExtensionSessionState(extensionSession);
     this.untrackDesktopSession(sessionId);
     this.untrackExtensionSession(sessionId);
-    return super.navigateToUrl(sessionId, windowId, url, options, agentId, retryAttempt);
+    return {
+      sessionId,
+      url,
+      title: '',
+      success: false,
+      error: `${extensionLabel} automation is unavailable. Playwright fallback is disabled.`,
+    };
   }
 
   private resolveRuntime(sessionId: string): BrowserRuntimeVariant {
@@ -2563,16 +2537,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           : !syntheticWebToolWindowId && typeof trackedSessionTabId === 'number'
             ? trackedSessionTabId
             : undefined;
-    const shouldOpenInDedicatedWindow =
-      syntheticWebToolWindowId &&
-      !openInBackground &&
-      targetTabId === undefined &&
-      typeof trackedExtensionSession?.browserWindowId !== 'number';
-    const canFallbackToNewWindow =
-      !openInBackground &&
-      !shouldOpenInDedicatedWindow &&
-      targetTabId === undefined &&
-      !syntheticWebToolWindowId;
+    const shouldOpenInDedicatedWindow = false;
+    const canFallbackToNewWindow = false;
     const shouldOpenInNewTab =
       shouldOpenInDedicatedWindow || options.openInNewTab === true || targetTabId === undefined;
 
@@ -3476,9 +3442,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       // Ensure stale desktop/extension aliases never hijack an electron-automation attach session.
       this.untrackDesktopSession(sessionId);
       this.untrackExtensionSession(sessionId);
+      return super.getOrCreateSession(sessionId, options, agentId, windowId);
     }
 
-    return super.getOrCreateSession(sessionId, options, agentId, windowId);
+    throw new Error(
+      'Direct web session creation is disabled. Navigate through the shared extension-backed Chrome process instead.'
+    );
   }
 
   async ensureSessionForAgent(options: {
@@ -3663,21 +3632,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     if (!extensionAllowed) {
-      const playwrightSession = await super.getOrCreateSession(
-        sessionId,
-        {
-          browserProfileId: options.browserProfileId,
-          forcePlaywright: true,
-        },
-        options.agentId,
-        requestedWindowId || undefined
+      throw new Error(
+        'Extension-backed browser automation is unavailable. Playwright fallback is disabled.'
       );
-      return {
-        sessionId,
-        windowId: playwrightSession.windowId,
-        ...(typeof explicitRequestedTabId === 'number' ? { tabId: explicitRequestedTabId } : {}),
-        runtime: 'playwright',
-      };
     }
 
     const windowId = requestedWindowId;

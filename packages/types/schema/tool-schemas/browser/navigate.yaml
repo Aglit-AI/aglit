@@ -46,8 +46,6 @@ $defs:
         oneOf:
           - type: integer
           - type: string
-      forcePlaywright:
-        type: boolean
       initialCookies:
         type: array
         items:

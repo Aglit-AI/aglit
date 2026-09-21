@@ -40,6 +40,8 @@ const createService = (): PrivateBrowserAutomationService => {
   service.playwrightLastCaptureAt = new Map();
   service.extensionTabOperationSequenceLocks = new Map();
   service.extensionTabTypingSequenceLocks = new Map();
+  service.persistExtensionOwnership = jest.fn();
+  service.removePersistedExtensionOwnership = jest.fn();
   service.getSessionByWindowIdentifier = jest.fn().mockReturnValue(null);
   service.storageManagerRef = {
     get: jest.fn().mockResolvedValue({}),
@@ -278,7 +280,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     jest.restoreAllMocks();
   });
 
-  it('never falls back to focus-taking desktop navigation when extension routing is unavailable', async () => {
+  it('routes sandbox profiles through the shared extension-backed Chrome process', async () => {
     const service = createService();
     service.browserProfileServiceRef.getProfile.mockResolvedValue({
       id: 'sandbox-profile',
@@ -295,6 +297,15 @@ describe('BrowserAutomationService browser profile session modes', () => {
         url: 'https://example.com',
         title: 'Example Domain',
       });
+    service.chromeExtensionService = {};
+    service.navigateWithChromeExtension.mockResolvedValue({
+      success: true,
+      sessionId: 'session-1',
+      windowId: '17',
+      tabId: 42,
+      url: 'https://example.com',
+      title: 'Example Domain',
+    });
 
     const result = await service.navigateToUrl(
       'session-1',
@@ -306,7 +317,8 @@ describe('BrowserAutomationService browser profile session modes', () => {
 
     expect(result.success).toBe(true);
     expect(desktopNavigation).not.toHaveBeenCalled();
-    expect(playwrightNavigation).toHaveBeenCalledTimes(1);
+    expect(service.navigateWithChromeExtension).toHaveBeenCalledTimes(1);
+    expect(playwrightNavigation).not.toHaveBeenCalled();
   });
 
   it('fails closed when ordinary Chrome extension navigation fails', async () => {
@@ -341,7 +353,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(playwrightNavigation).not.toHaveBeenCalled();
   });
 
-  it('uses controlled real Chrome when the default extension session is unavailable', async () => {
+  it('fails closed instead of using Playwright when the extension session is unavailable', async () => {
     const service = createService();
     service.chromeExtensionService = {};
     service.browserProfileServiceRef.getProfile.mockResolvedValue(null);
@@ -371,16 +383,9 @@ describe('BrowserAutomationService browser profile session modes', () => {
     );
 
     expect(result).toEqual(
-      expect.objectContaining({ success: true, windowId: 'controlled-chrome-window' })
+      expect.objectContaining({ success: false, error: 'extension unavailable' })
     );
-    expect(playwrightNavigation).toHaveBeenCalledWith(
-      'session-1',
-      undefined,
-      'https://example.com/',
-      expect.objectContaining({ forcePlaywright: true, runtime: 'chrome' }),
-      'root-agent',
-      0
-    );
+    expect(playwrightNavigation).not.toHaveBeenCalled();
   });
 
   it('prefers the tracked browser window id when resolving extension stream window identity', () => {

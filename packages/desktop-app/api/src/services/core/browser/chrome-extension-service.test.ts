@@ -693,6 +693,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     jest
       .spyOn(service, 'resolveOwnedChromeProfilePath')
       .mockReturnValue('/tmp/Aglit AI/controlled-chrome');
+    jest.spyOn(service, 'isOwnedChromeProcessRunning').mockResolvedValue(false);
     const spawnSpy = jest.spyOn(service, 'spawnOwnedChrome').mockReturnValue({
       unref: jest.fn(),
     });
@@ -713,10 +714,8 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     expect(isChromeInstalledSpy).toHaveBeenCalled();
     expect(resolveExtensionSpy).toHaveBeenCalled();
     expect(spawnSpy).toHaveBeenCalledWith(
-      '/usr/bin/open',
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
       expect.arrayContaining([
-        '-g',
-        '-n',
         '--user-data-dir=/tmp/Aglit AI/controlled-chrome',
         '--remote-debugging-address=127.0.0.1',
         '--remote-debugging-port=0',
@@ -740,6 +739,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     jest
       .spyOn(service, 'resolveOwnedChromeProfilePath')
       .mockReturnValue('/tmp/Aglit AI/controlled-chrome');
+    jest.spyOn(service, 'isOwnedChromeProcessRunning').mockResolvedValue(false);
     const spawnSpy = jest.spyOn(service, 'spawnOwnedChrome').mockReturnValue({
       unref: jest.fn(),
     });
@@ -758,6 +758,27 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
 
     expect(result).toBe(true);
     expect(spawnSpy).toHaveBeenCalled();
+  });
+
+  it('reuses the running Aglit-owned Chrome process instead of launching another one', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+    jest.spyOn(service, 'isChromeInstalled').mockResolvedValue(true);
+    jest
+      .spyOn(service, 'resolveBundledExtensionPathForBootstrap')
+      .mockReturnValue('/tmp/Aglit AI/chrome-extension');
+    jest
+      .spyOn(service, 'resolveOwnedChromeProfilePath')
+      .mockReturnValue('/tmp/Aglit AI/controlled-chrome');
+    jest.spyOn(service, 'isOwnedChromeProcessRunning').mockResolvedValue(true);
+    const spawnSpy = jest.spyOn(service, 'spawnOwnedChrome');
+
+    const result = await service.bootstrapChromeWindowForExtension(
+      'open-tab-unavailable',
+      'https://example.com/'
+    );
+
+    expect(result).toBe(true);
+    expect(spawnSpy).not.toHaveBeenCalled();
   });
 
   it('fails closed without launching when no prepared extension bundle exists', async () => {

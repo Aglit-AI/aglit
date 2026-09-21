@@ -238,8 +238,6 @@ export class NavigateTool extends BaseBrowserTool {
       typeof context?.sessionId === 'string' ? context.sessionId.trim() : undefined;
     const contextSessionId =
       contextSessionIdRaw && contextSessionIdRaw !== 'hidden' ? contextSessionIdRaw : undefined;
-    const isTaskSession =
-      typeof contextSessionId === 'string' && contextSessionId.startsWith('task-');
     const sessionLookupTarget = windowId;
     let sessionId = this.browserService.resolveSessionIdForAgent(
       agentId,
@@ -338,14 +336,6 @@ export class NavigateTool extends BaseBrowserTool {
       forkProfile: resolveProfileForkPreference(browserProfile),
       initialCookies: Array.isArray(args.initialCookies) ? args.initialCookies : undefined,
       browserType: args.browserType, // Pass through for desktop automation
-      // For scheduled/autopilot task sessions, ignore caller-provided forcePlaywright to
-      // avoid bypassing extension/desktop routing and causing backend thrash.
-      forcePlaywright:
-        runtime === 'electron-automation'
-          ? true
-          : isTaskSession
-            ? false
-            : Boolean(args.forcePlaywright),
       tabId,
       openInNewTab: shouldDefaultToOpenInNewTab,
       openInBackground,

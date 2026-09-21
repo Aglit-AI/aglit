@@ -342,27 +342,19 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
     // Generate unique session ID while associating with profile
     const sessionId = `${profileId}-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
     const windowId = browserService.generateBrowserId();
-    const session = await browserService.getOrCreateSession(
-      sessionId,
-      options,
-      'browser-profile-manager',
-      windowId
-    );
-
-    // If URL provided, navigate to it
+    // Browser profiles share the singleton extension-backed Chrome process.
+    // Launching a profile allocates a tab instead of a browser process.
     let navigation;
-    if (url && typeof url === 'string') {
-      try {
-        navigation = await browserService.navigateToUrl(
-          sessionId,
-          windowId,
-          url,
-          options,
-          'browser-profile-manager'
-        );
-      } catch (navError) {
-        navigation = { error: String(navError) };
-      }
+    try {
+      navigation = await browserService.navigateToUrl(
+        sessionId,
+        windowId,
+        url && typeof url === 'string' ? url : 'about:blank',
+        options,
+        'browser-profile-manager'
+      );
+    } catch (navError) {
+      navigation = { error: String(navError) };
     }
 
     return this.createSuccessResult({
@@ -370,11 +362,11 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
       action: 'launch',
       profile: { id: profile.id, name: profile.name, description: profile.description },
       session: {
-        sessionId: session.sessionId,
-        browserProfileId: session.browserProfileId,
-        agentId: session.agentId,
-        windowId,
-        createdAt: session.createdAt,
+        sessionId,
+        browserProfileId: profileId,
+        agentId: 'browser-profile-manager',
+        windowId: 'windowId' in navigation ? navigation.windowId || windowId : windowId,
+        createdAt: new Date(),
       },
       securitySettings: {
         allowedOrigins: allowedOrigins || null,

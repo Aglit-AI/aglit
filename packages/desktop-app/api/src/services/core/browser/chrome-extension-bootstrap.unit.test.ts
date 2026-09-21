@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import { buildOwnedChromeBootstrapArgs } from './chrome-extension-service';
 
 describe('owned Chrome extension bootstrap', () => {
@@ -6,7 +7,6 @@ describe('owned Chrome extension bootstrap', () => {
       buildOwnedChromeBootstrapArgs({
         profilePath: '/tmp/Aglit AI/controlled-chrome',
         extensionPath: '/tmp/Aglit AI/chrome-extension',
-        bootstrapUrl: 'https://app.aglit.ai/',
       })
     ).toEqual([
       '--user-data-dir=/tmp/Aglit AI/controlled-chrome',
@@ -15,8 +15,7 @@ describe('owned Chrome extension bootstrap', () => {
       '--load-extension=/tmp/Aglit AI/chrome-extension',
       '--no-first-run',
       '--no-default-browser-check',
-      '--new-window',
-      'https://app.aglit.ai/',
+      'about:blank',
     ]);
   });
 });

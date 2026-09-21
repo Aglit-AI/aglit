@@ -105,17 +105,15 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
         ? Math.max(1000, Math.min(args.timeout_ms, timeoutCap))
         : timeoutCap;
 
-    // Always use Playwright (chrome runtime) for debugging - never OSA.
-    // Chrome refuses to expose CDP on real user profiles for security, so we
-    // need the isolated sandbox Playwright launches in order to attach.
+    // Debug navigation uses the same extension-backed Chrome process as every
+    // other web operation. The owned Chrome process exposes loopback-only CDP.
     const navigationOptions: BrowserSecurityOptions = {
       browserProfileId: args.browserProfileId,
       displayNumber: args.displayNumber,
       timeoutMs,
-      runtime: 'chrome', // Force Playwright, not OSA
-      forkProfile: false, // Don't fork - use fresh sandboxed profile
+      runtime: 'chrome',
+      forkProfile: false,
       startInFocus: false,
-      forcePlaywright: true,
     };
 
     try {
