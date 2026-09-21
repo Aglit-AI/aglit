@@ -4741,7 +4741,9 @@ export class AgentManagementService {
       }
 
       const generatedInputValidation = stableId.startsWith('p1_')
-        ? validateGeneratedToolInput(stableId, args)
+        ? validateGeneratedToolInput(stableId, args, {
+            authenticatedEmployeeDelegation: Boolean(getAuthenticatedEmployeeTaskDelegation(req)),
+          })
         : null;
       if (generatedInputValidation && !generatedInputValidation.ok) {
         const errorResponse = {

@@ -10,8 +10,19 @@ const DEFAULT_MANAGED_DEVICE_REQUEST_TIMEOUT_MS = 25_000;
 export const managedDeviceErrorMessage = (payload: Record<string, unknown>): string => {
   const error = payload.error;
   if (error && typeof error === 'object' && !Array.isArray(error)) {
-    const nestedMessage = (error as Record<string, unknown>).message;
-    if (typeof nestedMessage === 'string' && nestedMessage.trim()) return nestedMessage;
+    const errorRecord = error as Record<string, unknown>;
+    const nestedMessage = errorRecord.message;
+    if (typeof nestedMessage === 'string' && nestedMessage.trim()) {
+      const data = errorRecord.data;
+      if (data && typeof data === 'object') {
+        try {
+          return `${nestedMessage}: ${JSON.stringify(data)}`;
+        } catch {
+          // Preserve the primary JSON-RPC message if diagnostic data is not serializable.
+        }
+      }
+      return nestedMessage;
+    }
   }
   const message = payload.message ?? error;
   return typeof message === 'string' && message.trim() ? message : 'unknown error';

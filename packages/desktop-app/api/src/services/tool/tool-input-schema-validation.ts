@@ -258,10 +258,21 @@ const validateValue = (
 // task continuation's run_id must be declared there before the handler can safely consume them.
 export function validateGeneratedToolInput(
   toolId: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  options?: { authenticatedEmployeeDelegation?: boolean }
 ): GeneratedToolInputValidation {
+  const validationArgs = { ...args };
+  if (toolId === 'p1_task' && options?.authenticatedEmployeeDelegation) {
+    // These values are signed handoff metadata, not public p1_task input. The employee
+    // delegation middleware validates them before this generic execution boundary, while
+    // TaskTool still needs the originals to construct the delegated task prompt.
+    delete validationArgs.delegation_message;
+    delete validationArgs.estimated_duration_minutes;
+  }
   const action =
-    typeof args.action === 'string' && args.action.trim() ? args.action.trim() : undefined;
+    typeof validationArgs.action === 'string' && validationArgs.action.trim()
+      ? validationArgs.action.trim()
+      : undefined;
   const toolSchema = getToolSchema(toolId);
   const schema = action
     ? (getToolActionInputSchema(toolId, action) ?? toolSchema?.inputSchema)
@@ -284,7 +295,7 @@ export function validateGeneratedToolInput(
     };
   }
   const issues: GeneratedToolInputIssue[] = [];
-  const actionArgs = validateExecutionEnvelope(args, issues);
+  const actionArgs = validateExecutionEnvelope(validationArgs, issues);
   validateValue(schema, actionArgs, '$', issues);
   if (issues.length === 0) return { ok: true };
   return {

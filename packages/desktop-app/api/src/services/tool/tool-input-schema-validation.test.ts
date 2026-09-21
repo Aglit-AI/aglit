@@ -1,6 +1,25 @@
 import { validateGeneratedToolInput } from './tool-input-schema-validation';
 
 describe('generated tool input validation', () => {
+  it('admits signed employee-only task handoff fields only in delegation scope', () => {
+    const args = {
+      action: 'create',
+      name: 'Verify browser delegation',
+      delegation_message: 'Use the assigned employee device.',
+      estimated_duration_minutes: 10,
+    };
+
+    expect(validateGeneratedToolInput('p1_task', args)).toMatchObject({
+      ok: false,
+      unknownFields: expect.arrayContaining(['delegation_message', 'estimated_duration_minutes']),
+    });
+    expect(
+      validateGeneratedToolInput('p1_task', args, {
+        authenticatedEmployeeDelegation: true,
+      })
+    ).toEqual({ ok: true });
+  });
+
   it('rejects the removed progress action before tool execution', () => {
     expect(
       validateGeneratedToolInput('p1_task', {
