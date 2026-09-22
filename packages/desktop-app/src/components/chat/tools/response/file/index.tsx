@@ -480,12 +480,31 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
     success?: boolean;
     matches?: string;
     matchCount?: number;
+    resultCount?: number;
     searchPath?: string;
     searchMode?: string;
     files?: string[];
   }>(result, _meta);
-  const matches = output?.matches;
-  const matchCount = output?.matchCount;
+  const resultRecord =
+    result && typeof result === 'object' && !Array.isArray(result)
+      ? (result as Record<string, unknown>)
+      : null;
+  const resultMeta =
+    resultRecord?._meta && typeof resultRecord._meta === 'object'
+      ? (resultRecord._meta as Record<string, unknown>)
+      : null;
+  const resultMetadata =
+    resultRecord?.metadata && typeof resultRecord.metadata === 'object'
+      ? (resultRecord.metadata as Record<string, unknown>)
+      : null;
+  const matches =
+    output?.matches ??
+    (typeof resultMetadata?.matches === 'string' ? resultMetadata.matches : undefined);
+  const matchCount =
+    output?.matchCount ??
+    output?.resultCount ??
+    (typeof resultMetadata?.matchCount === 'number' ? resultMetadata.matchCount : undefined) ??
+    (typeof resultMeta?.resultCount === 'number' ? resultMeta.resultCount : undefined);
   const searchPath = output?.searchPath || argsPath;
   const displaySearchPath = redactSessionPathForDisplay(searchPath);
   const searchMode = output?.searchMode;
@@ -508,9 +527,15 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
         : t('toolResponse.searchResults')
     : t('toolResponse.searchFailed');
   const displayMatches = redactSessionPathsInText(matches || contentText);
-  const previewLines = Array.isArray(output?.files)
-    ? output.files.slice(0, 6).map(file => redactSessionPathsInText(file) ?? file)
-    : extractSearchPreviewLines(displayMatches);
+  const fileResults = [output?.files, resultMeta?.files].find(Array.isArray) as
+    | unknown[]
+    | undefined;
+  const previewLines = fileResults
+    ? fileResults
+        .filter((file): file is string => typeof file === 'string' && file.trim().length > 0)
+        .slice(0, 8)
+        .map(file => redactSessionPathsInText(file) ?? file)
+    : extractSearchPreviewLines(displayMatches).slice(0, 8);
   const subject = pattern || query || filePattern || glob;
   const resultLabel =
     typeof matchCount === 'number'
@@ -534,12 +559,21 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
         </div>
       ) : null}
       {previewLines.length > 0 ? (
-        <ul className="min-w-0 space-y-0.5 border-t border-black/10 pt-1 font-mono text-[9px] leading-tight text-black/75">
+        <ul
+          className="min-w-0 space-y-0.5 border-t border-black/10 pt-1 font-mono text-[9px] leading-tight text-black/75"
+          data-testid="file-search-result-list"
+        >
           {previewLines.map((line, index) => (
-            <li key={`${line}-${index}`} className="truncate">
-              {line}
+            <li key={`${line}-${index}`} className="flex min-w-0 items-center gap-1">
+              <File size={10} className="shrink-0 text-black/45" />
+              <span className="truncate" title={line}>
+                {line}
+              </span>
             </li>
           ))}
+          {typeof matchCount === 'number' && matchCount > previewLines.length ? (
+            <li className="pl-3.5 text-black/45">+{matchCount - previewLines.length} more</li>
+          ) : null}
         </ul>
       ) : null}
     </div>

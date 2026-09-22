@@ -36,6 +36,7 @@ import {
   markSessionAsFinalized,
   markSessionAsUserCancelled,
   registerProviderInvocation,
+  resolveCodexNativeSessionIdAtExit,
   setSessionPendingApproval,
   setProviderNativeSessionId,
   shouldRetryOnError,
@@ -57,8 +58,7 @@ describe('Session Recovery Mechanism', () => {
   const testStreamId = 'test-stream-' + Date.now();
   const activeInvocationPath = (streamId: string): string =>
     path.join(
-      os.homedir(),
-      '.aglit-ai',
+      process.env.AGLIT_USER_DATA_PATH || path.join(os.homedir(), '.aglit-ai'),
       'runtime',
       'active-provider-invocations',
       `${streamId.replace(/[^a-zA-Z0-9_-]+/g, '_')}.json`
@@ -570,6 +570,30 @@ describe('Session Recovery Mechanism', () => {
   });
 
   describe('Codex native recovery state', () => {
+    it('recovers the native thread from the provider log when registration lost the start event', () => {
+      const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-exit-thread-race-'));
+      try {
+        fs.writeFileSync(
+          path.join(sessionPath, 'codex-cli.log'),
+          [
+            '{"type":"thread.started","thread_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}',
+            '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}',
+            '',
+          ].join('\n'),
+          'utf8'
+        );
+
+        expect(
+          resolveCodexNativeSessionIdAtExit({
+            provider: 'codex',
+            sessionPath,
+          })
+        ).toBe('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+      } finally {
+        fs.rmSync(sessionPath, { recursive: true, force: true });
+      }
+    });
+
     it('stores the Codex native session id on the existing persisted invocation record', () => {
       const streamId = `test-codex-native-${Date.now()}`;
       const sessionId = `test-codex-session-${Date.now()}`;

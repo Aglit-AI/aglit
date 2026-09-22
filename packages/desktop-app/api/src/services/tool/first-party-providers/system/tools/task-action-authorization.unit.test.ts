@@ -24,18 +24,18 @@ describe('task action authorization', () => {
     ).toEqual({ allowed: true });
   });
 
-  it('allows resume only for the task owned by the current employee chat', () => {
+  it('allows a managed employee to resume its local task from another local chat', () => {
     expect(
       authorizeTaskAction({
         action: 'resume',
         task: {
           id: 'task',
-          chatSessionId: 'session',
-          delegatedExecution: { role: 'employee', employeeAgentId: 'employee-agent' },
+          chatSessionId: 'original-session',
+          sequence: { tool: { agentId: 'employee-agent' } },
         } as any,
         taskId: 'task',
         callerAgentId: 'employee-agent',
-        callerSessionId: 'session',
+        callerSessionId: 'different-local-session',
         employeeIdProvided: false,
         managedEmployeeHasManager: true,
       })
@@ -43,12 +43,11 @@ describe('task action authorization', () => {
   });
 
   it.each([
-    ['different session', { chatSessionId: 'other' }],
     [
       'different employee agent',
       {
-        chatSessionId: 'session',
-        delegatedExecution: { role: 'employee', employeeAgentId: 'other-agent' },
+        chatSessionId: 'original-session',
+        sequence: { tool: { agentId: 'other-agent' } },
       },
     ],
     [
@@ -70,6 +69,19 @@ describe('task action authorization', () => {
         managedEmployeeHasManager: true,
       }).allowed
     ).toBe(false);
+  });
+
+  it('allows managed employees to create local tasks without manager routing', () => {
+    expect(
+      authorizeTaskAction({
+        action: 'create',
+        task: null,
+        callerAgentId: 'employee-agent',
+        callerSessionId: 'session',
+        employeeIdProvided: false,
+        managedEmployeeHasManager: true,
+      })
+    ).toEqual({ allowed: true });
   });
 
   it('allows only the bound delegated task and delegated action set', () => {

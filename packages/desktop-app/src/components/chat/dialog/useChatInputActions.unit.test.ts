@@ -1,5 +1,6 @@
 import {
   canQueueActiveFollowUp,
+  clearChatDraftAfterProgrammaticSend,
   deriveChatInputRuntimeState,
   resolveChatInputRuntimeSessionIds,
   restoreChatDraftAfterFailedSend,
@@ -189,15 +190,22 @@ describe('deriveChatInputRuntimeState', () => {
     expect(state.stopAvailable).toBe(true);
     expect(state.showQueuePendingButton).toBe(false);
   });
-  it('ignores competing local and tool-derived activity hints', () => {
+  it('shows Stop immediately while a dispatched follow-up awaits its active-session update', () => {
     const state = deriveChatInputRuntimeState({
       ...baseParams,
       loading: true,
       isChatActive: true,
-      effectivePendingApprovalPending: true,
-      currentSessionHasPausedAction: true,
     });
-    expect(state.sessionIsActive).toBe(false);
+    expect(state.sessionIsActive).toBe(true);
+    expect(state.stopAvailable).toBe(true);
+  });
+  it('does not revive a manually stopped session from a stale local latch', () => {
+    const state = deriveChatInputRuntimeState({
+      ...baseParams,
+      loading: true,
+      isChatActive: true,
+      wasManuallyStoppedSession: true,
+    });
     expect(state.stopAvailable).toBe(false);
   });
   it('does not let legacy local stop or awaiting flags override the runtime entry', () => {
@@ -225,6 +233,20 @@ describe('restoreChatDraftAfterFailedSend', () => {
   it('never overwrites a newer draft after an older send fails', () => {
     expect(restoreChatDraftAfterFailedSend('newer draft', 'older failed message')).toBe(
       'newer draft'
+    );
+  });
+});
+
+describe('clearChatDraftAfterProgrammaticSend', () => {
+  it('clears a matching draft after the windowed launch message is dispatched', () => {
+    expect(clearChatDraftAfterProgrammaticSend('  launch this chat  ', 'launch this chat')).toBe(
+      ''
+    );
+  });
+
+  it('preserves a newer draft typed while the launch message is dispatching', () => {
+    expect(clearChatDraftAfterProgrammaticSend('new follow-up', 'launch this chat')).toBe(
+      'new follow-up'
     );
   });
 });

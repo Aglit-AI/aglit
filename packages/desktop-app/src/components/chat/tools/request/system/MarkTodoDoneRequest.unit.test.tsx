@@ -96,4 +96,26 @@ describe('MarkTodoDoneRequest', () => {
     expect(markup).not.toContain('no_longer_needed');
     expect(markup).not.toContain('<code');
   });
+
+  it('always renders a meaningful completion summary instead of an empty preview', () => {
+    const markup = renderRequest(
+      <MarkTodoDoneRequest
+        args={{
+          todoId: 'todo-1',
+          x_aglit_ai_tool_reason: 'Complete policy review',
+        }}
+      />
+    );
+
+    expect(markup).toContain('data-testid="todo-completion-request-summary"');
+    expect(markup).toContain('Complete policy review');
+    expect(markup).not.toContain('todo-1');
+  });
+
+  it('renders a useful default when persisted executions have no descriptive metadata', () => {
+    const markup = renderRequest(<MarkTodoDoneRequest args={{ todoId: 'todo-1' }} />);
+
+    expect(markup).toContain('This todo will be marked complete.');
+    expect(markup).not.toContain('todo-1');
+  });
 });

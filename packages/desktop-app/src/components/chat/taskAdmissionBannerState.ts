@@ -5,8 +5,22 @@ export type TaskAdmissionBannerState = {
   kind?: 'queued' | 'paused';
 };
 
+const TERMINAL_TASK_STATUSES = new Set([
+  'completed',
+  'complete',
+  'done',
+  'finished',
+  'ended',
+  'succeeded',
+  'failed',
+  'failure',
+  'cancelled',
+  'canceled',
+]);
+
 export const resolveTaskAdmissionBannerState = ({
   executionStatus,
+  taskStatus,
   taskPaused,
   queued,
   paused,
@@ -17,6 +31,7 @@ export const resolveTaskAdmissionBannerState = ({
   pausedBy,
 }: {
   executionStatus?: string | null;
+  taskStatus?: string | null;
   taskPaused?: boolean;
   queued: boolean;
   paused: boolean;
@@ -27,6 +42,7 @@ export const resolveTaskAdmissionBannerState = ({
   pausedBy?: string | null;
 }): TaskAdmissionBannerState => {
   const normalizedStatus = executionStatus?.trim().toLowerCase();
+  const normalizedTaskStatus = taskStatus?.trim().toLowerCase();
   const normalizedPauseReason = pauseReason?.trim();
   const normalizedPausedBy = pausedBy?.trim();
   const basePausedDescription =
@@ -36,6 +52,12 @@ export const resolveTaskAdmissionBannerState = ({
     ? `Paused by ${normalizedPausedBy}. ${basePausedDescription}`
     : basePausedDescription;
   if (awaitingClarification) {
+    return { visible: false, title: '' };
+  }
+  // The task record is authoritative once the task has reached a terminal
+  // state. Session and durable admission state can lag behind completion and
+  // must not leave a stale paused card mounted in the finished conversation.
+  if (normalizedTaskStatus && TERMINAL_TASK_STATUSES.has(normalizedTaskStatus)) {
     return { visible: false, title: '' };
   }
   if (normalizedStatus === 'paused' || normalizedStatus === 'interrupted') {

@@ -19,6 +19,9 @@ describe('FileSearchPathsPreview', () => {
     const fileSearchResponseSource = readFileSearchResponseSource();
 
     expect(fileSearchResponseSource).toContain('data-testid="file-search-response-card"');
+    expect(fileSearchResponseSource).toContain('data-testid="file-search-result-list"');
+    expect(fileSearchResponseSource).toContain('<File size={10}');
+    expect(fileSearchResponseSource).toContain('+{matchCount - previewLines.length} more');
     expect(fileSearchResponseSource).toContain('<ToolPreviewHeader');
     expect(fileSearchResponseSource).toContain('text-black');
     expect(fileSearchResponseSource).not.toContain('rounded border');

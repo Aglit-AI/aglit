@@ -120,7 +120,10 @@ export function TaskAdmissionBanner({
   });
 
   const task = query.data?.task ?? {};
-  const taskPaused = String(task.status ?? '').trim().toLowerCase() === 'paused';
+  const taskStatus = String(task.status ?? '')
+    .trim()
+    .toLowerCase();
+  const taskPaused = taskStatus === 'paused';
   const delegation = record(task.delegatedExecution) as DelegatedExecution;
   const currentActive = query.data?.activeTasks.find(item => item.taskId === taskId);
   const durableState = query.data?.durableState ?? {};
@@ -215,6 +218,7 @@ export function TaskAdmissionBanner({
 
   const bannerState = resolveTaskAdmissionBannerState({
     executionStatus,
+    taskStatus,
     taskPaused,
     queued,
     paused,
@@ -253,9 +257,7 @@ export function TaskAdmissionBanner({
                     {bannerState.title}
                   </h2>
                   {bannerState.description ? (
-                    <p className="mt-1 text-xs text-neutral-600">
-                      {bannerState.description}
-                    </p>
+                    <p className="mt-1 text-xs text-neutral-600">{bannerState.description}</p>
                   ) : null}
                 </div>
                 <button

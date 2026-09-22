@@ -15,6 +15,8 @@ import { useSessionConversationStore } from '../../../stores/sessionConversation
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import {
+  buildRecordedUserMessage,
+  resolveTurnId,
   resolveCompletedSessionSendGates,
   shouldQueueCompletedSessionFollowUp,
 } from './chatInputSessionActivity';
@@ -82,7 +84,6 @@ export const useChatInputStream = (
     forkHydratedRef,
     clearLocalStoppedSession,
     activeStreamControllerRef,
-    ensureClientMessageId,
     pendingClientMessagesRef,
     updateStreamingOutput,
     serializeEvent,
@@ -614,27 +615,13 @@ export const useChatInputStream = (
               ...(attachment.appIcon ? { appIcon: attachment.appIcon } : {}),
             }))
           : null;
-
-      const normalizedClientMessageId =
-        typeof requestedClientMessageId === 'string' && requestedClientMessageId.trim().length > 0
-          ? requestedClientMessageId.trim()
-          : '';
-      const userMessageRecord: SessionMessage | null = shouldRecordUser
-        ? ({
-            role: 'user',
-            content: trimmed,
-            timestamp: new Date(),
-            ...(normalizedClientMessageId ? { clientMessageId: normalizedClientMessageId } : {}),
-            ...(uiAttachments && uiAttachments.length > 0 ? { attachments: uiAttachments } : {}),
-          } as SessionMessage)
+      const userMessageRecord = shouldRecordUser
+        ? buildRecordedUserMessage(trimmed, uiAttachments, requestedClientMessageId)
         : null;
-      if (userMessageRecord) {
-        ensureClientMessageId(userMessageRecord);
-      }
+      const normalizedClientMessageId = resolveTurnId(requestedClientMessageId, userMessageRecord);
 
       const baseMessages = sourceSession?.messages ?? [];
-      const nextMessages =
-        shouldRecordUser && userMessageRecord ? [...baseMessages, userMessageRecord] : baseMessages;
+      const nextMessages = userMessageRecord ? [...baseMessages, userMessageRecord] : baseMessages;
 
       const fallbackTitle = trimmed.substring(0, 60);
       const hasExistingTitle = Boolean(

@@ -1,8 +1,38 @@
 import {
+  buildRecordedUserMessage,
+  resolveTurnId,
   resolveCompletedSessionSendGates,
   shouldQueueCompletedSessionFollowUp,
 } from './chatInputSessionActivity';
 import { resolveInvocationAgentId } from './resolveInvocationAgentId';
+
+describe('resolveTurnId', () => {
+  it('dispatches the identity generated for an attachment message', () => {
+    const message = {
+      role: 'user' as const,
+      content: 'Inspect this screenshot',
+      timestamp: new Date('2026-09-22T08:00:00.000Z'),
+      attachments: [{ name: 'image.png', mimeType: 'image/png' }],
+    };
+    const resolved = resolveTurnId(undefined, message);
+
+    expect(resolved).toBeTruthy();
+    expect(message.clientMessageId).toBe(resolved);
+  });
+
+  it('preserves an explicitly requested identity', () => {
+    expect(resolveTurnId(' client-turn ', null)).toBe('client-turn');
+  });
+});
+
+describe('buildRecordedUserMessage', () => {
+  it('keeps attachment metadata on the message that receives the dispatch identity', () => {
+    const attachments = [{ name: 'image.png', mimeType: 'image/png' }];
+    const message = buildRecordedUserMessage('Inspect this screenshot', attachments as any);
+
+    expect(message).toMatchObject({ content: 'Inspect this screenshot', attachments });
+  });
+});
 
 describe('resolveInvocationAgentId', () => {
   it('skips empty optimistic conversation agent ids and uses the chat agent', () => {

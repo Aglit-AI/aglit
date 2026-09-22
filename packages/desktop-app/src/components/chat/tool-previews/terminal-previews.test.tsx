@@ -203,6 +203,7 @@ describe('TerminalActionTimelinePreview', () => {
     expect(host.textContent).not.toContain('Complete');
     expect(host.textContent).not.toContain('terminal-1');
     expect(host.textContent).not.toContain('idle');
+    expect(host.querySelector('.bg-neutral-950')).toBeNull();
     root.unmount();
   });
 

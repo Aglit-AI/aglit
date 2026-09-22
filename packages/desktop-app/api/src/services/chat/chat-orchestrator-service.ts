@@ -2309,6 +2309,24 @@ export const extractLatestCodexSessionIdFromLog = (logPath: string): string | nu
   }
 };
 
+export const resolveCodexNativeSessionIdAtExit = (input: {
+  provider: string;
+  requestedSessionId?: string | null;
+  registeredSessionId?: string | null;
+  sessionPath: string;
+}): string | null => {
+  const requestedSessionId = input.requestedSessionId?.trim() || null;
+  const registeredSessionId = input.registeredSessionId?.trim() || null;
+  if (input.provider !== 'codex') {
+    return null;
+  }
+  return (
+    requestedSessionId ??
+    registeredSessionId ??
+    extractLatestCodexSessionIdFromLog(path.join(input.sessionPath, 'codex-cli.log'))
+  );
+};
+
 const getFileMtimeMs = (filePath: string): number | null => {
   try {
     return fs.statSync(filePath).mtimeMs;
@@ -7060,7 +7078,17 @@ export class ChatOrchestratorService {
         exitEntry[1].codexSessionId.trim().length > 0
           ? exitEntry[1].codexSessionId.trim()
           : null;
-      const nativeCodexSessionId = originalCodexResumeSessionId ?? activeCodexSessionId;
+      // The native thread event can arrive before the invocation registry entry is installed.
+      // In that race, setProviderNativeSessionId cannot attach the id even though Codex has
+      // already durably written thread.started to codex-cli.log. Use the same bounded log
+      // recovery path as the inactive-provider sweep so a clean one-shot exit cannot strand an
+      // otherwise recoverable chat-backed task.
+      const nativeCodexSessionId = resolveCodexNativeSessionIdAtExit({
+        provider: request.provider,
+        requestedSessionId: originalCodexResumeSessionId,
+        registeredSessionId: activeCodexSessionId,
+        sessionPath,
+      });
       const originalGrokResumeSessionId =
         request.provider === 'grok' &&
         typeof request.grokResumeSessionId === 'string' &&

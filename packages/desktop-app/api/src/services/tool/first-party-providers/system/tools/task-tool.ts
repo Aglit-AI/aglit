@@ -757,8 +757,7 @@ export class TaskTool extends BaseTool {
       if (
         !context?.employeeTaskDelegation &&
         requestedTaskId &&
-        (MANAGER_ROUTED_TASK_ACTIONS.has(action) ||
-          (managedEmployeeHasManager && action === 'resume'))
+        (MANAGER_ROUTED_TASK_ACTIONS.has(action) || managedEmployeeHasManager)
       ) {
         requestedTask = await this.taskService.getTaskForExecution(requestedTaskId);
       }

@@ -48,9 +48,10 @@ export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
 
   const isCancelling = Boolean(cancelledType);
   const showCaption = Boolean(proofCaption && !proofFrameUrl);
-  const hasFallbackDetails = Boolean(
-    cancelledType || cancelledReason || notes || completionSummary || showCaption
-  );
+  const actionSummary = isCancelling
+    ? (cancelledReason ?? 'This todo will be cancelled.')
+    : (completionSummary ?? reason ?? 'This todo will be marked complete.');
+  const hasFallbackDetails = Boolean(actionSummary || cancelledType || notes || showCaption);
 
   return (
     <ScreenshotPreview
@@ -60,14 +61,18 @@ export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
       reason={reason}
     >
       {hasFallbackDetails ? (
-        <div className="space-y-1 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5">
+        <div
+          className="space-y-1 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5"
+          data-testid="todo-completion-request-summary"
+        >
+          <div className="text-[10px] leading-relaxed text-neutral-700">{actionSummary}</div>
           {cancelledType ? (
             <div className="flex items-center gap-1.5 text-[10px]">
               <span className="text-neutral-500">{t('toolRequest.labels.cancelType')}:</span>
               <span className="text-[9px] text-rose-700">{humanizeEnumValue(cancelledType)}</span>
             </div>
           ) : null}
-          {cancelledReason ? (
+          {cancelledReason && cancelledReason !== actionSummary ? (
             <div className="flex items-start gap-1.5 text-[10px]">
               <span className="shrink-0 text-neutral-500">{t('toolRequest.labels.reason')}:</span>
               <span className="text-[9px] text-rose-700">{cancelledReason}</span>
@@ -78,9 +83,6 @@ export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
               <span className="shrink-0 text-neutral-500">{t('toolRequest.labels.notes')}:</span>
               <span className="text-[9px] text-neutral-700">{notes}</span>
             </div>
-          ) : null}
-          {completionSummary ? (
-            <div className="text-[10px] leading-relaxed text-neutral-700">{completionSummary}</div>
           ) : null}
           {showCaption ? (
             <div className="text-[10px] leading-relaxed text-neutral-700">{proofCaption}</div>

@@ -424,7 +424,13 @@ function ToolDetailDialogComponent({
     isApprovalMode &&
     !detailHasRenderableRequestContent &&
     hasApprovalRequestFallback(detailToolArguments, proposalReason ?? fallbackToolReason);
+  const isTerminalTool =
+    detailPresentation.rawToolName === 'p1_terminal' ||
+    detailPresentation.rawToolName.startsWith('p1_terminal_');
   const preferredRequestViewMode = useMemo<'formatted' | 'stream'>(() => {
+    if (isTerminalTool) {
+      return 'formatted';
+    }
     if (isApprovalMode && (detailHasRenderableRequestContent || showApprovalRequestFallback)) {
       return 'formatted';
     }
@@ -433,6 +439,7 @@ function ToolDetailDialogComponent({
     detailHasRenderableRequestContent,
     hasStreamPreview,
     isApprovalMode,
+    isTerminalTool,
     showApprovalRequestFallback,
   ]);
   const detailCurlCommand = useMemo(

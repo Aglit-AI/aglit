@@ -74,7 +74,7 @@ jest.mock('./FormattedToolRequestAndResponse', () => ({
   ),
   hasFormattedView: (execution: any) =>
     Boolean(execution?.result?.content?.some((item: any) => item?.type === 'text')),
-  hasMeaningfulFormattedRequest: () => false,
+  hasMeaningfulFormattedRequest: (execution: any) => execution?.toolName === 'p1_terminal',
 }));
 
 jest.mock('./live-stream/ToolLiveStreamPreview', () => ({
@@ -695,6 +695,35 @@ describe('ToolDetailDialog', () => {
     );
 
     expect(host.textContent).toContain('ToolLiveStreamPreview');
+    await cleanup();
+  });
+
+  it('uses the shared formatted preview for terminal requests with a stream', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={
+          {
+            id: 'terminal-with-stream',
+            toolName: 'p1_terminal',
+            displayName: 'Terminal',
+            arguments: { action: 'type', text: 'pnpm test' },
+            result: null,
+          } as any
+        }
+        streamPreview={{
+          frameSrc: 'file:///tmp/terminal-before-frame.png',
+          overlay: null,
+          streamLabel: 'Terminal',
+          streamIcon: null,
+          streamId: 'terminal-stream-1',
+          terminalSessionId: 'terminal-session-1',
+        }}
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(host.textContent).toContain('FormattedTool');
+    expect(host.textContent).not.toContain('ToolLiveStreamPreview');
     await cleanup();
   });
 

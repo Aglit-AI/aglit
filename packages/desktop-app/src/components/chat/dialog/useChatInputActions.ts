@@ -4,6 +4,7 @@ import type { ChatAttachmentPayload } from './types';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import {
+  clearChatDraftAfterProgrammaticSend,
   deriveChatInputRuntimeState,
   resolveChatInputRuntimeSessionIds,
   restoreChatDraftAfterFailedSend,
@@ -163,7 +164,13 @@ export const useChatInputActions = ({
   );
 
   const sendTextMessage = useCallback(
-    async (text: string, options?: { attachments?: ChatAttachmentPayload[] | null }) => {
+    async (
+      text: string,
+      options?: {
+        attachments?: ChatAttachmentPayload[] | null;
+        clearMatchingDraft?: boolean;
+      }
+    ) => {
       const trimmed = text.trim();
       if (!trimmed) return;
 
@@ -172,12 +179,32 @@ export const useChatInputActions = ({
           ? options.attachments
           : undefined;
 
-      await handleStream({
-        message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
-        attachments,
-      });
+      let clearedMatchingDraft = false;
+      if (options?.clearMatchingDraft) {
+        setMessage(current => {
+          const nextDraft = clearChatDraftAfterProgrammaticSend(current, trimmed);
+          clearedMatchingDraft = nextDraft !== current;
+          return nextDraft;
+        });
+      }
+
+      const restoreMatchingDraft = () => {
+        if (!clearedMatchingDraft) return;
+        setMessage(current => restoreChatDraftAfterFailedSend(current, trimmed));
+      };
+
+      try {
+        await handleStream({
+          message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+          attachments,
+          onDeliveryFailure: restoreMatchingDraft,
+        });
+      } catch (error) {
+        restoreMatchingDraft();
+        throw error;
+      }
     },
-    [resolvedAgentName, agentId, handleStream]
+    [resolvedAgentName, agentId, handleStream, setMessage]
   );
 
   const restartWithMessage = useCallback(

@@ -799,7 +799,7 @@ export class CompletionProofVerifier {
           completion_mode: 'response',
           enable_agent_mode: false,
           provider: 'codex',
-          chat_model: 'gpt-6-astra',
+          chat_model: 'gpt-6-sol',
           reasoning_effort: 'low',
           ...(proofVideoContactSheetPath || proofImagePath
             ? {

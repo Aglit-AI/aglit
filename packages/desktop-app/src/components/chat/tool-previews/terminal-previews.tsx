@@ -132,6 +132,13 @@ export const TerminalActionTimelinePreview = memo(
           : formatTerminalAction(action);
     const resultText = output ? stripEchoedTerminalCommand(output, normalizedCommand) : '';
     const terminalBorderClass = isError ? 'border-rose-500/45' : 'border-neutral-800';
+    const hasSessionList = isResponse && action === 'list';
+
+    // The audited tool header already identifies view/snapshot actions. When the terminal
+    // response has no transcript, rendering terminal chrome produces an unexplained black bar.
+    if (!requestText && !resultText && !isError && !hasSessionList) {
+      return null;
+    }
 
     return (
       <div

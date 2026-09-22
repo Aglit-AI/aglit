@@ -37,6 +37,11 @@ export const resolveChatInputRuntimeSessionIds = ({
 export const restoreChatDraftAfterFailedSend = (currentDraft: string, sentDraft: string): string =>
   currentDraft.trim().length > 0 ? currentDraft : sentDraft;
 
+export const clearChatDraftAfterProgrammaticSend = (
+  currentDraft: string,
+  sentDraft: string
+): string => (currentDraft.trim() === sentDraft.trim() ? '' : currentDraft);
+
 export const shouldQueueFollowUpForSession = (entry: SessionRuntimeEntry | undefined): boolean =>
   deriveSessionActivityState(entry).isRunActive;
 
@@ -71,10 +76,13 @@ export const canSendChatMessage = ({
   queueing: boolean;
   awaitingUserMessage: boolean;
   wasManuallyStoppedSession: boolean;
-}): boolean =>
-  !queueing && (!loading || awaitingUserMessage || wasManuallyStoppedSession);
+}): boolean => !queueing && (!loading || awaitingUserMessage || wasManuallyStoppedSession);
 
 export const deriveChatInputRuntimeState = ({
+  loading,
+  awaitingUserMessage,
+  isChatActive,
+  wasManuallyStoppedSession,
   isVoiceMode,
   message,
   isVisiblePendingApprovalPending,
@@ -83,15 +91,23 @@ export const deriveChatInputRuntimeState = ({
   activeSessionEntry,
   streamKeySessionEntry,
 }: ChatInputRuntimeStateDerivationParams) => {
-  // The active-session store is the sole owner of composer lifecycle state. UI request flags,
-  // rendered tool records, and transient stream text may lag or briefly disappear during
-  // reconciliation, so they must never select Send versus Stop.
+  // The active-session store remains authoritative once it catches up. The explicit local
+  // send/stop latch bridges the short interval between dispatching a turn and receiving the
+  // first active-session update, so follow-ups switch from Send to Stop immediately.
   const authoritativeSessionEntry = activeSessionEntry ?? streamKeySessionEntry;
   const activity = deriveSessionActivityState(
     authoritativeSessionEntry as SessionActivityEntry | undefined
   );
-  const sessionIsActive = activity.isUnfinished || activity.isAwaitingUserMessage;
-  const hasActiveRunSignals = activity.isRunActive && !activity.isAwaitingUserMessage;
+  const optimisticRunActive =
+    isChatActive &&
+    loading &&
+    !awaitingUserMessage &&
+    !wasManuallyStoppedSession &&
+    !activity.isAwaitingUserMessage;
+  const sessionIsActive =
+    activity.isUnfinished || activity.isAwaitingUserMessage || optimisticRunActive;
+  const hasActiveRunSignals =
+    (activity.isRunActive && !activity.isAwaitingUserMessage) || optimisticRunActive;
   const stopAvailable = hasActiveRunSignals;
   const showQueuePendingButton = Boolean(
     !isVisiblePendingApprovalPending &&

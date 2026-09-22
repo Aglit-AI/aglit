@@ -37,6 +37,15 @@ type TaskActionAuthorizationInput = {
 
 export type TaskActionAuthorization = { allowed: true } | { allowed: false; reason: string };
 
+const taskAgentId = (task: Task | null): string | undefined => {
+  if (!task) return undefined;
+  const sequence = task.sequence as unknown as {
+    tool?: { agentId?: unknown; config?: { agentId?: unknown } };
+  };
+  const candidate = sequence?.tool?.agentId ?? sequence?.tool?.config?.agentId;
+  return typeof candidate === 'string' && candidate ? candidate : undefined;
+};
+
 export const authorizeTaskAction = ({
   action,
   task,
@@ -72,18 +81,22 @@ export const authorizeTaskAction = ({
     return { allowed: true };
   }
 
-  const resumesOwningSessionTask =
-    action === 'resume' &&
-    task?.chatSessionId === callerSessionId &&
+  // p1_task is the local task boundary. A managed employee still owns tasks created on its
+  // laptop; the manager relationship must not turn those ad-hoc tasks into manager receipts.
+  // Cross-device manager/direct-report/sibling operations remain on authenticated p1_employee.
+  const localTaskOwner = taskAgentId(task);
+  const ownsLocalTask =
     task?.delegatedExecution?.role !== 'manager' &&
-    (!task?.delegatedExecution?.employeeAgentId ||
-      task?.delegatedExecution.employeeAgentId === callerAgentId);
+    Boolean(callerAgentId) &&
+    (localTaskOwner === callerAgentId ||
+      task?.delegatedExecution?.employeeAgentId === callerAgentId);
+  const createsOrConfiguresLocalTask = !taskId;
 
-  return resumesOwningSessionTask
+  return ownsLocalTask || createsOrConfiguresLocalTask
     ? { allowed: true }
     : {
         allowed: false,
         reason:
-          'Local task management belongs to your manager. Report progress on the assigned task. Roster and teammate follow-ups use p1_employee.',
+          'This task is not owned by the local employee agent. Manager and teammate task operations use p1_employee.',
       };
 };

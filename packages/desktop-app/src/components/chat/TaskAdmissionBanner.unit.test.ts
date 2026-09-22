@@ -130,6 +130,22 @@ describe('resolveTaskAdmissionBannerState', () => {
     ).toBe(false);
   });
 
+  it.each(['completed', 'failed', 'cancelled'])(
+    'hides stale paused admission state after the task is %s',
+    taskStatus => {
+      expect(
+        resolveTaskAdmissionBannerState({
+          ...defaults,
+          executionStatus: 'interrupted',
+          taskStatus,
+          taskPaused: true,
+          paused: true,
+          pauseReason: 'Stale pause reason',
+        }).visible
+      ).toBe(false);
+    }
+  );
+
   it('hides clarification waits even when durable admission state is queued', () => {
     expect(
       resolveTaskAdmissionBannerState({
