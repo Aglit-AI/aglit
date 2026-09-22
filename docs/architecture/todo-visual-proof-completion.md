@@ -51,7 +51,7 @@ rewriting the URI or accepting shared storage.
 ## Background browser recovery
 
 Background browser work must remain background-scoped. When opening a tab without a current
-Chrome window, use an existing extension-bearing window id with `active: false`. Do not focus
+Chrome window, use an existing extension-bearing window id with `openInBackground: true`. Do not focus
 Chrome, create a profile picker, bootstrap another Chrome window, or spawn another profile. If the
 verified native-host connection cannot recover the existing target, return a structured
 unavailable error and preserve the user's foreground application.
