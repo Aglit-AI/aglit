@@ -130,7 +130,7 @@ describe('OpenTabTool', () => {
     expect(browserService.createNewPage).not.toHaveBeenCalled();
   });
 
-  it('reuses an existing matching tab without activating it by default', async () => {
+  it('allocates a new background target when the URL already exists', async () => {
     const browserService = createBrowserServiceMock();
     browserService.getAllPages = jest.fn().mockResolvedValue([
       {
@@ -149,11 +149,15 @@ describe('OpenTabTool', () => {
       url: 'http://localhost:6173/',
     });
 
-    expect(browserService.createNewPage).not.toHaveBeenCalled();
+    expect(browserService.createNewPage).toHaveBeenCalledWith(
+      'browser-session-1',
+      'http://localhost:6173/',
+      { active: false }
+    );
     expect(browserService.switchToPage).not.toHaveBeenCalled();
     expect(runResult.captureUrl).toBeUndefined();
     expect(runResult.result._meta).toMatchObject({
-      action: 'reuse',
+      action: 'open_tab',
       active: false,
       background: true,
       tabId: 202,

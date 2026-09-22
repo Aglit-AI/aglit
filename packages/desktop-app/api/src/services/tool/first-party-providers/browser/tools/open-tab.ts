@@ -90,9 +90,7 @@ export class OpenTabTool extends BaseBrowserTool {
       });
 
       if (!result.success) {
-        throw new Error(
-          result.error || 'Browser runtime did not confirm that a new tab was opened'
-        );
+        throw new Error('Browser runtime did not confirm that a new tab was opened');
       }
 
       // Get updated tab list
