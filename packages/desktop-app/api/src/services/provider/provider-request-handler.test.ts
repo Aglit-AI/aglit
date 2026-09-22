@@ -28,6 +28,7 @@ import {
   containsRecoveryScaffold,
   createLocalDevModelProxyAccessToken,
   getProviderProcessRetryLimit,
+  getTransientProviderRetryDelayMs,
   getTransientProviderRetryDirective,
   handleSuccessfulAuditedReplyToolEvent,
   isAglitNonRetriableProviderError,
@@ -647,7 +648,7 @@ describe('getTransientProviderRetryDirective', () => {
 });
 
 describe('getProviderProcessRetryLimit', () => {
-  it('replays Codex once only when the selected model is temporarily at capacity', () => {
+  it('replays Codex three times when the selected model is temporarily at capacity', () => {
     expect(getProviderProcessRetryLimit('codex')).toBe(0);
     expect(
       getProviderProcessRetryLimit('codex', {
@@ -655,7 +656,7 @@ describe('getProviderProcessRetryLimit', () => {
           error: 'Selected model is at capacity. Please try a different model.',
         },
       })
-    ).toBe(1);
+    ).toBe(3);
     expect(getProviderProcessRetryLimit('claude')).toBe(2);
   });
 
@@ -669,6 +670,22 @@ describe('getProviderProcessRetryLimit', () => {
         },
       })
     ).toBe(true);
+  });
+});
+
+describe('getTransientProviderRetryDelayMs', () => {
+  it('uses bounded exponential backoff with jitter for quota retries', () => {
+    expect(
+      [0, 1, 2].map(retryAttempt =>
+        getTransientProviderRetryDelayMs({ retryAttempt, statusCode: 429, random: 0.5 })
+      )
+    ).toEqual([1_500, 3_000, 6_000]);
+  });
+
+  it('honors retry-after while keeping the delay bounded', () => {
+    expect(
+      getTransientProviderRetryDelayMs({ retryAttempt: 0, statusCode: 429, retryAfterMs: 30_000 })
+    ).toBe(15_000);
   });
 });
 

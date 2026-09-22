@@ -45,7 +45,7 @@ type ResolveAglitProviderCandidatesWithProxyOptions = ResolveAglitProviderCandid
 };
 
 const proxyPeerForCandidate = (candidate: AglitResolvedCandidate): AglitProxyPeer | null => {
-  if (isGlmFallbackModel(candidate.model)) return 'glm';
+  if (isGlmFallbackModel(candidate.model)) return null;
   if (candidate.provider === 'grok') return 'grok';
   if (candidate.provider === 'codex') return 'codex';
   return null;

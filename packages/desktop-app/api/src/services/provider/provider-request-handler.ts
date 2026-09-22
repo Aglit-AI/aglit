@@ -600,6 +600,8 @@ const TRANSIENT_PROVIDER_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 const MAJOR_PROVIDER_OUTAGE_HTTP_STATUSES = new Set([502, 503, 504]);
 const AGLIT_ROTATE_HTTP_STATUSES = new Set([401, 403, 422, 429, 502, 503, 504]);
 const MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES = 2;
+const MAX_SELECTED_MODEL_CAPACITY_RETRIES = 3;
+const MAX_TRANSIENT_PROVIDER_RETRY_DELAY_MS = 15_000;
 const SELECTED_MODEL_AT_CAPACITY_RE = /selected model is at capacity/i;
 
 const isHttpErrorStatus = (value: number): boolean =>
@@ -857,9 +859,31 @@ export const getProviderProcessRetryLimit = (
 ): number =>
   provider === 'codex'
     ? options && isSelectedModelAtCapacityError(options)
-      ? 1
+      ? MAX_SELECTED_MODEL_CAPACITY_RETRIES
       : 0
     : MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES;
+
+export const getTransientProviderRetryDelayMs = (options: {
+  retryAttempt: number;
+  statusCode?: number | null;
+  retryAfterMs?: number | null;
+  random?: number;
+}): number => {
+  if (typeof options.retryAfterMs === 'number' && Number.isFinite(options.retryAfterMs)) {
+    return Math.min(
+      MAX_TRANSIENT_PROVIDER_RETRY_DELAY_MS,
+      Math.max(150, Math.round(options.retryAfterMs))
+    );
+  }
+  const baseDelayMs = options.statusCode === 429 ? 1_500 : 500;
+  const exponentialDelayMs = baseDelayMs * 2 ** Math.max(0, options.retryAttempt);
+  const boundedRandom = Math.min(1, Math.max(0, options.random ?? Math.random()));
+  const jitterMultiplier = 0.8 + boundedRandom * 0.4;
+  return Math.min(
+    MAX_TRANSIENT_PROVIDER_RETRY_DELAY_MS,
+    Math.max(150, Math.round(exponentialDelayMs * jitterMultiplier))
+  );
+};
 
 export const isAllCodexAccountsExhausted = (options: {
   detail?: string | null;
@@ -6476,6 +6500,21 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                       retryDirective.statusCode === 429
                     ? 'provider_quota_exceeded'
                     : (options.providerEventType ?? 'provider_error');
+                if (retryDirective.shouldRetry) {
+                  const delayMs = getTransientProviderRetryDelayMs({
+                    retryAttempt: transientProviderRetryAttempt,
+                    statusCode: retryDirective.statusCode,
+                    retryAfterMs: retryDirective.retryAfterMs,
+                  });
+                  const nextAttempt = transientProviderRetryAttempt + 1;
+                  verboseLog(
+                    `🔁 [ProviderInvocationRouter] Retrying ${effectiveProviderForAgent ?? 'provider'} after transient ${retryDirective.statusCode} (attempt ${nextAttempt}/${processRetryLimit}, delay ${delayMs}ms)`
+                  );
+                  setTimeout(() => {
+                    startInvocationAttempt(capacityRetryAttempt, nextAttempt);
+                  }, delayMs);
+                  return true;
+                }
                 if (
                   shouldFailoverCurrentAglitAttempt({
                     providerEventType: options.providerEventType,
@@ -6492,14 +6531,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                       providerEventType: failoverEventType,
                     });
                     markAglitProviderFailoverInProgress(actualSessionId);
-                    const delayMs = Math.min(
-                      5_000,
-                      Math.max(
-                        150,
-                        retryDirective.retryAfterMs ??
-                          (failoverEventType === 'provider_quota_exceeded' ? 1_500 : 500)
-                      )
-                    );
+                    const delayMs = getTransientProviderRetryDelayMs({
+                      retryAttempt: transientProviderRetryAttempt,
+                      statusCode: retryDirective.statusCode,
+                      retryAfterMs: retryDirective.retryAfterMs,
+                    });
                     verboseLog(
                       `🔁 [ProviderInvocationRouter] Rotating Aglit provider after ${failoverEventType} (delay ${delayMs}ms)`
                     );
@@ -6510,24 +6546,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   }
                   clearAglitProviderFailoverInProgress(actualSessionId);
                 }
-                if (!retryDirective.shouldRetry) {
-                  return false;
-                }
-                const delayMs = Math.min(
-                  5_000,
-                  Math.max(
-                    150,
-                    retryDirective.retryAfterMs ?? (retryDirective.statusCode === 429 ? 1_500 : 500)
-                  )
-                );
-                const nextAttempt = transientProviderRetryAttempt + 1;
-                verboseLog(
-                  `🔁 [ProviderInvocationRouter] Retrying ${effectiveProviderForAgent ?? 'provider'} after transient ${retryDirective.statusCode} (attempt ${nextAttempt}/${processRetryLimit}, delay ${delayMs}ms)`
-                );
-                setTimeout(() => {
-                  startInvocationAttempt(capacityRetryAttempt, nextAttempt);
-                }, delayMs);
-                return true;
+                return false;
               };
               const adapterContext: AdapterInvocationContext = {
                 agentId,

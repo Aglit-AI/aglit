@@ -1,11 +1,8 @@
 // Preserve supported explicit model choices. Role defaults belong to the agent,
 // and model fallback belongs to the model proxy.
-import { GLM_FALLBACK_MODEL } from './glm-fallback';
-
 export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-5.6-sol';
 
 const CODEX_COMPATIBLE_MODELS = new Set([
-  GLM_FALLBACK_MODEL,
   DEFAULT_CODEX_COMPATIBLE_MODEL,
   'gpt-5.6-sol',
   'gpt-5.6-terra',

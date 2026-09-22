@@ -8,109 +8,54 @@ import {
   resolveLockedAglitRouteCandidates,
 } from './aglit-routing';
 
-import { GLM_FALLBACK_MODEL, GLM_FALLBACK_EXPIRES_AT, assignAglitProxyPeer } from './glm-fallback';
-import { normalizeCodexCompatibleModel } from './codex-model-compat';
+import { GLM_FALLBACK_MODEL, assignAglitProxyPeer } from './glm-fallback';
 
-// Existing routing expectations apply after the temporary fallback expires.
 describe('Aglit provider routing', () => {
-  beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(Date.parse(GLM_FALLBACK_EXPIRES_AT)));
-  afterEach(() => jest.restoreAllMocks());
-
-  it('adds image-capable GLM as a Codex-runtime peer before expiry', () => {
+  it('never includes the retired GLM model in proxy candidates', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
       publicModelProxyAvailable: true,
       publicModelProxyOnly: true,
       requiresVision: true,
-      now: Date.parse(GLM_FALLBACK_EXPIRES_AT) - 1,
     });
-    expect(candidates.map(c => c.provider)).toEqual(['codex', 'grok', 'codex']);
-    expect(candidates.map(c => c.model)).toEqual([
-      expect.any(String),
-      expect.any(String),
-      GLM_FALLBACK_MODEL,
-    ]);
-    expect(candidates[2]).toEqual({
-      provider: 'codex',
-      model: GLM_FALLBACK_MODEL,
-      transport: 'public-model-proxy',
-    });
-    expect(normalizeCodexCompatibleModel('codex', GLM_FALLBACK_MODEL)).toBe(GLM_FALLBACK_MODEL);
+    expect(candidates.map(c => c.provider)).toEqual(['codex', 'grok']);
+    expect(candidates.some(c => c.model === GLM_FALLBACK_MODEL)).toBe(false);
   });
 
-  it.each([0, 1])('removes GLM at and after the fixed deadline (%s ms)', offset => {
+  it('normalizes a persisted GLM selection away from the retired model', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
       publicModelProxyAvailable: true,
-      now: Date.parse(GLM_FALLBACK_EXPIRES_AT) + offset,
+      publicModelProxyOnly: true,
+      requestedModel: GLM_FALLBACK_MODEL,
     });
     expect(candidates.some(c => c.model === GLM_FALLBACK_MODEL)).toBe(false);
   });
 
-  it('does not add GLM without proxy access or when Codex is excluded', () => {
-    for (const options of [
-      { publicModelProxyAvailable: false },
-      { publicModelProxyAvailable: true, excludeProviders: ['codex'] as const },
-    ]) {
-      expect(
-        resolveAglitProviderCandidatesWithPublicModelProxyFirst({
-          ...options,
-          now: Date.parse(GLM_FALLBACK_EXPIRES_AT) - 1,
-        }).some(c => c.model === GLM_FALLBACK_MODEL)
-      ).toBe(false);
-    }
-  });
-
-  it('still adds GLM when Grok is excluded', () => {
-    const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
-      publicModelProxyAvailable: true,
-      publicModelProxyOnly: true,
-      excludeProviders: ['grok'],
-      now: Date.parse(GLM_FALLBACK_EXPIRES_AT) - 1,
-    });
-    expect(candidates.some(c => c.model === GLM_FALLBACK_MODEL)).toBe(true);
-  });
-
-  it('spreads keyed sessions evenly across Codex, Grok, and GLM', () => {
-    const now = Date.parse(GLM_FALLBACK_EXPIRES_AT) - 1;
-    const counts = { codex: 0, grok: 0, glm: 0 };
+  it('spreads keyed sessions evenly across Codex and Grok', () => {
+    const counts = { codex: 0, grok: 0 };
     for (let index = 0; index < 90; index += 1) {
       const assignmentKey = `session-${index}`;
       const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
         publicModelProxyAvailable: true,
         publicModelProxyOnly: true,
-        now,
         assignmentKey,
       });
       const first = candidates[0];
-      const peer =
-        first.model === GLM_FALLBACK_MODEL ? 'glm' : first.provider === 'grok' ? 'grok' : 'codex';
+      const peer = first.provider === 'grok' ? 'grok' : 'codex';
       counts[peer] += 1;
       expect(assignAglitProxyPeer(assignmentKey)).toBe(peer);
     }
-    expect(counts.codex).toBeGreaterThan(15);
-    expect(counts.grok).toBeGreaterThan(15);
-    expect(counts.glm).toBeGreaterThan(15);
+    expect(counts.codex).toBeGreaterThan(30);
+    expect(counts.grok).toBeGreaterThan(30);
   });
 
-  it('retains GLM after a Codex lock and removes an expired GLM lock', () => {
-    const now = Date.parse(GLM_FALLBACK_EXPIRES_AT) - 1;
+  it('keeps only non-GLM candidates after a provider lock', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
       publicModelProxyAvailable: true,
       publicModelProxyOnly: true,
-      now,
     });
-    expect(resolveLockedAglitRouteCandidates(candidates[0], candidates, now)).toEqual(candidates);
-    expect(resolveLockedAglitRouteCandidates(candidates[1], candidates, now)[0]).toEqual(
-      candidates[1]
-    );
-    expect(
-      resolveLockedAglitRouteCandidates(candidates[1], candidates, now).map(c => c.model)
-    ).toEqual(expect.arrayContaining([candidates[1].model, GLM_FALLBACK_MODEL]));
-    expect(resolveLockedAglitRouteCandidates(candidates[2], candidates, now)[0]).toEqual(
-      candidates[2]
-    );
-    expect(resolveLockedAglitRouteCandidates(candidates[2], candidates, now + 1)).toEqual(
-      candidates.slice(0, 2)
-    );
+    expect(resolveLockedAglitRouteCandidates(candidates[0], candidates)).toEqual(candidates);
+    expect(resolveLockedAglitRouteCandidates(candidates[1], candidates)[0]).toEqual(candidates[1]);
+    expect(candidates.some(candidate => candidate.model === GLM_FALLBACK_MODEL)).toBe(false);
   });
 
   it('keeps Qwen and Ollama out of the default route targets', () => {
