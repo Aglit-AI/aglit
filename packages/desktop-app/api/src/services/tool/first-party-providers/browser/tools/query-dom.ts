@@ -556,7 +556,7 @@ export class QueryDomTool extends BaseBrowserTool {
     const visibleOnly = args.visibleOnly === true;
     const includeCoordinates = args.includeCoordinates !== false;
 
-    const script = this.buildQueryScript({
+    const queryParams = {
       selector,
       limit,
       attributes,
@@ -565,11 +565,26 @@ export class QueryDomTool extends BaseBrowserTool {
       includeOuterHtml,
       visibleOnly,
       includeCoordinates,
-    });
-
-    const jsResult = await this.browserService.executeJavaScript(resolvedWindowId, script, {
-      tabId: resolvedTabId,
-    });
+    };
+    const structuredResult =
+      ensured.runtime === 'extension'
+        ? await this.browserService.executeStructuredDomAction(sessionId, {
+            action: 'query',
+            tabId: resolvedTabId,
+            ...queryParams,
+          })
+        : null;
+    const jsResult = structuredResult
+      ? {
+          success: structuredResult.success,
+          returnValue: structuredResult.result,
+          error: structuredResult.error,
+        }
+      : await this.browserService.executeJavaScript(
+          resolvedWindowId,
+          this.buildQueryScript(queryParams),
+          { tabId: resolvedTabId }
+        );
 
     if (!jsResult.success) {
       const result: CallToolResult = {

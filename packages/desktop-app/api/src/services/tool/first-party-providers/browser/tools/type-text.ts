@@ -330,8 +330,47 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         : 'none';
     let focusedBySelector: SelectorFocusResolution | undefined;
     let focusedAtCoordinates: { x: number; y: number } | undefined;
+    let directTypeResult: any;
 
-    if (selector) {
+    if (selector && ensured.runtime === 'extension') {
+      const structured = await this.browserService.executeStructuredDomAction(sessionId, {
+        action: 'type',
+        tabId: resolvedTabId,
+        selector,
+        matchIndex,
+        visibleOnly,
+        text,
+        clearBeforeType: clearBehavior === 'selectAllDelete',
+        pressEnter,
+      });
+      const payload = structured?.result as Record<string, unknown> | undefined;
+      if (!structured?.success || payload?.ok !== true) {
+        const error = structured?.error || String(payload?.error || 'DOM typing failed');
+        return {
+          result: {
+            content: [{ type: 'text', text: `Browser type failed: ${error}` }],
+            isError: true,
+            _meta: { action: 'type_text', agentId, tabId: resolvedTabId, selector, matchIndex },
+          },
+          sessionId,
+          skipAutomaticCapture: true,
+        };
+      }
+      focusedBySelector = {
+        selector,
+        matchIndex,
+        visibleOnly,
+        totalMatched: Number(payload.totalMatched) || 0,
+        candidateCount: Number(payload.candidateCount) || 0,
+        tagName: typeof payload.tagName === 'string' ? payload.tagName : undefined,
+        inputType: typeof payload.inputType === 'string' ? payload.inputType : undefined,
+      };
+      directTypeResult = {
+        success: true,
+        typingMethod: 'dom-input',
+        tabId: structured.tabId ?? resolvedTabId,
+      };
+    } else if (selector) {
       const focusResult = await this.focusEditableFromSelector({
         windowId: resolvedWindowId,
         tabId: resolvedTabId,
@@ -393,12 +432,14 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         ? candidate.tabId
         : resolvedTabId;
     try {
-      typeResult = await this.browserService.typeWithSpecialKeys(sessionId, text, {
-        pressEnter,
-        clearBehavior,
-        tabId: resolvedTabId,
-        abortSignal: context?.abortSignal,
-      });
+      typeResult =
+        directTypeResult ??
+        (await this.browserService.typeWithSpecialKeys(sessionId, text, {
+          pressEnter,
+          clearBehavior,
+          tabId: resolvedTabId,
+          abortSignal: context?.abortSignal,
+        }));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const result: CallToolResult = {

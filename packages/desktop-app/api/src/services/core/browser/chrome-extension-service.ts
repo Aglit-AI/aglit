@@ -1891,6 +1891,25 @@ export class ChromeExtensionService {
     }
   }
 
+  async executeStructuredDomAction(options: {
+    tabId: number;
+    action: 'query' | 'type';
+    [key: string]: unknown;
+  }): Promise<{ success: boolean; result?: any; error?: string; tabId?: number }> {
+    try {
+      const response = await this.runSerializedTabOperation(
+        options.tabId,
+        'structuredDomAction',
+        () => this.sendNativeMessage({ type: 'structuredDomAction', ...options }, 10000)
+      );
+      return response?.ok
+        ? { success: true, result: response, tabId: response.tabId }
+        : { success: false, error: response?.error || 'DOM action failed', tabId: response?.tabId };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   async addUserScript(options: {
     name: string;
     code: string;

@@ -4240,6 +4240,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return handleDetach(message);
       case 'executeScript':
         return handleExecuteScript(message);
+
+      case 'structuredDomAction': {
+        const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+        if (!tab?.id) return { ok: false, error: 'Target tab not found.' };
+        if (!(await ensureRecorderScriptReady(tab.id))) {
+          return { ok: false, error: 'Content script unavailable for DOM action' };
+        }
+        const result = await sendTabMessage(tab.id, {
+          ...message,
+          type: 'aglit:structuredDomAction',
+        });
+        return { ...result, tabId: tab.id };
+      }
       case 'setFileInputFiles':
         return handleSetFileInputFiles(message);
       case 'evalRuntime':

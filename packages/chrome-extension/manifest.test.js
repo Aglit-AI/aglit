@@ -130,7 +130,10 @@ describe('Chrome extension manifest', () => {
     );
     expect(captureHandler).not.toContain('isLikelyBlackJpegBase64');
     expect(captureHandler).toContain("format: 'jpeg'");
-    expect(captureHandler).toContain('(debuggerActiveOperationCounts.get(tab.id) || 0) === 0');
+    expect(captureHandler).toContain('waitForTabDebuggerIdle');
+    expect(captureHandler).toContain(
+      'const activeOps = debuggerActiveOperationCounts.get(tabId) || 0'
+    );
     expect(captureHandler).toContain('state.attachedTabIds.delete(tab.id)');
     expect(captureHandler).toContain('detachDebugger(tab.id).catch(() => undefined)');
   });
@@ -161,6 +164,21 @@ describe('Chrome extension manifest', () => {
     expect(connectionHandlers).toContain(
       "runDebuggerConnection(tabId, 'detach', DEBUGGER_CONNECTION_TIMEOUT_MS)"
     );
+  });
+
+  it('keeps repeated retained-tab query and typing off the debugger after navigation recovery', () => {
+    const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
+    const content = fs.readFileSync(path.join(extensionRoot, 'content-script.js'), 'utf8');
+    const actionStart = background.indexOf("case 'structuredDomAction'");
+    const actionEnd = background.indexOf("case 'setFileInputFiles'", actionStart);
+    const actionHandler = background.slice(actionStart, actionEnd);
+
+    expect(actionStart).toBeGreaterThan(-1);
+    expect(actionHandler).toContain("type: 'aglit:structuredDomAction'");
+    expect(actionHandler).not.toContain('withDebugger');
+    expect(content).toContain("message?.type === 'aglit:structuredDomAction'");
+    expect(content).toContain("message?.action === 'query'");
+    expect(content).toContain("message?.action === 'type'");
   });
 
   it('emits a framed readiness message after the native host starts listening', async () => {

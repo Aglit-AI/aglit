@@ -4302,6 +4302,19 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     };
   }
 
+  async executeStructuredDomAction(
+    sessionId: string,
+    options: { tabId?: number; action: 'query' | 'type'; [key: string]: unknown }
+  ): Promise<{ success: boolean; result?: any; error?: string; tabId?: number } | null> {
+    if (!this.isExtensionAutomationSession(sessionId)) return null;
+    const extensionSession = this.getExtensionSession(sessionId);
+    const tabId = typeof options.tabId === 'number' ? options.tabId : extensionSession?.tabId;
+    if (typeof tabId !== 'number') {
+      return { success: false, error: 'Structured DOM action requires a tracked tabId' };
+    }
+    return await this.chromeExtensionService.executeStructuredDomAction({ ...options, tabId });
+  }
+
   /**
    * Populate an <input type="file"> with local file paths.
    *
