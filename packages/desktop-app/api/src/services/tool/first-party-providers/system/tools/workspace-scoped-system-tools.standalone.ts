@@ -227,7 +227,7 @@ async function main() {
             },
           },
         },
-      },
+      } as any,
       'root-agent'
     );
     assertTrue(taskCreate.success, `Task create failed: ${taskCreate.error || taskCreate.response}`);
@@ -253,7 +253,7 @@ async function main() {
 
     const taskListA = await harness.executeTool(
       'p1_task',
-      { action: 'list', workspaceId: workspaceA.id },
+      { action: 'list', workspaceId: workspaceA.id } as any,
       'root-agent'
     );
     assertTrue(taskListA.success, `Task list A failed: ${taskListA.error || taskListA.response}`);
@@ -262,7 +262,7 @@ async function main() {
 
     const taskListB = await harness.executeTool(
       'p1_task',
-      { action: 'list', workspaceId: workspaceB.id },
+      { action: 'list', workspaceId: workspaceB.id } as any,
       'root-agent'
     );
     assertTrue(taskListB.success, `Task list B failed: ${taskListB.error || taskListB.response}`);
@@ -271,7 +271,7 @@ async function main() {
 
     const taskGetWrongWorkspace = await harness.executeTool(
       'p1_task',
-      { action: 'get', workspaceId: workspaceB.id, taskId },
+      { action: 'get', workspaceId: workspaceB.id, taskId } as any,
       'root-agent'
     );
     assertTrue(isScopedGetDenied(taskGetWrongWorkspace), 'Task get should fail in wrong workspace');
@@ -435,7 +435,7 @@ async function main() {
       if (createdTaskId && workspaceA) {
         await harness.executeTool(
           'p1_task',
-          { action: 'delete', workspaceId: workspaceA.id, taskId: createdTaskId },
+          { action: 'delete', workspaceId: workspaceA.id, taskId: createdTaskId } as any,
           'root-agent'
         );
       }

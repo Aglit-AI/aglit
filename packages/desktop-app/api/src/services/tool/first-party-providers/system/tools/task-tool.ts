@@ -68,6 +68,12 @@ import {
   isTaskAccessibleForWorkspaceScope,
   resolveWorkspaceScope,
 } from './workspace-scope';
+import {
+  authorizeTaskAction,
+  MANAGER_ROUTED_TASK_ACTIONS,
+  taskActionNeedsManagedEmployeeCheck,
+  taskActionIdentifier,
+} from './task-action-authorization';
 
 type FlattenGeneratedInput<T> = {
   [K in T extends unknown ? keyof T : never]?: T extends { [P in K]?: infer V } ? V : never;
@@ -727,11 +733,14 @@ export class TaskTool extends BaseTool {
     }
 
     try {
+      const requestedTaskId = taskActionIdentifier(action, args);
+      let requestedTask: Task | null = null;
+      let managedEmployeeHasManager = false;
       if (
         !context?.employeeTaskDelegation &&
         context?.agentId &&
         context.sessionId &&
-        !['get', 'get_run', 'list', 'list_runs', 'get_active_count'].includes(action)
+        taskActionNeedsManagedEmployeeCheck(action)
       ) {
         const storage = container.resolve(FileStorageManager);
         const workspace = await resolveWorkspaceScope(storage, {}, context);
@@ -741,47 +750,33 @@ export class TaskTool extends BaseTool {
             workspace.workspaceId
           );
           const employee = assignments.find(entry => entry.agentId === context.agentId);
-          if (employee?.managerEmployeeId) {
-            return this.createErrorResult(
-              'Local task management belongs to your manager. Report progress on the assigned task. Roster and teammate follow-ups use p1_employee.'
-            );
-          }
+          managedEmployeeHasManager = Boolean(employee?.managerEmployeeId);
         }
       }
-      if (
-        args.employee_id !== undefined &&
-        ![
-          'run',
-          'resume',
-          'pause_until',
-          'continue',
-          'get',
-          'get_run',
-          'list_runs',
-          'update',
-        ].includes(action)
-      ) {
-        return this.createErrorResult(
-          'Employee roster and delegation moved to p1_employee. Use p1_employee action="list" for the roster, and p1_employee with employee_id for create/continue/run/get on another laptop. p1_task is local tasks only.'
-        );
-      }
+
       if (
         !context?.employeeTaskDelegation &&
-        [
-          'run',
-          'resume',
-          'pause_until',
-          'continue',
-          'get',
-          'get_run',
-          'list_runs',
-          'update',
-        ].includes(action)
+        requestedTaskId &&
+        (MANAGER_ROUTED_TASK_ACTIONS.has(action) ||
+          (managedEmployeeHasManager && action === 'resume'))
       ) {
-        const id = ['resume', 'pause_until', 'continue'].includes(action)
-          ? args.task_id
-          : args.taskId;
-        const task = typeof id === 'string' ? await this.taskService.getTaskForExecution(id) : null;
+        requestedTask = await this.taskService.getTaskForExecution(requestedTaskId);
+      }
+
+      const authorization = authorizeTaskAction({
+        action,
+        task: requestedTask,
+        taskId: requestedTaskId,
+        callerAgentId: context?.agentId,
+        callerSessionId: context?.sessionId,
+        employeeIdProvided: args.employee_id !== undefined,
+        managedEmployeeHasManager,
+        delegation: context?.employeeTaskDelegation,
+      });
+      if (!authorization.allowed) return this.createErrorResult(authorization.reason);
+
+      if (!context?.employeeTaskDelegation && MANAGER_ROUTED_TASK_ACTIONS.has(action)) {
+        const task = requestedTask;
         if (task?.delegatedExecution?.role === 'manager') {
           if (action === 'update' && args.status === 'completed') {
             if (
@@ -826,28 +821,6 @@ export class TaskTool extends BaseTool {
       }
       if (context?.employeeTaskDelegation) {
         const delegation = context.employeeTaskDelegation;
-        const permitted = new Set([
-          'create',
-          'run',
-          'get',
-          'get_run',
-          'list_runs',
-          'update',
-          'resume',
-          'pause_until',
-          'continue',
-        ]);
-        const taskId = ['resume', 'pause_until', 'continue'].includes(action)
-          ? args.task_id
-          : args.taskId;
-        if (
-          !permitted.has(action) ||
-          (action !== 'create' && taskId !== delegation.employeeTaskId)
-        ) {
-          return this.createErrorResult(
-            'Employee task operation is outside the delegated task scope'
-          );
-        }
         let task = await this.taskService.getDelegatedTaskForExecution(delegation.employeeTaskId);
         assertEmployeeTaskBinding(task, delegation, action);
         if (task && delegation.canonicalTicketId && delegation.canonicalTicketNumber) {
@@ -3043,13 +3016,43 @@ export class TaskTool extends BaseTool {
       resource?.kind === 'physical_iphone' && typeof resource.id === 'string'
         ? `physical_iphone:${resource.id.trim()}`
         : undefined;
+    let durablePauseCondition = condition as Record<string, unknown>;
+    const delegation = args._employeeTaskDelegation;
+    const isManagerPause =
+      Boolean(delegation) &&
+      Boolean(args._contextSessionId) &&
+      args._contextSessionId !== sessionId;
+    if (delegation && isManagerPause) {
+      const assignments = await getManagedWorkspaceDeviceAssignments(
+        container.resolve(FileStorageManager),
+        delegation.workspaceId
+      );
+      const manager = assignments.find(entry => entry.employeeId === delegation.managerEmployeeId);
+      const managerProfile =
+        manager &&
+        (await getManagedWorkspaceAgent(
+          container.resolve(FileStorageManager),
+          delegation.workspaceId,
+          manager.agentId
+        ));
+      if (manager) {
+        durablePauseCondition = {
+          ...durablePauseCondition,
+          pause_actor: {
+            kind: 'agent',
+            id: manager.agentId,
+            display_name: managerProfile?.name ?? manager.agentId,
+          },
+        };
+      }
+    }
     const run = await scheduler.pauseTaskUntil({
       task,
       runId: readTaskScopedIdentifier(rawArgs, 'run_id', 'runId'),
       sessionId,
       callerSessionId: args._contextSessionId,
       reason,
-      condition: condition as Record<string, unknown>,
+      condition: durablePauseCondition,
       resourceKey,
     });
     return this.createSuccessResult({

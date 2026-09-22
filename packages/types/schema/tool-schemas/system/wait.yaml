@@ -8,6 +8,11 @@ $defs:
       action:
         type: string
         const: wait
+        x_aglit_ai_action_presentation:
+          wait:
+            actionLabel: Wait
+            resolvedToolId: p1_system
+            appIcon: ⏳
         description: >-
           Wait only for another tool action to finish. Pass tool_execution_id of that
           still-running tool. Do not use wait to pause for a user reply, and do not call

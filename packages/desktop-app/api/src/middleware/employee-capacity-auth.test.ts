@@ -433,6 +433,176 @@ test('desktop create admission claims deterministic scope without hydrating task
   }
 });
 
+test('authorized peers use a caller-scoped control session without replacing the task owner session', async () => {
+  const directory = await fs.mkdtemp(path.join(tmpdir(), 'aglit-peer-task-auth-'));
+  try {
+    const keys = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    await fs.writeFile(path.join(directory, 'app-rsa-key.pem'), keys.privateKey);
+    const taskId = `et-${'a'.repeat(40)}`;
+    const ownerScope = {
+      ...scope,
+      originSessionId: 'manager-session',
+      employeeTaskId: taskId,
+      requestedByEmail: 'manager@example.com',
+    };
+    const ownerBinding = { ...ownerScope };
+    delete (ownerBinding as Partial<typeof ownerScope>).requestId;
+    const ownerSessionId = `${taskId}-control`;
+    const ownerConfigPath = path.join(
+      directory,
+      'agents',
+      scope.agentId,
+      'sessions',
+      ownerSessionId,
+      'session-config.json'
+    );
+    const ownerConfig = {
+      agentId: scope.agentId,
+      sessionId: ownerSessionId,
+      workspaceId: scope.workspaceId,
+      employeeControlScope: ownerBinding,
+    };
+    await fs.mkdir(path.dirname(ownerConfigPath), { recursive: true });
+    await fs.writeFile(ownerConfigPath, JSON.stringify(ownerConfig));
+
+    const peerScope = {
+      ...scope,
+      sourceDeviceId: 'peer-laptop',
+      originSessionId: 'peer-session',
+      employeeTaskId: taskId,
+      requestId: 'peer-request-1',
+    };
+    const peerAssignments = [
+      ...assignments,
+      {
+        employeeId: 'peer',
+        agentId: 'peer-agent',
+        primaryLaptopDeviceId: 'peer-laptop',
+        managerEmployeeId: scope.managerEmployeeId,
+      },
+    ];
+    const peerCatalog = {
+      devices: ['source', 'target', 'peer-laptop'].map(deviceId => ({
+        descriptor: { deviceId, kind: 'laptop' },
+        workspaceIds: [scope.workspaceId],
+      })),
+    };
+    const registry = ['source', 'target', 'peer-laptop'].map(deviceId => ({
+      deviceId,
+      deviceIdentity: { publicKey: keys.publicKey },
+      remoteAccess: { ownerUserId: owner, enabled: true },
+    }));
+    const authenticated = new WeakSet();
+    let bindingChecks = 0;
+    const service = {
+      userDataPath: directory,
+      getDelegatedTaskForExecution: async () => ({}),
+      listTaskRuns: async () => [],
+    };
+    const mocks = {
+      '@aglit-ai/types/employee-task-delegation': contract,
+      '@aglit-ai/types/device-registration': {
+        normalizeRegisteredDeviceCatalog: () => peerCatalog,
+      },
+      '../../../../public-api/src/worker/managed-device-registry.json': {},
+      '../../../../public-api/src/worker/registered-device-catalog.json': {},
+      '../../../../public-api/src/worker/managed-device-registry-types': {
+        normalizeManagedDeviceRegistry: () => registry,
+      },
+      '../../../../public-api/src/worker/third-party-api/device-signature-auth': {
+        verifyThirdPartyDeviceRequest: async () => ({
+          ok: true,
+          deviceId: peerScope.sourceDeviceId,
+          ownerUserId: owner,
+        }),
+      },
+      tsyringe: { container: { resolve: () => service } },
+      '../services/core/file-storage-manager': {},
+      '../services/task/task-service': {},
+      '../services/task/task-definition-contract': {},
+      '../services/devices/employee-task-binding': {
+        assertEmployeeTaskBinding: () => {
+          bindingChecks++;
+        },
+      },
+      '../services/asset/employee-file-transfer-scope': {},
+      '../services/tool/tool-input-schema-validation': {
+        validateGeneratedToolInput: () => ({ ok: true }),
+      },
+      '../services/workspace/workspace-service': {
+        getManagedWorkspaceDeviceAssignments: async () => peerAssignments,
+      },
+      '../utils/remote-worker-identity': {
+        verifyRemoteWorkerIdentity: () => ({ ok: true }),
+      },
+      './employee-task-principal': { authenticatedEmployeeRequests: authenticated },
+    };
+    const auth = load(
+      path.resolve('packages/desktop-app/api/src/middleware/employee-task-delegation-auth.ts'),
+      mocks
+    ).authenticateEmployeeTaskDelegation;
+    const response = () => ({
+      code: 200,
+      status(value: number) {
+        this.code = value;
+        return this;
+      },
+      json() {
+        return this;
+      },
+    });
+    const request = (requestId: string) => ({
+      method: 'POST',
+      originalUrl: route,
+      headers: { 'x-aglit-device-id': peerScope.sourceDeviceId },
+      body: {
+        method: 'tools/call',
+        params: { name: 'p1_task', arguments: { action: 'get', taskId } },
+        delegation: { ...peerScope, requestId },
+      },
+    });
+
+    const first = request(peerScope.requestId);
+    const firstResponse = response();
+    assert.equal(await auth(first as any, firstResponse as any), true);
+    assert.equal(firstResponse.code, 200);
+    const peerSessionId = (first as any).body._meta.sessionId as string;
+    assert.match(peerSessionId, new RegExp(`^${taskId}-peer-[a-f0-9]{16}$`));
+    assert.notEqual(peerSessionId, ownerSessionId);
+
+    const second = request('peer-request-2');
+    const secondResponse = response();
+    assert.equal(await auth(second as any, secondResponse as any), true);
+    assert.equal(secondResponse.code, 200);
+    assert.equal((second as any).body._meta.sessionId, peerSessionId);
+    assert.equal(bindingChecks, 2);
+    assert.deepEqual(JSON.parse(await fs.readFile(ownerConfigPath, 'utf8')), ownerConfig);
+
+    const peerConfig = JSON.parse(
+      await fs.readFile(
+        path.join(
+          directory,
+          'agents',
+          scope.agentId,
+          'sessions',
+          peerSessionId,
+          'session-config.json'
+        ),
+        'utf8'
+      )
+    );
+    assert.equal(peerConfig.employeeControlScope.sourceDeviceId, peerScope.sourceDeviceId);
+    assert.equal(peerConfig.employeeControlScope.originSessionId, peerScope.originSessionId);
+    assert.equal(peerConfig.employeeControlScope.requestId, undefined);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('snapshot exposes only the assigned employee workspace tasks and retains unknown device measurements', async () => {
   const runs = [
     { taskId: 'mine', state: 'running', enqueuedAt: 1000 },

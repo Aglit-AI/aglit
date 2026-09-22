@@ -81,4 +81,19 @@ describe('MarkTodoDoneRequest', () => {
     expect(markup).not.toContain('bg-slate-900/60');
     expect(markup).not.toContain('bg-emerald-50');
   });
+
+  it('renders cancellation types as human-readable text', () => {
+    const markup = renderRequest(
+      <MarkTodoDoneRequest
+        args={{
+          cancelledType: 'no_longer_needed',
+          cancelledReason: 'The follow-up narrowed the request.',
+        }}
+      />
+    );
+
+    expect(markup).toContain('No longer needed');
+    expect(markup).not.toContain('no_longer_needed');
+    expect(markup).not.toContain('<code');
+  });
 });

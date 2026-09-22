@@ -1354,7 +1354,7 @@ export const MessageItem = memo(function MessageItem({
                                 aria-label={item.content}
                               />
                             </div>
-                          ) : (
+                          ) : item.proofImagePath ? (
                             <ExpandableSecureImage
                               // Keep the scoped asset mounted while remote auth is bootstrapping.
                               // SecureImage subscribes to auth readiness and resolves/retries the
@@ -1366,6 +1366,14 @@ export const MessageItem = memo(function MessageItem({
                               className="max-h-48 w-full object-contain"
                               loading="lazy"
                             />
+                          ) : (
+                            <a
+                              href={item.proofAssetPath}
+                              className="flex items-center gap-2 p-2 text-[11px] text-neutral-700 hover:bg-neutral-50"
+                            >
+                              <FileText size={12} className="shrink-0" />
+                              <span className="truncate">{item.proofLabel || 'Open proof file'}</span>
+                            </a>
                           )}
                         </div>
                       ) : null}

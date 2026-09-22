@@ -118,6 +118,18 @@ export const resolveStreamCreationTimestamp = (entry: LiveStream): number => {
 export const compareStreamCreationDesc = (a: LiveStream, b: LiveStream): number =>
   resolveStreamCreationTimestamp(b) - resolveStreamCreationTimestamp(a);
 
+/**
+ * Stream thumbnail rail order: newest interactive targets first, stable desktop/file surfaces last.
+ */
+export const compareStreamThumbnailOrder = (a: LiveStream, b: LiveStream): number => {
+  const aPinned = isDesktopStream(a) || isFileStream(a);
+  const bPinned = isDesktopStream(b) || isFileStream(b);
+  if (aPinned !== bPinned) {
+    return Number(aPinned) - Number(bPinned);
+  }
+  return compareStreamCreationDesc(a, b);
+};
+
 const hasRenderablePreviewContent = (stream: LiveStream | null | undefined): boolean =>
   Boolean(
     stream &&
@@ -553,9 +565,9 @@ export function getCompactPublicCollapsedStreams(
     orderedStreams.find(stream => isRunningDesktopLiveStream(stream)) ??
     orderedStreams.find(stream => isDesktopStream(stream) && canRenderInLiveStreamSurface(stream));
   if (!desktop || files.some(stream => stream.streamId === desktop.streamId)) {
-    return files.sort(compareStreamCreationDesc);
+    return files.sort(compareStreamThumbnailOrder);
   }
-  return [desktop, ...files].sort(compareStreamCreationDesc);
+  return [desktop, ...files].sort(compareStreamThumbnailOrder);
 }
 
 export function shouldShowCollapsedStreamPreviews({

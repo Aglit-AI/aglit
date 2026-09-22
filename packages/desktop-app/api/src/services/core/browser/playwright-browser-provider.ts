@@ -28,7 +28,6 @@ import { deriveBrowserStreamId } from '../../provider/support/tool-event-service
 import { FileStorageManager } from '../file-storage-manager';
 import { SessionManager } from '../session-manager';
 import { WindowManagementService } from '../window';
-import { getPreparedChromeExtensionLoadArgs } from '../../deploy/managed-chrome-extension';
 import { CdpBrowserAutomationService } from './cdp-browser-automation-service';
 import type {
   BrowserProviderJavaScriptResult,
@@ -2435,7 +2434,6 @@ export class PlaywrightBrowserProvider {
           '--disable-background-timer-throttling',
           '--disable-backgrounding-occluded-windows',
           '--disable-renderer-backgrounding',
-          ...getPreparedChromeExtensionLoadArgs(PathManager.getUserDataPath()),
           // '--auto-open-devtools-for-tabs',
           `--window-size=${viewport.width},${viewport.height}`,
         ];

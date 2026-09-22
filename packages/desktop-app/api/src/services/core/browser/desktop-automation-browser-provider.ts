@@ -69,6 +69,7 @@ import {
 } from './backends/macos-browser-scripting-backend';
 import type { BrowserAppleScriptCommands } from './backends/macos-browser-scripting-backend';
 import type { SupportedBrowserType } from './browser-scripting-backend';
+export { getBrowserAppIcon } from './browser-app-icons';
 
 /** @deprecated Use SupportedBrowserType instead */
 export type OSABrowserType = SupportedBrowserType;
@@ -84,16 +85,6 @@ export function getBrowserBundleId(browserType: SupportedBrowserType): string {
 
 export function getBrowserAppName(browserType: SupportedBrowserType): string {
   return BROWSER_APP_NAMES[browserType];
-}
-
-export function getBrowserAppIcon(browserType: SupportedBrowserType): string {
-  const iconSlugByBrowser: Record<SupportedBrowserType, string> = {
-    chrome: 'googlechrome',
-    safari: 'safari',
-    firefox: 'firefoxbrowser',
-    edge: 'microsoftedge',
-  };
-  return `https://cdn.simpleicons.org/${iconSlugByBrowser[browserType]}`;
 }
 
 interface DesktopTabEntry {

@@ -3,13 +3,10 @@ import * as net from 'net';
 import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { BrowserProfile, BrowserProfileService } from '../../../profile/browser-profile-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
-import { getPreparedChromeExtensionLoadArgs } from '../../../deploy/managed-chrome-extension';
-import { PathManager } from '../../../../utils/path-manager';
 import { BrowserSession, ConsoleLogEntry, NetworkLogEntry } from './types';
 
 export const PLAYWRIGHT_CHROME_DEFAULT_ARGS_TO_KEEP_DISABLED = [
   '--enable-unsafe-swiftshader',
-  '--disable-extensions',
 ] as const;
 
 export class BrowserSessionManager {
@@ -387,7 +384,6 @@ export class BrowserSessionManager {
         '--disable-background-timer-throttling',
         '--disable-backgrounding-occluded-windows',
         '--disable-renderer-backgrounding',
-        ...getPreparedChromeExtensionLoadArgs(PathManager.getUserDataPath()),
         // REMOVED session-breaking flags:
         // --no-first-run (can interfere with session initialization)
         // --no-default-browser-check (safe to remove)
@@ -424,9 +420,6 @@ export class BrowserSessionManager {
           viewport: { width: 1280, height: 720 },
           // Disable SwiftShader software rendering - use real GPU to reduce CPU usage
           // SwiftShader causes 60%+ CPU on idle pages with animations
-          // Playwright disables extensions by default. Keeping that flag while also
-          // passing --load-extension starts a visible Chrome window whose Aglit
-          // bridge can never connect and which eventually degrades to an empty tab.
           ignoreDefaultArgs: [...PLAYWRIGHT_CHROME_DEFAULT_ARGS_TO_KEEP_DISABLED],
         });
         console.log(

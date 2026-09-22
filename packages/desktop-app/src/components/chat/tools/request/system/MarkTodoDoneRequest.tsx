@@ -14,6 +14,11 @@ const IMAGE_PROOF_EXTENSION_PATTERN =
 const readTrimmedString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 
+const humanizeEnumValue = (value: string): string => {
+  const words = value.replace(/[_-]+/g, ' ').trim();
+  return words.length > 0 ? `${words[0].toUpperCase()}${words.slice(1)}` : value;
+};
+
 const resolveProofPreviewUri = (proof: Record<string, unknown> | null): string | undefined => {
   if (!proof) return undefined;
   const thumbnailAssetUri = readTrimmedString(proof.thumbnailAssetUri);
@@ -59,9 +64,7 @@ export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
           {cancelledType ? (
             <div className="flex items-center gap-1.5 text-[10px]">
               <span className="text-neutral-500">{t('toolRequest.labels.cancelType')}:</span>
-              <code className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[9px] text-rose-700">
-                {cancelledType}
-              </code>
+              <span className="text-[9px] text-rose-700">{humanizeEnumValue(cancelledType)}</span>
             </div>
           ) : null}
           {cancelledReason ? (

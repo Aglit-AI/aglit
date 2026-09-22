@@ -1,6 +1,6 @@
 import { participantDisplayName } from '@aglit-ai/types';
 
-const UNKNOWN_SENDER = 'Unknown sender';
+const CURRENT_USER = 'You';
 const UNKNOWN_USER_SOURCES = new Set(['tool_rejection_reason', 'manager_task_follow_up']);
 const LOCAL_OPTIMISTIC_USER_SOURCES = new Set([
   'local_optimistic_text_send',
@@ -83,10 +83,10 @@ export const resolveMessageSenderLabel = ({
     return 'You';
   }
   if (UNKNOWN_USER_SOURCES.has(source)) {
-    return UNKNOWN_SENDER;
+    return CURRENT_USER;
   }
   if (requesterEmail) {
     return participantDisplayName(requesterEmail);
   }
-  return UNKNOWN_SENDER;
+  return CURRENT_USER;
 };

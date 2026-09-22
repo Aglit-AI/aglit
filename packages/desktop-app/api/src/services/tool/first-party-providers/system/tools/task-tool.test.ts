@@ -13,6 +13,7 @@ Object.assign(globalThis, {
 
 const mockResolveWorkspaceScope = jest.fn();
 const mockContainerResolve = jest.fn();
+const mockGetManagedWorkspaceDeviceAssignments = jest.fn();
 
 jest.mock('tsyringe', () => ({
   container: {
@@ -34,6 +35,18 @@ jest.mock('./workspace-scope', () => {
   };
 });
 
+jest.mock('../../../../workspace/workspace-service', () => {
+  const actual = jest.requireActual('../../../../workspace/workspace-service') as Record<
+    string,
+    unknown
+  >;
+  return {
+    ...actual,
+    getManagedWorkspaceDeviceAssignments: (...args: unknown[]) =>
+      mockGetManagedWorkspaceDeviceAssignments(...args),
+  };
+});
+
 jest.mock('../../../../task/task-scheduler-service', () => ({
   getConfiguredTaskAgentId: (task: any) => task?.sequence?.tool?.config?.agentId,
   TaskSchedulerService: class TaskSchedulerService {},
@@ -50,6 +63,8 @@ describe('TaskTool', () => {
   beforeEach(() => {
     mockResolveWorkspaceScope.mockReset();
     mockContainerResolve.mockReset();
+    mockGetManagedWorkspaceDeviceAssignments.mockReset();
+    mockGetManagedWorkspaceDeviceAssignments.mockResolvedValue([]);
     mockContainerResolve.mockImplementation((token: { name?: string }) => {
       if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
       if (token?.name === 'TaskSchedulerService') {
@@ -57,6 +72,93 @@ describe('TaskTool', () => {
       }
       return {};
     });
+  });
+
+  it('allows an employee agent to resume the task owned by its current chat session', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'managed-workspace',
+      workspaceIdSource: 'session',
+      defaultWorkspaceId: 'managed-workspace',
+    });
+    mockGetManagedWorkspaceDeviceAssignments.mockResolvedValue([
+      {
+        employeeId: 'employee',
+        agentId: 'employee-agent',
+        managerEmployeeId: 'manager',
+      },
+    ]);
+    const resumeTaskRun = jest.fn().mockResolvedValue(null);
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return {};
+      if (token?.name === 'TaskSchedulerService') return { resumeTaskRun };
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      return {};
+    });
+    const task = {
+      id: 'owned-task',
+      name: 'Owned task',
+      status: 'paused',
+      workspaceId: 'managed-workspace',
+      chatSessionId: 'owned-session',
+      trigger: [],
+      sequence: { steps: [] },
+    };
+    const taskService = {
+      getTaskForExecution: jest.fn().mockResolvedValue(task),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+
+    const result = await tool.execute(
+      { action: 'resume', task_id: task.id } as any,
+      { agentId: 'employee-agent', sessionId: task.chatSessionId } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(resumeTaskRun).toHaveBeenCalledWith(task, undefined);
+  });
+
+  it('keeps employee task resume denied outside the owning chat session', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'managed-workspace',
+      workspaceIdSource: 'session',
+      defaultWorkspaceId: 'managed-workspace',
+    });
+    mockGetManagedWorkspaceDeviceAssignments.mockResolvedValue([
+      {
+        employeeId: 'employee',
+        agentId: 'employee-agent',
+        managerEmployeeId: 'manager',
+      },
+    ]);
+    const resumeTaskRun = jest.fn();
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return {};
+      if (token?.name === 'TaskSchedulerService') return { resumeTaskRun };
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      return {};
+    });
+    const task = {
+      id: 'other-task',
+      name: 'Other task',
+      status: 'paused',
+      workspaceId: 'managed-workspace',
+      chatSessionId: 'other-session',
+      trigger: [],
+      sequence: { steps: [] },
+    };
+    const taskService = {
+      getTaskForExecution: jest.fn().mockResolvedValue(task),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+
+    const result = await tool.execute(
+      { action: 'resume', task_id: task.id } as any,
+      { agentId: 'employee-agent', sessionId: 'current-session' } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain('belongs to your manager');
+    expect(resumeTaskRun).not.toHaveBeenCalled();
   });
 
   it('keeps lifecycle reads separate from executable task admission', async () => {

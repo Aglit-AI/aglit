@@ -232,10 +232,10 @@ describe('BaseBrowserTool extension stream metadata', () => {
       expect(payload.streamId).toBe('644907453');
       expect(payload.toolResult._meta?.streamId).toBe('644907453');
       expect(payload.toolResult._meta?.appId).toBe('com.google.Chrome');
-      expect(payload.toolResult._meta?.appIcon).toBe('https://cdn.simpleicons.org/googlechrome');
+      expect(payload.toolResult._meta?.appIcon).toBe('https://www.google.com/chrome/static/images/chrome-logo-m100.svg');
       expect(payload.toolResult._meta?.windowId).toBe('644907453');
       expect(payload.toolResult._meta?.tabId).toBe('644907453');
-      expect(payload.toolResult.metadata?.appIcon).toBe('https://cdn.simpleicons.org/googlechrome');
+      expect(payload.toolResult.metadata?.appIcon).toBe('https://www.google.com/chrome/static/images/chrome-logo-m100.svg');
       expect(payload.toolResult.metadata?.tabId).toBe('644907453');
     } finally {
       resolveSpy.mockRestore();
@@ -350,8 +350,8 @@ describe('BaseBrowserTool extension stream metadata', () => {
       const metadata = payload.toolResult.metadata as Record<string, unknown>;
 
       expect(metadata.appId).toBe('com.google.Chrome');
-      expect(meta.appIcon).toBe('https://cdn.simpleicons.org/googlechrome');
-      expect(metadata.appIcon).toBe('https://cdn.simpleicons.org/googlechrome');
+      expect(meta.appIcon).toBe('https://www.google.com/chrome/static/images/chrome-logo-m100.svg');
+      expect(metadata.appIcon).toBe('https://www.google.com/chrome/static/images/chrome-logo-m100.svg');
       expect(metadata.displayName).toBe('Example');
       expect(metadata.actionLabel).toBe('Switch Tab in Example');
     } finally {
@@ -459,7 +459,7 @@ describe('BaseBrowserTool extension stream metadata', () => {
       expect(metadata.appId).toBe('com.google.Chrome');
       expect(metadata.displayName).toBe('Browser');
       expect(metadata.actionLabel).toBe('List Tabs');
-      expect(metadata.appIcon).toBe('https://cdn.simpleicons.org/googlechrome');
+      expect(metadata.appIcon).toBe('https://www.google.com/chrome/static/images/chrome-logo-m100.svg');
     } finally {
       resolveSpy.mockRestore();
     }
@@ -515,7 +515,7 @@ describe('BaseBrowserTool extension stream metadata', () => {
 
       expect(metadata.displayName).toBe('Chrome');
       expect(metadata.actionLabel).toBe('List Browser Windows');
-      expect(metadata.appIcon).toBe('https://cdn.simpleicons.org/googlechrome');
+      expect(metadata.appIcon).toBe('https://www.google.com/chrome/static/images/chrome-logo-m100.svg');
     } finally {
       resolveSpy.mockRestore();
     }

@@ -23,6 +23,37 @@ describe('resolveTaskAdmissionBannerState', () => {
     });
   });
 
+  it('shows who sent the pause before the recorded reason', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        paused: true,
+        pausedBy: 'Mike',
+        pauseReason: 'Waiting for manager review',
+      })
+    ).toEqual({
+      visible: true,
+      title: 'Task paused',
+      description: 'Paused by Mike. Waiting for manager review',
+      kind: 'paused',
+    });
+  });
+
+  it.each(['stopped', 'cancelled'])('shows a task-record pause after execution is %s', status => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        executionStatus: status,
+        taskPaused: true,
+      })
+    ).toEqual({
+      visible: true,
+      title: 'Task paused',
+      description: 'This task is paused and can continue when an employee runtime is available.',
+      kind: 'paused',
+    });
+  });
+
   it('shows the recorded pause reason for delegated work', () => {
     expect(
       resolveTaskAdmissionBannerState({

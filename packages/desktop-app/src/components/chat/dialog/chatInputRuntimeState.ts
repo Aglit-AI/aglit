@@ -61,6 +61,19 @@ export const canQueueActiveFollowUp = ({
     !isPublicLayout
   );
 
+export const canSendChatMessage = ({
+  loading,
+  queueing,
+  awaitingUserMessage,
+  wasManuallyStoppedSession,
+}: {
+  loading: boolean;
+  queueing: boolean;
+  awaitingUserMessage: boolean;
+  wasManuallyStoppedSession: boolean;
+}): boolean =>
+  !queueing && (!loading || awaitingUserMessage || wasManuallyStoppedSession);
+
 export const deriveChatInputRuntimeState = ({
   isVoiceMode,
   message,

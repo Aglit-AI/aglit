@@ -28,7 +28,7 @@ import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
-import { ToolPillIcon } from '../shared/ToolPillIcon';
+import { ToolIcon } from '../shared/ToolIcon';
 import { TerminalStreamView } from './TerminalStreamView';
 import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
 import { isRenderableVisualFrameSrc } from './frameSrcSelection';
@@ -112,6 +112,21 @@ const EMPHASIZED_SCALE = 0.92;
 const COLLAPSED_PREVIEW_HEIGHT = Math.ceil(INNER_HEIGHT * DEFAULT_SCALE);
 const ICON_BOX_SIZE_PX = 14;
 const stableCollapsedPreviewFrames = new Map<string, { path: string; src: string | null }>();
+
+const resolveCollapsedPreviewToolId = (
+  entry: NonNullable<SessionStreamMap[string]> | null
+): string | null => {
+  if (!entry) {
+    return null;
+  }
+  const latestToolId = [...(entry.annotations ?? [])]
+    .reverse()
+    .find(annotation => typeof annotation.toolId === 'string' && annotation.toolId.trim())?.toolId;
+  if (latestToolId) {
+    return latestToolId;
+  }
+  return isTerminalStream(entry) ? 'p1_terminal' : null;
+};
 
 // Inner dimensions - sized to the viewport at the given scale
 
@@ -330,6 +345,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }
 
   const { appIcon } = displayEntry ?? {};
+  const resolvedToolId = resolveCollapsedPreviewToolId(displayEntry);
   const isDesktopPreviewStream =
     Boolean(platform) || (displayEntry ? isDesktopLiveStream(displayEntry) : false);
   const desktopOsIcon = (
@@ -354,11 +370,12 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
           ) : (
             <CollapsedPreviewIconBox>
-              <ToolPillIcon
+              <ToolIcon
                 src={appIcon}
-                sizeClassName="h-full w-full"
+                toolPresentation={resolvedToolId ? { resolvedToolId, appIcon: null } : null}
+                iconClassName="h-full w-full rounded-sm"
+                glyphClassName="h-full w-full shrink-0 text-slate-100"
                 fallback={<MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />}
-                className="rounded-sm"
               />
             </CollapsedPreviewIconBox>
           )}
@@ -405,11 +422,12 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
         ) : (
           <CollapsedPreviewIconBox>
-            <ToolPillIcon
+            <ToolIcon
               src={appIcon}
-              sizeClassName="h-full w-full"
+              toolPresentation={resolvedToolId ? { resolvedToolId, appIcon: null } : null}
+              iconClassName="h-full w-full rounded-sm"
+              glyphClassName="h-full w-full shrink-0 text-slate-100"
               fallback={<MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />}
-              className="rounded-sm"
             />
           </CollapsedPreviewIconBox>
         )}

@@ -89,7 +89,8 @@ const resolveScopedAsset = (options: {
   const match = withoutQuery.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
   if (!match) return null;
 
-  let scope = decodeSegment(match[1]);
+  const requestedScope = decodeSegment(match[1]);
+  let scope = requestedScope;
   const assetSessionId = decodeSegment(match[2]);
   const restSegments = match[3].split('/').filter(Boolean).map(decodeSegment);
   if (
@@ -114,7 +115,6 @@ const resolveScopedAsset = (options: {
   ) {
     const sharedLocalPath = path.resolve(sharedSessionPath, ...restSegments);
     if (fs.existsSync(sharedLocalPath)) {
-      scope = 'sessions';
       sessionPath = sharedSessionPath;
       resolvedSessionPath = path.resolve(sessionPath);
       localPath = sharedLocalPath;
@@ -133,7 +133,10 @@ const resolveScopedAsset = (options: {
     sessionId: assetSessionId,
     sessionPath: resolvedSessionPath,
     localPath,
-    assetUri: `/session-assets/${encodeURIComponent(scope)}/${encodeURIComponent(assetSessionId)}/${encodePath(restSegments.join(path.sep))}`,
+    // Keep the URI namespace supplied by the producer even when a legacy asset is physically
+    // resolved from shared session storage. Agent/session scope is part of the authenticated
+    // asset contract; rewriting it to /session-assets/sessions/... breaks remote proof delivery.
+    assetUri: `/session-assets/${encodeURIComponent(requestedScope)}/${encodeURIComponent(assetSessionId)}/${encodePath(restSegments.join(path.sep))}`,
   };
 };
 
@@ -181,13 +184,19 @@ export const resolveProofMedia = async (options: {
   } else if (kind === 'image') {
     thumbnail = source;
   } else {
-    const generatedThumbnailUri = await ensureSyntheticNonImageProofImage({
+    let generatedThumbnailUri = await ensureSyntheticNonImageProofImage({
       sessionPath: source.sessionPath,
       agentId: options.agentId,
       sessionId: options.sessionId,
       sourcePath: source.assetUri,
     });
     if (generatedThumbnailUri) {
+      if (source.scope !== 'sessions') {
+        generatedThumbnailUri = generatedThumbnailUri.replace(
+          /^\/session-assets\/sessions\//,
+          `/session-assets/${encodeURIComponent(source.scope)}/`
+        );
+      }
       thumbnail = resolveScopedAsset({
         assetUri: generatedThumbnailUri,
         agentId: options.agentId,

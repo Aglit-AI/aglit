@@ -120,6 +120,7 @@ export function TaskAdmissionBanner({
   });
 
   const task = query.data?.task ?? {};
+  const taskPaused = String(task.status ?? '').trim().toLowerCase() === 'paused';
   const delegation = record(task.delegatedExecution) as DelegatedExecution;
   const currentActive = query.data?.activeTasks.find(item => item.taskId === taskId);
   const durableState = query.data?.durableState ?? {};
@@ -128,7 +129,16 @@ export function TaskAdmissionBanner({
   const blockedForCapacity = state === 'waiting' && waitReason === 'max_concurrency';
   const blockedForResource = state === 'waiting' && waitReason === 'exclusive_resource_busy';
   const hasPauseCondition = Boolean(durableState.wait_condition);
+  const pauseCondition = record(durableState.wait_condition);
+  const pauseActor = record(pauseCondition.pause_actor);
+  const pausedBy =
+    typeof pauseActor.display_name === 'string'
+      ? pauseActor.display_name
+      : typeof pauseActor.id === 'string'
+        ? pauseActor.id
+        : null;
   const paused =
+    taskPaused ||
     state === 'paused' ||
     (state === 'waiting' &&
       hasPauseCondition &&
@@ -184,7 +194,6 @@ export function TaskAdmissionBanner({
           action: 'resume',
           task_id: taskId,
           run_id: query.data.latestRunId,
-          ...(delegation.employeeId ? { employee_id: delegation.employeeId } : {}),
         },
         agentId,
         ...(sessionId ? { sessionId } : {}),
@@ -206,12 +215,14 @@ export function TaskAdmissionBanner({
 
   const bannerState = resolveTaskAdmissionBannerState({
     executionStatus,
+    taskPaused,
     queued,
     paused,
     awaitingClarification: waitingForClarification,
     blockedForCapacity,
     blockedForResource,
     pauseReason: paused ? waitReason : null,
+    pausedBy: paused ? pausedBy : null,
   });
   if (!bannerState.visible || (query.isLoading && !hasAuthoritativeRecoveryStatus)) return null;
   const canPrioritize =
@@ -233,7 +244,7 @@ export function TaskAdmissionBanner({
               role="dialog"
               aria-modal="true"
               aria-labelledby="task-admission-title"
-              className="relative z-10 w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-4 text-neutral-950 shadow-2xl dark:border-neutral-800 dark:bg-neutral-950 dark:text-white"
+              className="relative z-10 w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-4 text-neutral-950 shadow-2xl"
             >
               <div className="flex items-start gap-3">
                 <Clock3 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -242,7 +253,7 @@ export function TaskAdmissionBanner({
                     {bannerState.title}
                   </h2>
                   {bannerState.description ? (
-                    <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
+                    <p className="mt-1 text-xs text-neutral-600">
                       {bannerState.description}
                     </p>
                   ) : null}
@@ -250,20 +261,20 @@ export function TaskAdmissionBanner({
                 <button
                   type="button"
                   aria-label="Close"
-                  className="rounded-lg p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950 dark:hover:bg-neutral-900 dark:hover:text-white"
+                  className="rounded-lg p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950"
                   onClick={() => setReviewOpen(false)}
                 >
                   <X className="h-4 w-4" aria-hidden />
                 </button>
               </div>
               {blockedForCapacity && query.data?.maxConcurrentProviders ? (
-                <p className="mt-3 text-xs text-neutral-600 dark:text-neutral-300">
+                <p className="mt-3 text-xs text-neutral-600">
                   {query.data.activeProviderCount} of {query.data.maxConcurrentProviders} task slots
                   are occupied. Running work will not be interrupted.
                 </p>
               ) : null}
               {otherActiveTasks.length > 0 ? (
-                <div className="mt-3 border-t border-neutral-200 pt-3 text-xs dark:border-neutral-800">
+                <div className="mt-3 border-t border-neutral-200 pt-3 text-xs">
                   <div className="mb-1.5 font-semibold">Currently working on</div>
                   <div className="space-y-1.5">
                     {otherActiveTasks.slice(0, 3).map(item => (
@@ -278,14 +289,14 @@ export function TaskAdmissionBanner({
                 </div>
               ) : null}
               {prioritize.error ? (
-                <p className="mt-3 text-xs text-red-700 dark:text-red-300">
+                <p className="mt-3 text-xs text-red-700">
                   {prioritize.error instanceof Error
                     ? prioritize.error.message
                     : 'Unable to prioritize'}
                 </p>
               ) : null}
               {resume.error ? (
-                <p className="mt-3 text-xs text-red-700 dark:text-red-300">
+                <p className="mt-3 text-xs text-red-700">
                   {resume.error instanceof Error ? resume.error.message : 'Unable to resume task'}
                 </p>
               ) : null}
@@ -295,7 +306,7 @@ export function TaskAdmissionBanner({
                     type="button"
                     onClick={() => resume.mutate()}
                     disabled={resume.isPending || !query.data?.latestRunId}
-                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-semibold hover:bg-neutral-50 disabled:opacity-60 dark:border-neutral-700 dark:hover:bg-neutral-900"
+                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-950 hover:bg-neutral-50 disabled:opacity-60"
                   >
                     {resume.isPending ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -312,7 +323,7 @@ export function TaskAdmissionBanner({
                     type="button"
                     onClick={() => prioritize.mutate()}
                     disabled={prioritize.isPending}
-                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-semibold hover:bg-neutral-50 disabled:opacity-60 dark:border-neutral-700 dark:hover:bg-neutral-900"
+                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-950 hover:bg-neutral-50 disabled:opacity-60"
                   >
                     {prioritize.isPending ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />

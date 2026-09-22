@@ -3,6 +3,7 @@ import {
   clearPublicChatSessionOwnerToken,
   clearPublicRuntimeApiKey,
 } from '../config/api';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { deleteApiKey } from './symmetricCrypto';
 
 export async function logoutRemoteAuthSession(params: {
@@ -20,6 +21,9 @@ export async function logoutRemoteAuthSession(params: {
   }
   clearPublicChatAuthSessionId();
   clearPublicRuntimeApiKey();
+  const remoteScope = useRemoteScopeStore.getState();
+  remoteScope.setAuthReady(false);
+  remoteScope.clearContext();
 
   if (typeof window === 'undefined') {
     return;

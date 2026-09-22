@@ -59,6 +59,7 @@ jest.mock('../../../../../utils/base-router', () => ({
 const mockPendingUserMessageService = {
   queue: jest.fn(),
   consume: jest.fn(),
+  consumeAllEntries: jest.fn().mockReturnValue([]),
   peek: jest.fn(),
 };
 const mockLogUserMessage = jest.fn().mockResolvedValue(undefined);
@@ -577,6 +578,20 @@ describe('ChatTool', () => {
         metadata: { userInitiated: true },
       })
     ).resolves.toEqual({});
+  });
+
+  it('persists the authenticated human author for a user-initiated follow-up', async () => {
+    await expect(
+      chatTool.getMessageAuthorMetadata('test-agent', {
+        agentId: 'test-agent',
+        metadata: {
+          userInitiated: true,
+          remoteAuth: { userEmail: 'allen@aglit.ai' },
+        },
+      })
+    ).resolves.toEqual({
+      author: { kind: 'user', id: 'allen@aglit.ai', displayName: 'Allen' },
+    });
   });
 
   it('attributes reviewer feedback to the configured workspace profile', async () => {
@@ -3294,6 +3309,7 @@ describe('ChatTool', () => {
         'test-session-123',
         'Please do this next.',
         {
+          displayMessage: 'Use the WIP base.',
           hiddenFromConversation: false,
           source: 'queued_user_message',
         }
@@ -3397,6 +3413,11 @@ describe('ChatTool', () => {
     it('delivers a follow-up to a live request_clarification waiter without resuming', async () => {
       const { invokeSession, hasProviderInvocationOwnerForSession } =
         await import('../../../../chat/chat-orchestrator-service');
+      const { readSessionConfig } = await import('../../../../chat/chat-history-service');
+      (readSessionConfig as jest.Mock).mockReturnValueOnce({ agentId: 'test-agent' });
+      jest
+        .spyOn(chatTool as any, 'resolveExistingSession')
+        .mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
       (hasProviderInvocationOwnerForSession as jest.Mock).mockReturnValue(true);
       mockAgentService.resolvePendingApprovalFromUserMessage.mockResolvedValue({
         handled: true,
@@ -3407,6 +3428,7 @@ describe('ChatTool', () => {
       const result: CallToolResult = await chatTool.execute(
         {
           action: 'queue_message',
+          agent_id: 'test-agent',
           session_id: 'test-session-123',
           message: 'Use the WIP base.',
           resume_inactive_session: true,
@@ -3418,14 +3440,15 @@ describe('ChatTool', () => {
       expect(mockAgentService.resolvePendingApprovalFromUserMessage).toHaveBeenCalledWith({
         sessionId: 'test-session-123',
         message: 'Use the WIP base.',
-        unknownIntentBehavior: 'ignore',
-        explicitIntentOnly: true,
+        unknownIntentBehavior: 'reject',
+        explicitIntentOnly: false,
       });
       expect(invokeSession).not.toHaveBeenCalled();
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
         'test-session-123',
         'Use the WIP base.',
         {
+          displayMessage: 'Use the WIP base.',
           hiddenFromConversation: false,
           source: 'queued_user_message',
         }
@@ -3492,15 +3515,22 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
-    it('keeps a pending credential approval when queueing a manager recovery follow-up', async () => {
+    it('rejects a pending approval when queueing a human follow-up', async () => {
+      const { readSessionConfig } = await import('../../../../chat/chat-history-service');
+      (readSessionConfig as jest.Mock).mockReturnValueOnce({ agentId: 'test-agent' });
+      jest
+        .spyOn(chatTool as any, 'resolveExistingSession')
+        .mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
       mockAgentService.resolvePendingApprovalFromUserMessage.mockResolvedValue({
-        handled: false,
-        success: false,
+        handled: true,
+        success: true,
+        action: 'reject',
       });
 
       const result: CallToolResult = await chatTool.execute(
         {
           action: 'queue_message',
+          agent_id: 'test-agent',
           session_id: 'test-session-123',
           message: 'Continue the existing recovery. Restore the authorized credential session.',
         } as any,
@@ -3511,13 +3541,14 @@ describe('ChatTool', () => {
       expect(mockAgentService.resolvePendingApprovalFromUserMessage).toHaveBeenCalledWith({
         sessionId: 'test-session-123',
         message: 'Continue the existing recovery. Restore the authorized credential session.',
-        unknownIntentBehavior: 'ignore',
-        explicitIntentOnly: true,
+        unknownIntentBehavior: 'reject',
+        explicitIntentOnly: false,
       });
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
         'test-session-123',
         'Continue the existing recovery. Restore the authorized credential session.',
         {
+          displayMessage: 'Continue the existing recovery. Restore the authorized credential session.',
           hiddenFromConversation: false,
           source: 'queued_user_message',
         }
@@ -3692,7 +3723,7 @@ describe('ChatTool', () => {
         expect.objectContaining({
           agentId: 'test-agent',
           sessionId: 'task-session-123',
-          query: expect.stringContaining('New follow-ups are waiting in the durable mailbox'),
+          query: 'Continue once.',
         })
       );
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(

@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { type Ref, useEffect, useMemo, useState } from 'react';
+import { type Ref, useMemo } from 'react';
 
 import type {
   SessionConversation,
@@ -15,10 +15,6 @@ import AssistantReasoningTimeline from './AssistantReasoningTimeline';
 type ReasoningMessage = SessionConversation['messages'][number] & {
   tools?: ToolExecutionRecord[];
 };
-
-const INITIAL_TIMELINE_ROW_LIMIT = 24;
-const TIMELINE_ROW_CHUNK_SIZE = 32;
-const TIMELINE_ROW_CHUNK_DELAY_MS = 80;
 
 interface AssistantReasoningDialogProps {
   isOpen: boolean;
@@ -61,7 +57,6 @@ export function AssistantReasoningDialog({
   quotaNotice,
 }: AssistantReasoningDialogProps) {
   const { t } = useTypedTranslation();
-  const [timelineRowLimit, setTimelineRowLimit] = useState(INITIAL_TIMELINE_ROW_LIMIT);
   const toolCount = useMemo(
     () =>
       messages.reduce(
@@ -80,32 +75,6 @@ export function AssistantReasoningDialog({
   const badgeClass = compact
     ? 'inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs font-medium text-neutral-700'
     : 'inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] font-medium text-neutral-700';
-
-  useEffect(() => {
-    if (!isOpen) {
-      setTimelineRowLimit(INITIAL_TIMELINE_ROW_LIMIT);
-    }
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    const totalRows = messages.reduce(
-      (count, message) => count + 1 + (Array.isArray(message.tools) ? message.tools.length : 0),
-      fallbackToolExecutions.length
-    );
-    if (timelineRowLimit >= totalRows) {
-      return;
-    }
-
-    const timeoutId = window.setTimeout(() => {
-      setTimelineRowLimit(current => Math.min(current + TIMELINE_ROW_CHUNK_SIZE, totalRows));
-    }, TIMELINE_ROW_CHUNK_DELAY_MS);
-
-    return () => window.clearTimeout(timeoutId);
-  }, [fallbackToolExecutions.length, isOpen, messages, timelineRowLimit]);
 
   return (
     <Dialog
@@ -175,7 +144,6 @@ export function AssistantReasoningDialog({
           <AssistantReasoningTimeline
             messages={messages}
             fallbackToolExecutions={fallbackToolExecutions}
-            maxRows={timelineRowLimit}
             formatTimestamp={formatTimestamp}
             sessionId={sessionId}
             scrollRef={scrollRef}

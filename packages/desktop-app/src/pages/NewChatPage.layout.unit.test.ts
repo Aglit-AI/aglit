@@ -301,6 +301,10 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain('return [];');
   });
 
+  it('orders stream thumbnails by creation time with desktop and files pinned right', () => {
+    expect(newChatPageSource).toContain('return streams.sort(compareStreamThumbnailOrder);');
+  });
+
   it('marks the desktop stream session active as soon as autostart resolves it', () => {
     expect(newChatPageSource).toContain(
       'markOptimisticRemoteSessionActive(sessionId, targetAgentId, agentDisplayName);'

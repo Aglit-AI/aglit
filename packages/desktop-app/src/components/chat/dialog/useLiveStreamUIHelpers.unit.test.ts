@@ -1,5 +1,6 @@
 import {
   collapseTerminalStreamsToLatest,
+  compareStreamThumbnailOrder,
   getCompactPublicCollapsedStreams,
   getSessionFileActivityCollapsedStreams,
   getVisibleCollapsedStreams,
@@ -44,6 +45,22 @@ describe('stream thumbnail creation ordering', () => {
         livePublicPaneStream: null,
       }).map(stream => stream.streamId)
     ).toEqual(['browser-new', 'desktop-old']);
+  });
+
+  it('puts newest interactive streams first and pins desktop and files on the right', () => {
+    const streams = [
+      { streamId: 'desktop-newest', appId: 'desktop', createdAt: 500 },
+      { streamId: 'browser-older', appId: 'browser', createdAt: 200 },
+      { streamId: 'files-new', appId: 'file', createdAt: 400 },
+      { streamId: 'terminal-newest-interactive', appId: 'terminal', createdAt: 300 },
+    ] as any[];
+
+    expect(streams.sort(compareStreamThumbnailOrder).map(stream => stream.streamId)).toEqual([
+      'terminal-newest-interactive',
+      'browser-older',
+      'desktop-newest',
+      'files-new',
+    ]);
   });
 
   it('keeps the Files aggregate anchored to its first file stream', () => {

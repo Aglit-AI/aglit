@@ -11,6 +11,7 @@ import {
   resolveWorkspaceCanonicalId,
 } from '@/components/aglit/aglitWorkspaceModel';
 import { type AttachmentPayload, ROOT_AGENT_ID } from '@/components/chat/dialog/types';
+import { compareStreamThumbnailOrder } from '@/components/chat/dialog/useLiveStreamUIHelpers';
 import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
 import { CollapsedStreamPreview } from '@/components/chat/live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
@@ -3012,7 +3013,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         streams.push(stream);
       }
     }
-    return streams;
+    return streams.sort(compareStreamThumbnailOrder);
   }, [allLiveStreamMaps, streamSessionIdsForDisplay]);
   const liveStreamsRef = React.useRef<LiveStream[]>([]);
   React.useEffect(() => {

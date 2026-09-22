@@ -1776,7 +1776,7 @@ describe('BrowserProvider getToolPreview', () => {
       url: 'https://suno.com/home',
       domain: 'suno.com',
       website: 'suno.com',
-      appIcon: 'https://cdn.simpleicons.org/googlechrome',
+      appIcon: 'https://www.google.com/chrome/static/images/chrome-logo-m100.svg',
       tabName: 'Suno',
       windowName: 'Suno',
       title: 'Suno',
@@ -1812,7 +1812,7 @@ describe('BrowserProvider getToolPreview', () => {
       url: 'https://news.ycombinator.com',
       domain: 'news.ycombinator.com',
       website: 'news.ycombinator.com',
-      appIcon: 'https://cdn.simpleicons.org/googlechrome',
+      appIcon: 'https://www.google.com/chrome/static/images/chrome-logo-m100.svg',
       tabName: 'Hacker News',
       windowName: 'Hacker News',
       title: 'Hacker News',
@@ -1841,7 +1841,7 @@ describe('BrowserProvider getToolPreview', () => {
       appName: 'Chrome',
       appId: 'com.google.Chrome',
       actionLabel: 'List Browser Windows',
-      appIcon: 'https://cdn.simpleicons.org/googlechrome',
+      appIcon: 'https://www.google.com/chrome/static/images/chrome-logo-m100.svg',
     });
 
     resolveSpy.mockRestore();

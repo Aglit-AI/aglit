@@ -5,11 +5,11 @@
 Chrome profile identifiers are routing context, not proof that a safe automation target is active. When the extension connection is temporarily unavailable, recovery follows a deny-by-default policy:
 
 1. Reinstall or rediscover the native host and reuse an already connected extension port when one exists.
-2. Resolve the prepared Aglit extension bundle. If its manifest is unavailable, fail closed.
-3. Launch at most one Chrome process with an Aglit-owned user-data directory. Personal Chrome profiles and processes are never restarted or modified.
-4. Bind the Chrome DevTools endpoint to `127.0.0.1` on an ephemeral port and load the prepared extension at process start.
-5. Treat the authenticated native-host handshake as the extension readiness gate; a process launch alone is not success.
-6. Route every web task into a separately owned tab in that shared process. Recovery never creates a task-specific Chrome process or window and never falls back to Playwright.
+2. Publish the signed CRX and update manifest on the loopback update endpoint before changing Chrome policy.
+3. Install the force-install policy as one privileged operation. A policy-install failure fails managed runtime startup instead of being silently ignored.
+4. Let Chrome install and update the extension through its normal policy mechanism. Runtime recovery never starts Chrome with extension flags, drives `chrome://extensions`, injects extension-management code, or automates **Load unpacked**.
+5. Treat the authenticated native-host handshake with the exact expected extension ID and version as the readiness gate.
+6. Route every web task into a separately owned tab through the connected extension. A missing or stale extension remains an explicit not-ready state while policy/update convergence is retried.
 
 Tab-scoped background reads preserve the same boundary. A `view` request binds its explicit `tabId` into the tracked extension session before capture, then captures that exact tab with focus disabled. It never activates another tab or falls back to an ambient active target; an unresolvable explicit tab fails closed.
 
@@ -18,21 +18,19 @@ sequenceDiagram
     participant Tool as Browser tool
     participant Bridge as Chrome extension service
     participant Host as Native host
-    participant Chrome as Aglit-owned Chrome
+    participant Policy as Chrome policy/update service
+    participant Chrome as Existing Chrome
 
     Tool->>Bridge: open or recover
     Bridge->>Host: rediscover connected port
     alt connected port exists
         Host-->>Bridge: authenticated extension port
         Bridge-->>Tool: reuse extension session
-    else extension unavailable
-        Bridge->>Bridge: verify prepared extension bundle
-        alt bundle missing
-            Bridge-->>Tool: fail closed
-        else bundle ready
-            Bridge->>Chrome: launch singleton owned profile + loopback CDP
-            Chrome-->>Bridge: extension reconnects
-        end
+    else extension unavailable or stale
+        Bridge->>Policy: verify signed artifact and force-install policy
+        Policy->>Chrome: normal install/update check
+        Chrome-->>Host: exact extension reconnects
+        Host-->>Bridge: authenticated expected ID + version
     end
     Bridge->>Chrome: open task-owned tab through extension
     Tool->>Bridge: background view(explicit tabId)
@@ -40,45 +38,32 @@ sequenceDiagram
     Bridge-->>Tool: capture exact tab without focus
 ```
 
-### Prepared managed extension adoption on macOS
+### Managed extension installation on macOS
 
-Managed adoption is a separate, explicit installation path from ordinary browser
-reconnection. A missing extension cannot open its own update page. Adoption uses
-the prepared bundle and an existing profile directory, with Chrome already running.
-It opens one setup window in that profile, identifies the unique new window against
-the pre-launch inventory, and retains its exact window and tab IDs. Ambiguous
-ownership fails before navigation or input.
-
-The setup tab uses Chrome's extension controls to install the prepared bundle when
-its identity/version is absent or stale, then enables the extension and user-script
-permission. Installation uses Chrome's native folder chooser and temporarily
-focuses the owned setup window. Existing macOS automation permissions are required;
-an unavailable permission is surfaced as a concrete failure. This path does not
-restart Chrome, clear authentication, or modify another profile's permissions.
+Managed installation is separate from ordinary browser reconnection. The supervisor
+builds a stable-ID signed CRX, starts the loopback update server, and then atomically
+installs Chrome's force-install policy. This ordering guarantees that an immediate
+policy check can download the exact advertised version. Policy writes retry bounded
+transient failures and fail startup when elevation is unavailable; there is no UI
+or command-line fallback.
 
 ```mermaid
 sequenceDiagram
     participant Runtime as Managed runtime
+    participant Update as Loopback update server
+    participant Policy as Chrome managed policy
     participant Chrome as Existing Chrome profile
-    participant Setup as Owned setup tab
     participant Native as Native extension connection
-    Runtime->>Runtime: Check existing profile and prepared manifest
-    Runtime->>Chrome: Open one setup window in selected profile
-    Runtime->>Runtime: Identify unique new window and tab
-    Runtime->>Setup: Inspect expected extension ID and version
-    opt Missing or stale extension
-        Setup->>Chrome: Load unpacked through native folder chooser
-    end
-    Runtime->>Setup: Enable extension and user scripts
-    Runtime->>Setup: Open managed update page
+    Runtime->>Runtime: Build signed CRX + update manifest
+    Runtime->>Update: Start serving exact artifact
+    Runtime->>Policy: Atomically install force-install record
+    Policy->>Chrome: Install or request exact update
     Runtime->>Native: Verify live expected ID and version
-    Runtime->>Setup: Close exact owned tab if still on setup URL
 ```
 
-The live connection is the success gate; opening the page or completing the folder
-chooser alone is insufficient. Cleanup preserves a tab if somebody has navigated
-it away from the setup URLs. Validation must additionally confirm the extension
-remains connected after cleanup and the original Chrome processes survive.
+The live connection is the success gate. A packaged artifact, listening update
+server, or written policy alone is insufficient; validation must confirm that the
+expected extension identity and version reconnect through the native host.
 
 ## Audited reply finalization
 

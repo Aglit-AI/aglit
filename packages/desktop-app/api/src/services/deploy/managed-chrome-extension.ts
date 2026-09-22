@@ -65,14 +65,6 @@ export const getPreparedChromeExtensionPath = (userDataPath: string): string => 
     : path.join(userDataPath, 'chrome-extension');
 };
 
-/** Chrome arguments shared by every automated profile, not only recovery windows. */
-export const getPreparedChromeExtensionLoadArgs = (userDataPath: string): string[] => {
-  const extensionPath = getPreparedChromeExtensionPath(userDataPath);
-  return fs.existsSync(path.join(extensionPath, 'manifest.json'))
-    ? [`--load-extension=${extensionPath}`]
-    : [];
-};
-
 /** Prepare the existing managed identity for Chrome's one-time Load unpacked flow. */
 export const prepareManagedChromeExtensionUnpacked = (options: {
   sourceDirectory: string;
@@ -506,11 +498,31 @@ export const installManagedChromeExtensionMacPolicy = async (options: {
       outputPath: temporaryPath,
       metadata: options.metadata,
     });
-    await run('/usr/bin/sudo', ['-n', 'mkdir', '-p', path.dirname(policyPath)]);
-    await run('/usr/bin/sudo', ['-n', 'cp', temporaryPath, policyPath]);
-    await run('/usr/bin/sudo', ['-n', 'chmod', '644', policyPath]);
-    await run('/usr/bin/sudo', ['-n', 'chown', 'root:wheel', policyPath]);
-    return true;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await run('/usr/bin/sudo', ['-n', 'mkdir', '-p', path.dirname(policyPath)]);
+        // One install operation replaces the complete policy with the intended ownership and
+        // permissions; Chrome never observes the intermediate cp/chmod/chown states.
+        await run('/usr/bin/sudo', [
+          '-n',
+          '/usr/bin/install',
+          '-o',
+          'root',
+          '-g',
+          'wheel',
+          '-m',
+          '644',
+          temporaryPath,
+          policyPath,
+        ]);
+        return true;
+      } catch (error) {
+        lastError = error;
+        if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+      }
+    }
+    throw lastError;
   } catch (error) {
     console.warn(
       `[ManagedChromeExtension] Policy install unavailable; continuing without force-install policy: ${

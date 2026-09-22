@@ -34,7 +34,7 @@ export function normalizeMcpBusinessOutput<T extends Record<string, unknown>>(re
             ]
           : []),
       ],
-    } as T;
+    } as unknown as T;
   }
   const structured = isRecord(result.structuredContent) ? result.structuredContent : null;
   if (structured && Object.keys(structured).some(key => !RESOURCE_KEYS.has(key))) return result;

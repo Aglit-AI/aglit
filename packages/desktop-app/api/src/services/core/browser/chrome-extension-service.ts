@@ -15,7 +15,6 @@ import { singleton } from 'tsyringe';
 import { FileStorageManager } from '../file-storage-manager';
 import { PathManager } from '../../../utils/path-manager';
 import { getPreparedChromeExtensionPath } from '../../deploy/managed-chrome-extension';
-import { bootstrapManagedChromeExtensionWorker } from '../../deploy/managed-chrome-extension-bootstrap';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -63,13 +62,13 @@ const LINUX_CHROME_EXECUTABLE_CANDIDATES = [
 const LINUX_CHROMIUM_SNAP_COMMON_ROOT = path.join(os.homedir(), 'snap', 'chromium', 'common');
 const OWNED_CHROME_PROFILE_RELATIVE_PATH = path.join('browser', 'controlled-chrome');
 
-export const buildOwnedChromeBootstrapArgs = (options: { profilePath: string }): string[] => [
-  `--user-data-dir=${options.profilePath}`,
-  '--remote-debugging-address=127.0.0.1',
-  '--remote-debugging-port=0',
-  '--no-first-run',
-  '--no-default-browser-check',
-  'about:blank',
+export const buildChromeProfileBootstrapArgs = (options: {
+  profileDirectory: string;
+  preferredUrl?: string;
+}): string[] => [
+  `--profile-directory=${options.profileDirectory}`,
+  '--new-window',
+  options.preferredUrl || 'about:blank',
 ];
 
 type OwnedChromeCdpTarget = {
@@ -456,20 +455,22 @@ export class ChromeExtensionService {
 
     const configuredDirectory = process.env[PREFERRED_CHROME_PROFILE_DIRECTORY_ENV]?.trim();
     if (configuredDirectory) {
-      const configured = profiles.find(profile => profile.profile === configuredDirectory);
+      const configured = extensionProfiles.find(profile => profile.profile === configuredDirectory);
       if (configured) {
         return configured.profile;
       }
       console.warn(
-        `[ChromeExtensionService] Configured Chrome profile ${configuredDirectory} does not exist`
+        `[ChromeExtensionService] Configured Chrome profile ${configuredDirectory} does not contain the Aglit extension`
       );
       return null;
     }
 
     // Managed Macs use one canonical automation profile. Email and display names are not unique
-    // enough to disambiguate copied/restored Chrome profiles.
+    // enough to disambiguate copied/restored Chrome profiles. Only prefer it when the extension
+    // is actually installed there; restored images can retain a different extension-bearing
+    // profile while Profile 1 belongs to another signed-in account.
     if (process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_DEVICE_ID) {
-      const managedProfile = profiles.find(profile => profile.profile === 'Profile 1');
+      const managedProfile = extensionProfiles.find(profile => profile.profile === 'Profile 1');
       if (managedProfile) {
         return managedProfile.profile;
       }
@@ -1068,13 +1069,13 @@ export class ChromeExtensionService {
 
   private async bootstrapChromeWindowForExtension(
     reason: string,
-    _preferredUrl?: string
+    preferredUrl?: string
   ): Promise<boolean> {
     if (this.chromeWindowBootstrapInFlight) {
       return await this.chromeWindowBootstrapInFlight;
     }
 
-    const bootstrap = this.bootstrapChromeWindowForExtensionOnce(reason);
+    const bootstrap = this.bootstrapChromeWindowForExtensionOnce(reason, preferredUrl);
     this.chromeWindowBootstrapInFlight = bootstrap;
     try {
       return await bootstrap;
@@ -1085,25 +1086,29 @@ export class ChromeExtensionService {
     }
   }
 
-  private async bootstrapChromeWindowForExtensionOnce(reason: string): Promise<boolean> {
+  private async bootstrapChromeWindowForExtensionOnce(
+    reason: string,
+    preferredUrl?: string
+  ): Promise<boolean> {
     if (!(await this.isChromeInstalled().catch(() => false))) {
       return false;
     }
 
-    const profilePath = this.resolveOwnedChromeProfilePath();
-    if (await this.isOwnedChromeProcessRunning(profilePath)) {
+    const profileDirectory = this.resolvePreferredProfileDirectoryForExtension();
+    if (!profileDirectory) {
       console.warn(
-        `⚠️ [ChromeExtensionService] Aglit-owned Chrome is already running; waiting for its extension bridge instead of launching another process (${reason})`
+        `⚠️ [ChromeExtensionService] No Chrome profile with the Aglit extension is available (${reason})`
       );
-      return true;
+      return false;
     }
     const now = Date.now();
     if (now - this.lastChromeWindowBootstrapAttemptMs < this.chromeWindowBootstrapCooldownMs) {
       return false;
     }
     this.lastChromeWindowBootstrapAttemptMs = now;
-    const launchArgs = buildOwnedChromeBootstrapArgs({
-      profilePath,
+    const launchArgs = buildChromeProfileBootstrapArgs({
+      profileDirectory,
+      preferredUrl,
     });
 
     try {
@@ -1495,13 +1500,27 @@ export class ChromeExtensionService {
   }
 
   private async ensureAvailable(options?: ExtensionAvailabilityOptions): Promise<boolean> {
-    if (await this.isOwnedChromeCdpAvailable()) {
-      return true;
-    }
     if (options?.skipAvailabilityCheck) {
       return true;
     }
     return await this.isExtensionAvailable();
+  }
+
+  private async recoverAvailabilityFromConnectedNativeHost(): Promise<boolean> {
+    const connectedPort = await this.discoverConnectedNativeHostPort().catch(() => null);
+    if (connectedPort === null) {
+      return false;
+    }
+
+    // Discovery authenticates the host, verifies the expected userData/runtime owner, and,
+    // on managed devices, verifies the extension identity. Reuse that connection instead of
+    // spawning or focusing Chrome merely because the cached availability check went stale.
+    this.extensionAvailable = true;
+    this.lastCheckTime = Date.now();
+    console.log(
+      `✅ [ChromeExtensionService] Reusing connected native host port ${connectedPort}`
+    );
+    return true;
   }
 
   private async ensureOpenTabAvailable(
@@ -1510,11 +1529,11 @@ export class ChromeExtensionService {
   ): Promise<boolean> {
     let available = await this.ensureAvailable(options);
     if (options?.skipAvailabilityCheck) {
-      available = await this.isOwnedChromeCdpAvailable();
-      if (!available) {
-        const connectedPort = await this.discoverConnectedNativeHostPort().catch(() => null);
-        available = connectedPort !== null;
-      }
+      const connectedPort = await this.discoverConnectedNativeHostPort().catch(() => null);
+      available = connectedPort !== null;
+    }
+    if (!available) {
+      available = await this.recoverAvailabilityFromConnectedNativeHost();
     }
     if (!available && options?.allowWindowBootstrap !== false) {
       const bootstrapped = await this.bootstrapChromeWindowForExtension(
@@ -1523,8 +1542,9 @@ export class ChromeExtensionService {
       );
       if (bootstrapped) {
         for (let attempt = 0; attempt < 20 && !available; attempt += 1) {
-          await this.sleep(100);
-          available = await this.isOwnedChromeCdpAvailable();
+          await this.sleep(250);
+          const connectedPort = await this.discoverConnectedNativeHostPort().catch(() => null);
+          available = connectedPort !== null;
         }
         if (!available) {
           this.refreshAvailability();
@@ -1626,17 +1646,11 @@ export class ChromeExtensionService {
         if (reload?.ok && reload.extensionId === expectedExtensionId && (await verify()))
           return true;
       }
-      // Only managed deployment may bootstrap the exact prepared bundle. Native
-      // routing still rejects other extensions; final success requires live identity.
-      if (!this.getExpectedManagedExtensionId()) return false;
-      const profileDirectory = this.resolvePreferredProfileDirectoryForExtension();
-      return await bootstrapManagedChromeExtensionWorker(
-        prepared,
-        verify,
-        profileDirectory
-          ? { extensionPath: this.getExtensionInstallPath(), profileDirectory }
-          : undefined
-      );
+      // Installation is owned by Chrome enterprise policy. Never launch a recovery
+      // browser, inject chrome://extensions code, or automate the Load unpacked UI.
+      // If the policy has not installed this exact identity yet, report not-current
+      // and let the managed updater/policy path converge normally.
+      return false;
     } catch (error) {
       console.warn('⚠️ [ChromeExtensionService] Prepared bundle did not become live:', error);
       if (throwOnFailure) throw error;
@@ -1647,42 +1661,16 @@ export class ChromeExtensionService {
   async ensureExtensionConnected(preferredUrl?: string): Promise<boolean> {
     this.refreshAvailability();
     await this.ensureNativeHostInstalled('explicit-extension-ensure');
-    if (await this.isExtensionAvailable()) {
-      return true;
-    }
-
-    const bootstrapped = await this.bootstrapChromeWindowForExtension(
-      'explicit-extension-ensure',
-      preferredUrl
-    );
-    if (!bootstrapped) {
+    if (await this.isExtensionAvailable()) return true;
+    if (await this.recoverAvailabilityFromConnectedNativeHost()) return true;
+    if (!(await this.bootstrapChromeWindowForExtension('explicit-extension-ensure', preferredUrl)))
       return false;
-    }
-
-    this.refreshAvailability();
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
-      if (await this.isExtensionAvailable()) {
-        return true;
-      }
       this.refreshAvailability();
+      if (await this.isExtensionAvailable()) return true;
       await this.sleep(500);
     }
-
-    await this.ensureNativeHostInstalled('explicit-extension-post-bootstrap-refresh');
-    this.refreshAvailability();
-    const refreshDeadline = Date.now() + 5000;
-    while (Date.now() < refreshDeadline) {
-      if (await this.isExtensionAvailable()) {
-        return true;
-      }
-      this.refreshAvailability();
-      await this.sleep(500);
-    }
-
-    console.warn(
-      '⚠️ [ChromeExtensionService] Extension ensure did not connect after bootstrap; not restarting Chrome'
-    );
     return false;
   }
 
@@ -2161,9 +2149,6 @@ export class ChromeExtensionService {
     attempt: number = 0
   ): Promise<any> {
     const outboundMessage = this.ensureNativeMessageRequestIdentity(message);
-    if (await this.isOwnedChromeCdpAvailable()) {
-      return await this.sendOwnedChromeCdpMessage(outboundMessage, timeoutMs);
-    }
     let port = await this.resolveNativeHostPort();
     if (port === null) {
       port = await this.recoverNativeHostPort('native-host-port-unresolved', outboundMessage);

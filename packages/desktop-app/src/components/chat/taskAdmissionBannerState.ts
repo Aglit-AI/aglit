@@ -7,30 +7,49 @@ export type TaskAdmissionBannerState = {
 
 export const resolveTaskAdmissionBannerState = ({
   executionStatus,
+  taskPaused,
   queued,
   paused,
   awaitingClarification,
   blockedForCapacity,
   blockedForResource,
   pauseReason,
+  pausedBy,
 }: {
   executionStatus?: string | null;
+  taskPaused?: boolean;
   queued: boolean;
   paused: boolean;
   awaitingClarification: boolean;
   blockedForCapacity: boolean;
   blockedForResource: boolean;
   pauseReason?: string | null;
+  pausedBy?: string | null;
 }): TaskAdmissionBannerState => {
   const normalizedStatus = executionStatus?.trim().toLowerCase();
   const normalizedPauseReason = pauseReason?.trim();
-  const pausedDescription =
+  const normalizedPausedBy = pausedBy?.trim();
+  const basePausedDescription =
     normalizedPauseReason ||
     'This task is paused and can continue when an employee runtime is available.';
+  const pausedDescription = normalizedPausedBy
+    ? `Paused by ${normalizedPausedBy}. ${basePausedDescription}`
+    : basePausedDescription;
   if (awaitingClarification) {
     return { visible: false, title: '' };
   }
   if (normalizedStatus === 'paused' || normalizedStatus === 'interrupted') {
+    return {
+      visible: true,
+      title: 'Task paused',
+      description: pausedDescription,
+      kind: 'paused',
+    };
+  }
+  // Pausing a task intentionally stops/cancels its provider run. The task record
+  // remains authoritative for that transition so the paused banner survives the
+  // terminal execution status.
+  if (taskPaused && (normalizedStatus === 'stopped' || normalizedStatus === 'cancelled')) {
     return {
       visible: true,
       title: 'Task paused',

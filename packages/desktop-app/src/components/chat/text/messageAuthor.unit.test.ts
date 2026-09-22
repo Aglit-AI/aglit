@@ -63,7 +63,7 @@ describe('message author presentation', () => {
     ).toBe('Mike');
   });
 
-  it('uses the requester name for unlabeled original asks and never inherits it for unknown senders', () => {
+  it('uses the requester name for unlabeled original asks and You for unknown senders', () => {
     expect(
       resolveMessageSenderLabel({
         message: { metadata: { source: 'display_user_request' } },
@@ -77,20 +77,20 @@ describe('message author presentation', () => {
         isAssistantMessage: false,
         requesterEmail: 'allen@aglit.ai',
       })
-    ).toBe('Unknown sender');
+    ).toBe('You');
     expect(
       resolveMessageSenderLabel({
         message: { metadata: { source: 'manager_task_follow_up' } },
         isAssistantMessage: false,
         requesterEmail: 'allen@aglit.ai',
       })
-    ).toBe('Unknown sender');
+    ).toBe('You');
     expect(
       resolveMessageSenderLabel({
         message: { metadata: { source: 'display_user_request' } },
         isAssistantMessage: false,
       })
-    ).toBe('Unknown sender');
+    ).toBe('You');
   });
 
   it('labels a local optimistic text send as the current user', () => {

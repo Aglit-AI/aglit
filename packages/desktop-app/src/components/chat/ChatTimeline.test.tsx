@@ -1339,6 +1339,55 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('renders a file affordance instead of an empty image for non-image todo proof', async () => {
+    const proofPath = '/session-assets/test-agent/session-1/terminal-assets/proof.ansi';
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'assistant',
+          content: '✅ Run focused validation\nAll focused tests passed.',
+          timestamp: new Date('2026-02-25T16:52:20.000Z'),
+          messageType: 'message',
+          metadata: {
+            source: 'todo_completed',
+            completedTodoProofItems: [
+              {
+                id: 'todo-1',
+                content: 'Run focused validation',
+                completionSummary: 'All focused tests passed.',
+                proofLabel: 'Terminal proof',
+                proofAssetPath: proofPath,
+                proofMimeType: 'application/octet-stream',
+              },
+            ],
+          },
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    const proofCard = host.querySelector('[data-completed-todo-proof-card]');
+    expect(proofCard).not.toBeNull();
+    expect(proofCard?.querySelector('img')).toBeNull();
+    expect(proofCard?.querySelector(`a[href="${proofPath}"]`)?.textContent).toContain(
+      'Terminal proof'
+    );
+
+    await cleanup();
+  });
+
   it('strips leftover task-complete proof rows off the respond_to_user reply card', async () => {
     const proofPath = '/session-assets/test-agent/session-1/desktop/final.png';
     const session = {

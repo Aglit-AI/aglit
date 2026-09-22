@@ -6,6 +6,7 @@ import { container } from 'tsyringe';
 
 import type { BrowserToolMetadata } from '../../../core/browser/browser-automation-service';
 import { BrowserService } from '../../../core/browser/browser-automation-service';
+import { getBrowserAppIcon } from '../../../core/browser/browser-app-icons';
 import { DesktopService } from '../../../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import {
@@ -261,13 +262,7 @@ const resolveBrowserIconFallback = (
   if (!browserType) {
     return undefined;
   }
-  const iconByBrowserType: Record<'chrome' | 'safari' | 'firefox' | 'edge', string> = {
-    chrome: 'https://cdn.simpleicons.org/googlechrome',
-    safari: 'https://cdn.simpleicons.org/safari',
-    firefox: 'https://cdn.simpleicons.org/firefoxbrowser',
-    edge: 'https://cdn.simpleicons.org/microsoftedge',
-  };
-  return iconByBrowserType[browserType];
+  return getBrowserAppIcon(browserType);
 };
 
 const resolveBrowserDisplayName = (

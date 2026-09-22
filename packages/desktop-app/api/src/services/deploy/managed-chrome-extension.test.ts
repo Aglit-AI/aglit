@@ -9,7 +9,6 @@ import {
   deriveChromeExtensionId,
   ensureManagedChromeExtensionArtifacts,
   getManagedChromeExtensionPaths,
-  getPreparedChromeExtensionLoadArgs,
   installManagedChromeExtensionMacPolicy,
   MANAGED_CHROME_EXTENSION_CRX_PATH,
   MANAGED_CHROME_EXTENSION_METADATA_PATH,
@@ -50,7 +49,7 @@ describe('managed Chrome extension deployment', () => {
 
   it('derives the stable Chrome ID from the RSA public key', () => {
     expect(getManagedChromeExtensionMacPolicyPath('managed-user')).toBe(
-      '/Library/Preferences/com.google.Chrome.plist'
+      '/Library/Managed Preferences/managed-user/com.google.Chrome.plist'
     );
     const first = crypto.generateKeyPairSync('rsa', { modulusLength: 1024 });
     const second = crypto.generateKeyPairSync('rsa', { modulusLength: 1024 });
@@ -60,33 +59,6 @@ describe('managed Chrome extension deployment', () => {
     expect(deriveChromeExtensionId(firstDer)).toMatch(/^[a-p]{32}$/);
     expect(deriveChromeExtensionId(firstDer)).toBe(deriveChromeExtensionId(firstDer));
     expect(deriveChromeExtensionId(firstDer)).not.toBe(deriveChromeExtensionId(secondDer));
-  });
-
-  it('only adds a Chrome load argument for a prepared extension bundle', async () => {
-    const legacyPath = path.join(tempRoot, 'chrome-extension');
-    expect(getPreparedChromeExtensionLoadArgs(tempRoot)).toEqual([]);
-
-    await fs.promises.mkdir(legacyPath, { recursive: true });
-    await fs.promises.writeFile(path.join(legacyPath, 'manifest.json'), '{}');
-
-    expect(getPreparedChromeExtensionLoadArgs(tempRoot)).toEqual([
-      `--load-extension=${legacyPath}`,
-    ]);
-
-    const managedPaths = getManagedChromeExtensionPaths(tempRoot);
-    await fs.promises.mkdir(managedPaths.unpacked, { recursive: true });
-    await fs.promises.writeFile(managedPaths.metadata, '{}');
-    await fs.promises.writeFile(path.join(managedPaths.unpacked, 'manifest.json'), '{}');
-    const previousManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
-    process.env.AGLIT_MANAGED_DEVICE = '1';
-    try {
-      expect(getPreparedChromeExtensionLoadArgs(tempRoot)).toEqual([
-        `--load-extension=${managedPaths.unpacked}`,
-      ]);
-    } finally {
-      if (previousManagedDevice === undefined) delete process.env.AGLIT_MANAGED_DEVICE;
-      else process.env.AGLIT_MANAGED_DEVICE = previousManagedDevice;
-    }
   });
 
   (process.platform === 'darwin' ? it : it.skip)(
@@ -192,6 +164,7 @@ describe('managed Chrome extension deployment', () => {
   });
 
   it('keeps the updater available when macOS policy installation lacks elevation', async () => {
+    let attempts = 0;
     const installed = await installManagedChromeExtensionMacPolicy({
       policyPath: path.join(tempRoot, 'managed-policy.plist'),
       metadata: {
@@ -203,10 +176,37 @@ describe('managed Chrome extension deployment', () => {
         generatedAt: new Date(0).toISOString(),
       },
       runCommand: async () => {
+        attempts += 1;
         throw new Error('sudo unavailable');
       },
     });
 
     expect(installed).toBe(false);
+    expect(attempts).toBe(3);
+  });
+
+  it('installs the complete policy with one privileged install operation', async () => {
+    const commands: Array<{ command: string; args: string[] }> = [];
+    const installed = await installManagedChromeExtensionMacPolicy({
+      policyPath: path.join(tempRoot, 'managed-policy.plist'),
+      metadata: {
+        extensionId: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        version: '1.2.40',
+        sourceHash: 'source-hash',
+        updateUrl: 'http://127.0.0.1:49119/chrome-extension/update.xml',
+        crxUrl: 'http://127.0.0.1:49119/chrome-extension/aglit-ai-managed.crx',
+        generatedAt: new Date(0).toISOString(),
+      },
+      runCommand: async (command, args) => {
+        commands.push({ command, args });
+      },
+    });
+
+    expect(installed).toBe(true);
+    expect(commands).toHaveLength(2);
+    expect(commands[1]).toMatchObject({
+      command: '/usr/bin/sudo',
+      args: expect.arrayContaining(['/usr/bin/install', '-o', 'root', '-g', 'wheel', '-m', '644']),
+    });
   });
 });

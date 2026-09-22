@@ -153,7 +153,7 @@ import {
   toAgentSummary,
 } from './chatDialogStateHelpers';
 import { stripSystemPromptPrefix } from './chatDialogStateText';
-import { canQueueActiveFollowUp } from './chatInputRuntimeState';
+import { canQueueActiveFollowUp, canSendChatMessage } from './chatInputRuntimeState';
 import { useChatSettingsStore } from './chatSettingsStore';
 import {
   type ChatStreamEventEnvelope,
@@ -3292,7 +3292,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     chatSessionPendingApprovalActive ||
     sessionHasPersistedPendingApproval;
   const isChatActive = !wasManuallyStoppedSession && hasChatActiveRunSignals;
-  const canSend = !loading && !queueing;
+  const canSend = canSendChatMessage({
+    loading,
+    queueing,
+    awaitingUserMessage,
+    wasManuallyStoppedSession,
+  });
   const hasOlderHistory = Boolean(
     activeHistoryState?.hasOlderMessages || activeHistoryState?.hasOlderToolExecutions
   );
@@ -7182,7 +7187,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       sessionId={previewSessionId}
                       streamId={stream.streamId}
                       stream={stream}
-                      platform={stream.desktopPlatform ?? effectiveRemoteDevice?.platform}
+                      platform={
+                        isDesktopStream(stream)
+                          ? (stream.desktopPlatform ?? effectiveRemoteDevice?.platform)
+                          : null
+                      }
                       displayName={
                         isDesktopStream(stream)
                           ? (effectiveRemoteDevice?.deviceName ??

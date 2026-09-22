@@ -18,8 +18,17 @@ import {
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import managed from '../../../../public-api/src/worker/managed-device-registry.json';
 import catalog from '../../../../public-api/src/worker/registered-device-catalog.json';
-import { normalizeManagedDeviceRegistry } from '../../../../public-api/src/worker/managed-device-registry-types';
-import { verifyThirdPartyDeviceRequest } from '../../../../public-api/src/worker/third-party-api/device-signature-auth';
+type EmployeeRegistryEntry = {
+  deviceId: string;
+  deviceIdentity?: { publicKey?: string };
+  remoteAccess?: { enabled?: boolean; ownerUserId?: string; registeredByUserId?: string };
+};
+const { normalizeManagedDeviceRegistry } = require('../../../../public-api/src/worker/managed-device-registry-types') as {
+  normalizeManagedDeviceRegistry: (value: unknown) => EmployeeRegistryEntry[];
+};
+const { verifyThirdPartyDeviceRequest } = require('../../../../public-api/src/worker/third-party-api/device-signature-auth') as {
+  verifyThirdPartyDeviceRequest: (input: Record<string, unknown>) => Promise<any>;
+};
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TaskService } from '../services/task/task-service';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';

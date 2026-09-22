@@ -1,4 +1,5 @@
 /// <reference types="jest" />
+import 'reflect-metadata';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -8,7 +9,7 @@ import { container } from 'tsyringe';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 
 // Use an env var so tests can set a per-test temp userData root.
-jest.mock('../../../../../utils/path-manager.js', () => ({
+jest.mock('../../../../../utils/path-manager', () => ({
   PathManager: {
     getUserDataPath: jest.fn(() => {
       const path = require('path');
@@ -153,6 +154,48 @@ describe('WaitTool', () => {
     expect(result.isError).toBe(false);
     expect((result as any)._meta?.result?.toolExecutionId).toBe(toolExecutionId);
     expect((result as any).content?.[0]?.text).toContain('status: completed');
+  });
+
+  it('resolves a tool execution wait early when a user message barges in', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wait-tool-barge-in-'));
+    process.env.AGLIT_TEST_USER_DATA_PATH = tmp;
+
+    const agentId = 'agent-1';
+    const sessionId = 'session-barge-in';
+    const toolExecutionId = 'tool-execution-barge-in';
+    const toolUseDir = path.join(tmp, 'agents', agentId, 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUseDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(toolUseDir, `2026-09-21T00-00-00Z_${toolExecutionId}.json`),
+      JSON.stringify({
+        request: { toolName: 'p1_terminal', arguments: { action: 'type' } },
+        response: null,
+        isError: false,
+        timestamp: new Date().toISOString(),
+        metadata: { isExecuting: true },
+      }),
+      'utf-8'
+    );
+
+    const pending = container.resolve(PendingUserMessageService);
+    setTimeout(() => pending.queue(sessionId, 'change direction'), 50);
+
+    const start = Date.now();
+    const result = await new WaitTool().execute(
+      { seconds: 30, tool_execution_id: toolExecutionId, poll_interval_ms: 25 },
+      { sessionId, agentId } as any
+    );
+
+    expect(Date.now() - start).toBeLessThan(500);
+    expect(result.isError).toBe(false);
+    expect(result._meta?.x_aglit_user_msg).toBe('change direction');
+    expect(result._meta?.result).toMatchObject({
+      mode: 'tool_execution',
+      toolExecutionId,
+      interruptedByUserMessage: true,
+      statusLabel: 'New message received',
+      statusDetail: 'The wait ended early so the assistant can respond.',
+    });
   });
 
   it('resolves tool results stored in canonical global session storage', async () => {

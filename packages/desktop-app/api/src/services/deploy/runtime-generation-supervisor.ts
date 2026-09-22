@@ -2466,11 +2466,10 @@ export class RuntimeGenerationSupervisor {
         'AGLIT_MANAGED_CHROME_EXTENSION_UPDATE_PORT',
         MANAGED_CHROME_EXTENSION_UPDATE_PORT
       );
-    // Prepare and install the policy before opening the update listener. Otherwise Chrome can
-    // reach a listener that still serves the previous generation's CRX during supervisor startup,
-    // and a failed asynchronous refresh leaves browser automation disconnected until another
-    // deploy or manual restart.
-    await this.refreshManagedChromeExtension();
+    // Publish the exact artifact before enabling its force-install policy. Chrome may check a
+    // newly written policy immediately; the update endpoint must already be serving that CRX.
+    const metadata = await this.refreshManagedChromeExtension(undefined, false);
+    if (!metadata) throw new Error('Managed Chrome extension artifacts were not prepared');
     const paths = getManagedChromeExtensionPaths(PathManager.getUserDataPath());
     const server = createManagedChromeExtensionUpdateServer(paths);
     await new Promise<void>((resolve, reject) => {
@@ -2481,6 +2480,17 @@ export class RuntimeGenerationSupervisor {
       });
     });
     this.managedChromeExtensionServer = server;
+    const policyInstalled = await installManagedChromeExtensionMacPolicy({
+      metadata,
+      policyPath: this.options.managedChromeExtensionPolicyPath,
+    });
+    if (!policyInstalled) {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      this.managedChromeExtensionServer = null;
+      throw new Error('Managed Chrome extension force-install policy could not be installed');
+    }
+    await addManagedExtensionOriginToNativeHosts(metadata.extensionId);
+    process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID = metadata.extensionId;
     console.log(
       `[DeploySupervisor] Managed Chrome extension updater listening on loopback port ${port}`
     );
@@ -2493,7 +2503,8 @@ export class RuntimeGenerationSupervisor {
         'Contents',
         'Resources',
         'chrome-extension'
-      )
+      ),
+    installPolicy = true
   ): Promise<ManagedChromeExtensionMetadata | null> {
     if (process.platform !== 'darwin' || !this.isManagedChromeExtensionEnabled() || this.isStandby)
       return null;
@@ -2515,12 +2526,17 @@ export class RuntimeGenerationSupervisor {
         userDataPath: PathManager.getUserDataPath(),
         updatePort: port,
       });
-      await installManagedChromeExtensionMacPolicy({
-        metadata,
-        policyPath: this.options.managedChromeExtensionPolicyPath,
-      });
-      await addManagedExtensionOriginToNativeHosts(metadata.extensionId);
-      process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID = metadata.extensionId;
+      if (installPolicy) {
+        const policyInstalled = await installManagedChromeExtensionMacPolicy({
+          metadata,
+          policyPath: this.options.managedChromeExtensionPolicyPath,
+        });
+        if (!policyInstalled) {
+          throw new Error('Managed Chrome extension force-install policy could not be installed');
+        }
+        await addManagedExtensionOriginToNativeHosts(metadata.extensionId);
+        process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID = metadata.extensionId;
+      }
       console.log(
         `[DeploySupervisor] Managed Chrome extension ${metadata.extensionId} v${metadata.version} is ready for policy updates.`
       );

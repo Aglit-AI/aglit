@@ -7,7 +7,7 @@ describe('resolveCanonicalToolAppIcon', () => {
         'com.google.Chrome',
         'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fgoogle.com'
       )
-    ).toBe('https://cdn.simpleicons.org/googlechrome');
+    ).toBe('https://www.google.com/chrome/static/images/chrome-logo-m100.svg');
   });
 
   it('preserves a non-browser application icon', () => {

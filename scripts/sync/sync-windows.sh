@@ -7,6 +7,7 @@
 # Usage:
 #   pnpm run sync:windows                          # Watch only (no initial sync)
 #   pnpm run sync:windows -- --rsync               # Run initial rsync then watch
+#   scripts/sync/sync-windows.sh --initial-only    # Run one initial rsync and exit
 #   WINDOWS_HOST=allens-windows pnpm run sync:windows  # Custom host
 #   WINDOWS_DEST='D:\Projects\aglit-ai' pnpm run sync:windows  # Custom dest
 #
@@ -21,10 +22,15 @@ set -euo pipefail
 
 # Parse command line arguments
 INITIAL_SYNC="${INITIAL_SYNC:-0}"
+INITIAL_ONLY="${INITIAL_ONLY:-0}"
 for arg in "$@"; do
   case $arg in
     --rsync)
       INITIAL_SYNC=1
+      ;;
+    --initial-only)
+      INITIAL_SYNC=1
+      INITIAL_ONLY=1
       ;;
   esac
 done
@@ -144,7 +150,7 @@ log() {
 }
 
 check_prereqs() {
-  if ! command -v fswatch &>/dev/null; then
+  if [ "${INITIAL_ONLY}" != "1" ] && ! command -v fswatch &>/dev/null; then
     echo "Error: fswatch is not installed. Install with: brew install fswatch"
     exit 1
   fi
@@ -171,6 +177,15 @@ check_ssh() {
 }
 
 do_sync() {
+  if ! ssh -o BatchMode=yes "${WINDOWS_USER}@${WINDOWS_HOST}" "where rsync" &>/dev/null; then
+    log "Remote rsync is unavailable; using the filtered tar-over-SSH fallback."
+    ssh -o BatchMode=yes "${WINDOWS_USER}@${WINDOWS_HOST}" \
+      "powershell -NoProfile -Command \"New-Item -ItemType Directory -Force -Path '${WINDOWS_DEST}' | Out-Null; tar.exe -xzf - -C '${WINDOWS_DEST}'\"" < <(
+        cd "${REPO_ROOT}"
+        git ls-files -co --exclude-standard -z | tar --null -T - -czf -
+      )
+    return $?
+  fi
   # Note: --delete omitted because macOS openrsync (protocol 29) has
   # compatibility issues with cwrsync (protocol 32) when using --delete.
   # Files removed locally won't be removed on Windows; run a manual
@@ -194,6 +209,10 @@ if [ "${INITIAL_SYNC}" = "1" ]; then
   else
     log "Warning: Initial sync had errors (exit code $?)."
   fi
+fi
+
+if [ "${INITIAL_ONLY}" = "1" ]; then
+  exit 0
 fi
 
 log "Watching for changes in ${REPO_ROOT}..."

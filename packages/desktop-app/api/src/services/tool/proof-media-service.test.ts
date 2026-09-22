@@ -119,6 +119,37 @@ describe('resolveProofMedia', () => {
     );
   });
 
+  it('preserves agent scope when a legacy asset resolves from shared session storage', async () => {
+    const sharedSessionPath = path.join(
+      '/tmp/aglit-proof-media-user-data',
+      'sessions',
+      sessionId
+    );
+    const ansiPath = path.join(sharedSessionPath, 'terminal-assets', 'proof.ansi');
+    await fs.promises.mkdir(path.dirname(ansiPath), { recursive: true });
+    await fs.promises.writeFile(ansiPath, '16 of 16 tests passing');
+
+    try {
+      const result = await resolveProofMedia({
+        agentId,
+        sessionId,
+        agentSessionPath: sessionPath,
+        assetUri: `/session-assets/${agentId}/${sessionId}/terminal-assets/proof.ansi`,
+      });
+
+      expect(result.proof).toEqual(
+        expect.objectContaining({
+          assetUri: `/session-assets/${agentId}/${sessionId}/terminal-assets/proof.ansi`,
+          thumbnailAssetUri: expect.stringMatching(
+            new RegExp(`^/session-assets/${agentId}/${sessionId}/proofs/non-image-proof-`)
+          ),
+        })
+      );
+    } finally {
+      await fs.promises.rm(sharedSessionPath, { recursive: true, force: true });
+    }
+  });
+
   it('rejects assets outside the active session', async () => {
     const result = await resolveProofMedia({
       agentId,

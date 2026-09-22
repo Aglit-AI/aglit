@@ -11,7 +11,7 @@ import {
 } from '../../../stores/liveStreamStore';
 import { collapseSessionFileActivityStreams } from '../live-stream/sessionFileActivityStream';
 import {
-  compareStreamCreationDesc,
+  compareStreamThumbnailOrder,
   resolveStreamCreationTimestamp,
 } from './useLiveStreamUIHelpers';
 
@@ -441,7 +441,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       }
     });
 
-    return collapseSessionFileActivityStreams(normalizedStreams).sort(compareStreamCreationDesc);
+    return collapseSessionFileActivityStreams(normalizedStreams).sort(compareStreamThumbnailOrder);
   }, [liveStreams, resolveStreamEntryRecency]);
 
   const visualStreams = useMemo(() => {
