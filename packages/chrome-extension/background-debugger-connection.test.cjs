@@ -67,6 +67,7 @@ test('reset drops an idle stale action lock instead of queueing behind it', asyn
     debuggerConnectionPromises: new Map(),
     debuggerActionLocks,
     fileInputOperationLocks,
+    fileInputActiveOperationCounts: new Map(),
     clearDebuggerDetachTimer() {},
     state: { attachedTabIds },
     async detachDebugger(tabId) {
@@ -94,6 +95,7 @@ test('reset refuses to interrupt an active debugger command', async () => {
     debuggerConnectionPromises: new Map(),
     debuggerActionLocks,
     fileInputOperationLocks: new Map(),
+    fileInputActiveOperationCounts: new Map(),
     clearDebuggerDetachTimer() {},
     state: { attachedTabIds: new Set([42]) },
     async detachDebugger() {
@@ -106,4 +108,44 @@ test('reset refuses to interrupt an active debugger command', async () => {
   assert.equal(resetResult.ok, false);
   assert.equal(resetResult.error, 'The target tab still has an active debugger operation.');
   assert.equal(debuggerActionLocks.has(42), true);
+});
+
+test('reset refuses to clear a real in-flight file input operation', async () => {
+  const lockStart = source.indexOf('async function withKeyedLock(');
+  const lockEnd = source.indexOf('\nfunction scheduleDebuggerDetach(', lockStart);
+  const resetStart = source.indexOf('async function handleResetDebugger(');
+  const resetEnd = source.indexOf('\nasync function handleCaptureScreenshot(', resetStart);
+  const fileInputOperationLocks = new Map();
+  let releaseFileInput;
+  const fileInputGate = new Promise(resolve => {
+    releaseFileInput = resolve;
+  });
+  const context = vm.createContext({
+    Number,
+    Promise,
+    setTimeout,
+    clearTimeout,
+    debuggerOperationLocks: new Map(),
+    debuggerActiveOperationCounts: new Map(),
+    debuggerConnectionPromises: new Map(),
+    debuggerActionLocks: new Map(),
+    fileInputOperationLocks,
+    fileInputActiveOperationCounts: new Map(),
+    clearDebuggerDetachTimer() {},
+    state: { attachedTabIds: new Set([42]) },
+    async detachDebugger() {
+      throw new Error('must not detach');
+    },
+  });
+  vm.runInContext(source.slice(lockStart, lockEnd), context);
+  vm.runInContext(source.slice(resetStart, resetEnd), context);
+
+  const activeFileInput = context.withFileInputOperationLock(42, () => fileInputGate);
+  await new Promise(resolve => setImmediate(resolve));
+  const resetResult = await context.handleResetDebugger({ tabId: 42 });
+  assert.equal(resetResult.ok, false);
+  assert.equal(resetResult.error, 'The target tab still has an active debugger operation.');
+  assert.equal(fileInputOperationLocks.has(42), true);
+  releaseFileInput();
+  await activeFileInput;
 });

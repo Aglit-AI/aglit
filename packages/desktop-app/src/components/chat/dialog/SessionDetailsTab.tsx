@@ -1,21 +1,13 @@
 import { useTypedTranslation } from '@/i18n';
 
+import type { Provider } from '@aglit-ai/types';
+
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
-import type { Provider, ProviderModelSettings } from '@aglit-ai/types';
-import {
-  PROVIDER_MODELS,
-  getProviderLogoFile,
-  getProviderModels,
-  normalizeProviderInput,
-  providerDisplayLabel,
-} from '@aglit-ai/types';
 import { Bot, UserPlus, Zap } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
-import { getAssetPath } from '../../../utils/assets';
-import { getDefaultModelForProvider } from '../../../utils/providerSettings';
 import { GlassSelectMenu } from '../../shared/GlassSelectMenu';
 import { stripPastedTags } from '../PastedContentInput';
 
@@ -61,10 +53,6 @@ interface SessionDetailsTabProps {
   onDownloadExport: () => void;
   onDeleteChat?: () => void;
   deleteDisabled?: boolean;
-  sessionProviderSettings?: ProviderModelSettings | null;
-  onProviderSettingsChange?: (settings: ProviderModelSettings) => Promise<void>;
-  providerSettingsDisabled?: boolean;
-  providerSettingsDisabledReason?: string;
 }
 
 export const SessionDetailsTab = memo(function SessionDetailsTab({
@@ -81,14 +69,8 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   onDownloadExport,
   onDeleteChat,
   deleteDisabled = false,
-  sessionProviderSettings,
-  onProviderSettingsChange,
-  providerSettingsDisabled = false,
-  providerSettingsDisabledReason,
 }: SessionDetailsTabProps) {
   const { t } = useTypedTranslation();
-  const resolvedProviderSettingsDisabledReason =
-    providerSettingsDisabledReason ?? t('chat.dialogErrors.stopSessionBeforeChangingProviders');
 
   // Suppress unused prop warnings - these are handled in the parent dialog header now
   void onCloseResources;
@@ -175,39 +157,7 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
     [displaySessionId, handleAutoApproveChange, setToolApprovalMode]
   );
 
-  const [chatProvider, setChatProvider] = useState<Provider | null>(
-    sessionProviderSettings?.chatProvider ?? null
-  );
-  const [chatModel, setChatModel] = useState(sessionProviderSettings?.chatModel ?? '');
-  const [providerDirty, setProviderDirty] = useState(false);
-  const [providerSaving, setProviderSaving] = useState(false);
-  const [providerError, setProviderError] = useState<string | null>(null);
   const [hireDialogOpen, setHireDialogOpen] = useState(false);
-
-  useEffect(() => {
-    if (providerDirty) return;
-    setChatProvider(sessionProviderSettings?.chatProvider ?? null);
-    setChatModel(sessionProviderSettings?.chatModel ?? '');
-  }, [providerDirty, sessionProviderSettings]);
-
-  const availableProviders = useMemo(() => Object.keys(PROVIDER_MODELS) as Provider[], []);
-  const providerOptions = useMemo(
-    () =>
-      availableProviders.map(provider => ({
-        value: provider,
-        label: providerDisplayLabel(provider),
-        icon: (
-          <span className="flex h-5 w-5 items-center justify-center rounded-md bg-white/90 p-0.5 shadow-sm">
-            <img
-              src={getAssetPath(getProviderLogoFile(provider))}
-              alt=""
-              className="h-full w-full object-contain"
-            />
-          </span>
-        ),
-      })),
-    [availableProviders]
-  );
   const approvalModeOptions = useMemo(
     () => [
       {
@@ -229,76 +179,6 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
     ],
     [t]
   );
-
-  const chatModelSuggestions = useMemo(
-    () => getProviderModels(chatProvider).map(model => model.id),
-    [chatProvider]
-  );
-  const handleChatProviderChange = (nextProvider: Provider) => {
-    analyticsService.trackEvent('chat_provider_selector_changed', {
-      session_id: displaySessionId,
-      target: 'chat_provider',
-      value: nextProvider ?? '',
-    });
-    setChatProvider(nextProvider);
-    setProviderDirty(true);
-    setProviderError(null);
-    if (!chatModel.trim()) {
-      const nextProviderModels = getProviderModels(nextProvider).map(model => model.id);
-      const fallback =
-        getDefaultModelForProvider(nextProvider ?? undefined) ?? nextProviderModels[0];
-      if (fallback) {
-        setChatModel(fallback);
-      }
-    }
-  };
-
-  const handleChatModelBlur = useCallback(() => {
-    const value = chatModel.trim();
-    analyticsService.trackEvent('chat_provider_model_changed', {
-      session_id: displaySessionId,
-      target: 'chat_model',
-      value: value || undefined,
-    });
-  }, [chatModel, displaySessionId]);
-
-  const handleProviderSave = async () => {
-    if (!onProviderSettingsChange) return;
-    analyticsService.trackEvent('chat_provider_settings_save_clicked', {
-      session_id: displaySessionId,
-      chat_provider: chatProvider ?? undefined,
-      chat_model: chatModel.trim() || undefined,
-      vision_provider: sessionProviderSettings?.visionProvider ?? undefined,
-      vision_model: sessionProviderSettings?.visionModel ?? undefined,
-    });
-    setProviderSaving(true);
-    setProviderError(null);
-    try {
-      await onProviderSettingsChange({
-        chatProvider: chatProvider ?? undefined,
-        chatModel: chatModel.trim() || undefined,
-        // Preserve existing vision settings when hidden in the session dialog.
-        visionProvider: sessionProviderSettings?.visionProvider ?? undefined,
-        visionModel: sessionProviderSettings?.visionModel ?? undefined,
-      });
-      analyticsService.trackEvent('chat_provider_settings_save_succeeded', {
-        session_id: displaySessionId,
-      });
-      setProviderDirty(false);
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : t('chat.dialogErrors.failedUpdateProviderSettings');
-      analyticsService.trackEvent('chat_provider_settings_save_failed', {
-        session_id: displaySessionId,
-        error_message: message,
-      });
-      setProviderError(message);
-    } finally {
-      setProviderSaving(false);
-    }
-  };
 
   const teamEnergy = sessionConfigSummary.teamEnergy ?? null;
   const teamEnergyWindows: TeamEnergyWindowSummary[] = [
@@ -376,92 +256,6 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             )}
           </div>
         </div>
-        {/* Chat AI row */}
-        <div className="px-3 py-2 border-b border-slate-800/50">
-          <div className="space-y-1.5">
-            <span className="text-[11px] sm:text-xs text-slate-400">
-              {t('common.sessionSettings.chatAiProvider')}
-            </span>
-            <GlassSelectMenu
-              value={chatProvider}
-              options={providerOptions}
-              onChange={handleChatProviderChange}
-              disabled={providerSettingsDisabled}
-              ariaLabel={t('common.sessionSettings.chatAiProvider')}
-              placeholder={sessionConfigSummary.provider ?? t('common.sessionSettings.provider')}
-              buttonClassName="w-full text-[11px] sm:text-xs"
-              renderValue={selectedOption => {
-                const iconProvider =
-                  chatProvider ??
-                  sessionConfigSummary.providerRaw ??
-                  normalizeProviderInput(sessionConfigSummary.provider ?? undefined);
-                return (
-                  <span className="flex min-w-0 items-center gap-2">
-                    {iconProvider ? (
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-white/90 p-0.5 shadow-sm">
-                        <img
-                          src={getAssetPath(getProviderLogoFile(iconProvider))}
-                          alt=""
-                          className="h-full w-full object-contain"
-                        />
-                      </span>
-                    ) : null}
-                    <span className="truncate">
-                      {selectedOption?.label ??
-                        sessionConfigSummary.provider ??
-                        t('common.sessionSettings.provider')}
-                    </span>
-                  </span>
-                );
-              }}
-            />
-            <input
-              type="text"
-              value={chatModel}
-              onChange={event => {
-                setChatModel(event.target.value);
-                setProviderDirty(true);
-                setProviderError(null);
-              }}
-              onBlur={handleChatModelBlur}
-              disabled={providerSettingsDisabled || !chatProvider}
-              placeholder={sessionConfigSummary.model ?? t('agents.model')}
-              list={chatProvider ? `chat-model-options-${chatProvider}` : undefined}
-              className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[11px] sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
-            />
-            {chatProvider && chatModelSuggestions.length > 0 ? (
-              <datalist id={`chat-model-options-${chatProvider}`}>
-                {chatModelSuggestions.map((model: string) => (
-                  <option key={model} value={model} />
-                ))}
-              </datalist>
-            ) : null}
-          </div>
-        </div>
-        {/* Provider save row (only shown when dirty) */}
-        {providerDirty && (
-          <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/50">
-            {providerError ? (
-              <span className="text-[11px] text-rose-300">{providerError}</span>
-            ) : providerSettingsDisabled ? (
-              <span className="text-[11px] text-slate-500">
-                {resolvedProviderSettingsDisabledReason}
-              </span>
-            ) : (
-              <span />
-            )}
-            <button
-              type="button"
-              onClick={() => void handleProviderSave()}
-              disabled={providerSettingsDisabled || providerSaving || !onProviderSettingsChange}
-              className="rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-sky-500 disabled:opacity-60"
-            >
-              {providerSaving
-                ? t('common.sessionSettings.saving')
-                : t('common.sessionSettings.save')}
-            </button>
-          </div>
-        )}
         {/* Approval Mode row */}
         <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800/50">
           <span className="text-[11px] sm:text-xs text-slate-400 shrink-0">

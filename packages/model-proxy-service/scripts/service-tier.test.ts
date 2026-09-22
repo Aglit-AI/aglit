@@ -250,7 +250,7 @@ test('model proxy ignores obsolete Codex responses body byte caps', () => {
   assert.equal('codexMaxResponsesBodyBytes' in config, false);
 });
 
-test('default reasoning is low while explicit task complexity is preserved', () => {
+test('default reasoning is medium while explicit task complexity is preserved', () => {
   const config = loadConfigFromEnv({ MODEL_PROXY_BACKEND: 'codex' } as NodeJS.ProcessEnv);
   for (const effort of [undefined, 'low', 'medium', 'high']) {
     const payload = {
@@ -261,7 +261,7 @@ test('default reasoning is low while explicit task complexity is preserved', () 
     const body = Buffer.from(JSON.stringify(payload));
     const result = maybeRewriteCodexReasoningEffort(body, config);
     const forwarded = JSON.parse(result.body.toString('utf8'));
-    assert.equal(forwarded.reasoning.effort, effort ?? 'low');
+    assert.equal(forwarded.reasoning.effort, effort ?? 'medium');
     assert.equal(forwarded.reasoning.summary, 'auto');
     if (effort) assert.equal(result.body, body);
   }

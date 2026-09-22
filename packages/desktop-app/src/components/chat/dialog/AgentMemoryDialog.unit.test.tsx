@@ -147,7 +147,7 @@ describe('AgentMemoryDialog', () => {
     );
   });
 
-  it('shows refined access, equipment, energy, and approval sections', async () => {
+  it('shows refined access, equipment, skills, and approval sections', async () => {
     executeToolMock.mockImplementation(async (request: any): Promise<any> => {
       if (request.toolName === 'p1_agent' && request.args.action === 'get') {
         return {
@@ -233,9 +233,7 @@ describe('AgentMemoryDialog', () => {
     expect(screen.queryByRole('button', { name: 'Mishearings' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Proposals' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Team Energy' }));
-    expect(await screen.findByText('32% used')).toBeTruthy();
-    expect(screen.getByText('68% remaining')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Team Energy' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Equipment' }));
     expect(screen.getByText('MacBook Pro')).toBeTruthy();
@@ -249,43 +247,6 @@ describe('AgentMemoryDialog', () => {
     expect(screen.queryByRole('button', { name: 'Designs' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Approval Settings' }));
     expect(screen.getByText('Autopilot')).toBeTruthy();
-  });
-
-  it('scopes a Team Energy timeout to the Team Energy tab', async () => {
-    executeToolMock.mockImplementation(async (request: any): Promise<any> => {
-      if (request.toolName === 'p1_agent' && request.args.action === 'get') {
-        return { success: false, error: 'Agent config timed out' };
-      }
-      if (request.toolName === 'p1_agent' && request.args.action === 'get_memories') {
-        return { success: true, data: { memories: null } };
-      }
-      if (request.toolName === 'p1_agent' && request.args.action === 'get_skills') {
-        return { success: true, data: { skills: {} } };
-      }
-      if (request.toolName === 'p1_memory') {
-        return { success: true, data: { memories: {} } };
-      }
-      return { success: true, data: {} };
-    });
-
-    render(
-      <AgentMemoryDialog
-        isOpen
-        onClose={jest.fn()}
-        agentId="root-agent"
-        agentName="Lucas"
-        initialAgentConfig={{ id: 'root-agent', name: 'Lucas' }}
-      />
-    );
-
-    await waitFor(() => expect(screen.queryByText('Agent config timed out')).toBeNull());
-    expect(screen.queryByText('Team Energy is temporarily unavailable.')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Team Energy' }));
-    expect(await screen.findByText('Team Energy is temporarily unavailable.')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'System Prompt' }));
-    expect(screen.queryByText('Team Energy is temporarily unavailable.')).toBeNull();
   });
 
   it('surfaces project CUJs with website and app skills', async () => {
@@ -335,7 +296,7 @@ describe('AgentMemoryDialog', () => {
 
     render(<AgentMemoryDialog isOpen onClose={jest.fn()} agentId="root-agent" agentName="Lucas" />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Skills & CUJs' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Skills' }));
     expect(await screen.findByText('Control a live remote desktop')).toBeTruthy();
     expect(screen.getByText('Remote chat website')).toBeTruthy();
     expect(screen.getByText('Aglit iOS app')).toBeTruthy();

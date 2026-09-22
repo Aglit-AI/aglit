@@ -21,7 +21,7 @@ export interface ProviderModelInfo {
  * Stored in settings/UI state and resolved to a concrete model at runtime.
  */
 export const PROVIDER_DEFAULT_MODEL_SELECTION = 'default';
-export const DEFAULT_AGLIT_MODEL = 'gpt-5.6-sol';
+export const DEFAULT_AGLIT_MODEL = 'gpt-6-sol';
 export const PROVIDER_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
 export type ProviderReasoningEffort = (typeof PROVIDER_REASONING_EFFORTS)[number];
 
@@ -111,7 +111,6 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
       isDefault: true,
       isDefaultVision: true,
     },
-    { id: 'gpt-6-astra', name: 'gpt-6-astra', supportsVision: true },
     { id: 'gpt-5.5', name: 'gpt-5.5', supportsVision: true },
     { id: 'gpt-5.4', name: 'gpt-5.4', supportsVision: true },
     { id: 'gpt-5.3-codex', name: 'gpt-5.3-codex', supportsVision: true },
@@ -149,16 +148,16 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
   ],
   codex: [
     {
-      id: 'gpt-6-astra',
-      name: 'gpt-6-astra',
+      id: 'gpt-6-sol',
+      name: 'gpt-6-sol',
       supportsVision: true,
+      isDefault: true,
+      isDefaultVision: true,
     },
     {
       id: 'gpt-5.6',
       name: 'gpt-5.6',
       supportsVision: true,
-      isDefault: true,
-      isDefaultVision: true,
     },
     {
       id: 'gpt-5.5',

@@ -1,13 +1,13 @@
 // Preserve supported explicit model choices. Role defaults belong to the agent,
 // and model fallback belongs to the model proxy.
-export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-5.6-sol';
+export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-6-sol';
 
 const CODEX_COMPATIBLE_MODELS = new Set([
   DEFAULT_CODEX_COMPATIBLE_MODEL,
+  'gpt-6-sol',
   'gpt-5.6-sol',
   'gpt-5.6-terra',
   'gpt-5.6-luna',
-  'gpt-6-astra',
   'gpt-5.3-codex',
   'gpt-5.3-codex-spark',
   'gpt-5.1-codex-max',
@@ -32,7 +32,7 @@ export const normalizeCodexCompatibleModel = (
     return null;
   }
 
-  if (trimmed === 'gpt-5.6') return 'gpt-5.6-sol';
+  if (trimmed === 'gpt-5.6') return DEFAULT_CODEX_COMPATIBLE_MODEL;
 
   if (CODEX_COMPATIBLE_MODELS.has(trimmed)) {
     return trimmed;

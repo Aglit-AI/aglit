@@ -41,6 +41,7 @@ const debuggerOperationLocks = new Map(); // Map<tabId, Promise<void>> for per-t
 const debuggerActionLocks = new Map(); // Map<tabId, Promise<void>> for per-tab debugger command sequencing
 const debuggerActiveOperationCounts = new Map(); // Map<tabId, number> active debugger operations
 const fileInputOperationLocks = new Map(); // Map<tabId, Promise<void>> for per-tab file input sequencing
+const fileInputActiveOperationCounts = new Map(); // Map<tabId, number> file inputs inside their critical section
 const NATIVE_SERIAL_QUEUE_MAX_DEPTH = 64;
 const NATIVE_SERIALIZED_MESSAGE_TYPES = new Set([
   'openTab',
@@ -2879,7 +2880,21 @@ async function withTabDebuggerActionLock(tabId, fn, queueTimeoutMs) {
 }
 
 async function withFileInputOperationLock(tabId, fn) {
-  return withKeyedLock(fileInputOperationLocks, tabId, fn);
+  return withKeyedLock(fileInputOperationLocks, tabId, async () => {
+    const nextCount = (fileInputActiveOperationCounts.get(tabId) || 0) + 1;
+    fileInputActiveOperationCounts.set(tabId, nextCount);
+    try {
+      return await fn();
+    } finally {
+      const currentCount = fileInputActiveOperationCounts.get(tabId) || 0;
+      const remaining = Math.max(0, currentCount - 1);
+      if (remaining === 0) {
+        fileInputActiveOperationCounts.delete(tabId);
+      } else {
+        fileInputActiveOperationCounts.set(tabId, remaining);
+      }
+    }
+  });
 }
 
 function scheduleDebuggerDetach(tabId, delayMs = DEBUGGER_IDLE_MS) {
@@ -3669,7 +3684,8 @@ async function handleResetDebugger(message) {
   }
   if (
     (debuggerActiveOperationCounts.get(tabId) || 0) > 0 ||
-    debuggerConnectionPromises.has(tabId)
+    debuggerConnectionPromises.has(tabId) ||
+    (fileInputActiveOperationCounts.get(tabId) || 0) > 0
   ) {
     return { ok: false, error: 'The target tab still has an active debugger operation.' };
   }

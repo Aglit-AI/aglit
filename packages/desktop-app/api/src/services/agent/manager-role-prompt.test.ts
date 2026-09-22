@@ -23,6 +23,10 @@ test('applies shared guidance by reporting relationship and preserves custom obj
   assert.match(String(prompt), /residual risks or testing gaps/);
   assert.match(String(prompt), /Never ask the user to foreground or hand off Terminal\/Chrome/);
   assert.match(String(prompt), /never use request_clarification for that purpose/);
+  assert.match(String(prompt), /Do not use a fixed per-employee task-count limit/);
+  assert.match(String(prompt), /choose a sensible start time or start window/);
+  assert.doesNotMatch(String(prompt), /Respect each employee's configured task capacity/);
+  assert.doesNotMatch(String(prompt), /do not bypass concurrency limits/);
   assert.equal(withManagerRolePrompt(prompt, 'any-manager', assignments), prompt);
   assert.equal(
     withManagerRolePrompt('Engineering work.', 'any-worker', assignments),
