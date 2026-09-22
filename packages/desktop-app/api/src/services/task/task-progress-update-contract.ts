@@ -82,8 +82,8 @@ export const resolveTaskProgressCheckpoint = async (
 
 export const buildTaskProgressHint = (checkpoint: TaskProgressCheckpoint): string =>
   [
-    '[TASK PROGRESS UPDATE DUE]',
-    'Use p1_system action="speak" once with one concise, useful status sentence. When fresh visual evidence materially shows the progress, inspect it first and include proof.imageAssetUri with the exact agent/session-scoped screenshot so the chat message and mobile notification show the same proof. Do not attach stale, ambient, irrelevant, blank, or uninspected images.',
+    '[CRITICAL: SPOKEN TASK UPDATE REQUIRED]',
+    'You MUST call p1_system action="speak" now, before continuing work or sending a text-only update. Say one concise, useful status sentence. This is mandatory for delegated task acknowledgements, estimates, meaningful progress, and blockers; commentary text does not satisfy it. When fresh visual evidence materially shows the progress, inspect it first and include proof.imageAssetUri with the exact agent/session-scoped screenshot so the chat message and mobile notification show the same proof. Do not attach stale, ambient, irrelevant, blank, or uninspected images.',
     `taskId=${checkpoint.taskId} runId=${checkpoint.runId} interval=${checkpoint.interval}`,
     `startedAt=${checkpoint.startedAt} dueAt=${checkpoint.dueAt} cadenceMs=${checkpoint.intervalMs}`,
   ].join('\n');

@@ -195,6 +195,7 @@ type ChatSessionTaskMetadataUpdate = {
 
 export type ChatSessionTaskLifecycleEvent =
   | 'user_message'
+  | 'session_resumed'
   | 'request_clarification'
   | 'respond_to_user'
   | 'session_stopped';
@@ -1980,10 +1981,19 @@ export class TaskService {
           resolutionNote: null,
         });
       }
-      case 'request_clarification':
+      case 'session_resumed':
         return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate,
           status: 'active',
+          waitingReason: null,
+          resolution: null,
+          resolutionNote: null,
+        });
+      case 'request_clarification':
+        return this.syncChatSessionTaskMetadata(sessionId, {
+          latestUpdate,
+          status: 'paused',
+          waitingReason: latestUpdate ?? 'The agent needs user input before continuing.',
           resolution: null,
           resolutionNote: null,
         });

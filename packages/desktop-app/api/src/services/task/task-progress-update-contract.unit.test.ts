@@ -17,6 +17,8 @@ describe('task progress agent hint', () => {
     });
 
     expect(hint).toContain('p1_system action="speak"');
+    expect(hint).toContain('MUST call');
+    expect(hint).toContain('commentary text does not satisfy it');
     expect(hint).toContain('proof.imageAssetUri');
     expect(hint).toContain('chat message and mobile notification');
     expect(hint).toContain('uninspected images');

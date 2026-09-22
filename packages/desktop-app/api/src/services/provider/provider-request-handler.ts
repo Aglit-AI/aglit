@@ -220,6 +220,7 @@ import { clearSessionTerminalState } from '../chat/session-lifecycle-state-servi
 import type { PendingUserMessageService } from '../chat/pending-user-message-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
 import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
+import { TaskService } from '../task/task-service';
 import type { BrowserService } from '../core/browser/browser-automation-service';
 import type { DesktopService } from '../core/desktop-automation-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -5515,6 +5516,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         clearClarificationFlag(actualSessionId);
         if (isExplicitUserFollowUp) {
           await clearSessionTerminalState(actualSessionId, agentId, sessionPath);
+          await container
+            .resolve(TaskService)
+            .applyChatSessionTaskLifecycleEvent(actualSessionId, 'session_resumed')
+            .catch(error => {
+              console.warn(
+                '[ProviderInvocationRouter] Failed to reactivate linked chat task:',
+                error
+              );
+            });
         }
         verboseLog(
           `ðŸ”„ [ProviderInvocationRouter] Cleared finalized flag for follow-up on session ${actualSessionId}`

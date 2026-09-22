@@ -1183,6 +1183,71 @@ describe('TaskService email trigger runtime state', () => {
     );
   });
 
+  it('reopens a terminal chat task for an explicit resumed provider turn', async () => {
+    const sourceTask = await taskService.createTask({
+      name: 'Continue the original Codex session',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'explicit-resumed-chat-session',
+      agentId: 'aglit-agle-agent',
+      workspaceId: 'ws_aglit',
+      title: sourceTask.name,
+    });
+    await taskService.applyChatSessionTaskLifecycleEvent(
+      'explicit-resumed-chat-session',
+      'respond_to_user',
+      'The first turn is complete.'
+    );
+
+    const updated = await taskService.applyChatSessionTaskLifecycleEvent(
+      'explicit-resumed-chat-session',
+      'session_resumed',
+      'Continue the same Codex session.'
+    );
+
+    expect(updated).toEqual(
+      expect.objectContaining({
+        status: 'active',
+      })
+    );
+    expect((updated as any)?.waitingReason).toBeUndefined();
+    expect((updated as any)?.resolution).toBeUndefined();
+    expect((updated as any)?.resolutionNote).toBeUndefined();
+  });
+
+  it('pauses a chat task when clarification is requested', async () => {
+    const sourceTask = await taskService.createTask({
+      name: 'Wait for deployment scope',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'clarification-chat-session',
+      agentId: 'aglit-agle-agent',
+      workspaceId: 'ws_aglit',
+      title: sourceTask.name,
+    });
+
+    const updated = await taskService.applyChatSessionTaskLifecycleEvent(
+      'clarification-chat-session',
+      'request_clarification',
+      'Which managed device should receive the rollout?'
+    );
+
+    expect(updated).toEqual(
+      expect.objectContaining({
+        status: 'paused',
+        waitingReason: 'Which managed device should receive the rollout?',
+      })
+    );
+    expect((updated as any)?.resolution).toBeUndefined();
+    expect((updated as any)?.resolutionNote).toBeUndefined();
+  });
+
   it('closes a manually stopped chat-session task as cancelled instead of leaving it active', async () => {
     const sourceTask = await taskService.createTask({
       name: 'Run bounded native search probe',
