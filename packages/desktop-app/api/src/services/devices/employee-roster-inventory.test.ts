@@ -19,8 +19,12 @@ const source = ts.createSourceFile(
 const declaration = source.statements.find(
   node => ts.isFunctionDeclaration(node) && node.name?.text === 'listManagedEmployees'
 );
+const actorDeclaration = source.statements.find(
+  node => ts.isFunctionDeclaration(node) && node.name?.text === 'resolveEmployeeActor'
+);
 assert.ok(declaration);
-const code = ts.transpileModule(declaration.getText(source), {
+assert.ok(actorDeclaration);
+const code = ts.transpileModule(`${actorDeclaration.getText(source)}\n${declaration.getText(source)}`, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const assignments = [
@@ -129,6 +133,17 @@ test('manager roster exposes only explicit assigned hardware without private tra
     'connection',
   ])
     assert.equal(JSON.stringify(result).includes(forbidden), false);
+});
+
+test('manager session on a direct-report laptop retains the manager roster', async () => {
+  const result = normalize(
+    await roster('worker-laptop')({ agentId: 'manager-agent', sessionId: 'existing' })
+  );
+  assert.equal(result.self.employee_id, 'manager');
+  assert.deepEqual(
+    result.employees.map((employee: any) => employee.employee_id),
+    ['worker', 'peer']
+  );
 });
 
 test('employee sees self, manager, and teammate hardware without report inventory', async () => {

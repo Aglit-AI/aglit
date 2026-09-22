@@ -109,6 +109,29 @@ const creationInput = (args: Record<string, unknown>, parentTaskId?: string) => 
 const safeId = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(value);
 
+type ManagedWorkspaceDeviceAssignment = Awaited<
+  ReturnType<typeof getManagedWorkspaceDeviceAssignments>
+>[number];
+
+function resolveEmployeeActor(
+  assignments: ManagedWorkspaceDeviceAssignment[],
+  agentId: string,
+  sourceDeviceId: string
+): ManagedWorkspaceDeviceAssignment | undefined {
+  const exact = assignments.filter(
+    entry => entry.agentId === agentId && entry.primaryLaptopDeviceId === sourceDeviceId
+  );
+  if (exact.length === 1) return exact[0];
+
+  const agentAssignments = assignments.filter(entry => entry.agentId === agentId);
+  if (agentAssignments.length !== 1) return undefined;
+  const actor = agentAssignments[0];
+  const localEmployee = assignments.find(
+    entry => entry.primaryLaptopDeviceId === sourceDeviceId
+  );
+  return localEmployee?.managerEmployeeId === actor.employeeId ? actor : undefined;
+}
+
 const EMPLOYEE_TASK_ID_RE = /^et-[a-f0-9]{40}$/;
 
 function adoptEmployeeCreatedTicket(
@@ -332,9 +355,7 @@ export async function authorizeEmployeeTaskControl(
   );
   const reference = await readEmployeeTaskReference(storage, context.agentId, receiptId);
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
-  const manager = assignments.find(
-    entry => entry.agentId === context.agentId && entry.primaryLaptopDeviceId === sourceDeviceId
-  );
+  const manager = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   const report = assignments.find(
     entry =>
       entry.employeeId === args.employee_id && entry.managerEmployeeId === manager?.employeeId
@@ -395,6 +416,9 @@ export async function listManagedEmployees(
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, { workspaceId }, context);
   if (!workspace.workspaceId) throw new Error('Employee discovery requires a company pack');
+  if (workspace.workspaceIdSource !== 'explicit' && workspace.workspaceIdSource !== 'session') {
+    throw new Error('Employee discovery requires an explicit or session company pack');
+  }
   const sourceDeviceId =
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
     process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
@@ -402,9 +426,7 @@ export async function listManagedEmployees(
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
   if (assignments.length === 0)
     return { success: true, action: 'list', self: null, employees: [], teammates: [] };
-  const self = assignments.find(
-    entry => entry.agentId === context.agentId && entry.primaryLaptopDeviceId === sourceDeviceId
-  );
+  const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');
   const describe = async (employee: typeof self) => {
     const profile = await getManagedWorkspaceAgent(
@@ -565,9 +587,7 @@ export async function getManagedEmployeeComputerLoad(
     process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
     getDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
-  const self = assignments.find(
-    entry => entry.agentId === context.agentId && entry.primaryLaptopDeviceId === sourceDeviceId
-  );
+  const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');
   const employee = assignments.find(
     entry => entry.employeeId === employeeId && entry.managerEmployeeId === self.employeeId
@@ -645,10 +665,7 @@ export async function executeEmployeeTaskOperation(
       if (!reference.id) continue;
       try {
         const entries = await getManagedWorkspaceDeviceAssignments(storage, reference.id);
-        const manager = entries.find(
-          entry =>
-            entry.agentId === context.agentId && entry.primaryLaptopDeviceId === sourceDeviceId
-        );
+        const manager = resolveEmployeeActor(entries, context.agentId, sourceDeviceId);
         if (
           manager &&
           entries.some(
@@ -668,12 +685,9 @@ export async function executeEmployeeTaskOperation(
   if (!workspace.workspaceId)
     throw new Error('Employee delegation requires the originating company pack');
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
-  const managers = assignments.filter(
-    entry => entry.agentId === context.agentId && entry.primaryLaptopDeviceId === sourceDeviceId
-  );
-  if (managers.length !== 1)
+  const manager = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
+  if (!manager)
     throw new Error('This agent is not assigned to the local employee laptop');
-  const manager = managers[0];
   const reports = assignments.filter(
     entry => entry.employeeId === args.employee_id && entry.managerEmployeeId === manager.employeeId
   );
