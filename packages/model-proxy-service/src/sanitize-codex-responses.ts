@@ -24,6 +24,9 @@ const INPUT_TYPE_ALIASES: Record<string, string> = {
   local_shell_call_output: 'shell_call_output',
 };
 
+const normalizeCustomToolCallId = (value: unknown): unknown =>
+  typeof value === 'string' && value.startsWith('fc_') ? `ctc_${value.slice(3)}` : value;
+
 const CODEX_TOOL_TYPES = new Set(['function', 'web_search', 'x_search']);
 
 const agentMessageText = (item: Record<string, unknown>): string => {
@@ -139,6 +142,12 @@ const rewriteCodexInputItem = (item: unknown): { item: unknown; originalType: st
   }
   const record = item as Record<string, unknown>;
   const originalType = typeof record.type === 'string' ? record.type : '';
+  if (originalType === 'custom_tool_call') {
+    const normalizedId = normalizeCustomToolCallId(record.id);
+    return normalizedId === record.id
+      ? { item: record, originalType: null }
+      : { item: { ...record, id: normalizedId }, originalType };
+  }
   if (originalType === 'agent_message') {
     const text = agentMessageText(record);
     if (!text) {
@@ -319,6 +328,7 @@ const rewriteFunctionCallNode = (value: unknown, customNames?: Set<string>): unk
   }
   if (!customNames && typeof next.type === 'string' && FUNCTION_CALL_EVENT_REWRITES[next.type]) {
     next.type = FUNCTION_CALL_EVENT_REWRITES[next.type];
+    next.item_id = normalizeCustomToolCallId(next.item_id);
   }
   const nestedFunctionName =
     next.function && typeof next.function === 'object' && !Array.isArray(next.function)
@@ -332,6 +342,7 @@ const rewriteFunctionCallNode = (value: unknown, customNames?: Set<string>): unk
       : shouldRewriteFunctionCallToCustomTool(toolName))
   ) {
     next.type = 'custom_tool_call';
+    next.id = normalizeCustomToolCallId(next.id);
     if (typeof toolName === 'string' && next.name == null) {
       next.name = toolName;
     }
@@ -379,22 +390,27 @@ export const createCodexMcpResponseTransform = (
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let rest = '';
-  const customItems = new Set<string>();
+  const customItems = new Map<string, string>();
   const rewriteLine = (line: string): string => {
     if (!customNames) return rewriteResponsesSseText(line);
     const prefix = line.startsWith('data: ') ? 'data: ' : line.startsWith('data:') ? 'data:' : '';
     try {
       const event = JSON.parse(line.slice(prefix.length));
       if (event.item?.type === 'function_call' && customNames.has(event.item.name)) {
-        customItems.add(String(event.item.id ?? event.output_index));
+        const originalId = String(event.item.id ?? event.output_index);
+        customItems.set(originalId, String(normalizeCustomToolCallId(originalId)));
       }
       const key = String(event.item_id ?? event.output_index);
-      if (customItems.has(key) && event.type === 'response.function_call_arguments.delta') {
+      const normalizedItemId = customItems.get(key);
+      if (normalizedItemId && typeof event.item_id === 'string') {
+        event.item_id = normalizedItemId;
+      }
+      if (normalizedItemId && event.type === 'response.function_call_arguments.delta') {
         // The JSON input wrapper is incomplete until arguments.done. The done
         // item carries the complete raw input; never stream wrapper bytes as code.
         return '';
       }
-      if (customItems.has(key) && event.type === 'response.function_call_arguments.done') {
+      if (normalizedItemId && event.type === 'response.function_call_arguments.done') {
         event.type = 'response.custom_tool_call_input.done';
         event.input = rawCustomInput(event.arguments);
         delete event.arguments;

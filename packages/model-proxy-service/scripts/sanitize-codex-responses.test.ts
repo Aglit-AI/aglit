@@ -168,18 +168,22 @@ test('fallback restores custom exec raw input and preserves JSON function calls'
   const events = [
     {
       type: 'response.output_item.added',
-      item: { id: 'item_1', type: 'function_call', name: 'exec', arguments: '' },
+      item: { id: 'fc_call_1', type: 'function_call', name: 'exec', arguments: '' },
     },
-    { type: 'response.function_call_arguments.delta', item_id: 'item_1', delta: '{"input":' },
+    {
+      type: 'response.function_call_arguments.delta',
+      item_id: 'fc_call_1',
+      delta: '{"input":',
+    },
     {
       type: 'response.function_call_arguments.done',
-      item_id: 'item_1',
+      item_id: 'fc_call_1',
       arguments: JSON.stringify({ input: 'text(await tools.exec_command({cmd:"pwd"}));' }),
     },
     {
       type: 'response.output_item.done',
       item: {
-        id: 'item_1',
+        id: 'fc_call_1',
         type: 'function_call',
         name: 'exec',
         arguments: JSON.stringify({ input: 'text(await tools.exec_command({cmd:"pwd"}));' }),
@@ -198,9 +202,12 @@ test('fallback restores custom exec raw input and preserves JSON function calls'
     .filter(line => line.startsWith('data: '))
     .map(line => JSON.parse(line.slice(6)));
   assert.equal(restored[0].item.type, 'custom_tool_call');
+  assert.equal(restored[0].item.id, 'ctc_call_1');
   assert.equal(restored[1].type, 'response.custom_tool_call_input.done');
+  assert.equal(restored[1].item_id, 'ctc_call_1');
   assert.equal(restored[1].input, 'text(await tools.exec_command({cmd:"pwd"}));');
   assert.equal(restored[2].item.input, restored[1].input);
+  assert.equal(restored[2].item.id, 'ctc_call_1');
   assert.equal(restored[3].item.type, 'function_call');
   assert.equal(restored[4].type, 'response.function_call_arguments.delta');
 });
@@ -257,15 +264,17 @@ test('rewrites GLM/Codex function_call items back to custom_tool_call for MCP di
   const rewritten = rewriteResponsesPayloadForCodexMcp({
     type: 'response.output_item.added',
     item: {
+      id: 'fc_call_1',
       type: 'function_call',
       name: 'p1_system',
       call_id: 'call_1',
       arguments: '{"action":"set_chat_title","title":"Diagnose stalled tasks"}',
     },
   }) as {
-    item: { type?: string; name?: string; input?: string; arguments?: string };
+    item: { id?: string; type?: string; name?: string; input?: string; arguments?: string };
   };
   assert.equal(rewritten.item.type, 'custom_tool_call');
+  assert.equal(rewritten.item.id, 'ctc_call_1');
   assert.equal(rewritten.item.name, 'p1_system');
   assert.equal(
     rewritten.item.input,
@@ -292,4 +301,25 @@ test('rewrites GLM/Codex function_call items back to custom_tool_call for MCP di
   }) as { type?: string; input?: string };
   assert.equal(prefixed.type, 'custom_tool_call');
   assert.equal(prefixed.input, '{"action":"set_chat_title"}');
+});
+
+test('normalizes persisted custom-tool ids before proxying a continued turn', () => {
+  const result = sanitizeCodexResponsesBody(
+    Buffer.from(
+      JSON.stringify({
+        input: [
+          {
+            id: 'fc_call_existing',
+            type: 'custom_tool_call',
+            name: 'p1_system',
+            input: '{"action":"speak"}',
+          },
+        ],
+      })
+    )
+  );
+  const payload = JSON.parse(result.body.toString('utf8')) as {
+    input: Array<{ id?: string }>;
+  };
+  assert.equal(payload.input[0]?.id, 'ctc_call_existing');
 });
