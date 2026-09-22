@@ -323,6 +323,7 @@ export function parseEmployeeFileTransferManifest(value: unknown): EmployeeFileT
     'delegation',
     'direction',
     'sourceSessionId',
+    'sourceRunId',
     'targetAgentId',
     'targetTaskId',
     'targetSessionId',
@@ -365,6 +366,7 @@ export function parseEmployeeFileTransferManifest(value: unknown): EmployeeFileT
     delegation,
     direction: parsed.direction as 'to_employee' | 'to_manager',
     sourceSessionId: parsed.sourceSessionId as string,
+    sourceRunId: parsed.sourceRunId as string,
     ...(parsed.sourceAssetPath !== undefined
       ? { sourceAssetPath: parsed.sourceAssetPath as string }
       : {}),

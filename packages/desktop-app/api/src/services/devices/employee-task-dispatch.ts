@@ -66,6 +66,15 @@ export interface EmployeeTaskReference {
   handoff?: EmployeeTaskHandoffMetadata;
   /** Teammate follow-up; not a manager outbound receipt. */
   peerCoordination?: boolean;
+  /** Successful signed manager continuation that may authorize proof return to an unticketed inbox. */
+  managerContinuation?: {
+    version: 1;
+    managerSessionId: string;
+    employeeRunId: string;
+    employeeSessionId: string;
+    requestId: string;
+    recordedAt: string;
+  };
   updatedAt: string;
 }
 
@@ -1091,13 +1100,16 @@ export async function executeEmployeeTaskOperation(
     reference.creationIntent!.confirmedAt = new Date().toISOString();
     await saveEmployeeTaskReference(storage, context.agentId, reference);
   }
+  const continuationRequestId = args.action === 'continue' ? randomUUID() : undefined;
   try {
     result = await invoke(
       String(args.action),
       input,
       args.action === 'create'
         ? { creationRequestId: employeeTaskCreationRequestId(reference.delegation) }
-        : undefined
+        : continuationRequestId
+          ? { deliveryRequestId: continuationRequestId }
+          : undefined
     );
   } catch (error) {
     context.abortSignal?.throwIfAborted();
@@ -1151,6 +1163,22 @@ export async function executeEmployeeTaskOperation(
         Object.assign(reference.handoff, state);
       }
     }
+  }
+  if (
+    args.action === 'continue' &&
+    !result.isError &&
+    continuationRequestId &&
+    typeof args.run_id === 'string' &&
+    typeof args.session_id === 'string'
+  ) {
+    reference.managerContinuation = {
+      version: 1,
+      managerSessionId: context.sessionId,
+      employeeRunId: args.run_id,
+      employeeSessionId: args.session_id,
+      requestId: continuationRequestId,
+      recordedAt: new Date().toISOString(),
+    };
   }
   reference.updatedAt = new Date().toISOString();
   if (!peerCoordination) {

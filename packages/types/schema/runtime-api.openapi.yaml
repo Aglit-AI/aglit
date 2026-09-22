@@ -284,7 +284,7 @@ components:
     EmployeeFileTransferManifest:
       type: object
       additionalProperties: false
-      required: [version, delegation, direction, sourceSessionId, targetAgentId, targetTaskId, targetSessionId, assetPath, byteCount, sha256]
+      required: [version, delegation, direction, sourceSessionId, sourceRunId, targetAgentId, targetTaskId, targetSessionId, assetPath, byteCount, sha256]
       properties:
         version:
           type: integer
@@ -295,6 +295,8 @@ components:
           type: string
           enum: [to_employee, to_manager]
         sourceSessionId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        sourceRunId:
           $ref: '#/components/schemas/EmployeeDelegationId'
         sourceAssetPath:
           type: string
