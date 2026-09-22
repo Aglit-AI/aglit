@@ -61,6 +61,21 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('execute_tools is disabled; call tools directly.');
   });
 
+  it('requires an immediate spoken acknowledgement for user barge-ins', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'custom-agent',
+      name: 'Custom Agent',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain('If a tool response contains _meta.x_aglit_user_msg');
+    expect(prompt).toContain('This is a barge-in');
+    expect(prompt).toContain('immediately call p1_system action="speak"');
+    expect(prompt).toContain('before any other tool call or extended reasoning');
+    expect(prompt).toContain('apply the same spoken acknowledgement rule');
+  });
+
   it('does not include execute_tools child-shape examples from registered tools', () => {
     const prompt = buildSystemPromptWithAssets({
       id: 'custom-agent',
