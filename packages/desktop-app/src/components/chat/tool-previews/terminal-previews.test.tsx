@@ -122,7 +122,7 @@ describe('TerminalSessionListPreview', () => {
 });
 
 describe('TerminalActionTimelinePreview', () => {
-  it('uses one neutral request and result box without a terminal or frame renderer', () => {
+  it('uses a compact terminal surface without mounting a terminal or frame renderer', () => {
     const host = document.createElement('div');
     const root = createRoot(host);
     flushSync(() => {
@@ -139,7 +139,29 @@ describe('TerminalActionTimelinePreview', () => {
     expect(host.textContent).toContain('$ pnpm test');
     expect(host.textContent).toContain('17 tests passed');
     expect(host.querySelector('[data-testid="terminal-compact-preview-content"]')).toBeNull();
-    expect(host.querySelector('.bg-black')).toBeNull();
+    expect(host.querySelector('.bg-neutral-950')).not.toBeNull();
+    root.unmount();
+  });
+
+  it('uses error terminal chrome for a failed command while preserving its output', () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    flushSync(() => {
+      root.render(
+        <TerminalActionTimelinePreview
+          action="type"
+          command="ls /missing"
+          output="ls: /missing: No such file or directory"
+          isError
+          isResponse
+        />
+      );
+    });
+
+    expect(host.textContent).toContain('$ ls /missing');
+    expect(host.textContent).toContain('No such file or directory');
+    expect(host.querySelector('.border-rose-500\\/45')).not.toBeNull();
+    expect(host.querySelector('.bg-neutral-950')).not.toBeNull();
     root.unmount();
   });
 

@@ -114,44 +114,62 @@ export const TerminalActionTimelinePreview = memo(
         ? `${formatTerminalAction(action)} · ${terminalLabel}`
         : formatTerminalAction(action);
     const resultText = output?.trim() || status?.trim();
+    const terminalBorderClass = isError ? 'border-rose-500/45' : 'border-neutral-800';
 
     return (
-      <div className="min-w-0 space-y-1.5 text-neutral-800">
-        <div className="flex items-center gap-1.5">
-          <Terminal size={11} className="shrink-0 text-neutral-500" />
-          <div className="truncate font-mono text-[10px] leading-4" title={requestText}>
-            {requestText}
+      <div
+        className={`min-w-0 overflow-hidden rounded-md border bg-neutral-950 shadow-inner ${terminalBorderClass}`}
+      >
+        <div className="flex min-h-6 items-center gap-1.5 border-b border-white/10 px-2 py-1 text-neutral-400">
+          <Terminal size={11} className="shrink-0" />
+          <div className="truncate text-[9px] leading-3" title={terminalLabel ?? undefined}>
+            {terminalLabel || 'Terminal'}
           </div>
         </div>
-        {isResponse ? (
-          <div>
-            {action === 'list' ? (
-              <div className="flex snap-x gap-1.5 overflow-x-auto pb-0.5">
-                {sessions.map(session => (
-                  <div
-                    key={session.id}
-                    className="min-w-[132px] max-w-[190px] snap-start rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5"
-                  >
-                    <div className="truncate text-[10px] font-medium" title={session.name}>
-                      {session.name}
-                    </div>
-                  </div>
-                ))}
-                {sessions.length === 0 ? (
-                  <span className="text-[9px] text-neutral-500">No terminal sessions</span>
-                ) : null}
-              </div>
-            ) : resultText ? (
-              <pre className="max-h-[76px] overflow-auto whitespace-pre-wrap break-words font-mono text-[9px] leading-[14px] text-neutral-700">
-                {resultText}
-              </pre>
-            ) : (
-              <div className={`text-[9px] ${isError ? 'text-rose-600' : 'text-neutral-500'}`}>
-                {isError ? 'Terminal action failed' : 'Complete'}
-              </div>
-            )}
+        <div className="px-2 py-1.5 font-mono">
+          <div className="flex min-w-0 items-start gap-1 text-[10px] leading-4 text-neutral-100">
+            {normalizedCommand ? (
+              <span className="select-none whitespace-pre text-emerald-400" aria-hidden="true">
+                {'$ '}
+              </span>
+            ) : null}
+            <div className="min-w-0 whitespace-pre-wrap break-words" title={requestText}>
+              {normalizedCommand || requestText}
+            </div>
           </div>
-        ) : null}
+          {isResponse ? (
+            <div className="mt-1 border-t border-white/10 pt-1">
+              {action === 'list' ? (
+                <div className="flex snap-x gap-1.5 overflow-x-auto pb-0.5">
+                  {sessions.map(session => (
+                    <div
+                      key={session.id}
+                      className="min-w-[132px] max-w-[190px] snap-start rounded border border-white/10 bg-white/5 px-2 py-1.5"
+                    >
+                      <div
+                        className="truncate text-[10px] font-medium text-neutral-200"
+                        title={session.name}
+                      >
+                        {session.name}
+                      </div>
+                    </div>
+                  ))}
+                  {sessions.length === 0 ? (
+                    <span className="text-[9px] text-neutral-400">No terminal sessions</span>
+                  ) : null}
+                </div>
+              ) : resultText ? (
+                <pre className="max-h-[76px] overflow-auto whitespace-pre-wrap break-words text-[9px] leading-[14px] text-neutral-300">
+                  {resultText}
+                </pre>
+              ) : (
+                <div className={`text-[9px] ${isError ? 'text-rose-300' : 'text-neutral-400'}`}>
+                  {isError ? 'Terminal action failed' : 'Complete'}
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
       </div>
     );
   }
