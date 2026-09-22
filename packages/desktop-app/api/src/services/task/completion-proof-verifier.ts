@@ -586,9 +586,9 @@ export class CompletionProofVerifier {
     // Unrelated sessions do not block each other.
     if (!isCompletionProofVerifierEnabled()) {
       return Promise.resolve({
-        verdict: 'pass',
-        reason: 'Completion proof verification is disabled.',
-        missingEvidence: [],
+        verdict: 'error',
+        reason: 'Completion proof verification is disabled; completion remains pending.',
+        missingEvidence: ['Enable the configured completion proof verifier and retry review.'],
       });
     }
     const sourceContext = this.loadSourceContext(request);

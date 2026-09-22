@@ -522,7 +522,7 @@ export class TodoTool extends BaseTool {
         ...(proofImagePath ? { proofImagePath } : {}),
       };
       try {
-        deliverAssistantTimelineMessage({
+        const deliveredTimeline = deliverAssistantTimelineMessage({
           agentId,
           sessionId,
           content: `✅ ${updatedItem.content}\n${trimmedCompletionSummary!}`,
@@ -540,6 +540,9 @@ export class TodoTool extends BaseTool {
             caption: updatedItem.content,
           },
         });
+        if (!deliveredTimeline) {
+          throw new Error('Completion timeline delivery returned no persisted card.');
+        }
       } catch (timelineError) {
         await this.todoService.reopenTodo(
           agentId,
@@ -548,20 +551,28 @@ export class TodoTool extends BaseTool {
           'Completion timeline delivery failed before notification.',
           updatedItem.completedAt
         );
+        await this.emitTodosUpdated(agentId, sessionId);
         throw timelineError;
       }
 
-      await this.notifyTodoCompleted?.({
-        agentId,
-        sessionId,
-        todoId: updatedItem.id,
-        todoContent: updatedItem.content,
-        completionSummary: trimmedCompletionSummary!,
-        assetUri: proof.proof.assetUri,
-        mimeType: proof.proof.mimeType,
-        thumbnailAssetUri: proof.proof.thumbnailAssetUri,
-        imageUrl: proofImagePath,
-      });
+      try {
+        await this.notifyTodoCompleted?.({
+          agentId,
+          sessionId,
+          todoId: updatedItem.id,
+          todoContent: updatedItem.content,
+          completionSummary: trimmedCompletionSummary!,
+          assetUri: proof.proof.assetUri,
+          mimeType: proof.proof.mimeType,
+          thumbnailAssetUri: proof.proof.thumbnailAssetUri,
+          imageUrl: proofImagePath,
+        });
+      } catch (notificationError) {
+        console.warn(
+          '[TodoTool] Completion persisted and timeline delivered, but notification delivery failed:',
+          notificationError
+        );
+      }
 
       const persistedStatus = updatedItem.status;
       const persistedProof = updatedItem.proof;

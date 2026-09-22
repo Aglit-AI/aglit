@@ -9,7 +9,7 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 import sharp from 'sharp';
 
 jest.mock('../../../../chat/assistant-message-delivery', () => ({
-  deliverAssistantTimelineMessage: jest.fn(),
+  deliverAssistantTimelineMessage: jest.fn(() => ({ id: 'todo-completion-card' })),
 }));
 
 Object.assign(globalThis, {
@@ -380,6 +380,7 @@ describe('TodoTool', () => {
     });
     (deliverAssistantTimelineMessage as jest.Mock).mockImplementationOnce(() => {
       lifecycle.push('timeline');
+      return { id: 'todo-completion-card' };
     });
     const notifyTodoCompleted = jest.fn().mockImplementation(async () => {
       lifecycle.push('notified');
@@ -520,9 +521,8 @@ describe('TodoTool', () => {
         mimeType: 'image/png',
       },
     });
-    (deliverAssistantTimelineMessage as jest.Mock).mockImplementationOnce(() => {
-      throw new Error('timeline unavailable');
-    });
+    (deliverAssistantTimelineMessage as jest.Mock).mockClear();
+    (deliverAssistantTimelineMessage as jest.Mock).mockReturnValueOnce(null);
 
     const result = await tool.execute(
       {
@@ -543,7 +543,73 @@ describe('TodoTool', () => {
       completedTodo.completedAt
     );
     expect(notifyTodoCompleted).not.toHaveBeenCalled();
+    expect((deliverAssistantTimelineMessage as jest.Mock).mock.results[0]?.value).toBeNull();
     expect((await todoService.reopenTodo.mock.results[0].value).status).toBe('pending');
+  });
+
+  it('returns durable success without retrying side effects when notification delivery fails', async () => {
+    const completedTodo = {
+      id: 'todo-notification-failure',
+      content: 'Verify notification failure handling',
+      status: 'completed',
+      type: 'todo',
+      completedAt: '2026-09-22T00:00:00.000Z',
+    };
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue('/tmp/session-notification-failure'),
+      getItem: jest.fn().mockResolvedValue({ ...completedTodo, status: 'pending' }),
+      markTodoDone: jest.fn().mockResolvedValue(completedTodo),
+      list: jest.fn().mockResolvedValue([completedTodo]),
+      getSummary: jest.fn().mockResolvedValue({
+        total: 1,
+        pending: 0,
+        inProgress: 0,
+        completed: 1,
+        cancelled: 0,
+      }),
+    } as any;
+    const reviewTodoCompletionProof = jest
+      .fn()
+      .mockResolvedValue({ verdict: 'pass', reason: 'Accepted.', missingEvidence: [] });
+    const notifyTodoCompleted = jest.fn().mockRejectedValue(new Error('push unavailable'));
+    const tool = new TodoTool(
+      todoService,
+      {} as any,
+      reviewTodoCompletionProof as any,
+      undefined,
+      notifyTodoCompleted as any
+    );
+    jest.spyOn(tool as any, 'resolveProof').mockResolvedValue({
+      proof: {
+        id: 'proof-notification-failure',
+        toolName: 'p1_browser',
+        timestamp: Date.now(),
+        assetUri: '/session-assets/agent-test/session-test/proofs/result.png',
+        framePath: '/session-assets/agent-test/session-test/proofs/result.png',
+        thumbnailAssetUri: '/session-assets/agent-test/session-test/proofs/result.png',
+        mimeType: 'image/png',
+      },
+    });
+    (deliverAssistantTimelineMessage as jest.Mock).mockClear();
+    (deliverAssistantTimelineMessage as jest.Mock).mockReturnValueOnce({
+      id: 'todo-completion-card',
+    });
+
+    const result = await tool.execute(
+      {
+        action: 'mark_done',
+        todoId: completedTodo.id,
+        proof: { assetUri: '/session-assets/agent-test/session-test/proofs/result.png' },
+        completionSummary: 'Verified notification failure handling.',
+      } as any,
+      { agentId: 'agent-test', sessionId: 'session-test', id: 'exec-notification-failure' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(todoService.markTodoDone).toHaveBeenCalledTimes(1);
+    expect(deliverAssistantTimelineMessage).toHaveBeenCalledTimes(1);
+    expect(notifyTodoCompleted).toHaveBeenCalledTimes(1);
+    expect((result as any)._meta.result.status).toBe('completed');
   });
 
   it('keeps a todo pending when proof review is not accepted', async () => {
@@ -1042,6 +1108,95 @@ describe('TodoTool', () => {
     expect(result.isError).toBe(true);
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
     expect(notifyTodoCompleted).not.toHaveBeenCalled();
+    expect(await todoService.getItem()).toEqual(expect.objectContaining({ status: 'pending' }));
+    fs.rmSync(sessionPath, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['stale proof', 'stale'],
+    ['reused proof', 'reused'],
+    ['wrong agent/session proof', 'wrong-scope'],
+    ['uninspected proof', 'uninspected'],
+  ])('rejects %s without persistence, card, or notification', async (_name, scenario) => {
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-proof-denial-'));
+    const proofPath = path.join(sessionPath, 'browser', 'tab-1', 'proof.png');
+    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+    await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
+      .png()
+      .toFile(proofPath);
+    const scopedAssetUri = '/session-assets/agent-test/session-test/browser/tab-1/proof.png';
+    const requestedAssetUri =
+      scenario === 'wrong-scope'
+        ? '/session-assets/other-agent/other-session/browser/tab-1/proof.png'
+        : scopedAssetUri;
+    const pendingTodo = {
+      id: `todo-${scenario}`,
+      content: 'Verify proof denial',
+      status: 'pending',
+      type: 'todo',
+      createdAt: '2026-09-22T00:00:01.000Z',
+    };
+    const toolExecutions =
+      scenario === 'uninspected' || scenario === 'wrong-scope'
+        ? []
+        : [
+            {
+              id: `proof-${scenario}`,
+              toolName: 'p1_browser',
+              timestamp:
+                scenario === 'stale'
+                  ? new Date('2026-09-22T00:00:00.000Z')
+                  : new Date('2026-09-22T00:00:02.000Z'),
+              isError: false,
+              metadata: { sessionAssetUri: scopedAssetUri },
+              toolExecutionContext: { status: 'completed' },
+            },
+          ];
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(sessionPath),
+      getItem: jest.fn().mockResolvedValue(pendingTodo),
+      markTodoDone: jest.fn(),
+      list: jest.fn().mockResolvedValue(
+        scenario === 'reused'
+          ? [
+              {
+                id: 'completed-other-todo',
+                content: 'Other completed todo',
+                status: 'completed',
+                type: 'todo',
+                proof: { assetUri: scopedAssetUri },
+              },
+            ]
+          : [pendingTodo]
+      ),
+    } as any;
+    const reviewer = jest
+      .fn()
+      .mockResolvedValue({ verdict: 'pass', reason: 'Accepted.', missingEvidence: [] });
+    const notifier = jest.fn();
+    const tool = new TodoTool(
+      todoService,
+      { getConversationById: jest.fn().mockResolvedValue({ toolExecutions }) } as any,
+      reviewer as any,
+      undefined,
+      notifier as any
+    );
+    (deliverAssistantTimelineMessage as jest.Mock).mockClear();
+
+    const result = await tool.execute(
+      {
+        action: 'mark_done',
+        todoId: pendingTodo.id,
+        proof: { assetUri: requestedAssetUri },
+        completionSummary: 'Verified proof denial.',
+      } as any,
+      { agentId: 'agent-test', sessionId: 'session-test', id: `exec-${scenario}` } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect(todoService.markTodoDone).not.toHaveBeenCalled();
+    expect(deliverAssistantTimelineMessage).not.toHaveBeenCalled();
+    expect(notifier).not.toHaveBeenCalled();
     expect(await todoService.getItem()).toEqual(expect.objectContaining({ status: 'pending' }));
     fs.rmSync(sessionPath, { recursive: true, force: true });
   });

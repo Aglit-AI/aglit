@@ -94,7 +94,7 @@ describe('CompletionProofVerifier', () => {
     expect(isCompletionProofVerifierEnabled()).toBe(true);
   });
 
-  it('does not register an agent or invoke a model while disabled', async () => {
+  it('fails closed without registering an agent or invoking a model while disabled', async () => {
     process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'false';
     const registerEphemeralAgent = jest.fn();
     const executeTool = jest.fn();
@@ -112,7 +112,10 @@ describe('CompletionProofVerifier', () => {
         title: 'Disabled verifier',
         completionClaim: 'Done',
       })
-    ).resolves.toMatchObject({ verdict: 'pass' });
+    ).resolves.toMatchObject({
+      verdict: 'error',
+      reason: expect.stringContaining('completion remains pending'),
+    });
 
     expect(registerEphemeralAgent).not.toHaveBeenCalled();
     expect(executeTool).not.toHaveBeenCalled();
