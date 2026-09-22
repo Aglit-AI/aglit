@@ -43,7 +43,10 @@ import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { extractSessionIdFromSessionAssetPath } from '../../utils/sessionAssetPath';
 import { shouldRetrySecureMediaStatus } from './secureMediaRetryPolicy';
-import { shouldUseAuthenticatedSessionAssetFetch } from './secureMediaRouting';
+import {
+  appendSessionAssetAgentQuery,
+  shouldUseAuthenticatedSessionAssetFetch,
+} from './secureMediaRouting';
 
 // Cache secure asset data URLs by asset ID so repeated renders do not re-download/decode
 const SECURE_ASSET_CACHE_LIMIT = 32;
@@ -243,7 +246,10 @@ const rescopeRemoteSessionAssetAgent = (value: string): string => {
 const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
 
 const appendRemoteSessionAssetAgentQueryIfNeeded = (path: string): string => {
-  return path;
+  if (!isRemoteChatMode()) {
+    return path;
+  }
+  return appendSessionAssetAgentQuery(path);
 };
 
 export function resolveScopedSecureMediaUrl(url: string | undefined): string | undefined {

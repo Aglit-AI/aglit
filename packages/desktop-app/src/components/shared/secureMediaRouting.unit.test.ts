@@ -1,4 +1,30 @@
-import { shouldUseAuthenticatedSessionAssetFetch } from './secureMediaRouting';
+import {
+  appendSessionAssetAgentQuery,
+  shouldUseAuthenticatedSessionAssetFetch,
+} from './secureMediaRouting';
+
+describe('appendSessionAssetAgentQuery', () => {
+  it('preserves the asset owner when the selected employee is on another device', () => {
+    expect(
+      appendSessionAssetAgentQuery(
+        '/remote-access/api/session-assets/aglit-agle-agent/session-1/proof.png?deviceId=mike-device'
+      )
+    ).toBe(
+      '/remote-access/api/session-assets/aglit-agle-agent/session-1/proof.png?deviceId=mike-device&agentId=aglit-agle-agent'
+    );
+  });
+
+  it('does not overwrite explicit agent scope or invent one for canonical session paths', () => {
+    expect(
+      appendSessionAssetAgentQuery(
+        '/remote-access/api/session-assets/aglit-agle-agent/session-1/proof.png?agentId=explicit-agent'
+      )
+    ).toContain('agentId=explicit-agent');
+    expect(
+      appendSessionAssetAgentQuery('/remote-access/api/session-assets/sessions/session-1/proof.png')
+    ).toBe('/remote-access/api/session-assets/sessions/session-1/proof.png');
+  });
+});
 
 describe('shouldUseAuthenticatedSessionAssetFetch', () => {
   it('keeps workspace proof frames off one-time browser URL signatures', () => {
