@@ -222,6 +222,7 @@ describe('chat-orchestrator persisted invocation refresh', () => {
           streamId,
           sessionId,
           status: 'active',
+          providerProcessAlive: true,
           hasPendingApproval: false,
         }),
       ])

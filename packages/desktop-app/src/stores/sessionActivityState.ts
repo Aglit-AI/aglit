@@ -11,6 +11,7 @@ export interface SessionActivityEntry {
     | 'completed'
     | string;
   isStreaming?: boolean;
+  providerProcessAlive?: boolean;
   hasPendingApproval?: boolean;
   prewarm?: boolean;
   awaitingUserMessage?: boolean;
@@ -43,15 +44,24 @@ export const deriveSessionActivityState = (
     durableExecutionStatus === 'blocked';
   const hasDurableStatus = hasDurableUnfinishedStatus || durableExecutionStatus === 'completed';
   const hasDurableCompletedStatus = durableExecutionStatus === 'completed';
+  const hasLiveProviderProcess = entry?.providerProcessAlive === true;
   const isEnded =
-    hasDurableCompletedStatus || (!hasDurableUnfinishedStatus && entry?.status === 'ended');
-  const isStopped = !isEnded && !hasDurableUnfinishedStatus && entry?.status === 'stopped';
+    !hasLiveProviderProcess &&
+    (hasDurableCompletedStatus || (!hasDurableUnfinishedStatus && entry?.status === 'ended'));
+  const isStopped =
+    !hasLiveProviderProcess &&
+    !isEnded &&
+    !hasDurableUnfinishedStatus &&
+    entry?.status === 'stopped';
   const isUnfinished = !isEnded && (hasDurableUnfinishedStatus || (!isStopped && Boolean(entry)));
   const isNeedsAttention = durableExecutionStatus === 'blocked';
   const hasActivePausedAction = isNativeApprovalPausedAction(entry?.pausedAction);
   const isAwaitingUserMessage = !isStopped && !isEnded && entry?.awaitingUserMessage === true;
   const isClarificationWait =
-    isAwaitingUserMessage && !hasActivePausedAction && entry?.hasPendingApproval !== true;
+    isAwaitingUserMessage &&
+    !hasLiveProviderProcess &&
+    !hasActivePausedAction &&
+    entry?.hasPendingApproval !== true;
   const hasActiveStatus =
     entry?.status === 'active' && entry?.prewarm !== true && !isClarificationWait;
   const hasLiveRunSignal =
@@ -60,12 +70,16 @@ export const deriveSessionActivityState = (
     options?.optimisticRunActive === true ||
     (!isStopped &&
       !isEnded &&
-      (!hasDurableStatus || hasDurableExecutionActiveStatus || hasLiveRunSignal));
+      (!hasDurableStatus ||
+        hasLiveProviderProcess ||
+        hasDurableExecutionActiveStatus ||
+        hasLiveRunSignal));
   const isRunActive =
     !isClarificationWait &&
     canShowRunControls &&
     Boolean(
       options?.optimisticRunActive === true ||
+      hasLiveProviderProcess ||
       hasDurableExecutionActiveStatus ||
       hasLiveRunSignal ||
       (!hasDurableStatus && (hasActiveStatus || hasLiveRunSignal)) ||

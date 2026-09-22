@@ -135,6 +135,7 @@ export interface ActiveSession {
   agentName?: string;
   title?: string;
   provider?: string;
+  providerProcessAlive?: boolean;
   messageStreamActive?: boolean; // True when model is actively generating text
   toolExecutionActive?: boolean; // True when tools are executing (for loading state)
   hasPendingApproval?: boolean; // True when session is waiting for user approval
@@ -1645,6 +1646,7 @@ class SSESubscriptionManager {
         agentName: snapshot.agentName,
         title: snapshot.title,
         provider: snapshot.provider,
+        providerProcessAlive: snapshot.providerProcessAlive,
         hasPendingApproval: !isStopped && (snapshot.hasPendingApproval ?? false),
         pausedAction: isStopped ? null : (snapshot.pausedAction ?? null),
         prewarm: snapshot.prewarm ?? false,

@@ -146,6 +146,8 @@ export interface ActiveSessionSnapshot {
   agentName?: string;
   title?: string;
   provider?: string;
+  /** Whether the provider process backing this invocation is currently alive */
+  providerProcessAlive?: boolean;
   /** Whether the session is waiting for user approval (tool or permission) */
   hasPendingApproval?: boolean;
   /** Pending approval payload used to rebuild approval UI after refresh/reconnect */

@@ -52,19 +52,35 @@ describe('deriveSessionActivityState durable task status', () => {
     });
   });
 
-  it('does not treat a clarification wait as a running session', () => {
+  it('keeps Stop visible while the provider process is alive despite stale awaiting-user state', () => {
     expect(
       deriveSessionActivityState({
         status: 'active',
         executionStatus: 'running',
         isStreaming: true,
         awaitingUserMessage: true,
+        providerProcessAlive: true,
       })
     ).toMatchObject({
       isStopped: false,
       isEnded: false,
       isUnfinished: true,
       isAwaitingUserMessage: true,
+      isRunActive: true,
+      canShowRunControls: true,
+    });
+  });
+
+  it('does not treat a real clarification wait with no provider process as running', () => {
+    expect(
+      deriveSessionActivityState({
+        status: 'active',
+        executionStatus: 'running',
+        isStreaming: true,
+        awaitingUserMessage: true,
+        providerProcessAlive: false,
+      })
+    ).toMatchObject({
       isRunActive: false,
     });
   });
@@ -113,6 +129,21 @@ describe('deriveSessionActivityState durable task status', () => {
       isUnfinished: false,
       isRunActive: false,
       canShowRunControls: false,
+    });
+  });
+
+  it('keeps Stop visible when completion metadata is stale but the provider process is alive', () => {
+    expect(
+      deriveSessionActivityState({
+        status: 'ended',
+        executionStatus: 'completed',
+        providerProcessAlive: true,
+      })
+    ).toMatchObject({
+      isStopped: false,
+      isEnded: false,
+      isRunActive: true,
+      canShowRunControls: true,
     });
   });
 });
