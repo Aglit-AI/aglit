@@ -1218,6 +1218,48 @@ describe('TaskService email trigger runtime state', () => {
     expect((updated as any)?.resolutionNote).toBeUndefined();
   });
 
+  it.each([
+    ['todo_added', 'The agent added unfinished work to this task.'],
+    ['approval_requested', 'Waiting for approval: Deploy Mac canary'],
+  ] as const)(
+    'reopens a terminal chat task when %s proves work is still unfinished',
+    async (event, latestUpdate) => {
+      const sourceTask = await taskService.createTask({
+        name: 'Finish the corrected browser-control task',
+        status: 'active',
+        workspaceId: 'ws_aglit',
+      } as any);
+      const sessionId = `reactivate-completed-task-${event}`;
+      await taskService.ensureTaskForChatSession({
+        taskId: sourceTask.id,
+        sessionId,
+        agentId: 'aglit-agle-agent',
+        workspaceId: 'ws_aglit',
+        title: sourceTask.name,
+      });
+      await taskService.applyChatSessionTaskLifecycleEvent(
+        sessionId,
+        'respond_to_user',
+        'The earlier response incorrectly completed the task.'
+      );
+
+      const updated = await taskService.applyChatSessionTaskLifecycleEvent(
+        sessionId,
+        event,
+        latestUpdate
+      );
+
+      expect(updated).toEqual(
+        expect.objectContaining({
+          status: 'active',
+        })
+      );
+      expect((updated as any)?.waitingReason).toBeUndefined();
+      expect((updated as any)?.resolution).toBeUndefined();
+      expect((updated as any)?.resolutionNote).toBeUndefined();
+    }
+  );
+
   it('pauses a chat task when clarification is requested', async () => {
     const sourceTask = await taskService.createTask({
       name: 'Wait for deployment scope',

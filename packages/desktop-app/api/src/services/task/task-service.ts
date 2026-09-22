@@ -196,6 +196,8 @@ type ChatSessionTaskMetadataUpdate = {
 export type ChatSessionTaskLifecycleEvent =
   | 'user_message'
   | 'session_resumed'
+  | 'todo_added'
+  | 'approval_requested'
   | 'request_clarification'
   | 'respond_to_user'
   | 'session_stopped';
@@ -1982,6 +1984,8 @@ export class TaskService {
         });
       }
       case 'session_resumed':
+      case 'todo_added':
+      case 'approval_requested':
         return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate,
           status: 'active',

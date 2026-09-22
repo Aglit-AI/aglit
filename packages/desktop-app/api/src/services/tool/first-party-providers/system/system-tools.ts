@@ -792,6 +792,17 @@ export class SystemToolsProvider {
         if (context?.sessionId && (action === 'add' || action === 'mark_done')) {
           void this.emitTodosUpdated(context.agentId, context.sessionId);
         }
+        if (context?.sessionId && action === 'add' && result.isError !== true) {
+          await this.taskService
+            .applyChatSessionTaskLifecycleEvent(
+              context.sessionId,
+              'todo_added',
+              'The agent added unfinished work to this task.'
+            )
+            .catch(error => {
+              console.warn('[SystemTools] Failed to reactivate task after adding todos:', error);
+            });
+        }
         return result;
       }
 

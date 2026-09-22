@@ -5726,6 +5726,21 @@ export class AgentManagementService {
 
           // Update the active session's pending approval status for SSE broadcast
           setSessionPendingApproval(requestSessionId, true);
+          await container
+            .resolve(TaskService)
+            .applyChatSessionTaskLifecycleEvent(
+              requestSessionId,
+              'approval_requested',
+              normalizedToolReason
+                ? `Waiting for approval: ${normalizedToolReason}`
+                : `Waiting for approval to run ${toolDisplayName}.`
+            )
+            .catch(error => {
+              console.warn(
+                '[AgentManagementService] Failed to reactivate task for pending approval:',
+                error
+              );
+            });
 
           // NOTE: We no longer kill the provider process here.
           // Instead, we poll for approval and return the result directly.

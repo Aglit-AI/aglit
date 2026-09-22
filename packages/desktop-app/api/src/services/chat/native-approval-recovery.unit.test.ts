@@ -36,6 +36,24 @@ describe('native-approval recovery guards', () => {
     expect(source).toContain('shouldResumeAfterPendingApproval ||');
   });
 
+  it('reactivates a completed chat task before publishing a first-party approval', () => {
+    const source = fs.readFileSync(
+      path.join(__dirname, '../agent/agent-management-service.ts'),
+      'utf8'
+    );
+    expect(source).toContain("'approval_requested'");
+    expect(source).toContain('Waiting for approval: ${normalizedToolReason}');
+  });
+
+  it('reactivates a completed chat task when new todos are added', () => {
+    const source = fs.readFileSync(
+      path.join(__dirname, '../tool/first-party-providers/system/system-tools.ts'),
+      'utf8'
+    );
+    expect(source).toContain("context.sessionId,\n              'todo_added'");
+    expect(source).toContain('The agent added unfinished work to this task.');
+  });
+
   it('uses the queued user-turn id to reset cancellation and recovery state', () => {
     const source = fs.readFileSync(
       path.join(__dirname, '../provider/provider-request-handler.ts'),
