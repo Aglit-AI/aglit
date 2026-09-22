@@ -89,6 +89,37 @@ describe('BrowserAutomationService live stream presentation', () => {
     }
   );
 
+  it('captures an exact owned background tab before its URL metadata is available', async () => {
+    const service = createService();
+    service.trackExtensionSession('session-1', 'agent-1', '17', 'chrome', undefined, 42, 17);
+    service.buildExtensionControllerMetadataForSession = jest.fn().mockResolvedValue({});
+    service.chromeExtensionService = {
+      listTabs: jest
+        .fn()
+        .mockResolvedValue([{ id: 42, windowId: 17, active: false, url: undefined }]),
+      captureScreenshot: jest
+        .fn()
+        .mockResolvedValue({ success: true, dataUrl: 'data:image/png;base64,AA==' }),
+    };
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-owned-background-'));
+    const screenshotPath = path.join(tempDir, 'owned.png');
+
+    try {
+      await expect(
+        service.screenshot('session-1', screenshotPath, { tabId: 42, allowFocus: false })
+      ).resolves.toEqual({
+        success: true,
+        screenshotPath,
+        format: 'png',
+      });
+      expect(service.chromeExtensionService.captureScreenshot).toHaveBeenCalledWith(
+        expect.objectContaining({ tabId: 42, allowFocus: false })
+      );
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it('does not capture another tab when an explicit screenshot target closes during capture', async () => {
     const service = createService();
     service.extensionSessions.set('session-1', {

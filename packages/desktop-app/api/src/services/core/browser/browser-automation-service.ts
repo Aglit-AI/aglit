@@ -440,6 +440,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const scriptableTabs = tabs.filter(
       tab => typeof tab.id === 'number' && !this.isExtensionRestrictedUrl(tab.url)
     );
+    const findExactOwnedTabById = (tabId: number | undefined) => {
+      if (typeof tabId !== 'number') return undefined;
+      const tab = tabs.find(candidate => candidate.id === tabId);
+      if (!tab) return undefined;
+      // A newly opened background tab can be listed before Chrome exposes its URL. Exact persisted
+      // ownership is still sufficient to attempt capture; known restricted URLs remain denied.
+      return tab.url && this.isExtensionRestrictedUrl(tab.url) ? undefined : tab;
+    };
     const findTabById = (tabId: number | undefined) =>
       typeof tabId === 'number' ? scriptableTabs.find(tab => tab.id === tabId) : undefined;
     const pickTabInWindow = (browserWindowId: number | undefined) => {
@@ -460,10 +468,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           );
     const resolvedTab =
       typeof requestedTabId === 'number'
-        ? findTabById(requestedTabId)
+        ? findExactOwnedTabById(requestedTabId)
         : (findTabById(parsedTargetId) ??
           pickTabInWindow(parsedTargetId) ??
-          findTabById(extensionSession?.tabId) ??
+          findExactOwnedTabById(extensionSession?.tabId) ??
           pickTabInWindow(extensionSession?.browserWindowId) ??
           (options.allowActiveFallback
             ? (scriptableTabs.find(tab => tab.active === true) ?? scriptableTabs[0])
