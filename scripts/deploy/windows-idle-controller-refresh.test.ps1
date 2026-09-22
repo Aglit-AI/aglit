@@ -10,7 +10,10 @@ foreach ($name in @('Get-ManagedWindowsSupervisorStatus', 'Assert-ManagedWindows
 }
 # Exercise the real status compatibility helper before installing transaction fixtures.
 $script:statusRequests = @()
-function Invoke-RestMethod { param($Uri, $Headers, $TimeoutSec)
+  function Invoke-RestMethod { param($Uri, $Headers, $TimeoutSec)
+    if ($script:statusUnavailable -and $Uri -like '*deploy/status' -and $script:status.supervisor.process.appPath -eq $candidateExe) {
+      throw 'injected candidate status endpoint failure'
+    }
   $script:statusRequests += [bool]$Headers
   if ($script:statusCode -and -not $Headers) {
     $exception = New-Object System.Exception('injected status failure')
@@ -133,7 +136,7 @@ try {
     }
   }
   function Stop-Process { param($Id, $Force) $script:events += "stop-$Id" }
-  function Get-CimInstance { param($ClassName) return [pscustomobject]@{ExecutablePath=$candidateExe;CommandLine='--aglit-runtime-supervisor';ProcessId=300} }
+  function Get-CimInstance { param($ClassName) return [pscustomobject]@{ExecutablePath=$candidateExe;CommandLine='';ProcessId=300} }
   function Wait-ManagedWindowsControllerIdentity { param($Fingerprint,$ActiveGenerationId,$ControllerExe,$Headers)
     $script:events += "verify-$Fingerprint"
     if ($script:injectFailure -and $Fingerprint -eq 'new-fingerprint') { if ($script:readyPublisherRace) { $script:status.supervisor.persistentPublisher.ready=$true }; throw 'injected candidate identity failure' }
@@ -151,11 +154,11 @@ try {
   }
   Write-Output 'PASS ordinary rollout refreshes the controller only after exact idle proof'
   $allowDisruptiveCutover = $true
-  foreach ($scenario in @('success','candidate-failure','new-work-before-stop','ready-publisher-blocks-rollback','artifact-corrupt')) {
+  foreach ($scenario in @('success','candidate-failure','candidate-status-unavailable','new-work-before-stop','ready-publisher-blocks-rollback','artifact-corrupt')) {
     [IO.File]::WriteAllText($runnerPath,$runnerText)
     $originalBytes=[IO.File]::ReadAllBytes($runnerPath)
     $script:status=New-Status; $script:status.supervisor.process.appPath=$oldExe
-    $script:events=@();$script:badGeneration='';$script:injectFailure=$scenario -in @('candidate-failure','ready-publisher-blocks-rollback');$script:readyPublisherRace=$scenario -eq 'ready-publisher-blocks-rollback';$script:injectRace=$scenario -eq 'new-work-before-stop'
+    $script:events=@();$script:badGeneration='';$script:injectFailure=$scenario -in @('candidate-failure','candidate-status-unavailable','ready-publisher-blocks-rollback');$script:statusUnavailable=$scenario -eq 'candidate-status-unavailable';$script:readyPublisherRace=$scenario -eq 'ready-publisher-blocks-rollback';$script:injectRace=$scenario -eq 'new-work-before-stop'
     if ($scenario -eq 'artifact-corrupt') { [IO.File]::WriteAllText((Join-Path $artifactRoot $files[0].path),'corrupt') }
     $errorSeen=$null
     $expectedController = $script:status | ConvertTo-Json -Depth 10 | ConvertFrom-Json
@@ -170,7 +173,8 @@ try {
         if ($script:events -contains 'stop-300' -or $script:events -contains 'verify-old-fingerprint') { throw 'Ready publisher rollback interrupted its owner' }
         if (-not ([IO.File]::ReadAllText($runnerPath)).Contains($candidateExe)) { throw 'Ready publisher owner startup was changed' }
       } elseif ([Convert]::ToBase64String([IO.File]::ReadAllBytes($runnerPath)) -ne [Convert]::ToBase64String($originalBytes)) { throw 'Original startup bytes lost' }
-      if ($scenario -eq 'candidate-failure' -and $script:events -notcontains 'verify-old-fingerprint') { throw 'Rollback owner not verified' }
+      if ($scenario -in @('candidate-failure','candidate-status-unavailable') -and $script:events -notcontains 'verify-old-fingerprint') { throw 'Rollback owner not verified' }
+      if ($scenario -eq 'candidate-status-unavailable' -and $script:events -notcontains 'stop-300') { throw 'Unreachable exact candidate controller was not stopped' }
       if ($scenario -in @('new-work-before-stop','artifact-corrupt') -and $script:events -contains 'stop-task') { throw 'Active work interrupted before rejection' }
     }
     Write-Output "PASS standard cold refresh transaction: $scenario"

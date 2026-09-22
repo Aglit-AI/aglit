@@ -1364,18 +1364,30 @@ try {
           # permission to stop its providers or viewers during rollback.
           $rollbackConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
           $rollbackHeaders = @{ 'x-aglit-sdk-authorization' = [string]$rollbackConfig.token }
-          $rollbackStatus = Get-ManagedWindowsSupervisorStatus -Headers $rollbackHeaders
-          if ($rollbackStatus.supervisor.process.buildInfo.supervisorFingerprint -cne $candidateFingerprint -or
-              [string]$rollbackStatus.supervisor.process.appPath -ine $CandidateExe) {
-            throw 'Cannot prove candidate ownership for Windows cold refresh rollback; current work preserved.'
+          $rollbackStatus = $null
+          try {
+            $rollbackStatus = Get-ManagedWindowsSupervisorStatus -Headers $rollbackHeaders
+          } catch {
+            if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -in @(401, 403)) { throw }
           }
-          Assert-ManagedWindowsColdRefreshIdle -Status $rollbackStatus -Expected $rollbackStatus -Headers $rollbackHeaders
           Disable-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Out-Null
           Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-          if ($rollbackStatus.supervisor.persistentPublisher.pid) {
-            Stop-Process -Id $rollbackStatus.supervisor.persistentPublisher.pid -Force -ErrorAction SilentlyContinue
+          if ($null -ne $rollbackStatus) {
+            if ($rollbackStatus.supervisor.process.buildInfo.supervisorFingerprint -cne $candidateFingerprint -or
+                [string]$rollbackStatus.supervisor.process.appPath -ine $CandidateExe) {
+              throw 'Cannot prove candidate ownership for Windows cold refresh rollback; current work preserved.'
+            }
+            Assert-ManagedWindowsColdRefreshIdle -Status $rollbackStatus -Expected $rollbackStatus -Headers $rollbackHeaders
+            if ($rollbackStatus.supervisor.persistentPublisher.pid) {
+              Stop-Process -Id $rollbackStatus.supervisor.persistentPublisher.pid -Force -ErrorAction SilentlyContinue
+            }
           }
-          foreach ($candidateOwner in @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -ieq $CandidateExe -and [string]$_.CommandLine -like '*--aglit-runtime-supervisor*' })) {
+          # If the just-started candidate never exposes its status endpoint, the
+          # failed transaction still owns its exact controller executable. Stop
+          # only that controller identity before restoring the prior startup
+          # bytes; otherwise a dead candidate can leave the task permanently
+          # Running and prevent the known-good owner from restarting.
+          foreach ($candidateOwner in @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -ieq $CandidateExe })) {
             Stop-Process -Id $candidateOwner.ProcessId -Force -ErrorAction SilentlyContinue
           }
         }
