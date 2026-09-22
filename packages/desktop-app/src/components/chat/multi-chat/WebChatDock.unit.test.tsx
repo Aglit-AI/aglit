@@ -15,6 +15,7 @@ let mockConversation: Record<string, unknown> | undefined;
 let mockCachedConversation: Record<string, unknown> | undefined = { messages: [{}] };
 let mockStoredAgentName = 'Agent';
 let mockActiveSessions: Record<string, Record<string, unknown>> = {};
+let mockSessionRunActive = false;
 const mockUpdateConversation = jest.fn();
 const mockMarkConversationHydrated = jest.fn();
 let mockChatParticipants: Array<{
@@ -135,7 +136,7 @@ jest.mock('../../../stores/sessionConversationStore', () => ({
 }));
 
 jest.mock('../../../stores/sessionStreamingStore', () => ({
-  deriveSessionActivityState: () => ({ isRunActive: false }),
+  deriveSessionActivityState: () => ({ isRunActive: mockSessionRunActive }),
   useSessionStreamingStore: (selector: (state: unknown) => unknown) =>
     selector({ activeSessions: mockActiveSessions, isActive: () => false }),
 }));
@@ -171,6 +172,7 @@ describe('WebChatDock presentation handoff', () => {
     mockCachedConversation = { messages: [{}] };
     mockStoredAgentName = 'Agent';
     mockActiveSessions = {};
+    mockSessionRunActive = false;
     mockChatParticipants = [];
     mockSelectParticipant.mockReset();
     window.sessionStorage.clear();
@@ -780,6 +782,67 @@ describe('WebChatDock presentation handoff', () => {
     }
   });
 
+  it('rehydrates an already-open offscreen chat for approval and keeps its active continuation mounted', async () => {
+    mockConversation = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      agentName: 'Agent',
+      messages: [{ id: 'cached-message', role: 'assistant', content: 'Cached reply' }],
+      sessionContext: {},
+      title: 'Persistent stream chat',
+    };
+    mockGetChat.mockResolvedValue({ success: true, conversation: mockConversation });
+    const originalIntersectionObserver = window.IntersectionObserver;
+    let observerCallback: IntersectionObserverCallback | null = null;
+    let observedTarget: Element | null = null;
+    class TestIntersectionObserver implements IntersectionObserver {
+      readonly root = null;
+      readonly rootMargin = '0px';
+      readonly thresholds = [0];
+      constructor(callback: IntersectionObserverCallback) {
+        observerCallback = callback;
+      }
+      disconnect = jest.fn();
+      observe = (target: Element) => {
+        observedTarget = target;
+      };
+      takeRecords = () => [];
+      unobserve = jest.fn();
+    }
+    window.IntersectionObserver = TestIntersectionObserver;
+    const view = render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+
+    try {
+      act(() => {
+        observerCallback?.(
+          [{ isIntersecting: true, target: observedTarget! } as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+      });
+      await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(1));
+
+      act(() => {
+        observerCallback?.(
+          [{ isIntersecting: false, target: observedTarget! } as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+      });
+      mockActiveSessions = { 'session-1': { hasPendingApproval: true } };
+      view.rerender(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+
+      await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(2));
+      expect(view.getByTestId('chat-dialog-probe')).toBeTruthy();
+
+      mockActiveSessions = { 'session-1': { hasPendingApproval: false } };
+      mockSessionRunActive = true;
+      view.rerender(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+      expect(view.getByTestId('chat-dialog-probe')).toBeTruthy();
+    } finally {
+      view.unmount();
+      window.IntersectionObserver = originalIntersectionObserver;
+    }
+  });
+
   it('hydrates only the visible page of a large mini-chat dock', async () => {
     mockGetChat.mockResolvedValue({
       success: true,
@@ -823,7 +886,7 @@ describe('WebChatDock presentation handoff', () => {
 
       await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(1));
       expect(mockGetChat.mock.calls[0]?.[0]).toBe('session-12');
-      expect(view.queryAllByTestId('chat-dialog-probe')).toHaveLength(1);
+      await waitFor(() => expect(view.queryAllByTestId('chat-dialog-probe')).toHaveLength(1));
     } finally {
       view.unmount();
       window.IntersectionObserver = originalIntersectionObserver;

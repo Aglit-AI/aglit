@@ -259,7 +259,10 @@ const MiniChat = memo(function MiniChat({
     if (observerAvailable && !isRuntimeSurfaceVisible && !hasPendingLaunch && !hasPendingApproval) {
       return;
     }
-    if (hasAuthoritativeConversation) {
+    // A previously hydrated conversation can predate a newly requested approval. Reconcile the
+    // durable snapshot again when the global session signal flips so an offscreen/open chat gets
+    // the exact paused action without requiring a page refresh.
+    if (hasAuthoritativeConversation && !hasPendingApproval) {
       return;
     }
     let cancelled = false;
@@ -459,7 +462,7 @@ const MiniChat = memo(function MiniChat({
   const shouldMountRuntimeSurface =
     !minimized &&
     (isDocumentVisible
-      ? isRuntimeSurfaceVisible || hasPendingApproval
+      ? isRuntimeSurfaceVisible || hasPendingApproval || isSessionActive
       : keepRuntimeMountedWhileHidden);
   const desktopPreviewParticipants =
     participantInventory.participants.length > 0
