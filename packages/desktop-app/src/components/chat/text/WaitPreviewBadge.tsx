@@ -60,10 +60,7 @@ export function WaitPillLabel({ execution }: { execution: ToolExecutionRecord })
   );
 }
 
-export const formatWaitPillLabel = (
-  execution: ToolExecutionRecord,
-  now = Date.now()
-): string => {
+export const formatWaitPillLabel = (execution: ToolExecutionRecord, now = Date.now()): string => {
   const running = isToolExecutionPendingOrExecuting(execution);
   const seconds = resolveWaitSeconds(execution);
   const rawStart = execution.startedAt ?? execution.timestamp;
@@ -78,16 +75,6 @@ export const formatWaitPillLabel = (
       ? null
       : Math.max(0, Math.ceil(seconds - (Number.isFinite(start) ? (now - start) / 1000 : 0)));
   const reason = resolveToolReason(execution);
-  const timingLabel = execution.isError
-    ? 'Wait interrupted'
-    : running
-      ? remaining === null
-        ? 'Wait'
-        : remaining > 0
-          ? `Wait (${remaining}s)`
-          : 'Wait (continuing…)'
-      : 'Wait finished';
-  return reason && reason.trim().toLowerCase() !== 'wait'
-    ? `${reason} · ${timingLabel}`
-    : timingLabel;
+  const label = reason && reason.trim().toLowerCase() !== 'wait' ? reason.trim() : 'Wait';
+  return running && remaining !== null ? `${label} (${remaining}s)` : label;
 };
