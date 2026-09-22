@@ -2449,6 +2449,24 @@ export class SystemToolsProvider {
           previewLocalPath: resolvedProofMedia.thumbnailPath,
         });
       }
+
+      // Release ownership before persisting the visible reply or completing the linked task.
+      // A failed release must leave the turn retryable: otherwise the durable reply can claim
+      // completion while the provider still owns an admission slot. The release helper marks the
+      // invocation as releasing before returning success, so the current one-shot tool call can
+      // still record its result and exit normally without becoming eligible for recovery.
+      const release = await releaseProviderInvocationsForSession(context.sessionId, {
+        reason: 'respond_to_user completed',
+      });
+      if (!release.success) {
+        console.warn(
+          `[SystemTools] Failed to release completed provider session ${context.sessionId}: ${release.errors.join('; ')}`
+        );
+        return this.createErrorResult(
+          'The provider invocation could not be released. The final response was not persisted and the session remains open for recovery.'
+        );
+      }
+
       // A reply is not finalized until its visible assistant row is durable. Persist before
       // session_finalized or relay work so a terminal tool/process teardown cannot strand the
       // full finalMessage only inside the hidden tool-use record.
@@ -2676,15 +2694,6 @@ export class SystemToolsProvider {
         console.log(
           `ðŸ›‘ [SystemTools] Autopilot disabled after respond_to_user for session ${context.sessionId}`
         );
-
-        const release = await releaseProviderInvocationsForSession(context.sessionId, {
-          reason: 'respond_to_user completed',
-        });
-        if (!release.success) {
-          console.warn(
-            `[SystemTools] Failed to release completed provider session ${context.sessionId}: ${release.errors.join('; ')}`
-          );
-        }
       }
 
       let sessionConfigForNotifications: SessionConfigPayload | null = null;

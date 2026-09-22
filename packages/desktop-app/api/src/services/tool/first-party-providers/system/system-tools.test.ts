@@ -1582,6 +1582,13 @@ describe('SystemToolsProvider voice helpers', () => {
 });
 
 describe('SystemToolsProvider approval gating', () => {
+  beforeEach(() => {
+    jest.spyOn(chatOrchestrator, 'releaseProviderInvocationsForSession').mockResolvedValue({
+      success: true,
+      errors: [],
+    } as any);
+  });
+
   afterEach(() => {
     jest.restoreAllMocks();
   });
@@ -1640,6 +1647,60 @@ describe('SystemToolsProvider approval gating', () => {
       expect(releaseProviderInvocations).toHaveBeenCalledWith(sessionId, {
         reason: 'respond_to_user completed',
       });
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('retries a failed provider release without duplicating the final reply', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-release-retry-${Date.now()}-`));
+    const agentId = 'root-agent';
+    const sessionId = 'session-release-retry';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    const releaseProviderInvocations = jest
+      .spyOn(chatOrchestrator, 'releaseProviderInvocationsForSession')
+      .mockResolvedValueOnce({ success: false, errors: ['persist failed'] } as any)
+      .mockResolvedValueOnce({ success: true, errors: [] } as any);
+    const applyChatSessionTaskLifecycleEvent = jest.fn().mockResolvedValue(null);
+
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString() }, null, 2),
+        'utf-8'
+      );
+      const provider = createProviderWithStubs({
+        taskService: { applyChatSessionTaskLifecycleEvent },
+      });
+      const input = {
+        action: 'respond_to_user',
+        finalMessage: 'The audited handoff is complete.',
+        proof: attachRespondProof(provider, agentId, sessionId),
+      };
+      const context = { id: 'exec-release-retry', sessionId, agentId } as any;
+
+      const failed = await provider.executeTool('p1_system', input, context);
+      expect(failed.isError).toBe(true);
+      expect(toolText(failed)).toContain('session remains open for recovery');
+      expect(readRecentSessionTimelineEntries(sessionDir, { limit: 10 })).toHaveLength(0);
+      expect(
+        JSON.parse(fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf-8'))
+          .respondedAt
+      ).toBeUndefined();
+      expect(applyChatSessionTaskLifecycleEvent).not.toHaveBeenCalled();
+
+      const succeeded = await provider.executeTool('p1_system', input, context);
+      expect(succeeded.isError).toBe(false);
+      expect(
+        readRecentSessionTimelineEntries(sessionDir, { limit: 10 }).filter(
+          entry => entry.role === 'assistant' && entry.content === input.finalMessage
+        )
+      ).toHaveLength(1);
+      expect(releaseProviderInvocations).toHaveBeenCalledTimes(2);
+      expect(applyChatSessionTaskLifecycleEvent).toHaveBeenCalledTimes(1);
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
