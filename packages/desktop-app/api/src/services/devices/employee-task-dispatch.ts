@@ -126,10 +126,12 @@ function resolveEmployeeActor(
   const agentAssignments = assignments.filter(entry => entry.agentId === agentId);
   if (agentAssignments.length !== 1) return undefined;
   const actor = agentAssignments[0];
-  const localEmployee = assignments.find(
-    entry => entry.primaryLaptopDeviceId === sourceDeviceId
-  );
-  return localEmployee?.managerEmployeeId === actor.employeeId ? actor : undefined;
+  const localEmployee = assignments.find(entry => entry.primaryLaptopDeviceId === sourceDeviceId);
+  // A manager chat may be routed through a direct report's signed laptop. In that case the
+  // device owner, not the remote agent persona, is the authorized sender. This preserves the
+  // device-bound audit identity and lets same-team peers coordinate without impersonating the
+  // manager's laptop.
+  return localEmployee?.managerEmployeeId === actor.employeeId ? localEmployee : undefined;
 }
 
 const EMPLOYEE_TASK_ID_RE = /^et-[a-f0-9]{40}$/;
@@ -686,8 +688,7 @@ export async function executeEmployeeTaskOperation(
     throw new Error('Employee delegation requires the originating company pack');
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
   const manager = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
-  if (!manager)
-    throw new Error('This agent is not assigned to the local employee laptop');
+  if (!manager) throw new Error('This agent is not assigned to the local employee laptop');
   const reports = assignments.filter(
     entry => entry.employeeId === args.employee_id && entry.managerEmployeeId === manager.employeeId
   );
@@ -702,10 +703,15 @@ export async function executeEmployeeTaskOperation(
     reports.length !== 1 &&
     peerReports.length === 1 &&
     isEmployeePeerCoordinationAction(String(args.action));
+  const delegationManagerEmployeeId = peerCoordination
+    ? manager.managerEmployeeId
+    : manager.employeeId;
+  if (peerCoordination && !delegationManagerEmployeeId)
+    throw new Error('Teammate coordination requires a shared manager');
   if (reports.length !== 1 && !peerCoordination)
     throw new Error(
       peerReports.length === 1
-        ? 'Teammates can only continue or read existing tasks; creating and running work stays with the manager'
+        ? 'Teammates can create, continue, or read team tasks; other lifecycle changes stay with the manager'
         : 'The employee is not a direct report of this manager'
     );
   const employee = reports.length === 1 ? reports[0] : peerReports[0];
@@ -792,16 +798,14 @@ export async function executeEmployeeTaskOperation(
       args.task_id = top!.taskId;
     }
   }
-  if (peerCoordination) {
+  if (peerCoordination && args.action !== 'create') {
     const taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
     if (typeof taskId !== 'string')
       throw new Error('An exact task identifier is required to continue a teammate task');
-    if (!manager.managerEmployeeId)
-      throw new Error('Teammate coordination requires a shared manager');
     reference = {
       delegation: {
         version: 1,
-        managerEmployeeId: manager.managerEmployeeId,
+        managerEmployeeId: delegationManagerEmployeeId!,
         employeeId: employee.employeeId,
         sourceDeviceId,
         targetDeviceId: employee.primaryLaptopDeviceId,
@@ -886,7 +890,7 @@ export async function executeEmployeeTaskOperation(
         .update(
           JSON.stringify([
             workspace.workspaceId,
-            manager.employeeId,
+            delegationManagerEmployeeId,
             employee.employeeId,
             sourceDeviceId,
             employee.primaryLaptopDeviceId,
@@ -900,7 +904,7 @@ export async function executeEmployeeTaskOperation(
     reference = {
       delegation: {
         version: 1,
-        managerEmployeeId: manager.employeeId,
+        managerEmployeeId: delegationManagerEmployeeId!,
         employeeId: employee.employeeId,
         sourceDeviceId,
         targetDeviceId: employee.primaryLaptopDeviceId,
@@ -912,6 +916,7 @@ export async function executeEmployeeTaskOperation(
         ...(requestedByEmail ? { requestedByEmail } : {}),
       },
       employeeDisplayName: employeeProfile.name,
+      ...(peerCoordination ? { peerCoordination: true } : {}),
       creationIntent: { arguments: creationInput(args) },
       handoff: {
         employee_id: employee.employeeId,
@@ -1267,9 +1272,9 @@ export async function executeEmployeeTaskOperation(
     };
   }
   reference.updatedAt = new Date().toISOString();
-  if (!peerCoordination) {
+  if (!peerCoordination || args.action === 'create') {
     await saveEmployeeTaskReference(storage, context.agentId, reference);
-    if (!result.isError)
+    if (!peerCoordination && !result.isError)
       await syncCanonicalManagerTaskResult(
         container.resolve(TaskService),
         reference,

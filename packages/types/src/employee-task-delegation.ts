@@ -303,7 +303,7 @@ export function isEmployeeTaskDelegationAuthorized(
   return employeeDevicesAreAssignedLaptops(scope, catalog);
 }
 
-const PEER_COORDINATION_ACTIONS = new Set(['continue', 'get', 'get_run', 'list_runs']);
+const PEER_COORDINATION_ACTIONS = new Set(['create', 'continue', 'get', 'get_run', 'list_runs']);
 
 export function isEmployeePeerCoordinationAction(action: string | undefined): boolean {
   return typeof action === 'string' && PEER_COORDINATION_ACTIONS.has(action);

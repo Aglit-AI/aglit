@@ -138,6 +138,15 @@ test('capacity contract rejects task/tool injection, unknown aliases and indirec
       peerCatalog as any,
       'create'
     ),
+    true
+  );
+  assert.equal(
+    contract.isEmployeePeerCoordinationAuthorized(
+      peerScope,
+      peerAssignments as any,
+      peerCatalog as any,
+      'update'
+    ),
     false
   );
   for (const invalid of [
