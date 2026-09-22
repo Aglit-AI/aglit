@@ -1333,9 +1333,6 @@ export function RemoteChatPage({
   } | null>(null);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
-  const pendingLaunchState = useRemoteNewChatLaunchStore(
-    state => state.pendingBySessionId[sessionIdParam?.trim() || '']
-  );
   const pendingRemoteNewChatLaunchSessionIdRef = useRef<string | null>(null);
   const pendingRemoteNewChatLaunchRetryAttemptsRef = useRef<Map<string, number>>(new Map());
   const pendingRemoteNewChatLaunchRetryTimersRef = useRef<Map<string, number>>(new Map());
@@ -1365,6 +1362,9 @@ export function RemoteChatPage({
     });
   })();
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(initialRouteSessionId);
+  const pendingLaunchState = useRemoteNewChatLaunchStore(
+    state => state.pendingBySessionId[sessionIdParam?.trim() || '']
+  );
   const sessionConversation = useSessionConversationStore(state =>
     sessionIdParam ? state.conversations[sessionIdParam] : undefined
   );

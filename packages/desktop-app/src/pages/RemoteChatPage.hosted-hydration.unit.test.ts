@@ -2,6 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 describe('RemoteChatPage hosted conversation hydration', () => {
+  it('initializes the route session before selecting its pending launch state', () => {
+    const source = fs.readFileSync(path.join(__dirname, 'RemoteChatPage.tsx'), 'utf8');
+    const sessionStateDeclaration = source.indexOf(
+      'const [sessionIdParam, setSessionIdParam] = useState<string | null>(initialRouteSessionId)'
+    );
+    const pendingLaunchSelector = source.indexOf(
+      'state => state.pendingBySessionId[sessionIdParam?.trim()'
+    );
+
+    expect(sessionStateDeclaration).toBeGreaterThan(-1);
+    expect(pendingLaunchSelector).toBeGreaterThan(sessionStateDeclaration);
+  });
+
   it('loads the concrete conversation on hosted remote routes', () => {
     const source = fs.readFileSync(path.join(__dirname, 'RemoteChatPage.tsx'), 'utf8');
     const preloadStart = source.indexOf('const preloadConversation = async () =>');

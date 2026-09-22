@@ -100,6 +100,7 @@ import {
   requestMicrophonePermission,
 } from './notifications/mobilePushRegistration';
 import type { RemoteSessionRecord } from './remote-access/deviceSessionSelection';
+import { buildMobilePublicAuthHeaders } from './remote-access/mobilePublicAuthHeaders';
 import {
   isMobileWebLoginUrl,
   shouldRequireNativeLoginAfterRemoteRepair,
@@ -648,30 +649,11 @@ function AppContent(): React.JSX.Element {
   }, []);
 
   const buildAuthHeaders = useCallback((): Record<string, string> => {
-    const sessionId = publicSessionIdRef.current;
-    const csrfToken = csrfTokenRef.current;
-    if (sessionId && csrfToken) {
-      return {
-        Cookie: [
-          `aglit_session_id=${encodeURIComponent(sessionId)}`,
-          `aglit_public_chat_session=${encodeURIComponent(sessionId)}`,
-          `aglit_csrf_token=${encodeURIComponent(csrfToken)}`,
-        ].join('; '),
-        'x-aglit-public-chat-session': sessionId,
-        'X-AGLIT-CSRF': csrfToken,
-      };
-    }
-
-    const token = accessTokenRef.current;
-    if (token) {
-      const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-      return {
-        Authorization: bearerToken,
-        'X-Aglit-Authorization': bearerToken,
-      };
-    }
-
-    return {};
+    return buildMobilePublicAuthHeaders({
+      accessToken: accessTokenRef.current,
+      csrfToken: csrfTokenRef.current,
+      sessionId: publicSessionIdRef.current,
+    });
   }, []);
 
   const transferPublicAuthSession = useCallback(async (authSessionId: string): Promise<boolean> => {
