@@ -518,7 +518,15 @@ export class BrowserScriptingBackend implements IBrowserScriptingBackend {
       }
     }
 
-    // Fallback to AppleScript (macOS only)
+    // Chrome automation must remain attached to the extension/CDP-owned tab. Falling back to
+    // AppleScript can silently target the frontmost tab from another employee session.
+    if (browserType === 'chrome') {
+      throw new Error(
+        'Chrome extension/CDP execution failed; refusing AppleScript browser fallback'
+      );
+    }
+
+    // Non-Chrome browsers retain their explicit macOS scripting backend.
     if (process.platform === 'darwin') {
       console.log(`🍎 [BrowserScriptingBackend] Using AppleScript fallback for ${browserType}`);
       const commands = BROWSER_COMMANDS[browserType];

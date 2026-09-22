@@ -1655,39 +1655,31 @@ describe('BrowserAutomationService browser profile session modes', () => {
     );
   });
 
-  it('disables AppleScript fallback by default when no desktop session is tracked', async () => {
+  it('requires an owned Chrome extension/CDP target when no session is tracked', async () => {
     const service = createService();
 
     const result = await service.executeJavaScript('window-42', 'return 1 + 1');
 
     expect(result.success).toBe(false);
-    expect(result.error).toContain('AppleScript browser fallback is disabled');
+    expect(result.error).toContain('No owned Chrome extension/CDP target');
     expect(service.desktopProvider.executeJavaScript).not.toHaveBeenCalled();
   });
 
-  it('allows AppleScript fallback when browser control setting explicitly enables it', async () => {
+  it('ignores the legacy AppleScript fallback setting for Chrome', async () => {
     const service = createService();
     service.storageManagerRef.get.mockResolvedValue({
       browserControlSettings: {
         appleScriptFallbackEnabled: true,
       },
     });
-    service.desktopProvider.executeJavaScript.mockResolvedValue({
-      success: true,
-      returnValue: 2,
-    });
-
     const result = await service.executeJavaScript('window-42', 'return 1 + 1');
 
-    expect(result.success).toBe(true);
-    expect(result.returnValue).toBe(2);
-    expect(service.desktopProvider.executeJavaScript).toHaveBeenCalledWith(
-      'window-42',
-      'return 1 + 1'
-    );
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('No owned Chrome extension/CDP target');
+    expect(service.desktopProvider.executeJavaScript).not.toHaveBeenCalled();
   });
 
-  it('allows desktop AppleScript execution for tracked desktop sessions even with fallback disabled', async () => {
+  it('does not use desktop AppleScript for tracked Chrome desktop sessions', async () => {
     const service = createService();
     service.desktopSessionsByWindowId.set('window-42', 'session-42');
     service.desktopProvider.hasSession.mockReturnValue(true);
@@ -1698,15 +1690,12 @@ describe('BrowserAutomationService browser profile session modes', () => {
 
     const result = await service.executeJavaScript('window-42', 'return 1 + 1');
 
-    expect(result.success).toBe(true);
-    expect(result.returnValue).toBe(2);
-    expect(service.desktopProvider.executeJavaScript).toHaveBeenCalledWith(
-      'window-42',
-      'return 1 + 1'
-    );
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('No owned Chrome extension/CDP target');
+    expect(service.desktopProvider.executeJavaScript).not.toHaveBeenCalled();
   });
 
-  it('falls back to desktop execution when the Chrome extension loses the tracked tab', async () => {
+  it('does not fall back to desktop execution when Chrome loses the tracked tab', async () => {
     const service = createService();
     service.buildExtensionControllerMetadata = jest.fn().mockResolvedValue({});
     service.extensionSessions.set('session-1', {
@@ -1745,14 +1734,9 @@ describe('BrowserAutomationService browser profile session modes', () => {
 
     const result = await service.executeJavaScript('window-42', 'return 1 + 1');
 
-    expect(result).toEqual({
-      success: true,
-      returnValue: 2,
-    });
-    expect(service.desktopProvider.executeJavaScript).toHaveBeenCalledWith(
-      'window-42',
-      'return 1 + 1'
-    );
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('No owned Chrome extension/CDP target');
+    expect(service.desktopProvider.executeJavaScript).not.toHaveBeenCalled();
   });
 
   it('prefers an attached electron-automation session over extension tab lookup for numeric window ids', async () => {

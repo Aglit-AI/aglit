@@ -5,7 +5,6 @@ import { container, inject, singleton } from 'tsyringe';
 
 import { BrowserProfileService } from '../../profile/browser-profile-service';
 import { MANAGED_BROWSER_PROFILE_DEFINITIONS } from '../../profile/defaults/browser-profile-defaults';
-import type { SystemSettings } from '../../system-settings-service';
 import { AgentManagementService } from '../../agent/agent-management-service';
 import { FileStorageManager } from '../file-storage-manager';
 import { SessionManager } from '../session-manager';
@@ -1319,16 +1318,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return this.desktopProvider.hasSession(sessionId);
   }
 
-  private async isBrowserAppleScriptFallbackEnabled(): Promise<boolean> {
-    try {
-      const settings =
-        (await this.storageManagerRef.get<SystemSettings>('systemSettings', 'settings')) || {};
-      return settings?.browserControlSettings?.appleScriptFallbackEnabled === true;
-    } catch {
-      return false;
-    }
-  }
-
   private isElectronAutomationWindowTarget(windowId?: string): boolean {
     if (typeof windowId !== 'string') {
       return false;
@@ -1644,20 +1633,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return this.executeJavaScriptViaSafariExtension(windowId, code, tabId);
     }
     return this.tryExecuteViaChromeExtension(windowId, code, tabId, timeoutMs);
-  }
-
-  private shouldFallbackFromExtensionJavaScriptError(error: string | undefined): boolean {
-    const normalized = typeof error === 'string' ? error.trim().toLowerCase() : '';
-    if (!normalized) {
-      return false;
-    }
-
-    // Retry only failures that establish the script was not dispatched. A timeout or
-    // closed port leaves mutation outcome unknown; replaying could duplicate side effects.
-    return (
-      normalized.includes('receiving end does not exist') ||
-      normalized.includes('the extensions gallery cannot be scripted')
-    );
   }
 
   private trackDesktopSession(
@@ -4149,8 +4124,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   ): Promise<BrowserProviderJavaScriptResult> {
     const trimmedWindowId = typeof windowId === 'string' ? windowId.trim() : '';
     const electronAutomationTarget = this.isElectronAutomationWindowTarget(trimmedWindowId);
-    const knownDesktopWindow =
-      trimmedWindowId.length > 0 && this.isKnownDesktopSessionWindow(trimmedWindowId);
     const extensionResult = await this.tryExecuteViaExtension(
       trimmedWindowId,
       code,
@@ -4167,35 +4140,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         '⚠️ [BrowserAutomationService] Extension backend execution failed:',
         extensionResult.error || 'unknown error'
       );
-
-      if (
-        process.platform === 'darwin' &&
-        this.shouldFallbackFromExtensionJavaScriptError(extensionResult.error)
-      ) {
-        const fallbackEnabled =
-          knownDesktopWindow || (await this.isBrowserAppleScriptFallbackEnabled());
-        if (fallbackEnabled) {
-          try {
-            console.log(
-              '🍎 [BrowserAutomationService] Retrying JavaScript via AppleScript fallback after extension failure'
-            );
-            return await this.desktopProvider.executeJavaScript(windowId, code, options);
-          } catch (fallbackError) {
-            const fallbackMessage =
-              fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
-            console.warn(
-              '⚠️ [BrowserAutomationService] AppleScript fallback after extension failure also failed:',
-              fallbackMessage
-            );
-            return {
-              success: false,
-              error:
-                `${extensionResult.error || 'Chrome extension execution failed.'} ` +
-                `AppleScript fallback also failed: ${fallbackMessage}`,
-            };
-          }
-        }
-      }
 
       return extensionResult;
     }
@@ -4338,38 +4282,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       }
     }
 
-    if (process.platform === 'darwin') {
-      const fallbackEnabled =
-        knownDesktopWindow || (await this.isBrowserAppleScriptFallbackEnabled());
-      if (!fallbackEnabled) {
-        return {
-          success: false,
-          error:
-            'AppleScript browser fallback is disabled. Enable system setting ' +
-            '`browserControlSettings.appleScriptFallbackEnabled` to allow fallback browser control.',
-        };
-      }
-
-      try {
-        if (knownDesktopWindow) {
-          console.log(
-            '🍎 [BrowserAutomationService] Executing JavaScript via known desktop browser session'
-          );
-        } else {
-          console.log(
-            '🍎 [BrowserAutomationService] Falling back to AppleScript (enabled by system setting)'
-          );
-        }
-        return await this.desktopProvider.executeJavaScript(windowId, code, options);
-      } catch {
-        // Fall through to generic fallback below.
-        console.warn('⚠️ [BrowserAutomationService] AppleScript fallback failed');
-      }
-    }
-
     return {
       success: false,
-      error: 'No available browser automation backend to execute JavaScript.',
+      error:
+        'No owned Chrome extension/CDP target is available to execute JavaScript. ' +
+        'Open or restore an explicitly owned tab before retrying.',
     };
   }
 
