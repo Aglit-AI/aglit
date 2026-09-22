@@ -6,7 +6,6 @@ import { BrowserSecurityCard, DesktopAppSecurityCard, StringListEditor } from '@
 import {
   type AgentFact,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
-  type Provider,
   type TerminalProfile,
   type TerminalSecuritySettings,
 } from '@aglit-ai/types';
@@ -34,7 +33,6 @@ import { resolveManagedAgentSource } from '../../utils/aglitWorkspace';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { Dialog } from '../Dialog';
 import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
-import { ProviderModelSelector } from '../settings/ProviderModelSelector';
 import {
   SettingsSectionShell,
   type SettingsSectionShellItem,
@@ -44,7 +42,7 @@ export type HomeAgentSettingsDialogKey = 'details' | 'security' | 'intelligence'
 
 type HomeAgentDetailsItemKey = 'name' | 'description' | 'instructions' | 'startDirectory';
 type HomeAgentSecurityItemKey = 'websites' | 'folders' | 'terminal' | 'apps';
-type HomeAgentIntelligenceItemKey = 'models' | 'memories' | 'instructions' | 'risk';
+type HomeAgentIntelligenceItemKey = 'memories' | 'instructions' | 'risk';
 
 interface HomeAgentSettingsDialogsProps {
   agent: Agent;
@@ -179,12 +177,6 @@ const securityItems: SettingsSectionShellItem[] = [
 ];
 
 const intelligenceItems: SettingsSectionShellItem[] = [
-  {
-    id: 'models',
-    label: 'Models',
-    description: 'Choose the AI provider and model.',
-    Icon: Bot,
-  },
   {
     id: 'memories',
     label: 'Memories',
@@ -620,7 +612,7 @@ export function HomeAgentSettingsDialogs({
   const [activeSecurityItem, setActiveSecurityItem] =
     useState<HomeAgentSecurityItemKey>('websites');
   const [activeIntelligenceItem, setActiveIntelligenceItem] =
-    useState<HomeAgentIntelligenceItemKey>('models');
+    useState<HomeAgentIntelligenceItemKey>('memories');
   const shouldLoadMemoryOverview =
     activeDialog === 'intelligence' && activeIntelligenceItem === 'memories';
   const {
@@ -638,10 +630,6 @@ export function HomeAgentSettingsDialogs({
   const [instructionsValue, setInstructionsValue] = useState(agent.systemPrompt ?? '');
   const [detailsStartDirectory, setDetailsStartDirectory] = useState(agent.startDirectory ?? '');
   const [riskInstructionsValue, setRiskInstructionsValue] = useState(agent.riskInstructions ?? '');
-  const [agentProvider, setAgentProvider] = useState<Provider | null>(
-    agent.providerSettings?.chatProvider ?? null
-  );
-  const [agentModel, setAgentModel] = useState(agent.providerSettings?.chatModel ?? '');
 
   const [browserOrigins, setBrowserOrigins] = useState<string[]>([]);
   const [appIds, setAppIds] = useState<string[]>([]);
@@ -655,36 +643,14 @@ export function HomeAgentSettingsDialogs({
     setInstructionsValue(agent.systemPrompt ?? '');
     setRiskInstructionsValue(agent.riskInstructions ?? '');
     setDetailsStartDirectory(agent.startDirectory ?? '');
-    setAgentProvider(agent.providerSettings?.chatProvider ?? null);
-    setAgentModel(agent.providerSettings?.chatModel ?? '');
   }, [
     agent.description,
     agent.name,
-    agent.providerSettings,
     agent.riskInstructions,
     agent.shortDescription,
     agent.startDirectory,
     agent.systemPrompt,
   ]);
-
-  const handleSaveModels = useCallback(async () => {
-    if (agentReadOnly || !agentProvider || !agentModel) return;
-    try {
-      await updateAgent.mutateAsync({
-        agentId: agent.id,
-        updates: {
-          providerSettings: {
-            ...agent.providerSettings,
-            chatProvider: agentProvider,
-            chatModel: agentModel,
-          },
-        },
-      });
-      toast.success('Agent models updated.');
-    } catch (saveError) {
-      toast.error(saveError instanceof Error ? saveError.message : 'Failed to update agent models.');
-    }
-  }, [agent.id, agent.providerSettings, agentModel, agentProvider, agentReadOnly, toast, updateAgent]);
 
   useEffect(() => {
     if (activeDialog === 'details') {
@@ -694,7 +660,7 @@ export function HomeAgentSettingsDialogs({
       setActiveSecurityItem('websites');
     }
     if (activeDialog === 'intelligence') {
-      setActiveIntelligenceItem('models');
+      setActiveIntelligenceItem('memories');
     }
   }, [activeDialog]);
 
@@ -1478,14 +1444,7 @@ export function HomeAgentSettingsDialogs({
       : 'Memory is enabled for this agent.';
 
   const intelligenceFooter =
-    activeIntelligenceItem === 'models' ? (
-      <HomeDialogActions
-        onClose={onClose}
-        onSave={() => void handleSaveModels()}
-        saveDisabled={agentReadOnly || !agentProvider || !agentModel}
-        saving={updateAgent.isPending}
-      />
-    ) : activeIntelligenceItem === 'memories' ? (
+    activeIntelligenceItem === 'memories' ? (
       <HomeDialogActions
         onClose={onClose}
         secondaryLabel="Open editor"
@@ -1507,26 +1466,7 @@ export function HomeAgentSettingsDialogs({
       />
     );
   const intelligenceContent =
-    activeIntelligenceItem === 'models' ? (
-      <div className="space-y-5">
-        <SectionIntro
-          title="Models"
-          description="Choose the AI provider and model used by this agent for new chats."
-        />
-        {agentReadOnly ? (
-          <ReadOnlyNotice message="This agent is managed and its models can only be edited from its source." />
-        ) : null}
-        <ProviderModelSelector
-          provider={agentProvider}
-          model={agentModel}
-          disabled={agentReadOnly || updateAgent.isPending}
-          onChange={(provider, model) => {
-            setAgentProvider(provider);
-            setAgentModel(model);
-          }}
-        />
-      </div>
-    ) : activeIntelligenceItem === 'memories' ? (
+    activeIntelligenceItem === 'memories' ? (
       <div className="space-y-5">
         <SectionIntro
           title="Memories"

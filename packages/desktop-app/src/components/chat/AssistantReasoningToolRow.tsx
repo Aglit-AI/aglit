@@ -14,7 +14,6 @@ import {
 } from './FormattedToolRequestAndResponse';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { buildToolPillExecutions } from './shared/executeToolsModel';
-import { resolveToolPillStreamIcon } from './shared/toolPreviewStreamIcon';
 import {
   TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS,
   TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX,
@@ -284,7 +283,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
                   toolPillEntries.length === 1 && row.streamLabel
                     ? {
                         label: row.streamLabel.replace(/\s*\n\s*/g, ' · '),
-                        icon: resolveToolPillStreamIcon(row.stream, row.streamIcon),
+                        icon: row.streamIcon,
                         secondaryLabel:
                           row.streamLabel.replace(/\s*\n\s*/g, ' · ') === row.toolDisplayName
                             ? null

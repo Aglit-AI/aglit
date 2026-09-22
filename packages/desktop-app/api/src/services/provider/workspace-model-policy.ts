@@ -13,7 +13,7 @@ export const resolveWorkspaceModelPolicy = (
   reasoningEffort: 'low' | 'medium' | 'high' | 'xhigh';
 } => ({
   model: DEFAULT_WORKSPACE_MODEL,
-  reasoningEffort: 'medium',
+  reasoningEffort: 'low',
   ...config?.defaults,
   ...(orgRole === 'manager' ? config?.roleDefaults?.manager : config?.roleDefaults?.ic),
   ...agentPolicy,

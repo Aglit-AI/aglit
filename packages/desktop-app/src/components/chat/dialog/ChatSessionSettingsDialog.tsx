@@ -21,7 +21,6 @@ import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { ToolSummaryList } from '../shared/ToolSummaryRow';
 import { SessionAudioTab } from './SessionAudioTab';
-import { SessionModelsTab } from './SessionModelsTab';
 import type { SessionConfigSummary } from './SessionDetailsTab';
 import { SessionDetailsTab } from './SessionDetailsTab';
 import type { ProfileSecurityData, SessionProfilesSummary } from './SessionSecurityTab';
@@ -35,7 +34,6 @@ export type ChatSessionSettingsTab =
   | 'approval'
   | 'audit'
   | 'details'
-  | 'models'
   | 'audio'
   | 'session'
   | 'tools'
@@ -312,7 +310,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     { id: 'approval', label: 'Approval method' },
     { id: 'audit', label: 'Audit' },
     { id: 'details', label: t('common.sessionSettings.tabs.details') },
-    { id: 'models', label: 'Models' },
     { id: 'audio', label: t('common.sessionSettings.tabs.audio') },
     { id: 'tools', label: t('common.sessionSettings.tabs.tools') },
     { id: 'profiles', label: t('common.sessionSettings.tabs.security') },
@@ -551,14 +548,10 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             onDownloadExport={handleDownloadExport}
             onDeleteChat={onDeleteChat}
             deleteDisabled={deleteDisabled}
-          />
-        ) : null}
-        {activeTab === 'models' ? (
-          <SessionModelsTab
-            settings={sessionProviderSettings}
-            onChange={onProviderSettingsChange}
-            disabled={providerSettingsDisabled}
-            disabledReason={providerSettingsDisabledReason}
+            sessionProviderSettings={sessionProviderSettings}
+            onProviderSettingsChange={onProviderSettingsChange}
+            providerSettingsDisabled={providerSettingsDisabled}
+            providerSettingsDisabledReason={providerSettingsDisabledReason}
           />
         ) : null}
         {activeTab === 'audio' ? <SessionAudioTab voiceControls={voiceControls} /> : null}

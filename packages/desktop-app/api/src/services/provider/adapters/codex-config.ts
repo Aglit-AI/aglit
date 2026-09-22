@@ -52,7 +52,7 @@ export const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoni
   if (value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh') {
     return value;
   }
-  return 'medium';
+  return 'low';
 };
 
 export const resolveCodexDefaultSettings = (env?: {

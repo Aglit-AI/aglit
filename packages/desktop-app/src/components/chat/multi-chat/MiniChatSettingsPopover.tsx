@@ -1,168 +1,65 @@
-import { useEffect, useMemo, useState } from 'react';
+import { type CSSProperties, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import {
-  DEFAULT_AGLIT_MODEL,
-  PROVIDER_MODELS,
-  type LiveStream,
-  type Provider,
-  type ToolExecutionRecord,
-  type VisualFrame,
-  getProviderModels,
   normalizeParticipantEmail,
   normalizeParticipantEmails,
   participantDisplayName,
-  providerDisplayLabel,
 } from '@aglit-ai/types';
-import {
-  Bot,
-  Check,
-  Copy,
-  History,
-  Image as ImageIcon,
-  LockKeyhole,
-  Plus,
-  Settings,
-  ShieldCheck,
-  Trash2,
-  UserPlus,
-} from 'lucide-react';
+import { Bot, Copy, Plus, Settings, Trash2, UserPlus, X } from 'lucide-react';
 
 import { buildRemoteAccessViewPath } from '../../../config/api';
 import { executeTool } from '../../../hooks/useToolsAPI';
-import { useLiveStreamStore } from '../../../stores/liveStreamStore';
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { type MiniChatDescriptor, useWebChatDockStore } from '../../../stores/webChatDockStore';
 import { participantsFromSession } from '../../../utils/sessionParticipants';
-import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
-import { Dialog } from '../../Dialog';
-import { SecureImage } from '../../shared/SecureMedia';
+import { AgentMemoryDialog } from '../dialog/AgentMemoryDialog';
 
-type Props = {
+type MiniChatSettingsPopoverProps = {
   chat: MiniChatDescriptor;
   isMini: boolean;
   buttonClassName: string;
   iconClassName: string;
 };
-type Tab = 'participants' | 'audit' | 'models' | 'permissions' | 'approvals';
-type AgentConfig = {
-  model?: string;
-  provider?: string;
-  toolIds?: string[];
-  enableAutopilotByDefault?: boolean;
-};
-type AuditAction = ToolExecutionRecord & {
-  displayName?: string;
-  actionLabel?: string;
-  toolReason?: string;
-};
 
-const chatUrl = (chat: MiniChatDescriptor) => {
-  if (typeof window === 'undefined') return '';
-  if (!chat.deviceId || !chat.workspaceId) return window.location.href;
-  return new URL(
-    buildRemoteAccessViewPath(chat.deviceId, chat.workspaceId, {
+const inviteUrlForChat = (chat: MiniChatDescriptor): string => {
+  if (typeof window === 'undefined') {
+    return '';
+  }
+  if (chat.deviceId && chat.workspaceId) {
+    const path = buildRemoteAccessViewPath(chat.deviceId, chat.workspaceId, {
       page: 'chat',
       sessionId: chat.sessionId,
-    }),
-    window.location.origin
-  ).toString();
-};
-const formatTime = (value: unknown) => {
-  const date = value instanceof Date ? value : new Date(value as string | number);
-  return Number.isNaN(date.getTime()) ? 'Unknown time' : date.toLocaleString();
-};
-const latestFrame = (stream: LiveStream): VisualFrame | null => {
-  for (let index = (stream.frames?.length ?? 0) - 1; index >= 0; index -= 1) {
-    const frame = stream.frames?.[index];
-    if (frame?.type === 'visual' && getVisualFrameAssetPath(frame)) return frame;
+    });
+    return new URL(path, window.location.origin).toString();
   }
-  return null;
+  return window.location.href;
 };
-const textValue = (value: unknown): string =>
-  typeof value === 'string' && value.trim() ? value.trim() : '';
-const actionName = (item: AuditAction): string =>
-  textValue(item.displayName) ||
-  textValue(item.actionLabel) ||
-  textValue(item.toolName) ||
-  textValue(item.toolId) ||
-  'Agent action';
-
-function ActionHistory({
-  open,
-  onClose,
-  items,
-}: {
-  open: boolean;
-  onClose: () => void;
-  items: AuditAction[];
-}) {
-  return (
-    <Dialog
-      isOpen={open}
-      onClose={onClose}
-      title="Action history"
-      description="Every recorded tool action for this chat"
-      maxWidth="2xl"
-      zIndex={100020}
-    >
-      <div className="max-h-[65dvh] space-y-2 overflow-y-auto pr-1">
-        {items.length ? (
-          items
-            .slice()
-            .reverse()
-            .map((item, index) => (
-              <div
-                key={item.id || `${item.toolId || item.toolName}-${index}`}
-                className="flex justify-between gap-4 rounded-xl border border-neutral-200 p-3"
-              >
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-semibold">{actionName(item)}</div>
-                  {item.toolReason ? (
-                    <div className="mt-1 text-[11px] text-neutral-600">{item.toolReason}</div>
-                  ) : null}
-                  <div className="mt-1 text-[10px] text-neutral-400">
-                    {formatTime(item.timestamp)}
-                  </div>
-                </div>
-                <span className="h-fit rounded-full bg-neutral-100 px-2 py-1 text-[10px] capitalize text-neutral-600">
-                  {textValue(item.status) || 'recorded'}
-                </span>
-              </div>
-            ))
-        ) : (
-          <div className="rounded-xl border border-dashed p-10 text-center text-xs text-neutral-500">
-            No recorded actions yet.
-          </div>
-        )}
-      </div>
-    </Dialog>
-  );
-}
 
 export function MiniChatSettingsPopover({
   chat,
-  isMini: _isMini,
+  isMini,
   buttonClassName,
   iconClassName,
-}: Props) {
+}: MiniChatSettingsPopoverProps) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
-  const conversation = useSessionConversationStore(state => state.conversations[chat.sessionId]);
-  const streamMap = useLiveStreamStore(state => state.streams[chat.sessionId]);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<Tab>('participants');
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [panelStyle, setPanelStyle] = useState<CSSProperties>({ visibility: 'hidden' });
   const [email, setEmail] = useState('');
-  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [config, setConfig] = useState<AgentConfig | null>(null);
-  const [provider, setProvider] = useState<Provider>('codex');
-  const [model, setModel] = useState(DEFAULT_AGLIT_MODEL);
-  const [autopilot, setAutopilot] = useState(false);
-  const inviteUrl = useMemo(() => chatUrl(chat), [chat]);
-  const streams = useMemo(() => Object.values(streamMap ?? {}), [streamMap]);
-  const actions = (conversation?.toolExecutions ?? []) as AuditAction[];
-  const emails = useMemo(
+  const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
+  const inviteUrl = useMemo(() => inviteUrlForChat(chat), [chat]);
+  const agentName = useMemo(
+    () =>
+      chat.participants.find(participant => participant.id === chat.agentId)?.name?.trim() ||
+      chat.title.trim() ||
+      'Assistant',
+    [chat.agentId, chat.participants, chat.title]
+  );
+  const invitedEmails = useMemo(
     () =>
       chat.participants
         .map(participant => normalizeParticipantEmail(participant.id))
@@ -170,56 +67,85 @@ export function MiniChatSettingsPopover({
     [chat.participants]
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
-      setTab('participants');
-      setNotice(null);
+      setEmail('');
+      setError(null);
+      setCopied(false);
+      setPanelStyle({ visibility: 'hidden' });
       return;
     }
-    let disposed = false;
-    void executeTool({
-      agentId: 'root-agent',
-      toolName: 'p1_agent',
-      args: { action: 'get', agentId: chat.agentId },
-      x_aglit_ai_tool_reason: 'UI: Load agent settings',
-    }).then(result => {
-      if (disposed) return;
-      if (!result.success || !result.data) {
-        setNotice(result.error || 'Could not load agent settings.');
+
+    const positionPanel = () => {
+      const buttonRect = buttonRef.current?.getBoundingClientRect();
+      const panelRect = panelRef.current?.getBoundingClientRect();
+      if (!buttonRect || !panelRect) {
         return;
       }
-      const next = (result.data as { agent?: AgentConfig }).agent ?? null;
-      setConfig(next);
-      const nextProvider = (next?.provider as Provider | undefined) ?? 'codex';
-      setProvider(nextProvider);
-      setModel(next?.model || getProviderModels(nextProvider)[0]?.id || '');
-      setAutopilot(next?.enableAutopilotByDefault === true);
-    });
-    return () => {
-      disposed = true;
-    };
-  }, [chat.agentId, open]);
 
-  const persistEmails = (participantEmails: string[]) =>
+      const viewportPadding = 8;
+      const gap = 6;
+      const maxLeft = Math.max(
+        viewportPadding,
+        window.innerWidth - panelRect.width - viewportPadding
+      );
+      const left = Math.min(Math.max(viewportPadding, buttonRect.right - panelRect.width), maxLeft);
+      const spaceAbove = buttonRect.top - viewportPadding;
+      const spaceBelow = window.innerHeight - buttonRect.bottom - viewportPadding;
+      const openAbove = isMini || (spaceBelow < panelRect.height + gap && spaceAbove > spaceBelow);
+      const preferredTop = openAbove
+        ? buttonRect.top - panelRect.height - gap
+        : buttonRect.bottom + gap;
+      const maxTop = Math.max(
+        viewportPadding,
+        window.innerHeight - panelRect.height - viewportPadding
+      );
+
+      setPanelStyle({
+        left: Math.round(left),
+        top: Math.round(Math.min(Math.max(viewportPadding, preferredTop), maxTop)),
+      });
+    };
+
+    positionPanel();
+    const resizeObserver = new ResizeObserver(positionPanel);
+    if (panelRef.current) {
+      resizeObserver.observe(panelRef.current);
+    }
+    window.addEventListener('resize', positionPanel);
+    window.addEventListener('scroll', positionPanel, true);
+
+    return () => {
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', positionPanel);
+      window.removeEventListener('scroll', positionPanel, true);
+    };
+  }, [isMini, open]);
+
+  const persistParticipants = (participantEmails: string[]) => {
     updateChat(chat.sessionId, {
       participants: participantsFromSession({
         agentId: chat.agentId,
-        agentName: chat.participants.find(item => item.id === chat.agentId)?.name,
-        agentImageUrl: chat.participants.find(item => item.id === chat.agentId)?.imageUrl,
+        agentName: chat.participants.find(participant => participant.id === chat.agentId)?.name,
+        agentImageUrl: chat.participants.find(participant => participant.id === chat.agentId)
+          ?.imageUrl,
         sessionContext: { participantEmails },
         existing: chat.participants,
       }),
     });
+  };
 
   const grantEmailAccess = async (nextEmail: string) => {
-    const currentResult = await executeTool({
+    const configResult = await executeTool({
       toolName: 'p1_chat',
       args: { action: 'get_config', agent_id: chat.agentId },
       agentId: chat.agentId,
       x_aglit_ai_tool_reason: 'UI: Load chat access before inviting a participant',
     });
-    if (!currentResult.success || !currentResult.data) return;
-    const data = currentResult.data as {
+    if (!configResult.success || !configResult.data) {
+      return;
+    }
+    const data = configResult.data as {
       allowedEmailPatterns?: unknown;
       authMode?: unknown;
     };
@@ -229,7 +155,12 @@ export function MiniChatSettingsPopover({
           .map(value => value.trim().toLowerCase())
           .filter(Boolean)
       : [];
-    if (current.includes(nextEmail) || (current.length === 0 && data.authMode !== 'email')) return;
+    if (current.includes(nextEmail)) {
+      return;
+    }
+    if (current.length === 0 && data.authMode !== 'email') {
+      return;
+    }
     await executeTool({
       toolName: 'p1_chat',
       args: {
@@ -244,402 +175,217 @@ export function MiniChatSettingsPopover({
     });
   };
 
-  const mutateParticipant = async (
-    action: 'add_participant' | 'remove_participant',
-    value: string
-  ) => {
+  const handleAdd = async () => {
+    const nextEmail = normalizeParticipantEmail(email);
+    if (!nextEmail) {
+      setError('Enter a valid email address.');
+      return;
+    }
     setBusy(true);
-    setNotice(null);
+    setError(null);
     try {
       const result = await executeTool({
         toolName: 'p1_chat',
-        args: { action, session_id: chat.sessionId, agent_id: chat.agentId, email: value },
+        args: {
+          action: 'add_participant',
+          session_id: chat.sessionId,
+          agent_id: chat.agentId,
+          email: nextEmail,
+        },
         agentId: chat.agentId,
-        x_aglit_ai_tool_reason:
-          action === 'add_participant'
-            ? 'UI: Invite chat participant'
-            : 'UI: Remove chat participant',
+        x_aglit_ai_tool_reason: 'UI: Invite chat participant',
       });
-      if (!result.success) throw new Error(result.error || 'Participant update failed');
-      const fallback =
-        action === 'add_participant' ? [...emails, value] : emails.filter(item => item !== value);
-      persistEmails(
-        normalizeParticipantEmails(
-          (result.data as { participant_emails?: unknown })?.participant_emails ?? fallback
-        )
-      );
-      if (action === 'add_participant') {
-        await grantEmailAccess(value).catch(() => undefined);
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to add participant');
       }
+      const data = result.data as { participant_emails?: unknown };
+      persistParticipants(normalizeParticipantEmails(data.participant_emails ?? [nextEmail]));
+      await grantEmailAccess(nextEmail).catch(() => undefined);
       setEmail('');
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Participant update failed');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Failed to add participant');
     } finally {
       setBusy(false);
     }
   };
 
-  const addParticipant = () => {
-    const next = normalizeParticipantEmail(email);
-    if (!next) {
-      setNotice('Enter a valid email address.');
-      return;
-    }
-    void mutateParticipant('add_participant', next);
-  };
-
-  const saveConfig = async (changes: AgentConfig, message: string) => {
+  const handleRemove = async (participantEmail: string) => {
     setBusy(true);
-    setNotice(null);
+    setError(null);
     try {
       const result = await executeTool({
-        agentId: 'root-agent',
-        toolName: 'p1_agent',
-        args: { action: 'update', agentId: chat.agentId, ...changes } as any,
-        x_aglit_ai_tool_reason: 'UI: Update agent settings',
+        toolName: 'p1_chat',
+        args: {
+          action: 'remove_participant',
+          session_id: chat.sessionId,
+          agent_id: chat.agentId,
+          email: participantEmail,
+        },
+        agentId: chat.agentId,
+        x_aglit_ai_tool_reason: 'UI: Remove chat participant',
       });
-      if (!result.success) throw new Error(result.error || 'Could not save agent settings');
-      setConfig(current => ({ ...(current ?? {}), ...changes }));
-      setNotice(message);
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Could not save agent settings');
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to remove participant');
+      }
+      const data = result.data as { participant_emails?: unknown };
+      persistParticipants(normalizeParticipantEmails(data.participant_emails));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Failed to remove participant');
     } finally {
       setBusy(false);
     }
   };
 
-  const tabs: Array<{ id: Tab; label: string; Icon: typeof UserPlus }> = [
-    { id: 'participants', label: 'Participants', Icon: UserPlus },
-    { id: 'audit', label: 'Audit history', Icon: History },
-    { id: 'models', label: 'Models', Icon: Bot },
-    { id: 'permissions', label: 'Permissions', Icon: LockKeyhole },
-    { id: 'approvals', label: 'Approval policy', Icon: ShieldCheck },
-  ];
+  const handleCopyLink = async () => {
+    if (!inviteUrl) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setError('Could not copy the invite link.');
+    }
+  };
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className={buttonClassName}
-        aria-label="Chat settings"
-        aria-expanded={open}
-      >
-        <Settings className={iconClassName} />
-      </button>
-      <Dialog
-        isOpen={open}
-        onClose={() => setOpen(false)}
-        title="Chat settings"
-        description={chat.title || 'Manage this chat and its employee'}
-        maxWidth="3xl"
-        zIndex={100015}
-      >
-        <div className="grid gap-4 sm:min-h-[430px] sm:grid-cols-[170px_minmax(0,1fr)]">
-          <nav className="flex gap-1 overflow-x-auto border-b pb-2 sm:flex-col sm:border-b-0 sm:border-r sm:pr-3">
-            {tabs.map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setTab(id);
-                  setNotice(null);
-                }}
-                className={`flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg px-3 text-xs font-semibold ${tab === id ? 'bg-neutral-950 text-white' : 'text-neutral-600 hover:bg-neutral-100'}`}
+      <div className="relative">
+        <button
+          ref={buttonRef}
+          type="button"
+          onClick={() => setOpen(current => !current)}
+          className={buttonClassName}
+          aria-label="Chat settings"
+          aria-expanded={open}
+          title="Chat settings"
+        >
+          <Settings className={iconClassName} aria-hidden="true" />
+        </button>
+        {open
+          ? createPortal(
+              <div
+                ref={panelRef}
+                className={`fixed z-[2147483646] flex flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-[0_16px_40px_rgba(15,23,42,0.18)] ${
+                  isMini ? 'w-[260px]' : 'w-[300px]'
+                }`}
+                style={panelStyle}
+                role="dialog"
+                aria-label="Chat participants"
               >
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-              </button>
-            ))}
-          </nav>
-          <section className="min-w-0">
-            {notice ? (
-              <div className="mb-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-[11px] text-neutral-700">
-                {notice}
-              </div>
-            ) : null}
-            {tab === 'participants' ? (
-              <div className="space-y-3">
-                <header>
-                  <h3 className="text-sm font-semibold">People in this chat</h3>
-                  <p className="mt-1 text-[11px] text-neutral-500">
-                    Invite people by email so they can open and reply in this same chat.
-                  </p>
-                </header>
-                <div className="flex gap-2">
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={event => setEmail(event.target.value)}
-                    onKeyDown={event => event.key === 'Enter' && addParticipant()}
-                    placeholder="allen@aglit.ai"
-                    className="h-10 min-w-0 flex-1 rounded-lg border bg-neutral-50 px-3 text-xs"
-                    disabled={busy}
-                  />
-                  <button
-                    type="button"
-                    onClick={addParticipant}
-                    disabled={busy}
-                    className="flex h-10 items-center gap-1 rounded-lg bg-neutral-950 px-3 text-xs font-semibold text-white"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add
-                  </button>
-                </div>
-                <div className="max-h-56 space-y-1.5 overflow-y-auto">
-                  {emails.length ? (
-                    emails.map(value => (
-                      <div
-                        key={value}
-                        className="flex items-center justify-between rounded-xl border bg-neutral-50 px-3 py-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-medium">
-                            {participantDisplayName(value)}
-                          </div>
-                          <div className="truncate text-[10px] text-neutral-500">{value}</div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void mutateParticipant('remove_participant', value)}
-                          aria-label={`Remove ${value}`}
-                          className="rounded-full p-2 text-neutral-500 hover:bg-neutral-200"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="rounded-xl border border-dashed p-8 text-center text-xs text-neutral-400">
-                      No invited emails yet.
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void navigator.clipboard.writeText(inviteUrl).then(() => {
-                      setCopied(true);
-                      window.setTimeout(() => setCopied(false), 1600);
-                    })
-                  }
-                  className="flex h-10 w-full items-center justify-center gap-2 rounded-lg border text-xs font-semibold"
-                >
-                  {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copied ? 'Link copied' : 'Copy chat link'}
-                </button>
-              </div>
-            ) : null}
-            {tab === 'audit' ? (
-              <div className="space-y-3">
-                <header className="flex justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-semibold">Audit history</h3>
-                    <p className="mt-1 text-[11px] text-neutral-500">
-                      Live surfaces used in this chat and its complete action record.
-                    </p>
+                <div className="flex items-center justify-between border-b border-neutral-200 px-3 py-2">
+                  <div className="flex items-center gap-1.5 text-sm font-semibold">
+                    <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Participants
                   </div>
                   <button
                     type="button"
-                    onClick={() => setHistoryOpen(true)}
-                    className="h-9 shrink-0 rounded-lg border px-3 text-[11px] font-semibold"
+                    onClick={() => setOpen(false)}
+                    className={buttonClassName}
+                    aria-label="Close settings"
                   >
-                    View all actions
+                    <X className={iconClassName} aria-hidden="true" />
                   </button>
-                </header>
-                {streams.length ? (
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {streams.map(stream => {
-                      const frame = latestFrame(stream);
-                      const src = frame ? getVisualFrameAssetPath(frame) : null;
-                      return (
-                        <button
-                          key={stream.streamId}
-                          type="button"
-                          onClick={() => setHistoryOpen(true)}
-                          className="overflow-hidden rounded-xl border bg-neutral-50 text-left"
-                        >
-                          <div className="flex aspect-video items-center justify-center overflow-hidden bg-neutral-100">
-                            {src ? (
-                              <SecureImage
-                                src={src}
-                                alt={stream.displayName || stream.appName || 'Audit stream'}
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <ImageIcon className="h-5 w-5 text-neutral-400" />
-                            )}
-                          </div>
-                          <div className="px-3 py-2">
-                            <div className="truncate text-xs font-semibold">
-                              {stream.displayName ||
-                                stream.appName ||
-                                stream.windowName ||
-                                'Live stream'}
-                            </div>
-                            <div className="text-[10px] text-neutral-500">
-                              {stream.frames?.length ?? 0} captured frames
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-dashed p-10 text-center text-xs text-neutral-500">
-                    No live-stream captures yet.
-                  </div>
-                )}
-              </div>
-            ) : null}
-            {tab === 'models' ? (
-              <div className="space-y-4">
-                <header>
-                  <h3 className="text-sm font-semibold">Employee models</h3>
-                  <p className="mt-1 text-[11px] text-neutral-500">
-                    Choose the provider and model used for new runs.
-                  </p>
-                </header>
-                <div className="rounded-xl border p-4">
-                  <label htmlFor="employee-provider" className="text-xs font-semibold">
-                    Provider
-                  </label>
-                  <select
-                    id="employee-provider"
-                    value={provider}
-                    onChange={event => {
-                      const nextProvider = event.target.value as Provider;
-                      const nextModels = getProviderModels(nextProvider);
-                      setProvider(nextProvider);
-                      setModel(nextModels[0]?.id ?? '');
+                </div>
+                <div className="space-y-2 px-3 py-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      setAgentSettingsOpen(true);
                     }}
-                    className="mt-3 h-10 w-full rounded-lg border bg-white px-3 text-xs"
+                    className="flex w-full items-center gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-2 text-left transition hover:border-neutral-300 hover:bg-neutral-100"
                   >
-                    {(Object.keys(PROVIDER_MODELS) as Provider[]).map(value => (
-                      <option key={value} value={value}>
-                        {providerDisplayLabel(value)}
-                      </option>
-                    ))}
-                  </select>
-                  <label htmlFor="employee-model" className="mt-4 block text-xs font-semibold">
-                    Model
-                  </label>
-                  <select
-                    id="employee-model"
-                    value={model}
-                    onChange={event => setModel(event.target.value)}
-                    className="mt-3 h-10 w-full rounded-lg border bg-white px-3 text-xs"
-                  >
-                    {getProviderModels(provider).map(value => (
-                      <option key={value.id} value={value.id}>
-                        {value.id}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={busy || !model || (model === config?.model && provider === config?.provider)}
-                    onClick={() =>
-                      void saveConfig(
-                        { provider, model },
-                        'Model saved. New runs will use this model.'
-                      )
-                    }
-                    className="mt-3 h-9 rounded-lg bg-neutral-950 px-3 text-[11px] font-semibold text-white disabled:opacity-40"
-                  >
-                    Save model
-                  </button>
-                </div>
-              </div>
-            ) : null}
-            {tab === 'permissions' ? (
-              <div className="space-y-4">
-                <header>
-                  <h3 className="text-sm font-semibold">Employee permissions</h3>
-                  <p className="mt-1 text-[11px] text-neutral-500">
-                    Capabilities available to this employee.
-                  </p>
-                </header>
-                <div className="rounded-xl border p-4">
-                  <div className="text-xs font-semibold">Available tools</div>
-                  {config?.toolIds?.length ? (
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {config.toolIds.map(id => (
-                        <span
-                          key={id}
-                          className="rounded-full bg-neutral-100 px-2.5 py-1 text-[10px]"
-                        >
-                          {id}
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="mt-2 text-[11px] text-neutral-500">
-                      No explicit tool permissions are configured.
-                    </p>
-                  )}
-                </div>
-              </div>
-            ) : null}
-            {tab === 'approvals' ? (
-              <div className="space-y-4">
-                <header>
-                  <h3 className="text-sm font-semibold">Approval policy</h3>
-                  <p className="mt-1 text-[11px] text-neutral-500">
-                    Choose how this employee handles actions that may require approval.
-                  </p>
-                </header>
-                {[
-                  {
-                    value: false,
-                    title: 'Workspace policy',
-                    description: 'Use workspace rules and ask when required.',
-                  },
-                  {
-                    value: true,
-                    title: 'Autopilot',
-                    description: 'Run tools without individual approval prompts.',
-                  },
-                ].map(option => (
-                  <button
-                    key={option.title}
-                    type="button"
-                    onClick={() => setAutopilot(option.value)}
-                    className={`flex w-full gap-3 rounded-xl border p-4 text-left ${autopilot === option.value ? 'border-neutral-950 bg-neutral-50' : 'border-neutral-200'}`}
-                  >
-                    <span
-                      className={`mt-0.5 flex h-4 w-4 items-center justify-center rounded-full border ${autopilot === option.value ? 'border-neutral-950 bg-neutral-950 text-white' : ''}`}
-                    >
-                      {autopilot === option.value ? <Check className="h-2.5 w-2.5" /> : null}
-                    </span>
-                    <span>
-                      <span className="block text-xs font-semibold">{option.title}</span>
-                      <span className="mt-1 block text-[11px] text-neutral-500">
-                        {option.description}
+                    <Bot className="h-4 w-4 shrink-0 text-neutral-600" aria-hidden="true" />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-semibold text-neutral-950">
+                        Agent settings
+                      </span>
+                      <span className="block truncate text-[10px] text-neutral-500">
+                        System prompt, approvals, passwords, equipment, access
                       </span>
                     </span>
                   </button>
-                ))}
-                <button
-                  type="button"
-                  disabled={busy || autopilot === (config?.enableAutopilotByDefault === true)}
-                  onClick={() =>
-                    void saveConfig(
-                      { enableAutopilotByDefault: autopilot },
-                      'Approval policy saved.'
-                    )
-                  }
-                  className="flex h-10 items-center gap-2 rounded-lg bg-neutral-950 px-4 text-xs font-semibold text-white disabled:opacity-40"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  Save approval policy
-                </button>
-              </div>
-            ) : null}
-          </section>
-        </div>
-      </Dialog>
-      <ActionHistory open={historyOpen} onClose={() => setHistoryOpen(false)} items={actions} />
+                  <p className="text-[11px] leading-snug text-neutral-500">
+                    Invite people by email so they can open and reply in this same chat.
+                  </p>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={event => setEmail(event.target.value)}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          void handleAdd();
+                        }
+                      }}
+                      placeholder="allen@aglit.ai"
+                      className="h-8 min-w-0 flex-1 rounded-md border border-neutral-200 bg-neutral-50 px-2 text-xs text-neutral-950 outline-none focus:border-neutral-400"
+                      disabled={busy}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleAdd()}
+                      disabled={busy}
+                      className="inline-flex h-8 items-center gap-1 rounded-md bg-neutral-950 px-2 text-[11px] font-semibold text-white disabled:opacity-60"
+                    >
+                      <Plus className="h-3 w-3" aria-hidden="true" />
+                      Add
+                    </button>
+                  </div>
+                  {error ? <div className="text-[11px] text-rose-600">{error}</div> : null}
+                  <div className="max-h-32 space-y-1 overflow-y-auto">
+                    {invitedEmails.length === 0 ? (
+                      <div className="text-[11px] text-neutral-400">No invited emails yet.</div>
+                    ) : (
+                      invitedEmails.map(participantEmail => (
+                        <div
+                          key={participantEmail}
+                          className="flex items-center justify-between gap-2 rounded-md bg-neutral-50 px-2 py-1"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-medium text-neutral-950">
+                              {participantDisplayName(participantEmail)}
+                            </div>
+                            <div className="truncate text-[10px] text-neutral-500">
+                              {participantEmail}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemove(participantEmail)}
+                            disabled={busy}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-200 hover:text-neutral-950"
+                            aria-label={`Remove ${participantEmail}`}
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyLink()}
+                    className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-neutral-200 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50"
+                  >
+                    <Copy className="h-3 w-3" aria-hidden="true" />
+                    {copied ? 'Link copied' : 'Copy chat link'}
+                  </button>
+                </div>
+              </div>,
+              document.body
+            )
+          : null}
+      </div>
+      <AgentMemoryDialog
+        isOpen={agentSettingsOpen}
+        onClose={() => setAgentSettingsOpen(false)}
+        agentId={chat.agentId}
+        agentName={agentName}
+      />
     </>
   );
 }

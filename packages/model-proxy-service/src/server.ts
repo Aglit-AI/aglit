@@ -1106,7 +1106,7 @@ export const maybeRewriteCodexReasoningEffort = (
   config: ServiceConfig
 ): { body: Buffer; rewrite: ReasoningEffortRewrite } => {
   const forcedEffort = stringField(config.codexForceReasoningEffort);
-  const targetEffort = forcedEffort ?? 'medium';
+  const targetEffort = forcedEffort ?? 'low';
   const rewrite = defaultReasoningEffortRewrite(targetEffort);
 
   const parsed = safeJsonParse(body);
@@ -4111,12 +4111,11 @@ const handleCodexBackendProxyRequest = async (
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       if (
-        parsed.model === 'gpt-6-astra' ||
         parsed.model === 'gpt-5.6' ||
         parsed.model === 'gpt-5.6-terra' ||
         parsed.model === 'gpt-5.6-luna'
       ) {
-        return JSON.stringify({ ...parsed, model: 'gpt-6-sol' });
+        return JSON.stringify({ ...parsed, model: 'gpt-5.6-sol' });
       }
     } catch {
       // Preserve non-JSON/native payloads byte-for-byte.
