@@ -67,9 +67,13 @@ export const buildChromeProfileBootstrapArgs = (options: {
   preferredUrl?: string;
 }): string[] => [
   `--profile-directory=${options.profileDirectory}`,
-  '--new-window',
   options.preferredUrl || 'about:blank',
 ];
+
+export const shouldBootstrapChromeWindow = (options: {
+  chromeRunning: boolean;
+  preferredUrl?: string;
+}): boolean => !options.chromeRunning || Boolean(options.preferredUrl);
 
 type OwnedChromeCdpTarget = {
   id: string;
@@ -1040,17 +1044,16 @@ export class ChromeExtensionService {
     return { ok: false, error: `Unsupported direct Chrome command: ${type || 'unknown'}` };
   }
 
-  private async isOwnedChromeProcessRunning(profilePath: string): Promise<boolean> {
+  private async isChromeProcessRunning(): Promise<boolean> {
     try {
       if (process.platform === 'win32') {
-        const escapedProfilePath = profilePath.replace(/'/g, "''");
         const { stdout } = await execFileAsync(
           'powershell.exe',
           [
             '-NoProfile',
             '-NonInteractive',
             '-Command',
-            `(Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe'\" | Where-Object { $_.CommandLine -like '*--user-data-dir=${escapedProfilePath}*' } | Select-Object -First 1).ProcessId`,
+            `(Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe'\" | Select-Object -First 1).ProcessId`,
           ],
           { encoding: 'utf8', timeout: 3000, windowsHide: true }
         );
@@ -1061,7 +1064,13 @@ export class ChromeExtensionService {
         encoding: 'utf8',
         timeout: 3000,
       });
-      return stdout.split('\n').some(command => command.includes(`--user-data-dir=${profilePath}`));
+      return stdout
+        .split('\n')
+        .some(command =>
+          process.platform === 'darwin'
+            ? command.includes('/Google Chrome.app/Contents/MacOS/Google Chrome')
+            : /(^|\/)chrome(\s|$)|(^|\/)chromium(\s|$)/i.test(command)
+        );
     } catch {
       return false;
     }
@@ -1098,6 +1107,13 @@ export class ChromeExtensionService {
     if (!profileDirectory) {
       console.warn(
         `⚠️ [ChromeExtensionService] No Chrome profile with the Aglit extension is available (${reason})`
+      );
+      return false;
+    }
+    const chromeRunning = await this.isChromeProcessRunning();
+    if (!shouldBootstrapChromeWindow({ chromeRunning, preferredUrl })) {
+      console.warn(
+        `⚠️ [ChromeExtensionService] Chrome is already running; refusing to open another recovery window (${reason})`
       );
       return false;
     }

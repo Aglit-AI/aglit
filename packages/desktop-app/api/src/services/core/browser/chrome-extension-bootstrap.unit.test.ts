@@ -1,5 +1,8 @@
 import 'reflect-metadata';
-import { buildChromeProfileBootstrapArgs } from './chrome-extension-service';
+import {
+  buildChromeProfileBootstrapArgs,
+  shouldBootstrapChromeWindow,
+} from './chrome-extension-service';
 
 describe('extension profile Chrome bootstrap', () => {
   it('opens the selected installed-extension profile without injecting flags or CDP', () => {
@@ -8,10 +11,17 @@ describe('extension profile Chrome bootstrap', () => {
         profileDirectory: 'Profile 1',
         preferredUrl: 'https://app.aglit.dev/',
       })
-    ).toEqual([
-      '--profile-directory=Profile 1',
-      '--new-window',
-      'https://app.aglit.dev/',
-    ]);
+    ).toEqual(['--profile-directory=Profile 1', 'https://app.aglit.dev/']);
+  });
+
+  it('does not open another blank recovery window when Chrome is already running', () => {
+    expect(shouldBootstrapChromeWindow({ chromeRunning: true })).toBe(false);
+    expect(
+      shouldBootstrapChromeWindow({
+        chromeRunning: true,
+        preferredUrl: 'https://app.aglit.dev/',
+      })
+    ).toBe(true);
+    expect(shouldBootstrapChromeWindow({ chromeRunning: false })).toBe(true);
   });
 });
