@@ -56,4 +56,24 @@ describe('ToolIcon', () => {
     expect(queryByText('👀')).toBeNull();
     expect(container.querySelector('.lucide-file')).not.toBeNull();
   });
+
+  it('enforces a dark semantic glyph with an inline color contract', () => {
+    const { container } = render(
+      <ToolIcon
+        presentation={{ rawToolName: 'p1_file', glyph: null, icon: null }}
+        glyphClassName="h-3.5 w-3.5 text-white"
+        tone="dark"
+      />
+    );
+
+    expect(container.querySelector('.lucide-file')).toHaveStyle({ color: '#0a0a0a' });
+  });
+
+  it('enforces a dark image icon independently of utility CSS', () => {
+    const { container } = render(
+      <ToolIcon presentation={{ glyph: null, icon: '/icons/file.svg' }} tone="dark" />
+    );
+
+    expect(container.querySelector('img')).toHaveStyle({ filter: 'brightness(0)' });
+  });
 });

@@ -84,8 +84,9 @@ const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({
       ) : (
         <ToolIcon
           presentation={presentation}
-          iconClassName="rounded-sm brightness-0"
+          iconClassName="rounded-sm"
           glyphClassName="h-3.5 w-3.5 shrink-0 text-neutral-950"
+          tone="dark"
         />
       )}
       {model.isExecuteToolsGroup ? (

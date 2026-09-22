@@ -17,6 +17,17 @@ type ToolIconProps = {
   iconClassName?: string;
   glyphClassName?: string;
   fallback?: React.ReactNode;
+  tone?: 'default' | 'dark';
+};
+
+const applyTone = (node: React.ReactNode, tone: ToolIconProps['tone']): React.ReactNode => {
+  if (tone !== 'dark' || !React.isValidElement(node)) {
+    return node;
+  }
+  const existingStyle = (node.props as { style?: React.CSSProperties }).style;
+  return React.cloneElement(node as React.ReactElement<{ style?: React.CSSProperties }>, {
+    style: { ...existingStyle, color: '#0a0a0a' },
+  });
 };
 
 export const ToolIcon = memo(function ToolIcon({
@@ -26,9 +37,10 @@ export const ToolIcon = memo(function ToolIcon({
   iconClassName = 'rounded-sm',
   glyphClassName = 'h-3.5 w-3.5 shrink-0 text-white',
   fallback = null,
+  tone = 'default',
 }: ToolIconProps) {
   if (presentation?.glyph) {
-    return <>{presentation.glyph}</>;
+    return <>{applyTone(presentation.glyph, tone)}</>;
   }
 
   const fallbackIcon = fallback ?? (
@@ -39,13 +51,20 @@ export const ToolIcon = memo(function ToolIcon({
     glyphClassName
   );
   if (semanticGlyph) {
-    return <>{semanticGlyph}</>;
+    return <>{applyTone(semanticGlyph, tone)}</>;
   }
 
   const iconSrc = src ?? presentation?.icon ?? toolPresentation?.appIcon ?? null;
   if (iconSrc) {
-    return <ToolPillIcon src={iconSrc} className={iconClassName} fallback={fallbackIcon} />;
+    return (
+      <ToolPillIcon
+        src={iconSrc}
+        className={iconClassName}
+        fallback={applyTone(fallbackIcon, tone)}
+        forceBlack={tone === 'dark'}
+      />
+    );
   }
 
-  return <>{fallbackIcon}</>;
+  return <>{applyTone(fallbackIcon, tone)}</>;
 });
