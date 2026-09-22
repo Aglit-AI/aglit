@@ -303,6 +303,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }, [displayTerminalFramePath, remoteScopeAuthReady]);
 
   const displayEntry = liveEntry ?? previewEntry;
+  const isClosedPreview = displayEntry?.status === 'ended' || displayEntry?.status === 'error';
   const previewDisplayName = previewImageSrc
     ? normalizeCollapsedPreviewDisplayName(displayName)
     : getCollapsedPreviewDisplayName(displayEntry, displayName);
@@ -469,6 +470,14 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         ) : (
           <CollapsedFrameLoadingState />
         )}
+        {isClosedPreview ? (
+          <div
+            data-testid="closed-stream-label"
+            className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-200/45"
+          >
+            Closed
+          </div>
+        ) : null}
       </div>
     </StreamPreviewInteractiveCard>
   );

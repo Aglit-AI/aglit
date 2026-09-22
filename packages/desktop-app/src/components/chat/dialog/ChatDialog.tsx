@@ -6331,7 +6331,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         clearPendingAttachment(ensuredSessionId);
         return;
       }
-      await sendTextMessage(trimmed, { attachments: summonAttachments });
+      await sendTextMessage(trimmed, {
+        attachments: summonAttachments,
+        clearMatchingDraft: true,
+      });
       clearPendingAttachment(ensuredSessionId);
     };
 
@@ -7022,6 +7025,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleCollapsedPreviewExpand = useCallback(
     (previewSessionId: string, stream: LiveStream) => {
+      if (stream.status === 'ended' || stream.status === 'error') {
+        setActivityDialogStream(stream);
+        return;
+      }
       const clickAction = resolveCollapsedPreviewClickAction(stream);
       if (clickAction === 'open-terminal-dialog') {
         const descriptor: TerminalSessionDescriptor = {

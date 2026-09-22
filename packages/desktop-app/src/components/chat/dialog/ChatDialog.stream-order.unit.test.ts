@@ -11,4 +11,11 @@ describe('ChatDialog collapsed stream order', () => {
     expect(mappedStreamsIndex).toBeGreaterThanOrEqual(0);
     expect(injectedDesktopIndex).toBeGreaterThan(mappedStreamsIndex);
   });
+
+  it('opens ended and failed stream thumbnails in the audit dialog', () => {
+    expect(chatDialogSource).toContain(
+      "if (stream.status === 'ended' || stream.status === 'error') {"
+    );
+    expect(chatDialogSource).toContain('setActivityDialogStream(stream);');
+  });
 });
