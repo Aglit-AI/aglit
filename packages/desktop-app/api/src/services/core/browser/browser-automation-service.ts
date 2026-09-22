@@ -5475,15 +5475,30 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       }
       const controllerMetadata =
         await this.buildExtensionControllerMetadataForSession(extensionSession);
+      const captureOwnedChromeTab = () =>
+        this.chromeExtensionService.captureScreenshot({
+          ...controllerMetadata,
+          tabId: extensionTabId,
+          skipAvailabilityCheck: true,
+          allowFocus: options?.allowFocus === true,
+        });
       let result =
         extensionSession?.browserType === 'safari'
           ? await this.captureSafariExtensionScreenshot()
-          : await this.chromeExtensionService.captureScreenshot({
-              ...controllerMetadata,
-              tabId: extensionTabId,
-              skipAvailabilityCheck: true,
-              allowFocus: options?.allowFocus === true,
-            });
+          : await captureOwnedChromeTab();
+      if (
+        extensionSession?.browserType !== 'safari' &&
+        typeof extensionTabId === 'number' &&
+        !result.success &&
+        /CDP screenshot failed/i.test(result.error || '')
+      ) {
+        const retainedTab = (await this.chromeExtensionService.listTabs().catch(() => [])).some(
+          tab => tab.id === extensionTabId
+        );
+        if (retainedTab) {
+          result = await captureOwnedChromeTab();
+        }
+      }
       if (
         extensionSession?.browserType !== 'safari' &&
         typeof options?.tabId !== 'number' &&
