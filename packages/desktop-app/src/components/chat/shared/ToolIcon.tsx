@@ -31,6 +31,9 @@ export const ToolIcon = memo(function ToolIcon({
     return <>{presentation.glyph}</>;
   }
 
+  const fallbackIcon = fallback ?? (
+    <Wrench className="h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
+  );
   const semanticGlyph = resolveCoreToolPillGlyph(
     presentation?.rawToolName ?? toolPresentation?.resolvedToolId,
     glyphClassName
@@ -39,12 +42,10 @@ export const ToolIcon = memo(function ToolIcon({
     return <>{semanticGlyph}</>;
   }
 
-  const fallbackIcon = fallback ?? (
-    <Wrench className="h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
-  );
   const iconSrc = src ?? presentation?.icon ?? toolPresentation?.appIcon ?? null;
-  if (!iconSrc) {
-    return <>{fallbackIcon}</>;
+  if (iconSrc) {
+    return <ToolPillIcon src={iconSrc} className={iconClassName} fallback={fallbackIcon} />;
   }
-  return <ToolPillIcon src={iconSrc} className={iconClassName} fallback={fallbackIcon} />;
+
+  return <>{fallbackIcon}</>;
 });

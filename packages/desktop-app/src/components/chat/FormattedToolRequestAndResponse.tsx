@@ -1055,6 +1055,7 @@ function FormattedToolRequestAndResponseComponent({
       }
       switch (fileAction) {
         case 'write':
+        case 'session_write':
           return (
             <FileWritePreview filePath={filePath!} content={content || ''} language={language} />
           );

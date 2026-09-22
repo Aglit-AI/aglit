@@ -3973,13 +3973,17 @@ export function getActiveProviderInvocations(
         continue;
       }
     }
+    const terminalReason = entry.sessionId
+      ? readSessionTerminalReason(entry.sessionId, entry.agentId, entry.sessionPath)
+      : null;
     result.push({
       streamId,
       agentId: entry.agentId,
       sessionId: entry.sessionId,
       startTime: entry.startTime,
-      status:
-        entry.status === 'releasing'
+      status: terminalReason
+        ? 'ended'
+        : entry.status === 'releasing'
           ? 'active'
           : entry.status === 'released'
             ? 'ended'
@@ -4030,12 +4034,17 @@ export function getActiveProviderInvocations(
     ) {
       continue;
     }
+    const terminalReason = readSessionTerminalReason(
+      sessionId,
+      record.agentId,
+      resolvePersistedInvocationSessionPath(record)
+    );
     result.push({
       streamId: record.streamId,
       agentId: record.agentId,
       sessionId,
       startTime: record.startTime,
-      status: 'active',
+      status: terminalReason ? 'ended' : 'active',
       lastActivity: record.lastActivity,
       provider: record.provider,
       prewarm: record.prewarm,

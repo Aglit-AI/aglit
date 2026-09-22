@@ -96,12 +96,25 @@ const formatTerminalAction = (action: string): string => {
   }
 };
 
+const stripEchoedTerminalCommand = (output: string, command?: string | null): string => {
+  const trimmedOutput = output.trim();
+  if (!command) return trimmedOutput;
+
+  for (const echoedCommand of [`$ ${command}`, command]) {
+    if (trimmedOutput === echoedCommand) return '';
+    if (trimmedOutput.startsWith(`${echoedCommand}\n`)) {
+      return trimmedOutput.slice(echoedCommand.length + 1).trimStart();
+    }
+  }
+
+  return trimmedOutput;
+};
+
 export const TerminalActionTimelinePreview = memo(
   ({
     action,
     command,
     output,
-    status,
     isError = false,
     isResponse,
     terminalLabel,
@@ -111,34 +124,43 @@ export const TerminalActionTimelinePreview = memo(
     const requestText = normalizedCommand
       ? `$ ${normalizedCommand}`
       : terminalLabel
-        ? `${formatTerminalAction(action)} · ${terminalLabel}`
-        : formatTerminalAction(action);
-    const resultText = output?.trim() || status?.trim();
+        ? action === 'view' || action === 'snapshot'
+          ? ''
+          : `${formatTerminalAction(action)} · ${terminalLabel}`
+        : action === 'view' || action === 'snapshot'
+          ? ''
+          : formatTerminalAction(action);
+    const resultText = output ? stripEchoedTerminalCommand(output, normalizedCommand) : '';
     const terminalBorderClass = isError ? 'border-rose-500/45' : 'border-neutral-800';
 
     return (
       <div
+        aria-label={terminalLabel || 'Terminal'}
         className={`min-w-0 overflow-hidden rounded-md border bg-neutral-950 shadow-inner ${terminalBorderClass}`}
       >
-        <div className="flex min-h-6 items-center gap-1.5 border-b border-white/10 px-2 py-1 text-neutral-400">
-          <Terminal size={11} className="shrink-0" />
-          <div className="truncate text-[9px] leading-3" title={terminalLabel ?? undefined}>
-            {terminalLabel || 'Terminal'}
-          </div>
-        </div>
-        <div className="px-2 py-1.5 font-mono">
-          <div className="flex min-w-0 items-start gap-1 text-[10px] leading-4 text-neutral-100">
-            {normalizedCommand ? (
-              <span className="select-none whitespace-pre text-emerald-400" aria-hidden="true">
-                {'$ '}
-              </span>
-            ) : null}
-            <div className="min-w-0 whitespace-pre-wrap break-words" title={requestText}>
-              {normalizedCommand || requestText}
+        <div className="px-2.5 py-2 font-mono">
+          {requestText ? (
+            <div className="grid min-w-0 grid-cols-[auto_1fr] items-start text-[10px] leading-4 text-neutral-100">
+              {normalizedCommand ? (
+                <span
+                  className="select-none whitespace-pre pr-1 text-emerald-400"
+                  aria-hidden="true"
+                >
+                  {'$ '}
+                </span>
+              ) : (
+                <Terminal size={11} className="mr-1 mt-0.5 shrink-0 text-neutral-500" />
+              )}
+              <div
+                className="min-w-0 whitespace-pre-wrap break-words text-neutral-100"
+                title={requestText}
+              >
+                {normalizedCommand || requestText}
+              </div>
             </div>
-          </div>
+          ) : null}
           {isResponse ? (
-            <div className="mt-1 border-t border-white/10 pt-1">
+            <div className={requestText ? 'mt-0.5 pl-[16px]' : undefined}>
               {action === 'list' ? (
                 <div className="flex snap-x gap-1.5 overflow-x-auto pb-0.5">
                   {sessions.map(session => (
@@ -159,14 +181,14 @@ export const TerminalActionTimelinePreview = memo(
                   ) : null}
                 </div>
               ) : resultText ? (
-                <pre className="max-h-[76px] overflow-auto whitespace-pre-wrap break-words text-[9px] leading-[14px] text-neutral-300">
+                <pre className="max-h-[76px] overflow-auto whitespace-pre-wrap break-words text-[9px] leading-[14px] text-neutral-400">
                   {resultText}
                 </pre>
-              ) : (
+              ) : isError ? (
                 <div className={`text-[9px] ${isError ? 'text-rose-300' : 'text-neutral-400'}`}>
-                  {isError ? 'Terminal action failed' : 'Complete'}
+                  Terminal action failed
                 </div>
-              )}
+              ) : null}
             </div>
           ) : null}
         </div>

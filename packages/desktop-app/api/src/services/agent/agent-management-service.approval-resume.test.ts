@@ -23,7 +23,10 @@ import { container } from 'tsyringe';
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 import type { PendingApprovalEntry } from './paused-tool-service';
 import { TaskService } from '../task/task-service';
-import { AgentManagementService, isSuccessfulFinalizationToolResult } from './agent-management-service';
+import {
+  AgentManagementService,
+  isSuccessfulFinalizationToolResult,
+} from './agent-management-service';
 
 describe('finalization tool result classification', () => {
   it('rejects sanitized backend tool errors', () => {
@@ -56,17 +59,29 @@ describe('AgentManagementService approval resume handling', () => {
     service.requireToolsProviderService = () => ({ executeTool });
 
     await service.sendSessionResumeRequest({
-      agentId: 'agent-1', sessionId: 'session-1', sessionPath: '/unused',
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      sessionPath: '/unused',
       resumeMessage: 'Approved tool completed.',
     });
 
-    expect(executeTool).toHaveBeenCalledWith('p1_chat', expect.objectContaining({
-      action: 'queue_message', agent_id: 'agent-1', session_id: 'session-1',
-      message: 'Approved tool completed.', resume_inactive_session: true, focus: false,
-    }), expect.objectContaining({
-      agentId: 'agent-1', sessionId: 'session-1', hiddenFromConversation: true,
-      metadata: { recoveredProviderRestart: true },
-    }));
+    expect(executeTool).toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        action: 'queue_message',
+        agent_id: 'agent-1',
+        session_id: 'session-1',
+        message: 'Approved tool completed.',
+        resume_inactive_session: true,
+        focus: false,
+      }),
+      expect.objectContaining({
+        agentId: 'agent-1',
+        sessionId: 'session-1',
+        hiddenFromConversation: true,
+        metadata: { recoveredProviderRestart: true },
+      })
+    );
   });
 
   it('does not report recovery delivered when the shared queue returns a sanitized error', async () => {
@@ -76,9 +91,14 @@ describe('AgentManagementService approval resume handling', () => {
       executeTool: jest.fn().mockResolvedValue({ isError: false, _meta: { agentToolError: true } }),
     });
 
-    await expect(service.sendSessionResumeRequest({
-      agentId: 'agent-1', sessionId: 'session-1', sessionPath: '/unused', resumeMessage: 'Continue',
-    })).rejects.toThrow('could not be queued');
+    await expect(
+      service.sendSessionResumeRequest({
+        agentId: 'agent-1',
+        sessionId: 'session-1',
+        sessionPath: '/unused',
+        resumeMessage: 'Continue',
+      })
+    ).rejects.toThrow('could not be queued');
   });
 
   it('fails closed when durable approval state is missing', async () => {
@@ -224,6 +244,51 @@ describe('AgentManagementService approval resume handling', () => {
       'user_message',
       'Tool approval resolved; task execution is continuing.'
     );
+  });
+
+  it('clears terminal session gates before executing an approved pending tool', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const agentId = 'root-agent';
+    const sessionId = 'approval-resumes-terminal-session';
+    const sessionPath = path.join(
+      harness.storage.userDataPath,
+      'agents',
+      agentId,
+      'sessions',
+      sessionId
+    );
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ terminalReason: 'stopped', terminalAt: Date.now() })
+    );
+    jest.spyOn(service, 'isSessionProviderActive').mockReturnValue(true);
+    jest.spyOn(service, 'logToolExecution').mockResolvedValue(undefined);
+    jest.spyOn(service, 'triggerSessionResume').mockResolvedValue(undefined);
+
+    const pendingEntry: PendingApprovalEntry = {
+      id: 'approval-clears-terminal-state',
+      agentId,
+      toolName: 'p1_memory',
+      presentation: {
+        resolvedToolId: 'p1_memory',
+        displayName: 'Memory',
+      },
+      arguments: { action: 'search', query: 'resume terminal session' },
+      sessionId,
+      sessionPath,
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+    };
+    service.toolApprovalService.registerPendingApproval(pendingEntry);
+
+    await service.approvePendingTool(agentId, pendingEntry.id);
+
+    expect(
+      JSON.parse(fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8'))
+        .terminalReason
+    ).toBeNull();
   });
 
   it('resolves an active clarification approval instead of reporting it already in progress', async () => {

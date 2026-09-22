@@ -116,7 +116,6 @@ describe('TerminalSessionListPreview', () => {
     expect(host.querySelector('.overflow-x-auto')).not.toBeNull();
     expect(host.querySelectorAll('.snap-start')).toHaveLength(2);
     expect(host.querySelector('[data-testid="terminal-compact-preview-content"]')).toBeNull();
-    expect(host.querySelector('.bg-black')).toBeNull();
     root.unmount();
   });
 });
@@ -165,7 +164,27 @@ describe('TerminalActionTimelinePreview', () => {
     root.unmount();
   });
 
-  it('renders a completed view when structured output is empty', () => {
+  it('removes an echoed command from output so the prompt only appears once', () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    flushSync(() => {
+      root.render(
+        <TerminalActionTimelinePreview
+          action="type"
+          command="pnpm test"
+          output={'$ pnpm test\n17 tests passed'}
+          isResponse
+        />
+      );
+    });
+
+    expect(host.textContent).toContain('$ pnpm test');
+    expect(host.textContent).toContain('17 tests passed');
+    expect(host.textContent?.match(/\$/g)).toHaveLength(1);
+    root.unmount();
+  });
+
+  it('does not invent transcript content when structured output is empty', () => {
     const host = document.createElement('div');
     const root = createRoot(host);
     flushSync(() => {
@@ -179,9 +198,11 @@ describe('TerminalActionTimelinePreview', () => {
       );
     });
 
-    expect(host.textContent).toContain('View terminal output · Build terminal');
+    expect(host.textContent).not.toContain('View terminal output');
+    expect(host.textContent).not.toContain('Build terminal');
+    expect(host.textContent).not.toContain('Complete');
     expect(host.textContent).not.toContain('terminal-1');
-    expect(host.textContent).toContain('idle');
+    expect(host.textContent).not.toContain('idle');
     root.unmount();
   });
 
@@ -190,12 +211,7 @@ describe('TerminalActionTimelinePreview', () => {
     const root = createRoot(host);
     flushSync(() => {
       root.render(
-        <TerminalActionTimelinePreview
-          action="view"
-          output="promotion completed"
-          terminalId="terminal-1"
-          isResponse
-        />
+        <TerminalActionTimelinePreview action="view" output="promotion completed" isResponse />
       );
     });
 

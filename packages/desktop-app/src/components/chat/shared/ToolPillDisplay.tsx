@@ -82,7 +82,11 @@ const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({
           overflowClassName="ml-1 text-[10px] text-cyan-200"
         />
       ) : (
-        <ToolIcon presentation={presentation} iconClassName="rounded-sm" />
+        <ToolIcon
+          presentation={presentation}
+          iconClassName="rounded-sm brightness-0"
+          glyphClassName="h-3.5 w-3.5 shrink-0 text-neutral-950"
+        />
       )}
       {model.isExecuteToolsGroup ? (
         <span className="font-medium">

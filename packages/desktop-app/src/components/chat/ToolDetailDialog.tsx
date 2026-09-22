@@ -485,9 +485,19 @@ function ToolDetailDialogComponent({
       : responseExecution?.isError
         ? 'The tool reported an error.'
         : 'Review the tool request and response.');
-  const headerDescription = isApprovalMode
+  const headerDescriptionCandidate = isApprovalMode
     ? (proposalReason ?? fallbackToolReason ?? undefined)
     : summaryText;
+  const normalizedHeaderDescription = headerDescriptionCandidate?.trim().toLowerCase() ?? '';
+  const headerDescription = [
+    presentation.displayName,
+    presentation.operationLabel,
+    presentation.actionTitle,
+    presentation.label,
+    formatToolPresentationCaption({ ...presentation, reason: null }),
+  ].some(value => value?.trim().toLowerCase() === normalizedHeaderDescription)
+    ? undefined
+    : headerDescriptionCandidate;
   const dialogId = pendingApproval?.id ?? execution?.id ?? null;
   const pendingMetadataRecord =
     pendingApproval?.tool?.metadata && typeof pendingApproval.tool.metadata === 'object'
@@ -586,6 +596,8 @@ function ToolDetailDialogComponent({
   }, [activeTab, hasRequestTab, hasResult]);
 
   // Tabs for Request/Response with view mode toggle integrated
+  const detailActionLabel =
+    detailPresentation.operationLabel ?? detailPresentation.actionTitle ?? null;
   const tabBar = (
     <div className="flex items-center justify-between border-b border-neutral-200 px-3">
       {/* Tabs */}
@@ -601,6 +613,7 @@ function ToolDetailDialogComponent({
             }`}
           >
             {t('common.toolDetail.tabs.request')}
+            {detailActionLabel ? ` · ${detailActionLabel}` : ''}
           </button>
         )}
         {hasResult && (
@@ -614,6 +627,7 @@ function ToolDetailDialogComponent({
             }`}
           >
             {t('common.toolDetail.tabs.response')}
+            {detailActionLabel ? ` · ${detailActionLabel}` : ''}
           </button>
         )}
       </div>

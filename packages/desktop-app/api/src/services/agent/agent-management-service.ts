@@ -47,13 +47,17 @@ import {
   persistSessionAgentSnapshot,
 } from '../chat/session-agent-snapshot';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
-import { isSessionPersistentlyTerminal } from '../chat/session-lifecycle-state-service';
+import {
+  clearSessionTerminalState,
+  isSessionPersistentlyTerminal,
+} from '../chat/session-lifecycle-state-service';
 import { stampDeferredToolSoftTimeout } from '../tool/deferred-tool-execution-hints';
 import { buildDeferredPendingReceipt } from '../tool/deferred-tool-result-contract';
 import { appendSessionTimelineEntry, ensureSessionTimeline } from '../chat/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import {
   clearUserCancelledFlag,
+  clearFinalizedFlag,
   emitEventToSession,
   getActiveProviderInvocations,
   getSessionAutoApproveTools,
@@ -10601,6 +10605,13 @@ export class AgentManagementService {
 
     const { arguments: toolArgs, sessionId, sessionPath } = entry;
     if (sessionId) {
+      // Approving a durable pending execution is an explicit request to continue this
+      // session, even if its original provider turn has already exited or was stopped.
+      // Clear both in-memory and persisted terminal gates before executing so the
+      // approved result can resume the same native conversation.
+      clearUserCancelledFlag(sessionId);
+      clearFinalizedFlag(sessionId);
+      await clearSessionTerminalState(sessionId, agentId, sessionPath);
       this.reactivateChatTaskAfterApproval(sessionId);
     }
     const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;

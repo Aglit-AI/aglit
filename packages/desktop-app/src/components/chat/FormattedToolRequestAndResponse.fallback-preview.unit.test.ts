@@ -32,4 +32,11 @@ describe('generic tool timeline previews', () => {
     );
     expect(source).toContain('return showResponse ? fallbackResponse : fallbackRequest;');
   });
+
+  it('routes session file creation through the structured write preview', () => {
+    expect(source).toContain("case 'session_write':");
+    expect(source).toContain(
+      "<FileWritePreview filePath={filePath!} content={content || ''} language={language} />"
+    );
+  });
 });

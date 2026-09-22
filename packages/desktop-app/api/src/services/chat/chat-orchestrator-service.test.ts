@@ -263,6 +263,35 @@ describe('chat-orchestrator persisted invocation refresh', () => {
       expect.arrayContaining([expect.objectContaining({ streamId })])
     );
   });
+
+  it('reports a durably completed session as ended while its provider exits', () => {
+    const streamId = `${TEST_STREAM_PREFIX}${Date.now()}-completed`;
+    const sessionId = 'test-orchestrator-completed-session';
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-completed-session-'));
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ terminalReason: 'completed', terminalAt: Date.now() })
+    );
+
+    orchestrator.registerProviderInvocation(
+      streamId,
+      {
+        agentId: 'root-agent',
+        sessionId,
+        sessionPath,
+        startTime: Date.now(),
+        status: 'active',
+      },
+      { persist: false }
+    );
+
+    expect(orchestrator.getActiveProviderInvocations(true)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ streamId, sessionId, status: 'ended' })])
+    );
+
+    orchestrator.unregisterProviderInvocation(streamId, { persist: false });
+    fs.rmSync(sessionPath, { recursive: true, force: true });
+  });
 });
 
 describe('chat-orchestrator duplicate provider ownership', () => {

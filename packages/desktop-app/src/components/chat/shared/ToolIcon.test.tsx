@@ -15,19 +15,19 @@ describe('ToolIcon', () => {
     expect(getByText('G')).toBeTruthy();
   });
 
-  it('uses the shared file glyph instead of an app icon for file tools', () => {
-    const { container } = render(
+  it('prefers the shared semantic glyph for first-party tool families', () => {
+    const { container, queryByText } = render(
       <ToolIcon
         presentation={{
           rawToolName: 'p1_file',
           glyph: null,
-          icon: 'data:image/svg+xml;base64,unused',
+          icon: '👀',
         }}
       />
     );
 
+    expect(queryByText('👀')).toBeNull();
     expect(container.querySelector('.lucide-file')).not.toBeNull();
-    expect(container.querySelector('img')).toBeNull();
   });
 
   it('applies caller density through the canonical glyph path', () => {
@@ -43,17 +43,17 @@ describe('ToolIcon', () => {
     );
   });
 
-  it('normalizes backend presentation data without a caller adapter', () => {
-    const { container } = render(
+  it('uses the semantic glyph with canonical backend presentation data', () => {
+    const { container, queryByText } = render(
       <ToolIcon
         toolPresentation={{
           resolvedToolId: 'p1_file',
-          appIcon: 'data:image/svg+xml;base64,unused',
+          appIcon: '👀',
         }}
       />
     );
 
+    expect(queryByText('👀')).toBeNull();
     expect(container.querySelector('.lucide-file')).not.toBeNull();
-    expect(container.querySelector('img')).toBeNull();
   });
 });
