@@ -2806,7 +2806,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       );
     }
 
-    void this.captureExtensionHtmlSnapshot(sessionId, agentId, resolvedWindowId, tabId);
+    // Do not return an owned tab while the best-effort HTML capture still holds its debugger.
+    // Immediate follow-up actions (especially view) must observe an idle, retained target.
+    await this.captureExtensionHtmlSnapshot(sessionId, agentId, resolvedWindowId, tabId).catch(
+      () => undefined
+    );
 
     return {
       success: true,

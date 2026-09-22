@@ -839,9 +839,14 @@ describe('BrowserAutomationService browser profile session modes', () => {
 
     jest.spyOn(service as any, 'resolveChromeExtensionAllowedOrigins').mockResolvedValue(null);
     jest.spyOn(service as any, 'applyChromeExtensionNetworkPolicy').mockResolvedValue(undefined);
-    jest.spyOn(service as any, 'captureExtensionHtmlSnapshot').mockResolvedValue(undefined);
+    let releaseSnapshot!: () => void;
+    const snapshotFinished = new Promise<void>(resolve => {
+      releaseSnapshot = resolve;
+    });
+    jest.spyOn(service as any, 'captureExtensionHtmlSnapshot').mockReturnValue(snapshotFinished);
 
-    const result = await (
+    let navigationSettled = false;
+    const resultPromise = (
       BrowserAutomationService.prototype as any
     ).navigateWithChromeExtension.call(
       service,
@@ -854,7 +859,14 @@ describe('BrowserAutomationService browser profile session modes', () => {
         timeoutMs: 8000,
       },
       'root-agent'
-    );
+    ).then((result: any) => {
+      navigationSettled = true;
+      return result;
+    });
+    await Promise.resolve();
+    expect(navigationSettled).toBe(false);
+    releaseSnapshot();
+    const result = await resultPromise;
 
     expect(openTab).toHaveBeenCalledWith(
       'https://suno.com/create',
