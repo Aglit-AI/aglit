@@ -207,6 +207,36 @@ describe('ToolsProviderService Integration', () => {
       }
     );
 
+    it('does not skip an already-approved execution when a new user message is queued', async () => {
+      mockFirstParty.getProviderDescriptors.mockResolvedValue([
+        { id: 'p1', displayName: 'First Party', originalId: 'system', type: 'first-party' },
+      ]);
+      mockFirstParty.executeTool.mockResolvedValue({
+        content: [{ type: 'text', text: 'executed' }],
+      });
+      const pendingService = {
+        consumeAllEntries: jest
+          .fn()
+          .mockReturnValueOnce([{ message: 'Did it continue?', source: 'queued_user_message' }])
+          .mockReturnValue([]),
+      };
+      (service as any).pendingUserMessageService = pendingService;
+
+      const result = await service.executeTool(
+        'p1_file',
+        { action: 'view' },
+        {
+          sessionId: 'recipient',
+          agentId: 'root-agent',
+          source: 'mcp_stdio',
+          approvedExecution: true,
+        } as any
+      );
+
+      expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(1);
+      expect(result.content).toEqual([{ type: 'text', text: 'executed' }]);
+    });
+
     it('does not poll unchanged todos or demand redundant views during ordinary tool work', async () => {
       const getSummary = jest.fn().mockResolvedValue({ unresolvedItems: [{ status: 'pending' }] });
       (service as any).sessionTodoService = { getSummary };

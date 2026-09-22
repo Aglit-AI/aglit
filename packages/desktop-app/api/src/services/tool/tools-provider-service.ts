@@ -604,6 +604,7 @@ export class ToolsProviderService {
     if (
       enrichedContext?.sessionId &&
       this.pendingUserMessageService &&
+      enrichedContext.approvedExecution !== true &&
       shouldInjectPendingUserMessages(toolId, args, enrichedContext)
     ) {
       const pendingMessageText = consumeHumanMessages(enrichedContext.sessionId);

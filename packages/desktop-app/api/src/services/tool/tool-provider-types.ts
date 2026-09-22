@@ -51,6 +51,11 @@ export type ProviderTool = MCPTool & {
  * so existing tools can continue to function without modification.
  */
 export type ToolExecutionContext = {
+  /**
+   * The user already approved this exact deferred execution. A later chat message
+   * must be delivered after the tool starts instead of invalidating the approval.
+   */
+  approvedExecution?: boolean;
   employeeTaskDelegation?: import('@aglit-ai/types/employee-task-delegation').EmployeeTaskDelegation;
   /** Unique ID for this specific tool execution */
   id: string;

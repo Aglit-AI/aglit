@@ -10793,6 +10793,7 @@ export class AgentManagementService {
         }
         const executionPromise = toolsProviderService.executeTool(resolvedToolId, cleanedToolArgs, {
           id: toolExecutionId,
+          approvedExecution: true,
           agentId,
           sessionId,
           isRemoteSession: entry.isRemoteSession === true,
