@@ -97,7 +97,9 @@ describe('BrowserProvider action recording target resolution', () => {
     const browserService = {
       getSessionInfo: jest.fn(() => null),
       getSessionForAgent: jest.fn(() => undefined),
+      getSession: jest.fn(() => undefined),
       resolveSessionIdForAgent: jest.fn(() => undefined),
+      generateBrowserId: jest.fn(() => 'generated-browser-window'),
       ...(overrides?.browserService ?? {}),
     } as unknown as BrowserService;
 
@@ -107,7 +109,7 @@ describe('BrowserProvider action recording target resolution', () => {
     } as unknown as BrowserProfileService;
 
     const sessionManager = {
-      getSessionPath: jest.fn(() => tempRoot),
+      getSessionPath: jest.fn(() => os.tmpdir()),
     } as unknown as SessionManager;
 
     const chromeExtensionService = {
@@ -192,6 +194,63 @@ describe('BrowserProvider action recording target resolution', () => {
       recordingName: undefined,
       maxEvents: undefined,
     });
+
+    resolveSpy.mockRestore();
+  });
+
+  it('keeps open and continued tab ownership on the authenticated conversation session', async () => {
+    const ensureSessionForAgent = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('stop-after-open-session-resolution'));
+    const restoreOwnedExtensionTarget = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('stop-after-continuation-restore'));
+    const { provider, resolveSpy } = createProvider({
+      browserService: {
+        ensureSessionForAgent,
+        restoreOwnedExtensionTarget,
+      } as Partial<BrowserService>,
+    });
+    const context = {
+      agentId: 'root-agent',
+      sessionId: 'conversation-session',
+    };
+
+    const openResult = await provider.callTool(
+      'p1_browser',
+      {
+        action: 'open_tab',
+        sessionId: 'stale-browser-local-session',
+        url: 'https://app.aglit.dev/',
+        openInBackground: true,
+      },
+      context
+    );
+    expect(openResult.isError).toBe(true);
+    expect(ensureSessionForAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'conversation-session',
+        agentId: 'root-agent',
+        createNewTab: true,
+      })
+    );
+
+    const continuedResult = await provider.callTool(
+      'p1_browser',
+      {
+        action: 'view',
+        sessionId: 'stale-browser-local-session',
+        tabId: 2001,
+      },
+      context
+    );
+    expect(continuedResult.isError).toBe(true);
+    expect(restoreOwnedExtensionTarget).toHaveBeenCalledWith(
+      'root-agent',
+      'conversation-session',
+      2001,
+      undefined
+    );
 
     resolveSpy.mockRestore();
   });

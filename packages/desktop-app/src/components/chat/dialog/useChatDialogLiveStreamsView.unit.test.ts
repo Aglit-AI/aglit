@@ -2,6 +2,8 @@ jest.mock('../../../api/runtime-api', () => ({
   runtimeAPI: {},
 }));
 
+import fs from 'fs';
+
 import {
   filterPublicStreamsForSession,
   mergeLiveStreamsWithRetainedVisuals,
@@ -76,11 +78,7 @@ describe('mergeLiveStreamsWithRetainedVisuals', () => {
     const transientEndedStream = { ...runningDesktopStream, status: 'ended', frames: [] };
 
     expect(
-      mergeLiveStreamsWithRetainedVisuals(
-        [transientEndedStream],
-        [runningDesktopStream],
-        true
-      )
+      mergeLiveStreamsWithRetainedVisuals([transientEndedStream], [runningDesktopStream], true)
     ).toEqual([runningDesktopStream]);
   });
 
@@ -89,9 +87,26 @@ describe('mergeLiveStreamsWithRetainedVisuals', () => {
   });
 });
 
+describe('browser stream identity', () => {
+  it('consolidates navigation snapshots by stable tab id before URL', () => {
+    const source = fs.readFileSync(require.resolve('./useChatDialogLiveStreamsView'), 'utf8');
+    const tabIdentityIndex = source.indexOf('const tabKey = resolveTabIdentity(stream);');
+    const urlIdentityIndex = source.indexOf(
+      'const browserUrlKey = resolveBrowserUrlIdentity(stream);'
+    );
+
+    expect(tabIdentityIndex).toBeGreaterThan(-1);
+    expect(urlIdentityIndex).toBeGreaterThan(tabIdentityIndex);
+  });
+});
 
 it('includes only authenticated participant sessions in the shared stream rail', () => {
-  const streams = ['manager', 'employee', 'unrelated'].map(sessionId => ({ sessionId, streamId: 'display-1' }) as any);
-  expect(filterPublicStreamsForSession(streams, 'manager', null, ['employee']).map(stream => stream.sessionId))
-    .toEqual(['manager', 'employee']);
+  const streams = ['manager', 'employee', 'unrelated'].map(
+    sessionId => ({ sessionId, streamId: 'display-1' }) as any
+  );
+  expect(
+    filterPublicStreamsForSession(streams, 'manager', null, ['employee']).map(
+      stream => stream.sessionId
+    )
+  ).toEqual(['manager', 'employee']);
 });

@@ -377,13 +377,16 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
         : isBrowserLikeStream(stream)
           ? 'browser'
           : 'app';
-      const browserUrlKey = resolveBrowserUrlIdentity(stream);
-      if (browserUrlKey) {
-        return `browser:url:${browserUrlKey}`;
-      }
+      // A browser tab keeps the same identity while it navigates. Prefer its stable tab id over
+      // URL so loading, intermediate, and final snapshots collapse into one thumbnail instead of
+      // accumulating a new stream card for every navigation state.
       const tabKey = resolveTabIdentity(stream);
       if (tabKey) {
         return `${streamFamily}:tab:${tabKey}`;
+      }
+      const browserUrlKey = resolveBrowserUrlIdentity(stream);
+      if (browserUrlKey) {
+        return `browser:url:${browserUrlKey}`;
       }
       const windowKey = resolveWindowIdentity(stream);
       if (windowKey) {

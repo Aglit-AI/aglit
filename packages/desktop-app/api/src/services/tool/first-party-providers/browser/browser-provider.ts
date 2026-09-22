@@ -935,14 +935,19 @@ export class BrowserProvider {
         typeof toolArgs.sessionId === 'string' && toolArgs.sessionId.trim().length > 0
           ? toolArgs.sessionId.trim()
           : undefined;
-      const explicitBrowserSession = explicitToolSessionId
+      // p1_browser ownership is bound to the authenticated conversation session. A provider
+      // continuation may replay a stale browser-local sessionId, but that routing hint must not
+      // override the caller session that created and persisted the tab.
+      const authoritativeBrowserSessionId =
+        isBrowserActionTool && context.sessionId ? context.sessionId : explicitToolSessionId;
+      const explicitBrowserSession = authoritativeBrowserSessionId
         ? this.browserService.getSessionForAgent(
             context.agentId,
-            explicitToolSessionId,
+            authoritativeBrowserSessionId,
             typeof toolArgs.windowId === 'string' && toolArgs.windowId.trim().length > 0
               ? toolArgs.windowId.trim()
               : undefined
-          ) || this.browserService.getSession(explicitToolSessionId)
+          ) || this.browserService.getSession(authoritativeBrowserSessionId)
         : undefined;
       const requestedWindowId =
         toolArgs.windowId === undefined || toolArgs.windowId === null
@@ -1027,7 +1032,7 @@ export class BrowserProvider {
       ) {
         const restored = await this.browserService.restoreOwnedExtensionTarget(
           context.agentId,
-          explicitToolSessionId ?? context.sessionId,
+          authoritativeBrowserSessionId ?? context.sessionId,
           parsedSuppliedTabId,
           requestedWindowId
         );
@@ -1172,7 +1177,7 @@ export class BrowserProvider {
         !explicitToolSessionId &&
         !windowScopedSessionId;
       const resolvedSessionId =
-        explicitToolSessionId ||
+        authoritativeBrowserSessionId ||
         (hasConcreteConversationSession ? context.sessionId : undefined) ||
         (shouldStartFreshNavigationContext || shouldStartFreshSyntheticBrowserSession
           ? this.browserService.generateSessionId()
