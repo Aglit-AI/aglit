@@ -14,6 +14,20 @@ export type {
   EmployeeCapacityScope,
   EmployeeCapacityRequest,
 };
+export type EmployeeTaskContinuationScope = {
+  version: 1;
+  managerEmployeeId: string;
+  employeeId: string;
+  sourceDeviceId: string;
+  targetDeviceId: string;
+  workspaceId: string;
+  agentId: string;
+  managerSessionId: string;
+  employeeTaskId: string;
+  employeeRunId: string;
+  employeeSessionId: string;
+  requestId: string;
+};
 
 export const MAX_EMPLOYEE_FILE_TRANSFER_BYTES = 1024 * 1024 * 1024;
 export const isEmployeeDelegationId = (value: unknown): value is string =>
@@ -58,6 +72,34 @@ export function parseEmployeeCapacityRequest(value: unknown): EmployeeCapacityRe
   if (scope.version !== 1 || ids.some(key => !isEmployeeDelegationId(scope[key])))
     throw new Error('Invalid employee capacity scope');
   return { method: 'employee/capacity', delegation: scope as unknown as EmployeeCapacityScope };
+}
+export function parseEmployeeTaskContinuationRequest(value: unknown): {
+  method: 'employee/continuation';
+  continuation: EmployeeTaskContinuationScope;
+} {
+  const parsed = exact(value, ['method', 'continuation']);
+  if (parsed.method !== 'employee/continuation')
+    throw new Error('Invalid employee continuation method');
+  const ids = [
+    'managerEmployeeId',
+    'employeeId',
+    'sourceDeviceId',
+    'targetDeviceId',
+    'workspaceId',
+    'agentId',
+    'managerSessionId',
+    'employeeTaskId',
+    'employeeRunId',
+    'employeeSessionId',
+    'requestId',
+  ];
+  const continuation = exact(parsed.continuation, ['version', ...ids]);
+  if (continuation.version !== 1 || ids.some(key => !isEmployeeDelegationId(continuation[key])))
+    throw new Error('Invalid employee continuation scope');
+  return {
+    method: 'employee/continuation',
+    continuation: continuation as unknown as EmployeeTaskContinuationScope,
+  };
 }
 
 export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegation {
@@ -230,7 +272,7 @@ export function parseEmployeeTaskRequest(value: unknown): EmployeeTaskRequest {
 }
 
 export function resolveEmployeeDelegationAssignments(
-  scope: EmployeeTaskDelegation | EmployeeCapacityScope,
+  scope: EmployeeTaskDelegation | EmployeeCapacityScope | EmployeeTaskContinuationScope,
   assignments: readonly EmployeeDeviceAssignment[]
 ) {
   const managers = assignments.filter(entry => entry.employeeId === scope.managerEmployeeId);
@@ -253,7 +295,7 @@ export function resolveEmployeeDelegationAssignments(
 }
 /** Key verification and owner authorization remain in consolidated middleware. */
 export function isEmployeeTaskDelegationAuthorized(
-  scope: EmployeeTaskDelegation | EmployeeCapacityScope,
+  scope: EmployeeTaskDelegation | EmployeeCapacityScope | EmployeeTaskContinuationScope,
   assignments: readonly EmployeeDeviceAssignment[],
   catalog: RegisteredDeviceCatalog
 ): boolean {

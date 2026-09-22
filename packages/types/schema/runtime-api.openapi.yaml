@@ -281,6 +281,30 @@ components:
               description: Only canonical create, run, get, get_run, list_runs, update, resume, pause_until, and continue inputs are accepted; target validates the generated p1_task schema before side effects.
         delegation:
           $ref: '#/components/schemas/EmployeeTaskDelegation'
+    EmployeeTaskContinuationScope:
+      type: object
+      additionalProperties: false
+      required: [version, managerEmployeeId, employeeId, sourceDeviceId, targetDeviceId, workspaceId, agentId, managerSessionId, employeeTaskId, employeeRunId, employeeSessionId, requestId]
+      properties:
+        version: { type: integer, enum: [1] }
+        managerEmployeeId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        employeeId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        sourceDeviceId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        targetDeviceId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        workspaceId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        agentId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        managerSessionId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        employeeTaskId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        employeeRunId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        employeeSessionId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+        requestId: { $ref: '#/components/schemas/EmployeeDelegationId' }
+    EmployeeTaskContinuationRequest:
+      type: object
+      additionalProperties: false
+      required: [method, continuation]
+      properties:
+        method: { type: string, enum: [employee/continuation] }
+        continuation: { $ref: '#/components/schemas/EmployeeTaskContinuationScope' }
     EmployeeFileTransferManifest:
       type: object
       additionalProperties: false

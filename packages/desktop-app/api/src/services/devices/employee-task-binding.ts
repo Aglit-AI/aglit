@@ -1,5 +1,6 @@
 import type { Task } from '@aglit-ai/types';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
+import type { EmployeeTaskContinuationScope } from '@aglit-ai/types/employee-task-delegation';
 import {
   employeeTaskOwnership,
   isEmployeePeerCoordinationAction,
@@ -11,6 +12,29 @@ const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+
+export function isEmployeeContinuationRecoveryMatch(
+  persisted: EmployeeTaskDelegation,
+  continuation: EmployeeTaskContinuationScope,
+  runs: readonly { id: string; sessionId?: string | null }[]
+): boolean {
+  const fields = [
+    'managerEmployeeId',
+    'employeeId',
+    'sourceDeviceId',
+    'targetDeviceId',
+    'workspaceId',
+    'agentId',
+    'employeeTaskId',
+  ] as const;
+  return (
+    fields.every(key => persisted[key] === continuation[key]) &&
+    runs.some(
+      run =>
+        run.id === continuation.employeeRunId && run.sessionId === continuation.employeeSessionId
+    )
+  );
+}
 
 /** Used by consolidated device authentication before admitting any task operation. */
 export function assertEmployeeTaskBinding(

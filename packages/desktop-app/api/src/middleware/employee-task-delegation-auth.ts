@@ -6,6 +6,8 @@ import { container } from 'tsyringe';
 import {
   parseEmployeeTaskRequest,
   parseEmployeeCapacityRequest,
+  parseEmployeeTaskContinuationRequest,
+  parseEmployeeTaskDelegation,
   employeeTaskCreationRequestId,
   decodeEmployeeFileTransferManifestHeader,
   isEmployeeTaskDelegationAuthorized,
@@ -23,16 +25,21 @@ type EmployeeRegistryEntry = {
   deviceIdentity?: { publicKey?: string };
   remoteAccess?: { enabled?: boolean; ownerUserId?: string; registeredByUserId?: string };
 };
-const { normalizeManagedDeviceRegistry } = require('../../../../public-api/src/worker/managed-device-registry-types') as {
-  normalizeManagedDeviceRegistry: (value: unknown) => EmployeeRegistryEntry[];
-};
-const { verifyThirdPartyDeviceRequest } = require('../../../../public-api/src/worker/third-party-api/device-signature-auth') as {
-  verifyThirdPartyDeviceRequest: (input: Record<string, unknown>) => Promise<any>;
-};
+const { normalizeManagedDeviceRegistry } =
+  require('../../../../public-api/src/worker/managed-device-registry-types') as {
+    normalizeManagedDeviceRegistry: (value: unknown) => EmployeeRegistryEntry[];
+  };
+const { verifyThirdPartyDeviceRequest } =
+  require('../../../../public-api/src/worker/third-party-api/device-signature-auth') as {
+    verifyThirdPartyDeviceRequest: (input: Record<string, unknown>) => Promise<any>;
+  };
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TaskService } from '../services/task/task-service';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
-import { assertEmployeeTaskBinding } from '../services/devices/employee-task-binding';
+import {
+  assertEmployeeTaskBinding,
+  isEmployeeContinuationRecoveryMatch,
+} from '../services/devices/employee-task-binding';
 import { authorizeEmployeeFileTransfer } from '../services/asset/employee-file-transfer-scope';
 import { validateGeneratedToolInput } from '../services/tool/tool-input-schema-validation';
 import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity';
@@ -79,12 +86,20 @@ export async function authenticateEmployeeTaskDelegation(
           String(req.headers['x-aglit-employee-file-manifest'] ?? '')
         )
       : null;
+    const continuation =
+      !file && req.body?.method === 'employee/continuation'
+        ? parseEmployeeTaskContinuationRequest(req.body)
+        : null;
     const capacity =
       !file && req.body?.method === 'employee/capacity'
         ? parseEmployeeCapacityRequest(req.body)
         : null;
-    const parsed = file || capacity ? null : parseEmployeeTaskRequest(req.body);
-    const authScope = capacity?.delegation ?? decoded?.manifest.delegation ?? parsed!.delegation;
+    const parsed = file || capacity || continuation ? null : parseEmployeeTaskRequest(req.body);
+    let authScope =
+      continuation?.continuation ??
+      capacity?.delegation ??
+      decoded?.manifest.delegation ??
+      parsed!.delegation;
     const manifest = decoded?.manifest;
     const rawBody = decoded?.rawJson ?? JSON.stringify(req.body);
     const args = parsed?.params.arguments;
@@ -151,7 +166,7 @@ export async function authenticateEmployeeTaskDelegation(
     const assignments = await getManagedWorkspaceDeviceAssignments(storage, authScope.workspaceId);
     const deviceCatalog = normalizeRegisteredDeviceCatalog(catalog);
     const relationship = resolveEmployeeDelegationAssignments(authScope, assignments);
-    const peer = resolveEmployeePeerAssignments(authScope, assignments);
+    const peer = continuation ? null : resolveEmployeePeerAssignments(authScope, assignments);
     const managerAuthorized =
       Boolean(relationship) &&
       isEmployeeTaskDelegationAuthorized(authScope, assignments, deviceCatalog) &&
@@ -167,6 +182,36 @@ export async function authenticateEmployeeTaskDelegation(
       ) &&
       route[1] === peer!.recipient.agentId;
     if (!managerAuthorized && !peerAuthorized) return deny(403, 'Employee relationship denied');
+    if (continuation) {
+      const continuationScope = continuation.continuation;
+      const tasks = container.resolve(TaskService);
+      const task = await tasks.getDelegatedTaskForExecution(continuationScope.employeeTaskId);
+      const metadata = task?.sequence?.tool?.config?.metadata as
+        | Record<string, unknown>
+        | undefined;
+      const persisted = parseEmployeeTaskDelegation(metadata?.employeeTaskDelegation);
+      const runs = await tasks.listTaskRuns(continuationScope.employeeTaskId);
+      if (!task || !isEmployeeContinuationRecoveryMatch(persisted, continuationScope, runs))
+        return deny(403, 'Employee continuation task or run mismatch');
+      const claimsRoot = path.join(storage.userDataPath, 'employee-delegation', 'requests');
+      await fs.mkdir(claimsRoot, { recursive: true });
+      const claimPath = path.join(
+        claimsRoot,
+        hash(JSON.stringify([signed.deviceId, 'continuation', continuationScope])) + '.json'
+      );
+      try {
+        await fs.writeFile(claimPath, JSON.stringify({ receivedAt: new Date().toISOString() }), {
+          flag: 'wx',
+          mode: 0o600,
+        });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST')
+          return deny(409, 'Employee request already consumed');
+        throw error;
+      }
+      res.json({ result: { delegation: persisted } });
+      return true;
+    }
     if (capacity) {
       // Relationship/owner/signature/destination proof above is the full read-only boundary.
       // Claim the request before exposing metadata; never create a synthetic control session.

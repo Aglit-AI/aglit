@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {
   parseEmployeeTaskRequest,
   parseEmployeeCapacityRequest,
+  parseEmployeeTaskContinuationRequest,
   decodeEmployeeFileTransferManifestHeader,
   isEmployeeTaskDelegationAuthorized,
   isEmployeePeerCoordinationAuthorized,
@@ -10,6 +11,7 @@ import {
   resolveEmployeePeerAssignments,
   type EmployeeTaskDelegation,
   type EmployeeCapacityScope,
+  type EmployeeTaskContinuationScope,
 } from '@aglit-ai/types/employee-task-delegation';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import workspaces from '../generated-enterprise-workspaces.json';
@@ -21,8 +23,8 @@ import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signatu
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
 const FILE_ROUTE = /^\/remote-access\/api\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/;
 export type AuthenticatedEmployeeRequest = {
-  delegation: EmployeeTaskDelegation | EmployeeCapacityScope;
-  kind: 'task' | 'file' | 'capacity';
+  delegation: EmployeeTaskDelegation | EmployeeCapacityScope | EmployeeTaskContinuationScope;
+  kind: 'task' | 'file' | 'capacity' | 'continuation';
   targetDeviceId: string;
   rawBody: string;
   byteCount?: number;
@@ -46,10 +48,11 @@ export async function authenticateEmployeeRequest(
   const deny = (status: number, error: string) => Response.json({ error }, { status });
   try {
     if (url.search) return deny(400, 'Employee delegation does not accept query scope');
-    let scope: EmployeeTaskDelegation | EmployeeCapacityScope,
+    let scope: EmployeeTaskDelegation | EmployeeCapacityScope | EmployeeTaskContinuationScope,
       rawBody: string,
       byteCount: number | undefined;
     let capacity = false;
+    let continuation = false;
     let taskAction: string | undefined;
     let actualSourceDeviceId: string, targetDeviceId: string, targetAgentId: string;
     let direction: 'to_employee' | 'to_manager' = 'to_employee';
@@ -78,7 +81,11 @@ export async function authenticateEmployeeRequest(
         rawBody = await request.clone().text();
         const body = JSON.parse(rawBody);
         capacity = body?.method === 'employee/capacity';
-        if (capacity) {
+        continuation = body?.method === 'employee/continuation';
+        if (continuation) {
+          scope = parseEmployeeTaskContinuationRequest(body).continuation;
+          targetAgentId = scope.agentId;
+        } else if (capacity) {
           scope = parseEmployeeCapacityRequest(body).delegation;
           targetAgentId = scope.agentId;
         } else {
@@ -144,7 +151,7 @@ export async function authenticateEmployeeRequest(
       workspace && 'deviceAssignments' in workspace ? (workspace.deviceAssignments ?? []) : [];
     const catalog = normalizeRegisteredDeviceCatalog(devices);
     const relationship = resolveEmployeeDelegationAssignments(scope, assignments);
-    const peer = resolveEmployeePeerAssignments(scope, assignments);
+    const peer = continuation ? null : resolveEmployeePeerAssignments(scope, assignments);
     const managerAuthorized =
       Boolean(relationship) &&
       isEmployeeTaskDelegationAuthorized(scope, assignments, catalog) &&
@@ -171,7 +178,7 @@ export async function authenticateEmployeeRequest(
     if (!claimed) return deny(409, 'Employee request nonce consumed');
     return {
       delegation: scope,
-      kind: file ? 'file' : capacity ? 'capacity' : 'task',
+      kind: file ? 'file' : continuation ? 'continuation' : capacity ? 'capacity' : 'task',
       targetDeviceId,
       rawBody,
       ...(file ? { byteCount } : {}),

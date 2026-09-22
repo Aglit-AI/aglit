@@ -31,6 +31,7 @@ import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tool
 import {
   getManagedWorkspaceDeviceAssignments,
   getManagedWorkspaceAgent,
+  listPackageReferences,
 } from '../workspace/workspace-service';
 import {
   ensureCanonicalManagerTask,
@@ -633,14 +634,39 @@ export async function executeEmployeeTaskOperation(
     );
   }
   const storage = container.resolve(FileStorageManager);
-  const workspace = await resolveWorkspaceScope(storage, {}, context);
-  if (!workspace.workspaceId) {
-    throw new Error('Employee delegation requires the originating company pack');
-  }
   const sourceDeviceId =
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
     process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
     getDeviceId();
+  const workspace = await resolveWorkspaceScope(storage, {}, context);
+  if (!workspace.workspaceId && args.action === 'continue') {
+    const candidates: string[] = [];
+    for (const reference of await listPackageReferences(storage)) {
+      if (!reference.id) continue;
+      try {
+        const entries = await getManagedWorkspaceDeviceAssignments(storage, reference.id);
+        const manager = entries.find(
+          entry =>
+            entry.agentId === context.agentId && entry.primaryLaptopDeviceId === sourceDeviceId
+        );
+        if (
+          manager &&
+          entries.some(
+            entry =>
+              entry.employeeId === args.employee_id &&
+              entry.managerEmployeeId === manager.employeeId
+          )
+        )
+          candidates.push(reference.id);
+      } catch {
+        /* Ignore non-managed package references. */
+      }
+    }
+    if (candidates.length === 1)
+      (workspace as { workspaceId?: string }).workspaceId = candidates[0];
+  }
+  if (!workspace.workspaceId)
+    throw new Error('Employee delegation requires the originating company pack');
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
   const managers = assignments.filter(
     entry => entry.agentId === context.agentId && entry.primaryLaptopDeviceId === sourceDeviceId
@@ -908,7 +934,53 @@ export async function executeEmployeeTaskOperation(
       requestedTaskId,
       employee.employeeId
     );
-    reference = await readEmployeeTaskReference(storage, context.agentId, taskId);
+    try {
+      reference = await readEmployeeTaskReference(storage, context.agentId, taskId);
+    } catch (error) {
+      if (
+        (error as NodeJS.ErrnoException).code !== 'ENOENT' ||
+        args.action !== 'continue' ||
+        typeof args.run_id !== 'string' ||
+        typeof args.session_id !== 'string'
+      )
+        throw error;
+      const recoveryRequestId = randomUUID();
+      const recovery = await signedManagedDeviceRequest({
+        baseUrl: getPublicApiBaseUrl(),
+        path: `/remote-access/api/agents/${encodeURIComponent(employee.agentId)}/tools/execute`,
+        method: 'POST',
+        deviceId: identity.deviceId,
+        privateKey: identity.privateKey,
+        body: {
+          method: 'employee/continuation',
+          continuation: {
+            version: 1,
+            managerEmployeeId: manager.employeeId,
+            employeeId: employee.employeeId,
+            sourceDeviceId,
+            targetDeviceId: employee.primaryLaptopDeviceId,
+            workspaceId: workspace.workspaceId,
+            agentId: employee.agentId,
+            managerSessionId: context.sessionId,
+            employeeTaskId: taskId,
+            employeeRunId: args.run_id,
+            employeeSessionId: args.session_id,
+            requestId: recoveryRequestId,
+          },
+        },
+        timeoutMs: 45000,
+      });
+      const recovered = (recovery.result as { delegation?: EmployeeTaskDelegation } | undefined)
+        ?.delegation;
+      if (!recovered)
+        throw new Error('Employee continuation did not return the immutable delegation');
+      reference = {
+        delegation: recovered,
+        employeeDisplayName: employeeProfile.name,
+        updatedAt: new Date().toISOString(),
+      };
+      await saveEmployeeTaskReference(storage, context.agentId, reference);
+    }
     const scope = reference.delegation;
     if (
       scope.managerEmployeeId !== manager.employeeId ||
