@@ -141,6 +141,7 @@ import {
 import { TaskSlackRelayService } from '../../../task/task-slack-relay-service';
 import { TaskService } from '../../../task/task-service';
 import { TaskWebhookService } from '../../../task/task-webhook-service';
+import { CompletionProofVerifier } from '../../../task/completion-proof-verifier';
 import { SemanticMatchingService } from '../../semantic-matching-service';
 import {
   ProviderTool,
@@ -387,6 +388,7 @@ export class SystemToolsProvider {
 
   // ToolsProviderService for list_tools
   private toolsProviderService?: ToolsProviderService;
+  private readonly completionProofVerifier: CompletionProofVerifier;
   private readonly OPEN_APPS_CACHE_TTL_MS = 10000;
   private cachedWindows: DesktopWindow[] | null = null;
   private cachedWindowsAt = 0;
@@ -456,10 +458,42 @@ export class SystemToolsProvider {
       this.chatHistoryTool
     );
     this.codeTool = new CodeTool();
+    this.completionProofVerifier = new CompletionProofVerifier(
+      this.agentService,
+      () => this.toolsProviderService
+    );
     this.todoTool = new TodoTool(
       this.sessionTodoService,
       this.chatHistoryService,
-      async ({ agentId, sessionId, todoId, todoContent, completionSummary, imageUrl }) => {
+      async ({
+        agentId,
+        sessionId,
+        todoId,
+        todoContent,
+        completionSummary,
+        assetUri,
+        mimeType,
+        thumbnailAssetUri,
+        imageUrl,
+      }) => {
+        const normalizedMimeType = mimeType?.trim().toLowerCase() ?? '';
+        const verdict = await this.completionProofVerifier.verify({
+          kind: 'todo',
+          sourceAgentId: agentId,
+          sourceSessionId: sessionId,
+          itemId: todoId,
+          title: todoContent,
+          completionClaim: completionSummary,
+          ...(normalizedMimeType.startsWith('video/') ? { proofVideoAssetUri: assetUri } : {}),
+          ...(normalizedMimeType.startsWith('image/')
+            ? { proofImageAssetUri: assetUri }
+            : thumbnailAssetUri
+              ? { proofImageAssetUri: thumbnailAssetUri }
+              : {}),
+        });
+        if (verdict.verdict !== 'pass') {
+          return verdict;
+        }
         const agent = await this.agentService.getAgent(agentId).catch(() => null);
         await this.agentService.sendTodoCompletedPushNotification(
           agentId,
@@ -470,6 +504,7 @@ export class SystemToolsProvider {
           completionSummary,
           imageUrl
         );
+        return verdict;
       },
       async ({ agentId, sessionId, todoId, todoContent, cancelledReason, cancelledType }) => {
         const agent = await this.agentService.getAgent(agentId).catch(() => null);

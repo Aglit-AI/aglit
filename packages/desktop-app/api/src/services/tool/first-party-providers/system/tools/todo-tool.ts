@@ -467,6 +467,21 @@ export class TodoTool extends BaseTool {
         );
       }
 
+      const proofVerification = await this.notifyProofBackedTodoCompleted(
+        agentId,
+        sessionId,
+        existingTodo.id,
+        existingTodo.content,
+        trimmedCompletionSummary!,
+        proof.proof
+      );
+      if (proofVerification && proofVerification.verdict !== 'pass') {
+        return this.createErrorResult(
+          `Todo proof was not accepted (${proofVerification.verdict}): ${proofVerification.reason}`,
+          { windowId: 'system' }
+        );
+      }
+
       const updatedItem = await this.todoService.markTodoDone(
         agentId,
         sessionId,
@@ -517,22 +532,8 @@ export class TodoTool extends BaseTool {
         },
       });
 
-      // Completion review is strictly post-commit and post-timeline. If the evidence fails, the
-      // reviewer can now reopen this exact item and its visible user-style follow-up is ordered
-      // after the completion attempt it is reviewing.
-      const proofVerification = await this.notifyProofBackedTodoCompleted(
-        agentId,
-        sessionId,
-        updatedItem.id,
-        updatedItem.content,
-        trimmedCompletionSummary!,
-        proof.proof
-      );
-      const persistedItem = proofVerification
-        ? await this.todoService.getItem(agentId, sessionId, updatedItem.id)
-        : updatedItem;
-      const persistedStatus = persistedItem?.status ?? updatedItem.status;
-      const persistedProof = persistedItem?.proof;
+      const persistedStatus = updatedItem.status;
+      const persistedProof = updatedItem.proof;
       return this.createSuccessResult(
         {
           todoId: updatedItem.id,
@@ -560,9 +561,7 @@ export class TodoTool extends BaseTool {
           proofVerification?.verdict === 'pass'
             ? `Verifier accepted proof: ${proofVerification.reason}`
             : proofVerification
-              ? persistedStatus === 'pending'
-                ? `Todo is pending after review: ${proofVerification.reason}`
-                : `Proof review ${proofVerification.verdict}: ${proofVerification.reason}. Saved todo status: ${persistedStatus}.`
+              ? `Proof review ${proofVerification.verdict}: ${proofVerification.reason}.`
               : undefined,
         ]
           .filter(Boolean)
@@ -598,18 +597,16 @@ export class TodoTool extends BaseTool {
         assetUri: proof.assetUri,
         mimeType: proof.mimeType,
         thumbnailAssetUri: proof.thumbnailAssetUri,
-        imageUrl: this.getNotificationImageUrl(
-          proof.thumbnailAssetUri || proof.framePath,
-          agentId,
-          sessionId
-        ),
+        imageUrl: proof.thumbnailAssetUri || proof.framePath,
       });
       return verdict ?? undefined;
     } catch (error) {
-      // A notification or model-audit failure cannot make a durably completed todo appear to
-      // have failed. The assessment is observational and has no lifecycle authority.
-      console.warn('[TodoTool] Post-completion proof review failed:', error);
-      return undefined;
+      console.warn('[TodoTool] Pre-completion proof review failed:', error);
+      return {
+        verdict: 'error',
+        reason: `Completion proof review failed: ${error instanceof Error ? error.message : String(error)}`,
+        missingEvidence: [],
+      };
     }
   }
 
