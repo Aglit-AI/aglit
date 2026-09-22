@@ -3723,11 +3723,11 @@ async function handleCaptureScreenshot(message) {
   const fromSurface = typeof message?.fromSurface === 'boolean' ? message.fromSurface : false;
   let captureError = 'CDP screenshot returned no image';
 
-  try {
-    const result = await withTabDebuggerActionLock(
-      tab.id,
-      async () => {
-        try {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const result = await withTabDebuggerActionLock(
+        tab.id,
+        async () => {
           remainingBudget();
           return await withDebugger(
             tab.id,
@@ -3746,29 +3746,30 @@ async function handleCaptureScreenshot(message) {
             },
             deadlineAt
           );
-        } catch (error) {
-          // Reset only this failed attachment while its action lane is still held.
-          // Never erase another in-flight operation's count or detach underneath it.
-          if ((debuggerActiveOperationCounts.get(tab.id) || 0) === 0) {
-            clearDebuggerDetachTimer(tab.id);
-            state.attachedTabIds.delete(tab.id);
-            await Promise.race([
-              detachDebugger(tab.id).catch(() => undefined),
-              new Promise(resolve => setTimeout(resolve, 1000)),
-            ]);
-          }
-          throw error;
-        }
-      },
-      remainingBudget()
-    );
-    if (result && result.data) {
-      return { ok: true, dataUrl: `data:image/jpeg;base64,${result.data}` };
+        },
+        remainingBudget()
+      );
+      if (result && result.data) {
+        return { ok: true, dataUrl: `data:image/jpeg;base64,${result.data}` };
+      }
+      captureError = 'CDP screenshot returned no image';
+    } catch (error) {
+      captureError = error?.message || String(error);
     }
-  } catch (error) {
-    captureError = error?.message || String(error);
-    // Fall back to visible tab capture only when explicitly allowed, since it may
-    // require the Chrome window to be focused (and can steal focus from the user).
+
+    if (attempt === 0) {
+      // Cross-document navigation can invalidate Chrome's debugger attachment
+      // before onDetach reaches this service worker. Reset only this retained tab,
+      // then let ensureDebugger reacquire it without activating the tab or window.
+      clearDebuggerDetachTimer(tab.id);
+      state.attachedTabIds.delete(tab.id);
+      await Promise.race([
+        detachDebugger(tab.id).catch(() => undefined),
+        new Promise(resolve =>
+          setTimeout(resolve, Math.min(250, Math.max(1, deadlineAt - Date.now())))
+        ),
+      ]);
+    }
   }
 
   if (!allowFocus) {
