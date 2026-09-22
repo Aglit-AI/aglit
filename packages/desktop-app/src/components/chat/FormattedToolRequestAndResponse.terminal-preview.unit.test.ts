@@ -31,15 +31,16 @@ describe('p1_terminal timeline preview routing', () => {
     expect(source).toContain("case 'p1_terminal': {");
     expect(source).toContain('return renderTerminalPreview();');
     expect(source).toContain('const terminalOutput =');
-    expect(source).toContain('resultTerminalMeta?.lastOutputPreview');
     expect(source).toContain('typedTerminalOutput?.output');
-    expect(source).toContain('extractTypedOutput<Record<string, unknown>>');
+    expect(source).toContain('extractTypedOutput<{ output?: string }>');
+    expect(source).not.toContain('const directCandidates = [');
+    expect(source).not.toContain('const businessText = text.split');
     expect(source).toContain('const executedCommand =');
     expect(source).toContain('executedCommand={executedCommand}');
   });
 
   it('collapses an empty terminal open response in timeline previews', () => {
-    expect(source).toContain("if (action === 'open') return null;");
+    expect(source).toContain("action === 'open' ? null");
     expect(source).toContain("emptyWhenNoContent={isTimelinePreview && action === 'open'}");
     expect(source).toContain('title={toTrimmedString(previewMeta?.displayName) ?? undefined}');
   });

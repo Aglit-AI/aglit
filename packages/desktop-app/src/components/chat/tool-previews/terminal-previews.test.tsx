@@ -151,13 +151,14 @@ describe('TerminalActionTimelinePreview', () => {
         <TerminalActionTimelinePreview
           action="view"
           status="idle"
-          terminalId="terminal-1"
+          terminalLabel="Build terminal"
           isResponse
         />
       );
     });
 
-    expect(host.textContent).toContain('View terminal output · terminal-1');
+    expect(host.textContent).toContain('View terminal output · Build terminal');
+    expect(host.textContent).not.toContain('terminal-1');
     expect(host.textContent).toContain('idle');
     root.unmount();
   });

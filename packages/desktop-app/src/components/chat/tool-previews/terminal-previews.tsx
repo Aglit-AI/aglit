@@ -41,7 +41,7 @@ interface TerminalActionTimelinePreviewProps {
   status?: string | null;
   isError?: boolean;
   isResponse: boolean;
-  terminalId?: string | null;
+  terminalLabel?: string | null;
   sessions?: TerminalSessionPreviewItem[];
 }
 
@@ -65,12 +65,6 @@ export const TerminalSessionListPreview = memo(
                 title={session.name}
               >
                 {session.name}
-              </div>
-              <div
-                className="mt-0.5 truncate font-mono text-[9px] text-neutral-500"
-                title={session.id}
-              >
-                {session.id}
               </div>
             </div>
           ))}
@@ -110,27 +104,27 @@ export const TerminalActionTimelinePreview = memo(
     status,
     isError = false,
     isResponse,
-    terminalId,
+    terminalLabel,
     sessions = [],
   }: TerminalActionTimelinePreviewProps) => {
     const normalizedCommand = command?.trim().replace(/\s+/g, ' ');
     const requestText = normalizedCommand
       ? `$ ${normalizedCommand}`
-      : terminalId
-        ? `${formatTerminalAction(action)} · ${terminalId}`
+      : terminalLabel
+        ? `${formatTerminalAction(action)} · ${terminalLabel}`
         : formatTerminalAction(action);
     const resultText = output?.trim() || status?.trim();
 
     return (
-      <div className="min-w-0 overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-800">
-        <div className="flex items-center gap-1.5 bg-neutral-50 px-2.5 py-1.5">
+      <div className="min-w-0 space-y-1.5 text-neutral-800">
+        <div className="flex items-center gap-1.5">
           <Terminal size={11} className="shrink-0 text-neutral-500" />
           <div className="truncate font-mono text-[10px] leading-4" title={requestText}>
             {requestText}
           </div>
         </div>
         {isResponse ? (
-          <div className="border-t border-neutral-200 px-2.5 py-1.5">
+          <div>
             {action === 'list' ? (
               <div className="flex snap-x gap-1.5 overflow-x-auto pb-0.5">
                 {sessions.map(session => (
@@ -140,12 +134,6 @@ export const TerminalActionTimelinePreview = memo(
                   >
                     <div className="truncate text-[10px] font-medium" title={session.name}>
                       {session.name}
-                    </div>
-                    <div
-                      className="truncate font-mono text-[8px] text-neutral-500"
-                      title={session.id}
-                    >
-                      {session.id}
                     </div>
                   </div>
                 ))}

@@ -1194,59 +1194,14 @@ function FormattedToolRequestAndResponseComponent({
           meta?.latestFrame ??
           meta?.afterFrame ??
           meta?.frame) as VisualFrame | undefined) ?? null;
-      const terminalOutput = (() => {
-        // Opening a terminal returns verbose setup/audit text, not terminal output. The shared
-        // tool shell already presents the action and keeps the structured identifiers available,
-        // so timeline previews should render the compact empty-terminal state instead.
-        if (action === 'open') return null;
-
-        const typedTerminalOutput = extractTypedOutput<Record<string, unknown>>(
-          result,
-          componentPreviewMeta
-        );
-        const directCandidates = [
-          typedTerminalOutput?.output,
-          typedTerminalOutput?.content,
-          typedTerminalOutput?.lastOutputPreview,
-          resultRecord?.output,
-          resultRecord?.content,
-          componentPreviewMeta?.output,
-          componentPreviewMeta?.content,
-          componentPreviewMeta?.lastOutputPreview,
-          terminalMeta?.output,
-          terminalMeta?.content,
-          terminalMeta?.lastOutputPreview,
-          meta?.output,
-          meta?.content,
-          resultTerminalMeta?.output,
-          resultTerminalMeta?.content,
-          resultTerminalMeta?.lastOutputPreview,
-        ];
-        for (const candidate of directCandidates) {
-          if (typeof candidate === 'string' && candidate.trim()) {
-            return candidate;
-          }
-        }
-
-        const contentItems = Array.isArray(resultRecord?.content) ? resultRecord.content : [];
-        for (const item of contentItems) {
-          if (!item || typeof item !== 'object') continue;
-          const text = (item as Record<string, unknown>).text;
-          if (typeof text !== 'string' || !text.trim()) continue;
-          const businessText = text.split(/\n\n\*\*Explore Terminal History\*\*/iu)[0]?.trim();
-          if (!businessText) continue;
-          try {
-            const parsed = JSON.parse(businessText) as Record<string, unknown>;
-            const parsedOutput = parsed.output ?? parsed.content;
-            if (typeof parsedOutput === 'string' && parsedOutput.trim()) {
-              return parsedOutput;
-            }
-          } catch {
-            return businessText;
-          }
-        }
-        return null;
-      })();
+      const typedTerminalOutput = extractTypedOutput<{ output?: string }>(
+        result,
+        componentPreviewMeta
+      );
+      // The structured result is the only terminal-content contract. Transport Markdown is for
+      // the model/audit trail and must never become the user-facing terminal preview body.
+      const terminalOutput =
+        action === 'open' ? null : toTrimmedString(typedTerminalOutput?.output);
       const executedCommand =
         toTrimmedString(args.command) ??
         (action === 'type' ? toTrimmedString(args.text) : null) ??
@@ -1296,6 +1251,9 @@ function FormattedToolRequestAndResponseComponent({
             : 'Terminal',
         };
       });
+      const terminalLabel =
+        terminalSessions.find(session => session.id === terminalWindowId)?.name ??
+        previewStreamLabel;
       const renderTerminalSessionList = () => (
         <TerminalSessionListPreview sessions={terminalSessions} />
       );
@@ -1309,7 +1267,7 @@ function FormattedToolRequestAndResponseComponent({
             action={action}
             command={executedCommand}
             output={terminalOutput}
-            terminalId={terminalWindowId}
+            terminalLabel={terminalLabel}
             sessions={terminalSessions}
             isError={execution.isError}
             isResponse={showResponse}
@@ -2193,6 +2151,25 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return fallbackRequest;
+        case 'stop_session': {
+          const stopResult = extractTypedOutput<{ success?: boolean }>(
+            result,
+            componentPreviewMeta
+          );
+          return (
+            <StandardToolPreview
+              fallbackTitle="Stop Session"
+              summary={
+                showResponse
+                  ? stopResult?.success === false || execution.isError
+                    ? 'Unable to stop session.'
+                    : 'Session stopped.'
+                  : 'Stopping session.'
+              }
+              isError={showResponse && (stopResult?.success === false || execution.isError)}
+            />
+          );
+        }
         default:
           return showResponse ? fallbackResponse : fallbackRequest;
       }

@@ -10,6 +10,10 @@ $defs:
         type: string
         const: stop_session
         description: Action to perform.
+        x_aglit_ai_action_presentation:
+          stop_session:
+            actionLabel: Stop Session
+            resolvedToolId: p1_system
       sessionId:
         type: string
         description: Session ID to stop.

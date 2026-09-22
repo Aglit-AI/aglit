@@ -132,7 +132,6 @@ function ToolDetailDialogComponent({
   resolveAssetUrl,
   sessionId = null,
   initialTab,
-  forceFormattedTabsReady = false,
   renderInline = false,
   allowBackgroundInteraction = false,
 }: ToolDetailDialogProps): React.ReactElement | null {
@@ -142,13 +141,6 @@ function ToolDetailDialogComponent({
     () => initialTab ?? (execution?.result != null ? 'response' : 'request')
   );
   const [viewMode, setViewMode] = useState<'formatted' | 'curl' | 'stream'>('formatted');
-  const [formattedTabsReady, setFormattedTabsReady] = useState<{
-    request: boolean;
-    response: boolean;
-  }>({
-    request: forceFormattedTabsReady,
-    response: forceFormattedTabsReady,
-  });
 
   // Determine if we're showing an approval or a completed execution
   const isApprovalMode = Boolean(
@@ -300,13 +292,13 @@ function ToolDetailDialogComponent({
   // afterFrame: state after tool executed (for Response tab)
   const { beforeFrame, afterFrame } = useMemo(() => {
     // Check result._meta first (where tool execution interceptor stores frames)
-    const resultMeta = execution?.result?._meta as Record<string, any> | undefined;
+    const resultMeta = detailExecution?.result?._meta as Record<string, any> | undefined;
     // Also check execution-level _meta
-    const execMeta = (execution as Record<string, any> | undefined)?._meta as
+    const execMeta = (detailExecution as Record<string, any> | undefined)?._meta as
       | Record<string, any>
       | undefined;
     // Check execution.metadata as well
-    const execMetadata = execution?.metadata as Record<string, any> | undefined;
+    const execMetadata = detailExecution?.metadata as Record<string, any> | undefined;
     // Check pendingApproval tool metadata
     const approvalTool = pendingApproval?.tool as Record<string, any> | undefined;
     const approvalMeta = approvalTool?._meta as Record<string, any> | undefined;
@@ -373,7 +365,7 @@ function ToolDetailDialogComponent({
     }
 
     return { beforeFrame: before, afterFrame: after };
-  }, [execution, pendingApproval]);
+  }, [detailExecution, pendingApproval]);
 
   const previewExecutionArgs =
     previewExecution?.arguments && typeof previewExecution.arguments === 'object'
@@ -410,8 +402,12 @@ function ToolDetailDialogComponent({
     if (afterFrame?.path) {
       return resolveAssetUrl ? resolveAssetUrl(afterFrame.path) : afterFrame.path;
     }
+    if (streamPreview?.frameSrc) return streamPreview.frameSrc;
+    if (beforeFrame?.path) {
+      return resolveAssetUrl ? resolveAssetUrl(beforeFrame.path) : beforeFrame.path;
+    }
     return null;
-  }, [afterFrame?.path, resolveAssetUrl]);
+  }, [afterFrame?.path, beforeFrame?.path, streamPreview?.frameSrc, resolveAssetUrl]);
 
   const detailHasMeaningfulRequestContent = detailExecution
     ? hasMeaningfulFormattedRequest(detailExecution)
@@ -556,36 +552,6 @@ function ToolDetailDialogComponent({
     }
     onReject?.();
   };
-
-  useEffect(() => {
-    if (
-      !formattedTabsReady.request &&
-      activeTab === 'request' &&
-      viewMode === 'formatted' &&
-      detailHasRenderableRequestContent &&
-      detailExecution
-    ) {
-      setFormattedTabsReady(prev => ({ ...prev, request: true }));
-    }
-  }, [
-    formattedTabsReady.request,
-    activeTab,
-    viewMode,
-    detailHasRenderableRequestContent,
-    detailExecution,
-  ]);
-
-  useEffect(() => {
-    if (
-      !formattedTabsReady.response &&
-      activeTab === 'response' &&
-      viewMode === 'formatted' &&
-      showFormattedResponse &&
-      responseExecution
-    ) {
-      setFormattedTabsReady(prev => ({ ...prev, response: true }));
-    }
-  }, [formattedTabsReady.response, activeTab, viewMode, showFormattedResponse, responseExecution]);
 
   useEffect(() => {
     if (!allowStreamPreview && viewMode === 'stream') {
@@ -867,19 +833,13 @@ function ToolDetailDialogComponent({
                             args={detailToolArguments}
                             reason={proposalReason ?? fallbackToolReason}
                           />
-                        ) : detailHasRenderableRequestContent &&
-                          detailExecution &&
-                          formattedTabsReady.request ? (
+                        ) : detailHasRenderableRequestContent && detailExecution ? (
                           <FormattedToolRequestAndResponse
                             execution={detailExecution}
                             showResponse={false}
                             sessionId={derivedSessionId}
                             showApprovalFallback={isApprovalMode}
                           />
-                        ) : detailHasRenderableRequestContent && detailExecution ? (
-                          <div className="text-[10px] text-neutral-500">
-                            {t('common.toolDetail.preparingPreview')}
-                          </div>
                         ) : detailHasArguments ? (
                           developerModeEnabled ? (
                             <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-2 font-mono text-[10px] leading-relaxed text-neutral-700">
@@ -929,18 +889,12 @@ function ToolDetailDialogComponent({
                           <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-2 font-mono text-[10px] leading-relaxed text-neutral-700">
                             {memoizedResultJson ?? '{}'}
                           </pre>
-                        ) : showFormattedResponse &&
-                          responseExecution &&
-                          formattedTabsReady.response ? (
+                        ) : showFormattedResponse && responseExecution ? (
                           <FormattedToolRequestAndResponse
                             execution={responseExecution}
                             showResponse={true}
                             sessionId={derivedSessionId}
                           />
-                        ) : showFormattedResponse && responseExecution ? (
-                          <div className="text-[10px] text-neutral-500">
-                            {t('common.toolDetail.preparingPreview')}
-                          </div>
                         ) : (
                           <ResultContent
                             execution={responseExecution ?? execution}
