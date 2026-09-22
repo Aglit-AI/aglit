@@ -487,7 +487,7 @@ export class TodoTool extends BaseTool {
         trimmedCompletionSummary!,
         proof.proof
       );
-      if (proofVerification && proofVerification.verdict !== 'pass') {
+      if (proofVerification.verdict !== 'pass') {
         return this.createErrorResult(
           `Todo proof was not accepted (${proofVerification.verdict}): ${proofVerification.reason}`,
           { windowId: 'system' }
@@ -594,9 +594,13 @@ export class TodoTool extends BaseTool {
     todoContent: string,
     completionSummary: string,
     proof: SessionTodoProof & { assetUri: string }
-  ): Promise<CompletionProofVerdict | undefined> {
+  ): Promise<CompletionProofVerdict> {
     if (!this.notifyTodoCompleted) {
-      return;
+      return {
+        verdict: 'error',
+        reason: 'Completion proof review is unavailable.',
+        missingEvidence: [],
+      };
     }
 
     try {
@@ -611,7 +615,11 @@ export class TodoTool extends BaseTool {
         thumbnailAssetUri: proof.thumbnailAssetUri,
         imageUrl: proof.thumbnailAssetUri || proof.framePath,
       });
-      return verdict ?? undefined;
+      return verdict ?? {
+        verdict: 'error',
+        reason: 'Completion proof review returned no verdict.',
+        missingEvidence: [],
+      };
     } catch (error) {
       console.warn('[TodoTool] Pre-completion proof review failed:', error);
       return {

@@ -12,10 +12,7 @@ import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-ser
 import { getDeviceId } from '../remote/remote-access-service';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
-
-const sameRelationship = (a: EmployeeTaskDelegation, b: EmployeeTaskDelegation): boolean =>
-  Boolean(a && b) && (['version', 'managerEmployeeId', 'employeeId', 'sourceDeviceId', 'targetDeviceId',
-    'workspaceId', 'agentId', 'originSessionId', 'employeeTaskId'] as const).every(key => a[key] === b[key]);
+import { isAuthorizedManagerReturnDestination, sameEmployeeTransferRelationship } from './employee-file-transfer-authorization';
 
 export async function validateEmployeeTransferDestination(
   storage: FileStorageManager, manifest: EmployeeFileTransferManifest
@@ -30,13 +27,26 @@ export async function validateEmployeeTransferDestination(
   if (manifest.direction === 'to_employee') {
     const metadata = task.sequence?.tool?.config?.metadata as Record<string, unknown> | undefined;
     if (task.id !== manifest.delegation.employeeTaskId ||
-      !sameRelationship(metadata?.employeeTaskDelegation as EmployeeTaskDelegation, manifest.delegation)) {
+      !sameEmployeeTransferRelationship(metadata?.employeeTaskDelegation as EmployeeTaskDelegation, manifest.delegation)) {
       throw new Error('Receiving employee task delegation mismatch');
     }
   } else {
     const reference = await readEmployeeTaskReference(storage, manifest.targetAgentId, manifest.delegation.employeeTaskId);
-    if (reference.parentTaskId !== task.id || manifest.targetSessionId !== manifest.delegation.originSessionId ||
-      !sameRelationship(reference.delegation, manifest.delegation)) throw new Error('Receiving manager relationship mismatch');
+    const assignments = await getManagedWorkspaceDeviceAssignments(storage, manifest.delegation.workspaceId);
+    const managers = assignments.filter(assignment => assignment.employeeId === manifest.delegation.managerEmployeeId);
+    const receivingDeviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+      process.env.AGLIT_MANAGED_DEVICE_ID?.trim() || getDeviceId();
+    if (managers.length !== 1 || !isAuthorizedManagerReturnDestination({
+      manifest,
+      parentTaskId: task.id,
+      sessionTaskId: sessionTask?.id,
+      referenceParentTaskId: reference.parentTaskId,
+      referenceDelegation: reference.delegation,
+      managerEmployeeId: managers[0].employeeId,
+      managerAgentId: managers[0].agentId,
+      managerDeviceId: managers[0].primaryLaptopDeviceId,
+      receivingDeviceId,
+    })) throw new Error('Receiving manager relationship mismatch');
   }
   const sessionRoot = getAgentSessionPath(storage, manifest.targetAgentId, manifest.targetSessionId);
   const config = JSON.parse(await fs.readFile(path.join(sessionRoot, 'session-config.json'), 'utf8'));
@@ -80,7 +90,6 @@ export async function resolveEmployeeTransferSource(args: Record<string, unknown
     if (!delegation || typeof metadata?.originParentTaskId !== 'string') throw new Error('Persisted employee delegation required');
     targetTaskId = metadata.originParentTaskId;
     direction = 'to_manager';
-    if (args.target_session_id !== delegation.originSessionId) throw new Error('Report artifacts must return to the originating manager session');
   } else throw new Error('Only the direct manager/report relationship may transfer task files');
   const manager = direction === 'to_employee' ? sender : recipient;
   const report = direction === 'to_employee' ? recipient : sender;
