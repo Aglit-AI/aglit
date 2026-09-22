@@ -2676,6 +2676,15 @@ export class SystemToolsProvider {
         console.log(
           `ðŸ›‘ [SystemTools] Autopilot disabled after respond_to_user for session ${context.sessionId}`
         );
+
+        const release = await releaseProviderInvocationsForSession(context.sessionId, {
+          reason: 'respond_to_user completed',
+        });
+        if (!release.success) {
+          console.warn(
+            `[SystemTools] Failed to release completed provider session ${context.sessionId}: ${release.errors.join('; ')}`
+          );
+        }
       }
 
       let sessionConfigForNotifications: SessionConfigPayload | null = null;

@@ -48,6 +48,10 @@ const chatOrchestrator = require('../../../chat/chat-orchestrator-service') as {
     streamId: string
   ) => { status?: string; awaitingUserMessage?: boolean } | undefined;
   unregisterProviderInvocation: (streamId: string, options?: { persist?: boolean }) => void;
+  releaseProviderInvocationsForSession: (
+    sessionId: string,
+    options?: { reason?: string }
+  ) => Promise<{ success: boolean; errors: string[] }>;
   addSessionEventSubscriber: (
     sessionId: string,
     subscriber: (event: Record<string, unknown>) => void
@@ -1589,6 +1593,9 @@ describe('SystemToolsProvider approval gating', () => {
     const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
 
     const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    const releaseProviderInvocations = jest
+      .spyOn(chatOrchestrator, 'releaseProviderInvocationsForSession')
+      .mockResolvedValue({ success: true, errors: [] });
     try {
       fs.mkdirSync(sessionDir, { recursive: true });
       fs.writeFileSync(
@@ -1629,6 +1636,10 @@ describe('SystemToolsProvider approval gating', () => {
       expect(sessionConfig.terminalReason).toBe('completed');
       expect(registerUserInputRequest).not.toHaveBeenCalled();
       expect(waitForApprovalResolution).not.toHaveBeenCalled();
+      expect(releaseProviderInvocations).toHaveBeenCalledTimes(1);
+      expect(releaseProviderInvocations).toHaveBeenCalledWith(sessionId, {
+        reason: 'respond_to_user completed',
+      });
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -2129,6 +2140,9 @@ describe('SystemToolsProvider approval gating', () => {
   );
 
   it('blocks respond_to_user when unresolved todos are still active and hints request_clarification', async () => {
+    const releaseProviderInvocations = jest
+      .spyOn(chatOrchestrator, 'releaseProviderInvocationsForSession')
+      .mockResolvedValue({ success: true, errors: [] });
     const checkCanFinalize = jest.fn().mockResolvedValue({
       canFinalize: false,
       error: 'Cannot finalize with active todos.',
@@ -2176,6 +2190,7 @@ describe('SystemToolsProvider approval gating', () => {
     expect(message).toContain('The following todos are still active.');
     expect(message).toContain('request_clarification');
     expect(checkCanFinalize).toHaveBeenCalledWith('agent-blocked-1', 'session-blocked-1');
+    expect(releaseProviderInvocations).not.toHaveBeenCalled();
   });
 
   it('suppresses request_clarification while the same session has a pending approval', async () => {
