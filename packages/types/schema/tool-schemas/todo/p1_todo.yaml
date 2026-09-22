@@ -37,7 +37,7 @@ $defs:
           - no_longer_needed
           - error
           - other
-        description: 'Type of cancellation. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_user_input to pause and ask the user.'
+        description: 'Type of cancellation. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_clarification to pause and ask the user.'
       cancelledReason:
         type: string
         description: Reason for cancellation.
@@ -156,7 +156,7 @@ $defs:
           - no_longer_needed
           - error
           - other
-        description: 'Cancellation type. Use only when cancelling instead of completing. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_user_input to pause and ask the user.'
+        description: 'Cancellation type. Use only when cancelling instead of completing. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_clarification to pause and ask the user.'
       cancelledReason:
         type: string
         description: Required when cancelledType is set.
@@ -207,18 +207,31 @@ $defs:
       success:
         type: boolean
         description: Operation success status.
-      todos:
-        type: array
-        items:
-          $ref: '#/$defs/TodoItem'
-        description: The newly created todo items.
-      count:
+      addedCount:
         type: integer
         description: Number of todos added.
+      addedItems:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            content:
+              type: string
+          required:
+            - id
+            - content
+          additionalProperties: false
+        description: Minimal identities of the newly created todo items.
+      summary:
+        $ref: '#/$defs/TodoViewOutput/properties/summary'
     required:
       - action
       - success
-      - todos
+      - addedCount
+      - addedItems
+      - summary
     additionalProperties: false
   TodoMarkDoneOutput:
     type: object
@@ -230,15 +243,49 @@ $defs:
       success:
         type: boolean
         description: Operation success status.
-      todo:
-        $ref: '#/$defs/TodoItem'
-        description: The updated todo item.
-      message:
+      todoId:
         type: string
-        description: Status message.
+      content:
+        type: string
+      completionSummary:
+        type: string
+      proof:
+        $ref: '#/$defs/TodoItem/properties/proof'
+      proofVerification:
+        type: object
+        properties:
+          verdict:
+            type: string
+            enum:
+              - pass
+              - inconclusive
+              - reject
+              - error
+          reason:
+            type: string
+          missingEvidence:
+            type: array
+            items:
+              type: string
+          verifierSessionId:
+            type: string
+        required:
+          - verdict
+          - reason
+          - missingEvidence
+        additionalProperties: false
+      status:
+        type: string
+      cancelledType:
+        type: string
+      cancelledReason:
+        type: string
     required:
       - action
       - success
+      - todoId
+      - content
+      - status
     additionalProperties: false
   TodoViewOutput:
     type: object

@@ -474,7 +474,6 @@ export class SystemToolsProvider {
         assetUri,
         mimeType,
         thumbnailAssetUri,
-        imageUrl,
       }) => {
         const normalizedMimeType = mimeType?.trim().toLowerCase() ?? '';
         const verdict = await this.completionProofVerifier.verify({
@@ -491,19 +490,6 @@ export class SystemToolsProvider {
               ? { proofImageAssetUri: thumbnailAssetUri }
               : {}),
         });
-        if (verdict.verdict !== 'pass') {
-          return verdict;
-        }
-        const agent = await this.agentService.getAgent(agentId).catch(() => null);
-        await this.agentService.sendTodoCompletedPushNotification(
-          agentId,
-          agent?.name || agentId,
-          sessionId,
-          todoId,
-          todoContent,
-          completionSummary,
-          imageUrl
-        );
         return verdict;
       },
       async ({ agentId, sessionId, todoId, todoContent, cancelledReason, cancelledType }) => {
@@ -516,6 +502,18 @@ export class SystemToolsProvider {
           todoContent,
           cancelledReason,
           cancelledType
+        );
+      },
+      async ({ agentId, sessionId, todoId, todoContent, completionSummary, imageUrl }) => {
+        const agent = await this.agentService.getAgent(agentId).catch(() => null);
+        await this.agentService.sendTodoCompletedPushNotification(
+          agentId,
+          agent?.name || agentId,
+          sessionId,
+          todoId,
+          todoContent,
+          completionSummary,
+          imageUrl
         );
       }
     );

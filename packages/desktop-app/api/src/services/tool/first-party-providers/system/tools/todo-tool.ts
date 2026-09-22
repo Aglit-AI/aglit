@@ -29,7 +29,7 @@ type ProofResolutionResult =
   | { proof: SessionTodoProof & { assetUri: string }; error?: undefined }
   | { proof: null; error?: string };
 
-type TodoCompletedNotifier = (details: {
+type TodoCompletionDetails = {
   agentId: string;
   sessionId: string;
   todoId: string;
@@ -39,7 +39,10 @@ type TodoCompletedNotifier = (details: {
   mimeType?: string;
   thumbnailAssetUri?: string;
   imageUrl?: string;
-}) => Promise<CompletionProofVerdict | void>;
+};
+
+type TodoProofReviewer = (details: TodoCompletionDetails) => Promise<CompletionProofVerdict | void>;
+type TodoCompletedNotifier = (details: TodoCompletionDetails) => Promise<void>;
 
 type TodoCancelledNotifier = (details: {
   agentId: string;
@@ -121,14 +124,9 @@ const pickFirstNonEmptyString = (...values: unknown[]): string | undefined => {
 };
 
 const normalizeTodoAddItem = (item: unknown): string | null => {
-  if (typeof item === 'string') {
-    const trimmed = item.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }
-
-  const record = asRecord(item);
-  const text = pickFirstNonEmptyString(record?.content, record?.text, record?.title, record?.step);
-  return text ?? null;
+  if (typeof item !== 'string') return null;
+  const trimmed = item.trim();
+  return trimmed.length > 0 ? trimmed : null;
 };
 
 // Exhaustive check helper
@@ -144,8 +142,9 @@ export class TodoTool extends BaseTool {
   constructor(
     private todoService: SessionTodoService,
     private chatHistoryService: ChatHistoryService,
-    private notifyTodoCompleted?: TodoCompletedNotifier,
-    private notifyTodoCancelled?: TodoCancelledNotifier
+    private reviewTodoCompletionProof?: TodoProofReviewer,
+    private notifyTodoCancelled?: TodoCancelledNotifier,
+    private notifyTodoCompleted?: TodoCompletedNotifier
   ) {
     super();
   }
@@ -217,12 +216,9 @@ export class TodoTool extends BaseTool {
       .filter((item): item is string => typeof item === 'string' && item.length > 0);
 
     if (validItems.length === 0) {
-      return this.createErrorResult(
-        'No valid todo items provided. Use strings or objects with text/content.',
-        {
-          windowId: 'system',
-        }
-      );
+      return this.createErrorResult('No valid todo items provided. Use non-empty strings.', {
+        windowId: 'system',
+      });
     }
 
     try {
@@ -525,23 +521,46 @@ export class TodoTool extends BaseTool {
         ...(proof.proof.mimeType ? { proofMimeType: proof.proof.mimeType } : {}),
         ...(proofImagePath ? { proofImagePath } : {}),
       };
-      deliverAssistantTimelineMessage({
+      try {
+        deliverAssistantTimelineMessage({
+          agentId,
+          sessionId,
+          content: `✅ ${updatedItem.content}\n${trimmedCompletionSummary!}`,
+          source: 'todo_completed',
+          metadata: {
+            todoId: updatedItem.id,
+            todoContent: updatedItem.content,
+            completionSummary: trimmedCompletionSummary!,
+            completedTodoProofItems: [completedTodoProofItem],
+          },
+          proof: {
+            assetUri: proof.proof.assetUri,
+            mimeType: proof.proof.mimeType,
+            thumbnailAssetUri: proofImagePath,
+            caption: updatedItem.content,
+          },
+        });
+      } catch (timelineError) {
+        await this.todoService.reopenTodo(
+          agentId,
+          sessionId,
+          updatedItem.id,
+          'Completion timeline delivery failed before notification.',
+          updatedItem.completedAt
+        );
+        throw timelineError;
+      }
+
+      await this.notifyTodoCompleted?.({
         agentId,
         sessionId,
-        content: `✅ ${updatedItem.content}\n${trimmedCompletionSummary!}`,
-        source: 'todo_completed',
-        metadata: {
-          todoId: updatedItem.id,
-          todoContent: updatedItem.content,
-          completionSummary: trimmedCompletionSummary!,
-          completedTodoProofItems: [completedTodoProofItem],
-        },
-        proof: {
-          assetUri: proof.proof.assetUri,
-          mimeType: proof.proof.mimeType,
-          thumbnailAssetUri: proofImagePath,
-          caption: updatedItem.content,
-        },
+        todoId: updatedItem.id,
+        todoContent: updatedItem.content,
+        completionSummary: trimmedCompletionSummary!,
+        assetUri: proof.proof.assetUri,
+        mimeType: proof.proof.mimeType,
+        thumbnailAssetUri: proof.proof.thumbnailAssetUri,
+        imageUrl: proofImagePath,
       });
 
       const persistedStatus = updatedItem.status;
@@ -595,7 +614,7 @@ export class TodoTool extends BaseTool {
     completionSummary: string,
     proof: SessionTodoProof & { assetUri: string }
   ): Promise<CompletionProofVerdict> {
-    if (!this.notifyTodoCompleted) {
+    if (!this.reviewTodoCompletionProof) {
       return {
         verdict: 'error',
         reason: 'Completion proof review is unavailable.',
@@ -604,7 +623,7 @@ export class TodoTool extends BaseTool {
     }
 
     try {
-      const verdict = await this.notifyTodoCompleted({
+      const verdict = await this.reviewTodoCompletionProof({
         agentId,
         sessionId,
         todoId,
@@ -615,11 +634,13 @@ export class TodoTool extends BaseTool {
         thumbnailAssetUri: proof.thumbnailAssetUri,
         imageUrl: proof.thumbnailAssetUri || proof.framePath,
       });
-      return verdict ?? {
-        verdict: 'error',
-        reason: 'Completion proof review returned no verdict.',
-        missingEvidence: [],
-      };
+      return (
+        verdict ?? {
+          verdict: 'error',
+          reason: 'Completion proof review returned no verdict.',
+          missingEvidence: [],
+        }
+      );
     } catch (error) {
       console.warn('[TodoTool] Pre-completion proof review failed:', error);
       return {
@@ -961,8 +982,7 @@ export class TodoTool extends BaseTool {
           return (
             !execution.isError &&
             isProofProducer &&
-            status !== 'executing' &&
-            status !== 'pending' &&
+            status === 'completed' &&
             (this.valueContainsAssetUri(execution.result, assetUri) ||
               this.valueContainsAssetUri(execution.metadata, assetUri) ||
               this.valueContainsAssetUri(fullToolData?.response, assetUri))
@@ -971,7 +991,7 @@ export class TodoTool extends BaseTool {
         .sort(
           (left, right) => new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime()
         )[0];
-      if (!proofExecution && process.env.NODE_ENV !== 'test') {
+      if (!proofExecution) {
         return {
           proof: null,
           error:

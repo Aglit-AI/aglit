@@ -2536,7 +2536,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             ? trackedSessionTabId
             : undefined;
     const shouldOpenInDedicatedWindow = false;
-    const canFallbackToNewWindow = false;
+    const allowExistingTabTakeover = false;
     const shouldOpenInNewTab =
       shouldOpenInDedicatedWindow || options.openInNewTab === true || targetTabId === undefined;
 
@@ -2578,11 +2578,15 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const openErrorText = (opened.error || '').toLowerCase();
       const noCurrentWindowError =
         openErrorText.includes('no current window') || openErrorText.includes('current window');
-      if (!opened.success && noCurrentWindowError && canFallbackToNewWindow) {
-        console.warn(
-          '⚠️ [BrowserAutomationService] openTab reported "No current window"; retrying with newWindow=true'
-        );
-        opened = await openTab(true);
+      if (!opened.success && noCurrentWindowError && openInBackground) {
+        return {
+          success: false,
+          sessionId,
+          error:
+            'No safe background Chrome window is available. Open an extension-bearing Chrome window and retry; foreground activation and window bootstrap are disabled.',
+          url,
+          title: '',
+        };
       }
       if (!opened.success) {
         console.warn(
@@ -2612,7 +2616,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       }
       const reusedExistingTab = preExistingTabIds.has(tabId);
       if (reusedExistingTab) {
-        if (!canFallbackToNewWindow) {
+        if (!allowExistingTabTakeover) {
           console.warn(
             `⚠️ [BrowserAutomationService] openTab reused existing tab ${tabId} and fallback is disallowed; refusing tab takeover`
           );

@@ -844,6 +844,53 @@ describe('BrowserAutomationService browser profile session modes', () => {
     );
   });
 
+  it('returns structured unavailable when background openTab reports no current window', async () => {
+    const service = createService();
+    const openTab = jest.fn().mockResolvedValue({ success: false, error: 'No current window' });
+    const listTabs = jest.fn().mockResolvedValue([
+      {
+        id: 1555,
+        index: 1,
+        url: 'https://www.google.com/',
+        title: 'Google',
+        active: true,
+        windowId: 17,
+      },
+    ]);
+    service.chromeExtensionService = { openTab, listTabs };
+
+    jest.spyOn(service as any, 'resolveChromeExtensionAllowedOrigins').mockResolvedValue(null);
+
+    const result = await (
+      BrowserAutomationService.prototype as any
+    ).navigateWithChromeExtension.call(
+      service,
+      'session-1',
+      'web-auto-cold-background-session-1',
+      'https://app.aglit.dev/',
+      { openInNewTab: true, openInBackground: true, timeoutMs: 8000 },
+      'root-agent'
+    );
+
+    expect(openTab).toHaveBeenCalledTimes(1);
+    expect(openTab).toHaveBeenCalledWith(
+      'https://app.aglit.dev/',
+      expect.objectContaining({
+        active: false,
+        windowId: 17,
+        allowWindowBootstrap: false,
+      })
+    );
+    expect(openTab.mock.calls[0]?.[1]).not.toHaveProperty('newWindow');
+    expect(result).toEqual(
+      expect.objectContaining({
+        success: false,
+        error: expect.stringContaining('No safe background Chrome window is available'),
+      })
+    );
+    expect(service.extensionSessions.get('session-1')).toBeUndefined();
+  });
+
   it('fails new-tab Chrome extension navigation when openTab does not return a tab id', async () => {
     const service = createService();
     const openTab = jest.fn().mockResolvedValue({ success: true });
