@@ -128,6 +128,7 @@ import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-na
 import { ROOT_AGENT_ID } from './system/root-agent';
 import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution';
 import { addGlobalSkillsToAgent } from '../skills/global-skills-service';
+import { shouldRequireRuntimeToolApproval } from './approval-runtime-policy';
 import {
   buildApprovalRejectionFollowUpMessage,
   buildApprovalRejectionFollowUpResult,
@@ -5322,14 +5323,18 @@ export class AgentManagementService {
           }
         }
       }
-      const requiresRuntimeApproval =
-        !getAuthenticatedEmployeeTaskDelegation(req) &&
-        requiresApproval &&
-        enableDesktopApprovals &&
-        !sessionAutoApprove &&
-        !userInitiated &&
-        !hiddenToolCallRequested &&
-        !executeToolsChildCall;
+      // Delegation authenticates who may operate the employee task; it must not
+      // authorize consequential tool actions on the requester's behalf. Explicit
+      // high-risk approval requests still publish a native approval card and wait.
+      const requiresRuntimeApproval = shouldRequireRuntimeToolApproval({
+        authenticatedEmployeeTaskDelegation: Boolean(getAuthenticatedEmployeeTaskDelegation(req)),
+        requiresApproval,
+        enableDesktopApprovals,
+        sessionAutoApprove,
+        userInitiated,
+        hiddenToolCallRequested,
+        executeToolsChildCall,
+      });
       let approvalStatusForMetadata: 'pending' | 'approved' | 'rejected' | 'not_required' =
         requiresRuntimeApproval ? 'pending' : 'not_required';
       const approvalBypassReason:
@@ -6400,6 +6405,12 @@ export class AgentManagementService {
             : typeof remoteUserAccessToken === 'string' && remoteUserAccessToken.trim().length > 0
               ? remoteUserAccessToken.trim()
               : undefined;
+        const authenticatedSenderEmail =
+          typeof (req as any).remoteUser?.email === 'string'
+            ? (req as any).remoteUser.email.trim()
+            : typeof (req as any).userEmail === 'string'
+              ? (req as any).userEmail.trim()
+              : '';
         const executionContext = {
           employeeTaskDelegation: getAuthenticatedEmployeeTaskDelegation(req),
           id: toolExecutionId,
@@ -6428,6 +6439,11 @@ export class AgentManagementService {
           hiddenFromConversation: hideToolExecutionFromConversation,
           metadata: {
             ..._meta,
+            // Sender attribution is trusted request-boundary data. Always overwrite any
+            // client-supplied metadata so callers cannot impersonate another participant.
+            remoteAuth: authenticatedSenderEmail
+              ? { userEmail: authenticatedSenderEmail }
+              : undefined,
             hiddenFromConversation: hideToolExecutionFromConversation,
             userInitiated,
           },
