@@ -7179,7 +7179,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           >
             <div className="flex min-w-0 max-w-full items-center justify-start gap-2">
               <div className="flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
-                {props.additionalStreamPreview}
                 {visibleCollapsedStreams.map(stream => {
                   const previewSessionId = stream.sessionId ?? sessionIdForStreams ?? null;
                   if (!previewSessionId) return null;
@@ -7221,6 +7220,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     />
                   );
                 })}
+                {props.additionalStreamPreview}
               </div>
             </div>
           </div>

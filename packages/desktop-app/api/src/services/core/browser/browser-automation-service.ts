@@ -638,7 +638,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
     return {
       appId,
-      appName: brandedWebsiteName ?? this.getExtensionAppName(browserType),
+      appName: this.getExtensionAppName(browserType),
       appIcon: normalizedStandardFaviconUrl || websiteIdentity?.faviconUrl || fallbackAppIcon,
       tabName: normalizedPageTitle || undefined,
       windowName:
@@ -5012,7 +5012,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const frames: VisualFrame[] = [
       {
         type: 'visual',
-        path: this.toSharedPath(screenshotPath) ?? screenshotPath,
+        path:
+          this.toSessionAssetUri(screenshotPath) ??
+          this.toSharedPath(screenshotPath) ??
+          screenshotPath,
         timestamp,
       },
     ];

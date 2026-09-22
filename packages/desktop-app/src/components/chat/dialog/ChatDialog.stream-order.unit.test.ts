@@ -1,0 +1,14 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const chatDialogSource = fs.readFileSync(path.resolve(__dirname, './ChatDialog.tsx'), 'utf8');
+
+describe('ChatDialog collapsed stream order', () => {
+  it('renders the injected desktop preview after normal stream thumbnails', () => {
+    const mappedStreamsIndex = chatDialogSource.indexOf('{visibleCollapsedStreams.map(stream => {');
+    const injectedDesktopIndex = chatDialogSource.lastIndexOf('{props.additionalStreamPreview}');
+
+    expect(mappedStreamsIndex).toBeGreaterThanOrEqual(0);
+    expect(injectedDesktopIndex).toBeGreaterThan(mappedStreamsIndex);
+  });
+});

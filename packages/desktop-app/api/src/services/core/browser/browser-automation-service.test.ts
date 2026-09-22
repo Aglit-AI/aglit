@@ -184,7 +184,7 @@ describe('BrowserAutomationService live stream presentation', () => {
       'agent-1',
       'session-1',
       expect.objectContaining({
-        appName: 'ChatGPT',
+        appName: 'Google Chrome',
         appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fchatgpt.com',
         tabName: 'ChatGPT',
         url: 'https://chatgpt.com/c/example',
@@ -195,7 +195,7 @@ describe('BrowserAutomationService live stream presentation', () => {
     expect(persistStreamSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({
         snapshot: expect.objectContaining({
-          appName: 'ChatGPT',
+          appName: 'Google Chrome',
           appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fchatgpt.com',
           tabName: 'ChatGPT',
           url: 'https://chatgpt.com/c/example',
@@ -252,7 +252,7 @@ describe('BrowserAutomationService live stream presentation', () => {
       'agent-2',
       'session-2',
       expect.objectContaining({
-        appName: 'OpenAI',
+        appName: 'Google Chrome',
         appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fopenai.com',
         tabName: 'OpenAI',
         url: 'https://openai.com/index/hello',
@@ -263,7 +263,7 @@ describe('BrowserAutomationService live stream presentation', () => {
     expect(persistStreamSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({
         snapshot: expect.objectContaining({
-          appName: 'OpenAI',
+          appName: 'Google Chrome',
           appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fopenai.com',
           tabName: 'OpenAI',
           url: 'https://openai.com/index/hello',
@@ -272,6 +272,59 @@ describe('BrowserAutomationService live stream presentation', () => {
         }),
       })
     );
+  });
+
+  it('publishes explicit browser view frames with their scoped session asset URI', async () => {
+    const service = createService();
+    service.extensionSessions.set('session-3', {
+      agentId: 'agent-3',
+      sessionId: 'session-3',
+      windowId: '17',
+      browserType: 'chrome',
+      tabId: 2003,
+      browserWindowId: 17,
+    });
+    service.windowManagementServiceRef = {
+      getAppIconBase64: jest.fn().mockResolvedValue('data:image/png;base64,chrome-icon'),
+    };
+    service.toSessionAssetUri = jest
+      .fn()
+      .mockReturnValue('/session-assets/agent-3/session-3/browsers/17/screenshots/view.png');
+    service.toSharedPath = jest.fn().mockReturnValue('~/.aglit-ai/legacy-view.png');
+
+    const publishEvent = jest.fn().mockResolvedValue(undefined);
+    const persistStreamSnapshot = jest.fn().mockResolvedValue(undefined);
+    jest.spyOn(container, 'resolve').mockReturnValue({
+      getStreamState: jest.fn().mockReturnValue({}),
+      publishEvent,
+      persistStreamSnapshot,
+    } as any);
+
+    await service.publishBrowserViewFrame({
+      sessionId: 'session-3',
+      agentId: 'agent-3',
+      windowId: '17',
+      tabId: 2003,
+      screenshotPath: '/tmp/view.png',
+      pageUrl: 'https://app.aglit.dev/',
+      pageTitle: 'Aglit',
+    });
+
+    expect(publishEvent).toHaveBeenCalledWith(
+      'agent-3',
+      'session-3',
+      expect.objectContaining({
+        appName: 'Google Chrome',
+        tabName: 'Aglit',
+        frames: [
+          expect.objectContaining({
+            path: '/session-assets/agent-3/session-3/browsers/17/screenshots/view.png',
+          }),
+        ],
+      }),
+      { forceFrameBroadcast: true }
+    );
+    expect(service.toSharedPath).not.toHaveBeenCalled();
   });
 });
 
