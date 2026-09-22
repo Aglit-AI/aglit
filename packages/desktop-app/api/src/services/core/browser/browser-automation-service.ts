@@ -5490,7 +5490,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         extensionSession?.browserType !== 'safari' &&
         typeof extensionTabId === 'number' &&
         !result.success &&
-        /CDP screenshot failed/i.test(result.error || '')
+        (/CDP screenshot failed/i.test(result.error || '') ||
+          BrowserAutomationService.CAPTURE_CONTENTION_PATTERN.test(result.error || ''))
       ) {
         const retainedTab = (await this.chromeExtensionService.listTabs().catch(() => [])).some(
           tab => tab.id === extensionTabId

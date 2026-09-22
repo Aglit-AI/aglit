@@ -52,3 +52,58 @@ test('a late Chrome callback is harmless after the connection deadline', async (
   await assert.rejects(attachDebugger(7, 10), /Debugger attach timed out after 10ms/);
   assert.doesNotThrow(() => callback());
 });
+
+test('reset drops an idle stale action lock instead of queueing behind it', async () => {
+  const resetStart = source.indexOf('async function handleResetDebugger(');
+  const resetEnd = source.indexOf('\nasync function handleCaptureScreenshot(', resetStart);
+  const staleLock = new Promise(() => {});
+  const debuggerActionLocks = new Map([[42, staleLock]]);
+  const fileInputOperationLocks = new Map([[42, staleLock]]);
+  const attachedTabIds = new Set([42]);
+  const detached = [];
+  const context = vm.createContext({
+    Number,
+    debuggerActiveOperationCounts: new Map(),
+    debuggerConnectionPromises: new Map(),
+    debuggerActionLocks,
+    fileInputOperationLocks,
+    clearDebuggerDetachTimer() {},
+    state: { attachedTabIds },
+    async detachDebugger(tabId) {
+      detached.push(tabId);
+    },
+  });
+  vm.runInContext(source.slice(resetStart, resetEnd), context);
+
+  const resetResult = await context.handleResetDebugger({ tabId: 42 });
+  assert.equal(resetResult.ok, true);
+  assert.equal(resetResult.tabId, 42);
+  assert.equal(debuggerActionLocks.has(42), false);
+  assert.equal(fileInputOperationLocks.has(42), false);
+  assert.equal(attachedTabIds.has(42), false);
+  assert.deepEqual(detached, [42]);
+});
+
+test('reset refuses to interrupt an active debugger command', async () => {
+  const resetStart = source.indexOf('async function handleResetDebugger(');
+  const resetEnd = source.indexOf('\nasync function handleCaptureScreenshot(', resetStart);
+  const debuggerActionLocks = new Map([[42, Promise.resolve()]]);
+  const context = vm.createContext({
+    Number,
+    debuggerActiveOperationCounts: new Map([[42, 1]]),
+    debuggerConnectionPromises: new Map(),
+    debuggerActionLocks,
+    fileInputOperationLocks: new Map(),
+    clearDebuggerDetachTimer() {},
+    state: { attachedTabIds: new Set([42]) },
+    async detachDebugger() {
+      throw new Error('must not detach');
+    },
+  });
+  vm.runInContext(source.slice(resetStart, resetEnd), context);
+
+  const resetResult = await context.handleResetDebugger({ tabId: 42 });
+  assert.equal(resetResult.ok, false);
+  assert.equal(resetResult.error, 'The target tab still has an active debugger operation.');
+  assert.equal(debuggerActionLocks.has(42), true);
+});

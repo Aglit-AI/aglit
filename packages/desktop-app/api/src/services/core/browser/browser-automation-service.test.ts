@@ -158,6 +158,48 @@ describe('BrowserAutomationService live stream presentation', () => {
     }
   });
 
+  it('clears post-navigation contention and keeps consecutive views on the same tab', async () => {
+    const service = createService();
+    service.trackExtensionSession('session-1', 'agent-1', '17', 'chrome', undefined, 42, 17);
+    service.buildExtensionControllerMetadataForSession = jest.fn().mockResolvedValue({});
+    service.chromeExtensionService = {
+      listTabs: jest
+        .fn()
+        .mockResolvedValue([
+          { id: 42, windowId: 17, active: false, url: 'https://example.com/new' },
+        ]),
+      captureScreenshot: jest
+        .fn()
+        .mockResolvedValueOnce({
+          success: false,
+          error:
+            'Screenshot skipped because the target tab is busy with another debugger operation.',
+        })
+        .mockResolvedValue({ success: true, dataUrl: 'data:image/png;base64,AA==' }),
+      resetDebugger: jest.fn().mockResolvedValue({ success: true, tabId: 42 }),
+    };
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-navigation-contention-'));
+    const firstPath = path.join(tempDir, 'first.png');
+    const secondPath = path.join(tempDir, 'second.png');
+
+    try {
+      await expect(
+        service.screenshot('session-1', firstPath, { tabId: 42, allowFocus: false })
+      ).resolves.toEqual({ success: true, screenshotPath: firstPath, format: 'png' });
+      await expect(
+        service.screenshot('session-1', secondPath, { tabId: 42, allowFocus: false })
+      ).resolves.toEqual({ success: true, screenshotPath: secondPath, format: 'png' });
+      expect(service.chromeExtensionService.resetDebugger).toHaveBeenCalledTimes(1);
+      expect(service.chromeExtensionService.resetDebugger).toHaveBeenCalledWith(42);
+      expect(service.chromeExtensionService.captureScreenshot).toHaveBeenCalledTimes(3);
+      for (const call of service.chromeExtensionService.captureScreenshot.mock.calls) {
+        expect(call[0]).toEqual(expect.objectContaining({ tabId: 42, allowFocus: false }));
+      }
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it('does not capture another tab when an explicit screenshot target closes during capture', async () => {
     const service = createService();
     service.extensionSessions.set('session-1', {

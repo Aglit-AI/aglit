@@ -3667,19 +3667,23 @@ async function handleResetDebugger(message) {
   if (!Number.isInteger(tabId)) {
     return { ok: false, error: 'A concrete tabId is required to reset debugger ownership.' };
   }
-  return withTabDebuggerActionLock(
-    tabId,
-    async () => {
-      if ((debuggerActiveOperationCounts.get(tabId) || 0) > 0) {
-        return { ok: false, error: 'The target tab still has an active debugger operation.' };
-      }
-      clearDebuggerDetachTimer(tabId);
-      state.attachedTabIds.delete(tabId);
-      await detachDebugger(tabId).catch(() => undefined);
-      return { ok: true, tabId };
-    },
-    2000
-  );
+  if (
+    (debuggerActiveOperationCounts.get(tabId) || 0) > 0 ||
+    debuggerConnectionPromises.has(tabId)
+  ) {
+    return { ok: false, error: 'The target tab still has an active debugger operation.' };
+  }
+
+  // Do not enqueue reset behind the same action lock we are repairing. A caller can time out
+  // while waiting for an earlier debugger action, leaving the per-tab lock tail unresolved even
+  // though no debugger command is active. Dropping only this idle tab's stale lock records lets
+  // the next exact-target capture reacquire the debugger without activating another tab/window.
+  debuggerActionLocks.delete(tabId);
+  fileInputOperationLocks.delete(tabId);
+  clearDebuggerDetachTimer(tabId);
+  state.attachedTabIds.delete(tabId);
+  await detachDebugger(tabId).catch(() => undefined);
+  return { ok: true, tabId };
 }
 
 async function handleCaptureScreenshot(message) {
