@@ -4,6 +4,7 @@ import { create } from 'zustand';
 
 import {
   createToolPresentation,
+  getToolActionInputSchema,
   type SessionPausedAction,
   type ToolExecutionRecord,
   type ToolPresentation,
@@ -49,6 +50,28 @@ const normalizeOptionalString = (value: unknown): string | null => {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+};
+
+const resolveCanonicalSchemaActionLabel = (toolName: string, args: unknown): string | null => {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    return null;
+  }
+  const action = normalizeOptionalString((args as Record<string, unknown>).action);
+  if (!action) {
+    return null;
+  }
+  const schema = getToolActionInputSchema(toolName, action) as
+    | {
+        properties?: {
+          action?: {
+            x_aglit_ai_action_presentation?: Record<string, { actionLabel?: unknown }>;
+          };
+        };
+      }
+    | undefined;
+  return normalizeOptionalString(
+    schema?.properties?.action?.x_aglit_ai_action_presentation?.[action]?.actionLabel
+  );
 };
 
 /**
@@ -133,13 +156,24 @@ export const resolveToolPresentationModel = ({
   );
   const rawToolName = presentation.resolvedToolId.trim();
   const displayName = presentation.displayName.trim();
-  const operationLabel = normalizeOptionalString(presentation.actionLabel);
+  const persistedActionLabel = normalizeOptionalString(presentation.actionLabel);
   const icon = normalizeOptionalString(presentation.appIcon);
-  const actionTitle = operationLabel ?? displayName;
   const approvalRequest = pendingApproval ? resolvePendingApprovalRequest(pendingApproval) : null;
   const reason = pendingApproval
     ? resolvePendingToolReason(pendingApproval)
     : resolveToolReason(normalizedExecution);
+  const canonicalSchemaActionLabel = resolveCanonicalSchemaActionLabel(
+    rawToolName,
+    normalizedExecution.arguments
+  );
+  const operationLabel =
+    persistedActionLabel &&
+    reason &&
+    persistedActionLabel.toLowerCase() === reason.trim().toLowerCase() &&
+    canonicalSchemaActionLabel
+      ? canonicalSchemaActionLabel
+      : persistedActionLabel;
+  const actionTitle = operationLabel ?? displayName;
 
   return {
     execution: normalizedExecution,

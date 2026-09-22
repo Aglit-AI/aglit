@@ -109,6 +109,26 @@ describe('resolveToolPresentationModel', () => {
     expect(model.actionTitle).toBe('legacy_tool');
   });
 
+  it('repairs a legacy action label that duplicated the tool reason', () => {
+    const model = resolveToolPresentationModel({
+      execution: execution({
+        toolName: 'p1_file',
+        toolId: 'p1_file',
+        arguments: { action: 'view' },
+        presentation: {
+          resolvedToolId: 'p1_file',
+          displayName: 'File',
+          actionLabel: 'Canonical reason',
+          appIcon: null,
+          appId: null,
+        },
+      }),
+    });
+
+    expect(model.operationLabel).toBe('Read File');
+    expect(model.actionTitle).toBe('Read File');
+  });
+
   it('adapts a persisted pending approval that predates required presentation metadata', () => {
     const built = buildExecutionFromPendingApprovalModel({
       id: 'approval-without-presentation',

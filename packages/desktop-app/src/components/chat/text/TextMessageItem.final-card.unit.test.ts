@@ -3,6 +3,14 @@ import path from 'node:path';
 
 describe('assistant final response card presentation', () => {
   const source = fs.readFileSync(path.join(__dirname, 'TextMessageItem.tsx'), 'utf8');
+  const newChatSource = fs.readFileSync(
+    path.join(__dirname, '../../../pages/NewChatPage.tsx'),
+    'utf8'
+  );
+  const chatDialogSource = fs.readFileSync(
+    path.join(__dirname, '../dialog/ChatDialog.tsx'),
+    'utf8'
+  );
   const timelinePreviewContextSource = fs.readFileSync(
     path.join(__dirname, '../tool-previews/TimelineToolPreviewContext.tsx'),
     'utf8'
@@ -71,6 +79,15 @@ describe('assistant final response card presentation', () => {
     expect(source).toMatch(/renderKind === 'image'[\s\S]*?<ExpandableSecureImage/);
     expect(source).toMatch(/renderKind === 'video'[\s\S]*?<ExpandableSecureVideo/);
     expect(source).toContain('data-prevent-assistant-dialog');
+  });
+
+  it('keeps optimistic attachment previews valid after the composer revokes its object URL', () => {
+    expect(newChatSource).toContain('localUri: `data:${mimeType};base64,${base64}`');
+    expect(
+      chatDialogSource.match(/localUri: `data:\$\{mimeType\};base64,\$\{base64\}`/g)
+    ).toHaveLength(2);
+    expect(newChatSource).not.toContain('localUri: attachment.previewUrl ?? undefined');
+    expect(chatDialogSource).not.toContain('localUri: pendingAttachment.previewUrl ?? undefined');
   });
 
   it('suppresses a duplicate markdown player for the same completed proof asset', () => {

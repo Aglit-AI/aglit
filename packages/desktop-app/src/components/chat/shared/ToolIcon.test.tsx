@@ -15,7 +15,7 @@ describe('ToolIcon', () => {
     expect(getByText('G')).toBeTruthy();
   });
 
-  it('prefers the shared semantic glyph for first-party tool families', () => {
+  it('prefers the backend presentation icon over a semantic fallback glyph', () => {
     const { container, queryByText } = render(
       <ToolIcon
         presentation={{
@@ -26,8 +26,8 @@ describe('ToolIcon', () => {
       />
     );
 
-    expect(queryByText('👀')).toBeNull();
-    expect(container.querySelector('.lucide-file')).not.toBeNull();
+    expect(queryByText('👀')).not.toBeNull();
+    expect(container.querySelector('.lucide-file')).toBeNull();
   });
 
   it('applies caller density through the canonical glyph path', () => {
@@ -43,7 +43,7 @@ describe('ToolIcon', () => {
     );
   });
 
-  it('uses the semantic glyph with canonical backend presentation data', () => {
+  it('uses the canonical backend app icon before the semantic fallback', () => {
     const { container, queryByText } = render(
       <ToolIcon
         toolPresentation={{
@@ -53,8 +53,8 @@ describe('ToolIcon', () => {
       />
     );
 
-    expect(queryByText('👀')).toBeNull();
-    expect(container.querySelector('.lucide-file')).not.toBeNull();
+    expect(queryByText('👀')).not.toBeNull();
+    expect(container.querySelector('.lucide-file')).toBeNull();
   });
 
   it('enforces a dark semantic glyph with an inline color contract', () => {
@@ -69,11 +69,11 @@ describe('ToolIcon', () => {
     expect(container.querySelector('.lucide-file')).toHaveStyle({ color: '#0a0a0a' });
   });
 
-  it('enforces a dark image icon independently of utility CSS', () => {
+  it('preserves the original colors of image icons in dark-tone pills', () => {
     const { container } = render(
       <ToolIcon presentation={{ glyph: null, icon: '/icons/file.svg' }} tone="dark" />
     );
 
-    expect(container.querySelector('img')).toHaveStyle({ filter: 'brightness(0)' });
+    expect(container.querySelector('img')).not.toHaveStyle({ filter: 'brightness(0)' });
   });
 });

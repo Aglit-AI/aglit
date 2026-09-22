@@ -6,7 +6,6 @@ interface ToolPillIconProps {
   className?: string;
   fallback?: React.ReactNode;
   forceWhite?: boolean;
-  forceBlack?: boolean;
 }
 
 const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -92,7 +91,6 @@ export const ToolPillIcon = memo(function ToolPillIcon({
   className = '',
   fallback = null,
   forceWhite = false,
-  forceBlack = false,
 }: ToolPillIconProps) {
   const [didFail, setDidFail] = useState(false);
   const safeSrc = resolveToolPillIconSrc(src);
@@ -140,7 +138,6 @@ export const ToolPillIcon = memo(function ToolPillIcon({
       onError={() => {
         setDidFail(true);
       }}
-      style={forceBlack ? { filter: 'brightness(0)' } : undefined}
     />
   );
 

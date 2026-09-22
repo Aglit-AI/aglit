@@ -218,7 +218,7 @@ describe('ToolDetailDialog', () => {
     await cleanup();
   });
 
-  it('shows the action display name on request and response tabs without repeating it as the description', async () => {
+  it('keeps request and response tab names free of tool metadata', async () => {
     const execution = {
       toolName: 'p1_system',
       displayName: 'System',
@@ -232,7 +232,8 @@ describe('ToolDetailDialog', () => {
     const request = await renderDialog(
       <ToolDetailDialog execution={execution} initialTab="request" onClose={jest.fn()} />
     );
-    expect(request.host.textContent).toContain(
+    expect(request.host.textContent).toContain('common.toolDetail.tabs.request');
+    expect(request.host.textContent).not.toContain(
       'common.toolDetail.tabs.request · Read Device Metadata'
     );
     await request.cleanup();
@@ -240,7 +241,8 @@ describe('ToolDetailDialog', () => {
     const response = await renderDialog(
       <ToolDetailDialog execution={execution} initialTab="response" onClose={jest.fn()} />
     );
-    expect(response.host.textContent).toContain(
+    expect(response.host.textContent).toContain('common.toolDetail.tabs.response');
+    expect(response.host.textContent).not.toContain(
       'common.toolDetail.tabs.response · Read Device Metadata'
     );
     await response.cleanup();

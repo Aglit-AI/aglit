@@ -878,6 +878,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     jest.spyOn(service, 'getExpectedManagedExtensionId').mockReturnValue('expected-id');
     jest.spyOn(service, 'ensureSharedSecret').mockReturnValue('fixture-authorization');
     let returnedId: string | undefined = 'wrong-id';
+    let returnedVersion: string | undefined;
     const requests: Array<{ type: string; authenticated: boolean }> = [];
     const server = http.createServer((req: any, res: any) => {
       let body = '';
@@ -889,7 +890,14 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
           type: JSON.parse(body).type,
           authenticated: Object.values(req.headers).includes('fixture-authorization'),
         });
-        res.end(JSON.stringify({ ok: true, message: 'pong', extensionId: returnedId }));
+        res.end(
+          JSON.stringify({
+            ok: true,
+            message: 'pong',
+            extensionId: returnedId,
+            extensionVersion: returnedVersion,
+          })
+        );
       });
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -898,9 +906,12 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
       expect(await service.isNativeHostPortConnected(port)).toBe(false);
       returnedId = undefined;
       expect(await service.isNativeHostPortConnected(port)).toBe(false);
+      returnedVersion = '1.2.34';
+      expect(await service.isNativeHostPortConnected(port)).toBe(true);
+      returnedVersion = undefined;
       returnedId = 'expected-id';
       expect(await service.isNativeHostPortConnected(port)).toBe(true);
-      expect(requests).toEqual(Array(3).fill({ type: 'status', authenticated: true }));
+      expect(requests).toEqual(Array(4).fill({ type: 'status', authenticated: true }));
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }

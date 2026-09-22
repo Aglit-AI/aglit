@@ -596,8 +596,6 @@ function ToolDetailDialogComponent({
   }, [activeTab, hasRequestTab, hasResult]);
 
   // Tabs for Request/Response with view mode toggle integrated
-  const detailActionLabel =
-    detailPresentation.operationLabel ?? detailPresentation.actionTitle ?? null;
   const tabBar = (
     <div className="flex items-center justify-between border-b border-neutral-200 px-3">
       {/* Tabs */}
@@ -613,7 +611,6 @@ function ToolDetailDialogComponent({
             }`}
           >
             {t('common.toolDetail.tabs.request')}
-            {detailActionLabel ? ` · ${detailActionLabel}` : ''}
           </button>
         )}
         {hasResult && (
@@ -627,7 +624,6 @@ function ToolDetailDialogComponent({
             }`}
           >
             {t('common.toolDetail.tabs.response')}
-            {detailActionLabel ? ` · ${detailActionLabel}` : ''}
           </button>
         )}
       </div>

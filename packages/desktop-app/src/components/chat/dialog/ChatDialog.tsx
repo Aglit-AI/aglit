@@ -6300,16 +6300,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           summonAttachments = await Promise.all(
             pendingAttachments.map(async pendingAttachment => {
               const base64 = await readAttachmentAsBase64(pendingAttachment.file);
+              const mimeType =
+                pendingAttachment.mimeType ||
+                pendingAttachment.file.type ||
+                'application/octet-stream';
               return {
                 ...pendingAttachment,
                 name: pendingAttachment.name || pendingAttachment.file.name || 'attachment',
-                mimeType:
-                  pendingAttachment.mimeType ||
-                  pendingAttachment.file.type ||
-                  'application/octet-stream',
+                mimeType,
                 size: pendingAttachment.size ?? pendingAttachment.file.size,
                 base64,
-                localUri: pendingAttachment.previewUrl ?? undefined,
+                localUri: `data:${mimeType};base64,${base64}`,
               };
             })
           );
@@ -6498,14 +6499,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const attachmentPayloads: AttachmentPayload[] = [];
       for (const pendingAttachment of pendingAttachments) {
         const base64 = await readAttachmentAsBase64(pendingAttachment.file);
+        const mimeType =
+          pendingAttachment.mimeType || pendingAttachment.file.type || 'application/octet-stream';
         const primaryAttachmentPayload: AttachmentPayload = {
           ...pendingAttachment,
           name: pendingAttachment.name || pendingAttachment.file.name || 'attachment',
-          mimeType:
-            pendingAttachment.mimeType || pendingAttachment.file.type || 'application/octet-stream',
+          mimeType,
           size: pendingAttachment.size ?? pendingAttachment.file.size,
           base64,
-          localUri: pendingAttachment.previewUrl ?? undefined,
+          localUri: `data:${mimeType};base64,${base64}`,
         };
         attachmentPayloads.push(primaryAttachmentPayload);
 

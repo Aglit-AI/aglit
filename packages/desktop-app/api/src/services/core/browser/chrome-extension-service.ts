@@ -1517,9 +1517,7 @@ export class ChromeExtensionService {
     // spawning or focusing Chrome merely because the cached availability check went stale.
     this.extensionAvailable = true;
     this.lastCheckTime = Date.now();
-    console.log(
-      `✅ [ChromeExtensionService] Reusing connected native host port ${connectedPort}`
-    );
+    console.log(`✅ [ChromeExtensionService] Reusing connected native host port ${connectedPort}`);
     return true;
   }
 
@@ -2531,11 +2529,21 @@ export class ChromeExtensionService {
                 ok?: boolean;
                 message?: string;
                 extensionId?: string;
+                extensionVersion?: string;
               };
+              // Older signed/store extension builds predate the extensionId status field. The
+              // request is still authenticated with the per-install secret, and Chrome only
+              // launches this native host for an origin in the manifest allowlist, so a
+              // non-empty version is sufficient legacy identity evidence. Newer builds that do
+              // report an ID must continue to match exactly.
+              const hasTrustedLegacyIdentity =
+                parsed.extensionId === undefined &&
+                typeof parsed.extensionVersion === 'string' &&
+                parsed.extensionVersion.trim().length > 0;
               resolve(
                 parsed.ok === true &&
                   (expectedExtensionId !== undefined
-                    ? parsed.extensionId === expectedExtensionId
+                    ? parsed.extensionId === expectedExtensionId || hasTrustedLegacyIdentity
                     : parsed.message === 'pong')
               );
             } catch {

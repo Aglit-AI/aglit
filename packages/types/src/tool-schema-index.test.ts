@@ -40,3 +40,11 @@ test('shared runtime contracts preserve action-specific requirements', () => {
     assert.deepEqual(branch, getToolActionInputSchema(id, action));
   }
 });
+
+test('file view exposes the canonical Read File action label', () => {
+  const schema = getToolActionInputSchema('p1_file', 'view') as any;
+  assert.equal(
+    schema.properties?.action?.x_aglit_ai_action_presentation?.view?.actionLabel,
+    'Read File'
+  );
+});

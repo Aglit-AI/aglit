@@ -4602,13 +4602,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const buildAttachmentPayloadFromPending = React.useCallback(
     async (attachment: PendingAttachmentState): Promise<AttachmentPayload> => {
       const base64 = await useAttachmentStore.getState().readAttachmentAsBase64(attachment.file);
+      const mimeType = attachment.mimeType || attachment.file.type || 'application/octet-stream';
       return {
         ...attachment,
         name: attachment.name || attachment.file.name || 'attachment',
-        mimeType: attachment.mimeType || attachment.file.type || 'application/octet-stream',
+        mimeType,
         size: attachment.size ?? attachment.file.size,
         base64,
-        localUri: attachment.previewUrl ?? undefined,
+        // The attachment store revokes previewUrl as soon as the composer clears. Keep the
+        // optimistic timeline preview alive until the uploaded session asset replaces it.
+        localUri: `data:${mimeType};base64,${base64}`,
       };
     },
     []

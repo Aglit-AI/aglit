@@ -7,7 +7,7 @@ $defs:
         const: view
         x_aglit_ai_action_presentation:
           view:
-            actionLabel: View
+            actionLabel: Read File
             resolvedToolId: p1_file
             appIcon: 👀
       file_path:
