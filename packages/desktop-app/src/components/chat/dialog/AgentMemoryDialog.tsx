@@ -133,7 +133,6 @@ function TabHeader({
 
 export type AgentMemoryTab =
   | 'overview'
-  | 'team'
   | 'memory'
   | 'skills'
   | 'equipment'
@@ -297,7 +296,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [teamEnergy, setTeamEnergy] = useState<TeamEnergySummary | null>(null);
-  const [teamEnergyError, setTeamEnergyError] = useState<string | null>(null);
+  const [, setTeamEnergyError] = useState<string | null>(null);
   const [learningProposals, setLearningProposals] = useState<LearningProposalsFile | null>(null);
   const [loadingProposals, setLoadingProposals] = useState(false);
   const [proposalsError, setProposalsError] = useState<string | null>(null);
@@ -1098,9 +1097,8 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     { id: 'passwords', label: 'Passwords', icon: <KeyRound className="h-3.5 w-3.5" /> },
     { id: 'approvals', label: 'Approval Settings', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
     { id: 'equipment', label: 'Equipment', icon: <Laptop className="h-3.5 w-3.5" /> },
-    { id: 'team', label: 'Team Energy', icon: <Zap className="h-3.5 w-3.5" /> },
     { id: 'memory', label: 'Memory', icon: <Lightbulb className="h-3.5 w-3.5" /> },
-    { id: 'skills', label: 'Skills & CUJs', icon: <Wrench className="h-3.5 w-3.5" /> },
+    { id: 'skills', label: 'Skills', icon: <Wrench className="h-3.5 w-3.5" /> },
     { id: 'facts', label: 'Facts', icon: <Pin className="h-3.5 w-3.5" /> },
   ];
 
@@ -2465,6 +2463,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   // migrated to the refined tab implementations above. Reading the bindings keeps
   // strict builds honest without exposing the retired tabs in the UI.
   void renderTeamEnergyTab;
+  void renderTeamEnergyTabV2;
   void renderSecurityTab;
   void renderProposalsTab;
   void renderMishearingsTab;
@@ -2529,15 +2528,8 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
             </div>
           )}
 
-          {activeTab === 'team' && teamEnergyError ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              {teamEnergyError}
-            </div>
-          ) : null}
-
           <div className="max-h-[calc(100dvh-12rem)] overflow-y-auto overscroll-contain pr-1 sm:max-h-[520px]">
             {activeTab === 'overview' && renderOverviewTab()}
-            {activeTab === 'team' && renderTeamEnergyTabV2()}
             {activeTab === 'memory' && renderLearningsTab()}
             {activeTab === 'skills' && renderSkillsTab()}
             {activeTab === 'equipment' && renderEquipmentTab()}

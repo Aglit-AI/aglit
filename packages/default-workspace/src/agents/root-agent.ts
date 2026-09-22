@@ -739,8 +739,8 @@ export const ROOT_AGENT: AgentConfig = {
   orgRole: 'manager',
   providerSettings: {
     chatProvider: 'codex',
-    chatModel: 'gpt-5.6-sol',
-    reasoningEffort: 'low',
+    chatModel: 'gpt-6-sol',
+    reasoningEffort: 'high',
     ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,
     ttsSpeed: 1.2,
     sttProvider: 'cartesia',

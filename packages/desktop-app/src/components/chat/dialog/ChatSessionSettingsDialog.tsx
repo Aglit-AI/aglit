@@ -23,6 +23,7 @@ import { ToolSummaryList } from '../shared/ToolSummaryRow';
 import { SessionAudioTab } from './SessionAudioTab';
 import type { SessionConfigSummary } from './SessionDetailsTab';
 import { SessionDetailsTab } from './SessionDetailsTab';
+import { SessionModelsTab } from './SessionModelsTab';
 import type { ProfileSecurityData, SessionProfilesSummary } from './SessionSecurityTab';
 import { SessionSecurityTab } from './SessionSecurityTab';
 
@@ -34,6 +35,7 @@ export type ChatSessionSettingsTab =
   | 'approval'
   | 'audit'
   | 'details'
+  | 'models'
   | 'audio'
   | 'session'
   | 'tools'
@@ -310,6 +312,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     { id: 'approval', label: 'Approval method' },
     { id: 'audit', label: 'Audit' },
     { id: 'details', label: t('common.sessionSettings.tabs.details') },
+    { id: 'models', label: 'Models' },
     { id: 'audio', label: t('common.sessionSettings.tabs.audio') },
     { id: 'tools', label: t('common.sessionSettings.tabs.tools') },
     { id: 'profiles', label: t('common.sessionSettings.tabs.security') },
@@ -548,10 +551,14 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             onDownloadExport={handleDownloadExport}
             onDeleteChat={onDeleteChat}
             deleteDisabled={deleteDisabled}
-            sessionProviderSettings={sessionProviderSettings}
-            onProviderSettingsChange={onProviderSettingsChange}
-            providerSettingsDisabled={providerSettingsDisabled}
-            providerSettingsDisabledReason={providerSettingsDisabledReason}
+          />
+        ) : null}
+        {activeTab === 'models' ? (
+          <SessionModelsTab
+            settings={sessionProviderSettings}
+            onChange={onProviderSettingsChange}
+            disabled={providerSettingsDisabled}
+            disabledReason={providerSettingsDisabledReason}
           />
         ) : null}
         {activeTab === 'audio' ? <SessionAudioTab voiceControls={voiceControls} /> : null}

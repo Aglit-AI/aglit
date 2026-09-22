@@ -34,7 +34,7 @@ describe('CodexAdapter prepareSession', () => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-prepare-session-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempRoot);
     fs.mkdirSync(path.join(tempRoot, 'session'), { recursive: true });
-    delete process.env.AGLIT_PROXY_DUMMY_TOKEN;
+    process.env.AGLIT_PROXY_DUMMY_TOKEN = 'test-proxy-token';
     delete process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
     delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
     delete process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL;
@@ -104,7 +104,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(attached.imageAttachment?.prompt).toBe('inspect this recording');
   });
 
-  it('seeds session auth from the current app-managed Codex config', async () => {
+  it('keeps session authentication delegated to the Aglit model proxy', async () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
@@ -124,8 +124,7 @@ describe('CodexAdapter prepareSession', () => {
     await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
     const sessionAuthPath = path.join(sessionPath, '.codex-home', '.codex', 'auth.json');
-    expect(fs.existsSync(sessionAuthPath)).toBe(true);
-    expect(JSON.parse(fs.readFileSync(sessionAuthPath, 'utf8'))).toEqual({ source: 'app' });
+    expect(fs.existsSync(sessionAuthPath)).toBe(false);
   });
 
   it('does not seed or keep Codex auth when using the public model proxy', async () => {
@@ -529,24 +528,24 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5\u0000.5'], 'hello\u0000world');
 
-    expect(sanitized.cliArgs).toContain('gpt-6-astra');
+    expect(sanitized.cliArgs).toContain('gpt-6-sol');
     expect(sanitized.cliArgs).toContain('helloworld');
     expect(sanitized.promptText).toBe('helloworld');
     expect(sanitized.cliArgs.some(arg => arg.includes('\u0000'))).toBe(false);
   });
 
-  it('routes the bare gpt-5.6 alias to Astra before spawn', () => {
+  it('routes the bare gpt-5.6 alias to GPT-6 Sol before spawn', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5.6'], 'hello');
 
-    expect(sanitized.cliArgs).toContain('gpt-6-astra');
+    expect(sanitized.cliArgs).toContain('gpt-6-sol');
   });
 
   it('migrates retired gpt-5.4 Codex model args before spawn', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5.4'], 'hello');
 
-    expect(sanitized.cliArgs).toContain('gpt-6-astra');
+    expect(sanitized.cliArgs).toContain('gpt-6-sol');
     expect(sanitized.cliArgs).not.toContain('gpt-5.4');
   });
 
@@ -554,7 +553,7 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     const unsupported = adapter.sanitizeArgs(['--model', 'gpt-unknown'], 'hello');
 
-    expect(unsupported.cliArgs).toContain('gpt-6-astra');
+    expect(unsupported.cliArgs).toContain('gpt-6-sol');
     expect(unsupported.cliArgs).not.toContain('gpt-unknown');
   });
 
@@ -940,21 +939,20 @@ describe('CodexAdapter prepareSession', () => {
   });
 
   it('does not configure the public model proxy without a token', () => {
+    delete process.env.AGLIT_PROXY_DUMMY_TOKEN;
     const adapter = new CodexAdapter();
 
-    const config = adapter.buildConfig({
-      agentId: 'agent-test',
-      sessionId: 'session-test',
-      commandPath: __filename,
-      projectPath: '/tmp/project',
-      env: {
-        AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1/',
-      },
-    });
-
-    expect(config).not.toContain('model_provider = "aglit"');
-    expect(config).not.toContain('[model_providers.aglit]');
-    expect(config).not.toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
+    expect(() =>
+      adapter.buildConfig({
+        agentId: 'agent-test',
+        sessionId: 'session-test',
+        commandPath: __filename,
+        projectPath: '/tmp/project',
+        env: {
+          AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1/',
+        },
+      })
+    ).toThrow('Codex requires Aglit model proxy authentication');
   });
 
   it('does not leak a process-global public API token into an unscoped invocation', async () => {
@@ -970,7 +968,8 @@ describe('CodexAdapter prepareSession', () => {
         env: {},
       });
 
-      expect(config).not.toContain('model_provider = "aglit"');
+      expect(config).toContain('model_provider = "aglit"');
+      expect(config).toContain('env_key = "AGLIT_PROXY_DUMMY_TOKEN"');
       expect(config).not.toContain('process-user-token');
       expect(config).not.toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
 
@@ -988,11 +987,9 @@ describe('CodexAdapter prepareSession', () => {
       await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
         env: {},
       });
-      expect(
-        JSON.parse(
-          fs.readFileSync(path.join(sessionPath, '.codex-home', '.codex', 'auth.json'), 'utf8')
-        )
-      ).toEqual({ source: 'native' });
+      expect(fs.existsSync(path.join(sessionPath, '.codex-home', '.codex', 'auth.json'))).toBe(
+        false
+      );
     } finally {
       if (previousToken === undefined) {
         delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
@@ -1265,7 +1262,7 @@ describe('CodexAdapter prepareSession', () => {
     );
   });
 
-  it('emits exactly one deterministic Aglit MCP server in generated config', () => {
+  it('emits one deterministic scoped Aglit MCP server plus the disabled generic alias', () => {
     const adapter = new CodexAdapter();
     const config = adapter.buildConfig({
       agentId: 'aglit-lucas-agent',
@@ -1283,10 +1280,13 @@ describe('CodexAdapter prepareSession', () => {
     );
 
     expect(mcpServerHeaders).toEqual(['aglit-aglit-lucas-agent']);
+    expect(config).toContain('[mcp_servers.aglit]');
+    expect(config).toContain('enabled = false');
     expect(config).not.toContain('[mcp_servers."default"]');
     expect(config).not.toContain('[mcp_servers."filesystem"]');
+    expect(config).toContain(JSON.stringify(__filename));
     expect(config).toContain(
-      'args = ["/tmp/mcp-stdio-server.js", "--agent-id", "aglit-lucas-agent", "--session-id", "chat-test-session", "--use-desktop-approvals"]'
+      '"--agent-id", "aglit-lucas-agent", "--session-id", "chat-test-session", "--compressed-tools", "true", "--use-desktop-approvals"'
     );
     expect(config).toContain('startup_timeout_sec = 60');
     expect(config).toContain('tool_timeout_sec = 2147483');
@@ -1320,10 +1320,11 @@ describe('CodexAdapter prepareSession', () => {
   });
 
   it('uses the short MCP server script path when building Codex config', () => {
+    const resolvedCommandPath = fs.realpathSync(__filename);
     jest
       .spyOn(PathManager, 'getShortPath')
       .mockImplementation(value =>
-        value === 'C:\\Users\\User\\Apps\\Aglit AI Prod\\resources\\mcp-stdio-server.js'
+        value === resolvedCommandPath
           ? 'C:\\Users\\User\\Apps\\AGLITA~1\\resources\\MCP-ST~1.JS'
           : value
       );
@@ -1332,7 +1333,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'aglit-lucas-agent',
       sessionId: 'chat-test-session',
-      commandPath: 'C:\\Users\\User\\Apps\\Aglit AI Prod\\resources\\mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: 'C:\\Users\\User\\AppData\\Roaming\\Aglit AI\\session',
       env: {
         SERVER_PORT: '49117',
@@ -1341,7 +1342,7 @@ describe('CodexAdapter prepareSession', () => {
     });
 
     expect(config).toContain(
-      'args = ["C:\\\\Users\\\\User\\\\Apps\\\\AGLITA~1\\\\resources\\\\MCP-ST~1.JS", "--agent-id", "aglit-lucas-agent", "--session-id", "chat-test-session", "--use-desktop-approvals"]'
+      'args = ["C:\\\\Users\\\\User\\\\Apps\\\\AGLITA~1\\\\resources\\\\MCP-ST~1.JS", "--agent-id", "aglit-lucas-agent", "--session-id", "chat-test-session", "--compressed-tools", "true", "--use-desktop-approvals"]'
     );
     expect(config).not.toContain('Aglit AI Prod\\\\resources\\\\mcp-stdio-server.js');
   });
@@ -1360,7 +1361,7 @@ describe('CodexAdapter prepareSession', () => {
       agentId: 'aglit-lucas-agent',
       sessionId: 'chat-test-session',
       sessionPath,
-      mcpStandalonePath: '/tmp/mcp-stdio-server.js',
+      mcpStandalonePath: __filename,
       appPath: '/tmp/app',
       hostHomeDir: tempRoot,
       env: {
@@ -1421,6 +1422,7 @@ describe('CodexAdapter prepareSession', () => {
     delete process.env.AGLIT_SUPERVISED_GENERATION;
     delete process.env.AGLIT_SDK_HTTP_BASE_URL;
     try {
+      fs.mkdirSync(path.join(tempRoot, 'source-dev-chat'), { recursive: true });
       const env = new CodexAdapter().buildEnvironment({
         agentId: 'aglit-agle-agent',
         sessionId: 'source-dev-chat',
@@ -1447,6 +1449,7 @@ describe('CodexAdapter prepareSession', () => {
     delete process.env.AGLIT_SUPERVISED_GENERATION;
     process.env.AGLIT_SDK_HTTP_BASE_URL = 'http://127.0.0.1:49118';
     try {
+      fs.mkdirSync(path.join(tempRoot, 'source-dev-owner-chat'), { recursive: true });
       const env = new CodexAdapter().buildEnvironment({
         agentId: 'aglit-agle-agent',
         sessionId: 'source-dev-owner-chat',
@@ -1488,7 +1491,7 @@ describe('CodexAdapter prepareSession', () => {
     const config = adapter.buildConfig({
       agentId: 'aglit-agle-agent',
       sessionId: 'task-session',
-      commandPath: '/Applications/Aglit AI.app/Contents/Resources/mcp-stdio-server.js',
+      commandPath: __filename,
       projectPath: sessionPath,
       env,
     });
