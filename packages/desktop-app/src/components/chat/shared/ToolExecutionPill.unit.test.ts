@@ -16,6 +16,24 @@ import {
   isToolExecutionHiddenFromPill,
   isToolExecutionPendingOrExecuting,
 } from './ToolExecutionPill';
+import { formatWaitPillLabel } from '../text/WaitPreviewBadge';
+
+describe('ToolExecutionPill wait presentation', () => {
+  it('keeps the audited tool reason alongside the countdown', () => {
+    const tool = {
+      toolName: 'p1_system',
+      toolId: 'p1_system',
+      arguments: { action: 'wait', seconds: 60 },
+      startedAt: Date.now(),
+      status: 'running',
+      result: { _meta: { toolReason: 'Waiting for deployment' } },
+    } as unknown as ToolExecutionRecord;
+
+    expect(formatWaitPillLabel(tool, tool.startedAt as number)).toBe(
+      'Waiting for deployment · Wait (60s)'
+    );
+  });
+});
 
 describe('isToolExecutionHiddenFromPill', () => {
   it('hides p1_memory search executions', () => {

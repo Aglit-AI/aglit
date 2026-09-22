@@ -4,6 +4,7 @@ import type { ToolExecutionRecord } from '@aglit-ai/types';
 
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
+import { resolveToolReason } from '../utils/toolReason';
 
 const getRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -52,6 +53,18 @@ export function WaitPillLabel({ execution }: { execution: ToolExecutionRecord })
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
   }, [running]);
+  return (
+    <span data-wait-pill-label className="tabular-nums">
+      {formatWaitPillLabel(execution, now)}
+    </span>
+  );
+}
+
+export const formatWaitPillLabel = (
+  execution: ToolExecutionRecord,
+  now = Date.now()
+): string => {
+  const running = isToolExecutionPendingOrExecuting(execution);
   const seconds = resolveWaitSeconds(execution);
   const rawStart = execution.startedAt ?? execution.timestamp;
   const start =
@@ -64,17 +77,17 @@ export function WaitPillLabel({ execution }: { execution: ToolExecutionRecord })
     seconds === null
       ? null
       : Math.max(0, Math.ceil(seconds - (Number.isFinite(start) ? (now - start) / 1000 : 0)));
-  return (
-    <span data-wait-pill-label className="tabular-nums">
-      {execution.isError
-        ? 'Wait interrupted'
-        : running
-          ? remaining === null
-            ? 'Wait'
-            : remaining > 0
-              ? `Wait (${remaining}s)`
-              : 'Wait (continuing…)'
-          : 'Wait finished'}
-    </span>
-  );
-}
+  const reason = resolveToolReason(execution);
+  const timingLabel = execution.isError
+    ? 'Wait interrupted'
+    : running
+      ? remaining === null
+        ? 'Wait'
+        : remaining > 0
+          ? `Wait (${remaining}s)`
+          : 'Wait (continuing…)'
+      : 'Wait finished';
+  return reason && reason.trim().toLowerCase() !== 'wait'
+    ? `${reason} · ${timingLabel}`
+    : timingLabel;
+};
