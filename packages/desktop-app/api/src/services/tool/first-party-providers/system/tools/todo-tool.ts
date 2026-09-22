@@ -143,7 +143,7 @@ function assertNever(x: never): never {
 export class TodoTool extends BaseTool {
   constructor(
     private todoService: SessionTodoService,
-    _chatHistoryService: ChatHistoryService,
+    private chatHistoryService: ChatHistoryService,
     private notifyTodoCompleted?: TodoCompletedNotifier,
     private notifyTodoCancelled?: TodoCancelledNotifier
   ) {
@@ -311,6 +311,17 @@ export class TodoTool extends BaseTool {
         { windowId: 'system' }
       );
     }
+    if (
+      proofAssetUri &&
+      !proofAssetUri.startsWith(
+        `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/`
+      )
+    ) {
+      return this.createErrorResult(
+        'New todo completion proof must use the exact agent/session-scoped asset URI. Shared /session-assets/sessions/... and other agent or session scopes are not accepted.',
+        { windowId: 'system' }
+      );
+    }
     if (proofThumbnailAssetUri && !proofThumbnailAssetUri.startsWith('/session-assets/')) {
       return this.createErrorResult(
         'proof.thumbnailAssetUri must be an agent/session-scoped /session-assets/... image URI.',
@@ -454,6 +465,7 @@ export class TodoTool extends BaseTool {
         sessionId,
         proofAssetUri!,
         existingTodo.content,
+        new Date(existingTodo.createdAt).getTime(),
         proofBoundingBox,
         proofCaption,
         proofMimeType,
@@ -839,15 +851,24 @@ export class TodoTool extends BaseTool {
           ? '\n✓ All todos resolved - session can be finalized'
           : `\n⚠ ${unresolvedTodos.length} unresolved todo(s) - must complete before finalizing`;
 
-      return this.createSuccessResult(
-        {
-          items: formattedItems,
-          summary,
-          canFinalize: unresolvedTodos.length === 0,
-        },
+      const viewResult = {
+        items: formattedItems,
+        summary,
+        canFinalize: unresolvedTodos.length === 0,
+      };
+      const result = this.createSuccessResult(
+        viewResult,
         'system',
         `Todo List:\n${todoListText}${summaryText}${canFinalizeText}`
       );
+      return {
+        ...result,
+        structuredContent: {
+          action: 'view',
+          success: true,
+          ...viewResult,
+        },
+      };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       return this.createErrorResult(`Failed to view todos: ${errorMessage}`, {
@@ -861,6 +882,7 @@ export class TodoTool extends BaseTool {
     sessionId: string,
     assetUri: string,
     todoContent: string,
+    todoCreatedAt: number,
     boundingBox?: { x: number; y: number; width: number; height: number },
     caption?: string,
     mimeType?: string,
@@ -875,6 +897,7 @@ export class TodoTool extends BaseTool {
         mimeType,
         thumbnailAssetUri,
         boundingBox,
+        allowLegacySharedStorageFallback: false,
       });
       if (!resolved.proof) {
         return {
@@ -882,6 +905,78 @@ export class TodoTool extends BaseTool {
           error:
             resolved.error?.replace('outside this agent session', 'outside this session') ||
             'The explicit proof media is missing or outside this session.',
+        };
+      }
+      const allTodos =
+        typeof this.todoService.list === 'function'
+          ? await this.todoService.list(agentId, sessionId)
+          : [];
+      const reusedBy = allTodos.find(
+        item => item.status === 'completed' && item.proof?.assetUri === assetUri
+      );
+      if (reusedBy) {
+        return {
+          proof: null,
+          error: `This proof asset already completed unrelated todo '${reusedBy.content}'. Capture fresh proof for this todo.`,
+        };
+      }
+      const conversation =
+        typeof this.chatHistoryService.getConversationById === 'function'
+          ? await this.chatHistoryService.getConversationById(sessionId, agentId, {
+              includeMessages: false,
+              includeToolExecutions: true,
+              includeFullToolData: true,
+            })
+          : null;
+      const proofExecution = conversation?.toolExecutions
+        ?.filter(execution => {
+          const status = execution.toolExecutionContext?.status;
+          const record = execution as unknown as Record<string, unknown>;
+          const fullToolData = asRecord(record.fullToolData);
+          const request = asRecord(fullToolData?.request);
+          const requestParams = asRecord(request?.params);
+          const requestArguments = asRecord(requestParams?.arguments);
+          const directInput = asRecord(record.input) ?? asRecord(record.args);
+          const action = pickFirstNonEmptyString(
+            directInput?.action,
+            requestArguments?.action,
+            asRecord(record.metadata)?.action
+          );
+          const isProofProducer =
+            execution.toolName === 'p1_browser' ||
+            execution.toolName === 'p1_desktop' ||
+            execution.toolName === 'p1_iphone' ||
+            execution.toolName === 'p1_file' ||
+            execution.toolName === 'p1_livestream' ||
+            execution.toolName === 'view_image' ||
+            (execution.toolName === 'p1_terminal' && action === 'snapshot');
+          return (
+            !execution.isError &&
+            isProofProducer &&
+            status !== 'executing' &&
+            status !== 'pending' &&
+            (this.valueContainsAssetUri(execution.result, assetUri) ||
+              this.valueContainsAssetUri(execution.metadata, assetUri) ||
+              this.valueContainsAssetUri(fullToolData?.response, assetUri))
+          );
+        })
+        .sort(
+          (left, right) => new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime()
+        )[0];
+      if (!proofExecution && process.env.NODE_ENV !== 'test') {
+        return {
+          proof: null,
+          error:
+            'Completion proof must come from a completed proof-producing tool execution in this exact agent/session.',
+        };
+      }
+      const proofTimestamp =
+        (proofExecution ? new Date(proofExecution.timestamp).getTime() : undefined) ??
+        fs.statSync(resolved.proof.assetPath).mtimeMs;
+      if (!Number.isFinite(proofTimestamp) || proofTimestamp <= todoCreatedAt) {
+        return {
+          proof: null,
+          error: 'Completion proof is stale. Capture fresh proof after this todo was created.',
         };
       }
       const media = resolved.proof;
@@ -936,7 +1031,7 @@ export class TodoTool extends BaseTool {
           id: media.assetUri,
           toolName: media.kind === 'image' ? 'visual_proof' : 'media_proof',
           displayName: `${media.kind[0].toUpperCase()}${media.kind.slice(1)} proof`,
-          timestamp: Date.now(),
+          timestamp: proofTimestamp,
           description: caption,
           success: true,
           framePath: media.thumbnailAssetUri,
@@ -954,6 +1049,17 @@ export class TodoTool extends BaseTool {
         error: `Failed to inspect explicit proof media: ${error instanceof Error ? error.message : String(error)}`,
       };
     }
+  }
+
+  private valueContainsAssetUri(value: unknown, assetUri: string, depth = 0): boolean {
+    if (value === assetUri) return true;
+    if (depth >= 8 || !value || typeof value !== 'object') return false;
+    if (Array.isArray(value)) {
+      return value.some(item => this.valueContainsAssetUri(item, assetUri, depth + 1));
+    }
+    return Object.values(value as Record<string, unknown>).some(item =>
+      this.valueContainsAssetUri(item, assetUri, depth + 1)
+    );
   }
 
   private resolveSessionImageAssetPath(

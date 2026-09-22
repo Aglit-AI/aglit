@@ -2542,6 +2542,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
     if (shouldOpenInNewTab) {
       let preExistingTabIds = new Set<number>();
+      let backgroundWindowId: number | undefined;
       if (openInBackground) {
         try {
           const tabsBeforeOpen = await this.chromeExtensionService.listTabs(
@@ -2552,6 +2553,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
               .map(tab => (typeof tab.id === 'number' ? tab.id : undefined))
               .filter((id): id is number => typeof id === 'number')
           );
+          backgroundWindowId = tabsBeforeOpen.find(
+            tab => typeof tab.windowId === 'number'
+          )?.windowId;
         } catch {
           preExistingTabIds = new Set<number>();
         }
@@ -2563,6 +2567,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             ...controllerMetadata,
             active: !openInBackground,
             timeoutMs,
+            ...(openInBackground && typeof backgroundWindowId === 'number'
+              ? { windowId: backgroundWindowId }
+              : {}),
+            ...(openInBackground ? { allowWindowBootstrap: false } : {}),
             ...(newWindow ? { newWindow: true } : {}),
           })
         );

@@ -19,7 +19,12 @@ export class SnapshotTerminalTool {
     const executionId = context?.id?.trim();
     if (!agentId || !sessionId || !executionId) {
       return {
-        content: [{ type: 'text', text: 'Terminal snapshot requires agent, session, and execution context.' }],
+        content: [
+          {
+            type: 'text',
+            text: 'Terminal snapshot requires agent, session, and execution context.',
+          },
+        ],
         isError: true,
       };
     }
@@ -31,7 +36,12 @@ export class SnapshotTerminalTool {
     const windowId = requestedWindowId || terminalService.getTerminalIds(sessionId).at(-1) || '';
     if (!windowId || !terminalService.getSession(windowId)) {
       return {
-        content: [{ type: 'text', text: 'No matching terminal was found. Open a terminal or provide windowId.' }],
+        content: [
+          {
+            type: 'text',
+            text: 'No matching terminal was found. Open a terminal or provide windowId.',
+          },
+        ],
         isError: true,
       };
     }
@@ -40,10 +50,17 @@ export class SnapshotTerminalTool {
       typeof args.lastLines === 'number' && Number.isFinite(args.lastLines)
         ? Math.max(1, Math.min(50, Math.floor(args.lastLines)))
         : 24;
-    const topLevelSessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
-    const sessionPath = fs.existsSync(topLevelSessionPath)
-      ? topLevelSessionPath
-      : path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId);
+    // New proof producers must persist into the authenticated agent/session namespace.
+    // Shared top-level session storage remains readable for legacy history, but cannot
+    // mint proof that satisfies a new todo completion.
+    const sessionPath = path.join(
+      PathManager.getUserDataPath(),
+      'agents',
+      agentId,
+      'sessions',
+      sessionId
+    );
+    fs.mkdirSync(sessionPath, { recursive: true });
     const snapshot = await createTerminalSnapshotProofImage({
       sessionPath,
       agentId,

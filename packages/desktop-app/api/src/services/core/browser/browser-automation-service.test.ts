@@ -829,6 +829,8 @@ describe('BrowserAutomationService browser profile session modes', () => {
       'https://suno.com/create',
       expect.objectContaining({
         active: false,
+        windowId: 17,
+        allowWindowBootstrap: false,
       })
     );
     expect(openTab.mock.calls[0]?.[1]).not.toHaveProperty('newWindow');

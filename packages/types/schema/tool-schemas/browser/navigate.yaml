@@ -27,11 +27,7 @@ $defs:
       timeout_ms:
         type: number
         minimum: 1000
-      background:
-        type: boolean
       openInBackground:
-        type: boolean
-      active:
         type: boolean
       browserProfileId:
         type: string

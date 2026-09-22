@@ -83,6 +83,7 @@ const resolveScopedAsset = (options: {
   agentId: string;
   sessionId: string;
   agentSessionPath: string;
+  allowLegacySharedStorageFallback?: boolean;
 }): ScopedAsset | null => {
   const withoutFragment = options.assetUri.trim().split('#', 1)[0] ?? '';
   const withoutQuery = withoutFragment.split('?', 1)[0] ?? withoutFragment;
@@ -90,7 +91,7 @@ const resolveScopedAsset = (options: {
   if (!match) return null;
 
   const requestedScope = decodeSegment(match[1]);
-  let scope = requestedScope;
+  const scope = requestedScope;
   const assetSessionId = decodeSegment(match[2]);
   const restSegments = match[3].split('/').filter(Boolean).map(decodeSegment);
   if (
@@ -110,6 +111,7 @@ const resolveScopedAsset = (options: {
   // in the shared session directory. Keep those proof links working while all
   // new results use the canonical scope that matches the file on disk.
   if (
+    options.allowLegacySharedStorageFallback !== false &&
     scope === options.agentId &&
     (resolvedSessionPath === path.resolve(sharedSessionPath) || !fs.existsSync(localPath))
   ) {
@@ -156,12 +158,14 @@ export const resolveProofMedia = async (options: {
   mimeType?: string;
   thumbnailAssetUri?: string;
   boundingBox?: NormalizedProofBoundingBox;
+  allowLegacySharedStorageFallback?: boolean;
 }): Promise<{ proof?: ResolvedProofMedia; error?: string }> => {
   const source = resolveScopedAsset({
     assetUri: options.assetUri,
     agentId: options.agentId,
     sessionId: options.sessionId,
     agentSessionPath: options.agentSessionPath,
+    allowLegacySharedStorageFallback: options.allowLegacySharedStorageFallback,
   });
   if (!source) {
     return { error: 'The proof asset is missing or outside this agent session.' };
@@ -177,6 +181,7 @@ export const resolveProofMedia = async (options: {
       agentId: options.agentId,
       sessionId: options.sessionId,
       agentSessionPath: options.agentSessionPath,
+      allowLegacySharedStorageFallback: options.allowLegacySharedStorageFallback,
     });
     if (!thumbnail || mediaKindForMimeType(inferMimeType(thumbnail.localPath)) !== 'image') {
       return { error: 'proof.thumbnailAssetUri must be a valid image in this agent session.' };
@@ -202,6 +207,7 @@ export const resolveProofMedia = async (options: {
         agentId: options.agentId,
         sessionId: options.sessionId,
         agentSessionPath: options.agentSessionPath,
+        allowLegacySharedStorageFallback: options.allowLegacySharedStorageFallback,
       });
     }
   }

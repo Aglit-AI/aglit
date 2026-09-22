@@ -41,6 +41,23 @@ $defs:
       cancelledReason:
         type: string
         description: Reason for cancellation.
+      proof:
+        type: object
+        description: Persisted completion proof and its exact session-scoped media references.
+        properties:
+          assetUri:
+            type: string
+          mimeType:
+            type: string
+          thumbnailAssetUri:
+            type: string
+          framePath:
+            type: string
+          description:
+            type: string
+        required:
+          - assetUri
+        additionalProperties: true
     required:
       - id
       - content
@@ -233,30 +250,40 @@ $defs:
       success:
         type: boolean
         description: Operation success status.
-      todos:
+      items:
         type: array
         items:
           $ref: '#/$defs/TodoItem'
         description: List of todos matching the filter.
-      total:
-        type: integer
-        description: Total number of todos matching the.
-      pending:
-        type: integer
-        description: Count of pending todos.
-      inProgress:
-        type: integer
-        description: Count of in-progress todos.
-      completed:
-        type: integer
-        description: Count of completed todos.
-      notPossible:
-        type: integer
-        description: Count of not-possible todos.
+      summary:
+        type: object
+        properties:
+          total:
+            type: integer
+          pending:
+            type: integer
+          inProgress:
+            type: integer
+          completed:
+            type: integer
+          cancelled:
+            type: integer
+        required:
+          - total
+          - pending
+          - inProgress
+          - completed
+          - cancelled
+        additionalProperties: false
+      canFinalize:
+        type: boolean
+        description: True only when no todo remains pending or in progress.
     required:
       - action
       - success
-      - todos
+      - items
+      - summary
+      - canFinalize
     additionalProperties: false
 p1_todo:
   displayName: Todo

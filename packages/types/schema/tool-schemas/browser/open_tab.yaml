@@ -5,9 +5,24 @@ $defs:
       action:
         type: string
         const: open_tab
+      url:
+        type: string
+        format: uri
+        description: Optional URL to open. Defaults to a blank tab.
+      windowId:
+        oneOf:
+          - type: integer
+          - type: string
+        description: Existing Chrome window to receive the new tab.
+      openInBackground:
+        type: boolean
+        description: Open without activating Chrome or changing the current tab.
+      timeout_ms:
+        type: number
+        minimum: 1000
     required:
       - action
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserOpenTabOutput:
     type: object
     properties:

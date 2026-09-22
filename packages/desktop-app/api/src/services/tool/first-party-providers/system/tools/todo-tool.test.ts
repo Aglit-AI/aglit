@@ -26,6 +26,23 @@ import {
   TodoTool,
 } from './todo-tool';
 
+const completedProofHistory = (assetUri: string, toolName = 'p1_browser') =>
+  ({
+    getConversationById: jest.fn().mockResolvedValue({
+      toolExecutions: [
+        {
+          id: 'proof-execution',
+          toolName,
+          timestamp: new Date('2099-01-01T00:00:00.000Z'),
+          isError: false,
+          ...(toolName === 'p1_terminal' ? { input: { action: 'snapshot' } } : {}),
+          metadata: { sessionAssetUri: assetUri },
+          toolExecutionContext: { status: 'completed' },
+        },
+      ],
+    }),
+  }) as any;
+
 describe('TodoTool', () => {
   it.each(['completed', 'pending', 'cancelled'])(
     'always returns available proof for %s todos',
@@ -68,6 +85,13 @@ describe('TodoTool', () => {
       } as any);
       expect(result.isError).toBe(false);
       expect((result._meta?.result as any).items[0].proof).toMatchObject(proof);
+      expect(result.structuredContent).toMatchObject({
+        action: 'view',
+        success: true,
+        items: [{ proof }],
+        summary: { total: 1 },
+        canFinalize: status !== 'pending',
+      });
       expect(((result.content as any[])[0] as any).text).toContain(proof.framePath);
       if (status === 'cancelled')
         expect(((result.content as any[])[0] as any).text).toContain(
@@ -448,6 +472,7 @@ describe('TodoTool', () => {
             presentation: { displayName: 'Terminal' },
             timestamp: new Date(),
             isError: false,
+            input: { action: 'snapshot' },
             metadata: {
               sessionAssetUri: proofImageAssetUri,
             },
@@ -504,7 +529,7 @@ describe('TodoTool', () => {
     } as any;
 
     try {
-      const tool = new TodoTool(todoService, {} as any);
+      const tool = new TodoTool(todoService, completedProofHistory(imageAssetUri));
       const result = await tool.execute(
         {
           action: 'mark_done',
@@ -550,7 +575,7 @@ describe('TodoTool', () => {
     } as any;
 
     try {
-      const tool = new TodoTool(todoService, {} as any);
+      const tool = new TodoTool(todoService, completedProofHistory(imageAssetUri, 'p1_terminal'));
       const result = await tool.execute(
         {
           action: 'mark_done',
@@ -609,6 +634,7 @@ describe('TodoTool', () => {
             id: 'iphone-proof',
             toolName: 'p1_iphone',
             presentation: { displayName: 'iPhone' },
+            timestamp: new Date('2099-01-01T00:00:00.000Z'),
             isError: false,
             fullToolData: {
               response: {
@@ -786,7 +812,11 @@ describe('TodoTool', () => {
     const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(userDataPath);
 
     try {
-      const tool = new TodoTool(todoService, {} as any, notifyTodoCompleted as any);
+      const tool = new TodoTool(
+        todoService,
+        completedProofHistory(legacyAgentScopedUri),
+        notifyTodoCompleted as any
+      );
       const result = await tool.execute(
         {
           action: 'mark_done',
@@ -815,7 +845,7 @@ describe('TodoTool', () => {
     }
   });
 
-  it('resolves an explicitly global proof when todo state lives in a split agent session', async () => {
+  it('rejects an explicitly global proof when todo state lives in a split agent session', async () => {
     const agentId = 'agent-test';
     const sessionId = 'split-session-test';
     const todoId = 'todo-split-session';
@@ -874,25 +904,10 @@ describe('TodoTool', () => {
         { agentId, sessionId, id: 'exec-split-session' } as any
       );
 
-      expect(result.isError).toBe(false);
-      expect(todoService.markTodoDone).toHaveBeenCalledWith(
-        agentId,
-        sessionId,
-        todoId,
-        expect.objectContaining({ framePath: proofImageAssetUri }),
-        'Captured the exact backend result.',
-        undefined
-      );
-      expect(notifyTodoCompleted).toHaveBeenCalledWith(
-        expect.objectContaining({ imageUrl: proofImageAssetUri })
-      );
-      expect((result as any)._meta?.result).toEqual(
-        expect.objectContaining({
-          status: 'completed',
-          proofVerification,
-        })
-      );
-      expect((result as any).content[0].text).toContain('Verifier accepted proof');
+      expect(result.isError).toBe(true);
+      expect((result.content as any[])[0].text).toContain('Shared /session-assets/sessions/...');
+      expect(todoService.markTodoDone).not.toHaveBeenCalled();
+      expect(notifyTodoCompleted).not.toHaveBeenCalled();
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(userDataPath, { recursive: true, force: true });
@@ -937,7 +952,11 @@ describe('TodoTool', () => {
       .mockRejectedValue(new Error('A screen recording is required for this workflow.'));
 
     try {
-      const tool = new TodoTool(todoService, {} as any, notifyTodoCompleted as any);
+      const tool = new TodoTool(
+        todoService,
+        completedProofHistory(proofImageAssetUri),
+        notifyTodoCompleted as any
+      );
       const result = await tool.execute(
         {
           action: 'mark_done',
@@ -1002,7 +1021,11 @@ describe('TodoTool', () => {
       });
 
       try {
-        const tool = new TodoTool(todoService, {} as any, notifyTodoCompleted as any);
+        const tool = new TodoTool(
+          todoService,
+          completedProofHistory(proofImageAssetUri),
+          notifyTodoCompleted as any
+        );
         const result = await tool.execute(
           {
             action: 'mark_done',
