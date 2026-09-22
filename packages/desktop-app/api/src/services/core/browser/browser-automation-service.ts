@@ -2557,7 +2557,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             ...(newWindow ? { newWindow: true } : {}),
           })
         );
-      let opened = await openTab(shouldOpenInDedicatedWindow);
+      const opened = await openTab(shouldOpenInDedicatedWindow);
       const openErrorText = (opened.error || '').toLowerCase();
       const noCurrentWindowError =
         openErrorText.includes('no current window') || openErrorText.includes('current window');
@@ -5496,6 +5496,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           tab => tab.id === extensionTabId
         );
         if (retainedTab) {
+          await this.chromeExtensionService.resetDebugger(extensionTabId);
           result = await captureOwnedChromeTab();
         }
       }

@@ -108,6 +108,28 @@ describe('OpenTabTool', () => {
     });
   });
 
+  it('returns the shared unavailable state for cold background open-tab', async () => {
+    const browserService = createBrowserServiceMock();
+    browserService.getSessionForAgent = jest.fn().mockReturnValue(undefined);
+    browserService.resolveSessionIdForAgent = jest.fn().mockReturnValue(undefined);
+    const tool = new OpenTabTool(browserService as unknown as BrowserService);
+
+    const runResult = await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      windowId: 'browser-window-1',
+      url: 'https://example.com/',
+      openInBackground: true,
+    });
+
+    expect(runResult.result.isError).toBe(true);
+    expect(runResult.result._meta).toMatchObject({
+      status: 'unavailable',
+      code: 'no_safe_background_window',
+    });
+    expect((runResult.result.content?.[0] as any)?.text).not.toContain('navigate tool first');
+    expect(browserService.createNewPage).not.toHaveBeenCalled();
+  });
+
   it('reuses an existing matching tab without activating it by default', async () => {
     const browserService = createBrowserServiceMock();
     browserService.getAllPages = jest.fn().mockResolvedValue([

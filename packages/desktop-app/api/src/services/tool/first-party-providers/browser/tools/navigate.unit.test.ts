@@ -54,6 +54,35 @@ describe('NavigateTool electron automation runtime', () => {
     ).toThrow('windowId must be the real OS window id for runtime "electron-automation"');
   });
 
+  it('returns the shared unavailable state for cold background navigation', async () => {
+    const browserService = createBrowserServiceMock();
+    const browserProfileService = createBrowserProfileServiceMock();
+    browserService.navigateToUrl.mockResolvedValue({
+      success: false,
+      error:
+        'No safe background Chrome window is available. Open an extension-bearing Chrome window and retry; foreground activation and window bootstrap are disabled.',
+      sessionId: 'session-1',
+      url: 'https://example.com/',
+      title: '',
+    } as any);
+    const tool = new NavigateTool(
+      browserService as unknown as BrowserService,
+      browserProfileService as unknown as BrowserProfileService
+    );
+
+    const runResult = await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      url: 'https://example.com/',
+      openInBackground: true,
+    });
+
+    expect(runResult.result.isError).toBe(true);
+    expect(runResult.result._meta).toMatchObject({
+      status: 'unavailable',
+      code: 'no_safe_background_window',
+    });
+  });
+
   it('rejects explicit chrome runtime when the browser profile is restricted', async () => {
     const browserService = createBrowserServiceMock();
     const browserProfileService = createBrowserProfileServiceMock();

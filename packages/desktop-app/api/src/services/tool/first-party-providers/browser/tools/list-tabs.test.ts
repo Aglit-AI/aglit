@@ -54,9 +54,13 @@ describe('ListTabsTool', () => {
       chromeExtensionService: { listTabs },
       getActiveWindowsForSecurityProfile: jest.fn().mockReturnValue([]),
     });
-    const result = await (tool as any).executeWithBrowser({
-      browserProfileId: 'isolated-review', windowId: '1799',
-    }, { agentId: 'agent-1', sessionId: 'chat-session-1' });
+    const result = await (tool as any).executeWithBrowser(
+      {
+        browserProfileId: 'isolated-review',
+        windowId: '1799',
+      },
+      { agentId: 'agent-1', sessionId: 'chat-session-1' }
+    );
     expect(result.result.isError).toBe(true);
     expect(listTabs).not.toHaveBeenCalled();
     expect(browserService.getAllPages).not.toHaveBeenCalled();
@@ -75,9 +79,13 @@ describe('ListTabsTool', () => {
     browserService.getAllPages.mockResolvedValue([
       { tabId: 12, windowId: 1799, url: 'https://example.com/', index: 0 },
     ]);
-    const result = await (tool as any).executeWithBrowser({
-      browserProfileId: 'isolated-review', windowId: '1799',
-    }, { agentId: 'agent-1', sessionId: 'chat-session-1' });
+    const result = await (tool as any).executeWithBrowser(
+      {
+        browserProfileId: 'isolated-review',
+        windowId: '1799',
+      },
+      { agentId: 'agent-1', sessionId: 'chat-session-1' }
+    );
     expect(result.result.isError).not.toBe(true);
     expect(result.sessionId).toBe('isolated-session');
     expect(listTabs).not.toHaveBeenCalled();
@@ -169,6 +177,32 @@ describe('ListTabsTool', () => {
     expect(parsed.action).toBe('list_tabs');
     expect(parsed.success).toBe(false);
     expect(parsed.error).toContain('No addressable Chrome extension tabs are registered');
+  });
+
+  it('returns the shared structured unavailable state when no background Chrome window exists', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.resolveSessionIdForAgent.mockReturnValue(undefined);
+
+    const runResult = await (tool as any).executeWithBrowser(
+      { agentId: 'agent-1', action: 'list_tabs' },
+      { agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    const firstContent = runResult.result.content?.[0];
+    expect(firstContent?.type).toBe('text');
+    if (!firstContent || firstContent.type !== 'text') throw new Error('Expected text content');
+    const parsed = JSON.parse(firstContent.text);
+    expect(parsed).toMatchObject({
+      action: 'list_tabs',
+      success: false,
+      status: 'unavailable',
+      code: 'no_safe_background_window',
+    });
+    expect(parsed.error).not.toContain('navigate');
+    expect(runResult.result._meta).toMatchObject({
+      status: 'unavailable',
+      code: 'no_safe_background_window',
+    });
   });
 
   it('returns JSON text for populated tab lists', async () => {

@@ -137,6 +137,7 @@ describe('BrowserAutomationService live stream presentation', () => {
           error: 'CDP screenshot failed; allowFocus is false, refusing to use captureVisibleTab.',
         })
         .mockResolvedValueOnce({ success: true, dataUrl: 'data:image/png;base64,AA==' }),
+      resetDebugger: jest.fn().mockResolvedValue({ success: true }),
     };
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-navigated-background-'));
     const screenshotPath = path.join(tempDir, 'owned.png');
@@ -147,6 +148,7 @@ describe('BrowserAutomationService live stream presentation', () => {
       ).resolves.toEqual({ success: true, screenshotPath, format: 'png' });
       expect(service.chromeExtensionService.listTabs).toHaveBeenCalledTimes(2);
       expect(service.chromeExtensionService.captureScreenshot).toHaveBeenCalledTimes(2);
+      expect(service.chromeExtensionService.resetDebugger).toHaveBeenCalledWith(42);
       expect(service.chromeExtensionService.captureScreenshot).toHaveBeenNthCalledWith(
         2,
         expect.objectContaining({ tabId: 42, allowFocus: false })

@@ -2,6 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
+import { BACKGROUND_BROWSER_UNAVAILABLE } from '../browser-unavailable';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
 import {
   applyBrowserListingSnapshots,
@@ -72,7 +73,9 @@ const withTabListingSnapshots = async (
     windows: windowsFromTabs(tabs),
     context,
     agentId,
-    ...(typeof parsedBrowserWindowId === 'number' ? { browserWindowId: parsedBrowserWindowId } : {}),
+    ...(typeof parsedBrowserWindowId === 'number'
+      ? { browserWindowId: parsedBrowserWindowId }
+      : {}),
   });
   return applyBrowserListingSnapshots(result, snapshots, 'tabs');
 };
@@ -97,7 +100,6 @@ export class ListTabsTool extends BaseBrowserTool {
   get shortDescription(): string {
     return 'List all open browser tabs';
   }
-
 
   get categories(): string[] {
     return ['Browser', 'Automation', 'Web'];
@@ -208,29 +210,42 @@ export class ListTabsTool extends BaseBrowserTool {
     try {
       const agentId = this.resolveAgentId(args, context);
       // A profile is an explicit target, never a hint for the global Chrome list.
-      const profileId = typeof args.browserProfileId === 'string' ? args.browserProfileId.trim() : '';
+      const profileId =
+        typeof args.browserProfileId === 'string' ? args.browserProfileId.trim() : '';
       const profileMode = profileId
         ? await this.browserService.getBrowserProfileSessionMode(profileId)
         : undefined;
       if (profileId && !profileMode) {
-        throw new Error('Requested browser profile could not be resolved; refusing default-browser fallback.');
+        throw new Error(
+          'Requested browser profile could not be resolved; refusing default-browser fallback.'
+        );
       }
       if (profileId && profileMode !== 'real') {
         const targets = this.browserService
           .getActiveWindowsForSecurityProfile(args.browserProfileId.trim())
-          .filter(target => target.agentId === agentId &&
-            (!args.windowId || target.windowId === String(args.windowId)));
+          .filter(
+            target =>
+              target.agentId === agentId &&
+              (!args.windowId || target.windowId === String(args.windowId))
+          );
         if (targets.length !== 1) {
-          throw new Error('Requested browser profile has no unique matching window; use its exact profile session target.');
+          throw new Error(
+            'Requested browser profile has no unique matching window; use its exact profile session target.'
+          );
         }
         const target = targets[0];
         const tabs = (await getAllPagesWithTimeout(target.sessionId)).map(tab => ({
-          ...tab, url: sanitizeListedTabUrl(tab.url),
+          ...tab,
+          url: sanitizeListedTabUrl(tab.url),
         }));
         const payload = {
-          action: 'list_tabs', success: true, sessionId: target.sessionId,
-          windowId: target.windowId, browserProfileId: args.browserProfileId,
-          totalTabs: tabs.length, tabs,
+          action: 'list_tabs',
+          success: true,
+          sessionId: target.sessionId,
+          windowId: target.windowId,
+          browserProfileId: args.browserProfileId,
+          totalTabs: tabs.length,
+          tabs,
         };
         return {
           result: { content: [{ type: 'text', text: toJsonText(payload) }], _meta: payload },
@@ -381,7 +396,7 @@ export class ListTabsTool extends BaseBrowserTool {
           };
           return { result, skipAutomaticCapture: true };
         }
-        const errorMessage = `No active browser session found for windowId "${windowId}". Run p1_browser with action "navigate" to create one.`;
+        const errorMessage = BACKGROUND_BROWSER_UNAVAILABLE.error;
         const result: CallToolResult = {
           content: [
             {
@@ -390,6 +405,8 @@ export class ListTabsTool extends BaseBrowserTool {
                 action: 'list_tabs',
                 success: false,
                 error: errorMessage,
+                status: BACKGROUND_BROWSER_UNAVAILABLE.status,
+                code: BACKGROUND_BROWSER_UNAVAILABLE.code,
                 agentId,
                 windowId,
               }),
@@ -398,6 +415,8 @@ export class ListTabsTool extends BaseBrowserTool {
           isError: true,
           _meta: {
             action: 'list_tabs',
+            status: BACKGROUND_BROWSER_UNAVAILABLE.status,
+            code: BACKGROUND_BROWSER_UNAVAILABLE.code,
             agentId,
             windowId,
           },

@@ -14,6 +14,10 @@ import {
 } from '../../../../core/browser/desktop-automation-browser-provider';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
+import {
+  BACKGROUND_BROWSER_UNAVAILABLE,
+  isBackgroundBrowserUnavailable,
+} from '../browser-unavailable';
 import type { BrowserNavigationResult } from '../../../../core/browser/playwright-browser-provider';
 
 export type NavigateRuntime = 'chrome' | 'electron-automation';
@@ -354,9 +358,12 @@ export class NavigateTool extends BaseBrowserTool {
       );
 
       if (!navigationResult.success) {
-        const failureMessage =
-          navigationResult.error ??
-          'Navigation failed. Please verify the URL or try again with a new session.';
+        const backgroundUnavailable =
+          openInBackground && isBackgroundBrowserUnavailable(navigationResult.error);
+        const failureMessage = backgroundUnavailable
+          ? BACKGROUND_BROWSER_UNAVAILABLE.error
+          : (navigationResult.error ??
+            'Navigation failed. Please verify the URL or try again with a new session.');
         console.error(`❌ [Navigate] Navigation error: ${failureMessage}`);
         const result: CallToolResult = {
           content: [
@@ -368,6 +375,7 @@ export class NavigateTool extends BaseBrowserTool {
           isError: true,
           _meta: {
             action: 'navigate',
+            ...(backgroundUnavailable ? BACKGROUND_BROWSER_UNAVAILABLE : {}),
             sessionId,
             windowId,
             agentId,

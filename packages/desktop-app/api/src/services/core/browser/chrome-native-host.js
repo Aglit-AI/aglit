@@ -1469,6 +1469,15 @@ function handleMessage(message) {
       });
       break;
 
+    case 'resetDebugger':
+      forwardMessage({
+        type: 'resetDebugger',
+        tabId: message.tabId,
+        requestId: message.requestId,
+        auth: createMessageAuth('resetDebugger'),
+      });
+      break;
+
     case 'dispatchMouseClick':
       forwardMessage({
         type: 'dispatchMouseClick',

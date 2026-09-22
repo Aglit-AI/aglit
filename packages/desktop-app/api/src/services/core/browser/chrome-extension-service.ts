@@ -3900,6 +3900,19 @@ export class ChromeExtensionService {
     }
   }
 
+  async resetDebugger(tabId: number): Promise<{ success: boolean; error?: string }> {
+    try {
+      const response = await this.runSerializedTabOperation(tabId, 'resetDebugger', () =>
+        this.sendNativeMessage({ type: 'resetDebugger', tabId }, 4000)
+      );
+      return response.ok
+        ? { success: true }
+        : { success: false, error: response.error || 'Failed to reset tab debugger' };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   /**
    * Dispatch a mouse click via Chrome Debugger (CDP) to simulate real input.
    */

@@ -3662,6 +3662,26 @@ async function handleGetNetworkLogs() {
   return { ok: true, logs: state.networkLogs };
 }
 
+async function handleResetDebugger(message) {
+  const tabId = Number(message?.tabId);
+  if (!Number.isInteger(tabId)) {
+    return { ok: false, error: 'A concrete tabId is required to reset debugger ownership.' };
+  }
+  return withTabDebuggerActionLock(
+    tabId,
+    async () => {
+      if ((debuggerActiveOperationCounts.get(tabId) || 0) > 0) {
+        return { ok: false, error: 'The target tab still has an active debugger operation.' };
+      }
+      clearDebuggerDetachTimer(tabId);
+      state.attachedTabIds.delete(tabId);
+      await detachDebugger(tabId).catch(() => undefined);
+      return { ok: true, tabId };
+    },
+    2000
+  );
+}
+
 async function handleCaptureScreenshot(message) {
   const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
   if (!tab || !tab.id) {
@@ -4208,6 +4228,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return handleGetNetworkLogs();
       case 'captureScreenshot':
         return handleCaptureScreenshot(message);
+      case 'resetDebugger':
+        return handleResetDebugger(message);
       case 'download':
         return handleDownload(message);
       case 'getDownloadProgress':
@@ -4956,6 +4978,9 @@ async function handleNativeMessageCore(message) {
 
       case 'captureScreenshot':
         return handleCaptureScreenshot(message);
+
+      case 'resetDebugger':
+        return handleResetDebugger(message);
 
       case 'addScript':
         return addUserScript(message);
