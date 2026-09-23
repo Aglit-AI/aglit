@@ -22,6 +22,7 @@ import {
   isAuthorizedManagerReturnDestination,
   sameEmployeeTransferRelationship,
 } from './employee-file-transfer-authorization';
+import { resolveExactEmployeeTransferRun } from './employee-file-transfer-run-binding';
 
 export async function validateEmployeeTransferDestination(
   storage: FileStorageManager,
@@ -144,11 +145,12 @@ export async function resolveEmployeeTransferSource(
   ) {
     throw new Error('Sending session must belong to the current employee task');
   }
-  const sourceRuns = (await tasks.listTaskRuns(sourceTask.id)).filter(
-    run => run.sessionId === context.sessionId
+  const sourceRun = resolveExactEmployeeTransferRun(
+    await tasks.listTaskRuns(sourceTask.id),
+    sourceTask.id,
+    context.sessionId
   );
-  if (sourceRuns.length !== 1)
-    throw new Error('Sending session must belong to exactly one durable task run');
+  if (!sourceRun) throw new Error('Sending session must belong to exactly one durable task run');
   let delegation: EmployeeTaskDelegation;
   let targetTaskId: string;
   let direction: 'to_employee' | 'to_manager';
@@ -214,7 +216,7 @@ export async function resolveEmployeeTransferSource(
       targetTaskId,
       targetSessionId: args.target_session_id,
       sourceSessionId: context.sessionId,
-      sourceRunId: sourceRuns[0].id,
+      sourceRunId: sourceRun.id,
       ...(inSourceSession ? { sourceAssetPath: relative.split(path.sep).join('/') } : {}),
     },
   };
