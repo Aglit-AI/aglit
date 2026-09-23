@@ -748,7 +748,7 @@ describe('TodoTool', () => {
             presentation: { displayName: 'Terminal' },
             timestamp: new Date(),
             isError: false,
-            input: { action: 'snapshot' },
+            arguments: { action: 'snapshot' },
             metadata: {
               sessionAssetUri: proofImageAssetUri,
             },

@@ -693,25 +693,39 @@ export async function persistFilePreviewAsset(params: {
   destinationPath: string;
   fileName: string;
 }> {
-  const { sourcePath, sessionId, subdirectory } = params;
-  const targetSegments = ['sessions', sessionId];
+  const { sourcePath, agentId, sessionId, subdirectory } = params;
   const relativeSegments = (
     subdirectory ? subdirectory.split('/') : ['terminal', 'shared-files']
   ).filter(Boolean);
-  const fullSegments = [...targetSegments, ...relativeSegments];
-  const targetDir = storageManager.getFullFilePath(fullSegments, { ensureDirectory: true });
+  const targetDir = path.join(
+    PathManager.getUserDataPath(),
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    ...relativeSegments
+  );
   await fs.promises.mkdir(targetDir, { recursive: true });
 
   const fileName = `${Date.now()}-${path.basename(sourcePath)}`;
   const destinationPath = path.join(targetDir, fileName);
   await fs.promises.copyFile(sourcePath, destinationPath);
 
+  const encodedAgent = encodeURIComponent(agentId);
   const encodedSession = encodeURIComponent(sessionId);
   const encodedRelative = relativeSegments.map(segment => encodeURIComponent(segment)).join('/');
   const sessionAssetUri = encodedRelative
-    ? `/session-assets/sessions/${encodedSession}/${encodedRelative}/${encodeURIComponent(fileName)}`
-    : `/session-assets/sessions/${encodedSession}/${encodeURIComponent(fileName)}`;
-  const sharedPath = path.join('~/.aglit-ai', 'sessions', sessionId, ...relativeSegments, fileName);
+    ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRelative}/${encodeURIComponent(fileName)}`
+    : `/session-assets/${encodedAgent}/${encodedSession}/${encodeURIComponent(fileName)}`;
+  const sharedPath = path.join(
+    '~/.aglit-ai',
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    ...relativeSegments,
+    fileName
+  );
 
   return {
     sessionAssetUri,

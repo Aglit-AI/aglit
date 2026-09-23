@@ -50,17 +50,21 @@ export const buildCompletionProofVerifierSessionId = ({
   kind,
   itemId,
   reviewerScope = '',
+  proofAttemptScope = '',
   verifierPrompt = COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
 }: {
   sourceAgentId: string;
   kind: CompletionProofKind;
   itemId: string;
   reviewerScope?: string;
+  proofAttemptScope?: string;
   verifierPrompt?: string;
 }): string => {
   const promptVersion = createHash('sha256').update(verifierPrompt).digest('hex').slice(0, 12);
   const reviewerItemKey = createHash('sha256')
-    .update(JSON.stringify([sourceAgentId, kind, itemId, reviewerScope, promptVersion]))
+    .update(
+      JSON.stringify([sourceAgentId, kind, itemId, reviewerScope, proofAttemptScope, promptVersion])
+    )
     .digest('hex')
     .slice(0, 24);
   return `proof-verifier-${kind}-${reviewerItemKey}`;
@@ -762,10 +766,10 @@ export class CompletionProofVerifier {
       }
     }
 
-    // One hidden reviewer conversation per completed item. A failed item can be reopened and its
-    // next proof attempt is reviewed in this same session, while unrelated items never share
-    // reviewer context. Do not inherit the source chat's locked Codex settings: a quota/429
-    // there would make the reviewer return no JSON, which used to spam a static follow-up.
+    // One hidden reviewer conversation per concrete proof attempt. Binding the session to the
+    // supplied proof prevents a pending wrapper from recovering an audited pass produced for an
+    // older image or recording. Do not inherit the source chat's locked Codex settings: a
+    // quota/429 there would make the reviewer return no JSON, which used to spam a static follow-up.
     const reviewerScope =
       reviewer.workspaceId ||
       reviewer.id !== DEFAULT_REVIEWER.id ||
@@ -778,6 +782,19 @@ export class CompletionProofVerifier {
       kind: request.kind,
       itemId: request.itemId,
       reviewerScope,
+      proofAttemptScope: JSON.stringify([
+        request.completionClaim,
+        request.proofImageAssetUri ?? '',
+        request.proofVideoAssetUri ?? '',
+        ...[proofImagePath, proofVideoPath].map(filePath => {
+          try {
+            const stat = filePath ? fs.statSync(filePath) : undefined;
+            return stat ? `${stat.size}:${stat.mtimeMs}` : 'unavailable';
+          } catch {
+            return 'unavailable';
+          }
+        }),
+      ]),
     });
     const verifierAgent = this.agentService.registerEphemeralAgent(
       {

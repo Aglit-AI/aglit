@@ -15,8 +15,28 @@ import {
 
 describe('CompletionProofVerifier', () => {
   const originalVerifierEnabled = process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER;
-  const reviewerSessionId = (kind: 'todo' | 'task', itemId: string) =>
-    buildCompletionProofVerifierSessionId({ sourceAgentId: 'source-agent', kind, itemId });
+  const reviewerSessionId = (kind: 'todo' | 'task', itemId: string, proofAttemptScope = '') =>
+    buildCompletionProofVerifierSessionId({
+      sourceAgentId: 'source-agent',
+      kind,
+      itemId,
+      proofAttemptScope,
+    });
+
+  const imageProofAttemptScope = (
+    completionClaim: string,
+    proofImageAssetUri: string,
+    proofPath: string
+  ) => {
+    const stat = fs.statSync(proofPath);
+    return JSON.stringify([
+      completionClaim,
+      proofImageAssetUri,
+      '',
+      `${stat.size}:${stat.mtimeMs}`,
+      'unavailable',
+    ]);
+  };
 
   afterEach(() => {
     if (originalVerifierEnabled === undefined) {
@@ -38,6 +58,17 @@ describe('CompletionProofVerifier', () => {
     ).not.toBe(
       buildCompletionProofVerifierSessionId({ ...base, verifierPrompt: 'review policy v2' })
     );
+  });
+
+  it('isolates hidden reviewer sessions for changed proof attempts', () => {
+    const base = {
+      sourceAgentId: 'source-agent',
+      kind: 'todo' as const,
+      itemId: 'todo-proof-attempt',
+    };
+    expect(
+      buildCompletionProofVerifierSessionId({ ...base, proofAttemptScope: 'proof-one' })
+    ).not.toBe(buildCompletionProofVerifierSessionId({ ...base, proofAttemptScope: 'proof-two' }));
   });
 
   it('separates item ids from reviewer scope when deriving hidden session ids', () => {
@@ -391,17 +422,17 @@ describe('CompletionProofVerifier', () => {
       'source-session',
       'proof.png'
     );
-    const verifierSessionPath = path.join(
-      tempUserData,
-      'agents',
-      'completion-proof-verifier',
-      'sessions',
-      reviewerSessionId('todo', 'todo-audited-reply')
-    );
     fs.mkdirSync(path.dirname(proofPath), { recursive: true });
     fs.writeFileSync(proofPath, 'proof');
     const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
-    const executeTool = jest.fn().mockImplementation(async () => {
+    const executeTool = jest.fn().mockImplementation(async (_toolName, _args, context) => {
+      const verifierSessionPath = path.join(
+        tempUserData,
+        'agents',
+        'completion-proof-verifier',
+        'sessions',
+        context.sessionId
+      );
       ensureSessionTimeline(verifierSessionPath);
       appendSessionTimelineEntry(verifierSessionPath, {
         role: 'assistant',
@@ -442,6 +473,87 @@ describe('CompletionProofVerifier', () => {
       ).resolves.toMatchObject({
         verdict: 'pass',
         reason: 'The inspected state is visible.',
+      });
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tempUserData, { recursive: true, force: true });
+    }
+  });
+
+  it('does not reuse an audited pass from an older proof attempt', async () => {
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-stale-pass-'));
+    const oldProofPath = path.join(
+      tempUserData,
+      'agents',
+      'source-agent',
+      'sessions',
+      'source-session',
+      'old-proof.png'
+    );
+    const newProofPath = path.join(path.dirname(oldProofPath), 'new-proof.png');
+    fs.mkdirSync(path.dirname(oldProofPath), { recursive: true });
+    fs.writeFileSync(oldProofPath, 'old-proof');
+    fs.writeFileSync(newProofPath, 'new-proof');
+    const completionClaim = 'The visible state was inspected.';
+    const oldProofUri = '/session-assets/source-agent/source-session/old-proof.png';
+    const newProofUri = '/session-assets/source-agent/source-session/new-proof.png';
+    const staleSessionPath = path.join(
+      tempUserData,
+      'agents',
+      'completion-proof-verifier',
+      'sessions',
+      reviewerSessionId(
+        'todo',
+        'todo-stale-pass',
+        imageProofAttemptScope(completionClaim, oldProofUri, oldProofPath)
+      )
+    );
+    ensureSessionTimeline(staleSessionPath);
+    appendSessionTimelineEntry(staleSessionPath, {
+      role: 'assistant',
+      content:
+        '{"verdict":"pass","reason":"The older proof passed.","missingEvidence":[],"incompleteEvidence":[]}',
+      timestamp: new Date().toISOString(),
+      metadata: {
+        messageType: 'message',
+        source: 'respond_to_user',
+        fromRespondToUserTool: true,
+      },
+    } as any);
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const executeTool = jest.fn().mockResolvedValue({
+      content: [
+        {
+          type: 'text',
+          text: '{"verdict":"inconclusive","reason":"The new proof is obscured.","missingEvidence":["Visible state"],"incompleteEvidence":[]}',
+        },
+      ],
+      isError: false,
+    });
+    const verifier = new CompletionProofVerifier(
+      {
+        registerEphemeralAgent: jest.fn((agent: any) => agent),
+      } as any,
+      () => ({ executeTool }) as any,
+      undefined,
+      () => ({ sessionId: 'source-session', userRequests: [], todos: [] })
+    );
+
+    try {
+      await expect(
+        verifier.verify({
+          kind: 'todo',
+          sourceAgentId: 'source-agent',
+          sourceSessionId: 'source-session',
+          itemId: 'todo-stale-pass',
+          title: 'Verify the visible state',
+          completionClaim,
+          proofImageAssetUri: newProofUri,
+        })
+      ).resolves.toMatchObject({
+        verdict: 'inconclusive',
+        reason: 'The new proof is obscured.',
       });
     } finally {
       userDataSpy.mockRestore();
@@ -694,7 +806,7 @@ describe('CompletionProofVerifier', () => {
     expect(executeTool).toHaveBeenCalledTimes(2);
   });
 
-  it('reuses one hidden reviewer session for later proof attempts on the same item', async () => {
+  it('uses separate hidden reviewer sessions for later proof attempts on the same item', async () => {
     process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
     const executeTool = jest.fn().mockResolvedValue({
       content: [
@@ -713,7 +825,7 @@ describe('CompletionProofVerifier', () => {
       () => ({ executeTool }) as any,
       undefined,
       undefined,
-      jest.fn().mockReturnValueOnce(false).mockReturnValue(true)
+      jest.fn().mockReturnValue(false)
     );
     const request = {
       kind: 'todo' as const,
@@ -729,10 +841,21 @@ describe('CompletionProofVerifier', () => {
 
     expect(executeTool).toHaveBeenCalledTimes(2);
     expect(executeTool.mock.calls[0]?.[1]).toMatchObject({
-      create_session_id: reviewerSessionId('todo', 'todo-retry'),
+      create_session_id: reviewerSessionId(
+        'todo',
+        'todo-retry',
+        JSON.stringify(['First proof attempt', '', '', 'unavailable', 'unavailable'])
+      ),
     });
     expect(executeTool.mock.calls[1]?.[1]).toMatchObject({
-      session_id: reviewerSessionId('todo', 'todo-retry'),
+      create_session_id: reviewerSessionId(
+        'todo',
+        'todo-retry',
+        JSON.stringify(['Second proof attempt', '', '', 'unavailable', 'unavailable'])
+      ),
     });
+    expect(executeTool.mock.calls[0]?.[1]?.create_session_id).not.toBe(
+      executeTool.mock.calls[1]?.[1]?.create_session_id
+    );
   });
 });

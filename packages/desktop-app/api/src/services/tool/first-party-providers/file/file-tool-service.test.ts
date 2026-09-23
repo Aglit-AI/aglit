@@ -1,7 +1,10 @@
 /// <reference types="jest" />
 
+import 'reflect-metadata';
+
 import * as path from 'path';
 import * as os from 'os';
+import * as fs from 'fs';
 
 import {
   createTextAssetEventMetadata,
@@ -9,11 +12,17 @@ import {
   inferMimeTypeFromPath,
   isBinaryFilePath,
   normalizeInputPath,
+  persistFilePreviewAsset,
   resolveAbsoluteFilePath,
   resolveSessionRelativeFilePath,
 } from './file-tool-service';
+import { PathManager } from '../../../../utils/path-manager';
 
 describe('file-tool-service 3d model detection', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('treats common 3d model formats as binary', () => {
     expect(isBinaryFilePath('model.glb')).toBe(true);
     expect(isBinaryFilePath('scene.GLTF')).toBe(true);
@@ -121,12 +130,44 @@ describe('file-tool-service 3d model detection', () => {
     const sessionId = 'session-attachment-read';
     const resolved = resolveSessionRelativeFilePath('attachments/image.png', sessionId);
 
-    expect(resolved).toBe(path.join(buildSessionPath('agent-1', sessionId), 'attachments', 'image.png'));
+    expect(resolved).toBe(
+      path.join(buildSessionPath('agent-1', sessionId), 'attachments', 'image.png')
+    );
   });
 
   it('does not resolve absolute or escaping paths as session-relative paths', () => {
     expect(resolveSessionRelativeFilePath('/tmp/image.png', 'session-1')).toBeNull();
     expect(resolveSessionRelativeFilePath('../outside.png', 'session-1')).toBeNull();
     expect(resolveSessionRelativeFilePath('attachments/../../outside.png', 'session-1')).toBeNull();
+  });
+
+  it('persists preview assets under the owning agent session scope', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'file-preview-scope-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(userDataRoot);
+    const sourcePath = path.join(userDataRoot, 'source.png');
+    fs.writeFileSync(sourcePath, 'image-bytes');
+
+    const result = await persistFilePreviewAsset({
+      sourcePath,
+      agentId: 'agent / one',
+      sessionId: 'session / one',
+      subdirectory: 'file-previews',
+    });
+
+    expect(result.sessionAssetUri).toMatch(
+      /^\/session-assets\/agent%20%2F%20one\/session%20%2F%20one\/file-previews\//
+    );
+    expect(result.destinationPath).toBe(
+      path.join(
+        userDataRoot,
+        'agents',
+        'agent / one',
+        'sessions',
+        'session / one',
+        'file-previews',
+        result.fileName
+      )
+    );
+    expect(fs.readFileSync(result.destinationPath, 'utf8')).toBe('image-bytes');
   });
 });
