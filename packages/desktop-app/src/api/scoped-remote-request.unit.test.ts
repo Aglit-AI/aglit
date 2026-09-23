@@ -1,0 +1,85 @@
+import { requestScopedRemoteRaw } from './scoped-remote-request';
+
+jest.mock('../config/api-auth-storage', () => ({
+  getRemotePublicApiAuthHeaders: () => ({ Authorization: 'account-auth' }),
+  getRemoteUserEmail: () => 'owner@example.com',
+}));
+jest.mock('@aglit-ai/crypto/browser-remote-session-encryption', () => ({
+  generateEncryptionKeyPair: async () => ({ privateKey: {}, publicKeyBase64: 'public' }),
+}));
+jest.mock('@aglit-ai/crypto/request-signing', () => ({
+  generateKeyPair: async () => ({ privateKey: {}, publicKeyBase64: 'signing', algorithm: 'test' }),
+  signRequestWithKey: async () => 'target-device-signature',
+}));
+jest.mock('@aglit-ai/crypto/remote-session-crypto', () => ({
+  encryptRemoteSessionPayload: (body: unknown) => body,
+  isRemoteSessionEncryptedPayload: (body: any) => body?.encrypted === true,
+  decryptRemoteSessionPayload: (_key: unknown, body: any) => body.decoded,
+  remoteSessionBase64ToBytes: (value: string) => new Uint8Array(Buffer.from(value, 'base64')),
+}));
+jest.mock('@aglit-ai/crypto/remote-session', () => ({
+  buildRemoteSessionHeaders: ({ headers, remoteSessionToken }: any) => ({
+    ...headers,
+    'X-Aglit-Remote-Session': remoteSessionToken,
+  }),
+}));
+
+it('authenticates and decrypts proof bytes on the explicit device and preserves missing status', async () => {
+  const oldFetch = global.fetch;
+  const oldWindow = (global as any).window;
+  const oldCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  (global as any).window = { location: { origin: 'https://app.aglit.dev' } };
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: {
+      randomUUID: () => 'request-id',
+      subtle: {
+        importKey: async () => ({}),
+        deriveBits: async () => new ArrayBuffer(32),
+        digest: async () => new ArrayBuffer(32),
+      },
+    },
+  });
+  const fetcher = jest
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          authenticated: true,
+          sessionToken: 'mike-token',
+          serverEncryptionPublicKey: 'cHVibGlj',
+        }),
+        { headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          encrypted: true,
+          decoded: {
+            _binary: true,
+            data: Buffer.from('proof-image').toString('base64'),
+            contentType: 'image/png',
+          },
+        }),
+        { headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+    .mockResolvedValueOnce(new Response('missing', { status: 404 }));
+  global.fetch = fetcher;
+  try {
+    const path = '/session-assets/mike/session/proof.png?deviceId=mike';
+    const response = await requestScopedRemoteRaw({ deviceId: 'mike' }, path);
+    expect(fetcher.mock.calls[0][0].searchParams.get('deviceId')).toBe('mike');
+    expect(fetcher.mock.calls[1][1].headers['X-Aglit-Remote-Session']).toBe('mike-token');
+    expect(response.headers.get('Content-Type')).toBe('image/png');
+    expect(await response.text()).toBe('proof-image');
+    const missing = await requestScopedRemoteRaw({ deviceId: 'mike' }, path);
+    expect(missing.status).toBe(404);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  } finally {
+    global.fetch = oldFetch;
+    (global as any).window = oldWindow;
+    if (oldCrypto) Object.defineProperty(globalThis, 'crypto', oldCrypto);
+  }
+});

@@ -100,7 +100,7 @@ async function authenticate(scope: Scope): Promise<Session> {
   return { token: payload.sessionToken, clientInstanceId, signingKey: signing.privateKey, aesKey };
 }
 
-export async function requestScopedRemoteJson<T>(
+async function requestScopedRemote<T>(
   scope: Scope,
   path: string,
   method: string,
@@ -110,6 +110,7 @@ export async function requestScopedRemoteJson<T>(
     headers?: Record<string, string>;
     sessionId?: string;
     cache?: RequestCache;
+    rawResponse?: boolean;
   }
 ): Promise<T> {
   const account = getRemoteUserEmail();
@@ -167,10 +168,50 @@ export async function requestScopedRemoteJson<T>(
     ...(hasBody ? { body: JSON.stringify(payload) } : {}),
   });
   if (response.status === 401 && sessions.get(key) === pending) sessions.delete(key);
+  if (
+    options?.rawResponse &&
+    (!response.ok ||
+      response.status === 204 ||
+      !response.headers.get('content-type')?.includes('json'))
+  )
+    return response as T;
   const result = await responsePayload(response);
-  return (
-    isRemoteSessionEncryptedPayload(result)
-      ? decryptRemoteSessionPayload(session.aesKey, result)
-      : result
-  ) as T;
+  const decoded = isRemoteSessionEncryptedPayload(result)
+    ? decryptRemoteSessionPayload(session.aesKey, result)
+    : result;
+  if (options?.rawResponse) {
+    const binary = decoded?._binary && typeof decoded.data === 'string';
+    const headers = new Headers();
+    headers.set(
+      'Content-Type',
+      binary ? decoded.contentType || 'application/octet-stream' : 'application/json'
+    );
+    return new Response(
+      binary
+        ? Uint8Array.from(remoteSessionBase64ToBytes(decoded.data)).buffer
+        : JSON.stringify(decoded),
+      {
+        status: response.status,
+        headers,
+      }
+    ) as T;
+  }
+  return decoded as T;
 }
+
+type ScopedRequestOptions = NonNullable<Parameters<typeof requestScopedRemote>[4]>;
+export const requestScopedRemoteJson = <T>(
+  scope: Scope,
+  path: string,
+  method: string,
+  body: unknown,
+  options?: ScopedRequestOptions
+): Promise<T> => requestScopedRemote<T>(scope, path, method, body, options);
+
+/** Authenticate and decrypt media with the target device's credentials, never the open page's. */
+export const requestScopedRemoteRaw = (
+  scope: Scope,
+  path: string,
+  options?: ScopedRequestOptions
+): Promise<Response> =>
+  requestScopedRemote<Response>(scope, path, 'GET', undefined, { ...options, rawResponse: true });

@@ -1,3 +1,4 @@
+import { useRemoteScopeStore } from './remoteScopeStore';
 import { taskAssignmentSignature } from '../utils/taskAssignmentSignature';
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { create } from 'zustand';
@@ -13,6 +14,15 @@ import { resolveMessageTimelineSequence, sortMessagesByCausalOrder } from './ses
 
 type SessionContext = SessionConversation['sessionContext'];
 type LastDialogKind = SessionContext['lastDialogKind'];
+
+const conversationDeviceId = (conversation?: SessionConversation | null): string | undefined => {
+  const value = (conversation?.sessionContext as Record<string, unknown> | undefined)?.deviceId;
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+};
+const belongsToCurrentDevice = (conversation: SessionConversation): boolean => {
+  const scope = useRemoteScopeStore.getState();
+  return !scope.enabled || !scope.deviceId || conversationDeviceId(conversation) === scope.deviceId;
+};
 
 const MAX_CACHED_CONVERSATIONS = 16;
 const MAX_PERSISTED_CONVERSATIONS = MAX_CACHED_CONVERSATIONS;
@@ -166,7 +176,7 @@ const readPersistedConversationCache = (): PersistedConversationCache => {
     const conversations: Record<string, SessionConversation> = {};
     Object.entries(parsed.conversations ?? {}).forEach(([sessionId, conversation]) => {
       const revived = reviveConversation(conversation);
-      if (revived) {
+      if (revived && belongsToCurrentDevice(revived)) {
         conversations[sessionId] = revived;
       }
     });
@@ -660,6 +670,11 @@ const mergeConversationPreservingLocalStateUnsafe = (
   const sanitizedConversation = stripConversationHeavyToolData(
     stripConversationSnapshots(incoming)
   );
+  const incomingDevice = conversationDeviceId(incoming);
+  const existingDevice = conversationDeviceId(existing);
+  if (incomingDevice && existingDevice && incomingDevice !== existingDevice) {
+    return sanitizedConversation;
+  }
   const incomingIsPlaceholder =
     (sanitizedConversation.sessionContext as { __aglitPlaceholderSnapshot?: boolean } | undefined)
       ?.__aglitPlaceholderSnapshot === true;
@@ -882,6 +897,10 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
   conversations: persistedConversationCache.conversations,
   hydratedAtBySessionId: persistedConversationCache.hydratedAtBySessionId,
   updateConversation: (sessionId, conversation) => {
+    const deviceId = conversationDeviceId(conversation);
+    const scope = useRemoteScopeStore.getState();
+    // An old device response may finish after navigation; never publish it into the new chat.
+    if (scope.enabled && scope.deviceId && deviceId && deviceId !== scope.deviceId) return;
     set(state => {
       try {
         const existing = state.conversations[sessionId];
@@ -1186,3 +1205,17 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
     });
   },
 }));
+
+useRemoteScopeStore.subscribe((scope, previous) => {
+  if (!scope.enabled || scope.deviceId === previous.deviceId) return;
+  const current = useSessionConversationStore.getState();
+  const conversations = Object.fromEntries(
+    Object.entries(current.conversations).filter(
+      ([, conversation]) =>
+        Boolean(scope.deviceId) && conversationDeviceId(conversation) === scope.deviceId
+    )
+  );
+  const hydratedAtBySessionId = pruneHydratedAt(conversations, current.hydratedAtBySessionId);
+  useSessionConversationStore.setState({ conversations, hydratedAtBySessionId });
+  schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+});

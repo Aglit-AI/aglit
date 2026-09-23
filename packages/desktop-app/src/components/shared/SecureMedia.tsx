@@ -828,6 +828,12 @@ const fetchRemoteMediaResponse = async (
 ): Promise<Response> => {
   const runtimePath = getRuntimeMediaRequestPath(targetUrl);
   if (runtimePath) {
+    const target = new URL(targetUrl, window.location.origin);
+    const deviceId = target.searchParams.get('deviceId');
+    if (deviceId && deviceId !== useRemoteScopeStore.getState().deviceId) {
+      const { requestScopedRemoteRaw } = await import('../../api/scoped-remote-request');
+      return requestScopedRemoteRaw({ deviceId }, runtimePath, { headers, signal });
+    }
     return runtimeAPI.fetchRaw('GET', runtimePath, undefined, {
       headers: getRuntimeMediaRequestHeaders(headers, targetUrl),
       remoteTunnelRetryLimit: 1,
