@@ -1,6 +1,6 @@
 import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
-import { ChildProcess, exec, spawn } from 'child_process';
+import { ChildProcess, exec, execFile, spawn } from 'child_process';
 import { randomUUID } from 'crypto';
 import {
   existsSync,
@@ -57,6 +57,7 @@ const DEFAULT_CONTAINER_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
 const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 
 type PtyProcess = {
+  pid?: number;
   write: (data: string) => void;
   resize: (cols: number, rows: number) => void;
   kill: (signal?: string) => void;
@@ -142,6 +143,7 @@ export interface TerminalSecurityOptions {
   environmentVariables?: Record<string, string>;
   executionMode?: 'container' | 'unrestricted';
   containerRuntime?: ContainerRuntime;
+  deferPty?: boolean; // File operations need security/path context, not a live shell.
   headless?: boolean; // Legacy flag (ignored; terminals are always headless)
   autoRunCommand?: string; // Command to run automatically when terminal opens
   profileId?: string; // Terminal profile identifier for security enforcement
@@ -418,6 +420,61 @@ export class TerminalService {
     // getTerminalIdsFromStorage provides metadata-only discovery for history views.
 
     this.prewarmNodePtyModule();
+    this.idleTerminalTimer = setInterval(() => {
+      void this.releaseIdleTerminals().catch(error => {
+        console.warn('[TerminalService] Idle terminal cleanup failed:', error);
+      });
+    }, 60_000);
+    this.idleTerminalTimer.unref();
+  }
+
+  private idleTerminalTimer?: NodeJS.Timeout;
+  private idleTerminalCleanupRunning = false;
+
+  private async readProcessParents(): Promise<Set<number>> {
+    return new Promise((resolve, reject) => {
+      execFile(
+        '/bin/ps',
+        ['-axo', 'ppid='],
+        { timeout: 2000, maxBuffer: 1024 * 1024 },
+        (error, stdout) => {
+          if (error) return reject(error);
+          resolve(new Set(stdout.trim().split(/\s+/).map(Number)));
+        }
+      );
+    });
+  }
+
+  /** Release only owned, unobserved idle shells; never a shell with background/foreground jobs. */
+  private async releaseIdleTerminals(): Promise<void> {
+    if (process.platform === 'win32' || this.idleTerminalCleanupRunning) return;
+    const cutoff = Date.now() - 30 * 60_000;
+    const idle = (session: TerminalSession): boolean =>
+      session.executionMode === 'unrestricted' &&
+      Boolean(session.pty?.pid) &&
+      session.pendingOperations === 0 &&
+      !session.alternateScreenActive &&
+      !session.streamSubscribers?.size &&
+      session.lastActivity.getTime() < cutoff &&
+      (!session.lastViewTimestamp || session.lastViewTimestamp.getTime() < cutoff);
+    const candidates = [...this.sessions.values()].filter(idle);
+    if (!candidates.length) return;
+    this.idleTerminalCleanupRunning = true;
+    try {
+      const parents = await this.readProcessParents();
+      for (const session of candidates) {
+        // Recheck after the asynchronous process snapshot: a tool may have reused this shell.
+        if (
+          this.sessions.get(session.windowId) !== session ||
+          !idle(session) ||
+          parents.has(session.pty!.pid!)
+        )
+          continue;
+        await this.closeTerminal(session.windowId);
+      }
+    } finally {
+      this.idleTerminalCleanupRunning = false;
+    }
   }
 
   /**
@@ -1452,7 +1509,7 @@ export class TerminalService {
       const restoreEventHistoryDurationMs = Date.now() - restoreEventHistoryStartMs;
 
       // Initialize PTY for unrestricted sessions (headless streaming backend)
-      if (session.executionMode === 'unrestricted') {
+      if (session.executionMode === 'unrestricted' && !options.deferPty) {
         try {
           const ensurePtyStartMs = Date.now();
           const pty = this.ensurePty(session, options);
@@ -2767,6 +2824,7 @@ This README is generated once per session and provides guidance for analyzing te
    * Close all sessions
    */
   async closeAllSessions(): Promise<void> {
+    if (this.idleTerminalTimer) clearInterval(this.idleTerminalTimer);
     const terminalIds = Array.from(this.sessions.keys());
     await Promise.all(terminalIds.map(id => this.closeTerminal(id)));
 

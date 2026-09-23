@@ -75,6 +75,7 @@ import { stripPastedTags } from './chat/PastedContentInput';
 import { SettingsDialog } from './settings/SettingsDialog';
 import { SettingsLoginDialog } from './settings/SettingsLoginDialog';
 import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
+import { resolveRecentChatSourceScope } from './sidebar/remoteSidebarRouting';
 import { resolveRemoteSidebarDeviceId } from './sidebar/remoteSidebarRouting';
 
 interface SidebarProps {
@@ -398,8 +399,21 @@ export const Sidebar = memo(function Sidebar({
     [onNavigate]
   );
   const getRecentConversationHref = React.useCallback(
-    (summary: P1ChatConversationSummary) =>
-      buildRemoteSidebarHref('chat', summary.id?.trim() || null),
+    (summary: P1ChatConversationSummary) => {
+      const { deviceId, workspaceId } = resolveRecentChatSourceScope(summary.sessionContext);
+      if (deviceId && summary.id?.trim()) {
+        return workspaceId
+          ? buildRemoteAccessViewPath(deviceId, workspaceId, {
+              page: 'chat',
+              sessionId: summary.id.trim(),
+            })
+          : buildRemoteBrowserRoutePath('deviceChatSession', {
+              employeeId: deviceId,
+              sessionId: summary.id.trim(),
+            });
+      }
+      return buildRemoteSidebarHref('chat', summary.id?.trim() || null);
+    },
     [buildRemoteSidebarHref]
   );
   const handleRecentConversationClick = React.useCallback(
@@ -465,9 +479,11 @@ export const Sidebar = memo(function Sidebar({
       };
 
       if (remoteScoped) {
+        const sourceScope = resolveRecentChatSourceScope(summary.sessionContext);
         navigateToRemoteScopedChatSession(sessionId, {
           mode: 'text',
           agentId,
+          ...sourceScope,
         });
         onNavigate?.('chat');
         return;

@@ -36,3 +36,49 @@ export const shouldUseAuthenticatedSessionAssetFetch = (
   // signatures expire across reload, which leaves image/video cards blank.
   return url.includes('/session-assets/');
 };
+
+/** Pin proof requests to their source device; never replace an explicit asset scope. */
+export const appendSessionAssetDeviceScope = (
+  value: string,
+  scope: { deviceId?: string | null; workspaceId?: string | null }
+): string => {
+  if (!value.includes('/session-assets/')) return value;
+  try {
+    const target = new URL(value, URL_FALLBACK_BASE);
+    const explicitDevice = target.searchParams.get('deviceId')?.trim();
+    if (!explicitDevice && scope.deviceId?.trim()) {
+      target.searchParams.set('deviceId', scope.deviceId.trim());
+    }
+    if (
+      (!explicitDevice || explicitDevice === scope.deviceId) &&
+      !target.searchParams.has('workspaceId') &&
+      scope.workspaceId?.trim()
+    ) {
+      target.searchParams.set('workspaceId', scope.workspaceId.trim());
+    }
+    return /^https?:\/\//i.test(value)
+      ? target.toString()
+      : target.pathname + target.search + target.hash;
+  } catch {
+    return value;
+  }
+};
+
+export const scopeSessionAssetCacheKey = (
+  key: string | undefined,
+  url: string | undefined,
+  scope: { deviceId?: string | null; workspaceId?: string | null }
+): string | undefined => {
+  if (!key || !url?.includes('/session-assets/')) return key;
+  try {
+    const target = new URL(appendSessionAssetDeviceScope(url, scope), URL_FALLBACK_BASE);
+    return JSON.stringify([
+      target.origin,
+      target.searchParams.get('deviceId'),
+      target.searchParams.get('workspaceId'),
+      key,
+    ]);
+  } catch {
+    return key;
+  }
+};

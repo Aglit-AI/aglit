@@ -11,3 +11,13 @@ export const resolveRemoteSidebarDeviceId = (
   routeDeviceId: string | null | undefined,
   headerSelectedDeviceId: string | null | undefined
 ): string | null => normalizeDeviceId(routeDeviceId) ?? normalizeDeviceId(headerSelectedDeviceId);
+
+/** A global recent-chat entry belongs to its persisted source, not the selected sidebar. */
+export const resolveRecentChatSourceScope = (
+  context: unknown
+): { deviceId?: string; workspaceId?: string } => {
+  const record = context && typeof context === 'object' ? (context as Record<string, unknown>) : {};
+  const deviceId = typeof record.deviceId === 'string' ? record.deviceId.trim() : '';
+  const workspaceId = typeof record.workspaceId === 'string' ? record.workspaceId.trim() : '';
+  return { ...(deviceId ? { deviceId } : {}), ...(workspaceId ? { workspaceId } : {}) };
+};

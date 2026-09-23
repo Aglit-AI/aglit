@@ -53,6 +53,7 @@ import { resolveCanonicalToolAppIcon } from '../tool/tool-presentation-icon';
 import { stripPastedTags } from '../../utils/text-utils';
 import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import {
+  getLocalSessionDeviceId,
   parseSessionConfigPayload,
   repairSessionConfigFileSync,
   writeSessionConfigFile,
@@ -2770,6 +2771,7 @@ export class ChatHistoryService {
       recordPhase('preview');
       const todoSummaryContext = await readTodoSummaryContext(sessionPath);
       const sessionContext = {
+        deviceId: getLocalSessionDeviceId(),
         titleSource,
         totalToolCalls: logScan.totalToolCalls,
         hasError: logScan.hasToolError,
@@ -3640,6 +3642,7 @@ ${toolsList}
     const ticketId = extractedInfo.ticketId ?? inferredTaskIdentity.ticketId;
     const ticketNumber = extractedInfo.ticketNumber ?? inferredTaskIdentity.ticketNumber;
     const sessionContext = {
+      deviceId: getLocalSessionDeviceId(),
       titleSource,
       totalMessages,
       loadedMessageCount,

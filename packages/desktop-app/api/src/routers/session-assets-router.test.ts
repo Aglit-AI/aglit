@@ -52,47 +52,60 @@ const { createSessionAssetsRouter } = require('./session-assets-router') as {
 };
 
 describe('session-assets-router host-file text serving', () => {
-  it.each([true, false])('never captures cached desktop previews (persisted=%s)', async persisted => {
-    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cached-desktop-preview-'));
-    try {
-      const storageManager = {
-        userDataPath: tempRoot,
-        getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
-      } as any;
-      const framePath = path.join(tempRoot, 'agents', 'root-agent', 'sessions',
-        'device-latest-frame', 'desktop', 'latest.png');
-      if (persisted) {
-        fs.mkdirSync(path.dirname(framePath), { recursive: true });
-        fs.writeFileSync(framePath, 'persisted-preview');
+  it.each([true, false])(
+    'never captures cached desktop previews (persisted=%s)',
+    async persisted => {
+      const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cached-desktop-preview-'));
+      try {
+        const storageManager = {
+          userDataPath: tempRoot,
+          getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
+        } as any;
+        const framePath = path.join(
+          tempRoot,
+          'agents',
+          'root-agent',
+          'sessions',
+          'device-latest-frame',
+          'desktop',
+          'latest.png'
+        );
+        if (persisted) {
+          fs.mkdirSync(path.dirname(framePath), { recursive: true });
+          fs.writeFileSync(framePath, 'persisted-preview');
+        }
+        const captureLatestDeviceFrame = jest.fn(async () => Buffer.from('unexpected-capture'));
+        const app = express();
+        app.use(
+          '/session-assets',
+          createSessionAssetsRouter(
+            { storageManager, captureLatestDeviceFrame },
+            { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
+          )
+        );
+        const response = await request(app)
+          .get('/session-assets/root-agent/device-latest-frame/desktop/latest.png')
+          .set('x-aglit-vm-proxy', '1')
+          .query({ captureMode: 'cached' });
+        expect(response.status).toBe(persisted ? 200 : 404);
+        expect(captureLatestDeviceFrame).not.toHaveBeenCalled();
+        if (persisted) {
+          expect(response.headers['x-aglit-device-latest-frame']).toBe('persisted');
+          expect(fs.readFileSync(framePath, 'utf8')).toBe('persisted-preview');
+        } else {
+          expect(fs.existsSync(framePath)).toBe(false);
+        }
+        const invalid = await request(app)
+          .get('/session-assets/root-agent/device-latest-frame/desktop/latest.png')
+          .set('x-aglit-vm-proxy', '1')
+          .query({ captureMode: 'cachedd' });
+        expect(invalid.status).toBe(400);
+        expect(captureLatestDeviceFrame).not.toHaveBeenCalled();
+      } finally {
+        fs.rmSync(tempRoot, { recursive: true, force: true });
       }
-      const captureLatestDeviceFrame = jest.fn(async () => Buffer.from('unexpected-capture'));
-      const app = express();
-      app.use('/session-assets', createSessionAssetsRouter(
-        { storageManager, captureLatestDeviceFrame },
-        { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
-      ));
-      const response = await request(app)
-        .get('/session-assets/root-agent/device-latest-frame/desktop/latest.png')
-        .set('x-aglit-vm-proxy', '1')
-        .query({ captureMode: 'cached' });
-      expect(response.status).toBe(persisted ? 200 : 404);
-      expect(captureLatestDeviceFrame).not.toHaveBeenCalled();
-      if (persisted) {
-        expect(response.headers['x-aglit-device-latest-frame']).toBe('persisted');
-        expect(fs.readFileSync(framePath, 'utf8')).toBe('persisted-preview');
-      } else {
-        expect(fs.existsSync(framePath)).toBe(false);
-      }
-      const invalid = await request(app)
-        .get('/session-assets/root-agent/device-latest-frame/desktop/latest.png')
-        .set('x-aglit-vm-proxy', '1')
-        .query({ captureMode: 'cachedd' });
-      expect(invalid.status).toBe(400);
-      expect(captureLatestDeviceFrame).not.toHaveBeenCalled();
-    } finally {
-      fs.rmSync(tempRoot, { recursive: true, force: true });
     }
-  });
+  );
 
   it('serves TypeScript host files as text/plain for iframe previews', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
@@ -172,6 +185,47 @@ describe('session-assets-router host-file text serving', () => {
       await new Promise(resolve => setTimeout(resolve, 25));
     }
     expect(fs.readFileSync(persistedPath).toString()).toBe('png-bytes');
+  });
+
+  it('migrates an owned legacy proof and returns 404 for genuinely missing media', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-migrate-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'legacy-proof';
+    const owned = path.join(tempRoot, 'agents', agentId, 'sessions', sessionId);
+    const legacy = path.join(tempRoot, 'sessions', sessionId);
+    fs.mkdirSync(owned, { recursive: true });
+    fs.mkdirSync(path.join(legacy, 'proofs'), { recursive: true });
+    fs.writeFileSync(path.join(owned, 'session-config.json'), JSON.stringify({ agentId }));
+    fs.writeFileSync(path.join(legacy, 'proofs', 'final.png'), 'actual-proof');
+    const app = express();
+    app.use(
+      '/session-assets',
+      createSessionAssetsRouter(
+        {
+          storageManager: {
+            userDataPath: tempRoot,
+            getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
+          } as any,
+        },
+        { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
+      )
+    );
+    const base = `/session-assets/${agentId}/${sessionId}/proofs/`;
+    const response = await request(app)
+      .get(base + 'final.png')
+      .set('x-aglit-vm-proxy', '1');
+    expect(response.status).toBe(200);
+    expect(response.body.toString()).toBe('actual-proof');
+    expect(fs.readFileSync(path.join(owned, 'proofs', 'final.png')).toString()).toBe(
+      'actual-proof'
+    );
+    for (let i = 0; i < 2; i++) {
+      const missing = await request(app)
+        .get(base + 'missing.png')
+        .set('x-aglit-vm-proxy', '1');
+      expect(missing.status).toBe(404);
+      expect(missing.headers['retry-after']).toBeUndefined();
+    }
   });
 
   it('serves an agent/session-scoped proof from the owned session tree', async () => {
@@ -350,8 +404,8 @@ describe('session-assets-router host-file text serving', () => {
       .set('x-aglit-vm-proxy', '1');
     const elapsedMs = Date.now() - startedAt;
 
-    expect(response.status).toBe(202);
-    expect(response.body).toMatchObject({ status: 'processing' });
+    expect(response.status).toBe(404);
+    expect(response.headers['retry-after']).toBeUndefined();
     expect(elapsedMs).toBeLessThan(1000);
   });
 
@@ -378,8 +432,8 @@ describe('session-assets-router host-file text serving', () => {
       .set('x-aglit-vm-proxy', '1');
     const elapsedMs = Date.now() - startedAt;
 
-    expect(response.status).toBe(202);
-    expect(response.body).toMatchObject({ status: 'processing' });
+    expect(response.status).toBe(404);
+    expect(response.headers['retry-after']).toBeUndefined();
     expect(elapsedMs).toBeLessThan(1000);
   });
 

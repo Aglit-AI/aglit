@@ -28,7 +28,7 @@ import {
   readRecentSessionTimelineEntries,
 } from '../chat/session-timeline-log';
 import { loadConversationHistory } from '../tool/first-party-providers/system/tools/chat-history-service';
-import { DEFAULT_REVIEWER, reviewerAuthor, type SelectedReviewer } from './workspace-reviewers';
+import { COMPLETION_REVIEWER_AUTHOR } from '../chat/message-author';
 import type { MessageAuthor } from '@aglit-ai/types/generated/runtime-api-types';
 
 export const COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT = [
@@ -49,22 +49,18 @@ export const buildCompletionProofVerifierSessionId = ({
   sourceAgentId,
   kind,
   itemId,
-  reviewerScope = '',
   proofAttemptScope = '',
   verifierPrompt = COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
 }: {
   sourceAgentId: string;
   kind: CompletionProofKind;
   itemId: string;
-  reviewerScope?: string;
   proofAttemptScope?: string;
   verifierPrompt?: string;
 }): string => {
   const promptVersion = createHash('sha256').update(verifierPrompt).digest('hex').slice(0, 12);
   const reviewerItemKey = createHash('sha256')
-    .update(
-      JSON.stringify([sourceAgentId, kind, itemId, reviewerScope, proofAttemptScope, promptVersion])
-    )
+    .update(JSON.stringify([sourceAgentId, kind, itemId, proofAttemptScope, promptVersion]))
     .digest('hex')
     .slice(0, 24);
   return `proof-verifier-${kind}-${reviewerItemKey}`;
@@ -322,7 +318,7 @@ export const formatActionableCompletionProofFollowUp = (
   const contradictions = verdict.incompleteEvidence?.map(item => item.trim()).filter(Boolean) ?? [];
   if (verdict.verdict !== 'fail' || !verdict.reason.trim() || !contradictions.length) return null;
   return [
-    `${verdict.reviewer?.displayName ?? 'Completion reviewer'} found unfinished work${item ? ` in “${item.title}”` : ''}: ${verdict.reason}`,
+    `${verdict.reviewer?.displayName ?? 'Completion check'} found unfinished work${item ? ` in “${item.title}”` : ''}: ${verdict.reason}`,
     ...(item ? [`Original completion claim: ${boundContextText(item.completionClaim, 500)}`] : []),
     '',
     ...contradictions.map(item => `- ${item}`),
@@ -654,10 +650,7 @@ export class CompletionProofVerifier {
     private readonly reviewerSessionHasHistory: (
       agentId: string,
       sessionId: string
-    ) => boolean = hasCompletionProofVerifierSessionHistory,
-    private readonly loadReviewer: (
-      workspaceId?: string
-    ) => Promise<SelectedReviewer> = async () => ({ ...DEFAULT_REVIEWER })
+    ) => boolean = hasCompletionProofVerifierSessionHistory
   ) {}
 
   async verify(request: CompletionProofVerificationRequest): Promise<CompletionProofVerdict> {
@@ -671,18 +664,7 @@ export class CompletionProofVerifier {
       });
     }
     const sourceContext = this.loadSourceContext(request);
-    let reviewer: SelectedReviewer;
-    try {
-      reviewer = await this.loadReviewer(request.workspaceId ?? sourceContext?.workspaceId);
-    } catch (error) {
-      return {
-        verdict: 'error',
-        reason: `Could not load workspace reviewer: ${error instanceof Error ? error.message : String(error)}`,
-        missingEvidence: [],
-      };
-    }
     const key = [
-      JSON.stringify(reviewer),
       request.sourceAgentId,
       request.kind,
       request.itemId,
@@ -712,11 +694,11 @@ export class CompletionProofVerifier {
     if (existing) return existing;
     const pending = this.enqueue(
       `${request.sourceAgentId}:${request.sourceSessionId ?? request.itemId}`,
-      () => this.runVerification(request, sourceContext, reviewer)
+      () => this.runVerification(request, sourceContext)
     )
       .then(verdict => ({
         ...verdict,
-        reviewer: reviewerAuthor(reviewer),
+        reviewer: COMPLETION_REVIEWER_AUTHOR,
         reviewId: createHash('sha256').update(key).digest('hex'),
       }))
       .then(verdict => {
@@ -757,7 +739,6 @@ export class CompletionProofVerifier {
   private async runVerification(
     request: CompletionProofVerificationRequest,
     sourceContext: CompletionProofSourceContext | undefined,
-    reviewer: SelectedReviewer,
     recoveryAttempted = false
   ): Promise<CompletionProofVerdict> {
     const toolsProvider = this.getToolsProvider();
@@ -788,18 +769,10 @@ export class CompletionProofVerifier {
     // supplied proof prevents a pending wrapper from recovering an audited pass produced for an
     // older image or recording. Do not inherit the source chat's locked Codex settings: a
     // quota/429 there would make the reviewer return no JSON, which used to spam a static follow-up.
-    const reviewerScope =
-      reviewer.workspaceId ||
-      reviewer.id !== DEFAULT_REVIEWER.id ||
-      reviewer.instructions ||
-      reviewer.name !== DEFAULT_REVIEWER.name
-        ? JSON.stringify(reviewer)
-        : '';
     const verifierSessionId = buildCompletionProofVerifierSessionId({
       sourceAgentId: request.sourceAgentId,
       kind: request.kind,
       itemId: request.itemId,
-      reviewerScope,
       proofAttemptScope: JSON.stringify([
         request.completionClaim,
         request.proofImageAssetUri ?? '',
@@ -816,16 +789,11 @@ export class CompletionProofVerifier {
     });
     const verifierAgent = this.agentService.registerEphemeralAgent(
       {
-        id: reviewerAuthor(reviewer).id,
-        name: reviewerAuthor(reviewer).displayName,
+        id: COMPLETION_REVIEWER_AUTHOR.id,
+        name: COMPLETION_REVIEWER_AUTHOR.displayName,
         hidden: true,
         toolIds: [],
-        systemPrompt: [
-          COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
-          ...(reviewer.instructions
-            ? [`Workspace review guidance:\n${reviewer.instructions}`]
-            : []),
-        ].join('\n\n'),
+        systemPrompt: COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
       } as AgentConfig,
       { ttlMs: 10 * 60 * 1000 }
     );
@@ -990,7 +958,7 @@ export class CompletionProofVerifier {
             metadata: {
               completionProofRecovery: true,
               sourceItemId: request.itemId,
-              reviewerAuthor: reviewerAuthor(reviewer),
+              reviewerAuthor: COMPLETION_REVIEWER_AUTHOR,
             },
           }
         )) as CallToolResult;
@@ -1022,7 +990,6 @@ export class CompletionProofVerifier {
           proofVideoAssetUri: video ? assetUri : undefined,
         },
         sourceContext,
-        reviewer,
         true
       );
       // Only inspected, accepted evidence may replace the completed item's proof.

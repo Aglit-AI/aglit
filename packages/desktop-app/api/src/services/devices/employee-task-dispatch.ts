@@ -250,7 +250,10 @@ export async function resolveEmployeeTaskReceiptId(
     return requestedId;
   }
   const resolved = await container.resolve(TaskService).getTaskForExecution(requestedId);
-  const fromTask = employeeTaskIdFromResolvedTask(requestedId, resolved);
+  const fromTask =
+    !employeeId || resolved?.delegatedExecution?.employeeId === employeeId
+      ? employeeTaskIdFromResolvedTask(requestedId, resolved)
+      : null;
   if (fromTask) {
     return fromTask;
   }
@@ -807,6 +810,14 @@ export async function executeEmployeeTaskOperation(
     const taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
     if (typeof taskId !== 'string')
       throw new Error('An exact task identifier is required to continue a teammate task');
+    const canonicalTaskId = await resolveEmployeeTaskReceiptId(
+      storage,
+      context.agentId,
+      taskId,
+      employee.employeeId
+    );
+    if (snakeCaseActions.has(String(args.action))) args.task_id = canonicalTaskId;
+    else args.taskId = canonicalTaskId;
     reference = {
       delegation: {
         version: 1,
@@ -817,10 +828,10 @@ export async function executeEmployeeTaskOperation(
         workspaceId: workspace.workspaceId,
         agentId: employee.agentId,
         originSessionId: context.sessionId,
-        employeeTaskId: taskId,
+        employeeTaskId: canonicalTaskId,
         requestId,
       },
-      parentTaskId: taskId,
+      parentTaskId: canonicalTaskId,
       employeeDisplayName: employeeProfile.name,
       peerCoordination: true,
       updatedAt: new Date().toISOString(),

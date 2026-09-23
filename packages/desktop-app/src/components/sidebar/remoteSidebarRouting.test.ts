@@ -15,3 +15,12 @@ describe('resolveRemoteSidebarDeviceId', () => {
     expect(resolveRemoteSidebarDeviceId('  ', '')).toBeNull();
   });
 });
+
+import { resolveRecentChatSourceScope } from './remoteSidebarRouting';
+it('opens global recents using persisted source device and workspace', () => {
+  expect(resolveRecentChatSourceScope({ deviceId: ' mike ', workspaceId: ' squad ' })).toEqual({
+    deviceId: 'mike',
+    workspaceId: 'squad',
+  });
+  expect(resolveRecentChatSourceScope(undefined)).toEqual({});
+});

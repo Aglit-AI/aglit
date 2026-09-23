@@ -58,6 +58,7 @@ export async function ensureTerminalSessionForFileOps(
     const autoSessionId = sessionId ?? conversationSessionId ?? autoTerminalId;
     const securityOptions: TerminalSecurityOptions = {
       headless: true,
+      deferPty: true,
       windowId: autoTerminalId,
       sessionId: autoSessionId,
       privacyMode: 'private',
@@ -77,6 +78,7 @@ export async function ensureTerminalSessionForFileOps(
   if (!terminalService.getSession(resolvedTerminalId)) {
     const securityOptions: TerminalSecurityOptions = {
       headless: true,
+      deferPty: true,
       windowId: resolvedTerminalId,
       sessionId: resolvedSessionId,
       privacyMode: 'private',

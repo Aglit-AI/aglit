@@ -629,7 +629,7 @@ const normalizeAssetPathForRequest = (
       decodedSessionId = rawSessionId;
     }
     if (decodedSessionId === sessionId) {
-      return value;
+      return `/session-assets/${canonicalAgentId}/${canonicalSessionId}/${scopedMatch[3]}`;
     }
     return value;
   }
@@ -735,16 +735,16 @@ const normalizeSnapshotForRequest = (
           ? normalizedPath.slice(protocolPrefix.length)
           : null;
       if (relativePath !== null) {
-      const decodedSegments = relativePath
-        .split('/')
-        .filter(Boolean)
-        .map(segment => {
-          try {
-            return decodeURIComponent(segment);
-          } catch {
-            return segment;
-          }
-        });
+        const decodedSegments = relativePath
+          .split('/')
+          .filter(Boolean)
+          .map(segment => {
+            try {
+              return decodeURIComponent(segment);
+            } catch {
+              return segment;
+            }
+          });
         const assetPath = path.resolve(sessionPath, ...decodedSegments);
         if (!isPathWithinRoot(assetPath, sessionPath) || !fs.existsSync(assetPath)) {
           changed = true;
@@ -756,15 +756,22 @@ const normalizeSnapshotForRequest = (
       return [frame];
     }
     changed = true;
-    return [{
-      ...record,
-      path: normalizedPath,
-    }];
+    return [
+      {
+        ...record,
+        path: normalizedPath,
+      },
+    ];
   });
 
-  if (visualPointerCount > 0 && !normalizedFrames.some(frame => {
-    return Boolean(frame && typeof frame === 'object' && (frame as Record<string, unknown>).type === 'visual');
-  })) {
+  if (
+    visualPointerCount > 0 &&
+    !normalizedFrames.some(frame => {
+      return Boolean(
+        frame && typeof frame === 'object' && (frame as Record<string, unknown>).type === 'visual'
+      );
+    })
+  ) {
     return null;
   }
 
@@ -1028,7 +1035,10 @@ const loadMergedLiveStreamState = async (
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.warn(`⚠️ [SessionAssetsRouter] Failed to parse live stream state for ${sessionId}:`, error);
+        console.warn(
+          `⚠️ [SessionAssetsRouter] Failed to parse live stream state for ${sessionId}:`,
+          error
+        );
       }
     }
   }
@@ -1336,12 +1346,33 @@ export function createSessionAssetsRouter(
         assetPath = hostFilePath;
       } else {
         relativeAssetPath = path.join(...relativeSegments);
-        // Session media is canonical only under agents/<agentId>/sessions/<sessionId>.
-        // Global session trees must be migrated instead of being served as a runtime fallback.
-        sessionRoot =
-          pointerSessionPath ??
-          getAgentSessionPath(deps.storageManager, agentId, sessionId, { ensureParent: false });
+        // Resolve ownership once, then migrate only the requested legacy asset into that scope.
+        sessionRoot = getAgentSessionPath(deps.storageManager, agentId, sessionId, {
+          ensureParent: false,
+        });
         assetPath = path.resolve(sessionRoot, relativeAssetPath);
+        if (!fs.existsSync(assetPath) && isPathWithinRoot(assetPath, sessionRoot)) {
+          const legacyRoot = deps.storageManager.getFullFilePath(['sessions', sessionId], {
+            ensureDirectory: false,
+          });
+          const legacyOwner = readSessionAgentIdFromPath(legacyRoot);
+          const ownedOwner = readSessionAgentIdFromPath(sessionRoot);
+          const legacyAsset = path.resolve(legacyRoot, relativeAssetPath);
+          if (
+            (legacyOwner === agentId || (!legacyOwner && ownedOwner === agentId)) &&
+            isPathWithinRoot(legacyAsset, legacyRoot)
+          ) {
+            try {
+              if ((await fs.promises.stat(legacyAsset)).isFile()) {
+                await fs.promises.mkdir(path.dirname(assetPath), { recursive: true });
+                await fs.promises.copyFile(legacyAsset, assetPath, fs.constants.COPYFILE_EXCL);
+              }
+            } catch (error) {
+              if (!['ENOENT', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? ''))
+                throw error;
+            }
+          }
+        }
         if (!fs.existsSync(assetPath)) {
           const developmentSiblingAsset = resolveDevelopmentSiblingAsset(
             deps.storageManager,
@@ -1365,7 +1396,7 @@ export function createSessionAssetsRouter(
         return res.status(400).json({ error: 'Asset path must reference a file' });
       }
 
-      if (sessionRoot && !assetPath.startsWith(sessionRoot)) {
+      if (sessionRoot && !isPathWithinRoot(assetPath, sessionRoot)) {
         console.warn(
           '⚠️ [SessionAssetsRouter] Path traversal attempt blocked',
           JSON.stringify({ assetPath, sessionRoot }, null, 2)
@@ -1389,7 +1420,7 @@ export function createSessionAssetsRouter(
 
       // Missing proofs, recents previews, and live-stream frames used to retry 40 * 250ms
       // (= 10s) on the server. Chat/recents load many of those in parallel, so one absent
-      // PNG froze the remote UI. Return 202 immediately; SecureMedia already retries 202.
+      // PNG froze the remote UI. Missing files now return 404 without a server-side wait.
       // Callers that still need a short write-race wait can pass maxRetries/retryDelayMs.
       const maxRetries =
         parseNumericQuery((req.query as Record<string, unknown>).maxRetries) ??
@@ -1416,57 +1447,10 @@ export function createSessionAssetsRouter(
         }
       }
 
-      if (lastError) {
-        if ((lastError as NodeJS.ErrnoException).code === 'ENOENT' && !isHostFile) {
-          verboseLog(
-            `⌛ [SessionAssetsRouter] Asset still processing`,
-            JSON.stringify({ agentId, sessionId, assetPath, attemptCount: maxRetries }, null, 2)
-          );
-          // Set headers if method exists (IPC mock responses may not have setHeader)
-          if (typeof res.setHeader === 'function') {
-            res.setHeader('Cache-Control', 'no-store');
-            res.setHeader('Retry-After', `${Math.max(1, Math.ceil((retryDelay || 1000) / 1000))}`);
-          }
-          return res.status(202).json({
-            status: 'processing',
-            message: 'Asset is still being prepared',
-            retryDelayMs: retryDelay,
-          });
-        }
-        console.warn(
-          `⚠️ [SessionAssetsRouter] fs.stat error after ${maxRetries} attempts for ${assetPath}:`,
-          lastError.message
-        );
-      }
-
-      if ((!stat || !stat.isFile()) && !isHostFile && relativeAssetPath) {
-        const candidateAgents = candidateAgentsForSession(
-          agentId,
-          sessionId,
-          deps.storageManager
-        ).filter(candidate => candidate !== agentId);
-        for (const candidateAgentId of candidateAgents) {
-          const candidateRoot = deps.storageManager.getFullFilePath(['sessions', sessionId], {
-            ensureDirectory: false,
-          });
-          const candidateAssetPath = path.resolve(candidateRoot, relativeAssetPath);
-          if (!isPathWithinRoot(candidateAssetPath, candidateRoot)) {
-            continue;
-          }
-
-          try {
-            const candidateStat = await fs.promises.stat(candidateAssetPath);
-            if (!candidateStat.isFile()) {
-              continue;
-            }
-            sessionRoot = candidateRoot;
-            assetPath = candidateAssetPath;
-            stat = candidateStat;
-            break;
-          } catch {
-            // Continue scanning sibling agents.
-          }
-        }
+      // No producer is known to be preparing an absent file. A missing proof is a 404,
+      // not an indefinitely renewable 202; live-stream preparation is handled above.
+      if (lastError && (lastError as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn('[SessionAssetsRouter] Asset read failed:', lastError);
       }
 
       if (!stat || !stat.isFile()) {

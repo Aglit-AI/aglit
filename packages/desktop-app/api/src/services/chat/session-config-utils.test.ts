@@ -19,6 +19,7 @@ describe('writeSessionConfigFile', () => {
 
   it('preserves durable task linkage when a queued stale snapshot writes afterward', async () => {
     const linkWrite = writeSessionConfigFile(configPath, {
+      deviceId: 'mike-device',
       workspaceId: 'workspace-1',
       taskId: 'task-1',
       ticketId: 'AGLE-1',
@@ -33,6 +34,7 @@ describe('writeSessionConfigFile', () => {
     await Promise.all([linkWrite, staleProviderWrite]);
 
     expect(JSON.parse(fs.readFileSync(configPath, 'utf-8'))).toMatchObject({
+      deviceId: 'mike-device',
       workspaceId: 'workspace-1',
       taskId: 'task-1',
       ticketId: 'AGLE-1',
@@ -43,6 +45,7 @@ describe('writeSessionConfigFile', () => {
 
   it('allows an explicit linkage value to replace the persisted value', async () => {
     await writeSessionConfigFile(configPath, {
+      deviceId: 'mike-device',
       workspaceId: 'workspace-1',
       taskId: 'task-1',
     });

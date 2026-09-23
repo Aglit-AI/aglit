@@ -43,6 +43,7 @@ import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { extractSessionIdFromSessionAssetPath } from '../../utils/sessionAssetPath';
 import { shouldRetrySecureMediaStatus } from './secureMediaRetryPolicy';
+import { appendSessionAssetDeviceScope, scopeSessionAssetCacheKey } from './secureMediaRouting';
 import {
   appendSessionAssetAgentQuery,
   shouldUseAuthenticatedSessionAssetFetch,
@@ -240,7 +241,8 @@ export const absoluteSessionPathToSessionAssets = (value: string): string | unde
 };
 
 const rescopeRemoteSessionAssetAgent = (value: string): string => {
-  return value;
+  if (isDesktopLocalShell()) return value;
+  return appendSessionAssetDeviceScope(value, useRemoteScopeStore.getState());
 };
 
 const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
@@ -845,7 +847,10 @@ const fetchRemoteMediaResponse = async (
  * - Otherwise, use ?assetId=... / ?asset_id=... / ?id=...
  * - Fallback to the /session-assets/... path (ignoring cache busters)
  */
-function getAssetCacheKey(url: string | undefined, explicitAssetId?: string): string | undefined {
+function getUnscopedAssetCacheKey(
+  url: string | undefined,
+  explicitAssetId?: string
+): string | undefined {
   if (typeof explicitAssetId === 'string' && explicitAssetId.trim().length > 0) {
     return explicitAssetId.trim();
   }
@@ -898,6 +903,14 @@ function getAssetCacheKey(url: string | undefined, explicitAssetId?: string): st
     const fallback = url.split('?')[0];
     return fallback || url;
   }
+}
+
+function getAssetCacheKey(url: string | undefined, explicitAssetId?: string): string | undefined {
+  return scopeSessionAssetCacheKey(
+    getUnscopedAssetCacheKey(url, explicitAssetId),
+    url,
+    useRemoteScopeStore.getState()
+  );
 }
 
 function getCachedAssetDataUrl(cacheKey?: string): string | undefined {

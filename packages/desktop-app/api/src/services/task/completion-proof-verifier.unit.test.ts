@@ -71,7 +71,7 @@ describe('CompletionProofVerifier', () => {
     ).not.toBe(buildCompletionProofVerifierSessionId({ ...base, proofAttemptScope: 'proof-two' }));
   });
 
-  it('separates item ids from reviewer scope when deriving hidden session ids', () => {
+  it('separates item ids when deriving hidden verification session ids', () => {
     const shared = {
       sourceAgentId: 'source-agent',
       kind: 'todo' as const,
@@ -81,26 +81,17 @@ describe('CompletionProofVerifier', () => {
       buildCompletionProofVerifierSessionId({
         ...shared,
         itemId: 'todo-boundary',
-        reviewerScope: '-workspace',
       })
     ).not.toBe(
       buildCompletionProofVerifierSessionId({
         ...shared,
         itemId: 'todo-boundary-',
-        reviewerScope: 'workspace',
       })
     );
   });
 
-  it('selects the source workspace reviewer and invalidates verdicts when guidance changes', async () => {
+  it('uses one internal completion check without workspace reviewer selection', async () => {
     process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
-    const profile = {
-      id: 'qa',
-      name: 'Quality',
-      instructions: 'Check ordering.',
-      workspaceId: 'workspace-a',
-    };
-    const loadReviewer = jest.fn().mockImplementation(async () => ({ ...profile }));
     const verifier = new CompletionProofVerifier(
       {} as any,
       () => undefined,
@@ -110,9 +101,7 @@ describe('CompletionProofVerifier', () => {
         workspaceId: 'workspace-a',
         userRequests: [],
         todos: [],
-      }),
-      undefined,
-      loadReviewer
+      })
     );
     const run = jest
       .spyOn(verifier as any, 'runVerification')
@@ -125,17 +114,19 @@ describe('CompletionProofVerifier', () => {
       completionClaim: 'Done',
     };
     const first = await verifier.verify(request);
-    expect(loadReviewer).toHaveBeenCalledWith('workspace-a');
-    expect(first.reviewer).toMatchObject({ displayName: 'Quality (Reviewer)', role: 'reviewer' });
+    expect(first.reviewer).toMatchObject({
+      id: 'completion-proof-verifier',
+      displayName: 'Completion check',
+    });
     await verifier.verify(request);
     expect(run).toHaveBeenCalledTimes(1);
-    profile.instructions = 'Check replay after reconnect.';
-    await verifier.verify(request);
+    await verifier.verify({ ...request, workspaceId: 'workspace-b' });
+    expect(run).toHaveBeenCalledTimes(1);
+    await verifier.verify({ ...request, completionClaim: 'Rechecked after reconnect' });
     expect(run).toHaveBeenCalledTimes(2);
     expect(run).toHaveBeenLastCalledWith(
-      request,
-      expect.anything(),
-      expect.objectContaining({ instructions: profile.instructions })
+      expect.objectContaining({ completionClaim: 'Rechecked after reconnect' }),
+      expect.anything()
     );
   });
 
@@ -216,7 +207,7 @@ describe('CompletionProofVerifier', () => {
       appendSessionTimelineEntry(sessionPath, {
         role: 'user',
         content: 'Old reviewer feedback is not a human requirement.',
-        metadata: { author: { kind: 'agent', id: 'reviewer', displayName: 'Song (Reviewer)' } },
+        metadata: { author: { kind: 'agent', id: 'reviewer', displayName: 'Completion check' } },
         timestamp: new Date().toISOString(),
       } as any);
       appendSessionTimelineEntry(sessionPath, {
@@ -360,7 +351,7 @@ describe('CompletionProofVerifier', () => {
         incompleteEvidence: ['The dialog is still blank.'],
       })
     ).toBe(
-      'Completion reviewer found unfinished work: The dialog is not visible.\n\n- The dialog is still blank.\nComplete the remaining work and validate its actual result.'
+      'Completion check found unfinished work: The dialog is not visible.\n\n- The dialog is still blank.\nComplete the remaining work and validate its actual result.'
     );
     expect(
       formatActionableCompletionProofFollowUp({
@@ -770,7 +761,7 @@ describe('CompletionProofVerifier', () => {
       expect(registerEphemeralAgent).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 'completion-proof-verifier',
-          name: 'Song (Reviewer)',
+          name: 'Completion check',
           hidden: true,
           toolIds: [],
           systemPrompt: COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,

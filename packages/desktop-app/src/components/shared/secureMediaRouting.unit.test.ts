@@ -60,3 +60,19 @@ describe('shouldUseAuthenticatedSessionAssetFetch', () => {
     ).toBe(true);
   });
 });
+
+import { appendSessionAssetDeviceScope, scopeSessionAssetCacheKey } from './secureMediaRouting';
+it('pins proof media to its source scope across employee navigation', () => {
+  const proof = '/session-assets/mike/shared-session/proof.png';
+  const pinned = appendSessionAssetDeviceScope(proof, { deviceId: 'mike', workspaceId: 'work' });
+  expect(pinned).toContain('deviceId=mike');
+  expect(appendSessionAssetDeviceScope(pinned, { deviceId: 'agle', workspaceId: 'other' })).toBe(
+    pinned
+  );
+  expect(scopeSessionAssetCacheKey('same-asset', proof, { deviceId: 'mike' })).not.toBe(
+    scopeSessionAssetCacheKey('same-asset', proof, { deviceId: 'agle' })
+  );
+  expect(scopeSessionAssetCacheKey('same-asset', pinned, { deviceId: 'agle' })).toBe(
+    scopeSessionAssetCacheKey('same-asset', pinned, { deviceId: 'mike' })
+  );
+});

@@ -1,4 +1,23 @@
-import { employeeTaskIdFromResolvedTask } from './employee-task-dispatch';
+import 'reflect-metadata';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ReadableStream, TransformStream, WritableStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
+import { container } from 'tsyringe';
+
+Object.assign(globalThis, {
+  ReadableStream,
+  WritableStream,
+  TransformStream,
+  MessageChannel,
+  MessagePort,
+});
+
+import {
+  employeeTaskIdFromResolvedTask,
+  resolveEmployeeTaskReceiptId,
+} from './employee-task-dispatch';
 
 describe('employeeTaskIdFromResolvedTask', () => {
   const receipt = `et-${'a'.repeat(40)}`;
@@ -30,5 +49,48 @@ describe('employeeTaskIdFromResolvedTask', () => {
         ticketId: 'AGLI-35',
       })
     ).toBeNull();
+  });
+});
+
+describe('teammate ticket lookup', () => {
+  const receiptId = `et-${'b'.repeat(40)}`;
+  let userDataPath: string;
+  let resolveSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'employee-receipt-'));
+    const directory = path.join(userDataPath, 'employee-task-delegation', 'outbound', 'manager');
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(
+      path.join(directory, `${receiptId}.json`),
+      JSON.stringify({
+        delegation: {
+          employeeId: 'miki',
+          employeeTaskId: receiptId,
+          canonicalTicketId: 'AGLI-102',
+        },
+        parentTaskId: receiptId,
+      })
+    );
+    resolveSpy = jest.spyOn(container, 'resolve').mockReturnValue({
+      getTaskForExecution: jest.fn().mockResolvedValue(null),
+    } as never);
+  });
+
+  afterEach(() => {
+    resolveSpy.mockRestore();
+    fs.rmSync(userDataPath, { recursive: true, force: true });
+  });
+
+  it('resolves the teammate ticket to its signed canonical task ID', async () => {
+    await expect(
+      resolveEmployeeTaskReceiptId({ userDataPath } as any, 'manager', 'AGLI-102', 'miki')
+    ).resolves.toBe(receiptId);
+  });
+
+  it('does not resolve another teammate’s ticket', async () => {
+    await expect(
+      resolveEmployeeTaskReceiptId({ userDataPath } as any, 'manager', 'AGLI-102', 'eglit')
+    ).rejects.toThrow('Invalid employee task reference');
   });
 });

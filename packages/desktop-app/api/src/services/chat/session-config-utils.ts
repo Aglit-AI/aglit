@@ -1,11 +1,26 @@
+import { createHash } from 'crypto';
+import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
+
+export const getLocalSessionDeviceId = (): string =>
+  process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+  createHash('sha256')
+    .update([os.hostname(), os.platform(), os.arch()].join(':'))
+    .digest('hex')
+    .slice(0, 16);
 
 const sessionConfigWriteQueue = new Map<string, Promise<void>>();
 const RENAME_RETRY_LIMIT = 5;
 const RENAME_RETRY_DELAY_MS = 25;
 const RETRYABLE_RENAME_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOENT']);
-const DURABLE_SESSION_LINK_FIELDS = ['workspaceId', 'taskId', 'ticketId', 'ticketNumber'] as const;
+const DURABLE_SESSION_LINK_FIELDS = [
+  'deviceId',
+  'workspaceId',
+  'taskId',
+  'ticketId',
+  'ticketNumber',
+] as const;
 const DURABLE_SESSION_TITLE_FIELDS = ['title', 'titleSource'] as const;
 
 const isRetryableRenameError = (error: unknown): boolean => {
@@ -116,7 +131,11 @@ const writeSessionConfigFileUnlocked = async (
       throw error;
     }
   }
-  const payload = JSON.stringify({ ...durableLinkage, ...config, ...protectedUserTitle }, null, 2);
+  const payload = JSON.stringify(
+    { deviceId: getLocalSessionDeviceId(), ...durableLinkage, ...config, ...protectedUserTitle },
+    null,
+    2
+  );
   const tempPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
   await fs.promises.writeFile(tempPath, payload, 'utf-8');
   try {

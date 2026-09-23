@@ -1,4 +1,7 @@
-import { DEFAULT_REVIEWER, reviewerAuthor } from '../task/workspace-reviewers';
-
 /** Presentation metadata only; never an authentication or routing credential. */
-export const COMPLETION_REVIEWER_AUTHOR = reviewerAuthor(DEFAULT_REVIEWER);
+export const COMPLETION_REVIEWER_AUTHOR = {
+  kind: 'agent' as const,
+  id: 'completion-proof-verifier',
+  displayName: 'Completion check',
+  role: 'reviewer' as const,
+};
