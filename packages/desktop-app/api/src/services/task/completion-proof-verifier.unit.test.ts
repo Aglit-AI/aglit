@@ -380,6 +380,75 @@ describe('CompletionProofVerifier', () => {
     });
   });
 
+  it('loads the persisted audited verifier reply when the provider result is only a wrapper', async () => {
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-audited-reply-'));
+    const proofPath = path.join(
+      tempUserData,
+      'agents',
+      'source-agent',
+      'sessions',
+      'source-session',
+      'proof.png'
+    );
+    const verifierSessionPath = path.join(
+      tempUserData,
+      'agents',
+      'completion-proof-verifier',
+      'sessions',
+      reviewerSessionId('todo', 'todo-audited-reply')
+    );
+    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+    fs.writeFileSync(proofPath, 'proof');
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const executeTool = jest.fn().mockImplementation(async () => {
+      ensureSessionTimeline(verifierSessionPath);
+      appendSessionTimelineEntry(verifierSessionPath, {
+        role: 'assistant',
+        content:
+          '{"verdict":"pass","reason":"The inspected state is visible.","missingEvidence":[],"incompleteEvidence":[]}',
+        timestamp: new Date().toISOString(),
+        metadata: {
+          messageType: 'message',
+          source: 'respond_to_user',
+          fromRespondToUserTool: true,
+        },
+      } as any);
+      return {
+        content: [{ type: 'text', text: 'PENDING_EXECUTION' }],
+        isError: false,
+      };
+    });
+    const verifier = new CompletionProofVerifier(
+      {
+        registerEphemeralAgent: jest.fn((agent: any) => agent),
+      } as any,
+      () => ({ executeTool }) as any,
+      undefined,
+      () => ({ sessionId: 'source-session', userRequests: [], todos: [] })
+    );
+
+    try {
+      await expect(
+        verifier.verify({
+          kind: 'todo',
+          sourceAgentId: 'source-agent',
+          sourceSessionId: 'source-session',
+          itemId: 'todo-audited-reply',
+          title: 'Verify the visible state',
+          completionClaim: 'The visible state was inspected.',
+          proofImageAssetUri: '/session-assets/source-agent/source-session/proof.png',
+        })
+      ).resolves.toMatchObject({
+        verdict: 'pass',
+        reason: 'The inspected state is visible.',
+      });
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tempUserData, { recursive: true, force: true });
+    }
+  });
+
   it('creates a hidden no-tools validator session with the proof attached', async () => {
     process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-verifier-'));

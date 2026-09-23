@@ -366,6 +366,32 @@ export const parseCompletionProofVerdict = (value: unknown): CompletionProofVerd
   return null;
 };
 
+const loadLatestAuditedCompletionProofVerdict = (
+  agentId: string,
+  sessionId: string
+): CompletionProofVerdict | null => {
+  const sessionPath = path.join(
+    PathManager.getUserDataPath(),
+    'agents',
+    agentId,
+    'sessions',
+    sessionId
+  );
+  const entries = readRecentSessionTimelineEntries(sessionPath, {
+    limit: 20,
+    roles: ['assistant'],
+    newestFirst: true,
+    predicate: entry =>
+      entry.metadata?.fromRespondToUserTool === true ||
+      entry.metadata?.source === 'respond_to_user',
+  });
+  for (const entry of entries) {
+    const verdict = parseCompletionProofVerdict(entry.content);
+    if (verdict) return verdict;
+  }
+  return null;
+};
+
 type CompletionProofRecoveryCandidate = {
   id: string;
   assetUri?: string;
@@ -865,7 +891,10 @@ export class CompletionProofVerifier {
           missingEvidence: [],
         };
       }
-      const verdict = parseCompletionProofVerdict(result);
+      // Prefer the durable audited reply when the provider result is only a pending/retry wrapper.
+      const verdict =
+        loadLatestAuditedCompletionProofVerdict(verifierAgent.id, verifierSessionId) ??
+        parseCompletionProofVerdict(result);
       if (!verdict)
         return {
           verdict: 'error',
@@ -878,7 +907,7 @@ export class CompletionProofVerifier {
           : undefined;
       if (!candidate) return { ...verdict, verifierSessionId };
       let assetUri = candidate.assetUri;
-      if (candidate.tabId) {
+      if (!assetUri && candidate.tabId) {
         if (
           !loadCompletionProofRecoveryCandidates(request).some(
             current => current.tabId === candidate.tabId
