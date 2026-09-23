@@ -106,6 +106,8 @@ export const isCompletionProofVerifierEnabled = (env: NodeJS.ProcessEnv = proces
 
 const COMPLETION_PROOF_VERDICT_CACHE_TTL_MS = 10 * 60 * 1000;
 const COMPLETION_PROOF_VERDICT_CACHE_MAX_ENTRIES = 256;
+const COMPLETION_PROOF_AUDITED_REPLY_WAIT_MS = 30_000;
+const COMPLETION_PROOF_AUDITED_REPLY_POLL_MS = 100;
 const COMPLETION_PROOF_SOURCE_REQUEST_LIMIT = 6;
 const COMPLETION_PROOF_SOURCE_REQUEST_MAX_CHARS = 2_000;
 const COMPLETION_PROOF_SOURCE_TODO_LIMIT = 12;
@@ -394,6 +396,19 @@ const loadLatestAuditedCompletionProofVerdict = (
     if (verdict) return verdict;
   }
   return null;
+};
+
+const waitForLatestAuditedCompletionProofVerdict = async (
+  agentId: string,
+  sessionId: string
+): Promise<CompletionProofVerdict | null> => {
+  const deadline = Date.now() + COMPLETION_PROOF_AUDITED_REPLY_WAIT_MS;
+  while (Date.now() < deadline) {
+    const verdict = loadLatestAuditedCompletionProofVerdict(agentId, sessionId);
+    if (verdict) return verdict;
+    await new Promise<void>(resolve => setTimeout(resolve, COMPLETION_PROOF_AUDITED_REPLY_POLL_MS));
+  }
+  return loadLatestAuditedCompletionProofVerdict(agentId, sessionId);
 };
 
 type CompletionProofRecoveryCandidate = {
@@ -869,7 +884,6 @@ export class CompletionProofVerifier {
           message: prompt,
           agent_id: verifierAgent.id,
           ...verifierSessionTarget,
-          hidden: true,
           focus: false,
           completion_mode: 'response',
           enable_agent_mode: false,
@@ -909,9 +923,17 @@ export class CompletionProofVerifier {
         };
       }
       // Prefer the durable audited reply when the provider result is only a pending/retry wrapper.
+      // Provider finalization recovery can persist respond_to_user shortly after p1_chat returns a
+      // malformed prose result, so keep this proof attempt open for that bounded audited handoff.
+      const immediateAuditedVerdict = loadLatestAuditedCompletionProofVerdict(
+        verifierAgent.id,
+        verifierSessionId
+      );
+      const resultVerdict = parseCompletionProofVerdict(result);
       const verdict =
-        loadLatestAuditedCompletionProofVerdict(verifierAgent.id, verifierSessionId) ??
-        parseCompletionProofVerdict(result);
+        immediateAuditedVerdict ??
+        resultVerdict ??
+        (await waitForLatestAuditedCompletionProofVerdict(verifierAgent.id, verifierSessionId));
       if (!verdict)
         return {
           verdict: 'error',

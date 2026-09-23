@@ -351,15 +351,16 @@ describe('CompletionProofVerifier', () => {
     }
   });
 
-  it('formats fail follow-ups from specific recapture evidence only', () => {
+  it('formats fail follow-ups from directly observed incomplete evidence only', () => {
     expect(
       formatActionableCompletionProofFollowUp({
         verdict: 'fail',
         reason: 'The dialog is not visible.',
-        missingEvidence: ['Open New Chat and capture the rendered dialog'],
+        missingEvidence: [],
+        incompleteEvidence: ['The dialog is still blank.'],
       })
     ).toBe(
-      'The dialog is not visible.\n\nRecapture:\n- Open New Chat and capture the rendered dialog'
+      'Completion reviewer found unfinished work: The dialog is not visible.\n\n- The dialog is still blank.\nComplete the remaining work and validate its actual result.'
     );
     expect(
       formatActionableCompletionProofFollowUp({
@@ -383,14 +384,15 @@ describe('CompletionProofVerifier', () => {
         content: [
           {
             type: 'text',
-            text: '```json\n{"verdict":"fail","reason":"The dialog is not visible.","missingEvidence":["Rendered dialog"]}\n```',
+            text: '```json\n{"verdict":"fail","reason":"The dialog is not visible.","missingEvidence":[],"incompleteEvidence":["The dialog is still blank."]}\n```',
           },
         ],
       })
     ).toEqual({
       verdict: 'fail',
       reason: 'The dialog is not visible.',
-      missingEvidence: ['Rendered dialog'],
+      missingEvidence: [],
+      incompleteEvidence: ['The dialog is still blank.'],
     });
   });
 
@@ -480,6 +482,77 @@ describe('CompletionProofVerifier', () => {
     }
   });
 
+  it('waits for a delayed audited reply after malformed provider prose', async () => {
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-delayed-reply-'));
+    const proofPath = path.join(
+      tempUserData,
+      'agents',
+      'source-agent',
+      'sessions',
+      'source-session',
+      'proof.png'
+    );
+    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+    fs.writeFileSync(proofPath, 'proof');
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const executeTool = jest.fn().mockImplementation(async (_toolName, _args, context) => {
+      const verifierSessionPath = path.join(
+        tempUserData,
+        'agents',
+        'completion-proof-verifier',
+        'sessions',
+        context.sessionId
+      );
+      setTimeout(() => {
+        ensureSessionTimeline(verifierSessionPath);
+        appendSessionTimelineEntry(verifierSessionPath, {
+          role: 'assistant',
+          content:
+            '{"verdict":"pass","reason":"The delayed audited reply is valid.","missingEvidence":[],"incompleteEvidence":[]}',
+          timestamp: new Date().toISOString(),
+          metadata: {
+            messageType: 'message',
+            source: 'respond_to_user',
+            fromRespondToUserTool: true,
+          },
+        } as any);
+      }, 10);
+      return {
+        content: [{ type: 'text', text: '{"verdict":"pass"} trailing prose' }],
+        isError: false,
+      };
+    });
+    const verifier = new CompletionProofVerifier(
+      {
+        registerEphemeralAgent: jest.fn((agent: any) => agent),
+      } as any,
+      () => ({ executeTool }) as any,
+      undefined,
+      () => ({ sessionId: 'source-session', userRequests: [], todos: [] })
+    );
+
+    try {
+      await expect(
+        verifier.verify({
+          kind: 'todo',
+          sourceAgentId: 'source-agent',
+          sourceSessionId: 'source-session',
+          itemId: 'todo-delayed-audited-reply',
+          title: 'Verify the visible state',
+          completionClaim: 'The visible state was inspected.',
+          proofImageAssetUri: '/session-assets/source-agent/source-session/proof.png',
+        })
+      ).resolves.toMatchObject({
+        verdict: 'pass',
+        reason: 'The delayed audited reply is valid.',
+      });
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tempUserData, { recursive: true, force: true });
+    }
+  });
+
   it('does not reuse an audited pass from an older proof attempt', async () => {
     process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-stale-pass-'));
@@ -561,7 +634,7 @@ describe('CompletionProofVerifier', () => {
     }
   });
 
-  it('creates a hidden no-tools validator session with the proof attached', async () => {
+  it('creates an isolated no-tools validator session with the proof attached', async () => {
     process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-verifier-'));
     const proofPath = path.join(
@@ -629,12 +702,20 @@ describe('CompletionProofVerifier', () => {
         }),
         { ttlMs: 10 * 60 * 1000 }
       );
+      const expectedReviewerSessionId = reviewerSessionId(
+        'todo',
+        'todo-1',
+        imageProofAttemptScope(
+          'The dialog is complete.',
+          '/session-assets/source-agent/source-session/proof.png',
+          proofPath
+        )
+      );
       expect(executeTool).toHaveBeenCalledWith(
         'p1_chat',
         expect.objectContaining({
           action: 'send_message',
-          create_session_id: reviewerSessionId('todo', 'todo-1'),
-          hidden: true,
+          create_session_id: expectedReviewerSessionId,
           focus: false,
           reasoning_effort: 'low',
           image_attachment: {
@@ -644,13 +725,14 @@ describe('CompletionProofVerifier', () => {
           message: expect.stringContaining('Source session id: source-session'),
         }),
         expect.objectContaining({
-          sessionId: reviewerSessionId('todo', 'todo-1'),
+          sessionId: expectedReviewerSessionId,
           hiddenFromConversation: true,
           metadata: expect.objectContaining({
             completionProofVerifier: true,
           }),
         })
       );
+      expect(executeTool.mock.calls[0]?.[1]).not.toHaveProperty('hidden');
       expect(executeTool.mock.calls[0]?.[1]?.message).toContain(
         'Fix the blank browser previews and validate the repaired behavior in the real app.'
       );
@@ -658,7 +740,7 @@ describe('CompletionProofVerifier', () => {
         '[pending] Verify source context in runtime'
       );
       expect(executeTool.mock.calls[0]?.[1]?.message).toContain(
-        'require a live product repro as an image or a video in the attached proof'
+        'Assess the completed item and claim against the attached proof'
       );
       expect(loadSourceContext).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -725,7 +807,7 @@ describe('CompletionProofVerifier', () => {
       expect(executeTool).toHaveBeenCalledWith(
         'p1_chat',
         expect.objectContaining({
-          message: expect.stringContaining('Proof recording attached: yes'),
+          message: expect.stringContaining('Proof recording inspectable: yes'),
           image_attachment: {
             path: contactSheetPath,
             mime_type: 'image/jpeg',
@@ -857,5 +939,76 @@ describe('CompletionProofVerifier', () => {
     expect(executeTool.mock.calls[0]?.[1]?.create_session_id).not.toBe(
       executeTool.mock.calls[1]?.[1]?.create_session_id
     );
+  });
+
+  it('delivers each sequential proof attempt with its exact image', async () => {
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-images-'));
+    const sourceSessionPath = path.join(
+      tempUserData,
+      'agents',
+      'source-agent',
+      'sessions',
+      'source-session'
+    );
+    const firstProofPath = path.join(sourceSessionPath, 'first.png');
+    const secondProofPath = path.join(sourceSessionPath, 'second.png');
+    fs.mkdirSync(sourceSessionPath, { recursive: true });
+    fs.writeFileSync(firstProofPath, 'first-proof');
+    fs.writeFileSync(secondProofPath, 'second-proof');
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const executeTool = jest.fn().mockResolvedValue({
+      content: [
+        {
+          type: 'text',
+          text: '{"verdict":"inconclusive","reason":"Inspect the next proof.","missingEvidence":["Next proof"],"incompleteEvidence":[]}',
+        },
+      ],
+      isError: false,
+    });
+    const verifier = new CompletionProofVerifier(
+      {
+        registerEphemeralAgent: jest.fn((agent: any) => agent),
+      } as any,
+      () => ({ executeTool }) as any,
+      undefined,
+      () => ({ sessionId: 'source-session', userRequests: [], todos: [] }),
+      jest.fn().mockReturnValue(false)
+    );
+    const request = {
+      kind: 'todo' as const,
+      sourceAgentId: 'source-agent',
+      sourceSessionId: 'source-session',
+      itemId: 'todo-image-retry',
+      title: 'Show the result',
+      completionClaim: 'The result was inspected.',
+    };
+
+    try {
+      await verifier.verify({
+        ...request,
+        proofImageAssetUri: '/session-assets/source-agent/source-session/first.png',
+      });
+      await verifier.verify({
+        ...request,
+        proofImageAssetUri: '/session-assets/source-agent/source-session/second.png',
+      });
+
+      expect(executeTool).toHaveBeenCalledTimes(2);
+      expect(executeTool.mock.calls[0]?.[1]?.image_attachment).toEqual({
+        path: fs.realpathSync(firstProofPath),
+        mime_type: 'image/png',
+      });
+      expect(executeTool.mock.calls[1]?.[1]?.image_attachment).toEqual({
+        path: fs.realpathSync(secondProofPath),
+        mime_type: 'image/png',
+      });
+      expect(executeTool.mock.calls[0]?.[1]?.create_session_id).not.toBe(
+        executeTool.mock.calls[1]?.[1]?.create_session_id
+      );
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tempUserData, { recursive: true, force: true });
+    }
   });
 });
