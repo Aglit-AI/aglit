@@ -3534,6 +3534,37 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const trackedTabId = extensionRecord?.tabId;
       const normalizedRequestedWindowId = requestedWindowId || undefined;
       const requestedTabId = explicitRequestedTabId;
+
+      if (extensionAllowed && !extensionRecord && typeof requestedTabId === 'number') {
+        const tabs =
+          requestedExtensionBrowserType === 'safari'
+            ? await this.listSafariTabs()
+            : await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+        const requestedTab = tabs.find(tab => tab.id === requestedTabId);
+        if (!requestedTab) {
+          throw new Error(
+            `Requested browser tab ${requestedTabId} is not present; refusing fallback to a stale session target.`
+          );
+        }
+        const requestedWindowKey = String(requestedTab.windowId);
+        this.trackExtensionSession(
+          sessionId,
+          options.agentId,
+          requestedWindowKey,
+          requestedExtensionBrowserType,
+          options.browserProfileId,
+          requestedTabId,
+          requestedTab.windowId,
+          options.suppressControlIndicator === true
+        );
+        return {
+          sessionId,
+          windowId: requestedWindowKey,
+          tabId: requestedTabId,
+          runtime: 'extension',
+        };
+      }
+
       const hasWindowTargetMismatch = Boolean(
         trackedWindowId &&
         normalizedRequestedWindowId &&

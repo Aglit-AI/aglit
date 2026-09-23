@@ -672,6 +672,52 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(tracked?.browserWindowId).toBe(8);
   });
 
+  it('rebinds an existing stale non-extension session to an explicitly requested live extension tab', async () => {
+    const service = createService();
+    service.shouldUseExtensionAutomation = jest.fn().mockResolvedValue(true);
+    service.hasSession = jest.fn(() => true);
+    service.getSessionInfo = jest.fn(() => ({
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      windowId: 'stale-playwright-window',
+    }));
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([
+        {
+          id: 202,
+          index: 0,
+          url: 'https://app.aglit.dev/',
+          title: 'Aglit',
+          active: true,
+          windowId: 8,
+        },
+      ]),
+    };
+
+    const ensured = await service.ensureSessionForAgent({
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      tabId: 202,
+      browserType: 'chrome',
+    });
+
+    expect(ensured).toEqual({
+      sessionId: 'session-1',
+      windowId: '8',
+      tabId: 202,
+      runtime: 'extension',
+    });
+    expect(service.extensionSessions.get('session-1')).toEqual(
+      expect.objectContaining({
+        agentId: 'agent-1',
+        sessionId: 'session-1',
+        windowId: '8',
+        tabId: 202,
+        browserWindowId: 8,
+      })
+    );
+  });
+
   it('keeps extension session identity on the real browser window id when updating tab metadata', () => {
     const service = createService();
     service.trackExtensionSession('session-1', 'agent-1', '101', 'chrome', undefined, 101, 7);
