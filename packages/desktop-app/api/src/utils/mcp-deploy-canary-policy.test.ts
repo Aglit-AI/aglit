@@ -2,6 +2,7 @@ import {
   assertDeployCanaryCall,
   resolveMcpCatalogToolIds,
   selectDeployCanaryAgent,
+  selectDeployCanaryAgentFromManagedResources,
 } from './mcp-deploy-canary-policy';
 import { addFrameworkParamsToSchema } from './tool-reason-schema';
 
@@ -37,6 +38,14 @@ describe('restricted deployment MCP canary', () => {
     ]) {
       expect(() => selectDeployCanaryAgent(metadata)).toThrow();
     }
+  });
+  it('selects code-owned employees without requiring a duplicate mutable agent record', () => {
+    expect(
+      selectDeployCanaryAgentFromManagedResources([
+        { agent: { id: 'root-agent', isDefault: true } },
+        { agent: { id: 'aglit-agle-agent', managedSource: { type: 'employee' } } },
+      ])
+    ).toBe('aglit-agle-agent');
   });
   it('excludes core extras only in explicit canary mode and rejects broader supplied config', () => {
     expect(resolveMcpCatalogToolIds(['p1_system'], ['p1_phone', 'p1_todo'], true)).toEqual([

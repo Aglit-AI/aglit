@@ -24,7 +24,10 @@ import { createCandidateDesktopClient } from './candidate-desktop-client';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
-import { selectDeployCanaryAgent } from '../../utils/mcp-deploy-canary-policy';
+import {
+  selectDeployCanaryAgent,
+  selectDeployCanaryAgentFromManagedResources,
+} from '../../utils/mcp-deploy-canary-policy';
 import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
 import { isProviderCliCommand } from '../../utils/provider-cli-process';
 import { configureRemoteAccessServerTimeouts } from '../../utils/remote-access-server-timeouts';
@@ -4825,23 +4828,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
       if (!agentId) {
         await assertTargetGeneration();
-        // Agent roster HTTP was retired. Restrict workspace resources to agents that
-        // are actually persisted for this runtime; bundled resources can include
-        // code-only employees that AgentManagement cannot execute yet.
-        const storedAgents =
-          (await this.storageManager.get<Array<{ id?: string }>>('agents', 'list')) ?? [];
-        const storedAgentIds = new Set(
-          storedAgents
-            .map(agent => (typeof agent?.id === 'string' ? agent.id.trim() : ''))
-            .filter(Boolean)
-        );
+        // Code-owned workspace resources are authoritative. The canary is launched below with
+        // an explicit read-only agent config, so it must not require a duplicate mutable agent
+        // record merely to select a visible managed employee.
         const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-        agentId = selectDeployCanaryAgent({
-          success: true,
-          agents: snapshot.agents
-            .map(entry => entry.agent)
-            .filter(agent => storedAgentIds.has(agent.id)),
-        });
+        agentId = selectDeployCanaryAgentFromManagedResources(snapshot.agents);
         await assertTargetGeneration();
       }
       if (agentId === 'root-agent')

@@ -25,6 +25,16 @@ export function selectDeployCanaryAgent(metadata: unknown): string {
   return eligible[0].id;
 }
 
+/** Select directly from code-owned workspace resources; mutable agent storage is not authoritative. */
+export function selectDeployCanaryAgentFromManagedResources(
+  entries: ReadonlyArray<{ agent: unknown }>
+): string {
+  return selectDeployCanaryAgent({
+    success: true,
+    agents: entries.map(entry => entry.agent),
+  });
+}
+
 export function resolveMcpCatalogToolIds(
   configured: unknown,
   alwaysEnabled: readonly string[],

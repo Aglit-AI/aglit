@@ -1,13 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
-
 import { PathManager } from '../../utils/path-manager';
 import { appendSessionTimelineEntry, ensureSessionTimeline } from '../chat/session-timeline-log';
 import {
   COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
   CompletionProofVerifier,
+  buildCompletionProofVerifierSessionId,
   isCompletionProofVerifierEnabled,
   formatActionableCompletionProofFollowUp,
   loadCompletionProofSourceContext,
@@ -16,13 +15,8 @@ import {
 
 describe('CompletionProofVerifier', () => {
   const originalVerifierEnabled = process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER;
-  const reviewerSessionId = (kind: 'todo' | 'task', itemId: string) => {
-    const key = createHash('sha256')
-      .update(`source-agent:${kind}:${itemId}`)
-      .digest('hex')
-      .slice(0, 24);
-    return `proof-verifier-${kind}-${key}`;
-  };
+  const reviewerSessionId = (kind: 'todo' | 'task', itemId: string) =>
+    buildCompletionProofVerifierSessionId({ sourceAgentId: 'source-agent', kind, itemId });
 
   afterEach(() => {
     if (originalVerifierEnabled === undefined) {
@@ -31,6 +25,19 @@ describe('CompletionProofVerifier', () => {
       process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = originalVerifierEnabled;
     }
     jest.restoreAllMocks();
+  });
+
+  it('versions hidden reviewer sessions with the active verifier prompt', () => {
+    const base = {
+      sourceAgentId: 'source-agent',
+      kind: 'todo' as const,
+      itemId: 'todo-prompt-version',
+    };
+    expect(
+      buildCompletionProofVerifierSessionId({ ...base, verifierPrompt: 'review policy v1' })
+    ).not.toBe(
+      buildCompletionProofVerifierSessionId({ ...base, verifierPrompt: 'review policy v2' })
+    );
   });
 
   it('selects the source workspace reviewer and invalidates verdicts when guidance changes', async () => {

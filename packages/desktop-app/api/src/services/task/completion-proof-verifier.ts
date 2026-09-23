@@ -45,6 +45,27 @@ export const COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT = [
 
 export type CompletionProofKind = 'todo' | 'task';
 
+export const buildCompletionProofVerifierSessionId = ({
+  sourceAgentId,
+  kind,
+  itemId,
+  reviewerScope = '',
+  verifierPrompt = COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
+}: {
+  sourceAgentId: string;
+  kind: CompletionProofKind;
+  itemId: string;
+  reviewerScope?: string;
+  verifierPrompt?: string;
+}): string => {
+  const promptVersion = createHash('sha256').update(verifierPrompt).digest('hex').slice(0, 12);
+  const reviewerItemKey = createHash('sha256')
+    .update(`${sourceAgentId}:${kind}:${itemId}${reviewerScope}:${promptVersion}`)
+    .digest('hex')
+    .slice(0, 24);
+  return `proof-verifier-${kind}-${reviewerItemKey}`;
+};
+
 export type CompletionProofVerificationRequest = {
   workspaceId?: string;
   kind: CompletionProofKind;
@@ -726,11 +747,12 @@ export class CompletionProofVerifier {
       reviewer.name !== DEFAULT_REVIEWER.name
         ? JSON.stringify(reviewer)
         : '';
-    const reviewerItemKey = createHash('sha256')
-      .update(`${request.sourceAgentId}:${request.kind}:${request.itemId}${reviewerScope}`)
-      .digest('hex')
-      .slice(0, 24);
-    const verifierSessionId = `proof-verifier-${request.kind}-${reviewerItemKey}`;
+    const verifierSessionId = buildCompletionProofVerifierSessionId({
+      sourceAgentId: request.sourceAgentId,
+      kind: request.kind,
+      itemId: request.itemId,
+      reviewerScope,
+    });
     const verifierAgent = this.agentService.registerEphemeralAgent(
       {
         id: reviewerAuthor(reviewer).id,
