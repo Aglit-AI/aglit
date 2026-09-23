@@ -717,7 +717,7 @@ describe('CompletionProofVerifier', () => {
           action: 'send_message',
           create_session_id: expectedReviewerSessionId,
           focus: false,
-          reasoning_effort: 'low',
+          reasoning_effort: 'medium',
           image_attachment: {
             path: fs.realpathSync(proofPath),
             mime_type: 'image/png',

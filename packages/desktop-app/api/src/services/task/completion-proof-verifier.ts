@@ -889,7 +889,7 @@ export class CompletionProofVerifier {
           enable_agent_mode: false,
           provider: 'codex',
           chat_model: 'gpt-6-sol',
-          reasoning_effort: 'low',
+          reasoning_effort: 'medium',
           ...(proofVideoContactSheetPath || proofImagePath
             ? {
                 image_attachment: {
