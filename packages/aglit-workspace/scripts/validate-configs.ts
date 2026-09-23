@@ -16,11 +16,14 @@ function run(): void {
     '5c380cb04542b8c3a1d56ae108cd7c7d',
     'Aglit workspace must retain its stable routing ID.'
   );
-  assert.equal(
-    'runtime' in AGLIT_AGLIT_PACKAGE,
-    false,
-    'Aglit workspace must not orchestrate streams.'
+  assert.deepEqual(
+    Object.keys(AGLIT_AGLIT_PACKAGE.runtime ?? {}),
+    ['models'],
+    'Aglit workspace runtime may configure models but must not orchestrate streams.'
   );
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.defaults?.model, 'gpt-6-sol');
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.ic?.reasoningEffort, 'medium');
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.reasoningEffort, 'high');
   const employees = resources.agents.filter(
     candidate => !['aglit-mike-agent', 'aglit-milly-agent'].includes(candidate.id)
   );
@@ -46,8 +49,8 @@ function run(): void {
   assert.equal(AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId, agent.id);
   assert.equal(
     resources.agents.find(candidate => candidate.id === 'aglit-agle-agent')?.version,
-    35,
-    'Agle must adopt the Squad account guidance through a fresh code-owned version.'
+    40,
+    'Agle must adopt the updated Squad deployment and teammate guidance.'
   );
   const assignments = resources.deviceAssignments ?? [];
   const manager = assignments.find(entry => entry.agentId === agent.id)!;
