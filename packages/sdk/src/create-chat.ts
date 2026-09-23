@@ -69,6 +69,6 @@ export async function createChat(params: CreateChatInput): Promise<{
     },
   });
 
-  const toolSessionId = (result.data as any)?._meta?.sessionId ?? null;
+  const toolSessionId = (result.data?.result as any)?._meta?.sessionId ?? null;
   return { ...result, sessionId: typeof toolSessionId === 'string' ? toolSessionId : null };
 }
