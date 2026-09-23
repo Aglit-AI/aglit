@@ -260,24 +260,32 @@ export const hasCompletionProofVerifierSessionHistory = (
   sessionId: string
 ): boolean => loadConversationHistory({ agentId, sessionId, limit: 1 }).length > 0;
 
-const readText = (value: unknown, depth = 0): string | undefined => {
-  if (depth > 8) return undefined;
-  if (typeof value === 'string') return value.trim() || undefined;
-  if (!value || typeof value !== 'object') return undefined;
+const readTexts = (value: unknown, depth = 0): string[] => {
+  if (depth > 8) return [];
+  if (typeof value === 'string') {
+    const text = value.trim();
+    return text ? [text] : [];
+  }
+  if (!value || typeof value !== 'object') return [];
   if (Array.isArray(value)) {
-    for (const item of value) {
-      const nested = readText(item, depth + 1);
-      if (nested) return nested;
-    }
-    return undefined;
+    return value.flatMap(item => readTexts(item, depth + 1));
   }
   const record = value as Record<string, unknown>;
-  for (const key of ['finalMessage', 'lastAssistantMessage', 'responseText', 'text', 'content']) {
-    const nested = readText(record[key], depth + 1);
-    if (nested) return nested;
-  }
-  return undefined;
+  return [
+    'finalMessage',
+    'lastAssistantMessage',
+    'responseText',
+    'text',
+    'content',
+    'response',
+    'result',
+    'structuredContent',
+    '_meta',
+    'metadata',
+  ].flatMap(key => readTexts(record[key], depth + 1));
 };
+
+const readText = (value: unknown): string | undefined => readTexts(value)[0];
 
 export const formatActionableCompletionProofFollowUp = (
   verdict: CompletionProofVerdict,
@@ -295,44 +303,45 @@ export const formatActionableCompletionProofFollowUp = (
 };
 
 export const parseCompletionProofVerdict = (value: unknown): CompletionProofVerdict | null => {
-  const text = readText(value);
-  if (!text) return null;
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]?.trim();
-  const objectText = fenced ?? text.match(/\{[\s\S]*\}/)?.[0];
-  if (!objectText) return null;
-  try {
-    const parsed = JSON.parse(objectText) as Record<string, unknown>;
-    if (!['pass', 'fail', 'inconclusive'].includes(String(parsed.verdict))) return null;
-    const reason = typeof parsed.reason === 'string' ? parsed.reason.trim() : '';
-    if (!reason) return null;
-    const missingEvidence = Array.isArray(parsed.missingEvidence)
-      ? parsed.missingEvidence
-          .filter((item): item is string => typeof item === 'string')
-          .map(item => item.trim())
-          .filter(Boolean)
-      : [];
-    const incompleteEvidence = Array.isArray(parsed.incompleteEvidence)
-      ? parsed.incompleteEvidence
-          .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
-          .map(item => item.trim())
-      : [];
-    // Legacy binary reviewers must never turn missing proof into a work interruption.
-    const verdict =
-      parsed.verdict === 'fail' && !incompleteEvidence.length
-        ? 'inconclusive'
-        : (parsed.verdict as 'pass' | 'fail' | 'inconclusive');
-    return {
-      verdict,
-      reason,
-      missingEvidence,
-      incompleteEvidence,
-      ...(typeof parsed.recoveryCandidateId === 'string'
-        ? { recoveryCandidateId: parsed.recoveryCandidateId }
-        : {}),
-    };
-  } catch {
-    return null;
+  for (const text of readTexts(value)) {
+    const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]?.trim();
+    const objectText = fenced ?? text.match(/\{[\s\S]*\}/)?.[0];
+    if (!objectText) continue;
+    try {
+      const parsed = JSON.parse(objectText) as Record<string, unknown>;
+      if (!['pass', 'fail', 'inconclusive'].includes(String(parsed.verdict))) continue;
+      const reason = typeof parsed.reason === 'string' ? parsed.reason.trim() : '';
+      if (!reason) continue;
+      const missingEvidence = Array.isArray(parsed.missingEvidence)
+        ? parsed.missingEvidence
+            .filter((item): item is string => typeof item === 'string')
+            .map(item => item.trim())
+            .filter(Boolean)
+        : [];
+      const incompleteEvidence = Array.isArray(parsed.incompleteEvidence)
+        ? parsed.incompleteEvidence
+            .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+            .map(item => item.trim())
+        : [];
+      // Legacy binary reviewers must never turn missing proof into a work interruption.
+      const verdict =
+        parsed.verdict === 'fail' && !incompleteEvidence.length
+          ? 'inconclusive'
+          : (parsed.verdict as 'pass' | 'fail' | 'inconclusive');
+      return {
+        verdict,
+        reason,
+        missingEvidence,
+        incompleteEvidence,
+        ...(typeof parsed.recoveryCandidateId === 'string'
+          ? { recoveryCandidateId: parsed.recoveryCandidateId }
+          : {}),
+      };
+    } catch {
+      continue;
+    }
   }
+  return null;
 };
 
 type CompletionProofRecoveryCandidate = {

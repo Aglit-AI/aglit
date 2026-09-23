@@ -336,6 +336,23 @@ describe('CompletionProofVerifier', () => {
     });
   });
 
+  it('skips pending wrapper text and parses the later audited final verdict', () => {
+    expect(
+      parseCompletionProofVerdict({
+        content: [{ type: 'text', text: 'PENDING_EXECUTION' }],
+        _meta: {
+          finalMessage:
+            '{"verdict":"pass","reason":"The completed state is visible.","missingEvidence":[]}',
+        },
+      })
+    ).toEqual({
+      verdict: 'pass',
+      reason: 'The completed state is visible.',
+      missingEvidence: [],
+      incompleteEvidence: [],
+    });
+  });
+
   it('creates a hidden no-tools validator session with the proof attached', async () => {
     process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-verifier-'));
