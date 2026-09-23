@@ -482,6 +482,81 @@ describe('CompletionProofVerifier', () => {
     }
   });
 
+  it('does not reuse an older same-session audited pass for a pending invocation', async () => {
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-same-session-'));
+    const proofPath = path.join(
+      tempUserData,
+      'agents',
+      'source-agent',
+      'sessions',
+      'source-session',
+      'proof.png'
+    );
+    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+    fs.writeFileSync(proofPath, 'proof');
+    const completionClaim = 'The visible state was inspected.';
+    const proofImageAssetUri = '/session-assets/source-agent/source-session/proof.png';
+    const verifierSessionPath = path.join(
+      tempUserData,
+      'agents',
+      'completion-proof-verifier',
+      'sessions',
+      reviewerSessionId(
+        'todo',
+        'todo-same-session',
+        imageProofAttemptScope(completionClaim, proofImageAssetUri, proofPath)
+      )
+    );
+    ensureSessionTimeline(verifierSessionPath);
+    appendSessionTimelineEntry(verifierSessionPath, {
+      role: 'assistant',
+      content:
+        '{"verdict":"pass","reason":"An older invocation passed.","missingEvidence":[],"incompleteEvidence":[]}',
+      timestamp: new Date().toISOString(),
+      metadata: {
+        messageType: 'message',
+        source: 'respond_to_user',
+        fromRespondToUserTool: true,
+      },
+    } as any);
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const executeTool = jest.fn().mockResolvedValue({
+      content: [{ type: 'text', text: 'PENDING_EXECUTION' }],
+      isError: false,
+    });
+    const verifier = new CompletionProofVerifier(
+      { registerEphemeralAgent: jest.fn((agent: any) => agent) } as any,
+      () => ({ executeTool }) as any,
+      undefined,
+      () => ({ sessionId: 'source-session', userRequests: [], todos: [] })
+    );
+
+    jest.useFakeTimers();
+    try {
+      const verification = verifier.verify({
+        kind: 'todo',
+        sourceAgentId: 'source-agent',
+        sourceSessionId: 'source-session',
+        itemId: 'todo-same-session',
+        title: 'Verify the visible state',
+        completionClaim,
+        proofImageAssetUri,
+      });
+      await jest.advanceTimersByTimeAsync(30_100);
+      await expect(verification).resolves.toMatchObject({ verdict: 'error' });
+      expect(executeTool).toHaveBeenCalledWith(
+        'p1_chat',
+        expect.objectContaining({ session_id: path.basename(verifierSessionPath) }),
+        expect.anything()
+      );
+    } finally {
+      jest.useRealTimers();
+      userDataSpy.mockRestore();
+      fs.rmSync(tempUserData, { recursive: true, force: true });
+    }
+  });
+
   it('waits for a delayed audited reply after malformed provider prose', async () => {
     process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-delayed-reply-'));

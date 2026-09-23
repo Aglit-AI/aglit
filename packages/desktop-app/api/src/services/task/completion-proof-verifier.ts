@@ -374,7 +374,8 @@ export const parseCompletionProofVerdict = (value: unknown): CompletionProofVerd
 
 const loadLatestAuditedCompletionProofVerdict = (
   agentId: string,
-  sessionId: string
+  sessionId: string,
+  afterSequence: number
 ): CompletionProofVerdict | null => {
   const sessionPath = path.join(
     PathManager.getUserDataPath(),
@@ -388,8 +389,9 @@ const loadLatestAuditedCompletionProofVerdict = (
     roles: ['assistant'],
     newestFirst: true,
     predicate: entry =>
-      entry.metadata?.fromRespondToUserTool === true ||
-      entry.metadata?.source === 'respond_to_user',
+      entry.sequence > afterSequence &&
+      (entry.metadata?.fromRespondToUserTool === true ||
+        entry.metadata?.source === 'respond_to_user'),
   });
   for (const entry of entries) {
     const verdict = parseCompletionProofVerdict(entry.content);
@@ -400,15 +402,16 @@ const loadLatestAuditedCompletionProofVerdict = (
 
 const waitForLatestAuditedCompletionProofVerdict = async (
   agentId: string,
-  sessionId: string
+  sessionId: string,
+  afterSequence: number
 ): Promise<CompletionProofVerdict | null> => {
   const deadline = Date.now() + COMPLETION_PROOF_AUDITED_REPLY_WAIT_MS;
   while (Date.now() < deadline) {
-    const verdict = loadLatestAuditedCompletionProofVerdict(agentId, sessionId);
+    const verdict = loadLatestAuditedCompletionProofVerdict(agentId, sessionId, afterSequence);
     if (verdict) return verdict;
     await new Promise<void>(resolve => setTimeout(resolve, COMPLETION_PROOF_AUDITED_REPLY_POLL_MS));
   }
-  return loadLatestAuditedCompletionProofVerdict(agentId, sessionId);
+  return loadLatestAuditedCompletionProofVerdict(agentId, sessionId, afterSequence);
 };
 
 type CompletionProofRecoveryCandidate = {
@@ -877,6 +880,16 @@ export class CompletionProofVerifier {
     ].join('\n');
 
     try {
+      const verifierSessionPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        verifierAgent.id,
+        'sessions',
+        verifierSessionId
+      );
+      const auditedReplyBaseline =
+        readRecentSessionTimelineEntries(verifierSessionPath, { limit: 1, newestFirst: true })[0]
+          ?.sequence ?? 0;
       const result = (await toolsProvider.executeTool(
         'p1_chat',
         {
@@ -927,13 +940,18 @@ export class CompletionProofVerifier {
       // malformed prose result, so keep this proof attempt open for that bounded audited handoff.
       const immediateAuditedVerdict = loadLatestAuditedCompletionProofVerdict(
         verifierAgent.id,
-        verifierSessionId
+        verifierSessionId,
+        auditedReplyBaseline
       );
       const resultVerdict = parseCompletionProofVerdict(result);
       const verdict =
         immediateAuditedVerdict ??
         resultVerdict ??
-        (await waitForLatestAuditedCompletionProofVerdict(verifierAgent.id, verifierSessionId));
+        (await waitForLatestAuditedCompletionProofVerdict(
+          verifierAgent.id,
+          verifierSessionId,
+          auditedReplyBaseline
+        ));
       if (!verdict)
         return {
           verdict: 'error',
