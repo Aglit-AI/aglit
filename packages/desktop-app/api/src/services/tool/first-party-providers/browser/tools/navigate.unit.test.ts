@@ -1,26 +1,269 @@
 /// <reference types="jest" />
+import 'reflect-metadata';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 
-(globalThis as { ReadableStream?: typeof ReadableStream }).ReadableStream ??= ReadableStream;
-(globalThis as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
-(globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
+(globalThis as unknown as { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
+  ReadableStream;
+(globalThis as unknown as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
+(globalThis as unknown as { MessageChannel?: typeof MessageChannel }).MessageChannel ??=
+  MessageChannel;
 
 import type { BrowserService } from '../../../../core/browser/browser-automation-service';
 import type { BrowserProfileService } from '../../../../profile/browser-profile-service';
-import { NavigateTool, resolveNavigateRuntime } from './navigate';
+import {
+  awaitNavigationCommit,
+  awaitNavigationPaint,
+  NavigateTool,
+  resolveNavigateRuntime,
+} from './navigate';
 
-const createBrowserServiceMock = (): jest.Mocked<Partial<BrowserService>> => ({
+describe('navigation commit verification', () => {
+  const staleResult = {
+    success: true,
+    sessionId: 'session-1',
+    tabId: 123,
+    url: 'https://example.com/',
+    title: 'Example',
+  };
+
+  it('waits for the tracked tab to leave the previous page before returning capture metadata', async () => {
+    const readPageInfo = jest
+      .fn()
+      .mockResolvedValueOnce({ url: 'https://example.com/', title: 'Example' })
+      .mockResolvedValueOnce({ url: 'https://app.aglit.dev/', title: 'Aglit' });
+
+    await expect(
+      awaitNavigationCommit(
+        staleResult,
+        'https://example.com/',
+        'https://app.aglit.dev/',
+        readPageInfo,
+        1000
+      )
+    ).resolves.toMatchObject({ url: 'https://app.aglit.dev/', title: 'Aglit', tabId: 123 });
+    expect(readPageInfo).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails rather than returning stale page proof when the tab never commits', async () => {
+    await expect(
+      awaitNavigationCommit(
+        staleResult,
+        'https://example.com/',
+        'https://app.aglit.dev/',
+        async () => ({ url: 'https://example.com/' }),
+        1
+      )
+    ).rejects.toThrow('did not commit navigation');
+  });
+
+  it('does not mistake an already committed redirect for a stale navigation', async () => {
+    const readPageInfo = jest.fn();
+    const redirected = { ...staleResult, url: 'https://accounts.google.com/' };
+
+    await expect(
+      awaitNavigationCommit(
+        redirected,
+        'https://example.com/',
+        'https://app.aglit.dev/',
+        readPageInfo,
+        1000
+      )
+    ).resolves.toBe(redirected);
+    expect(readPageInfo).not.toHaveBeenCalled();
+  });
+
+  it('waits for the destination document rather than accepting a newly timestamped old frame', async () => {
+    const readDocument = jest
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: { url: 'https://example.com/', readyState: 'complete', hasContent: true },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: { url: 'https://app.aglit.dev/', readyState: 'loading', hasContent: false },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: { url: 'https://app.aglit.dev/', readyState: 'complete', hasContent: true },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: { url: 'https://app.aglit.dev/', readyState: 'complete', hasContent: true },
+      });
+
+    await awaitNavigationPaint('https://app.aglit.dev/', readDocument, 1000);
+    expect(readDocument).toHaveBeenCalledTimes(4);
+  });
+
+  it('fails explicitly when the destination document does not paint', async () => {
+    await expect(
+      awaitNavigationPaint('https://app.aglit.dev/', async () => ({ success: false }), 1)
+    ).rejects.toThrow('not ready for a browser capture');
+  });
+
+  it('waits for content after a new tab redirects within the authenticated app', async () => {
+    const readDocument = jest
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: { url: 'about:blank', readyState: 'complete', hasContent: false },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: {
+          url: 'https://app.aglit.dev/devices/device-1/workspaces/workspace-1/chats',
+          readyState: 'complete',
+          hasContent: true,
+        },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: {
+          url: 'https://app.aglit.dev/devices/device-1/workspaces/workspace-1/chats',
+          readyState: 'complete',
+          hasContent: true,
+        },
+      });
+
+    await awaitNavigationPaint('https://app.aglit.dev/', readDocument, 1000, true);
+    expect(readDocument).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not accept content on the entry page when it redirects during paint', async () => {
+    const readDocument = jest
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: { url: 'https://app.aglit.dev/', readyState: 'complete', hasContent: true },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: {
+          url: 'https://app.aglit.dev/chats',
+          readyState: 'loading',
+          hasContent: false,
+        },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: {
+          url: 'https://app.aglit.dev/chats',
+          readyState: 'complete',
+          hasContent: true,
+        },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: {
+          url: 'https://app.aglit.dev/chats',
+          readyState: 'complete',
+          hasContent: true,
+        },
+      });
+
+    await awaitNavigationPaint('https://app.aglit.dev/', readDocument, 1500, true);
+    expect(readDocument).toHaveBeenCalledTimes(4);
+  });
+});
+
+const createBrowserServiceMock = (): jest.Mocked<
+  Pick<
+    BrowserService,
+    | 'resolveSessionIdForAgent'
+    | 'generateSessionId'
+    | 'navigateToUrl'
+    | 'getPageInfo'
+    | 'executeJavaScript'
+    | 'getLightweightMetadata'
+  >
+> => ({
   resolveSessionIdForAgent: jest.fn(),
   generateSessionId: jest.fn(() => 'session-1'),
   navigateToUrl: jest.fn(),
+  getPageInfo: jest.fn().mockResolvedValue({ url: '', title: '' }),
+  executeJavaScript: jest.fn().mockResolvedValue({
+    success: true,
+    returnValue: { url: 'https://app.aglit.dev/', readyState: 'complete', hasContent: true },
+  }),
+  getLightweightMetadata: jest.fn(),
 });
 
-const createBrowserProfileServiceMock = (): jest.Mocked<Partial<BrowserProfileService>> => ({
+const createBrowserProfileServiceMock = (): jest.Mocked<
+  Pick<BrowserProfileService, 'getProfile'>
+> => ({
   getProfile: jest.fn(),
 });
 
 describe('NavigateTool electron automation runtime', () => {
+  it('waits for a new Chrome tab to paint before returning capture metadata', async () => {
+    const browserService = createBrowserServiceMock();
+    browserService.navigateToUrl.mockResolvedValue({
+      success: true,
+      sessionId: 'session-1',
+      tabId: 123,
+      windowId: 'browser-window',
+      url: 'https://app.aglit.dev/',
+      title: 'Aglit',
+    } as any);
+    browserService.getLightweightMetadata.mockRejectedValue(new Error('test stop'));
+
+    const tool = new NavigateTool(
+      browserService as unknown as BrowserService,
+      createBrowserProfileServiceMock() as unknown as BrowserProfileService
+    );
+    await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      url: 'https://app.aglit.dev/',
+      runtime: 'chrome',
+    });
+
+    expect(browserService.executeJavaScript).toHaveBeenCalledWith(
+      'browser-window',
+      expect.stringContaining('document.readyState'),
+      expect.objectContaining({ tabId: 123 })
+    );
+  });
+
+  it('passes the committed exact-tab URL to capture instead of a stale navigation response', async () => {
+    const browserService = createBrowserServiceMock();
+    browserService.resolveSessionIdForAgent.mockReturnValue('session-1');
+    browserService.getPageInfo
+      .mockResolvedValueOnce({ url: 'https://example.com/', title: 'Example' })
+      .mockResolvedValueOnce({ url: 'https://app.aglit.dev/', title: 'Aglit' });
+    browserService.navigateToUrl.mockResolvedValue({
+      success: true,
+      sessionId: 'session-1',
+      tabId: 123,
+      windowId: 'browser-window',
+      url: 'https://example.com/',
+      title: 'Example',
+    } as any);
+    browserService.getLightweightMetadata = jest.fn().mockRejectedValue(new Error('test stop'));
+
+    const tool = new NavigateTool(
+      browserService as unknown as BrowserService,
+      createBrowserProfileServiceMock() as unknown as BrowserProfileService
+    );
+    await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      tabId: 123,
+      url: 'https://app.aglit.dev/',
+    });
+
+    expect(browserService.getPageInfo).toHaveBeenCalledTimes(2);
+    expect(browserService.executeJavaScript).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringContaining('document.readyState'),
+      expect.objectContaining({ tabId: 123 })
+    );
+    expect(browserService.getLightweightMetadata).toHaveBeenCalledWith(
+      'session-1',
+      expect.objectContaining({ url: 'https://app.aglit.dev/', title: 'Aglit' })
+    );
+  });
+
   it('resolves runtime to electron-automation for canonical identifiers', () => {
     expect(resolveNavigateRuntime({ runtime: 'electron-automation' })).toBe('electron-automation');
     expect(resolveNavigateRuntime({ runtime: 'chrome' })).toBe('chrome');

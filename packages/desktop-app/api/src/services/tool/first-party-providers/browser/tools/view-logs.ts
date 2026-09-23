@@ -106,12 +106,36 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
       return undefined;
     };
 
+    const requestedTabId = normalizeTabId(args.tabId);
+    let ensuredExtensionSessionId: string | undefined;
+
     try {
       agentId = this.resolveAgentId(args, context);
+      if (typeof requestedTabId === 'number' && context?.sessionId) {
+        const ensured = await this.browserService.ensureSessionForAgent({
+          sessionId: context.sessionId,
+          agentId,
+          windowId,
+          tabId: requestedTabId,
+          browserProfileId: args.browserProfileId,
+          suppressControlIndicator:
+            context.suppressControlIndicator === true || context.isRemoteSession === true,
+        });
+        if (
+          ensured.sessionId &&
+          ensured.tabId === requestedTabId &&
+          this.browserService.isExtensionSession(ensured.sessionId, agentId, ensured.windowId)
+        ) {
+          ensuredExtensionSessionId = ensured.sessionId;
+        }
+      }
       const session = this.getSessionForAgent(agentId, windowId, context);
       resolvedSessionId =
         session?.sessionId ??
-        this.browserService.resolveSessionIdForAgent(agentId, context?.sessionId, windowId);
+        ensuredExtensionSessionId ??
+        (requestedTabId === undefined
+          ? this.browserService.resolveSessionIdForAgent(agentId, context?.sessionId, windowId)
+          : undefined);
       if (!resolvedSessionId) {
         throw new Error(
           `No active browser session is available for console inspection (windowId "${windowId}"). Start a session with \`p1_browser\` and \`action: "navigate"\` first.`
@@ -128,9 +152,26 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
       };
     }
 
+    const pages = await this.browserService.getAllPages(resolvedSessionId);
+    if (typeof requestedTabId === 'number' && !pages.some(page => page.tabId === requestedTabId)) {
+      return {
+        result: this.buildErrorResult(`Requested browser tab ${requestedTabId} is unavailable.`, {
+          agentId,
+          windowId,
+        }),
+        skipAutomaticCapture: true,
+      };
+    }
+
     const isOSASession = this.browserService.isOSASession(resolvedSessionId, agentId, windowId);
 
-    if (!isOSASession && args.forceOpenConsole !== false) {
+    const isExtensionSession = this.browserService.isExtensionSession(
+      resolvedSessionId,
+      agentId,
+      windowId
+    );
+
+    if (!isOSASession && !isExtensionSession && args.forceOpenConsole !== false) {
       await this.browserService.ensureDeveloperConsoleVisible(resolvedSessionId, {
         agentId,
         force: true,
@@ -151,8 +192,6 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
       includeArguments: Boolean(args.includeArguments),
     });
 
-    const requestedTabId = normalizeTabId(args.tabId);
-    const pages = await this.browserService.getAllPages(resolvedSessionId);
     const activePage =
       (typeof requestedTabId === 'number'
         ? pages.find(page => page.tabId === requestedTabId)
@@ -177,7 +216,9 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
         ...(typeof activePage?.url === 'string' && activePage.url.trim().length > 0
           ? { url: activePage.url.trim() }
           : {}),
-        ...(resolveWebsiteHost(activePage?.url) ? { website: resolveWebsiteHost(activePage?.url) } : {}),
+        ...(resolveWebsiteHost(activePage?.url)
+          ? { website: resolveWebsiteHost(activePage?.url) }
+          : {}),
         ...(typeof activePage?.title === 'string' && activePage.title.trim().length > 0
           ? {
               title: activePage.title.trim(),

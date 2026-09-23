@@ -1215,8 +1215,10 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
       expect.objectContaining({
         type: 'captureScreenshot',
         tabId: 42,
+        allowFocus: false,
+        timeoutMs: 10000,
       }),
-      6000
+      12000
     );
     expect(firstResult).toEqual(
       expect.objectContaining({
@@ -1317,8 +1319,10 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
       expect.objectContaining({
         type: 'captureScreenshot',
         tabId: 77,
+        allowFocus: false,
+        timeoutMs: 10000,
       }),
-      6000
+      12000
     );
   });
 

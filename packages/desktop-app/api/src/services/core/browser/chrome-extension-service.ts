@@ -3910,11 +3910,11 @@ export class ChromeExtensionService {
               tabId: options?.tabId,
               allowFocus: options?.allowFocus === true,
               fromSurface: options?.fromSurface ?? false,
-              timeoutMs: 4000,
+              timeoutMs: 10000,
             },
-            // Capture has one four-second budget plus at most one second to
+            // Capture has one ten-second budget plus two seconds to
             // release its attachment; keep the native request alive through both.
-            6000
+            12000
           )
       );
       if (response.ok && response.dataUrl) {

@@ -1,5 +1,11 @@
 /// <reference types="jest" />
+import 'reflect-metadata';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { isEffectivelyBlankProofImage } from '../../../proof-image-quality';
+
+jest.mock('../../../proof-image-quality', () => ({
+  isEffectivelyBlankProofImage: jest.fn().mockResolvedValue(false),
+}));
 
 jest.mock('../../../../core/browser/browser-automation-service', () => {
   class BrowserService {}
@@ -35,6 +41,10 @@ beforeAll(() => {
 });
 
 describe('BrowserViewTool', () => {
+  beforeEach(() => {
+    jest.mocked(isEffectivelyBlankProofImage).mockReset().mockResolvedValue(false);
+  });
+
   it('reuses ensured tabId when args.tabId is missing for extension sessions', async () => {
     const browserService = {
       ensureSessionForAgent: jest.fn().mockResolvedValue({
@@ -45,14 +55,15 @@ describe('BrowserViewTool', () => {
         success: true,
         screenshotPath: '/tmp/browser-view.png',
       }),
-      toSharedPath: jest.fn().mockReturnValue('asset://browser-view.png'),
+      toSessionAssetUri: jest.fn().mockReturnValue('asset://browser-view.png'),
+      publishBrowserViewFrame: jest.fn().mockResolvedValue(undefined),
       isExtensionSession: jest.fn().mockReturnValue(true),
       resolveExtensionStreamWindowId: jest.fn(
         (_sessionId: string, _windowId?: string, tabId?: number) =>
           typeof tabId === 'number' ? String(tabId) : undefined
       ),
       getExtensionAppId: jest.fn().mockReturnValue('com.google.Chrome'),
-      getExtensionStreamId: jest.fn((windowId: string) => windowId),
+      getExtensionStreamId: jest.fn((windowId: string | number) => String(windowId)),
       getPageInfo: jest.fn().mockResolvedValue({
         url: 'https://github.com',
         title: 'GitHub',
@@ -105,14 +116,15 @@ describe('BrowserViewTool', () => {
         success: true,
         screenshotPath: '/tmp/browser-view-explicit.png',
       }),
-      toSharedPath: jest.fn().mockReturnValue('asset://browser-view-explicit.png'),
+      toSessionAssetUri: jest.fn().mockReturnValue('asset://browser-view-explicit.png'),
+      publishBrowserViewFrame: jest.fn().mockResolvedValue(undefined),
       isExtensionSession: jest.fn().mockReturnValue(true),
       resolveExtensionStreamWindowId: jest.fn(
         (_sessionId: string, _windowId?: string, tabId?: number) =>
           typeof tabId === 'number' ? String(tabId) : undefined
       ),
       getExtensionAppId: jest.fn().mockReturnValue('com.google.Chrome'),
-      getExtensionStreamId: jest.fn((windowId: string) => windowId),
+      getExtensionStreamId: jest.fn((windowId: string | number) => String(windowId)),
       getPageInfo: jest.fn().mockResolvedValue({
         url: 'https://app.aglit.dev/',
         title: 'Aglit',
@@ -153,5 +165,52 @@ describe('BrowserViewTool', () => {
       })
     );
     expect(runResult.result.isError).toBe(false);
+  });
+
+  it('recaptures a blank frame without focusing or publishing the blank image', async () => {
+    jest
+      .mocked(isEffectivelyBlankProofImage)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    const browserService = {
+      ensureSessionForAgent: jest
+        .fn()
+        .mockResolvedValue({ windowId: 'browser-window', tabId: 123 }),
+      screenshot: jest
+        .fn()
+        .mockResolvedValueOnce({ success: true, screenshotPath: '/tmp/blank.png' })
+        .mockResolvedValueOnce({ success: true, screenshotPath: '/tmp/painted.png' }),
+      toSessionAssetUri: jest.fn().mockReturnValue('asset://painted.png'),
+      publishBrowserViewFrame: jest.fn().mockResolvedValue(undefined),
+      isExtensionSession: jest.fn().mockReturnValue(true),
+      resolveExtensionStreamWindowId: jest.fn().mockReturnValue('123'),
+      getExtensionAppId: jest.fn().mockReturnValue('com.google.Chrome'),
+      getExtensionStreamId: jest.fn().mockReturnValue('123'),
+      getPageInfo: jest.fn().mockResolvedValue({ url: 'https://app.aglit.dev/', title: 'Aglit' }),
+      getSession: jest.fn(),
+    };
+    const tool = new BrowserViewTool(
+      browserService as any,
+      {
+        getSessionPath: jest.fn().mockReturnValue('/tmp/aglit-session'),
+      } as any
+    );
+
+    const runResult = await (tool as any).executeWithBrowser(
+      { action: 'view', windowId: 'browser-window', tabId: 123, agentId: 'agent-1' },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(false);
+    expect(browserService.screenshot).toHaveBeenCalledTimes(2);
+    expect(browserService.screenshot).toHaveBeenNthCalledWith(
+      2,
+      'session-1',
+      expect.stringContaining('/view-'),
+      expect.objectContaining({ tabId: 123, allowFocus: false })
+    );
+    expect(browserService.publishBrowserViewFrame).toHaveBeenCalledWith(
+      expect.objectContaining({ screenshotPath: '/tmp/painted.png' })
+    );
   });
 });

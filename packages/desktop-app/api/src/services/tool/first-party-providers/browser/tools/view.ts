@@ -13,6 +13,7 @@ import { SessionManager } from '../../../../core/session-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { prepareImageAttachment } from '../../common/capture-analysis-helper';
+import { isEffectivelyBlankProofImage } from '../../../proof-image-quality';
 
 const SUPPORTED_BROWSER_TYPES: ReadonlySet<SupportedBrowserType> = new Set([
   'chrome',
@@ -145,18 +146,31 @@ export class BrowserViewTool extends BaseBrowserTool {
     const sessionPath = this.sessionManager.getSessionPath(agentId, sessionId);
     const screenshotsDir = path.join(sessionPath, 'browsers', sanitizedWindowId, 'screenshots');
     await fs.promises.mkdir(screenshotsDir, { recursive: true });
-    const screenshotPath = path.join(screenshotsDir, `view-${Date.now()}.png`);
+    const captureDeadline = Date.now() + 5000;
+    let screenshot = await this.browserService.screenshot(
+      sessionId,
+      path.join(screenshotsDir, `view-${Date.now()}.png`),
+      { format: 'png', allowFocus: false, tabId: resolvedTabId }
+    );
+    let blankCapture = false;
+    while (screenshot.success && screenshot.screenshotPath) {
+      blankCapture = await isEffectivelyBlankProofImage(screenshot.screenshotPath);
+      if (!blankCapture || Date.now() >= captureDeadline) {
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 400));
+      screenshot = await this.browserService.screenshot(
+        sessionId,
+        path.join(screenshotsDir, `view-${Date.now()}.png`),
+        { format: 'png', allowFocus: false, tabId: resolvedTabId }
+      );
+    }
 
-    const screenshot = await this.browserService.screenshot(sessionId, screenshotPath, {
-      format: 'png',
-      // Browser views must remain isolated. A failed extension/CDP capture is an
-      // error, never permission to activate Chrome or use a native screenshot.
-      allowFocus: false,
-      tabId: resolvedTabId,
-    });
-
-    if (!screenshot.success || !screenshot.screenshotPath) {
-      const errorMessage = screenshot.error || 'Failed to capture browser screenshot.';
+    if (!screenshot.success || !screenshot.screenshotPath || blankCapture) {
+      const errorMessage =
+        !screenshot.success || !screenshot.screenshotPath
+          ? screenshot.error || 'Failed to capture browser screenshot.'
+          : 'The target tab remained visually blank after capture retries.';
       const result: CallToolResult = {
         content: [
           {

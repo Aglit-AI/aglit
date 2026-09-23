@@ -27,6 +27,81 @@ const ELECTRON_AUTOMATION_RUNTIME_ALIASES = new Set(['electron-automation', 'ele
 const hasNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
+const canonicalUrl = (url: string): string => {
+  try {
+    return new URL(url).href;
+  } catch {
+    return url;
+  }
+};
+
+export const awaitNavigationCommit = async (
+  result: BrowserNavigationResult,
+  previousUrl: string | undefined,
+  requestedUrl: string,
+  readPageInfo: () => Promise<{ url?: string; title?: string }>,
+  timeoutMs: number
+): Promise<BrowserNavigationResult> => {
+  if (
+    !previousUrl ||
+    !result.url ||
+    canonicalUrl(previousUrl) !== canonicalUrl(result.url) ||
+    canonicalUrl(previousUrl) === canonicalUrl(requestedUrl)
+  ) {
+    return result;
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  do {
+    const pageInfo = await readPageInfo();
+    if (pageInfo.url && canonicalUrl(pageInfo.url) !== canonicalUrl(previousUrl)) {
+      return { ...result, url: pageInfo.url, title: pageInfo.title ?? '' };
+    }
+    if (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+  } while (Date.now() < deadline);
+
+  throw new Error('The browser did not commit navigation to the requested page');
+};
+
+export const awaitNavigationPaint = async (
+  destinationUrl: string,
+  readDocument: () => Promise<{ success: boolean; returnValue?: unknown }>,
+  timeoutMs: number,
+  allowRedirect = false
+): Promise<void> => {
+  const deadline = Date.now() + timeoutMs;
+  let readyUrl: string | undefined;
+  do {
+    const result = await readDocument();
+    const documentState = result.returnValue as
+      | { url?: unknown; readyState?: unknown; hasContent?: unknown }
+      | undefined;
+    if (
+      result.success &&
+      documentState &&
+      typeof documentState.url === 'string' &&
+      (allowRedirect || canonicalUrl(documentState.url) === canonicalUrl(destinationUrl)) &&
+      documentState.readyState === 'complete' &&
+      documentState.hasContent === true
+    ) {
+      if (readyUrl === documentState.url) {
+        return;
+      }
+      readyUrl = documentState.url;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    } else {
+      readyUrl = undefined;
+    }
+    if (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+  } while (Date.now() < deadline);
+
+  throw new Error('The destination page was not ready for a browser capture');
+};
+
 const hasProfileOriginRestrictions = (allowedOrigins: unknown): boolean =>
   Array.isArray(allowedOrigins) &&
   allowedOrigins.some(origin => typeof origin === 'string' && origin.trim().length > 0);
@@ -349,7 +424,14 @@ export class NavigateTool extends BaseBrowserTool {
     };
 
     try {
-      const navigationResult: BrowserNavigationResult = await this.browserService.navigateToUrl(
+      const previousUrl =
+        runtime === 'chrome' && tabId !== undefined
+          ? await this.browserService
+              .getPageInfo(sessionId)
+              .then(info => info.url)
+              .catch(() => undefined)
+          : undefined;
+      let navigationResult: BrowserNavigationResult = await this.browserService.navigateToUrl(
         sessionId,
         windowId,
         args.url,
@@ -385,6 +467,15 @@ export class NavigateTool extends BaseBrowserTool {
       }
 
       const resolvedSessionId = navigationResult.sessionId || sessionId;
+      if (runtime === 'chrome' && tabId !== undefined) {
+        navigationResult = await awaitNavigationCommit(
+          navigationResult,
+          previousUrl,
+          args.url,
+          () => this.browserService.getPageInfo(resolvedSessionId),
+          Math.min(timeoutMs, 10000)
+        );
+      }
       const resolvedNavigationTabId =
         typeof navigationResult.tabId === 'number' && Number.isFinite(navigationResult.tabId)
           ? Math.trunc(navigationResult.tabId)
@@ -394,6 +485,26 @@ export class NavigateTool extends BaseBrowserTool {
           ? navigationResult.windowId.trim()
           : windowId;
       const resolvedTabId = resolvedNavigationTabId ?? tabId;
+
+      if (
+        runtime === 'chrome' &&
+        resolvedTabId !== undefined &&
+        resolvedBrowserId &&
+        (!previousUrl || canonicalUrl(previousUrl) !== canonicalUrl(args.url)) &&
+        navigationResult.url
+      ) {
+        await awaitNavigationPaint(
+          navigationResult.url,
+          () =>
+            this.browserService.executeJavaScript(
+              resolvedBrowserId,
+              'return { url: location.href, readyState: document.readyState, hasContent: Boolean(document.body?.innerText?.trim() || document.body?.querySelector("img, svg, canvas, video, iframe")) }',
+              { tabId: resolvedTabId, timeoutMs: 2000 }
+            ),
+          Math.min(timeoutMs, 10000),
+          tabId === undefined
+        );
+      }
 
       // If we reused an existing window, avoid forcing focus/activation
       const usedExistingWindow = Boolean(windowId);
