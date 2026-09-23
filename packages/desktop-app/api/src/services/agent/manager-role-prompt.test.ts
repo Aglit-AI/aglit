@@ -18,6 +18,9 @@ test('applies shared guidance by reporting relationship and preserves custom obj
   assert.equal(prompt, `Deliver accounting work.\n\n${MANAGER_ROLE_PROMPT}`);
   assert.match(String(prompt), /createTask=false/);
   assert.match(String(prompt), /never initialize or attach a task ID to the manager session/);
+  assert.match(String(prompt), /one small, top-level employee task per independent outcome/);
+  assert.match(String(prompt), /Do not create parent\/child task hierarchies/);
+  assert.match(String(prompt), /check progress and keep follow-ups in its existing employee task/);
   assert.match(String(prompt), /default to a code review mindset/);
   assert.match(String(prompt), /Findings should be the primary output, ordered by severity/);
   assert.match(String(prompt), /residual risks or testing gaps/);

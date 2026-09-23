@@ -4,6 +4,21 @@ import { buildSystemPromptWithAssets } from './agent-system-prompt-service';
 import { ROOT_AGENT_ID } from './system/root-agent';
 
 describe('agent system prompt tool approval guidance', () => {
+  it('keeps manager coordination unticketed without generic child-task instructions', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'manager-agent',
+      name: 'Manager Agent',
+      orgRole: 'manager',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain('set a descriptive title with createTask=false');
+    expect(prompt).toContain('Assign each independent outcome once through its employee task');
+    expect(prompt).not.toContain('convert this chat into a Task');
+    expect(prompt).not.toContain('split independently useful outcomes into child tasks');
+  });
+
   it('keeps approval metadata guidance concise', () => {
     const prompt = buildSystemPromptWithAssets({
       id: ROOT_AGENT_ID,
