@@ -79,7 +79,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: AGLIT_BASE_AGENT_ID,
   baseAgentId: 'root-agent',
   name: AGLIT_BASE_AGENT_NAME,
-  version: 38,
+  version: 39,
   shortDescription: 'Aglit software engineer',
   examplePhrases: [
     { phrase: 'Fix the issue in this chat and verify it in the app.', tags: ['hero'] },
@@ -100,6 +100,8 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
     chatProvider: 'codex',
     chatModel: AGLIT_MODEL_CONFIG.defaults?.model,
     reasoningEffort: AGLIT_MODEL_CONFIG.defaults?.reasoningEffort,
+    visionProvider: 'codex',
+    visionModel: AGLIT_MODEL_CONFIG.defaults?.model,
   },
   extendedSystemPrompt: `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
 };
