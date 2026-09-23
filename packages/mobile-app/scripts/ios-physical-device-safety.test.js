@@ -72,6 +72,24 @@ test('the physical iPhone launch bypasses Metro manifests that advertise localho
   assert.match(appDelegate, /return bridge\.bundleURL \?\? bundleURL\(\)/);
 });
 
+test('a fresh iPhone launch URL takes precedence over the embedded development URL', () => {
+  const appDelegate = fs.readFileSync(
+    path.join(packageRoot, 'ios', 'AglitAI', 'AppDelegate.swift'),
+    'utf8'
+  );
+  const start = appDelegate.indexOf('private func AglitAIInitialDevClientURL()');
+  const launchArguments = appDelegate.indexOf(
+    'let arguments = ProcessInfo.processInfo.arguments',
+    start
+  );
+  const embeddedURL = appDelegate.indexOf(
+    'if let generatedURLString = AglitAIDevServerURLString',
+    start
+  );
+  assert.ok(start >= 0 && launchArguments > start && embeddedURL > launchArguments);
+  assert.match(appDelegate.slice(launchArguments, embeddedURL), /argument == "initialUrl"/);
+});
+
 test('physical-device dev tooling safely handles tunneled IPv6 inspector URLs', () => {
   const expoPatch = fs.readFileSync(
     path.join(repoRoot, 'patches', 'expo-dev-launcher@6.0.21.patch'),

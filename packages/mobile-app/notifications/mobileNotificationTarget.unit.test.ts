@@ -59,10 +59,10 @@ test('does not infer proof agent from a mismatched session asset', () => {
   );
 });
 
-test('keeps partial scope on the legacy session route', () => {
+test('uses canonical device scope without guessing an agent', () => {
   assert.equal(
     buildMobileNotificationDeepLink({ sessionId: 'session-1', deviceId: 'device-1' }),
-    'aglit-ai://session/root-agent/session-1?deviceId=device-1'
+    'aglit-ai://employees/device-1/chats/session-1'
   );
 });
 
@@ -114,19 +114,34 @@ test('uses notification request and action identity to deduplicate tap replay', 
   );
 });
 
-test('only View Session navigates from a tool approval notification', () => {
+test('opening an approval notification navigates, but approval actions do not', () => {
   const data = {
     type: 'tool_approval_required',
     agentId: 'aglit-agle-agent',
     sessionId: 'approval-session',
+    deviceId: 'device-1',
+    workspaceId: 'workspace-1',
+    proofImageUrl:
+      '/session-assets/aglit-agle-agent/approval-session/approval-notifications/approval-tool.png',
   };
 
-  assert.equal(buildMobileNotificationResponseDeepLink(data), undefined);
+  assert.equal(
+    buildMobileNotificationResponseDeepLink(data),
+    'aglit-ai://employees/device-1/chats/approval-session'
+  );
+  assert.equal(
+    buildMobileNotificationResponseDeepLink({
+      ...data,
+      deepLink: 'aglit-ai://employees/device-1/chats/approval-session',
+    }),
+    'aglit-ai://employees/device-1/chats/approval-session?deviceId=device-1'
+  );
+  assert.equal(buildMobileNotificationResponseDeepLink(data, 'unknown'), undefined);
   assert.equal(buildMobileNotificationResponseDeepLink(data, 'approve'), undefined);
   assert.equal(buildMobileNotificationResponseDeepLink(data, 'reject'), undefined);
   assert.equal(
     buildMobileNotificationResponseDeepLink(data, 'view_session'),
-    'aglit-ai://session/aglit-agle-agent/approval-session'
+    'aglit-ai://employees/device-1/chats/approval-session'
   );
 });
 

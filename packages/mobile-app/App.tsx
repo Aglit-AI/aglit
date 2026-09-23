@@ -1830,7 +1830,10 @@ function AppContent(): React.JSX.Element {
         return false;
       }
 
-      const deepLink = buildMobileNotificationResponseDeepLink(notificationData, actionIdentifier);
+      const deepLink = buildMobileNotificationResponseDeepLink(
+        notificationData,
+        isDefaultTap ? undefined : actionIdentifier
+      );
       const parsedTarget = deepLink ? parseDeepLink(deepLink) : null;
       if (!parsedTarget || parsedTarget.type !== 'session') {
         return false;
@@ -1849,7 +1852,7 @@ function AppContent(): React.JSX.Element {
         });
         return false;
       }
-      const targetWorkspaceId = target.workspaceId?.trim();
+      const targetWorkspaceId = target.workspaceId?.trim() || notificationWorkspaceId;
       if (!targetWorkspaceId) {
         console.warn('[Notifications] Cannot open session notification without a workspace', {
           deviceId: targetDeviceId,

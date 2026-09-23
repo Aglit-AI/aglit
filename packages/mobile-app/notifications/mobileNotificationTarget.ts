@@ -30,6 +30,9 @@ const readNonEmptyString = (data: NotificationTargetData, key: string): string |
 const hasProofImage = (data: NotificationTargetData): boolean =>
   Boolean(readNonEmptyString(data, 'proofImageUrl') ?? readNonEmptyString(data, 'imageUrl'));
 
+const shouldOpenProofAudit = (data: NotificationTargetData): boolean =>
+  hasProofImage(data) && readNonEmptyString(data, 'type') !== 'tool_approval_required';
+
 const parseSessionAssetReference = (
   assetUrl?: string | null
 ): { agentId: string; sessionId: string } | null => {
@@ -123,7 +126,7 @@ const appendNotificationContext = (deepLink: string, data: NotificationTargetDat
       if (sessionId) {
         url.searchParams.delete('deviceId');
         url.searchParams.delete('workspaceId');
-        if (hasProofImage(data) && !url.searchParams.has('audit')) {
+        if (shouldOpenProofAudit(data) && !url.searchParams.has('audit')) {
           url.searchParams.set('audit', '1');
         }
         const query = url.searchParams.toString();
@@ -133,7 +136,7 @@ const appendNotificationContext = (deepLink: string, data: NotificationTargetDat
     if (deviceId && url.hostname !== 'devices' && !url.searchParams.has('deviceId')) {
       url.searchParams.set('deviceId', deviceId);
     }
-    if (hasProofImage(data) && !url.searchParams.has('audit')) {
+    if (shouldOpenProofAudit(data) && !url.searchParams.has('audit')) {
       url.searchParams.set('audit', '1');
     }
     return url.toString();
@@ -159,7 +162,7 @@ export function buildMobileNotificationDeepLink(
   const deviceId = readNonEmptyString(notificationData, 'deviceId');
   if (deviceId) {
     const params = new URLSearchParams();
-    if (hasProofImage(notificationData)) {
+    if (shouldOpenProofAudit(notificationData)) {
       params.set('audit', '1');
     }
     const query = params.toString();
@@ -248,7 +251,11 @@ export function buildMobileNotificationResponseDeepLink(
   _userText?: string | null
 ): string | undefined {
   const notificationType = readNonEmptyString(notificationData, 'type');
-  if (notificationType === 'tool_approval_required' && actionIdentifier !== 'view_session') {
+  if (
+    notificationType === 'tool_approval_required' &&
+    actionIdentifier != null &&
+    actionIdentifier !== 'view_session'
+  ) {
     return undefined;
   }
   return buildMobileNotificationDeepLink(notificationData);

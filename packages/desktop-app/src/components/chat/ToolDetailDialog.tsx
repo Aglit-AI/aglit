@@ -454,10 +454,7 @@ function ToolDetailDialogComponent({
     if (!hasVisibleExecuteToolsChildren) {
       return execution;
     }
-    if (selectedExecuteToolsChild?.result) {
-      return selectedExecuteToolsChild;
-    }
-    return execution;
+    return selectedExecuteToolsChild?.result ? selectedExecuteToolsChild : null;
   }, [execution, hasVisibleExecuteToolsChildren, selectedExecuteToolsChild]);
   const showFormattedResponse = responseExecution ? hasFormattedView(responseExecution) : false;
   const showStructuredRequestFallback = detailHasArguments && !detailHasRenderableRequestContent;

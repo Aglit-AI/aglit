@@ -537,6 +537,38 @@ describe('ToolDetailDialog', () => {
     await cleanup();
   });
 
+  it('does not show the batch response as the selected child response', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={
+          {
+            id: 'batch-pending-child',
+            toolName: 'p1_system',
+            arguments: {
+              action: 'execute_tools',
+              tools: [
+                { toolName: 'p1_terminal', action: 'type', text: 'echo first' },
+                { toolName: 'p1_terminal', action: 'type', text: 'echo second' },
+              ],
+            },
+            result: { content: [{ type: 'text', text: 'Batch wrapper result' }] },
+          } as any
+        }
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(host.textContent).toContain('common.toolDetail.tabs.request');
+    expect(host.textContent).not.toContain('Batch wrapper result');
+    expect(
+      Array.from(host.querySelectorAll('button')).find(button =>
+        button.textContent?.includes('common.toolDetail.tabs.response')
+      )
+    ).toBeUndefined();
+
+    await cleanup();
+  });
+
   it('collapses execute_tools to the single visible child when hidden children are filtered out', async () => {
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog

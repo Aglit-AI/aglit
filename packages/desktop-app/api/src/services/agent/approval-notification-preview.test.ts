@@ -4,9 +4,29 @@ import path from 'node:path';
 
 import sharp from 'sharp';
 
-import { createApprovalNotificationPreview } from './approval-notification-preview';
+import {
+  createApprovalNotificationPreview,
+  renderApprovalNotificationSvg,
+} from './approval-notification-preview';
 
 describe('createApprovalNotificationPreview', () => {
+  it('shows both the pending command and reason in the same preview', () => {
+    const svg = renderApprovalNotificationSvg({
+      agentName: 'Agle',
+      displayName: 'Terminal',
+      actionLabel: 'Type',
+      approvalRequest: 'Can I run this command?',
+      toolReason: 'Checking the release',
+      toolArgs: 'Action: type — Command: pnpm deploy:testflight',
+      hasVisual: false,
+    });
+
+    expect(svg).toContain('Checking the release');
+    expect(svg).toContain('pnpm deploy:testflight');
+    expect(svg).toContain('TOOL REQUEST');
+    expect(svg).not.toContain('>Approve<');
+  });
+
   it('renders the canonical approval request as a notification-ready image', async () => {
     const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'approval-preview-'));
     try {

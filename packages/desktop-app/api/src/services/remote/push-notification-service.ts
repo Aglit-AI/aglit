@@ -1672,8 +1672,11 @@ export class PushNotificationService {
     const actionLabel = notificationFallbackBody(options?.actionLabel ?? undefined, toolLabel);
     const sensitiveTitle = genericTitle;
     const sensitiveBody = notificationFallbackBody(
-      options?.approvalRequest ??
-        [options?.toolReason, options?.toolArgs].filter(Boolean).join('\n'),
+      [options?.approvalRequest ?? options?.toolReason, options?.toolArgs]
+        .map(value => value?.trim())
+        .filter(Boolean)
+        .filter((value, index, values) => values.indexOf(value) === index)
+        .join('\n'),
       `${agentLabel} requested approval`
     );
 

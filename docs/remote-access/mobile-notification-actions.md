@@ -59,6 +59,17 @@ body opens the exact scoped chat, so a redundant `View Session` action is intent
 This keeps the compact iOS action presentation readable and lets the operating system render its
 native monochrome controls without an oversized two-action sheet.
 
+Approval notifications attach a session-scoped PNG rendered from the pending request's backend
+presentation metadata, request text, safe argument summary, and reason. The renderer uses a React
+SVG card with the same compact request hierarchy as the timeline; an existing visual frame may
+occupy its left side, but never replaces the command or request details. The encrypted notification
+payload carries the attachment reference, and the iOS Notification Service Extension downloads it
+through the existing scoped image route. The image contains no simulated Approve/Reject controls:
+only the operating system's native actions can submit a decision. Tapping the notification body
+opens the scoped chat to inspect the full pending request; native Approve/Reject actions use the
+one-time capability path and do not navigate. The image is a compact preview, not authority to
+approve without checking the full request when its details are truncated.
+
 Completed-task notifications use the same scoped native `Reply` text action. The encrypted
 notification payload carries a short-lived, one-time capability limited to that task session;
 submitting the reply persists the user's follow-up, queues it for the existing session, and resumes

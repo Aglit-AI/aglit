@@ -345,11 +345,6 @@ private func AglitAIInitialDevClientURL() -> URL? {
     return initialURL
   }
 
-  if let generatedURLString = AglitAIDevServerURLString,
-     let generatedURL = URL(string: generatedURLString) {
-    return generatedURL
-  }
-
   let arguments = ProcessInfo.processInfo.arguments
   for index in arguments.indices {
     let argument = arguments[index]
@@ -366,6 +361,11 @@ private func AglitAIInitialDevClientURL() -> URL? {
         return initialURL
       }
     }
+  }
+
+  if let generatedURLString = AglitAIDevServerURLString,
+     let generatedURL = URL(string: generatedURLString) {
+    return generatedURL
   }
 
   return nil

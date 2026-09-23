@@ -397,7 +397,7 @@ describe('PushNotificationService tool approval notifications', () => {
     expect(sensitivePayload).toMatchObject({
       type: 'tool_approval_required',
       title: 'Agle needs approval (AGLE-900)',
-      body: 'Can I create the PRD draft in Google Docs?',
+      body: 'Can I create the PRD draft in Google Docs? Action: type — Command: pnpm deploy:testflight',
       agentId: 'aglit-agle-agent',
       sessionId: 'session-1',
       id: 'tool-execution-1',
@@ -770,8 +770,8 @@ describe('PushNotificationService session completed notifications', () => {
       Record<string, unknown>,
     ];
     expect(finalMessage.length).toBeGreaterThan(220);
-    expect(payload.body).toBe(finalMessage);
-    expect(sensitivePayload.body).toBe(finalMessage);
+    expect(payload.body).toBe(finalMessage.trim());
+    expect(sensitivePayload.body).toBe(finalMessage.trim());
   });
 
   it('uses the final message and routing metadata in the APNs fallback payload', async () => {
@@ -820,7 +820,7 @@ describe('PushNotificationService session completed notifications', () => {
     );
   });
 
-  it('uses task completion instead of replied when task context is present', async () => {
+  it('keeps chat reply notifications distinct from task completion events', async () => {
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-task-reply-'));
     const storageManager = createMockStorageManager(userDataRoot);
     const service = new PushNotificationService(storageManager as any);
@@ -845,8 +845,8 @@ describe('PushNotificationService session completed notifications', () => {
       any,
       Record<string, unknown>,
     ];
-    expect(payload.title).toBe('✨ Agle finished task (AGLE-912)');
-    expect(sensitivePayload.title).toBe('✨ Agle finished task (AGLE-912)');
+    expect(payload.title).toBe('Agle replied');
+    expect(sensitivePayload.title).toBe('Agle replied');
     expect(payload.body).toBe('The stream input fix is ready.');
     expect(payload).toMatchObject({
       actionable: true,
@@ -886,9 +886,10 @@ describe('PushNotificationService session completed notifications', () => {
       any,
       Record<string, unknown>,
     ];
-    expect(payload.actionable).toBe(false);
-    expect(payload.category).toBeUndefined();
-    expect(payload.autoDismiss).toBeUndefined();
+    expect(payload.actionable).toBe(true);
+    expect(payload.category).toBe('session_reply');
+    expect(payload.autoDismiss).toBe(false);
+    expect(sensitivePayload.notificationActionAllowed).toEqual(['reply']);
     expect(sensitivePayload).toMatchObject({
       followUp1: 'Show proof',
       followUp2: 'Deploy iOS — https://example.com/ios',
@@ -1277,6 +1278,7 @@ describe('PushNotificationService todo completed notifications', () => {
       'session-1',
       {
         agentName: 'Agle',
+        todoId: 'todo-1',
         todoContent: 'Verify notification formatting',
         completionSummary: 'Verified notification formatting on the physical iPhone.',
         taskTicketId: 'AGLE-900',
@@ -1320,6 +1322,7 @@ describe('PushNotificationService todo completed notifications', () => {
       'aglit-agle-agent',
       'session-1',
       {
+        todoId: 'todo-1',
         todoContent: 'Verify notification retry',
         completionSummary: 'Verified notification delivery after retry.',
         taskTicketId: 'AGLE-901',
@@ -1347,7 +1350,7 @@ describe('PushNotificationService todo completed notifications', () => {
       workspaceId: 'workspace-1',
       sessionId: 'session-1',
       toolReason: 'Track the notification proof work requested by the user.',
-      allowedNotificationRecipientEmails: ['owner@aglit.ai'],
+      allowedNotificationRecipientEmails: ['owner@aglit.ai'] as string[],
     });
 
     expect(sendToUser).toHaveBeenCalledTimes(1);
@@ -1401,7 +1404,7 @@ describe('PushNotificationService todo completed notifications', () => {
         agentName: 'Agle',
         taskName: 'Notify task owner once',
         ticketId: 'AGLE-1277',
-        allowedNotificationRecipientEmails: ['owner@aglit.ai'],
+        allowedNotificationRecipientEmails: ['owner@aglit.ai'] as string[],
       },
     ] as const;
 
@@ -1490,6 +1493,7 @@ describe('PushNotificationService todo completed notifications', () => {
           'session-1',
           {
             agentName: 'Agle',
+            todoId: 'todo-1',
             todoContent: 'Verify desktop stream reconnects',
             completionSummary: 'Verified the desktop stream reconnects in the browser.',
             taskTicketId: 'AGLE-902',
@@ -1546,6 +1550,7 @@ describe('PushNotificationService todo completed notifications', () => {
 
       await service.sendTodoCompletedNotification('access-token', 'aglit-agle-agent', 'session-1', {
         agentName: 'Agle',
+        todoId: 'todo-1',
         todoContent: 'Capture physical iPhone proof',
         completionSummary: 'Captured proof from the physical iPhone.',
         taskTicketId: 'AGLE-903',
@@ -1593,6 +1598,7 @@ describe('PushNotificationService todo completed notifications', () => {
 
     await service.sendTodoCompletedNotification('access-token', 'aglit-agle-agent', 'session-1', {
       agentName: 'Agle',
+      todoId: 'todo-1',
       todoContent: 'Capture physical iPhone proof',
       completionSummary: 'Captured proof from the physical iPhone.',
       taskTicketId: 'AGLE-904',
@@ -1649,6 +1655,7 @@ describe('PushNotificationService todo completed notifications', () => {
           'session-1',
           {
             agentName: 'Agle',
+            todoId: 'todo-1',
             todoContent: 'Verify desktop stream reconnects',
             cancelledReason: 'No longer needed after the upstream fix',
             cancelledType: 'no_longer_needed',
@@ -1697,6 +1704,7 @@ describe('PushNotificationService todo completed notifications', () => {
 
     await service.sendTodoCancelledNotification('access-token', 'aglit-agle-agent', 'session-1', {
       agentName: 'Agle',
+      todoId: 'todo-1',
       todoContent: 'Verify desktop stream reconnects',
       cancelledReason: 'reason placeholder',
       cancelledType: 'other',
