@@ -38,7 +38,7 @@ export const ExecuteToolsBatchIcons = memo(function ExecuteToolsBatchIcons({
       <span className={containerClassName}>
         {visibleItems.map(item => (
           <span key={item.key} className={avatarClassName}>
-            <ToolIcon presentation={item.presentation} iconClassName={iconClassName} />
+            <ToolIcon presentation={item.presentation} iconClassName={iconClassName} tone="dark" />
           </span>
         ))}
       </span>
