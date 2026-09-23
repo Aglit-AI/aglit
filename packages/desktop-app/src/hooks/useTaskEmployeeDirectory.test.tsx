@@ -80,8 +80,8 @@ describe('task employee directory scope', () => {
         request.args,
       ])
     ).toEqual([
-      ['mike-device', 'workspace-a', { action: 'list' }],
-      ['manager-device', 'workspace-a', { action: 'list' }],
+      ['mike-device', 'workspace-a', { action: 'list', workspace_id: 'workspace-a' }],
+      ['manager-device', 'workspace-a', { action: 'list', workspace_id: 'workspace-a' }],
     ]);
   });
   it('fails closed when the manager directory is inaccessible', async () => {

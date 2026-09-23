@@ -1,6 +1,9 @@
 import { container } from 'tsyringe';
-import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
-import { getManagedEmployeeComputerLoad } from '../../../../devices/employee-task-dispatch';
+import {
+  executeEmployeeTaskOperation,
+  getManagedEmployeeComputerLoad,
+  listManagedEmployees,
+} from '../../../../devices/employee-task-dispatch';
 import { scopeEmployeeTaskResult } from '../../../../devices/employee-task-result';
 import { EmployeeTool } from './employee-tool';
 
@@ -23,6 +26,16 @@ const reference = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+});
+
+it('passes an explicit workspace to roster discovery without inferring one from a task page', async () => {
+  const list = listManagedEmployees as jest.Mock;
+  list.mockResolvedValue({ success: true, self: null, employees: [] });
+  const context = { id: 'directory-read', agentId: 'manager' } as any;
+
+  await new EmployeeTool().execute({ action: 'list', workspace_id: 'workspace-a' }, context);
+
+  expect(list).toHaveBeenCalledWith(context, 'workspace-a', false);
 });
 
 it('atomically starts or queues a newly created employee task', async () => {
@@ -171,10 +184,11 @@ it('preserves the employee auto-run failure instead of replacing it with a canon
   jest.spyOn(container, 'resolve').mockReturnValue({ getDelegatedTaskForExecution } as any);
 
   await expect(
-    new EmployeeTool().execute(
-      { action: 'create', employee_id: 'agle', name: 'Expose failure' },
-      { id: 'failed-create', agentId: 'manager', sessionId: 'manager-chat' } as any
-    )
+    new EmployeeTool().execute({ action: 'create', employee_id: 'agle', name: 'Expose failure' }, {
+      id: 'failed-create',
+      agentId: 'manager',
+      sessionId: 'manager-chat',
+    } as any)
   ).resolves.toBe(failedRun);
   expect(getDelegatedTaskForExecution).not.toHaveBeenCalled();
 });

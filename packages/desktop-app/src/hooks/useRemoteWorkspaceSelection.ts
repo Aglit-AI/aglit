@@ -83,6 +83,7 @@ export function useRemoteWorkspaceSelection() {
           )
         : [];
       const workspaceId = managedWorkspace.workspaceId?.trim() || resolvedReferenceId;
+      if (!workspaceId) continue;
       const label =
         managedWorkspace.displayName?.trim() ||
         managedWorkspace.companyName?.trim() ||

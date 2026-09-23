@@ -12,6 +12,9 @@ $defs:
         type: boolean
         default: false
         description: Fetch a bounded fresh task queue, available provider slots, and CPU/memory/disk snapshot from each code-owned direct report or teammate before allocating or coordinating work. Unreachable or stale capacity is unknown, never idle. UI roster reads should omit this.
+      workspace_id:
+        type: string
+        description: Explicit authenticated workspace scope for roster reads outside a chat session. Omitting it requires the existing session workspace; it does not grant workspace access.
   TaskEmployeeDirectoryEntry:
     type: object
     additionalProperties: false
