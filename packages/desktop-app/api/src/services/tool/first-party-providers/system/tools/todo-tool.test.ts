@@ -748,9 +748,19 @@ describe('TodoTool', () => {
             presentation: { displayName: 'Terminal' },
             timestamp: new Date(),
             isError: false,
-            arguments: { action: 'snapshot' },
-            metadata: {
-              sessionAssetUri: proofImageAssetUri,
+            // The persisted audit request uses request.arguments, while the
+            // timeline need not retain action or a proof URI in metadata.
+            arguments: {},
+            result: 'Captured terminal proof snapshot',
+            metadata: {},
+            fullToolData: {
+              request: { toolName: 'p1_terminal', arguments: { action: 'snapshot' } },
+              response: {
+                content: [
+                  { type: 'text', text: 'Captured terminal proof snapshot' },
+                  { type: 'resource_link', uri: proofImageAssetUri },
+                ],
+              },
             },
             toolExecutionContext: { status: 'completed' },
           },

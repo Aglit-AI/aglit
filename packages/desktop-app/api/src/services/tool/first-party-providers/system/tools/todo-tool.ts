@@ -975,12 +975,14 @@ export class TodoTool extends BaseTool {
           const fullToolData = asRecord(record.fullToolData);
           const request = asRecord(fullToolData?.request);
           const requestParams = asRecord(request?.params);
+          const auditedArguments = asRecord(request?.arguments);
           const requestArguments = asRecord(requestParams?.arguments);
           const directInput = asRecord(record.input) ?? asRecord(record.args);
           const hydratedArguments = asRecord(record.arguments);
           const action = pickFirstNonEmptyString(
             directInput?.action,
             hydratedArguments?.action,
+            auditedArguments?.action,
             requestArguments?.action,
             asRecord(record.metadata)?.action
           );
