@@ -789,6 +789,8 @@ export interface ConversationLogEntry {
     author?: MessageAuthor;
     /** Persisted clarification presentation and its validated session proof. */
     fromRequestClarificationTool?: boolean;
+    /** Audited final reply produced by the respond_to_user tool. */
+    fromRespondToUserTool?: boolean;
     proof?: SessionTodoProof;
     /** Stable producer classification used by lifecycle and presentation filters. */
     source?: string;
