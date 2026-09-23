@@ -21,7 +21,10 @@ import { DesktopService } from '../../../../core/desktop-automation-service';
 import { formatFrontmostWindowSummary } from '../../../../core/window/window-recording-service';
 import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
 import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-message-delivery';
-import { getCanonicalSessionPath } from '../../../../chat/session-path-resolver';
+import {
+  getAgentSessionPath,
+  getCanonicalSessionPath,
+} from '../../../../chat/session-path-resolver';
 import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
 import { resolveUserGivenName } from '../../../../agent/user-display-name';
 import { resolveSessionScopedApprovalImage } from '../../../../agent/approval-image-policy';
@@ -845,7 +848,11 @@ export class AvatarTool extends BaseTool {
           imageAssetUri,
           agentId: context.agentId,
           sessionId: context.sessionId,
-          sessionPath: resolveCanonicalAvatarSessionPath(context.sessionId),
+          sessionPath: getAgentSessionPath(
+            avatarSessionStorageManager,
+            context.agentId,
+            context.sessionId
+          ),
         });
         if (!validatedImageAssetUri) {
           return this.createErrorResult(
