@@ -197,6 +197,40 @@ test('public boundary permits only signed direct-report snapshot and claims repl
   const accepted = await auth(request(body), env);
   assert.equal(accepted.kind, 'capacity');
   assert.equal(accepted.targetDeviceId, 'target');
+  const createScope = {
+    ...scope,
+    requestId: 'delivery-request',
+    creationRequestId: 'creation-request',
+    originSessionId: 'manager-session',
+    employeeTaskId: '',
+  };
+  createScope.employeeTaskId =
+    'et-' +
+    createHash('sha256')
+      .update(
+        JSON.stringify([
+          createScope.workspaceId,
+          createScope.managerEmployeeId,
+          createScope.employeeId,
+          createScope.sourceDeviceId,
+          createScope.targetDeviceId,
+          createScope.agentId,
+          createScope.originSessionId,
+          createScope.creationRequestId,
+        ])
+      )
+      .digest('hex')
+      .slice(0, 40);
+  const acceptedCreate = await auth(
+    request({
+      method: 'tools/call',
+      params: { name: 'p1_task', arguments: { action: 'create', name: 'Create smoke' } },
+      delegation: createScope,
+    }),
+    { AGLIT_ARTIFACTS: { put: async () => ({}) } }
+  );
+  assert.equal(acceptedCreate.kind, 'task');
+  assert.equal(acceptedCreate.targetDeviceId, 'target');
   assert.equal((await auth(request(body), env)).status, 409);
   assert.equal((await auth(request({ ...body, params: {} }), env)).status, 400);
   assert.equal((await auth(request(body, route + '?deviceId=target'), env)).status, 400);

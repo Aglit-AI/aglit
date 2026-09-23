@@ -4,6 +4,7 @@ import {
   parseEmployeeTaskRequest,
   parseEmployeeCapacityRequest,
   parseEmployeeTaskContinuationRequest,
+  employeeTaskCreationRequestId,
   decodeEmployeeFileTransferManifestHeader,
   isEmployeeTaskDelegationAuthorized,
   isEmployeePeerCoordinationAuthorized,
@@ -107,7 +108,7 @@ export async function authenticateEmployeeRequest(
                     scope.targetDeviceId,
                     scope.agentId,
                     parsed.delegation.originSessionId,
-                    scope.requestId,
+                    employeeTaskCreationRequestId(parsed.delegation),
                   ])
                 )
                 .digest('hex')
