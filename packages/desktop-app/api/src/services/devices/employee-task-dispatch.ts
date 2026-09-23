@@ -39,6 +39,7 @@ import {
 } from './canonical-employee-task';
 import { assertEmployeeTaskCreationIdentity } from './employee-task-result';
 import { readSessionConfig } from '../chat/chat-history-service';
+import { requireOutboundEmployeeTaskReference } from './employee-task-outbound-receipt';
 import { patchSessionConfigFile } from '../chat/session-config-utils';
 import {
   continuationLabel,
@@ -355,7 +356,11 @@ export async function authorizeEmployeeTaskControl(
     taskId,
     typeof args.employee_id === 'string' ? args.employee_id : undefined
   );
-  const reference = await readEmployeeTaskReference(storage, context.agentId, receiptId);
+  const managerAgentId = context.agentId;
+  const reference = await requireOutboundEmployeeTaskReference(
+    () => readEmployeeTaskReference(storage, managerAgentId, receiptId),
+    receiptId
+  );
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
   const manager = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   const report = assignments.find(
@@ -953,53 +958,11 @@ export async function executeEmployeeTaskOperation(
       requestedTaskId,
       employee.employeeId
     );
-    try {
-      reference = await readEmployeeTaskReference(storage, context.agentId, taskId);
-    } catch (error) {
-      if (
-        (error as NodeJS.ErrnoException).code !== 'ENOENT' ||
-        args.action !== 'continue' ||
-        typeof args.run_id !== 'string' ||
-        typeof args.session_id !== 'string'
-      )
-        throw error;
-      const recoveryRequestId = randomUUID();
-      const recovery = await signedManagedDeviceRequest({
-        baseUrl: getPublicApiBaseUrl(),
-        path: `/remote-access/api/agents/${encodeURIComponent(employee.agentId)}/tools/execute`,
-        method: 'POST',
-        deviceId: identity.deviceId,
-        privateKey: identity.privateKey,
-        body: {
-          method: 'employee/continuation',
-          continuation: {
-            version: 1,
-            managerEmployeeId: manager.employeeId,
-            employeeId: employee.employeeId,
-            sourceDeviceId,
-            targetDeviceId: employee.primaryLaptopDeviceId,
-            workspaceId: workspace.workspaceId,
-            agentId: employee.agentId,
-            managerSessionId: context.sessionId,
-            employeeTaskId: taskId,
-            employeeRunId: args.run_id,
-            employeeSessionId: args.session_id,
-            requestId: recoveryRequestId,
-          },
-        },
-        timeoutMs: 45000,
-      });
-      const recovered = (recovery.result as { delegation?: EmployeeTaskDelegation } | undefined)
-        ?.delegation;
-      if (!recovered)
-        throw new Error('Employee continuation did not return the immutable delegation');
-      reference = {
-        delegation: recovered,
-        employeeDisplayName: employeeProfile.name,
-        updatedAt: new Date().toISOString(),
-      };
-      await saveEmployeeTaskReference(storage, context.agentId, reference);
-    }
+    const managerAgentId = context.agentId;
+    reference = await requireOutboundEmployeeTaskReference(
+      () => readEmployeeTaskReference(storage, managerAgentId, taskId),
+      taskId
+    );
     const scope = reference.delegation;
     if (
       scope.managerEmployeeId !== manager.employeeId ||
