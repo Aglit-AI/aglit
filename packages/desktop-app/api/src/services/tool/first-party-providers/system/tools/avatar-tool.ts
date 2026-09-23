@@ -21,13 +21,10 @@ import { DesktopService } from '../../../../core/desktop-automation-service';
 import { formatFrontmostWindowSummary } from '../../../../core/window/window-recording-service';
 import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
 import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-message-delivery';
-import {
-  getAgentSessionPath,
-  getCanonicalSessionPath,
-} from '../../../../chat/session-path-resolver';
+import { getCanonicalSessionPath } from '../../../../chat/session-path-resolver';
 import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
 import { resolveUserGivenName } from '../../../../agent/user-display-name';
-import { resolveSessionScopedApprovalImage } from '../../../../agent/approval-image-policy';
+import { resolveAvatarSpeakProofForSession } from './avatar-speak-proof';
 import { sanitizeDirectorSpeakText } from '../../../../chat/director-speak-sanitizer';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
@@ -844,28 +841,22 @@ export class AvatarTool extends BaseTool {
             { windowId: 'system' }
           );
         }
-        const validatedImageAssetUri = await resolveSessionScopedApprovalImage({
-          imageAssetUri,
-          agentId: context.agentId,
-          sessionId: context.sessionId,
-          sessionPath: getAgentSessionPath(
-            avatarSessionStorageManager,
-            context.agentId,
-            context.sessionId
-          ),
-        });
-        if (!validatedImageAssetUri) {
+        resolvedSpeakProof =
+          (await resolveAvatarSpeakProofForSession(
+            {
+              imageAssetUri,
+              ...(typeof proof.caption === 'string' ? { caption: proof.caption } : {}),
+              agentId: context.agentId,
+              sessionId: context.sessionId,
+            },
+            avatarSessionStorageManager
+          )) ?? undefined;
+        if (!resolvedSpeakProof) {
           return this.createErrorResult(
             'proof.imageAssetUri must be a recent, nonblank image from this exact agent/session scope',
             { windowId: 'system' }
           );
         }
-        resolvedSpeakProof = {
-          imageAssetUri: validatedImageAssetUri,
-          ...(typeof proof.caption === 'string' && proof.caption.trim()
-            ? { caption: proof.caption.trim() }
-            : {}),
-        };
       }
 
       const resolvedSpeakAction: AvatarAnimation | undefined =

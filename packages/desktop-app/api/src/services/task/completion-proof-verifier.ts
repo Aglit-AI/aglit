@@ -60,7 +60,7 @@ export const buildCompletionProofVerifierSessionId = ({
 }): string => {
   const promptVersion = createHash('sha256').update(verifierPrompt).digest('hex').slice(0, 12);
   const reviewerItemKey = createHash('sha256')
-    .update(`${sourceAgentId}:${kind}:${itemId}${reviewerScope}:${promptVersion}`)
+    .update(JSON.stringify([sourceAgentId, kind, itemId, reviewerScope, promptVersion]))
     .digest('hex')
     .slice(0, 24);
   return `proof-verifier-${kind}-${reviewerItemKey}`;

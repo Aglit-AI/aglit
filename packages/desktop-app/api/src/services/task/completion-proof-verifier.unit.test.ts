@@ -40,6 +40,27 @@ describe('CompletionProofVerifier', () => {
     );
   });
 
+  it('separates item ids from reviewer scope when deriving hidden session ids', () => {
+    const shared = {
+      sourceAgentId: 'source-agent',
+      kind: 'todo' as const,
+      verifierPrompt: 'review policy',
+    };
+    expect(
+      buildCompletionProofVerifierSessionId({
+        ...shared,
+        itemId: 'todo-boundary',
+        reviewerScope: '-workspace',
+      })
+    ).not.toBe(
+      buildCompletionProofVerifierSessionId({
+        ...shared,
+        itemId: 'todo-boundary-',
+        reviewerScope: 'workspace',
+      })
+    );
+  });
+
   it('selects the source workspace reviewer and invalidates verdicts when guidance changes', async () => {
     process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
     const profile = {
