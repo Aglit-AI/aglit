@@ -413,7 +413,9 @@ const buildDefaultChatTaskSequence = (args: TaskToolArgs): CreateTaskRequest['se
     'root-agent';
   const name = parseOptionalNonEmptyString(args.name) ?? 'Task';
   const description = parseOptionalNonEmptyString(args.description);
-  const message = description ? `${name}\n\n${description}` : name;
+  const message =
+    parseOptionalNonEmptyString(args.delegation_message) ??
+    (description ? `${name}\n\n${description}` : name);
 
   return {
     tool: {

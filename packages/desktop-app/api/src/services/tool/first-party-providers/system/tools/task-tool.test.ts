@@ -468,6 +468,61 @@ describe('TaskTool', () => {
     );
   });
 
+  it.each([
+    ['  Inspect the Chrome route and report proof.  ', 'Inspect the Chrome route and report proof.'],
+    ['   ', 'Audit proof\n\nConfirm the employee handoff.'],
+  ])('delivers the delegated first message for handoff %j', async (delegationMessage, expected) => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'managed-workspace',
+      defaultWorkspaceId: 'managed-workspace',
+      workspaceIdSource: 'explicit',
+    });
+    mockGetManagedWorkspaceDeviceAssignments.mockResolvedValue([
+      { employeeId: 'manager', agentId: 'manager-agent' },
+    ]);
+    const createTask = jest.fn().mockRejectedValue(new Error('Captured creation payload'));
+    const tool = new TaskTool(
+      { createTask, getDelegatedTaskForExecution: jest.fn().mockResolvedValue(null) } as any,
+      {} as any
+    );
+    const delegation = {
+      managerEmployeeId: 'manager',
+      employeeId: 'employee',
+      workspaceId: 'managed-workspace',
+      employeeTaskId: 'delegated-task',
+      agentId: 'employee-agent',
+    };
+
+    await tool.execute(
+      {
+        action: 'create',
+        name: 'Audit proof',
+        description: 'Confirm the employee handoff.',
+        delegation_message: delegationMessage,
+        status: 'active',
+        trigger: [],
+      } as any,
+      { agentId: 'employee-agent', employeeTaskDelegation: delegation } as any
+    );
+
+    expect(createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sequence: expect.objectContaining({
+          tool: expect.objectContaining({
+            config: expect.objectContaining({
+              arguments: expect.objectContaining({ message: expected }),
+              metadata: expect.objectContaining({
+                employeeTaskDelegation: delegation,
+                employeeTaskHandoff: expect.objectContaining({ message: delegationMessage }),
+              }),
+            }),
+          }),
+        }),
+      }),
+      expect.anything()
+    );
+  });
+
   it('repairs legacy root-agent placeholder chat sequences when updating task objectives', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: 'workspace-agent-home',
