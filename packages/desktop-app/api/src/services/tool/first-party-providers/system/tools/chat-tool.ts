@@ -831,8 +831,10 @@ export class ChatTool extends ChatInvocationTool {
               const pendingEntriesForDirectResume =
                 pendingMessageService.consumeAllEntries(sessionId);
               const directResumePrompt =
-                pendingEntriesForDirectResume.map(entry => entry.message).join('\n\n').trim() ||
-                deliveryMessage;
+                pendingEntriesForDirectResume
+                  .map(entry => entry.message)
+                  .join('\n\n')
+                  .trim() || deliveryMessage;
               let directResumeAccepted = false;
               const restorePendingEntries = () => {
                 for (const entry of pendingEntriesForDirectResume) {
@@ -1074,7 +1076,7 @@ export class ChatTool extends ChatInvocationTool {
 
       if (!hasConversationHistory && explicitSessionId) {
         return this.createErrorResult(
-          `Session '${sessionId}' does not exist for agent '${agentId}'. Verify the owning agent and device before retrying this existing session. For a delegated employee task, use p1_task continuation with the original task and employee identifiers. Do not create a replacement chat to recover a missing session.`
+          `Session '${sessionId}' does not exist for agent '${agentId}'. Verify the owning agent and device before retrying this existing session. For a delegated employee task, use p1_employee action="continue" with the original task and employee identifiers. Do not create a replacement chat to recover a missing session.`
         );
       }
 
@@ -1174,7 +1176,7 @@ export class ChatTool extends ChatInvocationTool {
 
       if (!hasConversationHistory && explicitSessionId) {
         return this.createErrorResult(
-          `Session '${sessionId}' does not exist for agent '${agentId}'. Verify the owning agent and device before retrying this existing session. For a delegated employee task, use p1_task continuation with the original task and employee identifiers. Do not create a replacement chat to recover a missing session.`
+          `Session '${sessionId}' does not exist for agent '${agentId}'. Verify the owning agent and device before retrying this existing session. For a delegated employee task, use p1_employee action="continue" with the original task and employee identifiers. Do not create a replacement chat to recover a missing session.`
         );
       }
 

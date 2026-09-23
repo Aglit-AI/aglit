@@ -102,10 +102,7 @@ export class McpTool extends BaseAgentBuilderTool {
     };
   }
 
-  async execute(
-    args: P1McpInput,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
+  async execute(args: P1McpInput, context?: ToolExecutionContext): Promise<CallToolResult> {
     // Exhaustive switch ensures all actions are handled
     switch (args.action) {
       case 'search':
@@ -337,7 +334,11 @@ export class McpTool extends BaseAgentBuilderTool {
             });
             const latestProvider =
               (await this.toolsProviderService.getProvider(provider.id)) || provider;
-            const userActionPayload = this.buildOAuthUserActionPayload(latestProvider, name, oauthUrl);
+            const userActionPayload = this.buildOAuthUserActionPayload(
+              latestProvider,
+              name,
+              oauthUrl
+            );
 
             return this.createSuccessResult(
               {
@@ -393,7 +394,8 @@ export class McpTool extends BaseAgentBuilderTool {
           );
         } catch (oauthError) {
           this.logExecution('OAuth flow failed', { error: oauthError });
-          const oauthErrorMessage = oauthError instanceof Error ? oauthError.message : String(oauthError);
+          const oauthErrorMessage =
+            oauthError instanceof Error ? oauthError.message : String(oauthError);
           const providerAfterFailure =
             (await this.toolsProviderService.getProvider(provider.id)) || provider;
           if (
@@ -623,11 +625,7 @@ export class McpTool extends BaseAgentBuilderTool {
 
     try {
       await this.toolsProviderService.removeProvider(providerId);
-      return this.createSuccessResult(
-        { providerId },
-        'system',
-        `Provider ${providerId} removed.`
-      );
+      return this.createSuccessResult({ providerId }, 'system', `Provider ${providerId} removed.`);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       return this.createErrorResult(`Failed to remove MCP provider: ${errorMessage}`);
@@ -643,10 +641,7 @@ export class McpTool extends BaseAgentBuilderTool {
 
     try {
       const connectionStatus = await this.toolsProviderService.testConnection(providerId);
-      return this.createSuccessResult(
-        { providerId, connectionStatus },
-        'system'
-      );
+      return this.createSuccessResult({ providerId, connectionStatus }, 'system');
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       return this.createErrorResult(`Failed to check provider status: ${errorMessage}`);
@@ -990,7 +985,7 @@ export class McpTool extends BaseAgentBuilderTool {
       header +
       serverList +
       '\n\n' +
-      'To integrate an MCP server, use p1_system_mcp with action: "integrate".'
+      'To integrate an MCP server, use p1_mcp with action: "integrate".'
     );
   }
 }

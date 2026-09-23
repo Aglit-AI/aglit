@@ -62,6 +62,55 @@ describe('compactToolResultForModel', () => {
     expect(getResultContent(compacted)[0]).toMatchObject({ type: 'text' });
   });
 
+  it('removes a duplicate business payload without losing text, structured data, or follow-ups', () => {
+    const business = {
+      employees: [
+        {
+          employee_id: 'worker',
+          device_id: 'device',
+          tasks: [{ task_id: 'task', status: 'running' }],
+        },
+      ],
+    };
+    const suffix = '\n\n[Tool Execution ID: execution]';
+    const input = {
+      content: [
+        {
+          type: 'text',
+          text: `Tool execution successful:\n\n${JSON.stringify(business, null, 2)}${suffix}`,
+        },
+        { type: 'text', text: '[AGENT COORDINATION] Review the existing task.' },
+      ],
+      isError: false,
+      structuredContent: business,
+      _meta: {
+        result: business,
+        executionId: 'execution',
+        x_aglit_agent_messages: ['Review the existing task.'],
+      },
+    };
+    const compacted = compactToolResultForModel(input as any);
+    expect(compacted._meta?.result).toBeUndefined();
+    expect(compacted.structuredContent).toEqual(business);
+    expect(getResultContent(compacted)[0]).toEqual({
+      type: 'text',
+      text: JSON.stringify(business) + suffix,
+    });
+    expect(getResultContent(compacted)[1]).toEqual(input.content[1]);
+    expect(compacted._meta?.x_aglit_agent_messages).toEqual(input._meta.x_aglit_agent_messages);
+    expect(JSON.stringify(compacted).length).toBeLessThan(JSON.stringify(input).length);
+    expect(input._meta.result).toEqual(business);
+  });
+
+  it('retains distinct metadata when structured content is only a partial result', () => {
+    const result = compactToolResultForModel({
+      content: [{ type: 'text', text: 'Work is still running.' }],
+      structuredContent: { task_id: 'task' },
+      _meta: { result: { task_id: 'task', pendingExecution: 'poll-this' } },
+    } as any);
+    expect(result._meta?.result).toEqual({ task_id: 'task', pendingExecution: 'poll-this' });
+  });
+
   it('keeps structured _meta.result when that is the model payload', () => {
     const compacted = compactToolResultForModel({
       content: [{ type: 'text', text: 'OK' }],
@@ -90,7 +139,8 @@ describe('compactToolResultForModel', () => {
       _meta: { action: 'open_tab', tabId: 42, windowId: 'window-1', appIcon: 'large' },
     };
     const compacted = compactToolResultForModel(result as any, {
-      toolId: 'p1_browser', action: 'open_tab',
+      toolId: 'p1_browser',
+      action: 'open_tab',
     });
     expect(compacted.content).toEqual(result.content);
     expect(compacted.structuredContent).toEqual(result.structuredContent);
@@ -99,16 +149,28 @@ describe('compactToolResultForModel', () => {
 
   it('preserves native-host timeout failure even when a tab may have opened', () => {
     const result = {
-      content: [{ type: 'text', text: 'Failed to create new tab for windowId "694853751": Native host request timeout' }],
+      content: [
+        {
+          type: 'text',
+          text: 'Failed to create new tab for windowId "694853751": Native host request timeout',
+        },
+      ],
       isError: true,
       structuredContent: {
-        action: 'open_tab', success: false,
+        action: 'open_tab',
+        success: false,
         target: { sessionId: 'codex-cli-aglit', windowId: '694853751' },
       },
-      _meta: { action: 'open_tab', success: false, windowId: '694853751', executionId: 'execution-1' },
+      _meta: {
+        action: 'open_tab',
+        success: false,
+        windowId: '694853751',
+        executionId: 'execution-1',
+      },
     };
     const compacted = compactToolResultForModel(result as any, {
-      toolId: 'p1_browser', action: 'open_tab',
+      toolId: 'p1_browser',
+      action: 'open_tab',
     });
     expect(compacted).toEqual(result);
     expect(JSON.stringify(compacted)).not.toContain('Opened browser tab');
@@ -116,12 +178,15 @@ describe('compactToolResultForModel', () => {
 
   it('preserves deferred browser state and its polling handle', () => {
     const pending = {
-      status: 'pending', toolExecutionId: 'execution-1', toolName: 'p1_browser',
+      status: 'pending',
+      toolExecutionId: 'execution-1',
+      toolName: 'p1_browser',
       nextAction: { tool: 'p1_system', action: 'wait', tool_execution_id: 'execution-1' },
     };
     const result = { content: [{ type: 'text', text: JSON.stringify(pending) }], isError: false };
     const compacted = compactToolResultForModel(result as any, {
-      toolId: 'p1_browser', action: 'open_tab',
+      toolId: 'p1_browser',
+      action: 'open_tab',
     });
     expect(compacted).toEqual(result);
     expect(JSON.parse(String(getResultContent(compacted)[0].text))).toEqual(pending);
@@ -133,10 +198,10 @@ describe('compactToolResultForModel', () => {
       isError: false,
       _meta: { agentToolError: true, executionId: 'execution-1', windowId: 'window-1' },
     };
-    expect(compactToolResultForModel(result as any, { toolId: 'p1_browser', action: 'open_tab' }))
-      .toEqual({ ...result, isError: true });
+    expect(
+      compactToolResultForModel(result as any, { toolId: 'p1_browser', action: 'open_tab' })
+    ).toEqual({ ...result, isError: true });
   });
-
 });
 
 describe('McpStdioResponseSizeLimiter', () => {

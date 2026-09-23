@@ -50,12 +50,9 @@ import { isMcpHttpHealthReady, readPublishedMcpHttpPort } from './mcp-http-disco
 import { normalizeMcpBusinessOutput } from './mcp-tool-business-output';
 import {
   applyAlwaysAllowedActionsForTool,
-  EXPANDED_TOOL_ACTION_SEPARATOR,
   filterInputSchemaByAllowedActions,
   listSchemaActionNames,
-  parseExpandedToolName,
   resolveAllowedActionsFromToolContexts,
-  unwrapSingletonActionSchema,
 } from '../utils/tool-action-allowlist';
 import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates';
 import {
@@ -625,7 +622,6 @@ let agentVersion: string | undefined;
 let sessionPath: string | undefined;
 let sessionIdArg: string | undefined;
 let useDesktopApprovals = false;
-let compressedTools = false;
 let deployCanary = false;
 
 for (let i = 0; i < args.length; i++) {
@@ -642,7 +638,7 @@ for (let i = 0; i < args.length; i++) {
   } else if (args[i] === '--use-desktop-approvals') {
     useDesktopApprovals = true;
   } else if (args[i] === '--compressed-tools' && i + 1 < args.length) {
-    compressedTools = args[i + 1] !== 'false';
+    // Ignore the obsolete switch in older persisted session configs; tools stay canonical.
     i += 1;
   }
 }
@@ -651,7 +647,7 @@ if (deployCanary && agentId === 'root-agent')
   throw new Error('Deployment verification requires a configured non-root employee');
 
 process.stderr.write(
-  `🔵 [MCP Stdio] Parsed args - Agent: ${agentId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}, UseDesktopApprovals: ${useDesktopApprovals}, CompressedTools: ${compressedTools}\n`
+  `🔵 [MCP Stdio] Parsed args - Agent: ${agentId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}, UseDesktopApprovals: ${useDesktopApprovals}\n`
 );
 
 const resolveApiBase = (): URL => {
@@ -1323,46 +1319,17 @@ function setupMCPHandlers(server: Server) {
             requires_approval: effectiveRequiresApproval,
           },
         };
-        const actionNames = compressedTools ? [] : exactSchemas ? exactActions : catalogActions;
-        if (!compressedTools && actionNames.length > 1) {
-          return actionNames.map(action => {
-            const actionSchema =
-              exactSchemas?.[action] ??
-              unwrapSingletonActionSchema(
-                filterInputSchemaByAllowedActions(baseSchema, [action], { propertiesByAction })
-              );
-            const expandedName = registerToolAlias(
-              `${stableId}${EXPANDED_TOOL_ACTION_SEPARATOR}${action}`
-            );
-            toolRequiresApprovalMap.set(expandedName, effectiveRequiresApproval);
-            const outputSchema = unwrapSingletonActionSchema(
-              filterInputSchemaByAllowedActions(
-                (toolMetadata?.outputSchema as Record<string, unknown> | undefined) ?? undefined,
-                [action]
-              )
-            );
-            return {
-              name: expandedName,
-              description: `${decoratedDescription} Action: ${action}.`,
-              inputSchema: addFrameworkParamsToSchema(actionSchema ?? {}, frameworkParams),
-              ...(outputSchema ? { outputSchema } : {}),
-              metadata: descriptor.metadata,
-            };
-          });
-        }
-
         return [
           {
             name: sanitizedName,
-            description: decoratedDescription,
+            ...descriptor,
             inputSchema,
-            metadata: descriptor.metadata,
           },
         ];
       });
 
       process.stderr.write(
-        `✅ [MCP Stdio] Retrieved ${tools.length} tools for agent ${agentId} compressed=${compressedTools} names=${tools.map((tool: { name?: string }) => tool.name).join(',')}\n`
+        `✅ [MCP Stdio] Retrieved ${tools.length} tools for agent ${agentId} names=${tools.map((tool: { name?: string }) => tool.name).join(',')}\n`
       );
       logVerbatimToolSchemas(
         tools.map(tool => ({
@@ -1391,13 +1358,9 @@ function setupMCPHandlers(server: Server) {
       try {
         const aliasName = request.params.name;
         const resolvedName = resolveOriginalToolName(aliasName);
-        const expanded = parseExpandedToolName(resolvedName) ?? parseExpandedToolName(aliasName);
-        const toolId = expanded?.toolId ?? resolvedName;
+        const toolId = resolvedName;
         const args = { ...(request.params.arguments || {}) };
-        if (expanded && (typeof args.action !== 'string' || !args.action.trim())) {
-          args.action = expanded.action;
-        }
-        if (deployCanary) assertDeployCanaryCall(toolId, args, expanded?.action);
+        if (deployCanary) assertDeployCanaryCall(toolId, args);
         const buildFriendlyReason = (toolName: string, toolArgs: Record<string, any>): string => {
           const action = typeof toolArgs.action === 'string' ? toolArgs.action.toLowerCase() : '';
           const normalized = toolName.toLowerCase();

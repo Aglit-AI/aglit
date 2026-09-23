@@ -115,7 +115,7 @@ test('employee errors retain failure and handoff receipt without ambient employe
   assert.equal(output.isError, true);
   assert.equal((output._meta!.result as any).success, false);
   assert.equal((output._meta!.employeeTask as any).parentTaskId, 'manager-task');
-  assert.equal((output._meta!.result as any).employeeTask.metadata.error, 'Failed');
+  assert.equal((output._meta!.result as any).employeeTask.error, 'Failed');
 });
 
 test('conversation link uses the canonical employee session, never the untrusted outcome session', () => {

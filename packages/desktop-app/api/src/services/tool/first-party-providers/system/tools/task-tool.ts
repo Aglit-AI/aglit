@@ -710,7 +710,7 @@ export class TaskTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Unified automation task management. Continue the task already linked to this chat. To track this chat, use p1_system set_chat_title with createTask=true instead of creating another task or chat for this objective. Search existing work with action="continue". Create child tasks only for substantial, independently useful subtasks with distinct outcomes and parentTaskId. Keep ordinary steps, recovery, validation, and reviewer follow-ups in the current task; never recursively create tasks for the same objective. Actions: continue, create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, create_ephemeral_play_music_task, create_ephemeral_play_video_task, update, delete, clone, list, get, run, cancel, and webhook/socket config.';
+    return 'Unified automation task management. Continue the task already linked to this chat. To track this chat, use p1_system set_chat_title with createTask=true instead of creating another task or chat for this objective. Search existing work with action="continue". Keep one task per independent outcome and reuse it for ordinary steps, recovery, validation, and feedback. Manager conversations stay unticketed; use p1_employee for cross-device assignments and follow-ups. Actions: continue, create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, create_ephemeral_play_music_task, create_ephemeral_play_video_task, update, delete, clone, list, get, run, cancel, and webhook/socket config.';
   }
 
   get shortDescription(): string {

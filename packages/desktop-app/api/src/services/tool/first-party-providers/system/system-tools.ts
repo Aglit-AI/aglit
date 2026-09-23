@@ -198,7 +198,7 @@ const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const MAX_OPEN_APPS_SUMMARY = 5;
 const RESPOND_TO_USER_RELAY_TIMEOUT_MS = 5_000;
 const OPEN_APPS_OCR_HINT =
-  'Hint: to read on-screen text, use `p1_desktop_view` (returns screenshotPath). If you need a specific window, first use `p1_desktop` (action=list) to get a real windowId, then screenshot it (`p1_desktop_view` with windowId or `p1_desktop` action=view). Then OCR with `p1_file` (action=image_to_text).';
+  'Hint: to read on-screen text, use `p1_desktop` action="view" (returns screenshotPath). If you need a specific window, first use `p1_desktop` (action=list) to get a real windowId, then screenshot it (`p1_desktop` action="view" with windowId). Then OCR with `p1_file` (action=image_to_text).';
 
 const formatOpenAppsSummary = (openApps?: OpenAppInfo[] | null): string | null => {
   if (!openApps || openApps.length === 0) {
@@ -1135,7 +1135,7 @@ export class SystemToolsProvider {
       process.platform
     );
     const callableInputSchema = enforceReasonRequirementOnSchema(osFilteredInputSchema);
-    // Provider catalogs may flatten a tool's action union. Use the same generated
+    // Use the same generated
     // action contract as validateGeneratedToolInput so advertised fields/required
     // inputs exactly match what the execution boundary accepts.
     const generatedActionSchema = requestedAction

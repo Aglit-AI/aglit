@@ -1,3 +1,5 @@
+export {};
+
 const { ReadableStream } = require('node:stream/web');
 const { MessageChannel, MessagePort } = require('node:worker_threads');
 
@@ -45,6 +47,8 @@ describe('FileTool canonical dispatch', () => {
   });
 
   it.each([
+    ['removed image analysis', { action: 'image_analyze', file_path: 'image.png' }],
+    ['ambiguous search', { action: 'search', pattern: 'needle' }],
     ['read alias', { action: 'read', file_path: 'README.md' }],
     ['edit alias', { action: 'edit', file_path: 'README.md', old_string: 'a', new_string: 'b' }],
     ['uppercase action', { action: 'VIEW', file_path: 'README.md' }],

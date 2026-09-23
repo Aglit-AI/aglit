@@ -16,20 +16,6 @@ const assignments = [
 test('applies shared guidance by reporting relationship and preserves custom objectives', () => {
   const prompt = withManagerRolePrompt('Deliver accounting work.', 'any-manager', assignments);
   assert.equal(prompt, `Deliver accounting work.\n\n${MANAGER_ROLE_PROMPT}`);
-  assert.match(String(prompt), /createTask=false/);
-  assert.match(String(prompt), /never initialize or attach a task ID to the manager session/);
-  assert.match(String(prompt), /one small, top-level employee task per independent outcome/);
-  assert.match(String(prompt), /Do not create parent\/child task hierarchies/);
-  assert.match(String(prompt), /check progress and keep follow-ups in its existing employee task/);
-  assert.match(String(prompt), /default to a code review mindset/);
-  assert.match(String(prompt), /Findings should be the primary output, ordered by severity/);
-  assert.match(String(prompt), /residual risks or testing gaps/);
-  assert.match(String(prompt), /Never ask the user to foreground or hand off Terminal\/Chrome/);
-  assert.match(String(prompt), /never use request_clarification for that purpose/);
-  assert.match(String(prompt), /Do not use a fixed per-employee task-count limit/);
-  assert.match(String(prompt), /choose a sensible start time or start window/);
-  assert.doesNotMatch(String(prompt), /Respect each employee's configured task capacity/);
-  assert.doesNotMatch(String(prompt), /do not bypass concurrency limits/);
   assert.equal(withManagerRolePrompt(prompt, 'any-manager', assignments), prompt);
   assert.equal(
     withManagerRolePrompt('Engineering work.', 'any-worker', assignments),

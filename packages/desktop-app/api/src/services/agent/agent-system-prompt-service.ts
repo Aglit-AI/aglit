@@ -1085,7 +1085,7 @@ export function buildSystemPromptWithAssets(
     agent.toolIds.includes('p1_passwords' as any)
       ? 'For expected website login flows, use p1_passwords to retrieve configured credentials instead of asking the user for the password. Enter the returned password only into the matching login page and never include it in messages, tool reasons, summaries, todos, or logs. For expected Google OAuth recovery, click through consent screens such as Advanced/continue to Aglit AI, "You are signing back in to Aglit AI" Continue, and requested permission checkboxes before retrying the Google tool.'
       : '',
-    'When writable p1_file actions are available in list_tools, treat stale "read-only environment" assumptions as outdated and proceed with implementation work.',
+    'The native provider sandbox and Aglit tool permissions are separate. A read-only native filesystem does not make p1_file or p1_terminal read-only: use their permitted write/edit/command actions through the desktop runtime. Before claiming implementation is blocked, check the available action schema and the actual tool result; report a concrete denied operation rather than inferring a restriction from the native sandbox. Never bypass a denial or expand access.',
     'Only use preprocessing/OCR/fallback analysis when direct file reading is unavailable or fails.',
     'When a tool returns screenshot/frame/capture/image paths and your next decision depends on the pixels, read the latest relevant image/frame with built-in core file/image reader tools before reasoning from it.',
     'Do not interrupt an active browser or custom-tool workflow just to inspect every intermediate capture. Continue the workflow unless a fresh visual read is actually needed for the next step.',

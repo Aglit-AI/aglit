@@ -606,7 +606,7 @@ describe('CodexAdapter prepareSession', () => {
       env: { AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token' },
     });
     expect(config).toContain('do not spawn subagents');
-    expect(config).toContain('"--compressed-tools", "true"');
+    expect(config).not.toContain('--compressed-tools');
   });
 
   it('disables the generic Aglit MCP alias with a valid transport', () => {
@@ -640,7 +640,7 @@ describe('CodexAdapter prepareSession', () => {
           AGLIT_CODEX_COMPRESSED_TOOLS: '1',
         },
       });
-      expect(config).toContain('"--compressed-tools", "true"');
+      expect(config).not.toContain('--compressed-tools');
       const instructions = JSON.parse(config.match(/^developer_instructions = (.+)$/m)![1]);
       expect(instructions).toContain('Keep existing runtime instructions.');
       expect(instructions).toContain('Tool calling instructions for GLM');
@@ -657,7 +657,7 @@ describe('CodexAdapter prepareSession', () => {
       projectPath: '/tmp/project',
       env: { AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token', AGLIT_MODEL: 'gpt-5.6-sol' },
     });
-    expect(config).toContain('"--compressed-tools", "true"');
+    expect(config).not.toContain('--compressed-tools');
     expect(config).not.toContain('Tool calling instructions for GLM');
   });
 
@@ -1286,7 +1286,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).not.toContain('[mcp_servers."filesystem"]');
     expect(config).toContain(JSON.stringify(__filename));
     expect(config).toContain(
-      '"--agent-id", "aglit-lucas-agent", "--session-id", "chat-test-session", "--compressed-tools", "true", "--use-desktop-approvals"'
+      '"--agent-id", "aglit-lucas-agent", "--session-id", "chat-test-session", "--use-desktop-approvals"'
     );
     expect(config).toContain('startup_timeout_sec = 60');
     expect(config).toContain('tool_timeout_sec = 2147483');
@@ -1342,7 +1342,7 @@ describe('CodexAdapter prepareSession', () => {
     });
 
     expect(config).toContain(
-      'args = ["C:\\\\Users\\\\User\\\\Apps\\\\AGLITA~1\\\\resources\\\\MCP-ST~1.JS", "--agent-id", "aglit-lucas-agent", "--session-id", "chat-test-session", "--compressed-tools", "true", "--use-desktop-approvals"]'
+      'args = ["C:\\\\Users\\\\User\\\\Apps\\\\AGLITA~1\\\\resources\\\\MCP-ST~1.JS", "--agent-id", "aglit-lucas-agent", "--session-id", "chat-test-session", "--use-desktop-approvals"]'
     );
     expect(config).not.toContain('Aglit AI Prod\\\\resources\\\\mcp-stdio-server.js');
   });

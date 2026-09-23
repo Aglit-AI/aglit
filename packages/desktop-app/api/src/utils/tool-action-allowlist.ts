@@ -383,31 +383,3 @@ export const listSchemaActionNames = (schema: Record<string, unknown> | undefine
   }
   return [];
 };
-
-export const unwrapSingletonActionSchema = (
-  schema: Record<string, unknown> | undefined
-): Record<string, unknown> | undefined => {
-  if (!schema) {
-    return schema;
-  }
-  const oneOf = schema.oneOf;
-  if (Array.isArray(oneOf) && oneOf.length === 1 && oneOf[0] && typeof oneOf[0] === 'object') {
-    return oneOf[0] as Record<string, unknown>;
-  }
-  return schema;
-};
-
-export const EXPANDED_TOOL_ACTION_SEPARATOR = '__';
-
-export const parseExpandedToolName = (name: string): { toolId: string; action: string } | null => {
-  const separator = name.lastIndexOf(EXPANDED_TOOL_ACTION_SEPARATOR);
-  if (separator <= 0) {
-    return null;
-  }
-  const toolId = name.slice(0, separator);
-  const action = name.slice(separator + EXPANDED_TOOL_ACTION_SEPARATOR.length);
-  if (!toolId.startsWith('p1_') || !action) {
-    return null;
-  }
-  return { toolId, action };
-};

@@ -414,7 +414,7 @@ export class FileUpdateTool {
         content: [
           {
             type: 'text',
-            text: `✅ ${summary}${backupNote}\n\nUse the \`p1_file_view\` tool to see the updated file contents. Full content is available in the file stream.`,
+            text: `✅ ${summary}${backupNote}`,
           },
         ],
         isError: false,

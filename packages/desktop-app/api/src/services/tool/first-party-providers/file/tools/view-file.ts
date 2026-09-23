@@ -364,7 +364,7 @@ export class ViewFileTool {
                 sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
               } Use the built-in view_image tool to inspect this image${
                 sessionReadPath ? ` (use the session read path above)` : ''
-              }, then answer from what you see. Do not call p1_file action="image_analyze".`;
+              }, then answer from what you see.`;
             }
             if (provider === 'gemini' || provider === 'grok') {
               const readerName = provider === 'gemini' ? 'Gemini' : 'Grok';
@@ -372,13 +372,13 @@ export class ViewFileTool {
                 sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
               } ${readerName} should NOT use base64 from tool results. Instead: call p1_file view first (already done), then call ${readerName}'s built-in read_file tool on the session read path${
                 sessionReadPath ? '' : ' (if present)'
-              } and answer from what you see. Do not call p1_file action="image_analyze".`;
+              } and answer from what you see.`;
             }
             return `Image file: ${absolutePath} (${fileSize}).${
               sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
             } If your provider supports a built-in view_image tool, use it${
               sessionReadPath ? ` (use the session read path above)` : ''
-            }. Otherwise, use the attached image content in this tool result to answer directly. Do not call p1_file action="image_analyze".`;
+            }. Otherwise, use the attached image content in this tool result to answer directly.`;
           }
 
           // Text-only providers need the dedicated vision fallback.
@@ -386,7 +386,7 @@ export class ViewFileTool {
             sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
           } To inspect this image, prefer the built-in view_image tool if available${
             sessionReadPath ? ` (use the session read path above)` : ''
-          }. Otherwise, use p1_file with action: "image_analyze" and a query describing what you want to know.`;
+          }. Otherwise, inspect the attached image content. If no image-capable reader is available, report that limitation instead of guessing.`;
         })();
 
         let previewAssetUri: string | undefined;

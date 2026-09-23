@@ -192,7 +192,7 @@ export class FileWriteTool {
         content: [
           {
             type: 'text',
-            text: `✅ ${statusLine} at \`${absolutePath}\`${backupPath ? `\n📦 Backup saved at \`${backupPath}\`` : ''}\n\nUse the \`p1_file_view\` tool to see the file contents. Full content is available in the file stream.`,
+            text: `✅ ${statusLine} at \`${absolutePath}\`${backupPath ? `\n📦 Backup saved at \`${backupPath}\`` : ''}`,
           },
         ],
         isError: false,

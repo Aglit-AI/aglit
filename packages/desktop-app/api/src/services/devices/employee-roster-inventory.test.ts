@@ -24,9 +24,12 @@ const actorDeclaration = source.statements.find(
 );
 assert.ok(declaration);
 assert.ok(actorDeclaration);
-const code = ts.transpileModule(`${actorDeclaration.getText(source)}\n${declaration.getText(source)}`, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText;
+const code = ts.transpileModule(
+  `${actorDeclaration.getText(source)}\n${declaration.getText(source)}`,
+  {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }
+).outputText;
 const assignments = [
   {
     employeeId: 'manager',
@@ -75,7 +78,11 @@ const registeredDevices = {
     },
   ],
 };
-function roster(deviceId: string, workspaceIdSource = 'session') {
+function roster(
+  deviceId: string,
+  workspaceIdSource = 'session',
+  overrides: Record<string, unknown> = {}
+) {
   const module = { exports: {} as any };
   vm.runInNewContext(code, {
     exports: module.exports,
@@ -102,6 +109,7 @@ function roster(deviceId: string, workspaceIdSource = 'session') {
     fetchEmployeeCapacity: () => {
       throw new Error('Default roster must not poll or start devices');
     },
+    ...overrides,
   });
   return module.exports.listManagedEmployees;
 }
@@ -135,14 +143,15 @@ test('manager roster exposes only explicit assigned hardware without private tra
     assert.equal(JSON.stringify(result).includes(forbidden), false);
 });
 
-test('manager session on a direct-report laptop retains the manager roster', async () => {
+test('manager persona on a direct-report laptop retains the actual device authority', async () => {
   const result = normalize(
     await roster('worker-laptop')({ agentId: 'manager-agent', sessionId: 'existing' })
   );
-  assert.equal(result.self.employee_id, 'manager');
+  assert.equal(result.self.employee_id, 'worker');
+  assert.deepEqual(result.employees, []);
   assert.deepEqual(
-    result.employees.map((employee: any) => employee.employee_id),
-    ['worker', 'peer']
+    result.teammates.map((employee: any) => employee.employee_id),
+    ['peer']
   );
 });
 
@@ -180,4 +189,70 @@ test('missing, default, mismatched agent/device and cross-workspace scopes fail 
     roster('worker-laptop')({ agentId: 'worker-agent', sessionId: 'existing' }, 'other'),
     /primary laptop/
   );
+});
+
+test('fresh oversight reads only current capacity, without historical receipts or mutations', async () => {
+  const observed: string[] = [];
+  const result = normalize(
+    await roster('manager-laptop', 'session', {
+      fs: {
+        readdir: () => {
+          throw new Error('Fresh roster must not scan receipts');
+        },
+      },
+      fetchEmployeeCapacity: async (
+        _workspace: string,
+        _manager: string,
+        _device: string,
+        employee: string
+      ) => {
+        observed.push(employee);
+        return {
+          status: 'available',
+          active_count: 1,
+          tasks: [{ task_id: 'current', name: 'Current work' }],
+        };
+      },
+    })({ agentId: 'manager-agent', sessionId: 'existing' }, undefined, true)
+  );
+  assert.deepEqual(observed.sort(), ['peer', 'worker']);
+  for (const employee of result.employees) {
+    assert.equal('delegated_tasks' in employee, false);
+    assert.deepEqual(employee.capacity.tasks, [{ task_id: 'current', name: 'Current work' }]);
+  }
+});
+
+test('cached roster is a bounded recent summary and does not create or update tasks', async () => {
+  const references = Array.from({ length: 35 }, (_, i) => ({
+    delegation: {
+      workspaceId: 'workspace',
+      managerEmployeeId: 'manager',
+      sourceDeviceId: 'manager-laptop',
+      employeeId: 'worker',
+      agentId: 'worker-agent',
+      targetDeviceId: 'worker-laptop',
+      employeeTaskId: `et-${String(i).padStart(40, '0')}`,
+    },
+    updatedAt: new Date(Date.UTC(2026, 8, 1, 0, i)).toISOString(),
+    handoff: { task_name: `Outcome ${i}` },
+    lastKnownStatus: { status: 'active', observedAt: '2026-09-01T00:00:00Z' },
+  }));
+  const result = normalize(
+    await roster('manager-laptop', 'session', {
+      fs: { readdir: async () => references.map(r => r.delegation.employeeTaskId + '.json') },
+      readEmployeeTaskReference: async (_storage: unknown, _agent: string, id: string) =>
+        references.find(r => r.delegation.employeeTaskId === id),
+      ensureCanonicalManagerTask: () => {
+        throw new Error('Roster must be read-only');
+      },
+      saveEmployeeTaskReference: () => {
+        throw new Error('Roster must be read-only');
+      },
+    })({ agentId: 'manager-agent', sessionId: 'existing' })
+  );
+  const tasks = result.employees[0].delegated_tasks;
+  assert.equal(tasks.length, 20);
+  assert.equal(tasks[0].name, 'Outcome 34');
+  assert.equal(tasks.at(-1).name, 'Outcome 15');
+  assert.equal('parent_task_id' in tasks[0], false);
 });

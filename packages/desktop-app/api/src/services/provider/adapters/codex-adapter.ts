@@ -986,8 +986,6 @@ enabled = true
       `"${params.agentId}"`,
       '"--session-id"',
       `"${params.sessionId}"`,
-      '"--compressed-tools"',
-      env.AGLIT_CODEX_COMPRESSED_TOOLS === '0' ? '"false"' : '"true"',
       ...(useDesktopApprovals ? ['"--use-desktop-approvals"'] : []),
     ].join(', ');
 

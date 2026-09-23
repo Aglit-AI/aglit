@@ -61,15 +61,9 @@ p1_file:
 | `p1_agent` | p1_system_create_agent, p1_system_list_agents, etc. | create, list, get, update, delete, preview |
 | `p1_browser` | browser tools | navigate, execute_javascript, list_tabs, open_tab, etc. |
 
-### Removed Tools
+### Canonical tool names
 
-Legacy tools are prefixed with `_` and suffixed with `_REMOVED`:
-
-```yaml
-_p1_file_view_REMOVED:  # Consolidated into p1_file_session action: view
-```
-
-These are kept in the schema for reference but are not generated into TypeScript types.
+Expose one tool ID per capability, with actions defined by its generated input schema. For example, use `p1_file` with `action: view`. Removed tool names and action-suffixed aliases are not part of the callable interface.
 
 ## Schema Structure
 

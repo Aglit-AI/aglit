@@ -14,7 +14,7 @@ export type CreateChatInput = {
    */
   baseUrl?: string;
   /**
-   * Agent that executes the `p1_system_chat` tool (usually `root-agent`).
+   * Agent that executes the `p1_chat` tool (usually `root-agent`).
    */
   executorAgentId: string;
   /**
@@ -53,7 +53,7 @@ export async function createChat(params: CreateChatInput): Promise<{
       id: requestId,
       method: 'tools/call',
       params: {
-        name: 'p1_system_chat',
+        name: 'p1_chat',
         arguments: {
           action: 'send_message',
           message: params.initialText,
@@ -61,7 +61,7 @@ export async function createChat(params: CreateChatInput): Promise<{
           provider: params.provider,
           context: params.context,
           enable_agent_mode: enableAgentMode,
-          attachments: params.attachments,
+          attachments: params.attachments?.map(({ path, label }) => ({ path, label })),
           x_aglit_ai_tool_reason: params.x_aglit_ai_tool_reason ?? 'SDK: createChat',
         },
       },

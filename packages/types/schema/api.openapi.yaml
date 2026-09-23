@@ -117,7 +117,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/CallToolResponse'
 
-  # Chat operations are now via p1_system_chat tool.
+  # Chat operations are now via p1_chat tool.
   # Only streaming (SSE) and stop routes remain here.
   # Voice operations are in runtime-api.openapi.yaml (/voice/* endpoints)
 

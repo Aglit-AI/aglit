@@ -469,10 +469,13 @@ export async function listManagedEmployees(
   const references: EmployeeTaskReference[] = [];
   const directory = path.dirname(referencePath(storage, self.agentId, 'et-' + '0'.repeat(40)));
   let filenames: string[] = [];
-  try {
-    filenames = await fs.readdir(directory);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  // Fresh capacity is authoritative for current work; do not also load historical receipts.
+  if (!includeCapacity) {
+    try {
+      filenames = await fs.readdir(directory);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
   }
   for (const filename of filenames.filter(name => /^et-[a-f0-9]{40}\.json$/.test(name))) {
     try {
@@ -494,8 +497,6 @@ export async function listManagedEmployees(
           report.primaryLaptopDeviceId === reference.delegation.targetDeviceId
       );
       if (!assigned) continue;
-      await ensureCanonicalManagerTask(container.resolve(TaskService), reference, self.agentId);
-      await saveEmployeeTaskReference(storage, self.agentId, reference);
       references.push(reference);
     } catch (error) {
       // A malformed or dangling receipt cannot hide unrelated assigned employees.
@@ -536,31 +537,35 @@ export async function listManagedEmployees(
   for (const [index, report] of reports.entries()) {
     employees.push({
       ...(await describe(report)),
-      ...(includeCapacity ? { capacity: capacities[index] } : {}),
-      delegated_tasks: references
-        .filter(
-          reference =>
-            reference.delegation.employeeId === report.employeeId &&
-            reference.delegation.workspaceId === workspace.workspaceId &&
-            reference.delegation.managerEmployeeId === self.employeeId
-        )
-        .map(reference => {
-          const task = reference.latestResult?.task as Record<string, unknown> | undefined;
-          return {
-            task_id: reference.delegation.employeeTaskId,
-            parent_task_id: reference.parentTaskId,
-            name: task?.name ?? reference.handoff?.task_name,
-            status:
-              reference.lastKnownStatus?.status ??
-              task?.status ??
-              reference.latestResult?.status ??
-              'unknown',
-            ...(reference.lastKnownStatus
-              ? { status_updated_at: reference.lastKnownStatus.observedAt }
-              : {}),
-            updated_at: reference.updatedAt,
-          };
-        }),
+      ...(includeCapacity
+        ? { capacity: capacities[index] }
+        : {
+            delegated_tasks: references
+              .filter(
+                reference =>
+                  reference.delegation.employeeId === report.employeeId &&
+                  reference.delegation.workspaceId === workspace.workspaceId &&
+                  reference.delegation.managerEmployeeId === self.employeeId
+              )
+              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+              .slice(0, 20)
+              .map(reference => {
+                const task = reference.latestResult?.task as Record<string, unknown> | undefined;
+                return {
+                  task_id: reference.delegation.employeeTaskId,
+                  name: task?.name ?? reference.handoff?.task_name,
+                  status:
+                    reference.lastKnownStatus?.status ??
+                    task?.status ??
+                    reference.latestResult?.status ??
+                    'unknown',
+                  ...(reference.lastKnownStatus
+                    ? { status_updated_at: reference.lastKnownStatus.observedAt }
+                    : {}),
+                  updated_at: reference.updatedAt,
+                };
+              }),
+          }),
     });
   }
   const teammateEntries = [];

@@ -199,6 +199,28 @@ export const compactToolResultForModel = (
     delete meta[key];
   }
 
+  // The assignment card keeps its full audit receipt in persisted/UI metadata.
+  // The model already has the employee identity, run, and outcome in structured content.
+  if (isRecord(next.structuredContent) && isRecord(next.structuredContent.employeeTask)) {
+    delete meta.employeeTask;
+    if (jsonEqual(meta.task, next.structuredContent.managerTask)) delete meta.task;
+  }
+
+  if (isRecord(meta.result)) {
+    // Keep the business payload readable by both text-only and structured MCP clients,
+    // but do not send a third identical copy in hidden metadata.
+    const business = meta.result;
+    const prettyText = `Tool execution successful:\n\n${JSON.stringify(business, null, 2)}`;
+    if (Array.isArray(result.content)) {
+      next.content = result.content.map(item =>
+        item?.type === 'text' && typeof item.text === 'string' && item.text.startsWith(prettyText)
+          ? { ...item, text: JSON.stringify(business) + item.text.slice(prettyText.length) }
+          : item
+      );
+    }
+    if (jsonEqual(next.structuredContent, business)) delete meta.result;
+  }
+
   if (isRecord(meta.result)) {
     const typedResult = { ...meta.result };
     if (

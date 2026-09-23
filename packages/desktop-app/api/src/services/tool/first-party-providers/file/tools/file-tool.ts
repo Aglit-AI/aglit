@@ -5,7 +5,6 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import type { FileToolInterface } from '../file-provider';
 
 // Import existing tool implementations to delegate to
-import { ImageAnalysisTool } from './file-image-analysis-tool';
 import { ImageToTextTool } from './file-image-to-text-tool';
 import { FileDeleteTool } from './file-delete';
 import { FileOpenTool } from './file-open-tool';
@@ -23,9 +22,7 @@ type CanonicalFileAction =
   | 'write'
   | 'update'
   | 'delete'
-  | 'image_analyze'
   | 'image_to_text'
-  | 'search'
   | 'search_paths'
   | 'search_content'
   | 'open'
@@ -41,7 +38,14 @@ const INTERNAL_ARGUMENTS = new Set([
 ]);
 
 const ACTION_ARGUMENTS: Record<CanonicalFileAction, ReadonlySet<string>> = {
-  transfer: new Set(['action', 'employee_id', 'task_id', 'target_session_id', 'source_path', 'asset_name']),
+  transfer: new Set([
+    'action',
+    'employee_id',
+    'task_id',
+    'target_session_id',
+    'source_path',
+    'asset_name',
+  ]),
   view: new Set([
     'action',
     'file_path',
@@ -79,22 +83,7 @@ const ACTION_ARGUMENTS: Record<CanonicalFileAction, ReadonlySet<string>> = {
     'expected_current_line_count',
   ]),
   delete: new Set(['action', 'file_path']),
-  image_analyze: new Set(['action', 'file_path', 'query', 'windowId', 'provider', 'model']),
   image_to_text: new Set(['action', 'file_path']),
-  search: new Set([
-    'action',
-    'pattern',
-    'file_pattern',
-    'path',
-    'glob',
-    'type',
-    'case_sensitive',
-    'max_results',
-    'offset',
-    'context_lines',
-    'hidden',
-    'windowId',
-  ]),
   search_paths: new Set([
     'action',
     'file_pattern',
@@ -139,7 +128,6 @@ function assertNever(x: never): never {
 
 /**
  * Consolidated file tool that routes actions to existing implementations.
- * Actions: view, write, update, delete, image_analyze, image_to_text, search
  */
 export class FileTool implements FileToolInterface {
   // Delegate tools
@@ -148,7 +136,6 @@ export class FileTool implements FileToolInterface {
   private writeTool = new FileWriteTool();
   private updateTool = new FileUpdateTool();
   private deleteTool = new FileDeleteTool();
-  private imageAnalyzeTool = new ImageAnalysisTool();
   private imageToTextTool = new ImageToTextTool();
   private searchTool = new FileSearchTool();
   private openTool = new FileOpenTool();
@@ -169,7 +156,9 @@ export class FileTool implements FileToolInterface {
   }
 
   get description(): string {
-    return 'Unified file operations tool. Use action parameter for view, write, update, patch, revert, delete, image_analyze, image_to_text, search, search_paths, search_content, open, or session_write.';
+    return (
+      getToolSchema('p1_file')?.description ?? 'File operations using the declared action schema.'
+    );
   }
 
   get inputSchema(): ExtendedJSONSchema {
@@ -227,13 +216,8 @@ export class FileTool implements FileToolInterface {
         case 'delete':
           return await this.deleteTool.execute(terminalService, normalizedArgs, context);
 
-        case 'image_analyze':
-          return await this.imageAnalyzeTool.execute(terminalService, normalizedArgs, context);
-
         case 'image_to_text':
           return await this.imageToTextTool.execute(terminalService, normalizedArgs, context);
-
-        case 'search':
         case 'search_paths':
         case 'search_content':
           return await this.searchTool.execute(terminalService, normalizedArgs, context);
@@ -284,7 +268,13 @@ export class FileTool implements FileToolInterface {
     // Delegate to the appropriate tool's preview if available
     switch (action) {
       case 'transfer':
-        return { action: 'transfer', sourcePath: args.source_path, assetName: args.asset_name, employeeId: args.employee_id, taskId: args.task_id };
+        return {
+          action: 'transfer',
+          sourcePath: args.source_path,
+          assetName: args.asset_name,
+          employeeId: args.employee_id,
+          taskId: args.task_id,
+        };
       case 'view':
         return getPreview(this.viewTool);
       case 'write':
@@ -293,11 +283,8 @@ export class FileTool implements FileToolInterface {
         return getPreview(this.updateTool);
       case 'delete':
         return getPreview(this.deleteTool);
-      case 'image_analyze':
-        return getPreview(this.imageAnalyzeTool);
       case 'image_to_text':
         return getPreview(this.imageToTextTool);
-      case 'search':
       case 'search_paths':
       case 'search_content':
         return getPreview(this.searchTool);
@@ -334,9 +321,7 @@ export class FileTool implements FileToolInterface {
       'write',
       'update',
       'delete',
-      'image_analyze',
       'image_to_text',
-      'search',
       'search_paths',
       'search_content',
       'open',

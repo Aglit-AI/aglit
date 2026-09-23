@@ -54,13 +54,21 @@ export function scopeEmployeeTaskResult(
     ...(chatPath ? { chatPath } : {}),
     // Keep run and session evidence inside its employee result. Never infer one from the other.
     result: employeeResult,
-    metadata: result._meta,
+    ...(result._meta?.error !== undefined ? { error: result._meta.error } : {}),
   };
   return {
     ...result,
+    ...(chatPath
+      ? {
+          content: [
+            ...(Array.isArray(result.content) ? result.content : []),
+            { type: 'text' as const, text: `Employee conversation: [Open task](${chatPath})` },
+          ],
+        }
+      : {}),
     // Employee metadata must not become ambient manager task/session/stream identity.
     _meta: {
-      toolName: 'p1_task',
+      toolName: 'p1_employee',
       task: manager,
       employeeTask: { ...reference, manager, employee },
       result: {
