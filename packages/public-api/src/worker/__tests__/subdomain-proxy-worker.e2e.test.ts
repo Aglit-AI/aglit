@@ -73,6 +73,58 @@ describe('subdomain proxy worker', () => {
     expect(request.headers.get('x-device-signature')).toBe('signature');
   });
 
+  it('uses the exact configured local device when the development registry is unavailable', async () => {
+    const device = normalizeManagedDeviceRegistry(managedDevices).find(
+      entry => entry.deviceIdentity?.publicKey && entry.remoteAccess?.enabled !== false
+    )!;
+    const alias = `${device.deviceId}-api`;
+    const env = {
+      ...createEnv(),
+      ENVIRONMENT: 'development',
+      DEV_REMOTE_ACCESS_DEVICE_ID: device.deviceId,
+      DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:49118/',
+    };
+    env.SUBDOMAIN_REGISTRY.get = jest.fn(async () => {
+      throw new Error('Network connection lost.');
+    });
+    const upstream = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('{"status":"ok"}', { status: 200 }));
+
+    const response = await app.request(
+      `https://${alias}.aglit.dev/remote-access/api/health`,
+      {},
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(1);
+    const upstreamUrl = new URL((upstream.mock.calls[0][0] as Request).url);
+    expect(upstreamUrl.origin).toBe('http://127.0.0.1:49118');
+    expect(upstreamUrl.pathname.replace(/\/+$/, '')).toBe('/remote-access/api/health');
+  });
+
+  it('does not use the configured local transport for another device when the registry is unavailable', async () => {
+    const env = {
+      ...createEnv(),
+      ENVIRONMENT: 'development',
+      DEV_REMOTE_ACCESS_DEVICE_ID: 'configured-device',
+      DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:49118/',
+    };
+    env.SUBDOMAIN_REGISTRY.get = jest.fn(async () => {
+      throw new Error('Network connection lost.');
+    });
+    const upstream = jest.spyOn(globalThis, 'fetch');
+
+    const response = await app.request(
+      'https://different-device-api.aglit.dev/remote-access/api/health',
+      {},
+      env
+    );
+    expect(response.status).toBe(500);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it('preserves publisher presence WebSocket upgrades when the browser sends an allowed origin', async () => {
     const env = { ...createEnv(), ENVIRONMENT: 'development' };
     const device = normalizeManagedDeviceRegistry(managedDevices).find(

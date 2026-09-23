@@ -122,24 +122,23 @@ describe('CompletionProofVerifier', () => {
   });
 
   it('uses an intentionally strict dedicated system prompt', () => {
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('strict, read-only');
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('Judge only');
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('richest practical proof');
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('video or a screen recording');
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('fresh inspected image');
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('rendered preview');
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
-      'source-session user-request excerpts and todo titles'
-    );
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('perform work, repair work');
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
-      'Opening the affected surface and reproducing the issue is mandatory'
+      'Assess the completed item, not unrelated remaining work'
     );
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
-      'Repro proof must be an image or a video of the product'
+      'Missing, stale, blank, ambiguous, preparatory, or irrelevant proof means inconclusive'
     );
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
-      'require a recording of the issue and identification of the exact frame'
+      'never require supplied proof to show its own completed card'
+    );
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
+      'For static visual outcomes inspect a fresh actual-product image'
+    );
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
+      'For interaction, flicker, streaming, or behavior over time require a recording'
+    );
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
+      'Never invent candidates, navigate, perform work, repair work'
     );
   });
 

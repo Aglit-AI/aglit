@@ -1168,6 +1168,16 @@ const parsedDeferredRecoveryTimeout = parseDeferredRecoveryTimeoutSeconds(
 );
 const DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS =
   parsedDeferredRecoveryTimeout ?? DEFAULT_DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS;
+// Proof-backed todo completion performs a nested semantic review. The reviewer can legitimately
+// outlive the ordinary first-party recovery budget (especially on a cold provider start), but it
+// must still remain bounded so an actually stuck review cannot retain its provider generation.
+const DEFAULT_COMPLETION_PROOF_DEFERRED_RECOVERY_TIMEOUT_SECONDS = 5 * 60;
+const parsedCompletionProofDeferredRecoveryTimeout = parseDeferredRecoveryTimeoutSeconds(
+  process.env.AGLIT_COMPLETION_PROOF_DEFERRED_RECOVERY_TIMEOUT_SECONDS ?? null
+);
+const COMPLETION_PROOF_DEFERRED_RECOVERY_TIMEOUT_SECONDS =
+  parsedCompletionProofDeferredRecoveryTimeout ??
+  DEFAULT_COMPLETION_PROOF_DEFERRED_RECOVERY_TIMEOUT_SECONDS;
 const DEFAULT_WEB_CUSTOM_TOOL_RESPONSE_SOFT_TIMEOUT_MS = 8_000;
 const DEFAULT_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 75_000;
 const MAX_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 105_000;
@@ -1446,8 +1456,12 @@ export class AgentManagementService {
     if (normalizedToolId.includes('terminal')) {
       const command = normalizeOptionalString(args.text) ?? normalizeOptionalString(args.command);
       if (command) {
-        const compactCommand = command.replace(/\s+/g, ' ').slice(0, 180).trim();
-        return `${action ? `Action: ${action} — ` : ''}Command: ${compactCommand}`;
+        const compactCommand = command.replace(/\s+/g, ' ').trim();
+        const previewCommand =
+          compactCommand.length > 180
+            ? `${compactCommand.slice(0, 179).trimEnd()}…`
+            : compactCommand;
+        return `${action ? `Action: ${action} — ` : ''}Command: ${previewCommand}`;
       }
     }
     return action ? `Action: ${action}` : undefined;
@@ -1792,9 +1806,19 @@ export class AgentManagementService {
     // A deferred execution must always have a bounded recovery path. The provider-facing
     // response has already returned at this point, so leaving the execution registered forever
     // strands retired runtime generations and retains the tool/provider resources they own.
-    // Explicitly long-running custom tools are handled below; ordinary first-party actions use
-    // the default recovery budget.
+    // Explicitly long-running custom tools are handled below. Proof-backed todo completion gets
+    // a larger, still-bounded budget because it waits on a nested semantic reviewer; other
+    // first-party actions keep the ordinary recovery budget.
     if (toolId !== 'p1_custom') {
+      const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : '';
+      if (
+        toolId === 'p1_todo' &&
+        action === 'mark_done' &&
+        toolArgs?.proof &&
+        typeof toolArgs.proof === 'object'
+      ) {
+        return Math.max(5_000, COMPLETION_PROOF_DEFERRED_RECOVERY_TIMEOUT_SECONDS * 1000);
+      }
       return Math.max(5_000, DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS * 1000);
     }
     const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : '';

@@ -8118,14 +8118,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     routeKind: hasScopedAccessContext ? 'workspace' : 'user',
   });
 
+  // The local public worker already owns the authenticated and signed boundary.
+  // Keep its exact configured development device on the explicit loopback transport;
+  // a nested fetch to the local HTTPS alias re-enters Wrangler and can fail before the
+  // healthy packaged runtime is reached.
   const localDevRemoteProxyBaseUrl =
-    isRemoteRuntimeApiPath(url.pathname) &&
-    requestedDeviceId &&
-    getLocalDevRemoteAccessOriginForDevice(requestedDeviceId, env, c.req.raw)
-      ? // User chat reads and signed employee operations must use the same local
-        // device alias. Its existing proxy selects an explicitly registered candidate
-        // before the default local runtime; bypassing it split task execution from UI.
-        resolveDeviceTunnelOrigin({ deviceId: requestedDeviceId }, env).origin
+    isRemoteRuntimeApiPath(url.pathname) && requestedDeviceId
+      ? getLocalDevRemoteAccessOriginForDevice(requestedDeviceId, env, c.req.raw)
       : null;
   let agentBaseOrResponse: string | Response;
   try {

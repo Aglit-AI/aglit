@@ -3,6 +3,9 @@
 
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 if (!(globalThis as any).ReadableStream) {
   (globalThis as any).ReadableStream = ReadableStream;
@@ -17,6 +20,21 @@ if (!(globalThis as any).MessageChannel) {
 import 'reflect-metadata';
 
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
+
+const buildMockResponse = () => {
+  const state: { statusCode?: number; payload?: any } = {};
+  const res: any = {
+    status: jest.fn().mockImplementation((code: number) => {
+      state.statusCode = code;
+      return res;
+    }),
+    json: jest.fn().mockImplementation((payload: any) => {
+      state.payload = payload;
+      return res;
+    }),
+  };
+  return { res, state };
+};
 
 describe('AgentManagementService tool response soft-timeouts', () => {
   it('applies soft-timeouts outside MCP stdio so task and email runs cannot stall indefinitely', async () => {
@@ -89,4 +107,138 @@ describe('AgentManagementService tool response soft-timeouts', () => {
       )
     ).toBe(45_000);
   });
+
+  it('gives proof-backed todo completion a longer but still bounded recovery budget', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    expect(
+      service.resolveDeferredToolRecoveryTimeoutMillis(
+        'p1_todo',
+        { action: 'mark_done', proof: { assetUri: '/session-assets/agent/session/proof.png' } },
+        null,
+        10_000
+      )
+    ).toBe(300_000);
+    expect(
+      service.resolveDeferredToolRecoveryTimeoutMillis(
+        'p1_todo',
+        { action: 'mark_done', cancelledType: 'no_longer_needed' },
+        null,
+        10_000
+      )
+    ).toBe(45_000);
+  });
+
+  it('delivers a proof-backed todo result once after 45 seconds and cancels a truly stuck review', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const agent = service.registerEphemeralAgent({
+      id: 'slow-proof-agent',
+      name: 'Slow proof agent',
+      systemPrompt: 'Test agent.',
+      toolIds: ['p1_todo'],
+    });
+    const originalExecuteTool = harness.toolsProviderService.executeTool.bind(
+      harness.toolsProviderService
+    );
+    let resolveReview: ((value: any) => void) | undefined;
+    const executeToolSpy = jest
+      .spyOn(harness.toolsProviderService, 'executeTool')
+      .mockImplementation((toolId, args, context) => {
+        if (toolId !== 'p1_todo') return originalExecuteTool(toolId, args, context);
+        return new Promise(resolve => {
+          resolveReview = resolve;
+        });
+      });
+    jest.spyOn(service, 'resolveToolResponseSoftTimeoutMillis').mockReturnValue(10);
+    const logResultSpy = jest.spyOn(service, 'logToolExecution').mockResolvedValue(undefined);
+    const realSetTimeout = global.setTimeout;
+    jest
+      .spyOn(global, 'setTimeout')
+      .mockImplementation(((handler: any, timeout?: number, ...args: any[]) =>
+        realSetTimeout(
+          handler,
+          timeout === 300_000 ? 100 : timeout,
+          ...args
+        )) as typeof setTimeout);
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'slow-proof-timeout-'));
+
+    const request = (executionId: string, sessionId: string): any => {
+      const sessionPath = path.join(tmpRoot, sessionId);
+      fs.mkdirSync(sessionPath, { recursive: true });
+      return {
+        params: { agentId: agent.id },
+        body: {
+          id: `rpc-${executionId}`,
+          _meta: { sessionId, sessionPath, requestedToolExecutionId: executionId },
+          params: {
+            name: 'p1_todo',
+            arguments: {
+              action: 'mark_done',
+              todoId: 'todo-proof',
+              proof: { assetUri: `/session-assets/${agent.id}/${sessionId}/proof.png` },
+              completionSummary: 'The inspected proof demonstrates completion.',
+              x_aglit_ai_tool_reason: 'Complete proof todo',
+              x_aglit_ai_risk_score: 10,
+            },
+          },
+        },
+        headers: {},
+        get: jest.fn().mockReturnValue(undefined),
+      };
+    };
+
+    try {
+      const firstExecutionId = 'slow-proof-completes';
+      const { res, state } = buildMockResponse();
+      const pending = service.executeAgentTool(
+        request(firstExecutionId, 'slow-proof-session'),
+        res
+      );
+      await pending;
+      expect(state.payload?.result?._meta?.deferred).toBe(true);
+      expect(JSON.parse(state.payload.result.content[0].text).recoveryTimeoutMs).toBe(300_000);
+
+      await new Promise(resolve => realSetTimeout(resolve, 46));
+      expect(
+        logResultSpy.mock.calls.filter(
+          call => (call[5] as any)?.toolExecutionId === firstExecutionId
+        )
+      ).toHaveLength(0);
+
+      resolveReview?.({ content: [{ type: 'text', text: 'reviewed' }], isError: false });
+      await new Promise(resolve => realSetTimeout(resolve, 5));
+      expect(
+        logResultSpy.mock.calls.filter(
+          call => (call[5] as any)?.toolExecutionId === firstExecutionId
+        )
+      ).toHaveLength(1);
+      expect(executeToolSpy.mock.calls.filter(([toolId]) => toolId === 'p1_todo')).toHaveLength(1);
+
+      const stuckExecutionId = 'slow-proof-stuck';
+      resolveReview = undefined;
+      const stuckResponse = buildMockResponse();
+      const stuck = service.executeAgentTool(
+        request(stuckExecutionId, 'stuck-proof-session'),
+        stuckResponse.res
+      );
+      await stuck;
+      await new Promise(resolve => realSetTimeout(resolve, 80));
+      expect(
+        logResultSpy.mock.calls.filter(
+          call => (call[5] as any)?.toolExecutionId === stuckExecutionId
+        )
+      ).toHaveLength(0);
+      await new Promise(resolve => realSetTimeout(resolve, 30));
+      expect(
+        logResultSpy.mock.calls.filter(
+          call => (call[5] as any)?.toolExecutionId === stuckExecutionId
+        )
+      ).toHaveLength(1);
+    } finally {
+      jest.restoreAllMocks();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }, 15_000);
 });

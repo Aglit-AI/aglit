@@ -910,10 +910,24 @@ app.all('*', async c => {
       const localDeviceId = (c.env as Env).DEV_REMOTE_ACCESS_DEVICE_ID?.trim();
       // Local candidate forwarding is a host transport override only. The same
       // signed request reaches the destination's consolidated identity boundary.
-      const candidate = await c.env.SUBDOMAIN_REGISTRY.get<SubdomainRegistration>(
-        subdomainHash,
-        'json'
-      );
+      let candidate: SubdomainRegistration | null = null;
+      try {
+        candidate = await c.env.SUBDOMAIN_REGISTRY.get<SubdomainRegistration>(
+          subdomainHash,
+          'json'
+        );
+      } catch (error) {
+        // The exact configured development device has a deny-by-default localhost
+        // transport below. Do not let a transient remote KV outage hide that healthy
+        // runtime, but never extend this fallback to another device identity.
+        if (localDeviceId !== deterministicDeviceApiId) {
+          throw error;
+        }
+        console.warn(
+          '[SubdomainProxy] Device registration lookup failed; using configured local development transport',
+          error
+        );
+      }
       let candidateOrigin: string | null = null;
       if (candidate) {
         const managedDevice = normalizeManagedDeviceRegistry(managedDevices).find(
