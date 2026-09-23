@@ -2,10 +2,13 @@
 export const resolveAuthenticatedConversationWorkspaceId = (
   context: { deviceId?: string; workspaceId?: string } | null,
   deviceId: string | null,
-  routeWorkspaceId: string | null
+  routeWorkspaceId: string | null,
+  selection?: { deviceId?: string | null; workspaceId?: string | null } | null
 ): string | null => {
-  const workspaceId = context?.workspaceId?.trim();
-  if (!deviceId || context?.deviceId !== deviceId || !workspaceId) return null;
+  const workspaceId =
+    (context?.deviceId === deviceId ? context.workspaceId?.trim() : '') ||
+    (selection?.deviceId === deviceId ? selection.workspaceId?.trim() : '');
+  if (!deviceId || !workspaceId) return null;
   if (routeWorkspaceId && routeWorkspaceId !== workspaceId) return null;
   return workspaceId;
 };
@@ -25,14 +28,17 @@ export const resolveAuthenticatedConversationAgentId = (
       deviceId?: string | null;
       workspaceId?: string | null;
     };
-  }
+  },
+  selection?: {
+    deviceId?: string | null;
+    workspaceId?: string | null;
+    primaryAgentId?: string | null;
+  } | null
 ): string | null => {
-  if (
-    !deviceId ||
-    !workspaceId ||
-    context?.deviceId !== deviceId ||
-    context.workspaceId !== workspaceId
-  ) {
+  const hasResolvedContext = context?.deviceId === deviceId && context.workspaceId === workspaceId;
+  const hasAuthenticatedSelection =
+    selection?.deviceId === deviceId && selection.workspaceId === workspaceId;
+  if (!deviceId || !workspaceId || (!hasResolvedContext && !hasAuthenticatedSelection)) {
     return null;
   }
   const descriptor = existingChat?.descriptor;
@@ -45,6 +51,8 @@ export const resolveAuthenticatedConversationAgentId = (
   ) {
     return descriptor.agentId.trim();
   }
-  if (existingChat?.sessionId) return null;
-  return context.resolvedAgentId?.trim() || null;
+  if (existingChat?.sessionId) {
+    return selection?.primaryAgentId?.trim() || null;
+  }
+  return context?.resolvedAgentId?.trim() || selection?.primaryAgentId?.trim() || null;
 };

@@ -129,6 +129,28 @@ describe('resolveToolPresentationModel', () => {
     expect(model.actionTitle).toBe('Read File');
   });
 
+  it('repairs legacy contextual browser metadata with the canonical tool identity', () => {
+    const model = resolveToolPresentationModel({
+      execution: execution({
+        toolName: 'p1_browser',
+        toolId: 'p1_browser',
+        arguments: { action: 'view' },
+        presentation: {
+          resolvedToolId: 'p1_browser',
+          displayName: 'Example',
+          actionLabel: 'View in Example',
+          appIcon: 'browser-icon',
+          appId: null,
+        },
+      }),
+    });
+
+    expect(model.displayName).toBe('Browser');
+    expect(model.operationLabel).toBe('View');
+    expect(model.actionTitle).toBe('View');
+    expect(model.icon).toBe('browser-icon');
+  });
+
   it('adapts a persisted pending approval that predates required presentation metadata', () => {
     const built = buildExecutionFromPendingApprovalModel({
       id: 'approval-without-presentation',

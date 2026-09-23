@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import {
   createToolPresentation,
   getToolActionInputSchema,
+  getToolSchema,
   type SessionPausedAction,
   type ToolExecutionRecord,
   type ToolPresentation,
@@ -72,6 +73,38 @@ const resolveCanonicalSchemaActionLabel = (toolName: string, args: unknown): str
   return normalizeOptionalString(
     schema?.properties?.action?.x_aglit_ai_action_presentation?.[action]?.actionLabel
   );
+};
+
+const resolveLegacyContextualPresentation = ({
+  rawToolName,
+  displayName,
+  actionLabel,
+}: {
+  rawToolName: string;
+  displayName: string;
+  actionLabel: string | null;
+}): { displayName: string; actionLabel: string | null } => {
+  const canonicalDisplayName = normalizeOptionalString(getToolSchema(rawToolName)?.displayName);
+  if (!canonicalDisplayName || !actionLabel || canonicalDisplayName === displayName) {
+    return { displayName, actionLabel };
+  }
+
+  const contextualSuffix = ` in ${displayName}`;
+  if (!actionLabel.toLowerCase().endsWith(contextualSuffix.toLowerCase())) {
+    return { displayName, actionLabel };
+  }
+
+  const canonicalActionLabel = normalizeOptionalString(
+    actionLabel.slice(0, -contextualSuffix.length)
+  );
+  if (!canonicalActionLabel) {
+    return { displayName, actionLabel };
+  }
+
+  return {
+    displayName: canonicalDisplayName,
+    actionLabel: canonicalActionLabel,
+  };
 };
 
 /**
@@ -155,8 +188,13 @@ export const resolveToolPresentationModel = ({
     normalizedExecution.toolId ?? normalizedExecution.toolName
   );
   const rawToolName = presentation.resolvedToolId.trim();
-  const displayName = presentation.displayName.trim();
-  const persistedActionLabel = normalizeOptionalString(presentation.actionLabel);
+  const legacyCompatiblePresentation = resolveLegacyContextualPresentation({
+    rawToolName,
+    displayName: presentation.displayName.trim(),
+    actionLabel: normalizeOptionalString(presentation.actionLabel),
+  });
+  const displayName = legacyCompatiblePresentation.displayName;
+  const persistedActionLabel = legacyCompatiblePresentation.actionLabel;
   const icon = normalizeOptionalString(presentation.appIcon);
   const approvalRequest = pendingApproval ? resolvePendingApprovalRequest(pendingApproval) : null;
   const reason = pendingApproval

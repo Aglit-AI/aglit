@@ -8,17 +8,16 @@ const remoteChatPageSource = fs.readFileSync(
 );
 
 describe('persisted chat hydration contract', () => {
-  it('keeps explicit agent scope on desktop getChat requests', () => {
+  it('keeps explicit agent and workspace scope on getChat requests', () => {
     const methodStart = runtimeApiSource.indexOf('async getChat(');
     const methodEnd = runtimeApiSource.indexOf('async listChats(', methodStart);
     expect(methodStart).toBeGreaterThanOrEqual(0);
     expect(methodEnd).toBeGreaterThan(methodStart);
 
     const methodSource = runtimeApiSource.slice(methodStart, methodEnd);
-    expect(methodSource).toContain(
-      'const normalizedAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);'
-    );
+    expect(methodSource).toContain('agentId === undefined ? (this.agentId ?? null) : agentId');
     expect(methodSource).toContain("queryParams.set('agentId', normalizedAgentId);");
+    expect(methodSource).toContain("queryParams.set('workspaceId', normalizedWorkspaceId);");
   });
 
   it('uses HTTP only when an explicit desktop direct URL overrides Electron IPC', () => {

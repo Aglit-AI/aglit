@@ -3153,6 +3153,10 @@ export class RuntimeAPI {
     if (normalizedAgentId) {
       queryParams.set('agentId', normalizedAgentId);
     }
+    const normalizedWorkspaceId = workspaceId?.trim();
+    if (normalizedWorkspaceId) {
+      queryParams.set('workspaceId', normalizedWorkspaceId);
+    }
 
     const queryString = queryParams.toString();
     const path = queryString.length > 0 ? `${routePath}?${queryString}` : routePath;

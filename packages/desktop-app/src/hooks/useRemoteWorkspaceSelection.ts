@@ -12,7 +12,10 @@ import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextSt
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useRemoteWorkspaceSelectionStore } from '../stores/remoteWorkspaceSelectionStore';
-import { selectRemoteDeviceMetadataCandidates } from './remoteDeviceWorkspaceSelection';
+import {
+  resolveRemoteManagedWorkspaceReference,
+  selectRemoteDeviceMetadataCandidates,
+} from './remoteDeviceWorkspaceSelection';
 import { useWorkspace } from './useWorkspace';
 
 export function useRemoteWorkspaceSelection() {
@@ -41,13 +44,6 @@ export function useRemoteWorkspaceSelection() {
   );
   const workspaceState = useWorkspace({ forcedReferenceId });
   const routedManagedWorkspace = React.useMemo<AglitWorkspace | null>(() => {
-    if (!forcedReferenceId) {
-      return null;
-    }
-    const normalizedReferenceId = forcedReferenceId.trim().toLowerCase();
-    if (!normalizedReferenceId) {
-      return null;
-    }
     const metadataDevices = selectRemoteDeviceMetadataCandidates(
       remoteHeaderDevices,
       selectedRemoteDeviceId
@@ -56,6 +52,11 @@ export function useRemoteWorkspaceSelection() {
       const managedWorkspaces = Array.isArray(device.managedWorkspaces)
         ? device.managedWorkspaces
         : [];
+      const resolvedReferenceId = resolveRemoteManagedWorkspaceReference(device, forcedReferenceId);
+      const normalizedReferenceId = resolvedReferenceId?.trim().toLowerCase() || '';
+      if (!normalizedReferenceId) {
+        continue;
+      }
       const managedWorkspace = managedWorkspaces.find(workspace => {
         const workspaceId = workspace.workspaceId?.trim().toLowerCase() || '';
         const slug = workspace.slug?.trim().toLowerCase() || '';
@@ -81,7 +82,7 @@ export function useRemoteWorkspaceSelection() {
             (phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0
           )
         : [];
-      const workspaceId = managedWorkspace.workspaceId?.trim() || forcedReferenceId;
+      const workspaceId = managedWorkspace.workspaceId?.trim() || resolvedReferenceId;
       const label =
         managedWorkspace.displayName?.trim() ||
         managedWorkspace.companyName?.trim() ||

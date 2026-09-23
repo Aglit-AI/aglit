@@ -86,4 +86,47 @@ describe('authenticated workspace for employee chat routes', () => {
       resolveAuthenticatedConversationWorkspaceId({ deviceId: 'device' }, 'device', null)
     ).toBeNull();
   });
+  it('uses authenticated device metadata when the runtime context is still hydrating', () => {
+    expect(
+      resolveAuthenticatedConversationWorkspaceId(null, 'device', null, {
+        deviceId: 'device',
+        workspaceId: 'workspace',
+      })
+    ).toBe('workspace');
+    expect(
+      resolveAuthenticatedConversationWorkspaceId(null, 'device', null, {
+        deviceId: 'other-device',
+        workspaceId: 'workspace',
+      })
+    ).toBeNull();
+  });
+});
+
+describe('authenticated employee selection for a deep-linked chat', () => {
+  const selection = {
+    deviceId: 'agle-device',
+    workspaceId: 'workspace',
+    primaryAgentId: 'aglit-agle-agent',
+  };
+
+  it('supplies the selected employee only inside the exact authenticated device workspace', () => {
+    expect(
+      resolveAuthenticatedConversationAgentId(
+        null,
+        'agle-device',
+        'workspace',
+        { sessionId: 'deep-link' },
+        selection
+      )
+    ).toBe('aglit-agle-agent');
+    expect(
+      resolveAuthenticatedConversationAgentId(
+        null,
+        'other-device',
+        'workspace',
+        { sessionId: 'deep-link' },
+        selection
+      )
+    ).toBeNull();
+  });
 });

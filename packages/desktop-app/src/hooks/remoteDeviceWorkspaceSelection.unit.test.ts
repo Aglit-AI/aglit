@@ -1,4 +1,5 @@
 import {
+  resolveRemoteManagedWorkspaceReference,
   resolveRemoteEmployeeSelectionView,
   selectRemoteDeviceMetadataCandidates,
 } from './remoteDeviceWorkspaceSelection';
@@ -19,6 +20,29 @@ describe('selectRemoteDeviceMetadataCandidates', () => {
 
   it('keeps the legacy scan only when no device is selected', () => {
     expect(selectRemoteDeviceMetadataCandidates(devices, null)).toBe(devices);
+  });
+});
+
+describe('resolveRemoteManagedWorkspaceReference', () => {
+  const device = {
+    managedWorkspaces: [
+      { workspaceId: 'workspace-agle', slug: 'aglit-workspace' },
+      { workspaceId: 'workspace-other', slug: 'other-workspace' },
+    ],
+  };
+
+  it('uses the first authenticated managed workspace when an employee route omits workspace identity', () => {
+    expect(resolveRemoteManagedWorkspaceReference(device, null)).toBe('workspace-agle');
+  });
+
+  it('honors a matching authenticated workspace route', () => {
+    expect(resolveRemoteManagedWorkspaceReference(device, 'other-workspace')).toBe(
+      'workspace-other'
+    );
+  });
+
+  it('rejects a workspace that is absent from the selected device metadata', () => {
+    expect(resolveRemoteManagedWorkspaceReference(device, 'workspace-unknown')).toBeNull();
   });
 });
 

@@ -121,14 +121,35 @@ components:
         status: { type: string, enum: [linked, unlinked, unknown] }
         reason:
           type: string
-          enum: [provider_scope_missing, session_config_unavailable, task_missing, task_run_missing, task_lookup_unavailable]
+          enum:
+            [
+              provider_scope_missing,
+              session_config_unavailable,
+              task_missing,
+              task_run_missing,
+              task_lookup_unavailable,
+            ]
         taskRun:
           $ref: '#/components/schemas/LinkedTaskRunContinuitySnapshot'
 
     EmployeeFileTransferReceipt:
       type: object
       additionalProperties: false
-      required: [success, deviceId, agentId, sessionId, taskId, requestId, assetPath, sessionAssetUrl, filePath, byteCount, sha256, source]
+      required:
+        [
+          success,
+          deviceId,
+          agentId,
+          sessionId,
+          taskId,
+          requestId,
+          assetPath,
+          sessionAssetUrl,
+          filePath,
+          byteCount,
+          sha256,
+          source,
+        ]
       properties:
         success:
           type: boolean
@@ -178,7 +199,19 @@ components:
     EmployeeTaskDelegation:
       type: object
       additionalProperties: false
-      required: [version, managerEmployeeId, employeeId, sourceDeviceId, targetDeviceId, workspaceId, agentId, originSessionId, employeeTaskId, requestId]
+      required:
+        [
+          version,
+          managerEmployeeId,
+          employeeId,
+          sourceDeviceId,
+          targetDeviceId,
+          workspaceId,
+          agentId,
+          originSessionId,
+          employeeTaskId,
+          requestId,
+        ]
       properties:
         requestedByEmail:
           type: string
@@ -231,7 +264,17 @@ components:
     EmployeeCapacityScope:
       type: object
       additionalProperties: false
-      required: [version, managerEmployeeId, employeeId, sourceDeviceId, targetDeviceId, workspaceId, agentId, requestId]
+      required:
+        [
+          version,
+          managerEmployeeId,
+          employeeId,
+          sourceDeviceId,
+          targetDeviceId,
+          workspaceId,
+          agentId,
+          requestId,
+        ]
       properties:
         version: { type: integer, enum: [1] }
         managerEmployeeId:
@@ -284,7 +327,21 @@ components:
     EmployeeTaskContinuationScope:
       type: object
       additionalProperties: false
-      required: [version, managerEmployeeId, employeeId, sourceDeviceId, targetDeviceId, workspaceId, agentId, managerSessionId, employeeTaskId, employeeRunId, employeeSessionId, requestId]
+      required:
+        [
+          version,
+          managerEmployeeId,
+          employeeId,
+          sourceDeviceId,
+          targetDeviceId,
+          workspaceId,
+          agentId,
+          managerSessionId,
+          employeeTaskId,
+          employeeRunId,
+          employeeSessionId,
+          requestId,
+        ]
       properties:
         version: { type: integer, enum: [1] }
         managerEmployeeId: { $ref: '#/components/schemas/EmployeeDelegationId' }
@@ -308,7 +365,20 @@ components:
     EmployeeFileTransferManifest:
       type: object
       additionalProperties: false
-      required: [version, delegation, direction, sourceSessionId, sourceRunId, targetAgentId, targetTaskId, targetSessionId, assetPath, byteCount, sha256]
+      required:
+        [
+          version,
+          delegation,
+          direction,
+          sourceSessionId,
+          sourceRunId,
+          targetAgentId,
+          targetTaskId,
+          targetSessionId,
+          assetPath,
+          byteCount,
+          sha256,
+        ]
       properties:
         version:
           type: integer
@@ -370,7 +440,17 @@ components:
           uniqueItems: true
           items:
             type: string
-            enum: [screen_view, pointer_input, text_input, hardware_buttons, terminal, files, print, scan]
+            enum:
+              [
+                screen_view,
+                pointer_input,
+                text_input,
+                hardware_buttons,
+                terminal,
+                files,
+                print,
+                scan,
+              ]
         capabilityLabels:
           type: array
           description: Backend-owned human-readable names of supported capabilities, in capabilities order. Informational metadata; execution still requires capability and assignment authorization.
@@ -855,7 +935,19 @@ components:
     ChatAttentionData:
       type: object
       description: Backend notification metadata delivered through the authenticated session stream independently of browser push permission. Consolidated middleware authorizes the authenticated viewer against current session ownership and explicitly shared task recipients, in addition to device/workspace scope. Live and replayed copies also enforce the original internal notification audience, which is never exposed to browser clients. Transport copies retain eventId and createdAt; clients deduplicate by eventId and honor explicit-close watermarks. The open_window attention kind is an explicit transient navigation request for an existing task chat; it is not sent as push or persisted for reconnect replay. Contains no notification action credentials; actions use the authorized chat runtime.
-      required: [eventId, createdAt, notificationType, attentionKind, agentId, sessionId, deviceId, workspaceId, title, body]
+      required:
+        [
+          eventId,
+          createdAt,
+          notificationType,
+          attentionKind,
+          agentId,
+          sessionId,
+          deviceId,
+          workspaceId,
+          title,
+          body,
+        ]
       properties:
         eventId:
           type: string
@@ -864,7 +956,8 @@ components:
           format: date-time
         notificationType:
           type: string
-          enum: [task_updated, session_completed, task_clarification_required, tool_approval_required]
+          enum:
+            [task_updated, session_completed, task_clarification_required, tool_approval_required]
         attentionKind:
           type: string
           enum: [speak, reply, clarification, approval, open_window]
@@ -1053,7 +1146,19 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [success, generationId, activeProviderInvocations, activeProviderSessionIds, activeWebRtcSessions, activeWebRtcSessionIds, activeTaskRuns, providerTaskLinkages, unknownProviderLinkages, timestamp]
+                required:
+                  [
+                    success,
+                    generationId,
+                    activeProviderInvocations,
+                    activeProviderSessionIds,
+                    activeWebRtcSessions,
+                    activeWebRtcSessionIds,
+                    activeTaskRuns,
+                    providerTaskLinkages,
+                    unknownProviderLinkages,
+                    timestamp,
+                  ]
                 properties:
                   success: { type: boolean, const: true }
                   generationId: { type: [string, 'null'] }
@@ -1162,7 +1267,8 @@ paths:
                     items:
                       type: object
                       additionalProperties: false
-                      required: [deviceId, streamId, realtimeSessionId, videoTrackName, leaseExpiresAt]
+                      required:
+                        [deviceId, streamId, realtimeSessionId, videoTrackName, leaseExpiresAt]
                       properties:
                         deviceId: { type: string, minLength: 1 }
                         streamId: { type: string, minLength: 1 }
@@ -1316,11 +1422,19 @@ paths:
           required: true
           description: Agent that owns the session.
           schema:
-            type: string
-        - name: agentId
-          in: query
-          schema:
             $ref: '#/components/schemas/AgentId'
+        - name: workspaceId
+          in: query
+          required: false
+          description: Authenticated workspace routing scope for remote access.
+          schema:
+            type: string
+        - name: deviceId
+          in: query
+          required: false
+          description: Authenticated device routing scope for remote access.
+          schema:
+            type: string
         - name: includeMessages
           in: query
           schema:

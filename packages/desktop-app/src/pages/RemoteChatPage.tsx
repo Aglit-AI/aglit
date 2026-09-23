@@ -87,6 +87,7 @@ import { useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore'
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
+import { useRemoteWorkspaceSelectionStore } from '../stores/remoteWorkspaceSelectionStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import {
   deriveSessionActivityState,
@@ -1297,10 +1298,23 @@ export function RemoteChatPage({
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<RemoteChatConfigPayload | null>(() => readInjectedRemoteChatConfig());
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
+  const authenticatedSelectionWorkspaceId = useRemoteWorkspaceSelectionStore(
+    state => state.workspaceId
+  );
+  const authenticatedSelectionDeviceId = useRemoteWorkspaceSelectionStore(state => state.deviceId);
+  const authenticatedSelectionAgentId = useRemoteWorkspaceSelectionStore(
+    state => state.primaryAgentId
+  );
   const authenticatedConversationWorkspaceId = resolveAuthenticatedConversationWorkspaceId(
     remoteResolvedContext,
     remoteRouteDeviceId,
-    remoteRouteWorkspaceId
+    remoteRouteWorkspaceId,
+    isAuthenticated
+      ? {
+          deviceId: authenticatedSelectionDeviceId,
+          workspaceId: authenticatedSelectionWorkspaceId,
+        }
+      : null
   );
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const dockChats = useWebChatDockStore(state => state.chats);
@@ -1392,7 +1406,14 @@ export function RemoteChatPage({
                 chat.deviceId === remoteRouteDeviceId &&
                 chat.workspaceId === authenticatedConversationWorkspaceId
             ),
-    }
+    },
+    isAuthenticated
+      ? {
+          deviceId: authenticatedSelectionDeviceId,
+          workspaceId: authenticatedSelectionWorkspaceId,
+          primaryAgentId: authenticatedSelectionAgentId,
+        }
+      : null
   );
   const [floatingChatViewport, setFloatingChatViewport] = useState(
     () => typeof window !== 'undefined' && isFloatingChatViewport(window)
