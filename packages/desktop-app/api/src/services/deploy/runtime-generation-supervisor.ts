@@ -607,10 +607,12 @@ const listListeningPidsForPort = (port: number): number[] => {
     const result = spawnSync('netstat.exe', ['-ano', '-p', 'tcp'], {
       encoding: 'utf8',
       windowsHide: true,
-      timeout: 5000,
+      timeout: 15000,
     });
     if (result.status !== 0)
-      throw new Error('Cannot inspect Windows listening ports; refusing generation admission');
+      throw new Error(
+        `Cannot inspect Windows listening ports; refusing generation admission (status=${result.status}, error=${result.error?.message ?? result.signal ?? 'unknown'})`
+      );
     return String(result.stdout)
       .split(/\r?\n/)
       .flatMap(line => {
