@@ -246,16 +246,19 @@ export async function createApprovalNotificationPreview(input: {
   targetLabel?: string | null;
   terminalPreview?: ApprovalPreviewProps['terminalPreview'];
   sourceImageAssetUri?: string | null;
+  sensitiveText?: boolean;
 }): Promise<string | null> {
   let browser: import('playwright').Browser | null = null;
   let page: import('playwright').Page | null = null;
   try {
-    const sourcePath = resolveScopedAssetPath({
-      imageAssetUri: input.sourceImageAssetUri,
-      agentId: input.agentId,
-      sessionId: input.sessionId,
-      sessionPath: input.sessionPath,
-    });
+    const sourcePath = input.sensitiveText
+      ? null
+      : resolveScopedAssetPath({
+          imageAssetUri: input.sourceImageAssetUri,
+          agentId: input.agentId,
+          sessionId: input.sessionId,
+          sessionPath: input.sessionPath,
+        });
     const sourceImage = sourcePath
       ? `data:image/png;base64,${(await sharp(sourcePath).resize(800, 360, { fit: 'inside' }).png().toBuffer()).toString('base64')}`
       : undefined;

@@ -201,6 +201,28 @@ describe('createApprovalNotificationPreview', () => {
       expect(blue.reduce((sum, value) => sum + value, 0) / blue.length).toBeGreaterThan(
         red.reduce((sum, value) => sum + value, 0) / red.length + 25
       );
+
+      const sensitiveUri = await createApprovalNotificationPreview({
+        ...baseInput,
+        sessionPath,
+        agentId: 'root-agent',
+        sessionId: 'session-2',
+        toolExecutionId: 'sensitive-tool',
+        displayName: 'Browser',
+        actionLabel: 'Click',
+        approvalRequest: 'Can I submit this form?',
+        toolReason: 'Submitting the reviewed application',
+        toolArgs: 'Sensitive request details redacted',
+        targetLabel: 'Application form',
+        sourceImageAssetUri: '/session-assets/root-agent/session-2/live-streams/browser/before.png',
+        sensitiveText: true,
+      });
+      expect(sensitiveUri).toContain('/approval-notifications/approval-sensitive-tool.png');
+      const sensitiveMetadata = await sharp(
+        path.join(sessionPath, 'approval-notifications', 'approval-sensitive-tool.png')
+      ).metadata();
+      expect(sensitiveMetadata.width).toBe(1200);
+      expect(sensitiveMetadata.height).toBeLessThan(metadata.height! - 300);
     } finally {
       cleanSessionPath(sessionPath);
     }

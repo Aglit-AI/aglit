@@ -295,6 +295,17 @@ describe('AgentManagementService pending-approval dependency gate', () => {
     expect(notificationIndex).toBeGreaterThan(waiterIndex);
   });
 
+  it('excludes sensitive explicit images and live frames before approval notification capture', () => {
+    const source = fs.readFileSync(require.resolve('./agent-management-service'), 'utf8');
+    expect(source).toMatch(
+      /!isSensitiveApproval\s*&&\s*normalizeOptionalString\(args\.x_aglit_ai_tool_approval_image\)/
+    );
+    expect(source).toMatch(
+      /!isSensitiveApproval\s*&&\s*!notificationPreviewSourceImage\s*&&\s*hasCanonicalVisualContext/
+    );
+    expect(source).toContain('sensitiveText: isSensitiveApproval');
+  });
+
   it.each(['response-close', 'request-aborted'])(
     'releases an abandoned dependency waiter on %s without resolving approval',
     async disconnect => {

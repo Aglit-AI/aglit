@@ -5587,6 +5587,7 @@ export class AgentManagementService {
         if (args.sensitive_text === true) {
           argsWithPreview = sanitizeToolResponseForStorage(argsWithPreview);
         }
+        const isSensitiveApproval = args.sensitive_text === true;
         const pendingEntry: PendingApprovalEntry = {
           // Persist ownership with the initial pending record, before notification can expose it.
           executionOwnerPid: process.pid,
@@ -5608,7 +5609,7 @@ export class AgentManagementService {
           status: 'pending',
           message: normalizedToolReason ?? undefined,
           approvalRequest,
-          ...(normalizeOptionalString(args.x_aglit_ai_tool_approval_image)
+          ...(!isSensitiveApproval && normalizeOptionalString(args.x_aglit_ai_tool_approval_image)
             ? { approvalImage: normalizeOptionalString(args.x_aglit_ai_tool_approval_image)! }
             : {}),
           ...(typeof normalizedToolRiskScore === 'number'
@@ -5620,16 +5621,19 @@ export class AgentManagementService {
           ...streamIdentityHints,
         };
 
-        const notificationToolArgs =
-          args.sensitive_text === true
-            ? 'Sensitive request details redacted'
-            : this.formatApprovalNotificationToolArgs(resolvedToolId, argsWithPreview);
+        const notificationToolArgs = isSensitiveApproval
+          ? 'Sensitive request details redacted'
+          : this.formatApprovalNotificationToolArgs(resolvedToolId, argsWithPreview);
         const captureNotificationApprovalImage = async (): Promise<string | null> => {
           if (!requestSessionId || !sessionPath) return null;
-          let notificationPreviewSourceImage = normalizeOptionalString(
-            args.x_aglit_ai_tool_approval_image
-          );
-          if (!notificationPreviewSourceImage && hasCanonicalVisualContext) {
+          let notificationPreviewSourceImage = isSensitiveApproval
+            ? undefined
+            : normalizeOptionalString(args.x_aglit_ai_tool_approval_image);
+          if (
+            !isSensitiveApproval &&
+            !notificationPreviewSourceImage &&
+            hasCanonicalVisualContext
+          ) {
             try {
               const latestFrame =
                 await this.getLiveStreamController()?.getLatestVisualFrameForIdentity({
@@ -5666,21 +5670,21 @@ export class AgentManagementService {
             approvalRequest,
             toolReason: normalizedToolReason,
             toolArgs: notificationToolArgs,
-            targetLabel:
-              args.sensitive_text === true
-                ? normalizeOptionalString(streamIdentityHints.windowName)
-                : (normalizeOptionalString(argsWithPreview.name) ??
-                  normalizeOptionalString(streamIdentityHints.windowName) ??
-                  normalizeOptionalString(argsWithPreview.windowId) ??
-                  normalizeOptionalString(argsWithPreview.deviceId)),
+            targetLabel: isSensitiveApproval
+              ? normalizeOptionalString(streamIdentityHints.windowName)
+              : (normalizeOptionalString(argsWithPreview.name) ??
+                normalizeOptionalString(streamIdentityHints.windowName) ??
+                normalizeOptionalString(argsWithPreview.windowId) ??
+                normalizeOptionalString(argsWithPreview.deviceId)),
             terminalPreview: resolvedToolId.trim().toLowerCase().includes('terminal')
               ? buildTerminalApprovalNotificationInput({
                   args: argsWithPreview,
                   previewPayload: pendingToolPreviewPayload,
-                  sensitiveText: args.sensitive_text === true,
+                  sensitiveText: isSensitiveApproval,
                 })
               : undefined,
             sourceImageAssetUri: notificationPreviewSourceImage,
+            sensitiveText: isSensitiveApproval,
           });
         };
 
@@ -5721,7 +5725,7 @@ export class AgentManagementService {
             ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
             ...(pendingToolWebsite ? { website: pendingToolWebsite } : {}),
             ...(pendingToolPreviewPayload ? { previewPayload: pendingToolPreviewPayload } : {}),
-            ...(normalizeOptionalString(args.x_aglit_ai_tool_approval_image)
+            ...(!isSensitiveApproval && normalizeOptionalString(args.x_aglit_ai_tool_approval_image)
               ? { approvalImage: normalizeOptionalString(args.x_aglit_ai_tool_approval_image)! }
               : {}),
             hiddenFromConversation: false,
