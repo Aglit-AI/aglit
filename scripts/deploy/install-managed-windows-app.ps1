@@ -894,6 +894,7 @@ $guestInstallPayloadJson = [ordered]@{
   managedDeviceAccountsBase64 = $ManagedDeviceAccountsBase64
   codexProxyWrapperPs1Base64 = $CodexProxyWrapperPs1Base64
   codexSignedProxyJsBase64 = $CodexSignedProxyJsBase64
+  deploymentCleanupScript = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'remove-managed-windows-deployments.ps1'))
   hostUtcIso = $hostUtcIsoForLaunch
   launchWaitSeconds = $LaunchWaitSeconds
   guestHealthWaitSeconds = $GuestHealthWaitSeconds
@@ -1430,6 +1431,8 @@ try {
   if (-not $useGenerationPromotion -and -not $allowDisruptiveCutover) {
     throw 'Windows requires its one-time supervisor bootstrap with native archive staging before noninterrupting updates. Serving processes were preserved.'
   }
+  $cleanupObservedBefore = Get-Date
+  $cleanupRollbackAppPaths = @([string]$supervisorStatus.supervisor.process.appPath)
   $generationBaselineRoot = $appRoot
   if ($useGenerationPromotion) {
     $activeGeneration = $supervisorStatus.supervisor.generations.($supervisorStatus.supervisor.activeGenerationId)
@@ -1437,6 +1440,7 @@ try {
       throw 'Active Windows generation executable is unavailable; serving runtime preserved.'
     }
     $generationBaselineRoot = Split-Path -Parent $activeGeneration.appPath
+    $cleanupRollbackAppPaths += [string]$activeGeneration.appPath
   }
   $systemSettingsPath = Join-Path $runtimeUserDataRoot 'system-settings.json'
   $guestStepStartedAt = Get-Date
@@ -3035,44 +3039,8 @@ const path = require('path');
           -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
         } | Select-Object -ExpandProperty FullName
     )
-    $deploysRoot = Join-Path $appRoot '.aglit-deploys'
-    if (Test-Path -LiteralPath $deploysRoot) {
-      Get-ChildItem -LiteralPath $deploysRoot -Force -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -like '*.stage' } |
-        ForEach-Object {
-            Write-Output "Queueing leftover Windows generation stage for retirement: $($_.FullName)"
-            try {
-              $managedDirectoriesToRetire.Add($_.FullName) | Out-Null
-            } catch {
-              Write-Warning "Preserving a locked Windows generation stage until its processes exit. path=$($_.FullName) error=$($_.Exception.Message)"
-          }
-        }
-
-      $protectedDeployRoots = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-      foreach ($protectedAppPath in @(
-        [string]$supervisorStatus.supervisor.process.appPath
-      ) + @($supervisorStatus.supervisor.generations.PSObject.Properties | ForEach-Object { [string]$_.Value.appPath })) {
-        if ([string]::IsNullOrWhiteSpace($protectedAppPath)) { continue }
-        $protectedRoot = [IO.Path]::GetFullPath((Split-Path -Parent $protectedAppPath)).TrimEnd('\')
-        if ($protectedRoot.StartsWith(([IO.Path]::GetFullPath($deploysRoot).TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) {
-          [void]$protectedDeployRoots.Add($protectedRoot)
-        }
-      }
-      foreach ($immutableContainerName in @('controllers', 'generations')) {
-        $immutableContainer = Join-Path $deploysRoot $immutableContainerName
-        if (-not (Test-Path -LiteralPath $immutableContainer)) { continue }
-        Get-ChildItem -LiteralPath $immutableContainer -Directory -Force -ErrorAction SilentlyContinue |
-          Where-Object { -not $protectedDeployRoots.Contains([IO.Path]::GetFullPath($_.FullName).TrimEnd('\')) } |
-          ForEach-Object {
-            Write-Output "Queueing unreferenced Windows $immutableContainerName bundle for retirement: $($_.FullName)"
-            try {
-              $managedDirectoriesToRetire.Add($_.FullName) | Out-Null
-            } catch {
-              Write-Warning "Preserving a locked Windows $immutableContainerName bundle until its processes exit. path=$($_.FullName) error=$($_.Exception.Message)"
-            }
-          }
-      }
-    }
+    # Immutable deployment bundles are retired only after promotion, using fresh
+    # supervisor/process ownership and the pre-promotion rollback baseline.
     Get-ChildItem -LiteralPath $resourcesParentDir -Force -ErrorAction SilentlyContinue |
       Where-Object {
         $_.PSIsContainer -and
@@ -3377,6 +3345,14 @@ const path = require('path');
         supervisorPid=$after.supervisor.process.pid; appExe=$promotion.activeGeneration.appPath
         runtimeUserName=$runtimeUserName; runtimeProfileRoot=$runtimeProfileRoot
       } | ConvertTo-Json -Depth 6 -Compress
+      # This branch returns before legacy resource retirement. Run immutable
+      # bundle cleanup here, only after the exact new generation is healthy.
+      try {
+        $cleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $cleanupRollbackAppPaths -ObservedBefore $cleanupObservedBefore
+        Write-Output ("Managed Windows deployment cleanup: " + $cleanup)
+      } catch {
+        Write-Warning ("Managed Windows deployment cleanup deferred: " + $_.Exception.Message)
+      }
       Set-Content -LiteralPath $resultPath -Value $installResultJson -Encoding UTF8
       'managed-install-result-written'
       return
@@ -3977,6 +3953,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       Start-ManagedDirectoryRetirement -Paths $retirementPaths
     } catch {
       Write-Warning "Older Windows managed directories could not be queued for retirement; current rollback baseline retained. error=$($_.Exception.Message)"
+    }
+  }
+
+  # Legacy/bootstrap cutovers also retire immutable bundles after readiness.
+  if ($health) {
+    try {
+      $rollbackPaths = @($cleanupRollbackAppPaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+      if ($rollbackPaths.Count -eq 0) { $rollbackPaths = @($exePath) }
+      $cleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $rollbackPaths -ObservedBefore $cleanupObservedBefore
+      Write-Output ("Managed Windows deployment cleanup: " + $cleanup)
+    } catch {
+      Write-Warning ("Managed Windows deployment cleanup deferred: " + $_.Exception.Message)
     }
   }
 
