@@ -65,7 +65,9 @@ using System.IO;
 namespace Aglit {
   public static class DeploymentTreeRemoval {
     public static void Remove(string path) {
-      var root = new DirectoryInfo(path);
+      AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+      AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
+      var root = new DirectoryInfo(@"\\?\" + Path.GetFullPath(path));
       if ((root.Attributes & FileAttributes.ReparsePoint) != 0)
         throw new IOException("Bundle root is a reparse point; preserving it.");
       RemoveDirectory(root);

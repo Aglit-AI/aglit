@@ -45,6 +45,15 @@ try {
   & $helper -AppRoot $root -SdkConfigPath $config -RollbackAppPaths $rollbackExe -ObservedBefore $cutoff|Out-Null
   if(Test-Path $global:cleanupFixturedead){& $helper -AppRoot $root -SdkConfigPath $config -RollbackAppPaths $rollbackExe -ObservedBefore $cutoff; throw 'Dead controller was not removed'}
   foreach($p in @($active,$rollback,$controller,$owned)){if(-not(Test-Path $p)){throw 'Removed protected bundle'}}
+  # Packaged dependency paths regularly exceed the Win32 260-character limit.
+  $longBundle=New-Bundle 'generations' '22222222'
+  [AppContext]::SetSwitch('Switch.System.IO.UseLegacyPathHandling',$false)
+  [AppContext]::SetSwitch('Switch.System.IO.BlockLongPaths',$false)
+  $longPath='\\?\'+$longBundle+'\'+(('deep-directory-'*15))+'\nested'
+  [IO.Directory]::CreateDirectory($longPath)|Out-Null
+  [IO.File]::WriteAllText(($longPath+'\PersistentPowerShellInputBridge.js'),'fixture')
+  & $helper -AppRoot $root -SdkConfigPath $config -RollbackAppPaths $rollbackExe -ObservedBefore ((Get-Date).AddSeconds(1))|Out-Null
+  if(Test-Path $longBundle){throw 'Long-path bundle was not removed'}
   # Reparse points never cause traversal into unrelated data.
   $linked=New-Bundle 'generations' 'ffffffff'
   $outside=Join-Path $root 'outside';New-Item -ItemType Directory $outside|Out-Null
