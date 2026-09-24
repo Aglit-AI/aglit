@@ -1068,6 +1068,12 @@ function isAglitPublicModelOrigin(targetBaseUrl) {
 
 function rewriteResponsesRequestPathForUpstream(requestPath, method, targetBaseUrl) {
   if (isAglitPublicModelOrigin(targetBaseUrl)) {
+    // Codex discovery consumes the native { models: [...] } contract. The generic
+    // /v1/models catalog has { object, data } and cannot be substituted for it.
+    const pathname = requestPath.split('?')[0];
+    if (method === 'GET' && pathname === '/backend-api/codex/models') {
+      return `/api/models${requestPath}`;
+    }
     const suffix = requestPath.replace(/^\/backend-api\/codex(?=\/|$)/, '/v1');
     if (suffix.startsWith('/api/models')) {
       return suffix;
@@ -1633,4 +1639,5 @@ function main() {
   });
 }
 
-main();
+module.exports = { rewriteResponsesRequestPathForUpstream };
+if (require.main === module) main();

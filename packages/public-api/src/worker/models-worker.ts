@@ -400,10 +400,20 @@ const stripHopByHopHeaders = (headers: Headers): Headers => {
   return forwarded;
 };
 
-const resolveProxyPath = (requestUrl: string): string => {
+export const resolveProxyPath = (requestUrl: string, method: string): string => {
   const url = new URL(requestUrl);
   const prefix = '/api/models';
   const suffix = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : url.pathname;
+  // Running Codex signers historically rewrote the native catalog to /v1/models.
+  // Its explicit client_version identifies the native discovery protocol; preserve
+  // that contract without changing ordinary OpenAI model-list requests.
+  if (
+    method === 'GET' &&
+    suffix === '/v1/models' &&
+    url.searchParams.get('client_version')?.trim()
+  ) {
+    return `/backend-api/codex/models${url.search}`;
+  }
   return `${suffix || '/'}${url.search}`;
 };
 
@@ -440,7 +450,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     return allowlist;
   }
 
-  const proxyPath = resolveProxyPath(c.req.url);
+  const proxyPath = resolveProxyPath(c.req.url, c.req.method);
   // Quota-free authenticated POST used by managed device installers to prove
   // that the public origin dispatches model routes to Worker code instead of
   // letting the SPA asset layer answer GET with HTML and reject POST with 405.

@@ -47,8 +47,19 @@ $defs:
         type: string
         description: Agent ID configured by the task sequence for this run.
       run:
-        $ref: '#/$defs/TaskRunDef'
-        description: Run.
+        type: object
+        additionalProperties: false
+        description: Compact run identity, lifecycle and outcome. Full execution snapshots and logs remain in the authorized task-run detail API.
+        required: [id, taskId, status, startedAt]
+        properties:
+          id: { type: string }
+          taskId: { type: string }
+          status: { type: string, enum: [pending, running, succeeded, failed, cancelled] }
+          startedAt: { type: string }
+          finishedAt: { type: string }
+          chatSessionId: { type: string }
+          summary: { type: string, maxLength: 1200 }
+          errorDetails: { type: string, maxLength: 1200 }
       activity:
         type: object
         additionalProperties: false

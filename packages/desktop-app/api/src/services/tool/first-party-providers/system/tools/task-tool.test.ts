@@ -469,7 +469,10 @@ describe('TaskTool', () => {
   });
 
   it.each([
-    ['  Inspect the Chrome route and report proof.  ', 'Inspect the Chrome route and report proof.'],
+    [
+      '  Inspect the Chrome route and report proof.  ',
+      'Inspect the Chrome route and report proof.',
+    ],
     ['   ', 'Audit proof\n\nConfirm the employee handoff.'],
   ])('delivers the delegated first message for handoff %j', async (delegationMessage, expected) => {
     mockResolveWorkspaceScope.mockResolvedValue({
@@ -1364,7 +1367,7 @@ describe('TaskTool', () => {
     });
   });
 
-  it('returns the run record rather than nesting the service response for status checks', async () => {
+  it('returns compact run status without internal execution graphs or logs', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
@@ -1374,7 +1377,11 @@ describe('TaskTool', () => {
       taskId: 'existing-task',
       status: 'running',
       startedAt: '2026-09-09T17:28:19.061Z',
-      actionSnapshot: { workflowContext: { nodes: {} } },
+      actionSnapshot: { workflowContext: { nodes: { large: 'x'.repeat(10000) } } },
+      triggerSnapshot: { internal: 'not needed for status' },
+      logs: [{ message: 'internal execution details' }],
+      chatSessionId: 'existing-session',
+      errorDetails: 'e'.repeat(1500),
     };
     mockContainerResolve.mockImplementation((token: { name?: string }) => {
       if (token?.name === 'FileStorageManager') return {};
@@ -1403,7 +1410,16 @@ describe('TaskTool', () => {
       { agentId: 'root-agent', sessionId: 'manager-chat' } as any
     );
     expect(result).toMatchObject({ isError: false });
-    expect((result._meta as any)?.result.run).toEqual(run);
+    expect((result._meta as any)?.result.run).toEqual({
+      id: run.id,
+      taskId: run.taskId,
+      status: run.status,
+      startedAt: run.startedAt,
+      chatSessionId: run.chatSessionId,
+      errorDetails: 'e'.repeat(1200),
+    });
+    expect(JSON.stringify((result._meta as any)?.result.run)).not.toContain('workflowContext');
+    expect(JSON.stringify((result._meta as any)?.result.run).length).toBeLessThan(1600);
     expect((result._meta as any)?.result.run.run).toBeUndefined();
     expect((result._meta as any)?.result.task).toEqual({
       name: 'Review employee work',

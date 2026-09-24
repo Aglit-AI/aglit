@@ -3209,11 +3209,19 @@ export class TaskTool extends BaseTool {
       taskId: task.id,
       task: {
         name: task.name || 'Untitled task',
-        ...(task.description ? { description: task.description } : {}),
         status: task.status || 'active',
       },
       ...(runAgentId ? { agentId: runAgentId } : {}),
-      run,
+      run: {
+        id: run.id,
+        taskId: run.taskId,
+        status: run.status,
+        startedAt: run.startedAt,
+        ...(run.finishedAt ? { finishedAt: run.finishedAt } : {}),
+        ...(run.chatSessionId ? { chatSessionId: run.chatSessionId } : {}),
+        ...(run.summary ? { summary: run.summary.slice(0, 1200) } : {}),
+        ...(run.errorDetails ? { errorDetails: run.errorDetails.slice(0, 1200) } : {}),
+      },
       ...(durable?.taskId === task.id
         ? {
             durable_state: {

@@ -105,11 +105,23 @@ test('signed Codex proxy preserves fast service tier and native custom namespace
       });
     });
 
-    const nativeTools = [{type: 'custom', name: 'exec', format: {type: 'text'}}, {type: 'namespace', name: 'functions', tools: [{type: 'function', name: 'echo', parameters: {type: 'object', properties: {}}}]}];
+    const nativeTools = [
+      { type: 'custom', name: 'exec', format: { type: 'text' } },
+      {
+        type: 'namespace',
+        name: 'functions',
+        tools: [{ type: 'function', name: 'echo', parameters: { type: 'object', properties: {} } }],
+      },
+    ];
     const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'gpt-5.6-sol', input: 'ping', service_tier: 'fast', tools: nativeTools }),
+      body: JSON.stringify({
+        model: 'gpt-5.6-sol',
+        input: 'ping',
+        service_tier: 'fast',
+        tools: nativeTools,
+      }),
     });
     await response.text();
 
@@ -438,7 +450,7 @@ test('signed Codex proxy restores response delta bases after a proxy restart', a
       env: {
         ...process.env,
         AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
-      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
+        AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'worker',
         AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
         AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
         MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
@@ -1230,4 +1242,21 @@ test('signed Codex proxy keeps concurrent HTTP/2 streams alive when one downstre
     proxy.kill('SIGTERM');
     await close(upstream);
   }
+});
+
+test('native Codex catalog routing preserves its protocol and client version', () => {
+  const { rewriteResponsesRequestPathForUpstream: route } = require('./aglit-codex-signed-proxy');
+  assert.equal(
+    route('/backend-api/codex/models?client_version=0.155.1', 'GET', 'https://app.aglit.ai'),
+    '/api/models/backend-api/codex/models?client_version=0.155.1'
+  );
+  assert.equal(route('/v1/models', 'GET', 'https://app.aglit.ai'), '/api/models/v1/models');
+  assert.equal(
+    route('/backend-api/codex/responses', 'POST', 'https://app.aglit.ai'),
+    '/api/models/v1/responses'
+  );
+  assert.equal(
+    route('/backend-api/codex/models?client_version=0.155.1', 'GET', 'http://localhost:49282'),
+    '/backend-api/codex/models?client_version=0.155.1'
+  );
 });
