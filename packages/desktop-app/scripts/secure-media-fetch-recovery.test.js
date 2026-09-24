@@ -4,13 +4,30 @@ const fs = require('fs'),
   path = require('path');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-function loadMedia(firstStatus, browserWindow) {
+function loadMedia(firstStatus, browserWindow, conversation) {
   const file = path.join(__dirname, '../src/components/shared/SecureMedia.tsx');
   let src = fs.readFileSync(file, 'utf8').replace(/import\.meta\.env/g, '({})');
   src += '\nexport const probeFetch = fetchWithSignedHeaders;';
   const mod = { exports: {} };
   let calls = 0;
-  const scope = { enabled: true, authReady: true, deviceId: 'mike', workspaceId: 'team' };
+  const scope = {
+    enabled: true,
+    authReady: true,
+    deviceId: conversation ? 'agle' : 'mike',
+    workspaceId: 'team',
+  };
+  const targetedDevices = [];
+  const routingModule = { exports: {} };
+  vm.runInNewContext(
+    ts.transpileModule(
+      fs.readFileSync(
+        path.join(__dirname, '../src/components/shared/secureMediaRouting.ts'),
+        'utf8'
+      ),
+      { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }
+    ).outputText,
+    { module: routingModule, exports: routingModule.exports, URL }
+  );
   const config = new Proxy(
     {
       API_CONFIG: {},
@@ -38,6 +55,13 @@ function loadMedia(firstStatus, browserWindow) {
   const mockRequire = id => {
     if (id === 'react' || id === 'react/jsx-runtime') return require(id);
     if (id.includes('useDocumentVisibility')) return { useDocumentVisibility: () => true };
+    if (id.includes('scoped-remote-request'))
+      return {
+        requestScopedRemoteRaw: async (target, url) => {
+          targetedDevices.push({ deviceId: target.deviceId, url });
+          return mockFetch();
+        },
+      };
     if (id.includes('runtime-api'))
       return { runtimeAPI: { fetchRaw: mockFetch, isSecurityEncryptedEnvelope: () => false } };
     if (id.endsWith('config/api')) return config;
@@ -51,19 +75,16 @@ function loadMedia(firstStatus, browserWindow) {
         }),
       };
     if (id.includes('sessionConversationStore'))
-      return { useSessionConversationStore: { getState: () => ({ getConversation: () => null }) } };
+      return {
+        useSessionConversationStore: {
+          getState: () => ({ getConversation: () => conversation ?? null }),
+        },
+      };
     if (id.includes('remoteScopeStore'))
       return { useRemoteScopeStore: Object.assign(fn => fn(scope), { getState: () => scope }) };
     if (id.includes('secureMediaRetryPolicy'))
       return { shouldRetrySecureMediaStatus: s => s === 408 || s === 425 || s === 429 || s >= 500 };
-    if (id.includes('secureMediaRouting'))
-      return {
-        appendSessionAssetDeviceScope: x => x,
-        sessionAssetSourceScope: (_value, fallback) => fallback,
-        scopeSessionAssetCacheKey: x => x,
-        appendSessionAssetAgentQuery: x => x,
-        shouldUseAuthenticatedSessionAssetFetch: () => true,
-      };
+    if (id.includes('secureMediaRouting')) return routingModule.exports;
     if (id.includes('sessionAssetPath'))
       return { extractSessionIdFromSessionAssetPath: () => null };
     return {};
@@ -108,7 +129,12 @@ function loadMedia(firstStatus, browserWindow) {
     }).outputText,
     context
   );
-  return { fetch: mod.exports.probeFetch, Image: mod.exports.SecureImage, requests: () => calls };
+  return {
+    fetch: mod.exports.probeFetch,
+    Image: mod.exports.SecureImage,
+    targetedDevices,
+    requests: () => calls,
+  };
 }
 for (const status of [401, 403, 404])
   test(`a ${status} failure does not poison a later authenticated image read`, async () => {
@@ -217,4 +243,17 @@ test('changing proof source cannot retain another file as its fallback', async (
     global.document = previousDocument;
     global.IS_REACT_ACT_ENVIRONMENT = previousAct;
   }
+});
+
+test('the real media loader fetches on the conversation device when another desktop is selected', async () => {
+  const media = loadMedia(200, undefined, {
+    agentId: 'aglit-mike-agent',
+    sessionContext: { deviceId: 'mike', workspaceId: 'team' },
+  });
+  const result = await media.fetch('/session-assets/aglit-mike-agent/manager/transfers/iphone.png');
+  assert.match(result, /^data:image\/png;base64,/);
+  assert.equal(media.targetedDevices.length, 1);
+  assert.equal(media.targetedDevices[0].deviceId, 'mike');
+  assert.match(media.targetedDevices[0].url, /deviceId=mike/);
+  assert.doesNotMatch(media.targetedDevices[0].url, /deviceId=agle/);
 });
