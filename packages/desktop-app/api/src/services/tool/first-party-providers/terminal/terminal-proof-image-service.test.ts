@@ -6,6 +6,7 @@ import * as path from 'path';
 
 import {
   createTerminalSnapshotProofImage,
+  terminalSnapshotLines,
   ensureSyntheticNonImageProofImage,
 } from './terminal-proof-image-service';
 
@@ -18,6 +19,23 @@ jest.mock('../../../../utils/path-manager', () => ({
 }));
 
 describe('terminal proof image service', () => {
+  it('keeps the end of a long accepted-output line visible instead of abbreviating its proof', () => {
+    const statement =
+      'Keep one simple loop: assign an outcome, wait, check the employee progress, audit the result, and give concrete feedback until the acceptance evidence is complete.';
+    const lines = terminalSnapshotLines(
+      'earlier irrelevant output\n' + statement + '\nverified end',
+      2
+    );
+    expect(lines.length).toBeGreaterThan(2);
+    expect(lines.slice(0, -1).join('')).toBe(statement);
+    expect(lines.at(-1)).toBe('verified end');
+    expect(lines.join('')).not.toContain('earlier irrelevant output');
+  });
+
+  it('rejects oversized proof rather than silently losing evidence', () => {
+    expect(() => terminalSnapshotLines('x'.repeat(100000), 1)).toThrow('Request fewer lines');
+  });
+
   afterEach(() => {
     jest.clearAllMocks();
   });

@@ -523,6 +523,33 @@ const buildExplicitTerminalSnapshotSvg = (options: {
   ].join('');
 };
 
+/** Preserve the full selected output after terminal-control and whitespace normalization. */
+export const terminalSnapshotLines = (content: string, lastLines: number): string[] => {
+  const selected = content
+    .split(/\r?\n/)
+    .map(line => sanitizeTerminalLine(line).replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .slice(-lastLines);
+  const wrapped: string[] = [];
+  for (const line of selected) {
+    for (let offset = 0; offset < line.length; ) {
+      if (wrapped.length >= 200) {
+        throw new Error(
+          'Terminal proof is too large for one readable image. Request fewer lines or narrower command output.'
+        );
+      }
+      let end = Math.min(line.length, offset + TERMINAL_PREVIEW_MAX_LINE_LENGTH);
+      if (end < line.length) {
+        const space = line.lastIndexOf(' ', end);
+        if (space > offset) end = space + 1;
+      }
+      wrapped.push(line.slice(offset, end));
+      offset = end;
+    }
+  }
+  return wrapped;
+};
+
 export const createTerminalSnapshotProofImage = async (options: {
   sessionPath: string;
   agentId: string;
@@ -533,11 +560,7 @@ export const createTerminalSnapshotProofImage = async (options: {
   lastLines: number;
   title?: string;
 }): Promise<{ localPath: string; sessionAssetUri: string; lineCount: number }> => {
-  const previewLines = options.content
-    .split(/\r?\n/)
-    .map(line => normalizePreviewLine(line))
-    .filter(line => line.length > 0)
-    .slice(-options.lastLines);
+  const previewLines = terminalSnapshotLines(options.content, options.lastLines);
   const safeExecutionId = options.executionId.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 80);
   const fileName = `terminal-snapshot-${safeExecutionId || Date.now()}.png`;
   const localPath = path.join(options.sessionPath, 'proofs', fileName);
