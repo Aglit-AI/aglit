@@ -969,6 +969,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         toolExecutions: [],
         pausedAction: null,
         sessionContext: {
+          ...(deviceId ? {deviceId} : {}),
+          ...(workspaceId ? {workspaceId} : {}),
           providerSettings: {
             chatProvider:
               normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,

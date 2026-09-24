@@ -77,6 +77,27 @@ it('authenticates and decrypts proof bytes on the explicit device and preserves 
     const missing = await requestScopedRemoteRaw({ deviceId: 'mike' }, path);
     expect(missing.status).toBe(404);
     expect(fetcher).toHaveBeenCalledTimes(3);
+    fetcher.mockResolvedValueOnce(
+      new Response(
+        'data: {"encrypted":true,"decoded":{"type":"message","text":"Mike reply"}}\n\n',
+        { headers: { 'content-type': 'text/event-stream', 'x-aglit-encrypted': '1' } }
+      )
+    );
+    const stream = await requestScopedRemoteRaw(
+      { deviceId: 'mike' },
+      '/chats/stream?deviceId=mike',
+      {
+        method: 'POST',
+        body: { sessionId: 'manager-chat', agentId: 'mike' },
+        sessionId: 'manager-chat',
+        headers: { Accept: 'text/event-stream' },
+      }
+    );
+    expect(fetcher.mock.calls[3][1].method).toBe('POST');
+    expect(fetcher.mock.calls[3][1].headers['X-Aglit-Remote-Session']).toBe('mike-token');
+    expect(fetcher.mock.calls[3][1].headers['X-Aglit-Runtime-Session-Id']).toBe('manager-chat');
+    expect(stream.headers.get('x-aglit-encrypted')).toBe(null);
+    expect(await stream.text()).toBe('data: {"type":"message","text":"Mike reply"}\n\n');
   } finally {
     global.fetch = oldFetch;
     (global as any).window = oldWindow;

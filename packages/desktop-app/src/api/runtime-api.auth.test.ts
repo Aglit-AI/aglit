@@ -1,4 +1,14 @@
 import { jest } from '@jest/globals';
+const mockSavedChatBindings: any[] = [];
+jest.mock('../stores/webChatDockStore', () => ({
+  useWebChatDockStore: { getState: () => ({ chats: mockSavedChatBindings }) },
+}));
+jest.mock('../stores/sessionConversationStore', () => ({
+  useSessionConversationStore: { getState: () => ({ getConversation: () => null }) },
+}));
+beforeEach(() => {
+  mockSavedChatBindings.length = 0;
+});
 
 jest.mock('../config/api', () => ({
   getApiBaseUrl: () => 'https://example.com',
@@ -324,10 +334,24 @@ describe('RuntimeAPI remote routing', () => {
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     const url = api.getProviderStreamUrl('workspace-agent-1');
+    expect(String(url)).not.toContain('deviceId=');
 
     expect(String(url)).toContain('/remote-access/api/chats/stream');
     expect(String(url)).not.toContain('workspaceId=');
     expect(String(url)).not.toContain('agentId=');
+  });
+
+  it('builds saved-chat event URLs independently of the employee selector', () => {
+    window.history.replaceState({}, '', '/employees/agle-device');
+    mockSavedChatBindings.push({
+      sessionId: 'mike-chat',
+      deviceId: 'mike-device',
+      agentId: 'mike',
+    });
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'mike' });
+    const url = api.getSessionEventsStreamUrl('mike-chat', 'mike');
+    expect(String(url)).toContain('deviceId=mike-device');
+    expect(String(url)).not.toContain('agle-device');
   });
 
   it('does not agent-filter active sessions but keeps session events scoped', () => {
@@ -375,7 +399,7 @@ describe('RuntimeAPI remote routing', () => {
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
     expect(String(url)).toContain('/remote-access/api/chats/session_demo_123');
     expect(String(url)).toContain('agentId=workspace-agent-1');
-    expect(String(url)).not.toContain('workspaceId=');
+    expect(String(url)).toContain('workspaceId=ws_preserved_456');
     expect(String(url)).toContain('deviceId=device_preserved_456');
     expect(String(url)).not.toContain('deviceId=device_demo_123');
   });

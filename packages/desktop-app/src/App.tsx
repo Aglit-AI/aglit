@@ -447,7 +447,6 @@ function AppShell({
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const dockChats = useWebChatDockStore(state => state.chats);
-  const adoptUnscopedDockChats = useWebChatDockStore(state => state.adoptUnscopedChats);
   const handleCloseDockChat = useCallback((chat: MiniChatDescriptor) => {
     closeMiniChat(chat);
   }, []);
@@ -486,15 +485,7 @@ function AppShell({
     () => filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId }),
     [dockChats, remoteRouteSessionId]
   );
-  useEffect(() => {
-    if (!remoteScoped || !dockEmployeeDeviceId || !dockEmployeeWorkspaceId) {
-      return;
-    }
-    adoptUnscopedDockChats({
-      deviceId: dockEmployeeDeviceId,
-      workspaceId: dockEmployeeWorkspaceId,
-    });
-  }, [adoptUnscopedDockChats, dockEmployeeDeviceId, dockEmployeeWorkspaceId, remoteScoped]);
+
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(() => remoteScoped);
   const shellForcedReferenceId = remoteScoped
     ? remoteScopeWorkspaceId?.trim() || remoteRouteWorkspaceId?.trim() || null

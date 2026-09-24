@@ -3067,6 +3067,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
   const { handleStream, queueMessageToSession, appendQueuedMessageLocally } = useChatInput({
     resolvedAgent: agent,
+    deviceId: effectiveRemoteDeviceId,
     agentId,
     currentSession,
     hydrateSession,

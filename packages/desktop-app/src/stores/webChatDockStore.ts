@@ -113,7 +113,6 @@ type WebChatDockState = {
   ) => MiniChatAttentionOpenOutcome;
   updateChat: (sessionId: string, patch: Partial<MiniChatDescriptor>) => void;
   closeChat: (sessionId: string, descriptor?: MiniChatDescriptor) => Promise<boolean>;
-  adoptUnscopedChats: (scope: { deviceId?: string | null; workspaceId?: string | null }) => void;
 };
 
 type PersistedAttentionState = {
@@ -164,7 +163,11 @@ const mergeOpenedDockChat = (
   next: MiniChatDescriptor
 ): MiniChatDescriptor[] =>
   chats.some(chat => chat.sessionId === next.sessionId)
-    ? chats.map(chat => (chat.sessionId === next.sessionId ? next : chat))
+    ? chats.map(chat => (chat.sessionId === next.sessionId ? {
+        ...next,
+        deviceId: chat.deviceId || next.deviceId,
+        workspaceId: chat.workspaceId || next.workspaceId,
+      } : chat))
     : [...chats, next];
 
 const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
@@ -483,33 +486,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
     }
     return true;
   },
-  adoptUnscopedChats: scope =>
-    set(state => {
-      const deviceId = scope.deviceId?.trim() || null;
-      const workspaceId = scope.workspaceId?.trim() || null;
-      if (!deviceId && !workspaceId) {
-        return state;
-      }
-      let changed = false;
-      const chats = state.chats.map(chat => {
-        const nextDeviceId = chat.deviceId?.trim() || deviceId;
-        const nextWorkspaceId = chat.workspaceId?.trim() || workspaceId;
-        if (nextDeviceId === chat.deviceId && nextWorkspaceId === chat.workspaceId) {
-          return chat;
-        }
-        changed = true;
-        return {
-          ...chat,
-          deviceId: nextDeviceId,
-          workspaceId: nextWorkspaceId,
-        };
-      });
-      if (!changed) {
-        return state;
-      }
-      persistChats(chats);
-      return { chats };
-    }),
+
 }));
 
 if (typeof window !== 'undefined') {

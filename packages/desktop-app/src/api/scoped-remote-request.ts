@@ -168,6 +168,51 @@ async function requestScopedRemote<T>(
     ...(hasBody ? { body: JSON.stringify(payload) } : {}),
   });
   if (response.status === 401 && sessions.get(key) === pending) sessions.delete(key);
+  // SSE belongs to the same per-device encryption session as the request. Decode it
+  // here so consumers never borrow the currently selected desktop's key.
+  if (
+    options?.rawResponse &&
+    response.ok &&
+    response.body &&
+    response.headers.get('content-type')?.includes('text/event-stream')
+  ) {
+    const decoder = new TextDecoder();
+    const encoder = new TextEncoder();
+    let pendingLine = '';
+    const decodeLine = (line: string): string => {
+      if (!line.startsWith('data:')) return line;
+      let event: unknown;
+      try {
+        event = JSON.parse(line.slice(5).trim());
+      } catch {
+        return line;
+      }
+      return isRemoteSessionEncryptedPayload(event)
+        ? 'data: ' + JSON.stringify(decryptRemoteSessionPayload(session.aesKey, event))
+        : line;
+    };
+    const stream = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          pendingLine += decoder.decode(chunk, { stream: true });
+          let end: number;
+          while ((end = pendingLine.indexOf('\n')) >= 0) {
+            controller.enqueue(encoder.encode(decodeLine(pendingLine.slice(0, end)) + '\n'));
+            pendingLine = pendingLine.slice(end + 1);
+          }
+        },
+        flush(controller) {
+          pendingLine += decoder.decode();
+          if (pendingLine) controller.enqueue(encoder.encode(decodeLine(pendingLine)));
+        },
+      })
+    );
+    const headers = new Headers(response.headers);
+    headers.delete('x-aglit-encrypted');
+    headers.delete('content-length');
+    return new Response(stream, { status: response.status, headers }) as T;
+  }
+
   if (
     options?.rawResponse &&
     (!response.ok ||
@@ -212,6 +257,11 @@ export const requestScopedRemoteJson = <T>(
 export const requestScopedRemoteRaw = (
   scope: Scope,
   path: string,
-  options?: ScopedRequestOptions
-): Promise<Response> =>
-  requestScopedRemote<Response>(scope, path, 'GET', undefined, { ...options, rawResponse: true });
+  options?: ScopedRequestOptions & { method?: string; body?: unknown }
+): Promise<Response> => {
+  const { method = 'GET', body, ...requestOptions } = options ?? {};
+  return requestScopedRemote<Response>(scope, path, method, body, {
+    ...requestOptions,
+    rawResponse: true,
+  });
+};

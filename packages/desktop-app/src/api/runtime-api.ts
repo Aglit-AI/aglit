@@ -76,6 +76,7 @@ import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { ApiAgent } from '../types/api';
 import { isElectronDesktopContext } from '../config/app-execution-context';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
+import { bindSessionRequestDevice } from './sessionRequestScope';
 import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { extractSessionIdFromSessionAssetPath } from '../utils/sessionAssetPath';
 
@@ -1077,7 +1078,10 @@ const buildUrlForContext = (
   path: string,
   options?: Pick<RuntimeRequestOptions, 'skipRemoteContext'>
 ): string => {
-  const runtimeAdjustedPath = context === 'remote' ? rewriteRemotePathForRuntime(path) : path;
+  const sessionScopedPath =
+    context === 'remote' ? bindSessionRequestDevice(path, extractSessionIdFromPath(path)) : path;
+  const runtimeAdjustedPath =
+    context === 'remote' ? rewriteRemotePathForRuntime(sessionScopedPath) : sessionScopedPath;
   const agentScopedPath =
     context === 'remote' && !options?.skipRemoteContext
       ? withScopedRemoteAgentContext(runtimeAdjustedPath)
@@ -1931,6 +1935,14 @@ const makeRequest = async <T>(
   retryState?: RuntimeRequestRetryState
 ): Promise<T> => {
   throwIfRequestAborted(options?.signal);
+  if (context === 'remote' && !isPublicAuthPath(path)) {
+    path = bindSessionRequestDevice(
+      path,
+      options?.sessionId?.trim() ||
+        extractSessionIdFromPath(path) ||
+        extractSessionIdFromRequestBody(body)
+    );
+  }
   // In desktop context, use IPC if available
   if (
     context === 'desktop' &&
@@ -2505,6 +2517,20 @@ const makeRawRequest = async (
   options?: RuntimeRequestOptions,
   retryState?: RuntimeRequestRetryState
 ): Promise<Response> => {
+  throwIfRequestAborted(options?.signal);
+  if (context === 'remote' && !isPublicAuthPath(path)) {
+    path = bindSessionRequestDevice(
+      path,
+      options?.sessionId?.trim() ||
+        extractSessionIdFromPath(path) ||
+        extractSessionIdFromRequestBody(body)
+    );
+    const deviceId = new URL(path, 'https://aglit.invalid').searchParams.get('deviceId');
+    if (deviceId && deviceId !== getRemoteDeviceId() && globalThis.crypto?.subtle) {
+      const { requestScopedRemoteRaw } = await import('./scoped-remote-request');
+      return requestScopedRemoteRaw({ deviceId }, path, { ...options, method, body });
+    }
+  }
   let payload: any = body === null || body === undefined ? undefined : body;
   const isRemoteSessionContext = context === 'remote';
   const isMutatingRequest = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
@@ -3698,7 +3724,8 @@ export class RuntimeAPI {
   getProviderStreamUrl(_agentId?: string | null): string {
     const endpoint = RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC;
     const path = this.getRoutePath(endpoint);
-    return buildUrlForContext(this.context, path);
+    // The session is supplied by the POST body; do not bake the selector into this URL.
+    return buildUrlForContext(this.context, path, { skipRemoteContext: true });
   }
 
   /**
@@ -4118,10 +4145,10 @@ export class RuntimeAPI {
     };
 
     if (this.context === 'remote') {
-      const basePath = withRemoteDeviceContext(
-        this.getRoutePath(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC),
-        { deviceId }
-      );
+      const toolPath = this.getRoutePath(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC);
+      const basePath = deviceId?.trim()
+        ? withRemoteDeviceContext(toolPath, { deviceId })
+        : bindSessionRequestDevice(toolPath, options?.sessionId || request.context?.sessionId);
       return this.fetchJson<T>('POST', basePath, requestWithAgentContext, options);
     }
 

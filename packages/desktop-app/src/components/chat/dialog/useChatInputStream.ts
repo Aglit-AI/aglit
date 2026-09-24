@@ -93,6 +93,7 @@ export const useChatInputStream = (
     retryBackoffSessionsRef,
     normalizeProviderInput,
     workspaceId,
+    deviceId,
   } = runtime;
 
   const handleStream = useCallback(
@@ -391,7 +392,7 @@ export const useChatInputStream = (
             }
             init = await typedApi.call({
               method: 'POST',
-              path: initPath,
+              path: deviceId ? `${initPath}${initPath.includes('?') ? '&' : '?'}deviceId=${encodeURIComponent(deviceId)}` : initPath,
               body: {
                 agentId,
                 provider: invocationProvider,
@@ -457,6 +458,8 @@ export const useChatInputStream = (
             messages: [],
             toolExecutions: [],
             sessionContext: {
+              ...(deviceId ? {deviceId} : {}),
+              ...(workspaceId ? {workspaceId} : {}),
               providerSettings: {
                 chatProvider: sessionProvider,
                 chatModel: sessionModel,
@@ -646,6 +649,8 @@ export const useChatInputStream = (
             toolExecutions: [],
             pausedAction: null,
             sessionContext: {
+              ...(deviceId ? {deviceId} : {}),
+              ...(workspaceId ? {workspaceId} : {}),
               providerSettings: {
                 chatProvider: invocationProvider,
                 chatModel: effectiveModel ?? undefined,
@@ -1049,6 +1054,7 @@ export const useChatInputStream = (
       setCurrentSession,
       removeMessageFromSessionEvents,
       workspaceId,
+      deviceId,
     ]
   );
 

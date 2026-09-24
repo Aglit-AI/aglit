@@ -41,7 +41,7 @@ import {
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
-import { useSessionConversationStore } from '../../stores/sessionConversationStore';
+import { readSessionRequestBinding } from '../../api/sessionRequestScope';
 import { extractSessionIdFromSessionAssetPath } from '../../utils/sessionAssetPath';
 import { shouldRetrySecureMediaStatus } from './secureMediaRetryPolicy';
 import {
@@ -250,7 +250,10 @@ const rescopeRemoteSessionAssetAgent = (value: string): string => {
     sessionAssetSourceScope(
       value,
       useRemoteScopeStore.getState(),
-      useSessionConversationStore.getState().getConversation
+      sessionId => {
+        const binding = readSessionRequestBinding(sessionId);
+        return binding ? {agentId: binding.agentId, sessionContext: binding} : null;
+      }
     )
   );
 };

@@ -74,6 +74,7 @@ function loadMedia(firstStatus, browserWindow, conversation) {
           pageBasePath: '/remote-access/user',
         }),
       };
+    if (id.includes('sessionRequestScope')) return {readSessionRequestBinding:()=>conversation ? {...conversation.sessionContext,agentId:conversation.agentId} : null};
     if (id.includes('sessionConversationStore'))
       return {
         useSessionConversationStore: {

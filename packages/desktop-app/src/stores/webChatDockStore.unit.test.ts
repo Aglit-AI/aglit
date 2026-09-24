@@ -330,3 +330,14 @@ describe('web chat dock persistence', () => {
     );
   });
 });
+
+it('cannot move an already opened chat by reopening or bulk-opening it under another selector', () => {
+  useWebChatDockStore.setState({ chats: [] });
+  const original = chat('pinned-session', 'mike-device', 'team');
+  useWebChatDockStore.getState().openChat(original);
+  useWebChatDockStore.getState().openChat({ ...original, deviceId: 'agle-device' });
+  useWebChatDockStore.getState().openChats([{ ...original, deviceId: 'miki-device' }]);
+  expect(
+    useWebChatDockStore.getState().chats.find(c => c.sessionId === original.sessionId)?.deviceId
+  ).toBe('mike-device');
+});
