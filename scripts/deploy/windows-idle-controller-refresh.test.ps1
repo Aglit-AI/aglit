@@ -172,6 +172,11 @@ try {
       if ($scenario -eq 'ready-publisher-blocks-rollback') {
         if ($script:events -contains 'stop-300' -or $script:events -contains 'verify-old-fingerprint') { throw 'Ready publisher rollback interrupted its owner' }
         if (-not ([IO.File]::ReadAllText($runnerPath)).Contains($candidateExe)) { throw 'Ready publisher owner startup was changed' }
+        $verificationIndex = [Array]::IndexOf($script:events, 'verify-new-fingerprint')
+        if (@($script:events | Select-Object -Skip ($verificationIndex + 1)) -contains 'disable' -or
+            @($script:events | Select-Object -Skip ($verificationIndex + 1)) -contains 'stop-task') {
+          throw 'Refused rollback disabled or stopped the candidate startup owner'
+        }
       } elseif ([Convert]::ToBase64String([IO.File]::ReadAllBytes($runnerPath)) -ne [Convert]::ToBase64String($originalBytes)) { throw 'Original startup bytes lost' }
       if ($scenario -in @('candidate-failure','candidate-status-unavailable') -and $script:events -notcontains 'verify-old-fingerprint') { throw 'Rollback owner not verified' }
       if ($scenario -eq 'candidate-status-unavailable' -and $script:events -notcontains 'stop-300') { throw 'Unreachable exact candidate controller was not stopped' }
@@ -181,10 +186,10 @@ try {
   }
 
   # Exercise the actual verification loop separately; time advances locally so
-  # rejected identities do not require a three-minute fixture timeout.
+  # rejected identities do not require a five-minute fixture timeout.
   $verifyFunction = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Wait-ManagedWindowsControllerIdentity' }, $true)
   . ([scriptblock]::Create($verifyFunction.Extent.Text))
-  function Get-Date { $script:clockTick++; return ([datetime]'2026-09-18T00:00:00Z').AddSeconds(181 * ($script:clockTick - 1)) }
+  function Get-Date { $script:clockTick++; return ([datetime]'2026-09-18T00:00:00Z').AddSeconds(301 * ($script:clockTick - 1)) }
   function Start-Sleep { param($Seconds) }
   function Invoke-RestMethod { param($Uri, $Headers, $TimeoutSec)
     if ($Uri -like '*deploy/status') { return $script:status }

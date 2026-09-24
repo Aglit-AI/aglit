@@ -1142,7 +1142,7 @@ try {
 
   function Wait-ManagedWindowsControllerIdentity {
     param([string]$Fingerprint, [string]$ActiveGenerationId, [string]$ControllerExe, [hashtable]$Headers, [string]$PublisherFingerprint)
-    $deadline = (Get-Date).AddSeconds(180)
+    $deadline = (Get-Date).AddSeconds(300)
     do {
       try {
         $config = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
@@ -1376,8 +1376,6 @@ try {
           } catch {
             if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -in @(401, 403)) { throw }
           }
-          Disable-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Out-Null
-          Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
           if ($null -ne $rollbackStatus) {
             if ($rollbackStatus.supervisor.process.buildInfo.supervisorFingerprint -cne $candidateFingerprint -or
                 [string]$rollbackStatus.supervisor.process.appPath -ine $CandidateExe) {
@@ -1388,6 +1386,9 @@ try {
               Stop-Process -Id $rollbackStatus.supervisor.persistentPublisher.pid -Force -ErrorAction SilentlyContinue
             }
           }
+          # A refused rollback must leave the candidate startup owner enabled.
+          Disable-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Out-Null
+          Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
           # If the just-started candidate never exposes its status endpoint, the
           # failed transaction still owns its exact controller executable. Stop
           # only that controller identity before restoring the prior startup
