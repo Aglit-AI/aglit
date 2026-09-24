@@ -943,31 +943,34 @@ app.all('*', async c => {
         );
         const normalizeKey = (value: string | undefined) => value?.replace(/\s/g, '') || '';
         const registeredKey = normalizeKey(candidate.publicKey);
-        try {
-          const transport = new URL(candidate.mcpServerInfo?.tunnelUrl || '');
-          if (
-            candidate.subdomainHash !== subdomainHash ||
-            candidate.status !== 'active' ||
-            candidate.managedByRegistry !== true ||
-            candidate.routeKind !== 'tunnel' ||
-            candidate.mcpServerInfo?.tunnelStatus !== 'active' ||
-            managedDevice?.remoteAccess?.enabled === false ||
-            !registeredKey ||
-            registeredKey !== normalizeKey(managedDevice?.deviceIdentity?.publicKey) ||
-            transport.protocol !== 'http:' ||
-            transport.hostname !== '127.0.0.1' ||
-            transport.username ||
-            transport.password ||
-            transport.pathname !== '/' ||
-            transport.search ||
-            transport.hash
-          ) {
-            return c.json({ error: 'Device transport unavailable' }, 503);
+        const localTransport = (() => {
+          try {
+            const transport = new URL(candidate.mcpServerInfo?.tunnelUrl || '');
+            const usable =
+              candidate.subdomainHash === subdomainHash &&
+              candidate.status === 'active' &&
+              candidate.managedByRegistry === true &&
+              candidate.routeKind === 'tunnel' &&
+              candidate.mcpServerInfo?.tunnelStatus === 'active' &&
+              managedDevice?.remoteAccess?.enabled !== false &&
+              Boolean(registeredKey) &&
+              registeredKey === normalizeKey(managedDevice?.deviceIdentity?.publicKey) &&
+              transport.protocol === 'http:' &&
+              transport.hostname === '127.0.0.1' &&
+              !transport.username &&
+              !transport.password &&
+              transport.pathname === '/' &&
+              !transport.search &&
+              !transport.hash;
+            return usable ? transport.origin : null;
+          } catch {
+            return null;
           }
-          candidateOrigin = transport.origin;
-        } catch {
+        })();
+        if (localDeviceId === deterministicDeviceApiId && !localTransport) {
           return c.json({ error: 'Device transport unavailable' }, 503);
         }
+        candidateOrigin = localTransport;
       }
       if ((c.env as Env).DEV_ISOLATED_SQUAD === '1' && !candidateOrigin) {
         return c.json({ error: 'Development device is not registered' }, 503);
