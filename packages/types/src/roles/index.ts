@@ -22,6 +22,10 @@ export const getRoleToolActions = (role: OrgRole, toolId: string): string[] | nu
   if (isAlwaysEnabledTool(normalized) || isAlwaysEnabledTool(toolId)) {
     return null;
   }
+  // Actionless tools still require explicit agent access; the role filter must not hide them.
+  if (normalized === 'p1_passwords') {
+    return null;
+  }
   if (normalized.startsWith('p1_')) {
     return [];
   }
