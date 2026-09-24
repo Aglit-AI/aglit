@@ -2771,6 +2771,8 @@ function buildAccessibilityTreeAppleScript(options: {
   const includeAttributes = options.includeAttributes ? 'true' : 'false';
 
   return [
+    'global maxDepth, includeAttributes',
+    'using terms from application "System Events"',
     `set targetBundle to "${escapedBundle}"`,
     `set targetProcess to "${escapedProcess}"`,
     `set targetWindowId to ${options.windowId}`,
@@ -2869,6 +2871,7 @@ function buildAccessibilityTreeAppleScript(options: {
     '    return "OK||" & windowIdValue & "\\n" & serializedTree',
     '  end tell',
     'end tell',
+    'end using terms from',
   ].join('\n');
 }
 
