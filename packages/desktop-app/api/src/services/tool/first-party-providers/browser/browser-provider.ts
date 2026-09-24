@@ -1219,7 +1219,8 @@ export class BrowserProvider {
           sessionId: resolvedSessionId,
           agentId: context.agentId,
           createNewTab: normalizedRequestedAction === 'open_tab',
-          windowId: resolvedBrowserId,
+          // An inferred browser/session ID is not an explicitly selected Chrome window.
+          windowId: normalizedRequestedAction === 'open_tab' ? explicitWindowTarget : resolvedBrowserId,
           tabId: resolvedTabId,
           browserProfileId,
           browserType:

@@ -232,6 +232,7 @@ describe('BrowserProvider action recording target resolution', () => {
         sessionId: 'conversation-session',
         agentId: 'root-agent',
         createNewTab: true,
+        windowId: undefined,
       })
     );
 
