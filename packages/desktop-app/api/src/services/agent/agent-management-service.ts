@@ -1,3 +1,4 @@
+import { resolveSessionToolSnapshot } from '../chat/managed-session-tools';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { resolveInheritedAgentTools } from './agent-tool-inheritance';
 import { projectTaskAssignmentPresentation } from '../chat/task-assignment-presentation';
@@ -7192,15 +7193,11 @@ export class AgentManagementService {
           : agentConfig.providerSettings?.visionProvider
             ? 'agent'
             : 'system';
-      const snapshotToolIds =
-        Array.isArray(existing?.toolIds) && (existing.toolIds as unknown[]).length > 0
-          ? (existing.toolIds as string[])
-          : [
-              ...new Set([
-                ...(Array.isArray(agentConfig.toolIds) ? agentConfig.toolIds : []),
-                ...ALWAYS_ENABLED_TOOL_IDS,
-              ]),
-            ];
+      const snapshotToolIds = resolveSessionToolSnapshot(
+        agentConfig,
+        existing ?? {},
+        ALWAYS_ENABLED_TOOL_IDS
+      );
       const snapshotProfiles =
         existing?.profiles && typeof existing.profiles === 'object'
           ? existing.profiles

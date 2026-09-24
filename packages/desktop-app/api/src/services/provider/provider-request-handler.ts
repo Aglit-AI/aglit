@@ -1,3 +1,4 @@
+import { resolveSessionToolSnapshot } from '../chat/managed-session-tools';
 import { MAX_REQUEST_ATTACHMENT_BYTES, persistRequestAttachments } from './request-attachments';
 import { queueProviderFollowUp } from './queue-provider-follow-up';
 import {
@@ -2827,11 +2828,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               },
             });
           },
-          deliver: message => pendingUserMessageService.queue(
-            targetSessionId,
-            attributeHumanMessage(message),
-            { displayMessage: trimmedQuery, idempotencyKey: userTurnId }
-          ),
+          deliver: message =>
+            pendingUserMessageService.queue(targetSessionId, attributeHumanMessage(message), {
+              displayMessage: trimmedQuery,
+              idempotencyKey: userTurnId,
+            }),
         });
 
         try {
@@ -5167,14 +5168,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const snapshotToolIds =
             prewarm === true
               ? PREWARM_TOOL_IDS
-              : Array.isArray(existingConfig.toolIds) && existingConfig.toolIds.length > 0
-                ? existingConfig.toolIds
-                : [
-                    ...new Set([
-                      ...(Array.isArray(agentConfig?.toolIds) ? agentConfig.toolIds : []),
-                      ...ALWAYS_ENABLED_TOOL_IDS,
-                    ]),
-                  ];
+              : resolveSessionToolSnapshot(agentConfig, existingConfig, ALWAYS_ENABLED_TOOL_IDS);
           const snapshotProfiles =
             existingConfig.profiles && typeof existingConfig.profiles === 'object'
               ? existingConfig.profiles
@@ -5515,7 +5509,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               'If needed, read them with p1_file action="view" using these absolute file paths:',
               ...persistedRequestAttachments.map((attachment, index) => {
                 const pathHint =
-                  (attachment.relativePath ? path.resolve(sessionPath, attachment.relativePath) : undefined) ??
+                  (attachment.relativePath
+                    ? path.resolve(sessionPath, attachment.relativePath)
+                    : undefined) ??
                   attachment.sessionAssetUri ??
                   attachment.localUri ??
                   'path unavailable';
