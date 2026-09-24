@@ -2582,19 +2582,12 @@ export class ChromeExtensionService {
                 extensionId?: string;
                 extensionVersion?: string;
               };
-              // Older signed/store extension builds predate the extensionId status field. The
-              // request is still authenticated with the per-install secret, and Chrome only
-              // launches this native host for an origin in the manifest allowlist, so a
-              // non-empty version is sufficient legacy identity evidence. Newer builds that do
-              // report an ID must continue to match exactly.
-              const hasTrustedLegacyIdentity =
-                parsed.extensionId === undefined &&
-                typeof parsed.extensionVersion === 'string' &&
-                parsed.extensionVersion.trim().length > 0;
+              // Managed profiles must select their prepared extension, not an old
+              // store worker sharing the same native-host secret.
               resolve(
                 parsed.ok === true &&
                   (expectedExtensionId !== undefined
-                    ? parsed.extensionId === expectedExtensionId || hasTrustedLegacyIdentity
+                    ? parsed.extensionId === expectedExtensionId
                     : parsed.message === 'pong')
               );
             } catch {

@@ -907,7 +907,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
       returnedId = undefined;
       expect(await service.isNativeHostPortConnected(port)).toBe(false);
       returnedVersion = '1.2.34';
-      expect(await service.isNativeHostPortConnected(port)).toBe(true);
+      expect(await service.isNativeHostPortConnected(port)).toBe(false);
       returnedVersion = undefined;
       returnedId = 'expected-id';
       expect(await service.isNativeHostPortConnected(port)).toBe(true);
