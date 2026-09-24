@@ -127,7 +127,10 @@ import {
   hasCanonicalApprovalPreview,
   resolveSessionScopedApprovalImage,
 } from './approval-image-policy';
-import { createApprovalNotificationPreview } from './approval-notification-preview';
+import {
+  buildTerminalApprovalNotificationInput,
+  createApprovalNotificationPreview,
+} from './approval-notification-preview';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
 import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution';
@@ -1456,12 +1459,7 @@ export class AgentManagementService {
     if (normalizedToolId.includes('terminal')) {
       const command = normalizeOptionalString(args.text) ?? normalizeOptionalString(args.command);
       if (command) {
-        const compactCommand = command.replace(/\s+/g, ' ').trim();
-        const previewCommand =
-          compactCommand.length > 180
-            ? `${compactCommand.slice(0, 179).trimEnd()}…`
-            : compactCommand;
-        return `${action ? `Action: ${action} — ` : ''}Command: ${previewCommand}`;
+        return `${action ? `Action: ${action} — ` : ''}Command: ${command}`;
       }
     }
     return action ? `Action: ${action}` : undefined;
@@ -5668,7 +5666,24 @@ export class AgentManagementService {
                 actionLabel: pendingToolActionLabel,
                 approvalRequest,
                 toolReason: normalizedToolReason,
-                toolArgs: this.formatApprovalNotificationToolArgs(resolvedToolId, args),
+                toolArgs:
+                  args.sensitive_text === true
+                    ? 'Sensitive request details redacted'
+                    : this.formatApprovalNotificationToolArgs(resolvedToolId, argsWithPreview),
+                targetLabel:
+                  args.sensitive_text === true
+                    ? normalizeOptionalString(streamIdentityHints.windowName)
+                    : (normalizeOptionalString(argsWithPreview.name) ??
+                      normalizeOptionalString(streamIdentityHints.windowName) ??
+                      normalizeOptionalString(argsWithPreview.windowId) ??
+                      normalizeOptionalString(argsWithPreview.deviceId)),
+                terminalPreview: resolvedToolId.trim().toLowerCase().includes('terminal')
+                  ? buildTerminalApprovalNotificationInput({
+                      args: argsWithPreview,
+                      previewPayload: pendingToolPreviewPayload,
+                      sensitiveText: args.sensitive_text === true,
+                    })
+                  : undefined,
                 sourceImageAssetUri: notificationPreviewSourceImage,
               })
             : null;

@@ -2,90 +2,227 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { chromium } from 'playwright';
 import sharp from 'sharp';
 
 import {
+  buildTerminalApprovalNotificationInput,
+  closeApprovalNotificationCaptureBrowser,
   createApprovalNotificationPreview,
-  renderApprovalNotificationSvg,
+  renderApprovalNotificationHtml,
 } from './approval-notification-preview';
 
-describe('createApprovalNotificationPreview', () => {
-  it('shows both the pending command and reason in the same preview', () => {
-    const svg = renderApprovalNotificationSvg({
-      agentName: 'Agle',
-      displayName: 'Terminal',
-      actionLabel: 'Type',
-      approvalRequest: 'Can I run this command?',
-      toolReason: 'Checking the release',
-      toolArgs: 'Action: type — Command: pnpm deploy:testflight',
-      hasVisual: false,
-    });
+const proofDirectory = process.env.AGLIT_APPROVAL_PROOF_DIR;
 
-    expect(svg).toContain('Checking the release');
-    expect(svg).toContain('pnpm deploy:testflight');
-    expect(svg).toContain('TOOL REQUEST');
-    expect(svg).not.toContain('>Approve<');
+const makeSessionPath = (name: string): string => {
+  if (!proofDirectory) return fs.mkdtempSync(path.join(os.tmpdir(), `approval-${name}-`));
+  const sessionPath = path.join(proofDirectory, name);
+  fs.mkdirSync(sessionPath, { recursive: true });
+  return sessionPath;
+};
+
+const cleanSessionPath = (sessionPath: string): void => {
+  if (!proofDirectory) fs.rmSync(sessionPath, { recursive: true, force: true });
+};
+
+const baseInput = {
+  agentId: 'aglit-agle-agent',
+  sessionId: 'session-1',
+  toolExecutionId: 'tool-1',
+  agentName: 'Agle',
+  displayName: 'Terminal',
+  actionLabel: 'Type',
+  approvalRequest: 'Can I run this command?',
+  toolReason: 'Checking the release',
+  targetLabel: 'Mac development terminal · window 42',
+};
+
+describe('createApprovalNotificationPreview', () => {
+  afterAll(async () => {
+    await closeApprovalNotificationCaptureBrowser();
   });
 
-  it('renders the canonical approval request as a notification-ready image', async () => {
-    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'approval-preview-'));
+  it('redacts sensitive terminal commands and output before capture', () => {
+    const terminalPreview = buildTerminalApprovalNotificationInput({
+      args: { action: 'type', text: 'echo secret-password' },
+      previewPayload: { output: 'secret-token-from-output' },
+      sensitiveText: true,
+    });
+    const html = renderApprovalNotificationHtml({
+      ...baseInput,
+      toolArgs: 'Sensitive request details redacted',
+      terminalPreview,
+    });
+    expect(terminalPreview.output).toBeUndefined();
+    expect(html).toContain('Sensitive command redacted');
+    expect(html).not.toContain('secret-password');
+    expect(html).not.toContain('secret-token-from-output');
+  });
+
+  it('renders the shared terminal preview markup and escapes user text', () => {
+    const html = renderApprovalNotificationHtml({
+      ...baseInput,
+      toolArgs: '',
+      terminalPreview: { action: 'type', command: 'echo <private>\nprintf "done"' },
+    });
+
+    expect(html).toContain('Checking the release');
+    expect(html).toContain('Mac development terminal');
+    expect(html).toContain('aria-label="Mac development terminal');
+    expect(html).toContain('echo &lt;private&gt;');
+    expect(html).not.toContain('echo <private>');
+    expect(html).not.toContain('>Approve<');
+  });
+
+  it('captures a short terminal request with legible command, target, and reason', async () => {
+    const sessionPath = makeSessionPath('short-terminal');
     try {
       const uri = await createApprovalNotificationPreview({
-        agentId: 'aglit-agle-agent',
-        sessionId: 'session-1',
+        ...baseInput,
         sessionPath,
-        toolExecutionId: 'tool-1',
-        agentName: 'Agle',
-        displayName: 'Terminal',
-        actionLabel: 'Deploy',
-        approvalRequest: 'Can I deploy the new mobile app?',
-        toolReason: 'Publishing the verified build to TestFlight',
+        terminalPreview: { action: 'type', command: 'pnpm deploy:testflight' },
       });
 
       expect(uri).toBe(
         '/session-assets/aglit-agle-agent/session-1/approval-notifications/approval-tool-1.png'
       );
-      const outputPath = path.join(sessionPath, 'approval-notifications', 'approval-tool-1.png');
-      const metadata = await sharp(outputPath).metadata();
-      expect(metadata).toMatchObject({ width: 1200, height: 675, format: 'png' });
+      const metadata = await sharp(
+        path.join(sessionPath, 'approval-notifications', 'approval-tool-1.png')
+      ).metadata();
+      expect(metadata).toMatchObject({ width: 1200, format: 'png' });
+      expect(metadata.height).toBeGreaterThan(500);
     } finally {
-      fs.rmSync(sessionPath, { recursive: true, force: true });
+      cleanSessionPath(sessionPath);
     }
-  });
+  }, 30_000);
 
-  it('embeds an exact-session visual frame in the approval card', async () => {
-    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'approval-preview-frame-'));
+  it('captures all lines of a long command and relevant output without clipping', async () => {
+    const sessionPath = makeSessionPath('multiline-terminal');
+    try {
+      const command = Array.from(
+        { length: 18 },
+        (_, index) => `printf 'line ${index + 1}: artifact verification'`
+      ).join('\n');
+      const output = Array.from({ length: 12 }, (_, index) => `verified output ${index + 1}`).join(
+        '\n'
+      );
+      const uri = await createApprovalNotificationPreview({
+        ...baseInput,
+        sessionPath,
+        approvalRequest: 'Can I verify all generated release artifacts?',
+        terminalPreview: { action: 'type', command, output },
+      });
+      expect(uri).not.toBeNull();
+      const metadata = await sharp(
+        path.join(sessionPath, 'approval-notifications', 'approval-tool-1.png')
+      ).metadata();
+      expect(metadata.width).toBe(1200);
+      expect(metadata.height).toBeGreaterThan(900);
+      const html = renderApprovalNotificationHtml({
+        ...baseInput,
+        toolArgs: '',
+        terminalPreview: { action: 'type', command, output },
+      });
+      expect(html).toContain('line 18: artifact verification');
+      expect(html).toContain('verified output 12');
+    } finally {
+      cleanSessionPath(sessionPath);
+    }
+  }, 30_000);
+
+  it('keeps a nonterminal approval and an exact-session proof image correct', async () => {
+    const sessionPath = makeSessionPath('nonterminal');
     try {
       const frameDirectory = path.join(sessionPath, 'live-streams', 'browser');
       fs.mkdirSync(frameDirectory, { recursive: true });
-      await sharp({
-        create: { width: 500, height: 400, channels: 3, background: '#ef4444' },
-      })
+      await sharp(
+        Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="500" height="400">
+        <rect width="500" height="400" fill="#fff"/>
+        <rect width="500" height="70" fill="#dbeafe"/>
+        <text x="32" y="46" font-family="Arial" font-size="25" fill="#1e3a8a">Application review</text>
+        <text x="32" y="130" font-family="Arial" font-size="19" fill="#334155">Name: Sample Applicant</text>
+        <text x="32" y="175" font-family="Arial" font-size="19" fill="#334155">Status: Ready to submit</text>
+        <rect x="32" y="225" width="195" height="56" rx="12" fill="#2563eb"/>
+        <text x="55" y="260" font-family="Arial" font-size="19" fill="#fff">Submit application</text>
+      </svg>`)
+      )
         .png()
         .toFile(path.join(frameDirectory, 'before.png'));
 
       const uri = await createApprovalNotificationPreview({
+        ...baseInput,
+        sessionPath,
         agentId: 'root-agent',
         sessionId: 'session-2',
-        sessionPath,
-        toolExecutionId: 'tool-2',
-        agentName: 'Agle',
         displayName: 'Browser',
         actionLabel: 'Click',
         approvalRequest: 'Can I submit this form?',
+        toolReason: 'Submitting the reviewed application',
+        toolArgs: 'Action: click',
+        targetLabel: 'Application form',
         sourceImageAssetUri: '/session-assets/root-agent/session-2/live-streams/browser/before.png',
       });
 
-      expect(uri).toContain('/approval-notifications/approval-tool-2.png');
-      const outputPath = path.join(sessionPath, 'approval-notifications', 'approval-tool-2.png');
+      expect(uri).toContain('/approval-notifications/approval-tool-1.png');
+      const outputPath = path.join(sessionPath, 'approval-notifications', 'approval-tool-1.png');
+      const metadata = await sharp(outputPath).metadata();
+      expect(metadata).toMatchObject({ width: 1200, format: 'png' });
       const { data, info } = await sharp(outputPath)
-        .extract({ left: 20, top: 200, width: 200, height: 200 })
+        .extract({ left: 400, top: 20, width: 200, height: 50 })
         .raw()
         .toBuffer({ resolveWithObject: true });
       const red = data.filter((_value, index) => index % info.channels === 0);
-      expect(red.reduce((sum, value) => sum + value, 0) / red.length).toBeGreaterThan(150);
+      const blue = data.filter((_value, index) => index % info.channels === 2);
+      expect(blue.reduce((sum, value) => sum + value, 0) / blue.length).toBeGreaterThan(
+        red.reduce((sum, value) => sum + value, 0) / red.length + 25
+      );
     } finally {
-      fs.rmSync(sessionPath, { recursive: true, force: true });
+      cleanSessionPath(sessionPath);
+    }
+  }, 30_000);
+
+  it('returns no image when both headless capture launches fail', async () => {
+    const sessionPath = makeSessionPath('capture-failure');
+    await closeApprovalNotificationCaptureBrowser();
+    const launch = jest
+      .spyOn(chromium, 'launch')
+      .mockRejectedValue(new Error('Browser unavailable'));
+    try {
+      const uri = await createApprovalNotificationPreview({
+        ...baseInput,
+        sessionPath,
+        terminalPreview: { action: 'type', command: 'echo safe' },
+      });
+      expect(uri).toBeNull();
+      expect(launch).toHaveBeenCalledTimes(2);
+      expect(
+        fs.existsSync(path.join(sessionPath, 'approval-notifications', 'approval-tool-1.png'))
+      ).toBe(false);
+    } finally {
+      launch.mockRestore();
+      cleanSessionPath(sessionPath);
     }
   });
+
+  it('uses installed Chrome when bundled Chromium is unavailable', async () => {
+    const sessionPath = makeSessionPath('chrome-fallback');
+    await closeApprovalNotificationCaptureBrowser();
+    const launch = jest
+      .spyOn(chromium, 'launch')
+      .mockRejectedValueOnce(new Error('Bundled browser missing'));
+    try {
+      const uri = await createApprovalNotificationPreview({
+        ...baseInput,
+        sessionPath,
+        terminalPreview: { action: 'type', command: 'echo fallback ready' },
+      });
+      expect(uri).toContain('/approval-notifications/approval-tool-1.png');
+      expect(launch).toHaveBeenCalledTimes(2);
+      expect(launch.mock.calls[1]?.[0]).toMatchObject({ channel: 'chrome', headless: true });
+    } finally {
+      launch.mockRestore();
+      await closeApprovalNotificationCaptureBrowser();
+      cleanSessionPath(sessionPath);
+    }
+  }, 30_000);
 });
