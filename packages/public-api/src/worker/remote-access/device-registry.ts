@@ -36,19 +36,6 @@ export const buildDeterministicDeviceApiOrigin = (
   return `https://${publicDeviceId}-api.${domain}`;
 };
 
-/** Peer local-dev desktops publish this hostname. Production keeps `{deviceId}-api`. */
-export const buildDevelopmentPeerDeviceOrigin = (
-  deviceId: string | null | undefined,
-  domainName?: string
-): string | null => {
-  const publicDeviceId = getPublicRemoteDeviceId(deviceId)?.trim().toLowerCase() || '';
-  if (!publicDeviceId || !DEVICE_API_LABEL_PATTERN.test(publicDeviceId)) {
-    return null;
-  }
-  const domain = domainName?.trim().toLowerCase() || 'aglit.ai';
-  return `https://${publicDeviceId}-api-dev.${domain}`;
-};
-
 export const resolveDeviceTunnelUrl = (
   deviceId: string | null | undefined,
   env: RemoteDeviceOriginEnv

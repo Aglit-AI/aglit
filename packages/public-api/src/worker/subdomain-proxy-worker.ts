@@ -18,7 +18,7 @@ import {
 import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { shouldLogInfo } from '../core/info-logging';
-import { buildDevelopmentPeerDeviceOrigin } from './remote-access/device-registry';
+import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
 import managedDevices from './managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
@@ -976,7 +976,10 @@ app.all('*', async c => {
         candidateOrigin ||
         (localDeviceId === deterministicDeviceApiId
           ? getLocalRemoteAccessOrigin(c.env as Env)
-          : buildDevelopmentPeerDeviceOrigin(deterministicDeviceApiId, (c.env as Env).DOMAIN_NAME));
+          : buildDeterministicDeviceApiOrigin(deterministicDeviceApiId, {
+              ENVIRONMENT: 'production',
+              DOMAIN_NAME: (c.env as Env).DOMAIN_NAME,
+            }));
       if (!targetOrigin) return c.json({ error: 'Device transport unavailable' }, 503);
       const proxyUrl = new URL(`${targetOrigin}${url.pathname}`);
       proxyUrl.search = url.search;
