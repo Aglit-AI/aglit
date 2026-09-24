@@ -41,9 +41,14 @@ import {
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
+import { useSessionConversationStore } from '../../stores/sessionConversationStore';
 import { extractSessionIdFromSessionAssetPath } from '../../utils/sessionAssetPath';
 import { shouldRetrySecureMediaStatus } from './secureMediaRetryPolicy';
-import { appendSessionAssetDeviceScope, scopeSessionAssetCacheKey } from './secureMediaRouting';
+import {
+  appendSessionAssetDeviceScope,
+  scopeSessionAssetCacheKey,
+  sessionAssetSourceScope,
+} from './secureMediaRouting';
 import {
   appendSessionAssetAgentQuery,
   shouldUseAuthenticatedSessionAssetFetch,
@@ -240,7 +245,14 @@ export const absoluteSessionPathToSessionAssets = (value: string): string | unde
 
 const rescopeRemoteSessionAssetAgent = (value: string): string => {
   if (isDesktopLocalShell()) return value;
-  return appendSessionAssetDeviceScope(value, useRemoteScopeStore.getState());
+  return appendSessionAssetDeviceScope(
+    value,
+    sessionAssetSourceScope(
+      value,
+      useRemoteScopeStore.getState(),
+      useSessionConversationStore.getState().getConversation
+    )
+  );
 };
 
 const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';

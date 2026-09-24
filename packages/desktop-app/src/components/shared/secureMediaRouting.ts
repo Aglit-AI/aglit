@@ -82,3 +82,38 @@ export const scopeSessionAssetCacheKey = (
     return key;
   }
 };
+
+/** Resolve ownership from the asset's conversation, not the selected desktop. */
+export const sessionAssetSourceScope = (
+  value: string,
+  fallback: { deviceId?: string | null; workspaceId?: string | null },
+  readConversation: (sessionId: string) =>
+    | {
+        agentId?: string | null;
+        sessionContext?: { deviceId?: unknown; workspaceId?: unknown } | null;
+      }
+    | null
+    | undefined
+): { deviceId?: string | null; workspaceId?: string | null } => {
+  try {
+    const path = new URL(value, URL_FALLBACK_BASE).pathname;
+    const match = path.match(/\/session-assets\/([^/]+)\/([^/]+)(?:\/|$)/);
+    if (!match) return fallback;
+    const owner = decodeURIComponent(match[1]);
+    const conversation = readConversation(decodeURIComponent(match[2]));
+    if (
+      !conversation ||
+      (owner !== 'sessions' && conversation.agentId && conversation.agentId !== owner)
+    )
+      return fallback;
+    const device = conversation.sessionContext?.deviceId;
+    if (typeof device !== 'string' || !device.trim()) return fallback;
+    const workspace = conversation.sessionContext?.workspaceId;
+    return {
+      deviceId: device.trim(),
+      workspaceId: typeof workspace === 'string' ? workspace : undefined,
+    };
+  } catch {
+    return fallback;
+  }
+};

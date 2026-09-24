@@ -50,6 +50,8 @@ function loadMedia(firstStatus, browserWindow) {
           pageBasePath: '/remote-access/user',
         }),
       };
+    if (id.includes('sessionConversationStore'))
+      return { useSessionConversationStore: { getState: () => ({ getConversation: () => null }) } };
     if (id.includes('remoteScopeStore'))
       return { useRemoteScopeStore: Object.assign(fn => fn(scope), { getState: () => scope }) };
     if (id.includes('secureMediaRetryPolicy'))
@@ -57,6 +59,7 @@ function loadMedia(firstStatus, browserWindow) {
     if (id.includes('secureMediaRouting'))
       return {
         appendSessionAssetDeviceScope: x => x,
+        sessionAssetSourceScope: (_value, fallback) => fallback,
         scopeSessionAssetCacheKey: x => x,
         appendSessionAssetAgentQuery: x => x,
         shouldUseAuthenticatedSessionAssetFetch: () => true,

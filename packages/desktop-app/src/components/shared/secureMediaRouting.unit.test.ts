@@ -76,3 +76,40 @@ it('pins proof media to its source scope across employee navigation', () => {
     scopeSessionAssetCacheKey('same-asset', pinned, { deviceId: 'mike' })
   );
 });
+
+import { sessionAssetSourceScope } from './secureMediaRouting';
+describe('proof ownership across selected device changes', () => {
+  const proof = '/session-assets/aglit-mike-agent/manager-session/transfers/iphone.png';
+  const read = (id: string) =>
+    id === 'manager-session'
+      ? { agentId: 'aglit-mike-agent', sessionContext: { deviceId: 'mike', workspaceId: 'team' } }
+      : null;
+  it('loads Mike proof from Mike while the selected desktop is Agle', () => {
+    const scope = sessionAssetSourceScope(proof, { deviceId: 'agle', workspaceId: 'team' }, read);
+    expect(appendSessionAssetDeviceScope(proof, scope)).toContain('deviceId=mike');
+  });
+  it('handles historical canonical session paths using the same saved owner', () => {
+    expect(
+      sessionAssetSourceScope(
+        '/session-assets/sessions/manager-session/frame.png',
+        { deviceId: 'agle' },
+        read
+      ).deviceId
+    ).toBe('mike');
+  });
+  it('preserves explicit asset scope and does not borrow another agent session', () => {
+    expect(
+      appendSessionAssetDeviceScope(
+        proof + '?deviceId=explicit',
+        sessionAssetSourceScope(proof, { deviceId: 'agle' }, read)
+      )
+    ).toContain('deviceId=explicit');
+    expect(
+      sessionAssetSourceScope(
+        proof.replace('aglit-mike-agent', 'another-agent'),
+        { deviceId: 'agle' },
+        read
+      ).deviceId
+    ).toBe('agle');
+  });
+});
