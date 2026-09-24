@@ -4646,7 +4646,19 @@ def promotion_failure_classifier_source():
     elif "(candidate," in detail or "before promotion" in detail:
         phase = "candidate"
     code = status if type(status) is int and 100 <= status <= 599 else "unknown"
-    return f"promotion_gate={gate} promotion_phase={phase} status={code}"
+    reason = ""
+    for needle, label in (
+        ("content changed without a version bump", "extension-version-reused"),
+        ("Managed unpacked source does not match", "extension-source-mismatch"),
+        ("Live extension identity does not match", "extension-identity-mismatch"),
+        ("Live extension version does not match", "extension-version-not-live"),
+        ("Extension native messaging is not connected", "extension-disconnected"),
+        ("did not pass automatic installation", "extension-install-not-verified"),
+    ):
+        if needle in detail:
+            reason = f" reason={label}"
+            break
+    return f"promotion_gate={gate} promotion_phase={phase} status={code}{reason}"
 '''
 
 
@@ -4673,6 +4685,9 @@ def sanitized_deploy_failure(exc):
     for phase in ('post-promotion', 'candidate', 'unknown'):
         if f'promotion_phase={phase}' in detail:
             labels.append(f'phase={phase}')
+    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified'):
+        if f'reason={reason}' in detail:
+            labels.append(f'reason={reason}')
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
 
 
@@ -9973,7 +9988,19 @@ def promotion_failure_classifier_source():
     elif "(candidate," in detail or "before promotion" in detail:
         phase = "candidate"
     code = status if type(status) is int and 100 <= status <= 599 else "unknown"
-    return f"promotion_gate={gate} promotion_phase={phase} status={code}"
+    reason = ""
+    for needle, label in (
+        ("content changed without a version bump", "extension-version-reused"),
+        ("Managed unpacked source does not match", "extension-source-mismatch"),
+        ("Live extension identity does not match", "extension-identity-mismatch"),
+        ("Live extension version does not match", "extension-version-not-live"),
+        ("Extension native messaging is not connected", "extension-disconnected"),
+        ("did not pass automatic installation", "extension-install-not-verified"),
+    ):
+        if needle in detail:
+            reason = f" reason={label}"
+            break
+    return f"promotion_gate={gate} promotion_phase={phase} status={code}{reason}"
 '''
 
 
@@ -10000,6 +10027,9 @@ def sanitized_deploy_failure(exc):
     for phase in ('post-promotion', 'candidate', 'unknown'):
         if f'promotion_phase={phase}' in detail:
             labels.append(f'phase={phase}')
+    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified'):
+        if f'reason={reason}' in detail:
+            labels.append(f'reason={reason}')
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
 
 

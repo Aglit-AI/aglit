@@ -13,6 +13,7 @@ const asar = require('@electron/asar');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { extensionRevisionCount, stageManagedExtension } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
 const { validateMainFile } = require('./validate-electron-main-bundle');
 const {
   prepareManagedMacSigningKeychain,
@@ -5337,14 +5338,8 @@ function syncManagedChromeExtensionResources(resourcesDir) {
   }
 
   const chromeExtensionResourcesDir = path.join(resourcesDir, 'chrome-extension');
-  fs.rmSync(chromeExtensionResourcesDir, { recursive: true, force: true });
-  fs.mkdirSync(path.dirname(chromeExtensionResourcesDir), { recursive: true });
-  fs.cpSync(chromeExtensionSource, chromeExtensionResourcesDir, {
-    recursive: true,
-    dereference: true,
-    force: true,
-    errorOnExist: false,
-  });
+  const version = stageManagedExtension({ repoRoot: REPO_ROOT, destination: chromeExtensionResourcesDir });
+  log(`Prepared managed Chrome extension ${version}.`);
 }
 
 function prepareManagedPlatformBuildSources(platform) {
@@ -10349,6 +10344,7 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
 function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
   return [
     'scripts/deploy/managed-macos-tcc.py',
+    'scripts/deploy/managed-chrome-extension-version.cjs',
     'scripts/deploy/managed-macos-deploy-retention.py',
     'scripts/deploy/managed-production-access.cjs',
     'scripts/deploy/cloudflare-deploy-auth.cjs',
@@ -10686,6 +10682,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       ...process.env,
       AGLIT_DEPLOY_COMMITTED_SOURCE: '1',
       AGLIT_DEPLOY_SOURCE_COMMIT: sourceCommit,
+      AGLIT_MANAGED_EXTENSION_REVISION_COUNT: extensionRevisionCount(REPO_ROOT, sourceCommit),
       AGLIT_DEPLOY_SOURCE_BRANCH: sourceBranch,
       AGLIT_DEPLOY_SOURCE_MANIFEST: manifestPath,
       AGLIT_MANAGED_FAST_REUSE_BUILD: '0',

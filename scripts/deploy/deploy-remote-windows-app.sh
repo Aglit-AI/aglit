@@ -526,6 +526,10 @@ fi
 CODEX_PROXY_WRAPPER_PS1_BASE64="$(base64 < "$ROOT_DIR/scripts/tools/codex-proxy-wrapper.ps1" | tr -d '\n')"
 CODEX_SIGNED_PROXY_JS_BASE64="$(base64 < "$ROOT_DIR/scripts/tools/aglit-codex-signed-proxy.js" | tr -d '\n')"
 
+CHROME_EXTENSION_STAGE="$(mktemp -d)"
+trap 'rm -rf "$CHROME_EXTENSION_STAGE"' EXIT
+node "$ROOT_DIR/scripts/deploy/managed-chrome-extension-version.cjs" "$ROOT_DIR" "$CHROME_EXTENSION_STAGE/chrome-extension"
+CHROME_EXTENSION_SOURCE="$CHROME_EXTENSION_STAGE/chrome-extension"
 CHROME_EXTENSION_MANIFEST="$CHROME_EXTENSION_SOURCE/manifest.json"
 if [[ ! -f "$CHROME_EXTENSION_MANIFEST" ]]; then
   echo "Canonical Chrome extension manifest is missing: $CHROME_EXTENSION_MANIFEST" >&2
@@ -681,7 +685,7 @@ HOST_INSTALL_STDOUT_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-${RUN_ID}.stdo
 HOST_INSTALL_STDERR_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-${RUN_ID}.stderr.log"
 HOST_INSTALL_EXIT_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-${RUN_ID}.exitcode"
 LOCAL_CONFIG_PATH="$(mktemp)"
-trap 'rm -f "$LOCAL_CONFIG_PATH"' EXIT
+trap 'rm -f "$LOCAL_CONFIG_PATH"; rm -rf "$CHROME_EXTENSION_STAGE"' EXIT
 
 if [[ "$RUNTIME_TARGET" == "host" ]]; then
   echo "Deploying managed Windows host runtime to ${SSH_HOST} (device=${MANAGED_DEVICE_ID:-unknown})"

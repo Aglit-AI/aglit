@@ -143,6 +143,15 @@ class IdleControllerMaintenanceTest(unittest.TestCase):
                 self.assertIn(f'phase={phase}', summary)
                 self.assertNotIn('SECRET', summary)
 
+    def test_extension_version_failure_is_actionable_without_leaking_details(self):
+        for scope in functions():
+            guest = {}
+            exec(scope['promotion_failure_classifier_source'](), guest)
+            classified = guest['classify_promotion_failure']({'message': 'Managed Chrome extension content changed without a version bump (still SECRET)'}, 500)
+            summary = scope['sanitized_deploy_failure'](RuntimeError(classified))
+            self.assertIn('reason=extension-version-reused', summary)
+            self.assertNotIn('SECRET', summary)
+
     def supervisor(self):
         return {'activeGenerationId': 'old', 'process': {'pid': 101},
                 'persistentPublisher': {'ready': False},
