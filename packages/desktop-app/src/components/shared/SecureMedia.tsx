@@ -49,15 +49,13 @@ import {
   shouldUseAuthenticatedSessionAssetFetch,
 } from './secureMediaRouting';
 
-// Cache secure asset data URLs by asset ID so repeated renders do not re-download/decode
+// Cache successful assets and coalesce in-flight reads. Do not cache failures: authorization
+// and device connectivity can recover before a viewer is reopened or its scope is refreshed.
 const SECURE_ASSET_CACHE_LIMIT = 32;
 const SECURE_ASSET_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 const secureAssetDataUrlCache = new Map<string, string>();
 let secureAssetDataUrlCacheBytes = 0;
 const inflightSecureAssetFetches = new Map<string, Promise<string>>();
-const failedSecureAssetFetches = new Map<string, { status: number; expiresAt: number }>();
-const FAILED_SECURE_ASSET_CACHE_LIMIT = 200;
-const FAILED_SECURE_ASSET_TTL_MS = 60_000;
 const URL_FALLBACK_BASE = 'http://aglit.local';
 const ASSET_PROCESSING_STATUS = 202;
 const DEFAULT_ASSET_RETRY_DELAY_MS = 1000;
@@ -1065,13 +1063,6 @@ async function fetchWithSignedHeaders(
     if (cached) {
       return cached;
     }
-    const failed = failedSecureAssetFetches.get(cacheKey);
-    if (failed) {
-      if (failed.expiresAt > Date.now()) {
-        throw new SecureMediaHttpError(failed.status, '');
-      }
-      failedSecureAssetFetches.delete(cacheKey);
-    }
     const inflight = inflightSecureAssetFetches.get(cacheKey);
     if (inflight) {
       return inflight;
@@ -1280,23 +1271,9 @@ async function fetchWithSignedHeaders(
   try {
     const dataUrl = await fetchPromise;
     if (enableCache && cacheKey) {
-      failedSecureAssetFetches.delete(cacheKey);
       setCachedAssetDataUrl(cacheKey, dataUrl);
     }
     return dataUrl;
-  } catch (error) {
-    if (enableCache && cacheKey && !shouldRetrySecureMediaFailure(error)) {
-      failedSecureAssetFetches.set(cacheKey, {
-        status: error instanceof SecureMediaHttpError ? error.status : 400,
-        expiresAt: Date.now() + FAILED_SECURE_ASSET_TTL_MS,
-      });
-      while (failedSecureAssetFetches.size > FAILED_SECURE_ASSET_CACHE_LIMIT) {
-        const oldestKey = failedSecureAssetFetches.keys().next().value as string | undefined;
-        if (!oldestKey) break;
-        failedSecureAssetFetches.delete(oldestKey);
-      }
-    }
-    throw error;
   } finally {
     if (enableCache && cacheKey) {
       inflightSecureAssetFetches.delete(cacheKey);
@@ -1940,6 +1917,8 @@ export interface SecureImageProps extends Omit<ImgHTMLAttributes<HTMLImageElemen
   assetId?: string;
   /** Optional fallback to show while signing/loading */
   fallback?: React.ReactNode;
+  /** Enable the retry button in standalone viewers, outside clickable thumbnails. */
+  showRetry?: boolean;
   /** Optional callback when the signed URL is ready */
   onSignedUrlReady?: (signedUrl: string) => void;
 }
@@ -1955,6 +1934,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     src,
     assetId,
     fallback,
+    showRetry = false,
     onSignedUrlReady,
     alt = '',
     onError,
@@ -1972,6 +1952,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   const workspaceMediaAuthReady = isWorkspaceMediaRequestReady();
   const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [loadError, setLoadError] = useState(false);
   const mountedRef = useRef(true);
   const currentUrlRef = useRef<string | undefined>(undefined);
   const currentAssetKeyRef = useRef<string | undefined>(undefined);
@@ -1992,6 +1973,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
 
   useEffect(() => {
     let retryTimeout: number | null = null;
+    setLoadError(false);
     const resolvedSrc = resolveSecureMediaRequestUrl(src) ?? src;
 
     if (!resolvedSrc) {
@@ -2007,6 +1989,9 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     const cacheKey = getAssetCacheKey(resolvedSrc, assetId);
     const needsSecureFetch = urlNeedsSecureFetch(resolvedSrc);
     if (currentUrlRef.current !== resolvedSrc) {
+      // A previous proof is not a fallback for a different file or device.
+      lastGoodSrcRef.current = undefined;
+      setDataSrc(undefined);
       signedUrlFailedSourcesRef.current.clear();
       signedUrlErrorCountsRef.current.clear();
       secureFetchErrorCountsRef.current.clear();
@@ -2118,6 +2103,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         }
         if (!shouldRetrySecureMediaFailure(error)) {
           if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
+            setLoadError(true);
             setDataSrc(lastGoodSrcRef.current);
           }
           return;
@@ -2145,6 +2131,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         }
         console.warn('[SecureImage] Failed to fetch with signed headers:', error);
         if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
+          setLoadError(true);
           setDataSrc(urlNeedsSecureFetch(resolvedSrc) ? lastGoodSrcRef.current : resolvedSrc);
         }
       }
@@ -2177,11 +2164,13 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
       const failedSrc = event.currentTarget.currentSrc || event.currentTarget.src || displaySrc;
       const sourceUrl = currentUrlRef.current;
       if (!failedSrc || !sourceUrl || !isSignedSessionAssetUrl(failedSrc)) {
+        setLoadError(true);
         return;
       }
       const retryKey = getAssetCacheKey(sourceUrl, assetId) ?? sourceUrl;
       const previousFailures = signedUrlErrorCountsRef.current.get(retryKey) ?? 0;
       if (previousFailures >= 1) {
+        setLoadError(true);
         return;
       }
       signedUrlErrorCountsRef.current.set(retryKey, previousFailures + 1);
@@ -2196,6 +2185,42 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     },
     [assetId, displaySrc, onError]
   );
+
+  if (loadError) {
+    return (
+      <span
+        role="alert"
+        className="flex min-h-24 items-center justify-center gap-3 p-3 text-sm text-slate-400"
+      >
+        Image could not load.
+        {showRetry ? (
+          <button
+            type="button"
+            className="rounded border border-current px-3 py-1"
+            onClick={event => {
+              event.preventDefault();
+              event.stopPropagation();
+              const key = currentAssetKeyRef.current;
+              if (key && secureAssetDataUrlCache.has(key)) {
+                secureAssetDataUrlCacheBytes -= estimateDataUrlBytes(
+                  secureAssetDataUrlCache.get(key) ?? ''
+                );
+                secureAssetDataUrlCache.delete(key);
+              }
+              secureFetchErrorCountsRef.current.clear();
+              signedUrlErrorCountsRef.current.clear();
+              lastGoodSrcRef.current = undefined;
+              setDataSrc(undefined);
+              setLoadError(false);
+              setRetryNonce(current => current + 1);
+            }}
+          >
+            Retry image
+          </button>
+        ) : null}
+      </span>
+    );
+  }
 
   if (!displaySrc) {
     return fallback ? <>{fallback}</> : null;

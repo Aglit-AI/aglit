@@ -98,6 +98,7 @@ const MediaAssetDialog = memo(function MediaAssetDialog({
             src={src}
             alt={title}
             loading="eager"
+            showRetry
             className="h-full max-h-full w-full max-w-full object-contain"
           />
         )
