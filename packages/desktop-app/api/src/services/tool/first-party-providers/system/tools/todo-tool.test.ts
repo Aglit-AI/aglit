@@ -334,13 +334,11 @@ describe('TodoTool', () => {
         getItem: jest.fn().mockResolvedValue(todo),
         list: jest.fn().mockResolvedValue([]),
         getSummary: jest.fn().mockResolvedValue({ total: 1, pending: 0, completed: 1 }),
-        markTodoDone: jest
-          .fn()
-          .mockImplementation(async (_a, _s, _id, proof) => ({
-            ...todo,
-            status: 'completed',
-            proof,
-          })),
+        markTodoDone: jest.fn().mockImplementation(async (_a, _s, _id, proof) => ({
+          ...todo,
+          status: 'completed',
+          proof,
+        })),
       };
       const history = {
         getConversationById: jest.fn().mockResolvedValue({
