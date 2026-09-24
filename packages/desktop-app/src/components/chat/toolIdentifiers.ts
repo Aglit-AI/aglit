@@ -18,7 +18,15 @@ export const normalizeToolIdentifier = (value: unknown): string => {
   }
   const lowered = trimmed.toLowerCase();
   const segments = lowered.split('__').filter(Boolean);
-  const candidate = segments.length > 0 ? segments[segments.length - 1] : lowered;
+  // Persisted action-expanded tool names used a double separator too. Strip
+  // only the MCP namespace; retain their tool/action identity for history UI.
+  const firstPartyIndex = segments.findIndex(segment => segment.startsWith('p1_'));
+  const candidate =
+    firstPartyIndex >= 0
+      ? segments.slice(firstPartyIndex).join('_')
+      : segments.length > 0
+        ? segments[segments.length - 1]
+        : lowered;
   return canonicalizeToolIdentifier(candidate);
 };
 

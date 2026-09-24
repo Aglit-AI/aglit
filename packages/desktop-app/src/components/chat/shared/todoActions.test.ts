@@ -17,6 +17,7 @@ describe('todoActions', () => {
     expect(getTodoActionFromToolIdentifier('p1_todo_add_items')).toBe('add');
     expect(getTodoActionFromToolIdentifier('p1_todo_mark_done')).toBe('mark_done');
     expect(getTodoActionFromToolIdentifier('p1_todo_view')).toBe('view');
+    expect(resolveTodoAction({}, 'mcp__aglit__p1_todo__mark_done')).toBe('mark_done');
   });
 
   it('prefers action from args over tool id suffix', () => {

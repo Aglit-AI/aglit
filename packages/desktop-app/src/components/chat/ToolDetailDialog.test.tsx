@@ -69,12 +69,13 @@ jest.mock('./FormattedToolRequestAndResponse', () => ({
       {showResponse
         ? (execution?.result?.content?.find((item: any) => item?.type === 'text')?.text ??
           'Formatted response')
-        : 'FormattedTool'}
+        : (execution?.arguments?.completionSummary ?? 'FormattedTool')}
     </div>
   ),
   hasFormattedView: (execution: any) =>
     Boolean(execution?.result?.content?.some((item: any) => item?.type === 'text')),
-  hasMeaningfulFormattedRequest: (execution: any) => execution?.toolName === 'p1_terminal',
+  hasMeaningfulFormattedRequest: (execution: any) =>
+    ['p1_terminal', 'p1_todo'].includes(execution?.toolName),
 }));
 
 jest.mock('./live-stream/ToolLiveStreamPreview', () => ({
@@ -198,6 +199,42 @@ const renderDialog = async (element: ReactElement) => {
 };
 
 describe('ToolDetailDialog', () => {
+  it('shows saved todo details when the timeline only retained the reason', async () => {
+    const execution = {
+      id: 'persisted-todo',
+      toolName: 'p1_todo',
+      displayName: 'Todo',
+      arguments: { x_aglit_ai_tool_reason: 'Record root cause' },
+      result: 'Record root cause',
+      fullToolData: {
+        request: {
+          toolName: 'p1_todo',
+          arguments: {
+            action: 'mark_done',
+            todoId: 'cause',
+            completionSummary: 'Idle terminal sessions exhausted the PTY pool.',
+          },
+        },
+        response: {
+          content: [{ type: 'text', text: 'Completed diagnosis: idle sessions exhausted PTYs.' }],
+          isError: false,
+        },
+      },
+    } as any;
+    const request = await renderDialog(
+      <ToolDetailDialog execution={execution} initialTab="request" onClose={jest.fn()} />
+    );
+    expect(request.host.textContent).toContain('Idle terminal sessions exhausted the PTY pool.');
+    await request.cleanup();
+    const response = await renderDialog(
+      <ToolDetailDialog execution={execution} initialTab="response" onClose={jest.fn()} />
+    );
+    expect(response.host.textContent).toContain(
+      'Completed diagnosis: idle sessions exhausted PTYs.'
+    );
+    await response.cleanup();
+  });
+
   it('renders display name in the header', async () => {
     // Header should show tool name.
     const { host, cleanup } = await renderDialog(

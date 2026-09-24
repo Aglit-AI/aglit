@@ -35,6 +35,7 @@ import {
   buildExecuteToolsChildren,
   executeToolsChildRequiresApproval,
 } from './shared/executeToolsModel';
+import { resolveToolDetailExecution } from './shared/toolDetailExecution';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import { readableToolSummary } from './tool-previews/readable-tool-summary';
 
@@ -120,7 +121,7 @@ NODE`;
  * Supports both completed tool executions and pending approval states.
  */
 function ToolDetailDialogComponent({
-  execution,
+  execution: rawExecution,
   pendingApproval,
   onClose,
   approvalRequest,
@@ -135,6 +136,7 @@ function ToolDetailDialogComponent({
   renderInline = false,
   allowBackgroundInteraction = false,
 }: ToolDetailDialogProps): React.ReactElement | null {
+  const execution = useMemo(() => resolveToolDetailExecution(rawExecution), [rawExecution]);
   const { t } = useTypedTranslation();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const [activeTab, setActiveTab] = useState<TabType>(

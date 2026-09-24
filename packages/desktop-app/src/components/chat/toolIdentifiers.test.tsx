@@ -21,6 +21,12 @@ describe('toolIdentifiers', () => {
     expect(normalizeToolIdentifier(42)).toBe('');
   });
 
+  it('preserves persisted action-expanded identities after stripping MCP namespaces', () => {
+    expect(normalizeToolIdentifier('p1_todo__mark_done')).toBe('p1_todo_mark_done');
+    expect(normalizeToolIdentifier('mcp__aglit__p1_todo__mark_done')).toBe('p1_todo_mark_done');
+    expect(normalizeToolIdentifier('mcp__aglit__p1_todo')).toBe('p1_todo');
+  });
+
   it('canonicalizes tool identifiers safely', () => {
     expect(canonicalizeToolIdentifier('  P1_DESKTOP ')).toBe('p1_desktop');
     expect(canonicalizeToolIdentifier('')).toBe('');
