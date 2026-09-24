@@ -960,52 +960,70 @@ export class TodoTool extends BaseTool {
           error: `This proof asset already completed unrelated todo '${reusedBy.content}'. Capture fresh proof for this todo.`,
         };
       }
-      const conversation =
+      // Chat detail hydration defaults to the newest 40 tools. Proof provenance
+      // must survive later tool calls; search older pages without hydrating the
+      // whole session or accepting unaudited assets.
+      const loadProofPage = (offset: number) =>
         typeof this.chatHistoryService.getConversationById === 'function'
-          ? await this.chatHistoryService.getConversationById(sessionId, agentId, {
+          ? this.chatHistoryService.getConversationById(sessionId, agentId, {
               includeMessages: false,
               includeToolExecutions: true,
               includeFullToolData: true,
+              toolExecutionLimit: 40,
+              toolExecutionOffset: offset,
             })
-          : null;
-      const proofExecution = conversation?.toolExecutions
-        ?.filter(execution => {
-          const status = execution.toolExecutionContext?.status;
-          const record = execution as unknown as Record<string, unknown>;
-          const fullToolData = asRecord(record.fullToolData);
-          const request = asRecord(fullToolData?.request);
-          const requestParams = asRecord(request?.params);
-          const auditedArguments = asRecord(request?.arguments);
-          const requestArguments = asRecord(requestParams?.arguments);
-          const directInput = asRecord(record.input) ?? asRecord(record.args);
-          const hydratedArguments = asRecord(record.arguments);
-          const action = pickFirstNonEmptyString(
-            directInput?.action,
-            hydratedArguments?.action,
-            auditedArguments?.action,
-            requestArguments?.action,
-            asRecord(record.metadata)?.action
-          );
-          const isProofProducer =
-            execution.toolName === 'p1_browser' ||
-            execution.toolName === 'p1_desktop' ||
-            execution.toolName === 'p1_iphone' ||
-            execution.toolName === 'p1_file' ||
-            execution.toolName === 'p1_livestream' ||
-            execution.toolName === 'view_image' ||
-            (execution.toolName === 'p1_terminal' && action === 'snapshot');
-          return (
-            !execution.isError &&
-            isProofProducer &&
-            status === 'completed' &&
-            (this.valueContainsAssetUri(execution.result, assetUri) ||
-              this.valueContainsAssetUri(execution.metadata, assetUri) ||
-              this.valueContainsAssetUri(fullToolData?.response, assetUri))
-          );
-        })
-        .sort(
-          (left, right) => new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime()
-        )[0];
+          : Promise.resolve(null);
+      const findProof = (page: Awaited<ReturnType<ChatHistoryService['getConversationById']>>) =>
+        page?.toolExecutions
+          ?.filter(execution => {
+            const status = execution.toolExecutionContext?.status;
+            const record = execution as unknown as Record<string, unknown>;
+            const fullToolData = asRecord(record.fullToolData);
+            const request = asRecord(fullToolData?.request);
+            const requestParams = asRecord(request?.params);
+            const auditedArguments = asRecord(request?.arguments);
+            const requestArguments = asRecord(requestParams?.arguments);
+            const directInput = asRecord(record.input) ?? asRecord(record.args);
+            const hydratedArguments = asRecord(record.arguments);
+            const action = pickFirstNonEmptyString(
+              directInput?.action,
+              hydratedArguments?.action,
+              auditedArguments?.action,
+              requestArguments?.action,
+              asRecord(record.metadata)?.action
+            );
+            const isProofProducer =
+              execution.toolName === 'p1_browser' ||
+              execution.toolName === 'p1_desktop' ||
+              execution.toolName === 'p1_iphone' ||
+              execution.toolName === 'p1_file' ||
+              execution.toolName === 'p1_livestream' ||
+              execution.toolName === 'view_image' ||
+              (execution.toolName === 'p1_terminal' && action === 'snapshot');
+            return (
+              !execution.isError &&
+              isProofProducer &&
+              status === 'completed' &&
+              (this.valueContainsAssetUri(execution.result, assetUri) ||
+                this.valueContainsAssetUri(execution.metadata, assetUri) ||
+                this.valueContainsAssetUri(fullToolData?.response, assetUri))
+            );
+          })
+          .sort(
+            (left, right) =>
+              new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime()
+          )[0];
+      let offset = 0;
+      let page = await loadProofPage(offset);
+      let proofExecution = findProof(page);
+      while (!proofExecution && page?.sessionContext?.hasOlderToolExecutions) {
+        const nextOffset = page.sessionContext.nextToolExecutionOffset;
+        if (!page.toolExecutions.length || typeof nextOffset !== 'number' || nextOffset <= offset)
+          break;
+        offset = nextOffset;
+        page = await loadProofPage(offset);
+        proofExecution = findProof(page);
+      }
       if (!proofExecution) {
         return {
           proof: null,
