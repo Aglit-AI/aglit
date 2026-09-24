@@ -138,6 +138,27 @@ const CAPTURE_CSS = `
 let captureBrowser: Promise<import('playwright').Browser> | null = null;
 let captureIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
+export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 3_000;
+
+export async function captureApprovalNotificationWithDeadline(
+  capture: () => Promise<string | null>,
+  timeoutMs = APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS
+): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      Promise.resolve()
+        .then(capture)
+        .catch(() => null),
+      new Promise<null>(resolve => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function closeApprovalNotificationCaptureBrowser(): Promise<void> {
   if (captureIdleTimer) clearTimeout(captureIdleTimer);
   captureIdleTimer = null;

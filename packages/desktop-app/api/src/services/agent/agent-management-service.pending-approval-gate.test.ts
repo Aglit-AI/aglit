@@ -19,6 +19,7 @@ if (!(globalThis as any).MessageChannel) {
 import 'reflect-metadata';
 
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
+import { captureApprovalNotificationWithDeadline } from './approval-notification-preview';
 import { PausedToolService, type PendingApprovalEntry } from './paused-tool-service';
 
 const harnessRoots: string[] = [];
@@ -51,6 +52,48 @@ const buildMockResponse = () => {
 };
 
 describe('AgentManagementService pending-approval dependency gate', () => {
+  it('sends redacted text-only approval through the local push path after a stalled capture', async () => {
+    const harness = await createHarness();
+    const service = harness.agentManagementService as any;
+    const send = jest.fn().mockResolvedValue([]);
+    service.pushNotificationService = { sendToolApprovalNotification: send };
+    jest.spyOn(service, 'getCurrentUserAccessToken').mockResolvedValue(null);
+    jest.spyOn(service, 'resolveNotificationAgentName').mockResolvedValue('Agent');
+    jest.spyOn(service, 'resolveNotificationTaskContext').mockResolvedValue({});
+    jest.spyOn(service, 'resolveNotificationSessionScope').mockReturnValue({});
+
+    const startedAt = performance.now();
+    const image = await captureApprovalNotificationWithDeadline(
+      () => new Promise<string | null>(() => {}),
+      60
+    );
+    await service.sendToolApprovalPushNotification(
+      'root-agent',
+      'Agent',
+      'session-1',
+      'approval-1',
+      'Terminal',
+      'Review the command',
+      'Can I run this command?',
+      'Type',
+      undefined,
+      'Sensitive request details redacted',
+      image ?? undefined
+    );
+
+    expect(performance.now() - startedAt).toBeLessThan(500);
+    expect(send).toHaveBeenCalledWith(
+      null,
+      'root-agent',
+      'session-1',
+      'approval-1',
+      expect.objectContaining({
+        toolArgs: 'Sensitive request details redacted',
+        approvalImage: undefined,
+      })
+    );
+  });
+
   it('allows the hidden user composer to queue a follow-up when p1_chat is not model-visible', async () => {
     const harness = await createHarness();
     const service = harness.agentManagementService as any;
@@ -239,10 +282,16 @@ describe('AgentManagementService pending-approval dependency gate', () => {
       'await this.sendToolApprovalPushNotification(',
       registrationIndex
     );
+    const captureIndex = source.indexOf(
+      'const notificationApprovalImage = await captureApprovalNotificationWithDeadline(',
+      registrationIndex
+    );
 
     expect(registrationIndex).toBeGreaterThanOrEqual(0);
     expect(waiterIndex).toBeGreaterThan(registrationIndex);
     expect(cardPublicationIndex).toBeGreaterThan(waiterIndex);
+    expect(captureIndex).toBeGreaterThan(waiterIndex);
+    expect(notificationIndex).toBeGreaterThan(captureIndex);
     expect(notificationIndex).toBeGreaterThan(waiterIndex);
   });
 

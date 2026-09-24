@@ -129,6 +129,7 @@ import {
 } from './approval-image-policy';
 import {
   buildTerminalApprovalNotificationInput,
+  captureApprovalNotificationWithDeadline,
   createApprovalNotificationPreview,
 } from './approval-notification-preview';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
@@ -5619,74 +5620,69 @@ export class AgentManagementService {
           ...streamIdentityHints,
         };
 
-        let notificationPreviewSourceImage = normalizeOptionalString(
-          args.x_aglit_ai_tool_approval_image
-        );
-        if (
-          !notificationPreviewSourceImage &&
-          hasCanonicalVisualContext &&
-          requestSessionId &&
-          sessionPath
-        ) {
-          try {
-            const latestFrame =
-              await this.getLiveStreamController()?.getLatestVisualFrameForIdentity({
-                agentId,
-                sessionId: requestSessionId,
-                streamId: streamIdentityHints.streamId,
-                appId: streamIdentityHints.appId,
-                windowId: streamIdentityHints.windowId,
-                tabId: streamIdentityHints.tabId,
-                tabName: streamIdentityHints.tabName,
-                windowName: streamIdentityHints.windowName,
-              });
-            notificationPreviewSourceImage = await resolveSessionScopedApprovalImage({
-              imageAssetUri: latestFrame?.frame?.path,
-              agentId,
-              sessionId: requestSessionId,
-              sessionPath,
-            });
-          } catch (error) {
-            verboseLog(
-              '⚠️ [AgentManagementService] Could not resolve approval notification frame:',
-              error
-            );
-          }
-        }
-
-        const notificationApprovalImage =
-          requestSessionId && sessionPath
-            ? await createApprovalNotificationPreview({
+        const notificationToolArgs =
+          args.sensitive_text === true
+            ? 'Sensitive request details redacted'
+            : this.formatApprovalNotificationToolArgs(resolvedToolId, argsWithPreview);
+        const captureNotificationApprovalImage = async (): Promise<string | null> => {
+          if (!requestSessionId || !sessionPath) return null;
+          let notificationPreviewSourceImage = normalizeOptionalString(
+            args.x_aglit_ai_tool_approval_image
+          );
+          if (!notificationPreviewSourceImage && hasCanonicalVisualContext) {
+            try {
+              const latestFrame =
+                await this.getLiveStreamController()?.getLatestVisualFrameForIdentity({
+                  agentId,
+                  sessionId: requestSessionId,
+                  streamId: streamIdentityHints.streamId,
+                  appId: streamIdentityHints.appId,
+                  windowId: streamIdentityHints.windowId,
+                  tabId: streamIdentityHints.tabId,
+                  tabName: streamIdentityHints.tabName,
+                  windowName: streamIdentityHints.windowName,
+                });
+              notificationPreviewSourceImage = await resolveSessionScopedApprovalImage({
+                imageAssetUri: latestFrame?.frame?.path,
                 agentId,
                 sessionId: requestSessionId,
                 sessionPath,
-                toolExecutionId: pendingEntry.id,
-                agentName: agentConfig.name || 'Agent',
-                displayName: toolDisplayName,
-                actionLabel: pendingToolActionLabel,
-                approvalRequest,
-                toolReason: normalizedToolReason,
-                toolArgs:
-                  args.sensitive_text === true
-                    ? 'Sensitive request details redacted'
-                    : this.formatApprovalNotificationToolArgs(resolvedToolId, argsWithPreview),
-                targetLabel:
-                  args.sensitive_text === true
-                    ? normalizeOptionalString(streamIdentityHints.windowName)
-                    : (normalizeOptionalString(argsWithPreview.name) ??
-                      normalizeOptionalString(streamIdentityHints.windowName) ??
-                      normalizeOptionalString(argsWithPreview.windowId) ??
-                      normalizeOptionalString(argsWithPreview.deviceId)),
-                terminalPreview: resolvedToolId.trim().toLowerCase().includes('terminal')
-                  ? buildTerminalApprovalNotificationInput({
-                      args: argsWithPreview,
-                      previewPayload: pendingToolPreviewPayload,
-                      sensitiveText: args.sensitive_text === true,
-                    })
-                  : undefined,
-                sourceImageAssetUri: notificationPreviewSourceImage,
-              })
-            : null;
+              });
+            } catch (error) {
+              verboseLog(
+                '⚠️ [AgentManagementService] Could not resolve approval notification frame:',
+                error
+              );
+            }
+          }
+          return createApprovalNotificationPreview({
+            agentId,
+            sessionId: requestSessionId,
+            sessionPath,
+            toolExecutionId: pendingEntry.id,
+            agentName: agentConfig.name || 'Agent',
+            displayName: toolDisplayName,
+            actionLabel: pendingToolActionLabel,
+            approvalRequest,
+            toolReason: normalizedToolReason,
+            toolArgs: notificationToolArgs,
+            targetLabel:
+              args.sensitive_text === true
+                ? normalizeOptionalString(streamIdentityHints.windowName)
+                : (normalizeOptionalString(argsWithPreview.name) ??
+                  normalizeOptionalString(streamIdentityHints.windowName) ??
+                  normalizeOptionalString(argsWithPreview.windowId) ??
+                  normalizeOptionalString(argsWithPreview.deviceId)),
+            terminalPreview: resolvedToolId.trim().toLowerCase().includes('terminal')
+              ? buildTerminalApprovalNotificationInput({
+                  args: argsWithPreview,
+                  previewPayload: pendingToolPreviewPayload,
+                  sensitiveText: args.sensitive_text === true,
+                })
+              : undefined,
+            sourceImageAssetUri: notificationPreviewSourceImage,
+          });
+        };
 
         if (sessionPath) {
           await this.logPendingApproval(
@@ -5810,21 +5806,26 @@ export class AgentManagementService {
               hasDisplayName: !!tool.displayName,
               toolReason: normalizedToolReason,
             });
-            await this.sendToolApprovalPushNotification(
-              agentId,
-              agentConfig.name || 'Agent',
-              requestSessionId,
-              pendingEntry.id,
-              toolDisplayName,
-              normalizedToolReason ?? undefined,
-              approvalRequest,
-              toolPresentation.actionLabel,
-              pendingToolAppIcon,
-              this.formatApprovalNotificationToolArgs(resolvedToolId, args),
-              notificationApprovalImage ??
-                normalizeOptionalString(args.x_aglit_ai_tool_approval_image) ??
-                undefined
+            const notificationApprovalImage = await captureApprovalNotificationWithDeadline(
+              captureNotificationApprovalImage
             );
+            if (
+              this.toolApprovalService.getPendingApproval(pendingEntry.id)?.status === 'pending'
+            ) {
+              await this.sendToolApprovalPushNotification(
+                agentId,
+                agentConfig.name || 'Agent',
+                requestSessionId,
+                pendingEntry.id,
+                toolDisplayName,
+                normalizedToolReason ?? undefined,
+                approvalRequest,
+                toolPresentation.actionLabel,
+                pendingToolAppIcon,
+                notificationToolArgs,
+                notificationApprovalImage ?? undefined
+              );
+            }
           }
         }
 

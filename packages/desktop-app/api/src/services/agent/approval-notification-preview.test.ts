@@ -7,6 +7,7 @@ import sharp from 'sharp';
 
 import {
   buildTerminalApprovalNotificationInput,
+  captureApprovalNotificationWithDeadline,
   closeApprovalNotificationCaptureBrowser,
   createApprovalNotificationPreview,
   renderApprovalNotificationHtml,
@@ -40,6 +41,30 @@ const baseInput = {
 describe('createApprovalNotificationPreview', () => {
   afterAll(async () => {
     await closeApprovalNotificationCaptureBrowser();
+  });
+
+  it('delivers redacted text-only approval promptly when image capture stalls', async () => {
+    const deliver = jest.fn(async (_toolArgs: string, _image: string | undefined) => undefined);
+    const startedAt = performance.now();
+    const image = await captureApprovalNotificationWithDeadline(
+      () => new Promise<string | null>(() => {}),
+      60
+    );
+    await deliver('Sensitive request details redacted', image ?? undefined);
+
+    expect(performance.now() - startedAt).toBeLessThan(500);
+    expect(deliver).toHaveBeenCalledWith('Sensitive request details redacted', undefined);
+  });
+
+  it('keeps a completed image and falls back to text on capture rejection', async () => {
+    await expect(
+      captureApprovalNotificationWithDeadline(async () => '/session-assets/agent/session/image.png')
+    ).resolves.toBe('/session-assets/agent/session/image.png');
+    await expect(
+      captureApprovalNotificationWithDeadline(async () => {
+        throw new Error('Browser unavailable');
+      })
+    ).resolves.toBeNull();
   });
 
   it('redacts sensitive terminal commands and output before capture', () => {

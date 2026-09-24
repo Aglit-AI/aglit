@@ -58,6 +58,8 @@ Native notifications use `<Agent> needs approval (<TASK-ID>)`, keep the approval
 
 The notification image is a headless-browser screenshot of the rendered approval content. Terminal requests reuse the same `TerminalActionTimelinePreview` React body as the chat preview, rather than synthesizing a separate terminal drawing. The screenshot uses a content-sized canvas so multiline commands and available output remain visible; the target and backend-provided reason sit beside the same request metadata. An exact-session proof frame is embedded only after its scoped asset URI passes validation. `sensitive_text` requests omit the command and output from notification media. Image capture is best-effort: failure does not change the persisted approval decision or available Approve/Reject controls.
 
+The pending approval and its waiter are registered before notification image capture. Push delivery waits at most three seconds for the visual frame and screenshot together, then sends redacted text-only approval content when capture fails or misses the deadline. The underlying browser work retains its own launch/content/screenshot deadlines and may finish later without delaying the notification.
+
 Push registration is fail-closed on one verified encryption identity. The mobile app derives the public key from the private key, writes that private key to the notification extension's native key store, reads it back, and verifies the derived key again before registering the public key. A mismatch prevents registration instead of silently producing generic privacy-envelope notifications.
 
 ## Regression coverage
