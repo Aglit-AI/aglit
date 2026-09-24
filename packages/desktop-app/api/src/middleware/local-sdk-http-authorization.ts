@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { REMOTE_ACCESS_API_PREFIX, RUNTIME_API_ROUTE_DEFS, matchRoute } from '@aglit-ai/types';
 
-import { hasValidLocalSdkHttpAuthorization } from '../services/sdk/local-sdk-authorization';
+import { hasValidLocalSdkHttpAuthorization, markAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 
 /** Consolidated deny-by-default boundary for metadata-bearing local SDK HTTP routes. */
 export const requireLocalSdkHttpAuthorization = (
@@ -13,6 +13,7 @@ export const requireLocalSdkHttpAuthorization = (
     res.status(401).json({ error: 'local_sdk_unauthorized' });
     return;
   }
+  markAuthenticatedLocalSdkRequest(req);
   next();
 };
 

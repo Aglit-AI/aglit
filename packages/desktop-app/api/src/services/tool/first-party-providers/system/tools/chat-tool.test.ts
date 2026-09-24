@@ -578,7 +578,7 @@ describe('ChatTool', () => {
         agentId: 'other-agent',
         metadata: { userInitiated: true },
       })
-    ).resolves.toEqual({ author: { kind: 'agent', id: 'other-agent', displayName: 'Maya' } });
+    ).resolves.toEqual({});
   });
 
   it('persists the authenticated human author for a user-initiated follow-up', async () => {
@@ -596,7 +596,7 @@ describe('ChatTool', () => {
   });
 
   it.each(['queue_message', 'send_message'])(
-    '%s delivers the local SDK caller name despite its user-initiated delivery flag',
+    '%s attributes an authenticated local SDK operator separately from the device agent',
     async action => {
       jest.spyOn(chatTool, 'resolveExistingSession').mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
       jest.spyOn(chatTool, 'assertSessionExists').mockReturnValue(TEST_SESSION_PATH);
@@ -607,11 +607,11 @@ describe('ChatTool', () => {
         action, agent_id: 'test-agent', session_id: 'test-session-123',
         message: 'Review the result', resume_inactive_session: false,
         ...(action === 'send_message' ? { completion_mode: 'queued' } : {}),
-      }, { agentId: 'other-agent', sessionId: 'sender-session', metadata: { userInitiated: true } });
+      }, { agentId: 'other-agent', sessionId: 'sender-session', metadata: { userInitiated: true, localSdkOperator: true } });
       expect(result.isError).toBe(false);
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
         'test-session-123',
-        expect.stringContaining('"sender":{"kind":"agent","name":"Maya","role":"agent"}'),
+        expect.stringContaining('"sender":{"kind":"agent","name":"Local SDK operator","role":"operator"}'),
         expect.anything()
       );
     }

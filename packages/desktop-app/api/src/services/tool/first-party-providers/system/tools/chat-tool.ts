@@ -369,8 +369,11 @@ export class ChatTool extends ChatInvocationTool {
       const remoteAuth = context.metadata.remoteAuth as { userEmail?: unknown } | undefined;
       const authenticatedUserAuthor = createAuthenticatedUserAuthor(remoteAuth?.userEmail);
       if (authenticatedUserAuthor) return { author: authenticatedUserAuthor };
-      // Local SDK/UI dispatch may request immediate delivery without carrying a
-      // human principal. That delivery flag must not erase the calling agent.
+      // The receiving device's root-agent persona is not the external operator.
+      if (context.metadata.localSdkOperator === true) {
+        return { author: { kind: 'agent', id: 'local-sdk-operator', displayName: 'Local SDK operator', role: 'operator' } };
+      }
+      return {};
     }
     const sourceAgentId = context?.agentId;
     if (

@@ -1,3 +1,4 @@
+import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { resolveInheritedAgentTools } from './agent-tool-inheritance';
 import { projectTaskAssignmentPresentation } from '../chat/task-assignment-presentation';
 import {
@@ -6511,6 +6512,7 @@ export class AgentManagementService {
             ..._meta,
             // Sender attribution is trusted request-boundary data. Always overwrite any
             // client-supplied metadata so callers cannot impersonate another participant.
+            localSdkOperator: isAuthenticatedLocalSdkRequest(req),
             remoteAuth: authenticatedSenderEmail
               ? { userEmail: authenticatedSenderEmail }
               : undefined,

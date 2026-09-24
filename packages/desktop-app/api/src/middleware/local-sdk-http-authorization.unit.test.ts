@@ -4,6 +4,7 @@ import path from 'path';
 import request from 'supertest';
 import express from 'express';
 
+import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { runtimeApiAuthorization } from './local-sdk-http-authorization';
 
 describe('requireLocalSdkHttpAuthorization', () => {
@@ -38,7 +39,7 @@ describe('requireLocalSdkHttpAuthorization', () => {
     const app = express();
     app.use(runtimeApiAuthorization);
     const handler = (_req: express.Request, res: express.Response) => {
-      onAuthorized();
+      onAuthorized(isAuthenticatedLocalSdkRequest(_req));
       res.json({ success: true });
     };
     app.get('/system/deploy/drain-status', handler);
@@ -85,6 +86,8 @@ describe('requireLocalSdkHttpAuthorization', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ success: true });
     expect(onAuthorized).toHaveBeenCalledTimes(1);
+    expect(onAuthorized).toHaveBeenCalledWith(true);
+    expect(isAuthenticatedLocalSdkRequest({ localSdkOperator: true })).toBe(false);
   });
 
   it('fails closed when the credential file is unreadable or invalid', async () => {

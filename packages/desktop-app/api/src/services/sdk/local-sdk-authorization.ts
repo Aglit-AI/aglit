@@ -3,6 +3,14 @@ import fs from 'fs';
 import type { IncomingHttpHeaders } from 'http';
 import { resolveLocalSdkConfigPath as resolveSdkConfigPath } from '@aglit-ai/sdk';
 
+// Request objects are marked only by the credential-validating middleware.
+const authenticatedRequests = new WeakSet<object>();
+export const markAuthenticatedLocalSdkRequest = (request: object): void => {
+  authenticatedRequests.add(request);
+};
+export const isAuthenticatedLocalSdkRequest = (request: object): boolean =>
+  authenticatedRequests.has(request);
+
 export const LOCAL_SDK_HTTP_AUTHORIZATION_HEADER = 'x-aglit-sdk-authorization';
 
 export const resolveLocalSdkConfigPath = (): string =>
