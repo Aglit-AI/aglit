@@ -250,11 +250,14 @@ it('constructs current team return scope without historical parent bindings', as
         employee_id: 'manager',
         task_id: 'task-a',
         target_session_id: 'manager-chat',
-        source_path: '/outside/proof.png',
+        source_path: '/test/sessions/a-chat/proof.png',
       },
       { agentId: 'a-agent', sessionId: 'a-chat', id: 'execution' } as any
     )
-  ).rejects.toThrow('inside their own task session');
+  ).resolves.toMatchObject({
+    sourcePath: '/test/sessions/a-chat/proof.png',
+    manifestScope: expect.not.objectContaining({ sourceAssetPath: expect.anything() }),
+  });
 });
 it('rejects omitted employee run or recipient task and invalid identifier fields', () => {
   expect(() => parseEmployeeFileTransferManifest({ ...base, sourceRunId: undefined })).toThrow();

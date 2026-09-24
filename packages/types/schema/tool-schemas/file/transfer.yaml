@@ -23,7 +23,7 @@ $defs:
         description: Existing receiving employee task session or manager inbox. The receiver verifies agent, workspace, device, and exact employee task/run ownership; it never creates a session.
       source_path:
         type: string
-        description: Absolute regular-file path on the current employee computer. Bytes stream directly without model or tool-log encoding.
+        description: Existing absolute regular-file path on this computer, copied verbatim from the file, terminal, or capture result. Any readable local file may be sent; no session-directory relocation is needed, and managers and teammates use the same rule. Do not reconstruct a path or pass a session-asset URL. Bytes stream directly without model or tool-log encoding.
       asset_name:
         type: string
         maxLength: 160

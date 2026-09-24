@@ -159,8 +159,8 @@ export async function resolveEmployeeTransferSource(
   const inSourceSession = Boolean(
     relative && !relative.startsWith('..') && !path.isAbsolute(relative)
   );
-  if (!fromManager && !inSourceSession)
-    throw new Error('Employees can transfer only artifacts inside their own task session');
+  // Team authentication governs delivery. All teammates may send an existing local
+  // file; the session-relative path below is optional provenance, not a source gate.
   return {
     storage,
     sourcePath,
