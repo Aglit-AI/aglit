@@ -2700,8 +2700,8 @@ requires_openai_auth = false
       if (-not $probeStarted) { throw "Unable to start $Context readiness probe" }
       $probeOutput = $probe.StandardOutput.ReadToEndAsync()
       $probeError = $probe.StandardError.ReadToEndAsync()
-      if (-not $probe.WaitForExit(20000)) {
-        throw "$Context readiness exceeded its 20-second process limit"
+      if (-not $probe.WaitForExit(60000)) {
+        throw "$Context readiness exceeded its 60-second process limit"
       }
       if (-not $probeOutput.Wait(5000) -or -not $probeError.Wait(5000)) {
         throw "$Context readiness output did not close after the probe exited"

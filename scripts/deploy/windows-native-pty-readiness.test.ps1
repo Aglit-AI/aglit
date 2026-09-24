@@ -32,7 +32,7 @@ try {
   Set-Content -LiteralPath (Join-Path $modules 'node-pty\lib\index.js') -Value 'while (true) {}' -Encoding ASCII
   $watchdogRejected = $false
   try { Assert-ManagedWindowsNativePtyReadiness -RuntimeRoot $runtime -NodeModulesRoot $modules } catch {
-    $watchdogRejected = $_.Exception.Message -like '*20-second process limit*'
+    $watchdogRejected = $_.Exception.Message -like '*60-second process limit*'
   }
   if (-not $watchdogRejected) { throw 'Hung staged package did not hit the process watchdog' }
   $ownedProcesses = @(Get-CimInstance Win32_Process | Where-Object {
