@@ -96,6 +96,7 @@ const resolveTaskIdFromTaskSessionId = (sessionId: string): string | undefined =
 
 import { perfLog } from '../../utils/perf-log';
 import { buildProviderInvocationPrompt } from './provider-invocation-prompt';
+import { takeProviderFollowUps } from './provider-follow-up-delivery';
 import type {
   AgentConfig,
   AglitRouteTarget,
@@ -5748,7 +5749,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const rawUserQuery = voiceMode
         ? `(This is a voice transcription and may be misheard. Please use common sense to assess what the actual phrase/spelling was, e.g., "Aglett" â†’ "Aglit".)\n\n${String(query)}`
         : String(query);
-      const userQuery = attributeHumanMessage(rawUserQuery);
+      let userQuery = attributeHumanMessage(rawUserQuery);
       // Effective prompt: user query plus conversation/attachment context.
       // Codex gets developer_instructions separately. Grok uses AGENTS.md /
       // --system-prompt-override.
@@ -5881,6 +5882,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       let releaseInvocationLaunchClaim = (): void => {};
+      let followUpDelivery: ReturnType<typeof takeProviderFollowUps> | undefined;
       await new Promise<void>(resolve => {
         const invocationStartedAt = performance.now();
         let firstOutputReceived = false;
@@ -6151,6 +6153,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             { persist: false } // Don't persist until we have the full entry with process details
           );
         }
+
+        // Only the registered launch owner may drain the mailbox. A recovered native thread
+        // can answer without calling any tools, so tool-result delivery alone can strand input.
+        followUpDelivery = takeProviderFollowUps(pendingUserMessageService, actualSessionId);
+        userQuery = followUpDelivery.appendTo(userQuery);
 
         let launchClaimReleased = false;
         releaseInvocationLaunchClaim = (): void => {
@@ -7211,6 +7218,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   signal == null &&
                   !providerEventPayload &&
                   !aglitDeferredProviderEvent;
+                if (success) followUpDelivery?.accept();
 
                 const providerAlreadyHandedOff =
                   observedProviderSessionFinalized ||
@@ -7840,7 +7848,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         };
 
         startInvocationAttempt(0);
-      }).finally(() => releaseInvocationLaunchClaim());
+      }).finally(() => {
+        try {
+          followUpDelivery?.restoreIfUnaccepted();
+        } finally {
+          releaseInvocationLaunchClaim();
+        }
+      });
     } catch (error) {
       console.error('âŒ [ProviderInvocationRouter] Handler error:', error);
 

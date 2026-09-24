@@ -219,6 +219,21 @@ export class DurablePendingUserMessageStore {
     return null;
   }
 
+  /** Return an unaccepted provider batch to the mailbox, preserving its identity and order. */
+  restoreEntries(sessionId: string, entries: PendingUserMessageEntry[]): void {
+    if (!this.enabled) return;
+    for (const entry of entries) {
+      if (entry.idempotencyKey) {
+        try {
+          fs.unlinkSync(this.deliveredMarkerPath(sessionId, entry.idempotencyKey));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+      }
+      this.queue(sessionId, entry);
+    }
+  }
+
   consumeAll(sessionId: string): PendingUserMessageEntry[] {
     const entries: PendingUserMessageEntry[] = [];
     let entry: PendingUserMessageEntry | null;
@@ -582,6 +597,21 @@ export class PendingUserMessageService {
       }
     }
     return queued;
+  }
+
+  /** Restore a launch batch when no successful model turn accepted it. */
+  restoreEntries(sessionId: string, entries: PendingUserMessageEntry[]): void {
+    for (const entry of entries) {
+      if (entry.idempotencyKey) {
+        this.deliveredIdempotencyKeys.get(sessionId)?.delete(entry.idempotencyKey);
+      }
+    }
+    if (this.durableStore.enabled) {
+      this.durableStore.restoreEntries(sessionId, entries);
+      return;
+    }
+    const pending = this.pendingMessages.get(sessionId) ?? [];
+    this.pendingMessages.set(sessionId, [...entries, ...pending]);
   }
 
   /**
