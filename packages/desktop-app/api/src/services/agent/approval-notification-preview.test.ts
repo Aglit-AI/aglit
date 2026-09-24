@@ -43,6 +43,34 @@ describe('createApprovalNotificationPreview', () => {
     await closeApprovalNotificationCaptureBrowser();
   });
 
+  it('returns a real approval image before the notification deadline from cold and warm browsers', async () => {
+    const sessionPath = makeSessionPath('deadline-terminal');
+    try {
+      for (const state of ['cold', 'warm']) {
+        if (state === 'cold') await closeApprovalNotificationCaptureBrowser();
+        const startedAt = performance.now();
+        const image = await captureApprovalNotificationWithDeadline(() =>
+          createApprovalNotificationPreview({
+            ...baseInput,
+            sessionPath,
+            toolExecutionId: state,
+            terminalPreview: { action: 'type', command: 'printf "approval ready\\n"' },
+          })
+        );
+        const elapsedMs = Math.round(performance.now() - startedAt);
+        console.info(`Approval notification ${state}: ${elapsedMs}ms; image=${image ?? 'none'}`);
+        expect(image).toContain(`/approval-notifications/approval-${state}.png`);
+        expect(elapsedMs).toBeLessThan(3_000);
+        expect(
+          fs.existsSync(path.join(sessionPath, 'approval-notifications', `approval-${state}.png`))
+        ).toBe(true);
+      }
+    } finally {
+      await closeApprovalNotificationCaptureBrowser();
+      cleanSessionPath(sessionPath);
+    }
+  }, 30_000);
+
   it('delivers redacted text-only approval promptly when image capture stalls', async () => {
     const deliver = jest.fn(async (_toolArgs: string, _image: string | undefined) => undefined);
     const startedAt = performance.now();
