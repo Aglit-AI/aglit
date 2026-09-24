@@ -169,6 +169,8 @@ describe('createApprovalNotificationPreview', () => {
         <text x="32" y="175" font-family="Arial" font-size="19" fill="#334155">Status: Ready to submit</text>
         <rect x="32" y="225" width="195" height="56" rx="12" fill="#2563eb"/>
         <text x="55" y="260" font-family="Arial" font-size="19" fill="#fff">Submit application</text>
+        <rect x="32" y="305" width="440" height="65" fill="#ff00ff"/>
+        <text x="45" y="347" font-family="Arial" font-size="23" fill="#000">SECRET FRAME</text>
       </svg>`)
       )
         .png()
@@ -201,6 +203,19 @@ describe('createApprovalNotificationPreview', () => {
       expect(blue.reduce((sum, value) => sum + value, 0) / blue.length).toBeGreaterThan(
         red.reduce((sum, value) => sum + value, 0) / red.length + 25
       );
+      const countSecretPixels = async (filePath: string): Promise<number> => {
+        const { data: pixels, info: image } = await sharp(filePath)
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        let count = 0;
+        for (let index = 0; index < pixels.length; index += image.channels) {
+          if (pixels[index] > 220 && pixels[index + 1] < 60 && pixels[index + 2] > 180) {
+            count += 1;
+          }
+        }
+        return count;
+      };
+      expect(await countSecretPixels(outputPath)).toBeGreaterThan(1_000);
 
       const sensitiveUri = await createApprovalNotificationPreview({
         ...baseInput,
@@ -223,6 +238,11 @@ describe('createApprovalNotificationPreview', () => {
       ).metadata();
       expect(sensitiveMetadata.width).toBe(1200);
       expect(sensitiveMetadata.height).toBeLessThan(metadata.height! - 300);
+      expect(
+        await countSecretPixels(
+          path.join(sessionPath, 'approval-notifications', 'approval-sensitive-tool.png')
+        )
+      ).toBe(0);
     } finally {
       cleanSessionPath(sessionPath);
     }

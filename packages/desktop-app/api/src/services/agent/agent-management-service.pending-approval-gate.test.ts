@@ -5,6 +5,10 @@ import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import * as fs from 'node:fs';
 import { EventEmitter } from 'node:events';
+import path from 'node:path';
+
+import sharp from 'sharp';
+import { container } from 'tsyringe';
 
 if (!(globalThis as any).ReadableStream) {
   (globalThis as any).ReadableStream = ReadableStream;
@@ -20,7 +24,9 @@ import 'reflect-metadata';
 
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 import { captureApprovalNotificationWithDeadline } from './approval-notification-preview';
+import * as approvalImagePolicy from './approval-image-policy';
 import { PausedToolService, type PendingApprovalEntry } from './paused-tool-service';
+import { TaskService } from '../task/task-service';
 
 const harnessRoots: string[] = [];
 const createHarness = async () => {
@@ -295,15 +301,108 @@ describe('AgentManagementService pending-approval dependency gate', () => {
     expect(notificationIndex).toBeGreaterThan(waiterIndex);
   });
 
-  it('excludes sensitive explicit images and live frames before approval notification capture', () => {
-    const source = fs.readFileSync(require.resolve('./agent-management-service'), 'utf8');
-    expect(source).toMatch(
-      /!isSensitiveApproval\s*&&\s*normalizeOptionalString\(args\.x_aglit_ai_tool_approval_image\)/
+  it('does not resolve explicit or live source frames for a sensitive approval', async () => {
+    const harness = await createHarness();
+    const service = harness.agentManagementService as any;
+    const approvals = service.toolApprovalService as PausedToolService;
+    const resolveDependency = container.resolve.bind(container);
+    jest
+      .spyOn(container, 'resolve')
+      .mockImplementation((token: any) =>
+        token === TaskService
+          ? ({ applyChatSessionTaskLifecycleEvent: jest.fn().mockResolvedValue(undefined) } as any)
+          : resolveDependency(token)
+      );
+    const sessionId = 'sensitive-browser-approval';
+    const sessionPath = harness.storage.getFullFilePath(
+      ['agents', 'root-agent', 'sessions', sessionId],
+      { ensureDirectory: true }
     );
-    expect(source).toMatch(
-      /!isSensitiveApproval\s*&&\s*!notificationPreviewSourceImage\s*&&\s*hasCanonicalVisualContext/
-    );
-    expect(source).toContain('sensitiveText: isSensitiveApproval');
+    const framePath = path.join(sessionPath, 'live-streams', 'browser', 'secret.png');
+    fs.mkdirSync(path.dirname(framePath), { recursive: true });
+    await sharp({
+      create: { width: 480, height: 320, channels: 3, background: '#ff00ff' },
+    })
+      .png()
+      .toFile(framePath);
+    const frameUri = `/session-assets/root-agent/${sessionId}/live-streams/browser/secret.png`;
+    const resolveImage = jest.spyOn(approvalImagePolicy, 'resolveSessionScopedApprovalImage');
+    const latestFrame = jest.fn().mockResolvedValue({ frame: { path: frameUri } });
+    jest.spyOn(service, 'resolvePendingApprovalStreamIdentity').mockResolvedValue({
+      streamId: 'browser-test-stream',
+      tabId: '42',
+      windowName: 'Test browser',
+    });
+    jest.spyOn(service, 'getLiveStreamController').mockReturnValue({
+      getLatestVisualFrameForIdentity: latestFrame,
+    });
+    const send = jest
+      .spyOn(service, 'sendToolApprovalPushNotification')
+      .mockResolvedValue(undefined);
+    const req: any = {
+      params: { agentId: 'root-agent' },
+      body: {
+        id: 'rpc-sensitive-approval',
+        params: {
+          name: 'p1_browser',
+          arguments: {
+            action: 'click',
+            tabId: 42,
+            selector: '#submit',
+            sensitive_text: true,
+            x_aglit_ai_tool_approval_image: frameUri,
+            x_aglit_ai_tool_reason: 'Review the submission',
+            x_aglit_ai_risk_score: 90,
+            x_aglit_ai_approval_request: 'Can I submit this form?',
+          },
+        },
+        _meta: { sessionId, useDesktopApprovals: true, source: 'mcp_stdio' },
+      },
+      headers: {},
+      get: jest.fn().mockReturnValue(undefined),
+    };
+    const { res, state } = buildMockResponse();
+    const pending = service.executeAgentTool(req, res);
+    try {
+      for (let attempt = 0; attempt < 80 && send.mock.calls.length === 0; attempt += 1) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      const entry = approvals.listPendingApprovalsForSession(sessionId)[0];
+      expect(entry).toBeDefined();
+      expect(state.payload).toBeUndefined();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(entry.approvalImage).toBeUndefined();
+      expect(resolveImage).not.toHaveBeenCalled();
+      expect(latestFrame).not.toHaveBeenCalled();
+      expect(send).toHaveBeenCalled();
+      const notificationImage = send.mock.calls[0]?.at(-1) as string | undefined;
+      if (notificationImage) {
+        expect(notificationImage).toContain('/approval-notifications/');
+        const imagePath = path.join(
+          sessionPath,
+          'approval-notifications',
+          path.basename(notificationImage)
+        );
+        const { data, info } = await sharp(imagePath).raw().toBuffer({ resolveWithObject: true });
+        let magentaPixels = 0;
+        for (let index = 0; index < data.length; index += info.channels) {
+          if (data[index] > 220 && data[index + 1] < 60 && data[index + 2] > 180) {
+            magentaPixels += 1;
+          }
+        }
+        expect(magentaPixels).toBe(0);
+      }
+    } finally {
+      const entry = approvals.listPendingApprovalsForSession(sessionId)[0];
+      if (entry) approvals.resolvePendingApproval(entry.id, { status: 'rejected' });
+      await Promise.race([
+        pending,
+        new Promise((_resolve, reject) =>
+          setTimeout(() => reject(new Error('Sensitive approval did not settle')), 2_000)
+        ),
+      ]);
+    }
+    expect(state.payload?.error).toBeUndefined();
   });
 
   it.each(['response-close', 'request-aborted'])(

@@ -5492,14 +5492,21 @@ export class AgentManagementService {
           windowId: streamIdentityHints.windowId,
           tabId: streamIdentityHints.tabId,
         });
-        const approvalImage = await resolveSessionScopedApprovalImage({
-          imageAssetUri: args.x_aglit_ai_tool_approval_image,
-          agentId,
-          sessionId: requestSessionId,
-          sessionPath,
-        });
+        const approvalImage =
+          args.sensitive_text === true
+            ? null
+            : await resolveSessionScopedApprovalImage({
+                imageAssetUri: args.x_aglit_ai_tool_approval_image,
+                agentId,
+                sessionId: requestSessionId,
+                sessionPath,
+              });
         const providedApprovalImage = normalizeOptionalString(args.x_aglit_ai_tool_approval_image);
-        if (!approvalImage && (providedApprovalImage || !hasCanonicalVisualContext)) {
+        if (
+          !approvalImage &&
+          args.sensitive_text !== true &&
+          (providedApprovalImage || !hasCanonicalVisualContext)
+        ) {
           console.warn(
             providedApprovalImage
               ? '⚠️ [AgentManagementService] Ignoring invalid optional approval image'
