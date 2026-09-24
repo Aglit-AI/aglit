@@ -1764,7 +1764,7 @@ describe('CodexAdapter prepareSession', () => {
     }
   );
 
-  it('streams assistant messages without a phase as thoughts and uses them as clean-exit fallback', () => {
+  it('keeps unphased public blocker reports visible without finalizing the session', () => {
     const adapter = new CodexAdapter();
     const safeWrite = jest.fn();
     const logAssistantMessage = jest.fn();
@@ -1789,25 +1789,28 @@ describe('CodexAdapter prepareSession', () => {
         type: 'item.completed',
         item: {
           type: 'agent_message',
-          text: 'The Berlin Wall fell in 1989.',
+          text: 'Implementation is blocked: the local app is unreachable.',
         },
       },
       context
     );
 
-    expect(logAssistantMessage).toHaveBeenCalledWith('The Berlin Wall fell in 1989.', {
-      metadata: {
-        messageType: 'thought',
-        providerItemType: 'agent_message',
-      },
-    });
+    expect(logAssistantMessage).toHaveBeenCalledWith(
+      'Implementation is blocked: the local app is unreachable.',
+      {
+        metadata: {
+          messageType: 'message',
+          providerItemType: 'agent_message',
+        },
+      }
+    );
     expect(safeWrite).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'message_added',
         message: expect.objectContaining({
           role: 'assistant',
-          content: 'The Berlin Wall fell in 1989.',
-          messageType: 'thought',
+          content: 'Implementation is blocked: the local app is unreachable.',
+          messageType: 'message',
         }),
       })
     );
@@ -1818,12 +1821,12 @@ describe('CodexAdapter prepareSession', () => {
     );
     expect(verboseLog).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Streamed assistant text item without final phase as thought; not treating it as final.'
+        'Streamed public assistant text without final phase; completion still requires its normal gates.'
       ),
       expect.any(Object)
     );
     expect(adapter.handleProcessExit(context)).toEqual({
-      assistantResponse: 'The Berlin Wall fell in 1989.',
+      assistantResponse: 'Implementation is blocked: the local app is unreachable.',
     });
   });
 

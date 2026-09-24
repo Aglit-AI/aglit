@@ -2196,7 +2196,7 @@ class CodexInvocationRuntime {
             this.lastAssistantMessageText = item.text;
             logAssistantMessage(item.text, {
               metadata: {
-                messageType: 'thought',
+                messageType: 'message',
                 providerItemType: normalizedItemType || rawItemType || 'agent_message',
               },
             });
@@ -2206,14 +2206,14 @@ class CodexInvocationRuntime {
                 role: 'assistant',
                 content: item.text,
                 timestamp: new Date(),
-                messageType: 'thought',
+                messageType: 'message',
                 metadata: {
                   providerItemType: normalizedItemType || rawItemType || 'agent_message',
                 },
               },
             });
             this.context.verboseLog(
-              'ℹ️ [CodexAdapter] Streamed assistant text item without final phase as thought; not treating it as final.',
+              'ℹ️ [CodexAdapter] Streamed public assistant text without final phase; completion still requires its normal gates.',
               {
                 preview: item.text.slice(0, 160),
               }

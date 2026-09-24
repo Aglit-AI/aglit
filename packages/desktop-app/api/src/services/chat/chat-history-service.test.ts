@@ -18,7 +18,10 @@ testGlobals.structuredClone ??= (value: unknown) => deserialize(serialize(value)
 
 const createService = async (
   tmpRoot: string,
-  liveStreamControllerOverride?: { getStreamState: (agentId: string, sessionId: string) => any },
+  liveStreamControllerOverride?: {
+    getStreamState?: (agentId: string, sessionId: string) => any;
+    getStreamStateAsync?: (agentId: string, sessionId: string) => Promise<any>;
+  },
   taskServiceOverride?: {
     syncChatSessionTaskMetadata?: jest.Mock;
     applyChatSessionTaskLifecycleEvent?: jest.Mock;
@@ -1140,7 +1143,9 @@ describe('ChatHistoryService', () => {
     const service = await createService(tmpRoot);
     const result = await service.getRecentConversations({ agentId, limit: 10 });
     const conversation = result.conversations.find(item => item.id === sessionId);
-    expect(conversation?.sessionContext?.firstUserMessage).toBe('Fix desktop stream flicker');
+    expect(
+      (conversation?.sessionContext as { firstUserMessage?: string } | undefined)?.firstUserMessage
+    ).toBe('Fix desktop stream flicker');
     expect(conversation?.sessionContext?.hiddenUntilUserMessage).not.toBe(true);
     expect(conversation?.sessionContext?.awaitingUserMessage).toBe(true);
     fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -1354,6 +1359,55 @@ describe('ChatHistoryService', () => {
     );
     expect(result.conversations[0]?.sessionContext?.recentPreviewLatestKind).toBe(
       'respond_to_user'
+    );
+  });
+
+  it('shows a persisted public blocker report in paged task history and the latest status preview', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'workspace-agent';
+    const sessionId = 'session-public-blocker';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({
+        agentId,
+        providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+      })
+    );
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Implement the feature.',
+      timestamp: '2026-09-24T00:00:00.000Z',
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'Starting implementation.',
+      timestamp: '2026-09-24T00:00:01.000Z',
+      metadata: { messageType: 'message' },
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'Blocked: local app is unreachable.',
+      timestamp: '2026-09-24T00:00:02.000Z',
+      metadata: { provider: 'codex', messageType: 'thought', providerItemType: 'agent_message' },
+    });
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId, {
+      includeMessages: true,
+      messageLimit: 5,
+      messageOffset: 0,
+    });
+    expect(conversation?.messages.at(-1)).toMatchObject({
+      content: 'Blocked: local app is unreachable.',
+      messageType: 'message',
+    });
+    const recent = await service.getRecentConversations({ agentId, limit: 10 });
+    expect(recent.conversations[0]?.sessionContext?.recentPreviewLatestMessage).toBe(
+      'Blocked: local app is unreachable.'
     );
   });
 
@@ -2021,7 +2075,9 @@ describe('ChatHistoryService', () => {
     expect(conversation!.agentId).toBe(agentId);
     expect(conversation!.title).toBe('Original explicit title');
     expect(conversation!.sessionContext?.titleSource).toBe('explicit');
-    expect(conversation!.sessionContext?.firstUserMessage).toBe('Original user request');
+    expect(
+      (conversation!.sessionContext as { firstUserMessage?: string } | undefined)?.firstUserMessage
+    ).toBe('Original user request');
   });
 
   it('does not use continuation follow-up text as the recents title', async () => {

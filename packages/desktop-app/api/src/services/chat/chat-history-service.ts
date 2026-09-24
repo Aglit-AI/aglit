@@ -1,3 +1,4 @@
+import { providerMessageType } from './provider-message-type';
 import { readTaskAssignmentPresentation } from './task-assignment-presentation';
 import {
   canProjectHiddenTaskLaunch,
@@ -4541,7 +4542,7 @@ ${toolsList}
           ? (entry.metadata as Record<string, unknown>)
           : {};
       const metadataMessageType =
-        typeof metadata.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
+        providerMessageType(entry.role, metadata)?.trim().toLowerCase() ?? '';
       if (metadataMessageType === 'thought' || metadata.isReasoning === true) {
         return false;
       }
@@ -4746,7 +4747,7 @@ ${toolsList}
           });
         }
         // Extract messageType from metadata ('thought' or 'message')
-        const messageType = entry.metadata?.messageType as 'thought' | 'message' | undefined;
+        const messageType = providerMessageType(entry.role, entry.metadata);
         // Preserve metadata for user action messages (terminal typing, desktop interactions, etc.)
         const preservedMetadata =
           this.normalizeFollowUpSuggestionsMetadata(
@@ -5614,8 +5615,7 @@ ${toolsList}
               entry.metadata && typeof entry.metadata === 'object'
                 ? (entry.metadata as Record<string, unknown>)
                 : undefined;
-            const messageType =
-              typeof metadata?.messageType === 'string' ? metadata.messageType.trim() : '';
+            const messageType = providerMessageType(entry.role, metadata)?.trim() ?? '';
             const normalizedMessageType = messageType.toLowerCase();
             const isThought = normalizedMessageType === 'thought';
             const candidate: LightweightPreviewCandidate = {
