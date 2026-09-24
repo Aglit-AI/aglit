@@ -92,16 +92,15 @@ describe('appendTodoProgressHint', () => {
     expect(appendTodoProgressHint(undefined, 0.9, 0.9, 0.19)).toBe(
       `${TODO_PROGRESS_HINT}\n\n${REAL_E2E_COMPLETION_GATE_HINT}\n\n${PROOF_QUALITY_HINT}`
     );
-    expect(PROOF_QUALITY_HINT).toMatch(/black, blank, stale, ambiguous, or unrelated/i);
-    expect(PROOF_QUALITY_HINT).toContain('do not use a random terminal snapshot as primary proof');
-    expect(PROOF_QUALITY_HINT).toContain('fresh screenshot, live frame, or video');
-    expect(PROOF_QUALITY_HINT).toContain('inspect the exact primary proof asset');
-    expect(PROOF_QUALITY_HINT).toContain('notification and Tasks-page preview');
-    expect(PROOF_QUALITY_HINT).toContain('prominent, unobscured, and readable when reduced');
-    expect(PROOF_QUALITY_HINT).toContain('Video proof automatically gets a frame thumbnail');
-    expect(PROOF_QUALITY_HINT).toContain('proof.thumbnailAssetUri');
+    expect(PROOF_QUALITY_HINT).toContain('capture and inspect a fresh screenshot/video');
+    expect(PROOF_QUALITY_HINT).toContain('proof.filePath with the exact absolute path');
+    expect(PROOF_QUALITY_HINT).toContain('notification preview');
+    expect(PROOF_QUALITY_HINT).toContain('Show the actual image in the user-facing completion reply');
+    expect(PROOF_QUALITY_HINT).toContain('Keep visual verification pending if capture or attachment fails');
+    expect(PROOF_QUALITY_HINT).toContain('terminal screenshot');
     expect(PROOF_QUALITY_HINT).toContain('proof.boundingBox');
     expect(PROOF_QUALITY_HINT).toContain('proof.assetUri');
+    expect(PROOF_QUALITY_HINT).not.toContain('Completion calls require the exact agent/session-scoped proof.assetUri');
   });
 
   it('always appends proof guidance outside the randomized reminder branches', () => {
