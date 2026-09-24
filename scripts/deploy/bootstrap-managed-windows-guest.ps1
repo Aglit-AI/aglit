@@ -660,7 +660,11 @@ if ($DevelopmentToolchainOnly) {
             '$env:MODEL_WORKER_BASE_URL = $null',
             '$env:AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE = ''managed-device''',
             ('$env:AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID = ' + (Quote-CandidatePowerShell $candidateDeviceId)),
-            ('& ' + (Quote-CandidatePowerShell $node) + ' ' + (Quote-CandidatePowerShell $signer) + ' >> ' + (Quote-CandidatePowerShell (Join-Path $toolsRoot 'candidate-model-proxy.log')) + ' 2>&1')
+            # Windows PowerShell promotes native stderr to ErrorRecord. Node warnings must
+            # not terminate the shared signer; its exit code remains the task result.
+            '$ErrorActionPreference = ''Continue''',
+            ('& ' + (Quote-CandidatePowerShell $node) + ' ' + (Quote-CandidatePowerShell $signer) + ' >> ' + (Quote-CandidatePowerShell (Join-Path $toolsRoot 'candidate-model-proxy.log')) + ' 2>&1'),
+            'exit $LASTEXITCODE'
           ) | Set-Content -LiteralPath $signerLaunch -Encoding UTF8
           $signerAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -File "' + $signerLaunch + '"')
           Register-ScheduledTask -TaskName 'AglitCandidateModelProxy' -Action $signerAction -Principal $principal -Settings $taskSettings -Force | Out-Null
