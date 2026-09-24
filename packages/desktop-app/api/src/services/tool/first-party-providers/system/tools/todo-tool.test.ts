@@ -312,13 +312,22 @@ describe('TodoTool', () => {
     expect(chatHistoryService.getConversationById).not.toHaveBeenCalled();
   });
 
-  it.each(['reviewed', 'not-viewed', 'changed'])(
+  it.each(['reviewed', 'not-viewed', 'changed', 'image-no-record', 'missing'])(
     'handles absolute file evidence: %s',
     async scenario => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-file-todo-'));
       const sessionPath = path.join(root, 'session');
-      const source = path.join(root, 'receipt-summary.txt');
-      fs.writeFileSync(source, 'Verified attachment retries: one message, one file.\n');
+      const image = scenario === 'image-no-record';
+      const source = path.join(root, image ? 'preview.png' : 'test-output.txt');
+      if (image) {
+        await sharp({ create: { width: 80, height: 40, channels: 3, background: '#e5efff' } })
+          .png()
+          .toFile(source);
+      } else {
+        fs.writeFileSync(source, 'Verified attachment retries: one message, one file.\n');
+      }
+      const originalBytes = fs.readFileSync(source);
+      if (scenario === 'missing') fs.unlinkSync(source);
       const reviewedAt = Date.now() + 1000;
       if (scenario === 'changed')
         fs.utimesSync(source, new Date(reviewedAt + 1000), new Date(reviewedAt + 1000));
@@ -370,17 +379,20 @@ describe('TodoTool', () => {
           } as any,
           { agentId: 'agent-test', sessionId: 'session-test', id: 'complete-file' } as any
         );
-        if (scenario !== 'reviewed') {
+        if (scenario === 'missing') {
           expect(result.isError).toBe(true);
           expect(todoService.markTodoDone).not.toHaveBeenCalled();
+          expect(history.getConversationById).not.toHaveBeenCalled();
           expect(notify).not.toHaveBeenCalled();
           return;
         }
         expect(result.isError).not.toBe(true);
         const proof = todoService.markTodoDone.mock.calls[0][3];
-        expect(proof.toolName).toBe('file_review');
+        expect(proof.toolName).toBe(image ? 'visual_proof' : 'file_review');
         expect(proof.description).toContain(source);
-        expect(proof.thumbnailAssetUri).toMatch(/non-image-proof-.*\.png$/);
+        expect(proof.thumbnailAssetUri).toMatch(
+          image ? /preview\.png$/ : /non-image-proof-.*\.png$/
+        );
         const localAsset = path.join(
           sessionPath,
           decodeURIComponent(proof.assetUri.split('/session-test/')[1])
@@ -390,6 +402,9 @@ describe('TodoTool', () => {
           expect.objectContaining({ assetUri: proof.assetUri, imageUrl: proof.thumbnailAssetUri })
         );
         expect(reviewer).not.toHaveBeenCalled();
+        expect(history.getConversationById).not.toHaveBeenCalled();
+        fs.writeFileSync(source, 'Changed after attachment');
+        expect(fs.readFileSync(localAsset)).toEqual(originalBytes);
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
       }

@@ -105,7 +105,7 @@ $defs:
           filePath:
             type: string
             minLength: 1
-            description: Preferred evidence input. Exact absolute path of an existing file inspected with p1_file action view in this session. A stable copy and iPhone notification preview are saved automatically. For UI outcomes, inspect a screenshot of the finished UI. Supply filePath or assetUri, not both.
+            description: Preferred evidence input. Exact absolute path of an existing file you inspected. No session relocation or tool-history receipt is required. A stable copy and iPhone notification preview are saved automatically. For UI outcomes, inspect a screenshot of the finished UI. Supply filePath or assetUri, not both.
           assetUri:
             type: string
             minLength: 1

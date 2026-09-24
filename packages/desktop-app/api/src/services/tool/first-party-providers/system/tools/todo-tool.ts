@@ -484,7 +484,7 @@ export class TodoTool extends BaseTool {
       }
 
       const proofVerification =
-        proof.proof && proof.proof.toolName !== 'file_review'
+        !proofFilePath && proof.proof && proof.proof.toolName !== 'file_review'
           ? await this.notifyProofBackedTodoCompleted(
               agentId,
               sessionId,
@@ -964,113 +964,108 @@ export class TodoTool extends BaseTool {
             'The proof asset is missing or outside this session.',
         };
       }
-      const allTodos =
-        typeof this.todoService.list === 'function'
-          ? await this.todoService.list(agentId, sessionId)
-          : [];
-      const reusedBy = allTodos.find(
-        item => !filePath && item.status === 'completed' && item.proof?.assetUri === assetUri
-      );
-      if (reusedBy) {
-        return {
-          proof: null,
-          error: `This proof asset already completed unrelated todo '${reusedBy.content}'. Capture fresh proof for this todo.`,
-        };
-      }
-      // Chat detail hydration defaults to the newest 40 tools. Proof provenance
-      // must survive later tool calls; search older pages without hydrating the
-      // whole session or accepting unaudited assets.
-      const loadProofPage = (offset: number) =>
-        typeof this.chatHistoryService.getConversationById === 'function'
-          ? this.chatHistoryService.getConversationById(sessionId, agentId, {
-              includeMessages: false,
-              includeToolExecutions: true,
-              includeFullToolData: true,
-              toolExecutionLimit: 40,
-              toolExecutionOffset: offset,
-            })
-          : Promise.resolve(null);
-      const findProof = (page: Awaited<ReturnType<ChatHistoryService['getConversationById']>>) =>
-        page?.toolExecutions
-          ?.filter(execution => {
-            const status = execution.toolExecutionContext?.status;
-            const record = execution as unknown as Record<string, unknown>;
-            const fullToolData = asRecord(record.fullToolData);
-            const request = asRecord(fullToolData?.request);
-            const requestParams = asRecord(request?.params);
-            const auditedArguments = asRecord(request?.arguments);
-            const requestArguments = asRecord(requestParams?.arguments);
-            const directInput = asRecord(record.input) ?? asRecord(record.args);
-            const hydratedArguments = asRecord(record.arguments);
-            const action = pickFirstNonEmptyString(
-              directInput?.action,
-              hydratedArguments?.action,
-              auditedArguments?.action,
-              requestArguments?.action,
-              asRecord(record.metadata)?.action
-            );
-            const viewedFile =
-              filePath &&
-              execution.toolName === 'p1_file' &&
-              action === 'view' &&
-              [directInput, hydratedArguments, auditedArguments, requestArguments].some(
-                args => args?.file_path === filePath
+      let proofTimestamp = Date.now();
+      // Explicit local files are ordinary attachments, not historical tool receipts.
+      // Scoped legacy asset references retain their existing provenance checks.
+      if (!filePath) {
+        const allTodos =
+          typeof this.todoService.list === 'function'
+            ? await this.todoService.list(agentId, sessionId)
+            : [];
+        const reusedBy = allTodos.find(
+          item => !filePath && item.status === 'completed' && item.proof?.assetUri === assetUri
+        );
+        if (reusedBy) {
+          return {
+            proof: null,
+            error: `This proof asset already completed unrelated todo '${reusedBy.content}'. Capture fresh proof for this todo.`,
+          };
+        }
+        // Chat detail hydration defaults to the newest 40 tools. Proof provenance
+        // must survive later tool calls; search older pages without hydrating the
+        // whole session or accepting unaudited assets.
+        const loadProofPage = (offset: number) =>
+          typeof this.chatHistoryService.getConversationById === 'function'
+            ? this.chatHistoryService.getConversationById(sessionId, agentId, {
+                includeMessages: false,
+                includeToolExecutions: true,
+                includeFullToolData: true,
+                toolExecutionLimit: 40,
+                toolExecutionOffset: offset,
+              })
+            : Promise.resolve(null);
+        const findProof = (page: Awaited<ReturnType<ChatHistoryService['getConversationById']>>) =>
+          page?.toolExecutions
+            ?.filter(execution => {
+              const status = execution.toolExecutionContext?.status;
+              const record = execution as unknown as Record<string, unknown>;
+              const fullToolData = asRecord(record.fullToolData);
+              const request = asRecord(fullToolData?.request);
+              const requestParams = asRecord(request?.params);
+              const auditedArguments = asRecord(request?.arguments);
+              const requestArguments = asRecord(requestParams?.arguments);
+              const directInput = asRecord(record.input) ?? asRecord(record.args);
+              const hydratedArguments = asRecord(record.arguments);
+              const action = pickFirstNonEmptyString(
+                directInput?.action,
+                hydratedArguments?.action,
+                auditedArguments?.action,
+                requestArguments?.action,
+                asRecord(record.metadata)?.action
               );
-            const isProofProducer =
-              execution.toolName === 'p1_browser' ||
-              execution.toolName === 'p1_desktop' ||
-              execution.toolName === 'p1_iphone' ||
-              execution.toolName === 'p1_file' ||
-              execution.toolName === 'p1_livestream' ||
-              execution.toolName === 'view_image' ||
-              (execution.toolName === 'p1_terminal' && action === 'snapshot');
-            return (
-              !execution.isError &&
-              status === 'completed' &&
-              (filePath
-                ? viewedFile
-                : isProofProducer &&
-                  (this.valueContainsAssetUri(execution.result, assetUri) ||
-                    this.valueContainsAssetUri(execution.metadata, assetUri) ||
-                    this.valueContainsAssetUri(fullToolData?.response, assetUri)))
-            );
-          })
-          .sort(
-            (left, right) =>
-              new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime()
-          )[0];
-      let offset = 0;
-      let page = await loadProofPage(offset);
-      let proofExecution = findProof(page);
-      while (!proofExecution && page?.sessionContext?.hasOlderToolExecutions) {
-        const nextOffset = page.sessionContext.nextToolExecutionOffset;
-        if (!page.toolExecutions.length || typeof nextOffset !== 'number' || nextOffset <= offset)
-          break;
-        offset = nextOffset;
-        page = await loadProofPage(offset);
-        proofExecution = findProof(page);
-      }
-      if (!proofExecution) {
-        return {
-          proof: null,
-          error:
-            'Completion proof must come from a completed proof-producing tool execution in this exact agent/session.',
-        };
-      }
-      const proofTimestamp = new Date(proofExecution.timestamp).getTime();
-      if (!Number.isFinite(proofTimestamp) || (!filePath && proofTimestamp <= todoCreatedAt)) {
-        return {
-          proof: null,
-          error: 'Completion proof is stale. Capture fresh proof after this todo was created.',
-        };
-      }
-      if (filePath) {
-        const stat = await fs.promises.stat(filePath);
-        if (!stat.isFile() || stat.mtimeMs > proofTimestamp) {
+              const isProofProducer =
+                execution.toolName === 'p1_browser' ||
+                execution.toolName === 'p1_desktop' ||
+                execution.toolName === 'p1_iphone' ||
+                execution.toolName === 'p1_file' ||
+                execution.toolName === 'p1_livestream' ||
+                execution.toolName === 'view_image' ||
+                (execution.toolName === 'p1_terminal' && action === 'snapshot');
+              return (
+                !execution.isError &&
+                status === 'completed' &&
+                isProofProducer &&
+                (this.valueContainsAssetUri(execution.result, assetUri) ||
+                  this.valueContainsAssetUri(execution.metadata, assetUri) ||
+                  this.valueContainsAssetUri(fullToolData?.response, assetUri))
+              );
+            })
+            .sort(
+              (left, right) =>
+                new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime()
+            )[0];
+        let offset = 0;
+        let page = await loadProofPage(offset);
+        let proofExecution = findProof(page);
+        while (!proofExecution && page?.sessionContext?.hasOlderToolExecutions) {
+          const nextOffset = page.sessionContext.nextToolExecutionOffset;
+          if (!page.toolExecutions.length || typeof nextOffset !== 'number' || nextOffset <= offset)
+            break;
+          offset = nextOffset;
+          page = await loadProofPage(offset);
+          proofExecution = findProof(page);
+        }
+        if (!proofExecution) {
           return {
             proof: null,
             error:
-              'Inspect the current file with p1_file action view before attaching it; the file changed since the recorded inspection.',
+              'Completion proof must come from a completed proof-producing tool execution in this exact agent/session.',
+          };
+        }
+        proofTimestamp = new Date(proofExecution.timestamp).getTime();
+        if (!Number.isFinite(proofTimestamp) || (!filePath && proofTimestamp <= todoCreatedAt)) {
+          return {
+            proof: null,
+            error: 'Completion proof is stale. Capture fresh proof after this todo was created.',
+          };
+        }
+      }
+      if (filePath) {
+        const stat = await fs.promises.stat(filePath);
+        if (!stat.isFile()) {
+          return {
+            proof: null,
+            error: 'proof.filePath must refer to an existing regular file.',
           };
         }
         const bytes = await fs.promises.readFile(filePath);
@@ -1103,7 +1098,7 @@ export class TodoTool extends BaseTool {
       }
       const media = resolved.proof;
       // File inspection proves the artifact even when its title mentions UI.
-      if (!(filePath && media.kind === 'file')) {
+      if (!filePath) {
         if (requiresTimeVaryingVideoProof(todoContent) && media.kind !== 'video') {
           return {
             proof: null,
@@ -1162,7 +1157,7 @@ export class TodoTool extends BaseTool {
                 : 'media_proof',
           displayName: `${media.kind[0].toUpperCase()}${media.kind.slice(1)} proof`,
           timestamp: proofTimestamp,
-          description: caption || (filePath ? `Reviewed ${filePath}` : undefined),
+          description: caption || (filePath ? `Attached ${filePath}` : undefined),
           success: true,
           framePath: media.thumbnailAssetUri,
           sourceFramePath: media.kind === 'image' ? media.assetUri : undefined,
