@@ -1,3 +1,4 @@
+import managedDevices from '../../../../../public-api/src/worker/managed-device-registry.json';
 import {
   isSlugDerivedAgentDisplayName,
   resolveEnterpriseAgentDisplayName,
@@ -31,5 +32,30 @@ describe('resolveEnterpriseAgentDisplayName', () => {
   it('treats title-cased managed device ids as slug-derived names', () => {
     expect(isSlugDerivedAgentDisplayName('aglit-agle-agent', 'Aglit Agle Agent')).toBe(true);
     expect(isSlugDerivedAgentDisplayName('aglit-agle-agent', 'Agle')).toBe(false);
+  });
+});
+
+
+describe('canonical managed employee names', () => {
+  it('uses the registry name for every assigned primary agent and local root alias', () => {
+    const oldId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
+    const oldName = process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME;
+    try {
+      for (const device of managedDevices) {
+        process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = device.deviceId;
+        process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME = 'Stale local alias';
+        expect(resolveEnterpriseAgentDisplayName('root-agent')).toBe(device.deviceName);
+        for (const workspace of device.workspaces ?? []) {
+          if ('primaryAssistantAgentId' in workspace && workspace.primaryAssistantAgentId?.startsWith('aglit-')) {
+            expect(resolveEnterpriseAgentDisplayName(workspace.primaryAssistantAgentId)).toBe(device.deviceName);
+          }
+        }
+      }
+    } finally {
+      if (oldId === undefined) delete process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
+      else process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = oldId;
+      if (oldName === undefined) delete process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME;
+      else process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME = oldName;
+    }
   });
 });

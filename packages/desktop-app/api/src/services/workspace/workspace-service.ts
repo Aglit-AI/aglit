@@ -1,3 +1,4 @@
+import { resolveManagedDeviceDisplayName } from '../agent/enterprise-agent-display-name';
 import {
   validateEmployeeManagement,
   type EmployeeDeviceAssignment,
@@ -2164,6 +2165,9 @@ function toManagedAgentResource(
     `agent-${fallbackIndex + 1}`
   );
   const clonedAgent = deepClone(rawAgent);
+  const assignedDeviceId = deviceAssignments.find(entry => entry.agentId === originalId)?.primaryLaptopDeviceId;
+  const employeeName = resolveManagedDeviceDisplayName(assignedDeviceId);
+  if (employeeName) clonedAgent.name = employeeName;
   clonedAgent.extendedSystemPrompt = withManagerRolePrompt(
     clonedAgent.extendedSystemPrompt,
     originalId,

@@ -71,6 +71,10 @@ const titleCaseAgentId = (agentId: string): string =>
     .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
     .join(' ');
 
+/** The managed registry owns the single device/employee/agent display name. */
+export const resolveManagedDeviceDisplayName = (deviceId: string | undefined): string | undefined =>
+  managedDevices.find(device => device.deviceId === deviceId)?.deviceName?.trim() || undefined;
+
 export function resolveManagedDeviceAgentDisplayName(
   agentId: string | null | undefined
 ): string | undefined {
@@ -80,8 +84,7 @@ export function resolveManagedDeviceAgentDisplayName(
   const normalizedId = agentId.trim().toLowerCase();
   if (normalizedId === 'root-agent') {
     const deviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() || process.env.AGLIT_MANAGED_DEVICE_ID?.trim();
-    const device = managedDevices.find(entry => entry.deviceId === deviceId);
-    return process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME?.trim() || device?.deviceName?.trim() || undefined;
+    return resolveManagedDeviceDisplayName(deviceId) || process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME?.trim() || undefined;
   }
   const assignedDevice = managedDevices.find(entry => entry.workspaces?.some(workspace =>
     'primaryAssistantAgentId' in workspace &&
