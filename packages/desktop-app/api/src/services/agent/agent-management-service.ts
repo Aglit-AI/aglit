@@ -10200,12 +10200,9 @@ export class AgentManagementService {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
       const notificationAgentId = taskContext.assignedAgentId || sessionOwner.agentId || agentId;
-      if (!taskContext.taskTicketId || !taskContext.taskName) {
-        console.warn(
-          `⚠️ [AgentManagementService] Skipping todo completion notification without owning task identity: ${sessionId}`
-        );
-        return;
-      }
+      // Todos also belong to ordinary chats and migrated manager sessions. A task
+      // ticket enriches the title; it is not a notification authorization boundary.
+      // Recipient authorization still comes from the authenticated session scope.
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
         notificationAgentId,
         sessionId

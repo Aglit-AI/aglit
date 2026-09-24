@@ -1610,6 +1610,27 @@ requires_openai_auth = false
     # A managed identity migration requires the explicit maintenance boundary;
     # ordinary updates preserve a signer whose actual authenticated route works.
     $signerListener = Get-NetTCPConnection -LocalPort 49281 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $signerListener) {
+      # An API/UI-ready desktop cannot continue tasks without its model signer.
+      # Recover only the existing runtime-user service; never replace a listener
+      # or launch an untracked second signer during a managed rollout.
+      $signerTask = Get-ScheduledTask -TaskName 'AglitCandidateModelProxy' -ErrorAction SilentlyContinue
+      $signerOwnerName = ([string]$signerTask.Principal.UserId -split '\\')[-1]
+      if (-not $signerTask -or $signerOwnerName -ine $runtimeUserName) {
+        throw 'Managed model signer is offline and has no existing runtime-user recovery task.'
+      }
+      Start-ScheduledTask -TaskName $signerTask.TaskName
+      $signerDeadline = (Get-Date).AddSeconds(30)
+      do {
+        Start-Sleep -Milliseconds 500
+        $signerListener = Get-NetTCPConnection -LocalPort 49281 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+      } while (-not $signerListener -and (Get-Date) -lt $signerDeadline)
+      if (-not $signerListener) { throw 'Managed model signer recovery did not open its listener.' }
+      $recoveredPreflight = Invoke-WebRequest -UseBasicParsing -Method POST -Uri 'http://127.0.0.1:49281/backend-api/codex/preflight' -ContentType 'application/json' -Body '{}' -TimeoutSec 15
+      if ($recoveredPreflight.StatusCode -ne 204 -or $recoveredPreflight.Headers['x-aglit-model-gateway-preflight'] -ne 'ready') {
+        throw 'Recovered model signer failed authenticated gateway readiness.'
+      }
+    }
     if ($signerListener) {
       $signerReady = $false
       $legacySignerReady = $false
