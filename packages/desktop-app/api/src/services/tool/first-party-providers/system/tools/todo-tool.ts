@@ -9,6 +9,7 @@ import type {
   SessionTodoProof,
 } from '@aglit-ai/types';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-message-delivery';
@@ -283,11 +284,13 @@ export class TodoTool extends BaseTool {
       explicitProof?.assetUri,
       explicitProof?.imageAssetUri
     );
+    const proofFilePath = pickFirstNonEmptyString(explicitProof?.filePath);
+    const proofReference = proofFilePath || proofAssetUri;
     const proofMimeType = pickFirstNonEmptyString(explicitProof?.mimeType);
     const proofThumbnailAssetUri = pickFirstNonEmptyString(explicitProof?.thumbnailAssetUri);
     const proofCaption = pickFirstNonEmptyString(explicitProof?.caption);
     const proofBoundingBox = normalizeProofBoundingBox(explicitProof?.boundingBox);
-    const hasMediaProof = Boolean(proofAssetUri);
+    const hasMediaProof = Boolean(proofReference);
     const hasCancellation = typeof cancelledType === 'string' && cancelledType.trim().length > 0;
     const trimmedCancellationReason = cancelledReason?.trim();
     const trimmedCompletionSummary = completionSummary?.trim();
@@ -298,8 +301,16 @@ export class TodoTool extends BaseTool {
         { windowId: 'system' }
       );
     }
-    if (explicitProof && !proofAssetUri) {
-      return this.createErrorResult('proof.assetUri is required for todo completion.', {
+    if (explicitProof && !proofReference) {
+      return this.createErrorResult(
+        'proof.filePath or proof.assetUri is required when evidence is supplied.',
+        {
+          windowId: 'system',
+        }
+      );
+    }
+    if (proofFilePath && (proofAssetUri || !path.isAbsolute(proofFilePath))) {
+      return this.createErrorResult('Supply one absolute proof.filePath or one proof.assetUri.', {
         windowId: 'system',
       });
     }
@@ -455,7 +466,7 @@ export class TodoTool extends BaseTool {
         ? await this.resolveProof(
             agentId,
             sessionId,
-            proofAssetUri!,
+            proofReference!,
             existingTodo.content,
             new Date(existingTodo.createdAt).getTime(),
             proofBoundingBox,
@@ -472,16 +483,17 @@ export class TodoTool extends BaseTool {
         );
       }
 
-      const proofVerification = proof.proof
-        ? await this.notifyProofBackedTodoCompleted(
-            agentId,
-            sessionId,
-            existingTodo.id,
-            existingTodo.content,
-            trimmedCompletionSummary!,
-            proof.proof
-          )
-        : undefined;
+      const proofVerification =
+        proof.proof && proof.proof.toolName !== 'file_review'
+          ? await this.notifyProofBackedTodoCompleted(
+              agentId,
+              sessionId,
+              existingTodo.id,
+              existingTodo.content,
+              trimmedCompletionSummary!,
+              proof.proof
+            )
+          : undefined;
       if (proofVerification && proofVerification.verdict !== 'pass') {
         return this.createErrorResult(
           `Todo proof was not accepted (${proofVerification.verdict}): ${proofVerification.reason}`,
@@ -921,7 +933,7 @@ export class TodoTool extends BaseTool {
   private async resolveProof(
     agentId: string,
     sessionId: string,
-    assetUri: string,
+    proofReference: string,
     todoContent: string,
     todoCreatedAt: number,
     boundingBox?: { x: number; y: number; width: number; height: number },
@@ -929,23 +941,27 @@ export class TodoTool extends BaseTool {
     mimeType?: string,
     thumbnailAssetUri?: string
   ): Promise<ProofResolutionResult> {
+    let assetUri = proofReference;
+    const filePath = proofReference.startsWith('/session-assets/') ? undefined : proofReference;
     try {
-      const resolved = await resolveProofMedia({
-        agentId,
-        sessionId,
-        agentSessionPath: this.todoService.getSessionPath(agentId, sessionId),
-        assetUri,
-        mimeType,
-        thumbnailAssetUri,
-        boundingBox,
-        allowLegacySharedStorageFallback: false,
-      });
-      if (!resolved.proof) {
+      const resolveMedia = () =>
+        resolveProofMedia({
+          agentId,
+          sessionId,
+          agentSessionPath: this.todoService.getSessionPath(agentId, sessionId),
+          assetUri,
+          mimeType,
+          thumbnailAssetUri,
+          boundingBox,
+          allowLegacySharedStorageFallback: false,
+        });
+      let resolved = filePath ? undefined : await resolveMedia();
+      if (!filePath && !resolved?.proof) {
         return {
           proof: null,
           error:
-            resolved.error?.replace('outside this agent session', 'outside this session') ||
-            'The explicit proof media is missing or outside this session.',
+            resolved?.error?.replace('outside this agent session', 'outside this session') ||
+            'The proof asset is missing or outside this session.',
         };
       }
       const allTodos =
@@ -953,7 +969,7 @@ export class TodoTool extends BaseTool {
           ? await this.todoService.list(agentId, sessionId)
           : [];
       const reusedBy = allTodos.find(
-        item => item.status === 'completed' && item.proof?.assetUri === assetUri
+        item => !filePath && item.status === 'completed' && item.proof?.assetUri === assetUri
       );
       if (reusedBy) {
         return {
@@ -993,6 +1009,13 @@ export class TodoTool extends BaseTool {
               requestArguments?.action,
               asRecord(record.metadata)?.action
             );
+            const viewedFile =
+              filePath &&
+              execution.toolName === 'p1_file' &&
+              action === 'view' &&
+              [directInput, hydratedArguments, auditedArguments, requestArguments].some(
+                args => args?.file_path === filePath
+              );
             const isProofProducer =
               execution.toolName === 'p1_browser' ||
               execution.toolName === 'p1_desktop' ||
@@ -1003,11 +1026,13 @@ export class TodoTool extends BaseTool {
               (execution.toolName === 'p1_terminal' && action === 'snapshot');
             return (
               !execution.isError &&
-              isProofProducer &&
               status === 'completed' &&
-              (this.valueContainsAssetUri(execution.result, assetUri) ||
-                this.valueContainsAssetUri(execution.metadata, assetUri) ||
-                this.valueContainsAssetUri(fullToolData?.response, assetUri))
+              (filePath
+                ? viewedFile
+                : isProofProducer &&
+                  (this.valueContainsAssetUri(execution.result, assetUri) ||
+                    this.valueContainsAssetUri(execution.metadata, assetUri) ||
+                    this.valueContainsAssetUri(fullToolData?.response, assetUri)))
             );
           })
           .sort(
@@ -1032,13 +1057,48 @@ export class TodoTool extends BaseTool {
             'Completion proof must come from a completed proof-producing tool execution in this exact agent/session.',
         };
       }
-      const proofTimestamp =
-        (proofExecution ? new Date(proofExecution.timestamp).getTime() : undefined) ??
-        fs.statSync(resolved.proof.assetPath).mtimeMs;
-      if (!Number.isFinite(proofTimestamp) || proofTimestamp <= todoCreatedAt) {
+      const proofTimestamp = new Date(proofExecution.timestamp).getTime();
+      if (!Number.isFinite(proofTimestamp) || (!filePath && proofTimestamp <= todoCreatedAt)) {
         return {
           proof: null,
           error: 'Completion proof is stale. Capture fresh proof after this todo was created.',
+        };
+      }
+      if (filePath) {
+        const stat = await fs.promises.stat(filePath);
+        if (!stat.isFile() || stat.mtimeMs > proofTimestamp) {
+          return {
+            proof: null,
+            error:
+              'Inspect the current file with p1_file action view before attaching it; the file changed since the recorded inspection.',
+          };
+        }
+        const bytes = await fs.promises.readFile(filePath);
+        const afterRead = await fs.promises.stat(filePath);
+        if (afterRead.mtimeMs !== stat.mtimeMs || afterRead.size !== stat.size) {
+          return {
+            proof: null,
+            error:
+              'The file changed while preparing evidence. Inspect it again before attaching it.',
+          };
+        }
+        const digest = createHash('sha256').update(bytes).digest('hex');
+        const relative = path.join('proofs', 'files', digest, path.basename(filePath));
+        const destination = path.join(
+          this.todoService.getSessionPath(agentId, sessionId),
+          relative
+        );
+        await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+        await fs.promises.writeFile(destination, bytes);
+        assetUri = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${relative.split(path.sep).map(encodeURIComponent).join('/')}`;
+      }
+      resolved ??= await resolveMedia();
+      if (!resolved.proof) {
+        return {
+          proof: null,
+          error:
+            resolved.error?.replace('outside this agent session', 'outside this session') ||
+            'The explicit proof media is missing or outside this session.',
         };
       }
       const media = resolved.proof;
@@ -1091,10 +1151,15 @@ export class TodoTool extends BaseTool {
       return {
         proof: {
           id: media.assetUri,
-          toolName: media.kind === 'image' ? 'visual_proof' : 'media_proof',
+          toolName:
+            filePath && media.kind === 'file'
+              ? 'file_review'
+              : media.kind === 'image'
+                ? 'visual_proof'
+                : 'media_proof',
           displayName: `${media.kind[0].toUpperCase()}${media.kind.slice(1)} proof`,
           timestamp: proofTimestamp,
-          description: caption,
+          description: caption || (filePath ? `Reviewed ${filePath}` : undefined),
           success: true,
           framePath: media.thumbnailAssetUri,
           sourceFramePath: media.kind === 'image' ? media.assetUri : undefined,

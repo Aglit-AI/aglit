@@ -244,9 +244,7 @@ describe('TodoTool', () => {
     );
 
     expect(result.isError).toBe(true);
-    expect(String((result.content as any[])?.[0]?.text)).toMatch(
-      /completionSummary is required/i
-    );
+    expect(String((result.content as any[])?.[0]?.text)).toMatch(/completionSummary is required/i);
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
 
@@ -296,13 +294,109 @@ describe('TodoTool', () => {
     );
 
     expect(result.isError).not.toBe(true);
-    expect(todoService.markTodoDone).toHaveBeenCalledWith(agentId, sessionId, todoId, undefined, 'Closed the owned review terminal and verified it exited.', undefined);
-    expect(deliverAssistantTimelineMessage).toHaveBeenCalledWith(expect.objectContaining({
-      content: '✅ Close the owned review terminal\nClosed the owned review terminal and verified it exited.',
-      proof: undefined,
-    }));
+    expect(todoService.markTodoDone).toHaveBeenCalledWith(
+      agentId,
+      sessionId,
+      todoId,
+      undefined,
+      'Closed the owned review terminal and verified it exited.',
+      undefined
+    );
+    expect(deliverAssistantTimelineMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content:
+          '✅ Close the owned review terminal\nClosed the owned review terminal and verified it exited.',
+        proof: undefined,
+      })
+    );
     expect(chatHistoryService.getConversationById).not.toHaveBeenCalled();
   });
+
+  it.each(['reviewed', 'not-viewed', 'changed'])(
+    'handles absolute file evidence: %s',
+    async scenario => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-file-todo-'));
+      const sessionPath = path.join(root, 'session');
+      const source = path.join(root, 'receipt-summary.txt');
+      fs.writeFileSync(source, 'Verified attachment retries: one message, one file.\n');
+      const reviewedAt = Date.now() + 1000;
+      if (scenario === 'changed')
+        fs.utimesSync(source, new Date(reviewedAt + 1000), new Date(reviewedAt + 1000));
+      const todo = {
+        id: 'todo-file',
+        content: 'Review receipt summary',
+        status: 'pending',
+        createdAt: new Date(),
+        type: 'todo',
+      };
+      const todoService = {
+        getSessionPath: jest.fn().mockReturnValue(sessionPath),
+        getItem: jest.fn().mockResolvedValue(todo),
+        list: jest.fn().mockResolvedValue([]),
+        getSummary: jest.fn().mockResolvedValue({ total: 1, pending: 0, completed: 1 }),
+        markTodoDone: jest
+          .fn()
+          .mockImplementation(async (_a, _s, _id, proof) => ({
+            ...todo,
+            status: 'completed',
+            proof,
+          })),
+      };
+      const history = {
+        getConversationById: jest.fn().mockResolvedValue({
+          toolExecutions:
+            scenario === 'not-viewed'
+              ? []
+              : [
+                  {
+                    id: 'view-file',
+                    toolName: 'p1_file',
+                    timestamp: new Date(reviewedAt),
+                    isError: false,
+                    input: { action: 'view', file_path: source },
+                    toolExecutionContext: { status: 'completed' },
+                  },
+                ],
+        }),
+      };
+      const reviewer = jest.fn();
+      const notify = jest.fn();
+      const tool = new TodoTool(todoService as any, history as any, reviewer, undefined, notify);
+      try {
+        const result = await tool.execute(
+          {
+            action: 'mark_done',
+            todoId: todo.id,
+            completionSummary: 'Reviewed the attachment receipt summary.',
+            proof: { filePath: source },
+          } as any,
+          { agentId: 'agent-test', sessionId: 'session-test', id: 'complete-file' } as any
+        );
+        if (scenario !== 'reviewed') {
+          expect(result.isError).toBe(true);
+          expect(todoService.markTodoDone).not.toHaveBeenCalled();
+          expect(notify).not.toHaveBeenCalled();
+          return;
+        }
+        expect(result.isError).not.toBe(true);
+        const proof = todoService.markTodoDone.mock.calls[0][3];
+        expect(proof.toolName).toBe('file_review');
+        expect(proof.description).toContain(source);
+        expect(proof.thumbnailAssetUri).toMatch(/non-image-proof-.*\.png$/);
+        const localAsset = path.join(
+          sessionPath,
+          decodeURIComponent(proof.assetUri.split('/session-test/')[1])
+        );
+        expect(fs.readFileSync(localAsset)).toEqual(fs.readFileSync(source));
+        expect(notify).toHaveBeenCalledWith(
+          expect.objectContaining({ assetUri: proof.assetUri, imageUrl: proof.thumbnailAssetUri })
+        );
+        expect(reviewer).not.toHaveBeenCalled();
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  );
 
   it('rejects a proof image that does not exist in the active session', async () => {
     const agentId = 'agent-test';
