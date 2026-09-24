@@ -1593,7 +1593,7 @@ describe('SystemToolsProvider approval gating', () => {
     jest.restoreAllMocks();
   });
 
-  it('completes respond_to_user without registering a manual waiting interaction', async () => {
+  it('allows an unticketed coordination reply with unfinished backlog without requesting user input', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-to-user-${Date.now()}-`));
     const agentId = 'root-agent';
     const sessionId = 'session-awaiting-followup';
@@ -1615,6 +1615,14 @@ describe('SystemToolsProvider approval gating', () => {
       const waitForApprovalResolution = jest.fn();
       const provider = createProviderWithStubs({
         pausedToolService: { registerUserInputRequest, waitForApprovalResolution },
+        sessionTodoService: {
+          checkCanFinalize: jest
+            .fn()
+            .mockResolvedValue({
+              canFinalize: false,
+              unresolvedMessage: '47 backlog todos remain',
+            }),
+        },
       });
       const result = await provider.executeTool(
         'p1_system',
@@ -2228,6 +2236,7 @@ describe('SystemToolsProvider approval gating', () => {
     });
     const provider = createProviderWithStubs({
       sessionTodoService: { checkCanFinalize },
+      taskService: { resolveTaskBySessionId: jest.fn().mockResolvedValue({ id: 'tracked-task' }) },
     });
 
     const result = await provider.executeTool(

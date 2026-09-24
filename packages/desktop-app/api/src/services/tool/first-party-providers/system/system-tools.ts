@@ -2157,8 +2157,12 @@ export class SystemToolsProvider {
           ? (subscores as Record<string, unknown>)
           : null;
 
-      // Check if all todos are resolved before allowing finalization
-      if (context?.agentId && context?.sessionId) {
+      // A persistent coordination chat can reply with an unfinished backlog. Only
+      // task-linked sessions finalize a task; those retain their completion gate.
+      const responseTask = context?.sessionId
+        ? await this.taskService.resolveTaskBySessionId(context.sessionId)
+        : null;
+      if (responseTask && context?.agentId && context?.sessionId) {
         const todoCheck = await this.sessionTodoService.checkCanFinalize(
           context.agentId,
           context.sessionId
@@ -2208,7 +2212,7 @@ export class SystemToolsProvider {
       // A manager reply completes its task. Local todos alone cannot establish
       // completion while a delegated child is still working in another session.
       if (context?.sessionId) {
-        const parent = await this.taskService.resolveTaskBySessionId(context.sessionId);
+        const parent = responseTask;
         if (parent) {
           const tasks = await this.taskService.listTasks({ workspaceId: parent.workspaceId });
           const unfinished = tasks.filter(

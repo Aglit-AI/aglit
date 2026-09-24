@@ -4996,7 +4996,10 @@ export function createSystemRouter(
         extensionFromWebstore: extensionRecord?.fromWebstore ?? false,
         nativeHostManifestPath: manifestPath,
         nativeHostManifestExists,
-        status: 'connected',
+        status:
+          extensionStatus.extensionId && extensionStatus.extensionVersion === bundleVersion
+            ? 'connected'
+            : 'outdated',
       });
     }
 

@@ -742,7 +742,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     expect(isChromeInstalledSpy).toHaveBeenCalled();
     expect(spawnSpy).toHaveBeenCalledWith(
       '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      ['--profile-directory=Profile 1', '--new-window', 'https://app.aglit.ai/'],
+      ['--profile-directory=Profile 1', 'https://app.aglit.ai/'],
       expect.any(Object)
     );
   });
@@ -775,7 +775,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     expect(result).toBe(true);
     expect(spawnSpy).toHaveBeenCalledWith(
       '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      ['--profile-directory=Default', '--new-window', 'https://app.aglit.ai/'],
+      ['--profile-directory=Default', 'https://app.aglit.ai/'],
       expect.any(Object)
     );
   });
@@ -1038,6 +1038,20 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     expect(status).not.toHaveBeenCalled();
   });
 
+  it('updates an installed legacy worker through its private page and closes only its own tab', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+    const key = Buffer.from('extension-key-fixture').toString('base64');
+    const expectedId = Array.from(crypto.createHash('sha256').update(Buffer.from(key, 'base64')).digest().subarray(0, 16)).map(byte => 'abcdefghijklmnop'[byte >> 4] + 'abcdefghijklmnop'[byte & 15]).join('');
+    fs.writeFileSync(path.join(service.getExtensionInstallPath(), 'manifest.json'), JSON.stringify({ key, version: '1.2.49' }));
+    jest.spyOn(service, 'getExtensionStatus').mockResolvedValueOnce({ extensionVersion: '1.2.34' }).mockResolvedValue({ extensionId: expectedId, extensionVersion: '1.2.49' });
+    jest.spyOn(service, 'sleep').mockResolvedValue(undefined);
+    const open = jest.spyOn(service as any, 'openTab').mockResolvedValue({ success: true, tabId: 123 });
+    const close = jest.spyOn(service as any, 'closeTab').mockResolvedValue({ success: true });
+    expect(await service.ensureInstalledBundleCurrent()).toBe(true);
+    expect(open).toHaveBeenCalledWith(expect.stringContaining('chrome-extension://' + expectedId + '/managed-update.html'), expect.objectContaining({ active: false, allowWindowBootstrap: false }));
+    expect(close).toHaveBeenCalledWith(123);
+  });
+
   it('does not reload a different store extension to satisfy unpacked freshness', async () => {
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     fs.writeFileSync(
@@ -1048,6 +1062,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
       .spyOn(service, 'getExtensionStatus')
       .mockResolvedValue({ extensionId: 'other-store-id', extensionVersion: '1.2.49' });
     const reload = jest.spyOn(service, 'sendNativeMessage');
+    jest.spyOn(service as any, 'openTab').mockResolvedValue({ success: false });
     expect(await service.ensureInstalledBundleCurrent()).toBe(false);
     expect(reload).not.toHaveBeenCalled();
   });
@@ -1071,6 +1086,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
       .spyOn(service, 'sendNativeMessage')
       .mockResolvedValue({ ok: true, extensionId: expectedId });
     jest.spyOn(service, 'sleep').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'openTab').mockResolvedValue({ success: false });
     let now = 0;
     jest.spyOn(Date, 'now').mockImplementation(() => (now += 4000));
     expect(await service.ensureInstalledBundleCurrent()).toBe(false);

@@ -1,14 +1,9 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
-import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
 import { execFileSync, spawn } from 'child_process';
 
-export const MANAGED_CHROME_EXTENSION_UPDATE_PORT = 49119;
-export const MANAGED_CHROME_EXTENSION_UPDATE_PATH = '/chrome-extension/update.xml';
-export const MANAGED_CHROME_EXTENSION_CRX_PATH = '/chrome-extension/aglit-ai-managed.crx';
-export const MANAGED_CHROME_EXTENSION_METADATA_PATH = '/chrome-extension/metadata.json';
 export const getManagedChromeExtensionMacPolicyPath = (
   username = process.env.USER?.trim() || os.userInfo().username
 ): string => path.join('/Library/Managed Preferences', username, 'com.google.Chrome.plist');
@@ -17,8 +12,6 @@ export type ManagedChromeExtensionMetadata = {
   extensionId: string;
   version: string;
   sourceHash: string;
-  updateUrl: string;
-  crxUrl: string;
   generatedAt: string;
 };
 
@@ -113,8 +106,8 @@ export const prepareManagedChromeExtensionUnpacked = (options: {
   const expectedManifest = {
     ...manifest,
     key: publicKey.toString('base64'),
-    update_url: metadata.updateUrl,
   };
+  delete expectedManifest.update_url;
   const identityStamp = JSON.stringify({
     extensionId,
     version: metadata.version,
@@ -258,66 +251,6 @@ const hashDirectory = async (root: string): Promise<string> => {
   return hash.digest('hex');
 };
 
-const resolveChromeExecutable = async (): Promise<string> => {
-  const configured = process.env.AGLIT_MANAGED_CHROME_EXECUTABLE?.trim();
-  const candidates = [
-    configured,
-    process.platform === 'darwin'
-      ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-      : null,
-    process.platform === 'darwin'
-      ? path.join(os.homedir(), 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-      : null,
-    process.platform === 'win32'
-      ? path.join(
-          process.env.PROGRAMFILES || 'C:\\Program Files',
-          'Google/Chrome/Application/chrome.exe'
-        )
-      : null,
-    process.platform === 'linux' ? '/usr/bin/google-chrome' : null,
-    process.platform === 'linux' ? '/usr/bin/google-chrome-stable' : null,
-    process.platform === 'linux' ? '/usr/bin/chromium' : null,
-  ].filter((candidate): candidate is string => Boolean(candidate));
-  for (const candidate of candidates) {
-    try {
-      await fs.promises.access(candidate, fs.constants.X_OK);
-      return candidate;
-    } catch {
-      // Try the next platform-specific executable.
-    }
-  }
-  throw new Error('Google Chrome executable was not found for managed extension packaging');
-};
-
-const runChromePacker = async (
-  chromeExecutable: string,
-  extensionDirectory: string,
-  keyPath: string,
-  profileDirectory: string
-): Promise<void> =>
-  new Promise((resolve, reject) => {
-    const child = spawn(
-      chromeExecutable,
-      [
-        `--user-data-dir=${profileDirectory}`,
-        '--no-first-run',
-        '--disable-default-apps',
-        `--pack-extension=${extensionDirectory}`,
-        `--pack-extension-key=${keyPath}`,
-      ],
-      { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true }
-    );
-    let stderr = '';
-    child.stderr?.on('data', chunk => {
-      if (stderr.length < 16_384) stderr += String(chunk);
-    });
-    child.once('error', reject);
-    child.once('exit', code => {
-      if (code === 0) resolve();
-      else reject(new Error(`Chrome extension packer exited with ${code}: ${stderr.trim()}`));
-    });
-  });
-
 const readMetadata = async (
   metadataPath: string
 ): Promise<ManagedChromeExtensionMetadata | null> => {
@@ -333,9 +266,7 @@ const readMetadata = async (
 export const ensureManagedChromeExtensionArtifacts = async (options: {
   sourceDirectory: string;
   userDataPath: string;
-  updatePort?: number;
 }): Promise<ManagedChromeExtensionMetadata> => {
-  const updatePort = options.updatePort ?? MANAGED_CHROME_EXTENSION_UPDATE_PORT;
   const paths = getManagedChromeExtensionPaths(options.userDataPath);
   const sourceManifestPath = path.join(options.sourceDirectory, 'manifest.json');
   const sourceManifest = JSON.parse(
@@ -357,14 +288,11 @@ export const ensureManagedChromeExtensionArtifacts = async (options: {
   const privateKey = crypto.createPrivateKey(privateKeyPem);
   const publicKeyDer = crypto.createPublicKey(privateKey).export({ type: 'spki', format: 'der' });
   const extensionId = deriveChromeExtensionId(publicKeyDer);
-  const updateUrl = `http://127.0.0.1:${updatePort}${MANAGED_CHROME_EXTENSION_UPDATE_PATH}`;
-  const crxUrl = `http://127.0.0.1:${updatePort}${MANAGED_CHROME_EXTENSION_CRX_PATH}`;
   const existing = await readMetadata(paths.metadata);
   if (
     existing?.extensionId === extensionId &&
     existing.version === version &&
-    existing.sourceHash === sourceHash &&
-    (await fs.promises.stat(paths.crx).catch(() => null))?.isFile()
+    existing.sourceHash === sourceHash
   ) {
     prepareManagedChromeExtensionUnpacked(options);
     return existing;
@@ -376,211 +304,67 @@ export const ensureManagedChromeExtensionArtifacts = async (options: {
   }
 
   await fs.promises.mkdir(paths.root, { recursive: true, mode: 0o700 });
-  const temporaryRoot = await fs.promises.mkdtemp(path.join(paths.root, '.build-'));
+  const metadata: ManagedChromeExtensionMetadata = {
+    extensionId,
+    version,
+    sourceHash,
+    generatedAt: new Date().toISOString(),
+  };
+  const temporaryMetadata = `${paths.metadata}.${process.pid}.tmp`;
+  await fs.promises.writeFile(temporaryMetadata, `${JSON.stringify(metadata, null, 2)}\n`);
+  await fs.promises.rename(temporaryMetadata, paths.metadata);
   try {
-    const stagedExtension = path.join(temporaryRoot, 'extension');
-    await fs.promises.cp(options.sourceDirectory, stagedExtension, {
-      recursive: true,
-      filter: source => path.basename(source) !== '.DS_Store',
-    });
-    const stagedManifestPath = path.join(stagedExtension, 'manifest.json');
-    const stagedManifest = {
-      ...sourceManifest,
-      key: publicKeyDer.toString('base64'),
-      update_url: updateUrl,
-    };
-    await fs.promises.writeFile(stagedManifestPath, `${JSON.stringify(stagedManifest, null, 2)}\n`);
-    const chromeExecutable = await resolveChromeExecutable();
-    const packerProfile = path.join(temporaryRoot, 'chrome-profile');
-    await runChromePacker(chromeExecutable, stagedExtension, paths.key, packerProfile);
-    const packedCrx = `${stagedExtension}.crx`;
-    const metadata: ManagedChromeExtensionMetadata = {
-      extensionId,
-      version,
-      sourceHash,
-      updateUrl,
-      crxUrl,
-      generatedAt: new Date().toISOString(),
-    };
-    const updateManifest =
-      '<?xml version="1.0" encoding="UTF-8"?>\n' +
-      '<gupdate xmlns="http://www.google.com/update2/response" protocol="2.0">' +
-      `<app appid="${extensionId}"><updatecheck codebase="${crxUrl}" version="${version}" /></app>` +
-      '</gupdate>\n';
-    await fs.promises.writeFile(path.join(temporaryRoot, 'update.xml'), updateManifest);
-    await fs.promises.writeFile(
-      path.join(temporaryRoot, 'metadata.json'),
-      `${JSON.stringify(metadata, null, 2)}\n`
-    );
-    await fs.promises.rename(packedCrx, paths.crx);
-    await fs.promises.rename(path.join(temporaryRoot, 'update.xml'), paths.updateManifest);
-    await fs.promises.rename(path.join(temporaryRoot, 'metadata.json'), paths.metadata);
     prepareManagedChromeExtensionUnpacked(options);
-    return metadata;
-  } finally {
-    await fs.promises.rm(temporaryRoot, { recursive: true, force: true });
-  }
-};
-
-const sendFile = async (
-  res: http.ServerResponse,
-  filePath: string,
-  contentType: string
-): Promise<void> => {
-  try {
-    const stat = await fs.promises.stat(filePath);
-    res.writeHead(200, {
-      'Cache-Control': 'no-store',
-      'Content-Type': contentType,
-      'Content-Length': stat.size,
-      'X-Content-Type-Options': 'nosniff',
-    });
-    fs.createReadStream(filePath)
-      .once('error', () => res.destroy())
-      .pipe(res);
-  } catch {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Not found');
-  }
-};
-
-export const createManagedChromeExtensionUpdateServer = (
-  paths: ManagedChromeExtensionPaths
-): http.Server =>
-  http.createServer((req, res) => {
-    const method = (req.method || 'GET').toUpperCase();
-    const url = new URL(req.url || '/', 'http://127.0.0.1');
-    if (method !== 'GET') {
-      res.writeHead(405, { Allow: 'GET' });
-      res.end();
-      return;
-    }
-    if (url.pathname === MANAGED_CHROME_EXTENSION_UPDATE_PATH) {
-      void sendFile(res, paths.updateManifest, 'application/xml; charset=utf-8');
-      return;
-    }
-    if (url.pathname === MANAGED_CHROME_EXTENSION_CRX_PATH) {
-      void sendFile(res, paths.crx, 'application/x-chrome-extension');
-      return;
-    }
-    if (url.pathname === MANAGED_CHROME_EXTENSION_METADATA_PATH) {
-      void sendFile(res, paths.metadata, 'application/json; charset=utf-8');
-      return;
-    }
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Not found');
-  });
-
-export const installManagedChromeExtensionMacPolicy = async (options: {
-  metadata: ManagedChromeExtensionMetadata;
-  policyPath?: string;
-  runCommand?: (command: string, args: string[]) => Promise<void>;
-}): Promise<boolean> => {
-  if (process.platform !== 'darwin') return true;
-  const policyPath = options.policyPath || getManagedChromeExtensionMacPolicyPath();
-  const temporaryPath = path.join(
-    os.tmpdir(),
-    `com.google.Chrome.aglit-managed-${process.pid}-${crypto.randomUUID()}.plist`
-  );
-  const run =
-    options.runCommand ||
-    ((command: string, args: string[]) =>
-      new Promise<void>((resolve, reject) => {
-        const child = spawn(command, args, { stdio: 'ignore', windowsHide: true });
-        child.once('error', reject);
-        child.once('exit', code =>
-          code === 0 ? resolve() : reject(new Error(`${command} exited with ${code}`))
-        );
-      }));
-  try {
-    await writeManagedChromeExtensionPolicyFile({
-      existingPolicyPath: policyPath,
-      outputPath: temporaryPath,
-      metadata: options.metadata,
-    });
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        await run('/usr/bin/sudo', ['-n', 'mkdir', '-p', path.dirname(policyPath)]);
-        // One install operation replaces the complete policy with the intended ownership and
-        // permissions; Chrome never observes the intermediate cp/chmod/chown states.
-        await run('/usr/bin/sudo', [
-          '-n',
-          '/usr/bin/install',
-          '-o',
-          'root',
-          '-g',
-          'wheel',
-          '-m',
-          '644',
-          temporaryPath,
-          policyPath,
-        ]);
-        return true;
-      } catch (error) {
-        lastError = error;
-        if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
-      }
-    }
-    throw lastError;
   } catch (error) {
-    console.warn(
-      `[ManagedChromeExtension] Policy install unavailable; continuing without force-install policy: ${
-        error instanceof Error ? error.message : String(error)
-      }`
-    );
-    return false;
-  } finally {
-    await fs.promises.rm(temporaryPath, { force: true });
+    // Keep metadata consistent with the previously published bundle on failure.
+    if (existing)
+      await fs.promises.writeFile(paths.metadata, `${JSON.stringify(existing, null, 2)}\n`);
+    else await fs.promises.rm(paths.metadata, { force: true });
+    throw error;
   }
+  return metadata;
 };
 
-export const writeManagedChromeExtensionPolicyFile = async (options: {
-  existingPolicyPath: string;
-  outputPath: string;
-  metadata: Pick<ManagedChromeExtensionMetadata, 'extensionId' | 'updateUrl'>;
+/** Retire only this app's loopback force-install rule; preserve all other policy. */
+export const retireManagedChromeExtensionMacPolicy = async (options: {
+  extensionId: string;
+  policyPath?: string;
 }): Promise<void> => {
-  const python = `
-import plistlib, os, sys
-policy_path, output_path, extension_id, update_url = sys.argv[1:]
-payload = {}
-if os.path.exists(policy_path):
-    try:
-        with open(policy_path, 'rb') as handle:
-            loaded = plistlib.load(handle)
-        if isinstance(loaded, dict): payload = loaded
-    except Exception: pass
-settings = payload.get('ExtensionSettings')
-if not isinstance(settings, dict): settings = {}
-record = settings.get(extension_id)
-if not isinstance(record, dict): record = {}
-record.update({
-    'installation_mode': 'force_installed',
-    'update_url': update_url,
-    'override_update_url': True,
-    'file_url_navigation_allowed': True,
-})
-settings[extension_id] = record
-payload['ExtensionSettings'] = settings
-with open(output_path, 'wb') as handle:
-    plistlib.dump(payload, handle, fmt=plistlib.FMT_XML, sort_keys=True)
+  if (process.platform !== 'darwin') return;
+  const policyPath = options.policyPath || getManagedChromeExtensionMacPolicyPath();
+  if (!fs.existsSync(policyPath)) return;
+  const script = `
+import plistlib, os, sys, tempfile
+from urllib.parse import urlparse
+policy_path, extension_id = sys.argv[1:]
+with open(policy_path, 'rb') as handle: payload = plistlib.load(handle)
+settings = payload.get('ExtensionSettings', {})
+record = settings.get(extension_id, {})
+url = urlparse(record.get('update_url', ''))
+if url.hostname != '127.0.0.1' or url.path != '/chrome-extension/update.xml': sys.exit(0)
+for key in ('installation_mode', 'update_url', 'override_update_url'): record.pop(key, None)
+if not record: settings.pop(extension_id, None)
+stat = os.stat(policy_path)
+fd, temporary = tempfile.mkstemp(dir=os.path.dirname(policy_path))
+try:
+    with os.fdopen(fd, 'wb') as handle: plistlib.dump(payload, handle, sort_keys=True)
+    os.chmod(temporary, stat.st_mode)
+    os.chown(temporary, stat.st_uid, stat.st_gid)
+    os.replace(temporary, policy_path)
+finally:
+    if os.path.exists(temporary): os.unlink(temporary)
 `;
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
-      '/usr/bin/python3',
-      [
-        '-c',
-        python,
-        options.existingPolicyPath,
-        options.outputPath,
-        options.metadata.extensionId,
-        options.metadata.updateUrl,
-      ],
+      '/usr/bin/sudo',
+      ['-n', '/usr/bin/python3', '-c', script, policyPath, options.extensionId],
       { stdio: 'ignore', windowsHide: true }
     );
     child.once('error', reject);
     child.once('exit', code =>
-      code === 0 ? resolve() : reject(new Error(`/usr/bin/python3 exited with ${code}`))
+      code === 0
+        ? resolve()
+        : reject(new Error(`Could not retire legacy Aglit Chrome policy (exit ${code})`))
     );
   });
 };

@@ -67,7 +67,7 @@ describe('cold controller publisher release', () => {
         put: jest.fn(),
       };
       supervisor.listenOnStablePort = jest.fn().mockResolvedValue(undefined);
-      supervisor.startManagedChromeExtensionUpdater = jest.fn().mockResolvedValue(undefined);
+      supervisor.prepareManagedChromeExtension = jest.fn().mockResolvedValue(undefined);
       supervisor.reapUntrackedAglitAppRoots = jest.fn().mockResolvedValue(0);
       supervisor.getActiveGeneration = jest.fn().mockReturnValue({
         id: 'old',
@@ -418,5 +418,30 @@ describe('pinned session generation drain', () => {
     expect(
       shouldRetainGenerationForPinnedSessions('gen-old', { 'chat-session': 'gen-old' }, true)
     ).toBe(false);
+  });
+});
+
+describe('essential fast deployment readiness', () => {
+  it('checks HTTP generation health instead of treating a live PID as ready', async () => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    const generation = { id: 'candidate', pid: process.pid, status: 'starting' };
+    supervisor.state = { generations: { candidate: generation } };
+    supervisor.persistState = jest.fn();
+    supervisor.checkGenerationHealth = jest.fn().mockResolvedValue({ ok: true });
+    await expect(supervisor.waitForGenerationReady('candidate', 1000)).resolves.toBe(generation);
+    expect(supervisor.checkGenerationHealth).toHaveBeenCalledWith(generation);
+  });
+  it('does not promote a candidate with an outdated live extension in fast mode', async () => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    supervisor.state = { activeGenerationId: 'old', generations: { candidate: {} } };
+    supervisor.verifyManagedChromeExtensionBeforePromotion = jest
+      .fn()
+      .mockRejectedValue(new Error('live version mismatch'));
+    supervisor.promoteGeneration = jest.fn();
+    await expect(supervisor.promoteGenerationWithRollback('candidate')).rejects.toThrow(
+      'live version mismatch'
+    );
+    expect(supervisor.promoteGeneration).not.toHaveBeenCalled();
+    expect(supervisor.state.activeGenerationId).toBe('old');
   });
 });

@@ -43,11 +43,9 @@ import {
 } from './supervisor-socket-limits';
 import {
   addManagedExtensionOriginToNativeHosts,
-  createManagedChromeExtensionUpdateServer,
   ensureManagedChromeExtensionArtifacts,
   getManagedChromeExtensionPaths,
-  installManagedChromeExtensionMacPolicy,
-  MANAGED_CHROME_EXTENSION_UPDATE_PORT,
+  retireManagedChromeExtensionMacPolicy,
   type ManagedChromeExtensionMetadata,
 } from './managed-chrome-extension';
 
@@ -108,9 +106,9 @@ const isRemoteAccessHealthAvailable = (
 const isMainOnlyHealthFailure = (health: RuntimeHealth): boolean =>
   health.remoteOk === true && health.mainOk === false && health.publicAliasOk !== false;
 
-// Temporary rollout policy: keep collecting health telemetry, but do not let any
-// application/extension/capture probe block or roll back an explicitly requested deploy.
-const DEPLOY_HEALTH_GATES_ENABLED = false;
+// Extended end-to-end canaries remain optional. Process health and the live browser
+// bundle are essential readiness checks even for fast internal deployments.
+const EXTENDED_DEPLOY_CHECKS_ENABLED = false;
 
 const isDesktopCaptureRequest = (req: http.IncomingMessage): boolean => {
   const requestUrl = req.url || '';
@@ -172,7 +170,6 @@ export type SupervisorOptions = {
   standby?: boolean;
   managedChromeExtension?: boolean;
   managedChromeExtensionSourceDirectory?: string;
-  managedChromeExtensionUpdatePort?: number;
   managedChromeExtensionPolicyPath?: string;
   persistentPublisherLifecycle?: {
     reconcile(release: { appPath: string; fingerprint: string }): Promise<unknown>;
@@ -1980,7 +1977,6 @@ export class RuntimeGenerationSupervisor {
   private readonly children = new Map<string, ChildProcess>();
   private readonly server: http.Server;
   private mainServer: http.Server | null = null;
-  private managedChromeExtensionServer: http.Server | null = null;
   private managedChromeExtensionRefreshPromise: Promise<ManagedChromeExtensionMetadata | null> | null =
     null;
   private readonly isStandby: boolean;
@@ -2312,7 +2308,7 @@ export class RuntimeGenerationSupervisor {
     // self-amplifying orphan/recovery loop.
     await this.listenOnStablePort();
     try {
-      await this.startManagedChromeExtensionUpdater();
+      await this.prepareManagedChromeExtension();
     } catch (error) {
       // Browser-extension packaging is an auxiliary managed service. A stale CRX version or
       // policy failure must never take down the runtime supervisor, stable device alias, or
@@ -2462,43 +2458,15 @@ export class RuntimeGenerationSupervisor {
     );
   }
 
-  private async startManagedChromeExtensionUpdater(): Promise<void> {
+  private async prepareManagedChromeExtension(): Promise<void> {
     if (process.platform !== 'darwin' || !this.isManagedChromeExtensionEnabled() || this.isStandby)
       return;
-    const port =
-      this.options.managedChromeExtensionUpdatePort ??
-      readIntEnv(
-        'AGLIT_MANAGED_CHROME_EXTENSION_UPDATE_PORT',
-        MANAGED_CHROME_EXTENSION_UPDATE_PORT
-      );
-    // Publish the exact artifact before enabling its force-install policy. Chrome may check a
-    // newly written policy immediately; the update endpoint must already be serving that CRX.
-    const metadata = await this.refreshManagedChromeExtension(undefined, false);
-    if (!metadata) throw new Error('Managed Chrome extension artifacts were not prepared');
-    const paths = getManagedChromeExtensionPaths(PathManager.getUserDataPath());
-    const server = createManagedChromeExtensionUpdateServer(paths);
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(port, '127.0.0.1', () => {
-        server.off('error', reject);
-        resolve();
-      });
-    });
-    this.managedChromeExtensionServer = server;
-    const policyInstalled = await installManagedChromeExtensionMacPolicy({
-      metadata,
+    const metadata = await this.refreshManagedChromeExtension();
+    if (!metadata) throw new Error('Managed Chrome extension bundle was not prepared');
+    await retireManagedChromeExtensionMacPolicy({
+      extensionId: metadata.extensionId,
       policyPath: this.options.managedChromeExtensionPolicyPath,
     });
-    if (!policyInstalled) {
-      await new Promise<void>(resolve => server.close(() => resolve()));
-      this.managedChromeExtensionServer = null;
-      throw new Error('Managed Chrome extension force-install policy could not be installed');
-    }
-    await addManagedExtensionOriginToNativeHosts(metadata.extensionId);
-    process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID = metadata.extensionId;
-    console.log(
-      `[DeploySupervisor] Managed Chrome extension updater listening on loopback port ${port}`
-    );
   }
 
   async refreshManagedChromeExtension(
@@ -2508,8 +2476,7 @@ export class RuntimeGenerationSupervisor {
         'Contents',
         'Resources',
         'chrome-extension'
-      ),
-    installPolicy = true
+      )
   ): Promise<ManagedChromeExtensionMetadata | null> {
     if (process.platform !== 'darwin' || !this.isManagedChromeExtensionEnabled() || this.isStandby)
       return null;
@@ -2519,31 +2486,15 @@ export class RuntimeGenerationSupervisor {
       await this.managedChromeExtensionRefreshPromise.catch(() => undefined);
       return this.refreshManagedChromeExtension(sourceDirectory);
     }
-    const port =
-      this.options.managedChromeExtensionUpdatePort ??
-      readIntEnv(
-        'AGLIT_MANAGED_CHROME_EXTENSION_UPDATE_PORT',
-        MANAGED_CHROME_EXTENSION_UPDATE_PORT
-      );
     this.managedChromeExtensionRefreshPromise = (async () => {
       const metadata = await ensureManagedChromeExtensionArtifacts({
         sourceDirectory,
         userDataPath: PathManager.getUserDataPath(),
-        updatePort: port,
       });
-      if (installPolicy) {
-        const policyInstalled = await installManagedChromeExtensionMacPolicy({
-          metadata,
-          policyPath: this.options.managedChromeExtensionPolicyPath,
-        });
-        if (!policyInstalled) {
-          throw new Error('Managed Chrome extension force-install policy could not be installed');
-        }
-        await addManagedExtensionOriginToNativeHosts(metadata.extensionId);
-        process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID = metadata.extensionId;
-      }
+      await addManagedExtensionOriginToNativeHosts(metadata.extensionId);
+      process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID = metadata.extensionId;
       console.log(
-        `[DeploySupervisor] Managed Chrome extension ${metadata.extensionId} v${metadata.version} is ready for policy updates.`
+        `[DeploySupervisor] Managed Chrome extension ${metadata.extensionId} v${metadata.version} is prepared for direct reload.`
       );
       return metadata;
     })().finally(() => {
@@ -2764,10 +2715,6 @@ export class RuntimeGenerationSupervisor {
     if (this.tunnelMonitorTimer) {
       clearInterval(this.tunnelMonitorTimer);
       this.tunnelMonitorTimer = null;
-    }
-    if (this.managedChromeExtensionServer) {
-      await new Promise<void>(resolve => this.managedChromeExtensionServer?.close(() => resolve()));
-      this.managedChromeExtensionServer = null;
     }
     if (this.isStandby) {
       await new Promise<void>(resolve => this.server.close(() => resolve()));
@@ -4328,14 +4275,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (!generation) {
       throw new Error(`Generation not found: ${id}`);
     }
-    if (!DEPLOY_HEALTH_GATES_ENABLED) {
-      if (!generation.pid || !isPidAlive(generation.pid)) {
-        throw new Error(`Generation ${id} process did not start`);
-      }
-      generation.status = 'ready';
-      this.persistState();
-      return generation;
-    }
     while (now() < deadline) {
       if (generation.status === 'failed' || generation.status === 'stopped') {
         throw new Error(generation.lastError || `Generation ${id} stopped before becoming healthy`);
@@ -4549,7 +4488,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async promoteGenerationWithRollback(id: string): Promise<PromotionOutcome> {
     const previousId = this.state.activeGenerationId;
-    if (!DEPLOY_HEALTH_GATES_ENABLED) {
+    await this.verifyManagedChromeExtensionBeforePromotion(id);
+    if (!EXTENDED_DEPLOY_CHECKS_ENABLED) {
       await this.promoteGeneration(id);
       return {
         requestedGenerationId: id,
@@ -4564,7 +4504,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     await this.verifyCandidateMcp(id, undefined, 'candidate');
     await this.verifyPublicCandidateCanary(id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
     await this.verifyDesktopCaptureReadyBeforePromotion(id, previousId);
-    await this.verifyManagedChromeExtensionBeforePromotion(id);
     await this.promoteGeneration(id);
     try {
       await this.verifyCandidateMcp(id, this.stableRemotePort, 'post-promotion');

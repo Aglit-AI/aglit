@@ -1660,10 +1660,26 @@ export class ChromeExtensionService {
         if (reload?.ok && reload.extensionId === expectedExtensionId && (await verify()))
           return true;
       }
-      // Installation is owned by Chrome enterprise policy. Never launch a recovery
-      // browser, inject chrome://extensions code, or automate the Load unpacked UI.
-      // If the policy has not installed this exact identity yet, report not-current
-      // and let the managed updater/policy path converge normally.
+      // An older installed unpacked worker may not report its identity or support
+      // native reload. Its private page loads the prepared files, checks the exact
+      // ID/version and development install type, then reloads that worker only.
+      // This does not install an absent extension or create another Chrome profile.
+      const update = await this.openTab(
+        `chrome-extension://${expectedExtensionId}/managed-update.html?id=${expectedExtensionId}&version=${encodeURIComponent(expectedVersion)}`,
+        { active: false, waitForLoad: false, allowWindowBootstrap: false }
+      );
+      if (update.success && typeof update.tabId === 'number') {
+        try {
+          if (await verify()) return true;
+        } finally {
+          await this.closeTab(update.tabId).catch(error =>
+            console.warn('[ChromeExtensionService] Could not close owned update tab:', error)
+          );
+        }
+      }
+      console.warn(
+        `[ChromeExtensionService] Load the prepared extension once from ${this.getExtensionInstallPath()} in the existing Chrome profile; expected ${expectedExtensionId} v${expectedVersion}.`
+      );
       return false;
     } catch (error) {
       console.warn('⚠️ [ChromeExtensionService] Prepared bundle did not become live:', error);
