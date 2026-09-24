@@ -1,55 +1,20 @@
-import type {
-  EmployeeTaskDelegation,
-  EmployeeFileTransferManifest,
-} from '@aglit-ai/types/employee-task-delegation';
+import type { EmployeeFileTransferManifest } from '@aglit-ai/types/employee-task-delegation';
+import type { EmployeeDeviceAssignment } from '@aglit-ai/types/device-registration';
 
-export const sameEmployeeTransferRelationship = (
-  a: EmployeeTaskDelegation,
-  b: EmployeeTaskDelegation
-): boolean =>
-  Boolean(a && b) &&
-  (
-    [
-      'version',
-      'managerEmployeeId',
-      'employeeId',
-      'sourceDeviceId',
-      'targetDeviceId',
-      'workspaceId',
-      'agentId',
-      'originSessionId',
-      'employeeTaskId',
-    ] as const
-  ).every(key => a[key] === b[key]);
-
-export const isAuthorizedManagerReturnDestination = (args: {
-  manifest: EmployeeFileTransferManifest;
-  parentTaskId: string;
-  sessionTaskId?: string;
-  referenceParentTaskId?: string;
-  referenceDelegation: EmployeeTaskDelegation;
-  managerEmployeeId: string;
-  managerAgentId: string;
-  managerDeviceId: string;
-  receivingDeviceId: string;
-  managerContinuation?: {
-    version: 1;
-    managerSessionId: string;
-    employeeRunId: string;
-    employeeSessionId: string;
-  };
-}): boolean =>
-  args.manifest.direction === 'to_manager' &&
-  args.manifest.targetTaskId === args.parentTaskId &&
-  (args.sessionTaskId === args.parentTaskId ||
-    (args.sessionTaskId === undefined &&
-      args.managerContinuation?.version === 1 &&
-      args.managerContinuation.managerSessionId === args.manifest.targetSessionId &&
-      args.managerContinuation.employeeSessionId === args.manifest.sourceSessionId &&
-      args.managerContinuation.employeeRunId === args.manifest.sourceRunId)) &&
-  args.referenceParentTaskId === args.parentTaskId &&
-  sameEmployeeTransferRelationship(args.referenceDelegation, args.manifest.delegation) &&
-  args.managerEmployeeId === args.manifest.delegation.managerEmployeeId &&
-  args.managerAgentId === args.manifest.targetAgentId &&
-  args.managerDeviceId === args.manifest.delegation.sourceDeviceId &&
-  args.receivingDeviceId === args.manifest.delegation.sourceDeviceId;
+/** Team membership is authenticated before this exact existing-session check. */
+export function isEmployeeTransferSessionAuthorized(
+  manifest: EmployeeFileTransferManifest,
+  recipient: EmployeeDeviceAssignment | null | undefined,
+  receivingDeviceId: string,
+  config: { agentId?: unknown; workspaceId?: unknown; sessionId?: unknown; deviceId?: unknown }
+): boolean {
+  return Boolean(
+    recipient &&
+    recipient.agentId === manifest.targetAgentId &&
+    recipient.primaryLaptopDeviceId === receivingDeviceId &&
+    config.agentId === manifest.targetAgentId &&
+    config.workspaceId === manifest.delegation.workspaceId &&
+    (config.sessionId === undefined || config.sessionId === manifest.targetSessionId) &&
+    (config.deviceId === undefined || config.deviceId === receivingDeviceId)
+  );
+}

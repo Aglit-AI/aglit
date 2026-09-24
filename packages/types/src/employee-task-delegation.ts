@@ -365,23 +365,25 @@ export function parseEmployeeFileTransferManifest(value: unknown): EmployeeFileT
     'delegation',
     'direction',
     'sourceSessionId',
-    'sourceRunId',
     'targetAgentId',
-    'targetTaskId',
     'targetSessionId',
     'assetPath',
     'byteCount',
     'sha256',
   ];
-  const parsed = exact(value, fields, ['sourceAssetPath']);
+  const parsed = exact(value, fields, ['sourceAssetPath', 'sourceRunId', 'targetTaskId']);
   const delegation = parseEmployeeTaskDelegation(parsed.delegation);
   const assetName = typeof parsed.assetPath === 'string' ? parsed.assetPath.split('/') : [];
   if (
     parsed.version !== 1 ||
     !['to_employee', 'to_manager'].includes(String(parsed.direction)) ||
-    !['sourceSessionId', 'targetAgentId', 'targetTaskId', 'targetSessionId'].every(key =>
+    !['sourceSessionId', 'targetAgentId', 'targetSessionId'].every(key =>
       isEmployeeDelegationId(parsed[key])
     ) ||
+    (parsed.sourceRunId !== undefined && !isEmployeeDelegationId(parsed.sourceRunId)) ||
+    (parsed.targetTaskId !== undefined && !isEmployeeDelegationId(parsed.targetTaskId)) ||
+    (parsed.direction === 'to_employee' && !isEmployeeDelegationId(parsed.targetTaskId)) ||
+    (parsed.direction === 'to_manager' && !isEmployeeDelegationId(parsed.sourceRunId)) ||
     assetName.length !== 3 ||
     assetName[0] !== 'transfers' ||
     assetName[1] !== delegation.requestId ||

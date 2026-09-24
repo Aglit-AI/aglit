@@ -14,13 +14,13 @@ $defs:
             appIcon: 📄
       employee_id:
         type: string
-        description: Receiving employee identity. Only the manager/report relationship recorded for the delegated task is authorized.
+        description: Receiving assigned teammate, direct manager, or direct report in the same workspace. Uses the same authenticated team relationship as employee communication.
       task_id:
         type: string
-        description: Delegated employee child task ID; resolves the persisted manager/report relationship in either transfer direction.
+        description: Receiving employee task ID when sending to an employee; your current task ID when returning artifacts to your manager. No parent task or historical manager receipt is required.
       target_session_id:
         type: string
-        description: Existing receiving task session, verified against persisted task ownership. Start the employee task before sending files; arbitrary sessions are rejected.
+        description: Existing receiving employee task session or manager inbox. The receiver verifies agent, workspace, device, and exact employee task/run ownership; it never creates a session.
       source_path:
         type: string
         description: Absolute regular-file path on the current employee computer. Bytes stream directly without model or tool-log encoding.

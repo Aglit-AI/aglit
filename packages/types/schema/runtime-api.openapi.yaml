@@ -141,7 +141,6 @@ components:
           deviceId,
           agentId,
           sessionId,
-          taskId,
           requestId,
           assetPath,
           sessionAssetUrl,
@@ -371,9 +370,7 @@ components:
           delegation,
           direction,
           sourceSessionId,
-          sourceRunId,
           targetAgentId,
-          targetTaskId,
           targetSessionId,
           assetPath,
           byteCount,
@@ -413,10 +410,12 @@ components:
           pattern: '^[a-f0-9]{64}$'
       description: >-
         asset-v1 signs this exact canonical JSON manifest. Its digest and byte count bind
-        the streamed binary body. The immutable manager-to-employee delegation remains
-        the same in either direction; direction selects the actual signing and receiving
-        devices. The receiver must verify the persisted task relationship and actual
-        target task run/session before publishing, never infer ownership from IDs.
+        the streamed binary body. The scope identifies current assigned manager/report or
+        same-manager teammate endpoints; direction selects signing and receiving devices.
+        Authorization uses the same team relationship as employee communication, not a
+        historical parent-task receipt. The receiver verifies its existing session owner
+        and workspace, and an exact task/run for employee destinations. sourceRunId is
+        absent for unticketed manager senders; targetTaskId is absent for manager inboxes.
     RegisteredDeviceDescriptor:
       type: object
       additionalProperties: false

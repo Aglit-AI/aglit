@@ -95,7 +95,7 @@ export async function authenticateEmployeeTaskDelegation(
         ? parseEmployeeCapacityRequest(req.body)
         : null;
     const parsed = file || capacity || continuation ? null : parseEmployeeTaskRequest(req.body);
-    let authScope =
+    const authScope =
       continuation?.continuation ??
       capacity?.delegation ??
       decoded?.manifest.delegation ??
@@ -178,7 +178,15 @@ export async function authenticateEmployeeTaskDelegation(
         authScope,
         assignments,
         deviceCatalog,
-        capacity ? 'capacity' : typeof args?.action === 'string' ? args.action : undefined
+        file
+          ? 'get'
+          : file
+            ? 'get'
+            : capacity
+              ? 'capacity'
+              : typeof args?.action === 'string'
+                ? args.action
+                : undefined
       ) &&
       route[1] === peer!.recipient.agentId;
     if (!managerAuthorized && !peerAuthorized) return deny(403, 'Employee relationship denied');

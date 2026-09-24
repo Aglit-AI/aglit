@@ -707,3 +707,187 @@ test('snapshot exposes only the assigned employee workspace tasks and retains un
   assert.equal(snapshot.device.available_provider_slots, 0);
   assert.equal(JSON.stringify(snapshot).includes('secret'), false);
 });
+
+test('file transfer admits signed teammates at both boundaries and denies cross-team/session scope', async () => {
+  const directory = await fs.mkdtemp(path.join(tmpdir(), 'aglit-team-transfer-auth-'));
+  try {
+    const keys = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    await fs.writeFile(path.join(directory, 'app-rsa-key.pem'), keys.privateKey);
+    const members = [
+      ...assignments,
+      {
+        employeeId: 'peer',
+        agentId: 'peer-agent',
+        primaryLaptopDeviceId: 'peer',
+        managerEmployeeId: 'manager',
+      },
+    ];
+    const devices = {
+      devices: ['source', 'target', 'peer'].map(deviceId => ({
+        descriptor: { deviceId, kind: 'laptop' },
+        workspaceIds: ['workspace'],
+      })),
+    };
+    const registry = ['source', 'target', 'peer'].map(deviceId => ({
+      deviceId,
+      deviceIdentity: { publicKey: keys.publicKey },
+      remoteAccess: { ownerUserId: owner, enabled: true },
+    }));
+    let signer = 'peer',
+      destinationValid = true,
+      claims = 0;
+    const signed = {
+      verifyThirdPartyDeviceRequest: async () => ({
+        ok: true,
+        deviceId: signer,
+        ownerUserId: owner,
+      }),
+    };
+    const manifest = {
+      version: 1,
+      delegation: {
+        ...scope,
+        sourceDeviceId: 'peer',
+        originSessionId: 'peer-session',
+        employeeTaskId: 'task',
+        requestId: 'file-request',
+      },
+      direction: 'to_employee',
+      sourceSessionId: 'peer-session',
+      sourceRunId: 'peer-run',
+      targetAgentId: 'ic-agent',
+      targetSessionId: 'ic-session',
+      targetTaskId: 'task',
+      assetPath: 'transfers/file-request/proof.png',
+      byteCount: 0,
+      sha256: 'a'.repeat(64),
+    };
+    const fileRoute = '/remote-access/api/session-assets/ic-agent/ic-session/' + manifest.assetPath;
+    const headers = (m = manifest) => ({
+      'x-aglit-device-id': signer,
+      'x-aglit-request-nonce': 'nonce',
+      'x-aglit-employee-file-manifest': Buffer.from(
+        JSON.stringify(contract.parseEmployeeFileTransferManifest(m))
+      ).toString('base64url'),
+      'content-type': 'application/octet-stream',
+      'content-length': '0',
+    });
+    const publicAuth = load(
+      path.resolve('packages/public-api/src/worker/remote-access/employee-task-delegation-auth.ts'),
+      {
+        '@aglit-ai/types/employee-task-delegation': contract,
+        '@aglit-ai/types/device-registration': { normalizeRegisteredDeviceCatalog: () => devices },
+        '../generated-enterprise-workspaces.json': {
+          workspaces: [{ workspaceId: 'workspace', deviceAssignments: members }],
+        },
+        '../registered-device-catalog.json': {},
+        '../managed-device-registry.json': {},
+        '../managed-device-registry-types': { normalizeManagedDeviceRegistry: () => registry },
+        '../third-party-api/device-signature-auth': signed,
+      }
+    ).authenticateEmployeeRequest;
+    const env = {
+      AGLIT_ARTIFACTS: {
+        put: async () => {
+          claims++;
+          return {};
+        },
+      },
+    };
+    const publicRequest = (m = manifest) =>
+      new Request('https://app.aglit.ai' + fileRoute, { method: 'PUT', headers: headers(m) });
+    const accepted = await publicAuth(publicRequest(), env);
+    assert.equal(accepted.kind, 'file');
+    assert.equal(accepted.targetDeviceId, 'target');
+    assert.equal(
+      (
+        await publicAuth(
+          publicRequest({
+            ...manifest,
+            delegation: { ...manifest.delegation, managerEmployeeId: 'outsider' },
+          }),
+          env
+        )
+      ).status,
+      403
+    );
+    assert.equal(
+      (
+        await publicAuth(
+          publicRequest({
+            ...manifest,
+            delegation: { ...manifest.delegation, workspaceId: 'other' },
+          }),
+          env
+        )
+      ).status,
+      403
+    );
+    signer = 'source';
+    assert.equal((await publicAuth(publicRequest(), env)).status, 403);
+    signer = 'peer';
+    assert.equal(claims, 1);
+    const authenticated = new WeakSet();
+    const desktopAuth = load(
+      path.resolve('packages/desktop-app/api/src/middleware/employee-task-delegation-auth.ts'),
+      {
+        '@aglit-ai/types/employee-task-delegation': contract,
+        '@aglit-ai/types/device-registration': { normalizeRegisteredDeviceCatalog: () => devices },
+        '../../../../public-api/src/worker/managed-device-registry.json': {},
+        '../../../../public-api/src/worker/registered-device-catalog.json': {},
+        '../../../../public-api/src/worker/managed-device-registry-types': {
+          normalizeManagedDeviceRegistry: () => registry,
+        },
+        '../../../../public-api/src/worker/third-party-api/device-signature-auth': signed,
+        tsyringe: { container: { resolve: () => ({ userDataPath: directory }) } },
+        '../services/core/file-storage-manager': {},
+        '../services/task/task-service': {},
+        '../services/devices/employee-task-binding': {},
+        '../services/tool/tool-input-schema-validation': {},
+        '../services/workspace/workspace-service': {
+          getManagedWorkspaceDeviceAssignments: async () => members,
+        },
+        '../utils/remote-worker-identity': { verifyRemoteWorkerIdentity: () => ({ ok: true }) },
+        './employee-task-principal': { authenticatedEmployeeRequests: authenticated },
+        '../services/asset/employee-file-transfer-scope': {
+          authorizeEmployeeFileTransfer: async () => {
+            if (!destinationValid) throw Error('Wrong session owner');
+          },
+        },
+      }
+    ).authenticateEmployeeTaskDelegation;
+    const request = () => ({ method: 'PUT', originalUrl: fileRoute, headers: headers() });
+    const response = () => ({
+      code: 200,
+      status(code: number) {
+        this.code = code;
+        return this;
+      },
+      json() {
+        return this;
+      },
+    });
+    const req = request(),
+      res = response();
+    await desktopAuth(req, res);
+    assert.equal(res.code, 200);
+    assert.equal(authenticated.has(req), true);
+    const repeat = request(),
+      replay = response();
+    await desktopAuth(repeat, replay);
+    assert.equal(replay.code, 409);
+    assert.equal(authenticated.has(repeat), false);
+    destinationValid = false;
+    const wrong = request(),
+      denied = response();
+    await desktopAuth(wrong, denied);
+    assert.equal(denied.code, 403);
+    assert.equal(authenticated.has(wrong), false);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});

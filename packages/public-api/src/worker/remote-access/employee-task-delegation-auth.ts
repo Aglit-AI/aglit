@@ -160,7 +160,7 @@ export async function authenticateEmployeeRequest(
         (direction === 'to_manager'
           ? relationship!.manager.agentId
           : relationship!.employee.agentId);
-    const peerAction = capacity ? 'capacity' : taskAction;
+    const peerAction = file ? 'get' : capacity ? 'capacity' : taskAction;
     const peerAuthorized =
       direction === 'to_employee' &&
       Boolean(peer) &&
