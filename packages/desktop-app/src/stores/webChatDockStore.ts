@@ -163,11 +163,15 @@ const mergeOpenedDockChat = (
   next: MiniChatDescriptor
 ): MiniChatDescriptor[] =>
   chats.some(chat => chat.sessionId === next.sessionId)
-    ? chats.map(chat => (chat.sessionId === next.sessionId ? {
-        ...next,
-        deviceId: chat.deviceId || next.deviceId,
-        workspaceId: chat.workspaceId || next.workspaceId,
-      } : chat))
+    ? chats.map(chat =>
+        chat.sessionId === next.sessionId
+          ? {
+              ...next,
+              deviceId: chat.deviceId || next.deviceId,
+              workspaceId: chat.workspaceId || next.workspaceId,
+            }
+          : chat
+      )
     : [...chats, next];
 
 const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
@@ -436,7 +440,14 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         if (chat.sessionId !== sessionId) {
           return chat;
         }
-        return normalizeChat({ ...chat, ...patch }) ?? chat;
+        return (
+          normalizeChat({
+            ...chat,
+            ...patch,
+            deviceId: chat.deviceId || patch.deviceId,
+            workspaceId: chat.workspaceId || patch.workspaceId,
+          }) ?? chat
+        );
       });
       persistChats(chats);
       return { chats };
@@ -486,7 +497,6 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
     }
     return true;
   },
-
 }));
 
 if (typeof window !== 'undefined') {

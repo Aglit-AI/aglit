@@ -337,6 +337,9 @@ it('cannot move an already opened chat by reopening or bulk-opening it under ano
   useWebChatDockStore.getState().openChat(original);
   useWebChatDockStore.getState().openChat({ ...original, deviceId: 'agle-device' });
   useWebChatDockStore.getState().openChats([{ ...original, deviceId: 'miki-device' }]);
+  useWebChatDockStore
+    .getState()
+    .updateChat(original.sessionId, { deviceId: 'agle-device', title: 'Renamed chat' });
   expect(
     useWebChatDockStore.getState().chats.find(c => c.sessionId === original.sessionId)?.deviceId
   ).toBe('mike-device');
