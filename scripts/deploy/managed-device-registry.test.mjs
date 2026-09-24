@@ -64,3 +64,13 @@ test('rollout-enabled ARM devices resolve as guest VM targets', () => {
     [{ deviceId: 'arm-device', vmName: 'tahoe-base' }]
   );
 });
+
+
+test('managed laptop inventory uses the canonical employee/device name', () => {
+  const registry = JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages/public-api/src/worker/managed-device-registry.json'), 'utf8'));
+  const catalog = JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages/public-api/src/worker/registered-device-catalog.json'), 'utf8'));
+  for (const { descriptor } of catalog.devices) {
+    const managed = registry.find(device => device.deviceId === descriptor.deviceId);
+    if (managed && descriptor.kind === 'laptop') assert.equal(descriptor.displayName, managed.deviceName);
+  }
+});
