@@ -2,7 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server.node';
 
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { FileUpdatePreview, FileViewPreview } from './file-previews';
+import { FileTextPreview } from '../shared/FileTextPreview';
+import { FileUpdatePreview } from './file-previews';
 
 jest.mock('../tools/response/file/Model3DPreview', () => ({
   Model3DPreview: () => null,
@@ -39,13 +40,13 @@ describe('FileUpdatePreview', () => {
   });
 });
 
-describe('FileViewPreview', () => {
+describe('FileTextPreview', () => {
   it('uses the same text component as notification capture for Files output', () => {
     const markup = renderToStaticMarkup(
-      <FileViewPreview
+      <FileTextPreview
         filePath="/tmp/review.txt"
         content="Review summary\nStatus: Ready"
-        language="text"
+        readLabel="Read file"
       />
     );
 
@@ -57,14 +58,18 @@ describe('FileViewPreview', () => {
 
   it('uses the same Files component for logs and code files', () => {
     const logMarkup = renderToStaticMarkup(
-      <FileViewPreview
+      <FileTextPreview
         filePath="/tmp/notification.log"
         content="Delivery accepted"
-        language="text"
+        readLabel="Read file"
       />
     );
     const markup = renderToStaticMarkup(
-      <FileViewPreview filePath="/tmp/example.ts" content="const ok = true;" language="ts" />
+      <FileTextPreview
+        filePath="/tmp/example.ts"
+        content="const ok = true;"
+        readLabel="Read file"
+      />
     );
 
     expect(logMarkup).toContain('data-file-text-preview');

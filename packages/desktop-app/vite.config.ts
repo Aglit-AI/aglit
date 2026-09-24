@@ -396,6 +396,13 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
+          bypass(req) {
+            const url = req.url || '';
+            // Source under packages/desktop-app/api/src is a module, not an API call.
+            if (url === '/api/src' || url.startsWith('/api/src/') || url.startsWith('/api/src?')) {
+              return url;
+            }
+          },
         },
         '/system': {
           target: `http://${loopbackHost}:${serverPort}`,
@@ -502,9 +509,13 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       rolldownOptions: {
         // Multiple entry points for main app and overlay windows
         input: mainEntryOnly
-          ? { main: path.resolve(__dirname, 'index.html') }
+          ? {
+              main: path.resolve(__dirname, 'index.html'),
+              'preview-capture': path.resolve(__dirname, 'preview-capture.html'),
+            }
           : {
               main: path.resolve(__dirname, 'index.html'),
+              'preview-capture': path.resolve(__dirname, 'preview-capture.html'),
               'session-overlay': path.resolve(__dirname, 'session-overlay.html'),
               'dialog-overlay': path.resolve(__dirname, 'dialog-overlay.html'),
               'screen-overlay': path.resolve(__dirname, 'screen-overlay.html'),

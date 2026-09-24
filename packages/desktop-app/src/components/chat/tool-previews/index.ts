@@ -7,5 +7,4 @@ export * from './screenshot-preview';
 export * from './file-previews';
 export * from './terminal-previews';
 export * from './browser-previews';
-export * from './desktop-previews';
 export * from './app-previews';

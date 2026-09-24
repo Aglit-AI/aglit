@@ -1,22 +1,20 @@
-# Notification preview capture
+# Shared tool previews
 
-Approval media uses the same `TerminalActionTimelinePreview` request/response body as the chat timeline. The approval capture renders that body in a 390px notification-width layout, keeps command and output lines in the full image, and returns its scoped PNG only if capture finishes before the eight-second notification deadline (cold startup exceeded the previous three-second budget on a managed VM). A timeout leaves the existing text-only approval delivery intact. Sensitive approvals redact command/output and exclude source frames before capture.
+`FormattedToolRequestAndResponse` is the single tool-preview dispatcher for the chat timeline, tool details, approval dialogs, and notification images. Request and response are phases of the same tool execution; pending approvals never invent a response. Artifact bodies (terminal, file, image, diff, task, roster, and mobile) retain their specialized content. Titles, icons, operation labels, and reasons use the audited presentation model and shared header. Do not create a second renderer for a new surface.
 
-For a completed todo with an inspected supported text proof (including `.log`), `resolveProofMedia` keeps the original file as `assetUri` and screenshots `FileTextPreview` as its `thumbnailAssetUri`. The same React component is used by the Files text preview in chat. The capture uses the existing text-proof extension policy and sanitizer, reading at most the first ten nonempty lines and 110 characters per line. A failed text preview returns an error rather than claiming a generic synthetic card represents Files. Other media kinds retain their existing image, frame, or generic fallback paths.
+The production Vite build includes `preview-capture.html`. Its isolated entry imports the same dispatcher, component graph, i18n, and production CSS. The runtime loads those installed assets into a fresh headless browser context, supplies an already scoped execution, and screenshots the component. Only packaged HTML/assets are served to that context; runtime APIs, external requests, and arbitrary files are blocked. No dev server, login, or employee browser tab is required. Static images expand scrollable text and disable interactions; they do not maintain their own tool markup, colors, or typography.
+
+Approval capture redacts the complete sensitive execution and excludes its source image before browser rendering. Only a source frame from the exact agent/session is read. The eight-second notification deadline preserves text-only delivery on capture failure. Each capture closes its context; the shared browser closes after its idle timeout.
+
+Todo file proofs retain the original attachment and use the shared file response for a text thumbnail. Text returned by a tool takes precedence over fetching it again. Text previews are bounded to ten nonempty lines with an explicit ellipsis for exceptionally long lines, preserving Unicode and indentation. Explicit terminal snapshots use the terminal response component. Video evidence keeps an extracted frame. Unsupported binary files have no fabricated proof image. The old SVG proof cards and history-scanning PTY fallback are removed.
 
 ```mermaid
-sequenceDiagram
-  participant Agent
-  participant Todo as Todo completion
-  participant Media as resolveProofMedia
-  participant Preview as Shared FileTextPreview
-  participant Notify as Notification delivery
-  Agent->>Todo: Mark done with inspected file proof
-  Todo->>Media: Resolve scoped asset and thumbnail
-  Media->>Preview: Render bounded text from same file
-  Preview-->>Media: Screenshot in active agent/session
-  Media-->>Todo: Original assetUri + thumbnailAssetUri
-  Todo->>Notify: Persist completion and send imageUrl
+flowchart LR
+  Timeline[Chat timeline] --> Renderer[Shared tool renderer]
+  Details[Tool details and approvals] --> Renderer
+  Capture[Packaged preview capture entry] --> Renderer
+  Renderer --> Bodies[Shared artifact bodies and presentation]
+  Capture --> PNG[Scoped notification or proof PNG]
 ```
 
-The preview PNG is a rendered local example until the actual mobile notification is inspected. Neither a passing capture test nor a generated thumbnail proves phone delivery.
+Validate the built capture entry with the real-browser `approval-notification-preview.test.ts`, including request/response bodies, long commands, network denial, redaction, and cold/warm deadlines. Verify `preview-capture.html` and its assets are included in managed runtime deltas. After deployment, capture through the active installed generation, inspect the PNG, and separately verify notification delivery. A generated image or push-provider acceptance does not prove that the phone displayed it.

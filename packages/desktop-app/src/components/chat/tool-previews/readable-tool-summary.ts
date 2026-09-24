@@ -53,6 +53,53 @@ export function readableToolSummary(value: unknown, depth = 0): string | null {
   // still authoritative and renderers do not grow tool-id conditionals.
   if (record.activity && typeof record.activity === 'object' && !Array.isArray(record.activity)) {
     const activity = record.activity as Record<string, unknown>;
+    const durableState =
+      record.durable_state &&
+      typeof record.durable_state === 'object' &&
+      !Array.isArray(record.durable_state)
+        ? (record.durable_state as Record<string, unknown>)
+        : null;
+    const run =
+      record.run && typeof record.run === 'object' && !Array.isArray(record.run)
+        ? (record.run as Record<string, unknown>)
+        : null;
+    const task =
+      record.task && typeof record.task === 'object' && !Array.isArray(record.task)
+        ? (record.task as Record<string, unknown>)
+        : null;
+    const rawStatus = [durableState?.status, run?.status, task?.status].find(
+      value => typeof value === 'string' && value.trim()
+    );
+    const status = typeof rawStatus === 'string' ? rawStatus.trim().replace(/[_-]+/gu, ' ') : null;
+    const statusLabel = status ? `${status.charAt(0).toUpperCase()}${status.slice(1)}` : null;
+    const messages = Array.isArray(activity.messages) ? activity.messages : [];
+    const latestAssistantMessage = messages
+      .slice()
+      .reverse()
+      .find(
+        message =>
+          message &&
+          typeof message === 'object' &&
+          !Array.isArray(message) &&
+          (message as Record<string, unknown>).role === 'assistant' &&
+          typeof (message as Record<string, unknown>).text === 'string' &&
+          ((message as Record<string, unknown>).text as string).trim()
+      ) as Record<string, unknown> | undefined;
+    const latestText =
+      typeof latestAssistantMessage?.text === 'string'
+        ? latestAssistantMessage.text.replace(/\s+/gu, ' ').trim()
+        : null;
+    const boundedLatestText =
+      latestText && latestText.length > 240 ? `${latestText.slice(0, 240).trimEnd()}…` : latestText;
+    if (statusLabel && boundedLatestText) {
+      return `${statusLabel} — ${boundedLatestText}`;
+    }
+    if (statusLabel) {
+      return `Status: ${statusLabel}`;
+    }
+    if (boundedLatestText) {
+      return boundedLatestText;
+    }
     if (typeof activity.status === 'string' && activity.status.trim()) {
       const status = activity.status.trim().replace(/[_-]+/gu, ' ');
       return `Status: ${status.charAt(0).toUpperCase()}${status.slice(1)}`;

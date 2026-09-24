@@ -1,12 +1,7 @@
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
-import { TimelineToolPreviewProvider } from './TimelineToolPreviewContext';
-import {
-  TerminalActionTimelinePreview,
-  TerminalSessionListPreview,
-  TerminalSnapshotPreview,
-} from './terminal-previews';
+import { TerminalActionTimelinePreview, TerminalSessionListPreview } from './terminal-previews';
 
 jest.mock('@/i18n', () => ({
   useTypedTranslation: () => ({ t: (key: string) => key }),
@@ -34,67 +29,6 @@ jest.mock('../live-stream/TerminalStreamView', () => ({
     <div data-testid="terminal-compact-preview-content">{content}</div>
   ),
 }));
-
-describe('TerminalSnapshotPreview', () => {
-  const render = (content: string | null, executedCommand?: string, emptyWhenNoContent = false) => {
-    const host = document.createElement('div');
-    const root = createRoot(host);
-    flushSync(() => {
-      root.render(
-        <TimelineToolPreviewProvider>
-          <TerminalSnapshotPreview
-            content={content}
-            executedCommand={executedCommand}
-            streamId="settled-terminal"
-            terminalSessionId="settled-terminal"
-            resolveStreamById={() => null}
-            emptyWhenNoContent={emptyWhenNoContent}
-          />
-        </TimelineToolPreviewProvider>
-      );
-    });
-    return { host, root };
-  };
-
-  it('does not render an indefinite live placeholder for a settled timeline terminal without output', () => {
-    const { host, root } = render(null);
-
-    expect(host.textContent).toBe('');
-    expect(host.querySelector('.animate-spin')).toBeNull();
-
-    root.unmount();
-  });
-
-  it('renders terminal creation as a single compact prompt', () => {
-    const { host, root } = render(null, undefined, true);
-
-    expect(host.textContent).toBe('$');
-    expect(host.querySelector('[aria-label="toolPreviews.terminal.snapshot"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="terminal-compact-preview-content"]')).toBeNull();
-
-    root.unmount();
-  });
-
-  it('renders captured terminal output as a compact snapshot', () => {
-    const { host, root } = render('command completed');
-
-    expect(host.textContent).toContain('command completed');
-    expect(host.querySelector('pre')).not.toBeNull();
-    expect(host.querySelector('[data-testid="terminal-compact-preview-content"]')).toBeNull();
-
-    root.unmount();
-  });
-
-  it('renders timeline commands and output without mounting a mini terminal', () => {
-    const { host, root } = render('command completed', 'pnpm test --runInBand');
-
-    expect(host.textContent).toContain('$ pnpm test --runInBand');
-    expect(host.textContent).toContain('command completed');
-    expect(host.querySelector('[data-testid="terminal-compact-preview-content"]')).toBeNull();
-
-    root.unmount();
-  });
-});
 
 describe('TerminalSessionListPreview', () => {
   it('renders terminal streams as horizontally scrollable native cards without terminal chrome', () => {

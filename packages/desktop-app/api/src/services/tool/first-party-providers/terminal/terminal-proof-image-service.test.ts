@@ -1,3 +1,5 @@
+import { closeApprovalNotificationCaptureBrowser } from '../../../agent/approval-notification-preview';
+afterAll(closeApprovalNotificationCaptureBrowser);
 import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
@@ -7,10 +9,10 @@ import * as path from 'path';
 import {
   createTerminalSnapshotProofImage,
   terminalSnapshotLines,
-  ensureSyntheticNonImageProofImage,
+  ensureFileProofImage,
 } from './terminal-proof-image-service';
 
-jest.mock('child_process', () => ({ execFile: jest.fn() }));
+jest.mock('child_process', () => ({ ...jest.requireActual('child_process'), execFile: jest.fn() }));
 jest.mock('../../../../utils/path-manager', () => ({
   PathManager: {
     getFfmpegBinaryPath: () => '/fake/ffmpeg',
@@ -59,7 +61,7 @@ describe('terminal proof image service', () => {
     );
 
     try {
-      const result = await ensureSyntheticNonImageProofImage({
+      const result = await ensureFileProofImage({
         sessionPath,
         agentId: 'aglit-agle-agent',
         sessionId: 'session-1',
@@ -88,7 +90,7 @@ describe('terminal proof image service', () => {
     await fsPromises.writeFile(sourcePath, Buffer.from('validation passed'));
 
     try {
-      const result = await ensureSyntheticNonImageProofImage({
+      const result = await ensureFileProofImage({
         sessionPath,
         agentId: 'aglit-agle-agent',
         sessionId: 'session-global',
@@ -96,7 +98,7 @@ describe('terminal proof image service', () => {
       });
 
       expect(result).toMatch(
-        /^\/session-assets\/sessions\/session-global\/proofs\/non-image-proof-[a-f0-9]+\.png$/
+        /^\/session-assets\/sessions\/session-global\/proofs\/file-preview-[a-f0-9]+\.png$/
       );
     } finally {
       await fsPromises.rm(sessionPath, { recursive: true, force: true });

@@ -24,8 +24,8 @@ describe('File request previews', () => {
     expect(fileViewRequestSource).not.toContain('text-slate-300');
   });
 
-  it('uses the shared light request surface for write, update, delete, and open', () => {
-    for (const name of ['FileWriteRequest', 'FileUpdateRequest', 'FileDeleteRequest', 'FileOpenRequest']) {
+  it('uses the shared light request surface for file open', () => {
+    for (const name of ['FileOpenRequest']) {
       const previewSource = sliceExport(name);
       expect(previewSource).toContain('<FileActionRequest');
       expect(previewSource).not.toContain('bg-slate-900');

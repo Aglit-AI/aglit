@@ -46,64 +46,6 @@ export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequest
 });
 BrowserNavigateWithNetworkLogsRequest.displayName = 'BrowserNavigateWithNetworkLogsRequest';
 
-// p1_browser (action=execute_javascript)
-export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const {
-    operation,
-    windowId,
-    url,
-    tabIndex,
-    code,
-    x_aglit_ai_tool_reason,
-    context,
-    timeout,
-    levels,
-    page,
-    pageSize,
-    search,
-    includeArguments,
-    forceOpenConsole,
-    filePath,
-    selector,
-    file_name,
-    sessionId,
-    streamId,
-  } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
-  const script = ((code || (args.script as string)) as string) || '';
-  return (
-    <div className="space-y-1.5">
-      <RequestHeader title={t('toolRequest.executeJavascript')} reason={effectiveReason} />
-      <pre className="max-h-[100px] overflow-x-auto rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5 font-mono text-[10px] text-neutral-700">
-        {script.length > 500 ? script.slice(0, 500) + '...' : script}
-      </pre>
-      <KeyValueGrid
-        rows={[
-          { label: t('toolRequest.labels.operation'), value: operation },
-          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
-          { label: t('toolRequest.labels.url'), value: url },
-          { label: t('toolRequest.labels.tab'), value: tabIndex },
-          { label: t('toolRequest.labels.timeout'), value: timeout },
-          { label: t('toolRequest.labels.levels'), value: levels },
-          { label: t('toolRequest.labels.page'), value: page },
-          { label: t('toolRequest.labels.pageSize'), value: pageSize },
-          { label: t('toolRequest.labels.search'), value: search },
-          { label: t('toolRequest.labels.args'), value: includeArguments },
-          { label: t('toolRequest.labels.console'), value: forceOpenConsole },
-          { label: t('toolRequest.labels.context'), value: context, mono: true },
-          { label: t('toolRequest.labels.file'), value: filePath, mono: true },
-          { label: t('toolRequest.labels.selector'), value: selector },
-          { label: t('toolRequest.labels.fileName'), value: file_name },
-          { label: t('toolRequest.labels.session'), value: sessionId, mono: true },
-          { label: t('toolRequest.labels.stream'), value: streamId, mono: true },
-        ]}
-      />
-    </div>
-  );
-});
-BrowserExecuteJavascriptRequest.displayName = 'BrowserExecuteJavascriptRequest';
-
 // p1_browser (action=list_tabs)
 export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
@@ -165,12 +107,10 @@ export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
 BrowserListTabsRequest.displayName = 'BrowserListTabsRequest';
 
 export const BrowserListWindowsRequest = memo(({ args }: ToolRequestProps) => {
-  const {
-    x_aglit_ai_tool_reason,
-    windowId,
-    browserWindowId,
-    sessionId,
-  } = args as Record<string, unknown>;
+  const { x_aglit_ai_tool_reason, windowId, browserWindowId, sessionId } = args as Record<
+    string,
+    unknown
+  >;
   const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
 
   return (
@@ -526,128 +466,3 @@ export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
   );
 });
 BrowserViewLogsRequest.displayName = 'BrowserViewLogsRequest';
-
-// p1_browser (action=download_file)
-export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const {
-    operation,
-    windowId,
-    url,
-    tabIndex,
-    code,
-    x_aglit_ai_tool_reason,
-    context,
-    timeout,
-    levels,
-    page,
-    pageSize,
-    search,
-    includeArguments,
-    forceOpenConsole,
-    filePath,
-    selector,
-    file_name,
-    sessionId,
-    streamId,
-  } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
-  const resolvedUrl = typeof url === 'string' ? url : undefined;
-  const resolvedFileName = typeof file_name === 'string' ? file_name : undefined;
-  return (
-    <div className="space-y-1.5">
-      <RequestHeader title={t('toolRequest.downloadFile')} reason={effectiveReason} />
-      {resolvedUrl && (
-        <div className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5">
-          <code className="break-all font-mono text-[11px] text-neutral-700">{resolvedUrl}</code>
-        </div>
-      )}
-      {resolvedFileName && (
-        <div className="text-[10px] text-slate-500">
-          {t('toolRequest.saveAs', { fileName: resolvedFileName })}
-        </div>
-      )}
-      <KeyValueGrid
-        rows={[
-          { label: t('toolRequest.labels.operation'), value: operation },
-          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
-          { label: t('toolRequest.labels.tab'), value: tabIndex },
-          { label: t('toolRequest.labels.code'), value: code, mono: true },
-          { label: t('toolRequest.labels.timeout'), value: timeout },
-          { label: t('toolRequest.labels.levels'), value: levels },
-          { label: t('toolRequest.labels.page'), value: page },
-          { label: t('toolRequest.labels.pageSize'), value: pageSize },
-          { label: t('toolRequest.labels.search'), value: search },
-          { label: t('toolRequest.labels.args'), value: includeArguments },
-          { label: t('toolRequest.labels.console'), value: forceOpenConsole },
-          { label: t('toolRequest.labels.context'), value: context, mono: true },
-          { label: t('toolRequest.labels.file'), value: filePath, mono: true },
-          { label: t('toolRequest.labels.selector'), value: selector },
-          { label: t('toolRequest.labels.session'), value: sessionId, mono: true },
-          { label: t('toolRequest.labels.stream'), value: streamId, mono: true },
-        ]}
-      />
-    </div>
-  );
-});
-BrowserDownloadFileRequest.displayName = 'BrowserDownloadFileRequest';
-
-// p1_browser (action=check_download_progress)
-export const BrowserCheckDownloadProgressRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const {
-    operation,
-    windowId,
-    url,
-    tabIndex,
-    code,
-    x_aglit_ai_tool_reason,
-    context,
-    timeout,
-    levels,
-    page,
-    pageSize,
-    search,
-    includeArguments,
-    forceOpenConsole,
-    filePath,
-    selector,
-    file_name,
-    sessionId,
-    streamId,
-  } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
-  const resolvedStreamId = typeof streamId === 'string' ? streamId : undefined;
-  return (
-    <div className="space-y-1.5">
-      <RequestHeader title={t('toolRequest.checkDownloadProgress')} reason={effectiveReason} />
-      {resolvedStreamId && (
-        <div className="text-[10px] text-slate-500">
-          Stream: <code className="text-amber-300">{resolvedStreamId}</code>
-        </div>
-      )}
-      <KeyValueGrid
-        rows={[
-          { label: t('toolRequest.labels.operation'), value: operation },
-          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
-          { label: t('toolRequest.labels.url'), value: url },
-          { label: t('toolRequest.labels.tab'), value: tabIndex },
-          { label: t('toolRequest.labels.code'), value: code, mono: true },
-          { label: t('toolRequest.labels.timeout'), value: timeout },
-          { label: t('toolRequest.labels.levels'), value: levels },
-          { label: t('toolRequest.labels.page'), value: page },
-          { label: t('toolRequest.labels.pageSize'), value: pageSize },
-          { label: t('toolRequest.labels.search'), value: search },
-          { label: t('toolRequest.labels.args'), value: includeArguments },
-          { label: t('toolRequest.labels.console'), value: forceOpenConsole },
-          { label: t('toolRequest.labels.context'), value: context, mono: true },
-          { label: t('toolRequest.labels.file'), value: filePath, mono: true },
-          { label: t('toolRequest.labels.selector'), value: selector },
-          { label: t('toolRequest.labels.fileName'), value: file_name },
-          { label: t('toolRequest.labels.session'), value: sessionId, mono: true },
-        ]}
-      />
-    </div>
-  );
-});
-BrowserCheckDownloadProgressRequest.displayName = 'BrowserCheckDownloadProgressRequest';

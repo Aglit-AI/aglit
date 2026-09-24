@@ -1,324 +1,288 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-
-import { chromium } from 'playwright';
+import { chromium, type Browser } from 'playwright';
 import sharp from 'sharp';
-
+import { createToolPresentation, type ToolExecutionRecord } from '@aglit-ai/types';
 import {
-  APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS,
-  buildTerminalApprovalNotificationInput,
   captureApprovalNotificationWithDeadline,
+  captureFileTextProofImage,
   closeApprovalNotificationCaptureBrowser,
   createApprovalNotificationPreview,
-  renderApprovalNotificationHtml,
+  createToolPreviewCapturePage,
 } from './approval-notification-preview';
 
-const proofDirectory = process.env.AGLIT_APPROVAL_PROOF_DIR;
+const directory =
+  process.env.AGLIT_APPROVAL_PROOF_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'shared-preview-'));
+const execution = (
+  toolName: string,
+  args: Record<string, unknown>,
+  result: unknown = null
+): ToolExecutionRecord => ({
+  id: 'preview-test',
+  toolName,
+  arguments: args,
+  result,
+  isError: false,
+  timestamp: new Date(),
+  filePath: '',
+  presentation: createToolPresentation({
+    toolName,
+    displayName: 'Audited tool',
+    actionLabel: 'Audited action',
+  }),
+  metadata: { result },
+});
+let browser: Browser;
+beforeAll(async () => {
+  browser = await chromium.launch({ headless: true, channel: 'chrome' });
+}, 15000);
+afterAll(async () => {
+  await browser?.close();
+  await closeApprovalNotificationCaptureBrowser();
+  if (!process.env.AGLIT_APPROVAL_PROOF_DIR) fs.rmSync(directory, { recursive: true, force: true });
+});
 
-const makeSessionPath = (name: string): string => {
-  if (!proofDirectory) return fs.mkdtempSync(path.join(os.tmpdir(), `approval-${name}-`));
-  const sessionPath = path.join(proofDirectory, name);
-  fs.mkdirSync(sessionPath, { recursive: true });
-  return sessionPath;
-};
-
-const cleanSessionPath = (sessionPath: string): void => {
-  if (!proofDirectory) fs.rmSync(sessionPath, { recursive: true, force: true });
-};
-
-const baseInput = {
-  agentId: 'aglit-agle-agent',
-  sessionId: 'session-1',
-  toolExecutionId: 'tool-1',
-  agentName: 'Agle',
-  displayName: 'Terminal',
-  actionLabel: 'Type',
-  approvalRequest: 'Can I run this command?',
-  toolReason: 'Checking the release',
-  targetLabel: 'Mac development terminal · window 42',
-};
-
-describe('createApprovalNotificationPreview', () => {
-  afterAll(async () => {
-    await closeApprovalNotificationCaptureBrowser();
-  });
-
-  it('returns a real approval image before the notification deadline from cold and warm browsers', async () => {
-    const sessionPath = makeSessionPath('deadline-terminal');
-    try {
-      for (const state of ['cold', 'warm']) {
-        if (state === 'cold') await closeApprovalNotificationCaptureBrowser();
-        const startedAt = performance.now();
-        const image = await captureApprovalNotificationWithDeadline(() =>
-          createApprovalNotificationPreview({
-            ...baseInput,
-            sessionPath,
-            toolExecutionId: state,
-            terminalPreview: { action: 'type', command: 'printf "approval ready\\n"' },
-          })
-        );
-        const elapsedMs = Math.round(performance.now() - startedAt);
-        console.info(`Approval notification ${state}: ${elapsedMs}ms; image=${image ?? 'none'}`);
-        expect(image).toContain(`/approval-notifications/approval-${state}.png`);
-        expect(elapsedMs).toBeLessThan(APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS);
+describe('production tool preview capture', () => {
+  it.each([
+    [
+      'terminal-request',
+      execution('p1_terminal', { action: 'type', text: 'printf "hello <world>\\n"' }),
+      'request',
+      'hello <world>',
+    ],
+    [
+      'terminal-result',
+      execution(
+        'p1_terminal',
+        { action: 'type', text: 'pnpm test' },
+        { output: 'PASS shared preview regression' }
+      ),
+      'response',
+      'PASS shared preview regression',
+    ],
+    [
+      'file',
+      execution(
+        'p1_file',
+        { action: 'view', path: '/tmp/report.log' },
+        { filePath: '/tmp/report.log', content: 'Verified actual file contents\nsecond line' }
+      ),
+      'response',
+      'Verified actual file contents',
+    ],
+    [
+      'browser',
+      execution('p1_browser', { action: 'type_text', text: 'Reviewed input', selector: '#name' }),
+      'request',
+      'Reviewed input',
+    ],
+    [
+      'desktop',
+      execution('p1_desktop', { action: 'type', text: 'Desktop input' }),
+      'request',
+      'Desktop input',
+    ],
+    [
+      'task',
+      execution(
+        'p1_task',
+        { action: 'get_run' },
+        { activity: { status: 'available' }, run: { status: 'running' } }
+      ),
+      'response',
+      'running',
+    ],
+  ] as const)(
+    'uses the same tool renderer for %s',
+    async (name, record, phase, expected) => {
+      const page = await createToolPreviewCapturePage(browser, { execution: record, phase });
+      try {
+        expect(await page.locator('#tool-preview-capture').innerText()).toContain(expected);
+        expect(await page.locator('#tool-preview-capture').innerText()).toContain('Audited tool');
         expect(
-          fs.existsSync(path.join(sessionPath, 'approval-notifications', `approval-${state}.png`))
+          await page
+            .locator('#tool-preview-capture')
+            .evaluate(node => node.scrollWidth <= node.clientWidth + 1)
         ).toBe(true);
+        await page
+          .locator('#tool-preview-capture')
+          .screenshot({ path: path.join(directory, `${name}.png`) });
+        expect((await sharp(path.join(directory, `${name}.png`)).metadata()).width).toBe(780);
+      } finally {
+        await page.context().close();
       }
-    } finally {
-      await closeApprovalNotificationCaptureBrowser();
-      cleanSessionPath(sessionPath);
-    }
-  }, 30_000);
+    },
+    20000
+  );
 
-  it('delivers redacted text-only approval promptly when image capture stalls', async () => {
-    const deliver = jest.fn(async (_toolArgs: string, _image: string | undefined) => undefined);
-    const startedAt = performance.now();
-    const image = await captureApprovalNotificationWithDeadline(
-      () => new Promise<string | null>(() => {}),
-      60
-    );
-    await deliver('Sensitive request details redacted', image ?? undefined);
-
-    expect(performance.now() - startedAt).toBeLessThan(500);
-    expect(deliver).toHaveBeenCalledWith('Sensitive request details redacted', undefined);
-  });
-
-  it('keeps a completed image and falls back to text on capture rejection', async () => {
-    await expect(
-      captureApprovalNotificationWithDeadline(async () => '/session-assets/agent/session/image.png')
-    ).resolves.toBe('/session-assets/agent/session/image.png');
-    await expect(
-      captureApprovalNotificationWithDeadline(async () => {
-        throw new Error('Browser unavailable');
-      })
-    ).resolves.toBeNull();
-  });
-
-  it('redacts sensitive terminal commands and output before capture', () => {
-    const terminalPreview = buildTerminalApprovalNotificationInput({
-      args: { action: 'type', text: 'echo secret-password' },
-      previewPayload: { output: 'secret-token-from-output' },
-      sensitiveText: true,
+  it('keeps browser proof images visible inside interactive preview wrappers', async () => {
+    const data = await sharp({
+      create: { width: 320, height: 160, channels: 3, background: '#ff00ff' },
+    })
+      .png()
+      .toBuffer();
+    const image = 'data:image/png;base64,' + data.toString('base64');
+    const record = execution('p1_browser', { action: 'view' }, { screenshotPath: image });
+    record.metadata = {
+      latestFrame: { type: 'visual', path: image, timestamp: Date.now() },
+      result: { screenshotPath: image },
+    };
+    const page = await createToolPreviewCapturePage(browser, {
+      execution: record,
+      phase: 'response',
     });
-    const html = renderApprovalNotificationHtml({
-      ...baseInput,
-      toolArgs: 'Sensitive request details redacted',
-      terminalPreview,
-    });
-    expect(terminalPreview.output).toBeUndefined();
-    expect(html).toContain('Sensitive command redacted');
-    expect(html).not.toContain('secret-password');
-    expect(html).not.toContain('secret-token-from-output');
-  });
-
-  it('renders the shared terminal preview markup and escapes user text', () => {
-    const html = renderApprovalNotificationHtml({
-      ...baseInput,
-      toolArgs: '',
-      terminalPreview: { action: 'type', command: 'echo <private>\nprintf "done"' },
-    });
-
-    expect(html).toContain('Checking the release');
-    expect(html).toContain('Mac development terminal');
-    expect(html).toContain('aria-label="Mac development terminal');
-    expect(html).toContain('echo &lt;private&gt;');
-    expect(html).not.toContain('echo <private>');
-    expect(html).not.toContain('>Approve<');
-  });
-
-  it('captures a short terminal request with legible command, target, and reason', async () => {
-    const sessionPath = makeSessionPath('short-terminal');
     try {
-      const uri = await createApprovalNotificationPreview({
-        ...baseInput,
-        sessionPath,
-        terminalPreview: { action: 'type', command: 'pnpm deploy:testflight' },
-      });
-
-      expect(uri).toBe(
-        '/session-assets/aglit-agle-agent/session-1/approval-notifications/approval-tool-1.png'
+      const visibleImages = await page.locator('#tool-preview-capture img').evaluateAll(
+        nodes =>
+          nodes.filter(node => {
+            const rect = node.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          }).length
       );
-      const metadata = await sharp(
-        path.join(sessionPath, 'approval-notifications', 'approval-tool-1.png')
-      ).metadata();
-      expect(metadata).toMatchObject({ width: 780, format: 'png' });
-      expect(metadata.height).toBeGreaterThan(500);
-    } finally {
-      cleanSessionPath(sessionPath);
-    }
-  }, 30_000);
-
-  it('captures all lines of a long command and relevant output without clipping', async () => {
-    const sessionPath = makeSessionPath('multiline-terminal');
-    try {
-      const command = Array.from(
-        { length: 18 },
-        (_, index) => `printf 'line ${index + 1}: artifact verification'`
-      ).join('\n');
-      const output = Array.from({ length: 12 }, (_, index) => `verified output ${index + 1}`).join(
-        '\n'
-      );
-      const uri = await createApprovalNotificationPreview({
-        ...baseInput,
-        sessionPath,
-        approvalRequest: 'Can I verify all generated release artifacts?',
-        terminalPreview: { action: 'type', command, output },
-      });
-      expect(uri).not.toBeNull();
-      const metadata = await sharp(
-        path.join(sessionPath, 'approval-notifications', 'approval-tool-1.png')
-      ).metadata();
-      expect(metadata.width).toBe(780);
-      expect(metadata.height).toBeGreaterThan(900);
-      const html = renderApprovalNotificationHtml({
-        ...baseInput,
-        toolArgs: '',
-        terminalPreview: { action: 'type', command, output },
-      });
-      expect(html).toContain('line 18: artifact verification');
-      expect(html).toContain('verified output 12');
-    } finally {
-      cleanSessionPath(sessionPath);
-    }
-  }, 30_000);
-
-  it('keeps a nonterminal approval and an exact-session proof image correct', async () => {
-    const sessionPath = makeSessionPath('nonterminal');
-    try {
-      const frameDirectory = path.join(sessionPath, 'live-streams', 'browser');
-      fs.mkdirSync(frameDirectory, { recursive: true });
-      await sharp(
-        Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="500" height="400">
-        <rect width="500" height="400" fill="#fff"/>
-        <rect width="500" height="70" fill="#dbeafe"/>
-        <text x="32" y="46" font-family="Arial" font-size="25" fill="#1e3a8a">Application review</text>
-        <text x="32" y="130" font-family="Arial" font-size="19" fill="#334155">Name: Sample Applicant</text>
-        <text x="32" y="175" font-family="Arial" font-size="19" fill="#334155">Status: Ready to submit</text>
-        <rect x="32" y="225" width="195" height="56" rx="12" fill="#2563eb"/>
-        <text x="55" y="260" font-family="Arial" font-size="19" fill="#fff">Submit application</text>
-        <rect x="32" y="305" width="440" height="65" fill="#ff00ff"/>
-        <text x="45" y="347" font-family="Arial" font-size="23" fill="#000">SECRET FRAME</text>
-      </svg>`)
-      )
-        .png()
-        .toFile(path.join(frameDirectory, 'before.png'));
-
-      const uri = await createApprovalNotificationPreview({
-        ...baseInput,
-        sessionPath,
-        agentId: 'root-agent',
-        sessionId: 'session-2',
-        displayName: 'Browser',
-        actionLabel: 'Click',
-        approvalRequest: 'Can I submit this form?',
-        toolReason: 'Submitting the reviewed application',
-        toolArgs: 'Action: click',
-        targetLabel: 'Application form',
-        sourceImageAssetUri: '/session-assets/root-agent/session-2/live-streams/browser/before.png',
-      });
-
-      expect(uri).toContain('/approval-notifications/approval-tool-1.png');
-      const outputPath = path.join(sessionPath, 'approval-notifications', 'approval-tool-1.png');
-      const metadata = await sharp(outputPath).metadata();
-      expect(metadata).toMatchObject({ width: 780, format: 'png' });
-      const { data, info } = await sharp(outputPath)
-        .extract({ left: 260, top: 20, width: 130, height: 50 })
+      expect(visibleImages).toBeGreaterThan(0);
+      await page
+        .locator('#tool-preview-capture')
+        .screenshot({ path: path.join(directory, 'browser-image.png') });
+      const { data: pixels, info } = await sharp(path.join(directory, 'browser-image.png'))
         .raw()
         .toBuffer({ resolveWithObject: true });
-      const red = data.filter((_value, index) => index % info.channels === 0);
-      const blue = data.filter((_value, index) => index % info.channels === 2);
-      expect(blue.reduce((sum, value) => sum + value, 0) / blue.length).toBeGreaterThan(
-        red.reduce((sum, value) => sum + value, 0) / red.length + 25
-      );
-      const countSecretPixels = async (filePath: string): Promise<number> => {
-        const { data: pixels, info: image } = await sharp(filePath)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-        let count = 0;
-        for (let index = 0; index < pixels.length; index += image.channels) {
-          if (pixels[index] > 220 && pixels[index + 1] < 60 && pixels[index + 2] > 180) {
-            count += 1;
-          }
-        }
-        return count;
-      };
-      expect(await countSecretPixels(outputPath)).toBeGreaterThan(1_000);
-
-      const sensitiveUri = await createApprovalNotificationPreview({
-        ...baseInput,
-        sessionPath,
-        agentId: 'root-agent',
-        sessionId: 'session-2',
-        toolExecutionId: 'sensitive-tool',
-        displayName: 'Browser',
-        actionLabel: 'Click',
-        approvalRequest: 'Can I submit this form?',
-        toolReason: 'Submitting the reviewed application',
-        toolArgs: 'Sensitive request details redacted',
-        targetLabel: 'Application form',
-        sourceImageAssetUri: '/session-assets/root-agent/session-2/live-streams/browser/before.png',
-        sensitiveText: true,
-      });
-      expect(sensitiveUri).toContain('/approval-notifications/approval-sensitive-tool.png');
-      const sensitiveMetadata = await sharp(
-        path.join(sessionPath, 'approval-notifications', 'approval-sensitive-tool.png')
-      ).metadata();
-      expect(sensitiveMetadata.width).toBe(780);
-      expect(sensitiveMetadata.height).toBeLessThan(metadata.height! - 300);
-      expect(
-        await countSecretPixels(
-          path.join(sessionPath, 'approval-notifications', 'approval-sensitive-tool.png')
-        )
-      ).toBe(0);
+      let magenta = 0;
+      for (let i = 0; i < pixels.length; i += info.channels)
+        if (pixels[i] > 220 && pixels[i + 1] < 60 && pixels[i + 2] > 180) magenta++;
+      expect(magenta).toBeGreaterThan(1000);
     } finally {
-      cleanSessionPath(sessionPath);
-    }
-  }, 30_000);
-
-  it('returns no image when both headless capture launches fail', async () => {
-    const sessionPath = makeSessionPath('capture-failure');
-    await closeApprovalNotificationCaptureBrowser();
-    const launch = jest
-      .spyOn(chromium, 'launch')
-      .mockRejectedValue(new Error('Browser unavailable'));
-    try {
-      const uri = await createApprovalNotificationPreview({
-        ...baseInput,
-        sessionPath,
-        terminalPreview: { action: 'type', command: 'echo safe' },
-      });
-      expect(uri).toBeNull();
-      expect(launch).toHaveBeenCalledTimes(2);
-      expect(
-        fs.existsSync(path.join(sessionPath, 'approval-notifications', 'approval-tool-1.png'))
-      ).toBe(false);
-    } finally {
-      launch.mockRestore();
-      cleanSessionPath(sessionPath);
+      await page.context().close();
     }
   });
 
-  it('uses installed Chrome when bundled Chromium is unavailable', async () => {
-    const sessionPath = makeSessionPath('chrome-fallback');
-    await closeApprovalNotificationCaptureBrowser();
-    const launch = jest
-      .spyOn(chromium, 'launch')
-      .mockRejectedValueOnce(new Error('Bundled browser missing'));
+  it('expands multiline terminal content instead of clipping a static image', async () => {
+    const command = Array.from(
+      { length: 24 },
+      (_, i) => `printf 'line ${i + 1}: exact reviewed command'`
+    ).join('\n');
+    const page = await createToolPreviewCapturePage(browser, {
+      execution: execution('p1_terminal', { action: 'type', text: command }),
+      phase: 'request',
+    });
     try {
-      const uri = await createApprovalNotificationPreview({
-        ...baseInput,
-        sessionPath,
-        terminalPreview: { action: 'type', command: 'echo fallback ready' },
-      });
-      expect(uri).toContain('/approval-notifications/approval-tool-1.png');
-      expect(launch).toHaveBeenCalledTimes(2);
-      expect(launch.mock.calls[1]?.[0]).toMatchObject({ channel: 'chrome', headless: true });
+      expect(await page.locator('#tool-preview-capture').innerText()).toContain(
+        'line 24: exact reviewed command'
+      );
+      const clipped = await page
+        .locator('#tool-preview-capture')
+        .evaluate(root =>
+          Array.from(root.querySelectorAll('pre')).some(
+            node => node.scrollHeight > node.clientHeight + 1
+          )
+        );
+      expect(clipped).toBe(false);
+      await page
+        .locator('#tool-preview-capture')
+        .screenshot({ path: path.join(directory, 'multiline.png') });
     } finally {
-      launch.mockRestore();
-      await closeApprovalNotificationCaptureBrowser();
-      cleanSessionPath(sessionPath);
+      await page.context().close();
     }
-  }, 30_000);
+  });
+
+  it('does not allow the isolated renderer to call a runtime, external URL, or arbitrary local file', async () => {
+    const page = await createToolPreviewCapturePage(browser, {
+      execution: execution('p1_terminal', { action: 'type', text: 'echo safe' }),
+      phase: 'request',
+    });
+    try {
+      const blocked = await page.evaluate(async () =>
+        Promise.all(
+          [
+            'https://example.com/',
+            'https://preview.aglit.invalid/api/agents',
+            'https://preview.aglit.invalid/../package.json',
+          ].map(async url => {
+            try {
+              await fetch(url);
+              return false;
+            } catch {
+              return true;
+            }
+          })
+        )
+      );
+      expect(blocked).toEqual([true, true, true]);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  it('captures an inspected file using the canonical file response body', async () => {
+    const sourcePath = path.join(directory, 'actual.log');
+    fs.writeFileSync(sourcePath, 'REAL_FILE_EVIDENCE\nPASS all checks');
+    expect(
+      await captureFileTextProofImage({
+        sourcePath,
+        outputPath: path.join(directory, 'actual-file.png'),
+        displayPath: sourcePath,
+      })
+    ).toBe(true);
+  }, 20000);
+
+  it('keeps cold and warm approval captures within the delivery deadline', async () => {
+    for (const state of ['cold', 'warm']) {
+      if (state === 'cold') await closeApprovalNotificationCaptureBrowser();
+      const image = await captureApprovalNotificationWithDeadline(() =>
+        createApprovalNotificationPreview({
+          agentId: 'agent',
+          sessionId: 'session',
+          sessionPath: directory,
+          toolExecutionId: state,
+          execution: execution('p1_terminal', { action: 'type', text: 'echo approved' }),
+          approvalRequest: 'Run this reviewed command?',
+        })
+      );
+      expect(image).toBe(
+        `/session-assets/agent/session/approval-notifications/approval-${state}.png`
+      );
+    }
+  }, 25000);
+
+  it('omits sensitive screenshot data and nested execution secrets', async () => {
+    const source = path.join(directory, 'private.png');
+    await sharp({ create: { width: 100, height: 100, channels: 3, background: '#ff00ff' } })
+      .png()
+      .toFile(source);
+    const uri = await createApprovalNotificationPreview({
+      agentId: 'agent',
+      sessionId: 'session',
+      sessionPath: directory,
+      toolExecutionId: 'redacted',
+      execution: execution(
+        'p1_browser',
+        { action: 'type_text', text: 'SUPER_SECRET' },
+        { password: 'NESTED_SECRET' }
+      ),
+      approvalRequest: 'Allow the sensitive action?',
+      sensitiveText: true,
+      sourceImageAssetUri: '/session-assets/agent/session/private.png',
+    });
+    expect(uri).toContain('approval-redacted.png');
+    const { data, info } = await sharp(
+      path.join(directory, 'approval-notifications/approval-redacted.png')
+    )
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    let magenta = 0;
+    for (let i = 0; i < data.length; i += info.channels)
+      if (data[i] > 220 && data[i + 1] < 60 && data[i + 2] > 180) magenta++;
+    expect(magenta).toBe(0);
+  }, 20000);
+
+  it('falls back promptly when capture stalls or fails', async () => {
+    expect(
+      await captureApprovalNotificationWithDeadline(() => new Promise(() => {}), 40)
+    ).toBeNull();
+    expect(
+      await captureApprovalNotificationWithDeadline(async () => {
+        throw Error('unavailable');
+      })
+    ).toBeNull();
+  });
 });

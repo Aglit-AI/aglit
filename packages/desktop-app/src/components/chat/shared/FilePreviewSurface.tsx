@@ -7,6 +7,8 @@ import {
 
 import { memo, useEffect, useState } from 'react';
 
+import { FileTextContent } from './FileTextPreview';
+
 export type FilePreviewKind =
   | 'image'
   | 'video'
@@ -98,7 +100,6 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
   );
 
   const containerClass = `overflow-hidden rounded-lg border border-border/70 bg-card/60 text-foreground ${className ?? ''}`;
-  const markdownContainerClass = `overflow-hidden rounded-lg border border-border/70 bg-card/60 text-foreground ${className ?? ''}`;
   const mediaClass = `h-auto w-full object-contain bg-transparent ${maxHeightClassName}`;
 
   useEffect(() => {
@@ -182,32 +183,11 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
     );
   }
 
-  if (kind === 'markdown') {
-    if (textPreviewState !== 'ready' || textContent === null) {
-      return null;
-    }
+  if (kind === 'markdown' || kind === 'text') {
+    if (textPreviewState !== 'ready' || textContent === null) return null;
     return (
-      <div className={markdownContainerClass}>
-        <pre
-          className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-foreground ${maxHeightClassName}`}
-        >
-          {textContent}
-        </pre>
-      </div>
-    );
-  }
-
-  if (kind === 'text') {
-    if (textPreviewState !== 'ready' || textContent === null) {
-      return null;
-    }
-    return (
-      <div className={containerClass}>
-        <pre
-          className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-foreground ${maxHeightClassName}`}
-        >
-          {textContent}
-        </pre>
+      <div className={className}>
+        <FileTextContent content={textContent} heightClassName={maxHeightClassName} />
       </div>
     );
   }

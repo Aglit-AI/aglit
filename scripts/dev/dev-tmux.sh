@@ -170,6 +170,8 @@ is_requested_dev_stack_healthy() {
     is_port_listening 8787 || return 1
     is_port_listening 8788 || return 1
     is_port_listening 8789 || return 1
+    node "$PROJECT_ROOT/scripts/dev/listener-health.js" --port 8787 --path /health --timeout-ms "${AGLIT_DEV_LISTENER_PROBE_MS:-2500}" >/dev/null || return 1
+    node "$PROJECT_ROOT/scripts/dev/listener-health.js" --port 8789 --path /health --timeout-ms "${AGLIT_DEV_LISTENER_PROBE_MS:-2500}" >/dev/null || return 1
     is_port_listening "$REMOTE_ACCESS_SERVER_PORT" || return 1
     local_remote_access_origin_matches || return 1
     if [[ "$OSTYPE" == darwin* ]]; then
@@ -208,6 +210,11 @@ reuse_or_wait_for_dev_session() {
   fi
 
   ensure_local_https_dev
+  if [[ "$AGLIT_DEV_WITH_PUBLIC_API" == "1" ]] && is_port_listening 8787; then
+    if ! node "$PROJECT_ROOT/scripts/dev/listener-health.js" --port 8787 --path /health --timeout-ms "${AGLIT_DEV_LISTENER_PROBE_MS:-2500}" >/dev/null; then
+      echo "Shared public API on 8787 is accepting connections without answering. Leaving the single owner to recycle it; not starting another stack."
+    fi
+  fi
   if ! is_requested_dev_stack_healthy; then
     echo "Existing tmux dev session is missing services; recovering in place..."
     recover_dev_session_services

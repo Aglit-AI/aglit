@@ -12,6 +12,7 @@ test('namespaces desktop Vite entrypoints and transitive imports', () => {
     'import RefreshRuntime from "/@react-refresh";',
     'import value from "/@fs/Users/admin/project/value.ts";',
     'import dep from "/node_modules/.vite-desktop/deps/react.js?v=1";',
+    'import preview from "/api/src/services/agent/terminal-action-preview.tsx";',
   ].join('\n');
 
   const result = namespaceDesktopViteResponse(source);
@@ -21,6 +22,7 @@ test('namespaces desktop Vite entrypoints and transitive imports', () => {
   assert.match(result, /\/remote-access\/@id\/virtual:example/);
   assert.match(result, /\/remote-access\/@fs\/Users\/admin\/project\/value\.ts/);
   assert.match(result, /\/remote-access\/node_modules\/\.vite-desktop\/deps\/react\.js\?v=1/);
+  assert.match(result, /\/remote-access\/api\/src\/services\/agent\/terminal-action-preview\.tsx/);
 });
 
 test('does not double-prefix namespaced modules or alter runtime API paths', () => {

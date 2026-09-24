@@ -3226,8 +3226,11 @@ async function handleAttach(message) {
     return { ok: false, error: 'No active tab found.' };
   }
   await ensureDebugger(tab.id);
-  scheduleDebuggerDetach(tab.id);
-  return { ok: true, tabId: tab.id };
+  // An explicit attach stays on the tab. Idle detach is only for one-off actions.
+  if (message?.persist !== true) {
+    scheduleDebuggerDetach(tab.id);
+  }
+  return { ok: true, tabId: tab.id, persisted: message?.persist === true };
 }
 
 async function handleDetach(message) {

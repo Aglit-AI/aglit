@@ -35,8 +35,12 @@ const { LocalViteImporterTracker } = require('./local-vite-importer-tracker');
 const { namespaceDesktopViteResponse } = require('./local-vite-response-namespace');
 const { proxyNamespacedViteHmr } = require('./local-vite-hmr-proxy');
 const { bindHttpProxyLifecycle, bindUpgradeProxyLifecycle } = require('./local-proxy-lifecycle');
+const { probeListener, noteWorkerProbe } = require('../../../../scripts/dev/listener-health');
 const { assertLocalDevTlsCerts } = require('../../../../scripts/dev/local-aglit-dev-certs');
-const { resolveDevRemoteAccessOrigin } = require('../../../desktop-app/scripts/dev-user-data');
+const {
+  resolveDevRemoteAccessOrigin,
+  reconcileInheritedPackagedOrigin,
+} = require('../../../desktop-app/scripts/dev-user-data');
 const {
   readDevelopmentSquad,
   registerDevelopmentSquad,
@@ -67,6 +71,18 @@ const useRemoteKv = isProdMode;
 
 // Load env before deriving any host/port constants used by the local proxy.
 loadEnvironment();
+if (
+  reconcileInheritedPackagedOrigin(process.env, key => {
+    return (
+      readEnvValue(`.env.development.${PLATFORM_SUFFIX}`, key) ||
+      readEnvValue('.env.development', key)
+    );
+  })
+) {
+  console.warn(
+    `${YELLOW}Inherited remote-access origin conflicted with packaged development data. Using the development env file so local dev can start.${RESET}`
+  );
+}
 warnIfEmailDeliveryUnavailable();
 warnIfGmailDelegatedUserLooksLikeSenderAlias();
 
@@ -417,8 +433,11 @@ function isLocalDeviceApiHostname(hostname) {
     .toLowerCase();
   return (
     normalized.endsWith('-api.localhost') ||
+    normalized.endsWith('-api-dev.localhost') ||
     normalized.endsWith('-api.aglit.test') ||
-    normalized.endsWith('-api.aglit.dev')
+    normalized.endsWith('-api-dev.aglit.test') ||
+    normalized.endsWith('-api.aglit.dev') ||
+    normalized.endsWith('-api-dev.aglit.dev')
   );
 }
 
@@ -579,6 +598,10 @@ function getRemotePrefixedViteAssetPath(pathname) {
     // and prevents the real remote UI from mounting.
     if (nestedPath.startsWith('/assets/')) {
       return null;
+    }
+    // desktop-app/api/src is served by Vite at /api/src. That is source, not the public API.
+    if (nestedPath === '/api/src' || nestedPath.startsWith('/api/src/')) {
+      return nestedPath;
     }
     if (
       pathMatchesPrefix(nestedPath, LOCAL_APP_VITE_PREFIXES) ||
@@ -755,6 +778,26 @@ function isRemoteSurfaceReferrer(referrer) {
   }
 }
 
+function isRemoteSurfaceLoginHandoff(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl || '/', 'http://localhost');
+    if (normalizeProxyPathname(parsed.pathname) !== '/') return false;
+    const redirectTo = parsed.searchParams.get('redirectTo');
+    if (!redirectTo) return false;
+    const targetPath = normalizeProxyPathname(
+      new URL(redirectTo, 'https://app.aglit.dev').pathname
+    );
+    return (
+      targetPath === '/employees' ||
+      targetPath.startsWith('/employees/') ||
+      targetPath === '/remote-access' ||
+      targetPath.startsWith('/remote-access/')
+    );
+  } catch {
+    return false;
+  }
+}
+
 function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, method = 'GET') {
   const normalizedPathname = normalizeProxyPathname(pathname);
   const referrer =
@@ -782,6 +825,12 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
   const isDocumentNavigation =
     String(headers['sec-fetch-dest'] || '').toLowerCase() === 'document' || acceptsHtml;
   const entryParams = new URL(rawUrl || '/', 'http://localhost').searchParams;
+  // Unauthenticated employee pages redirect to /?login=1&redirectTo=/employees/...
+  // That handoff has to stay on the remote shell. The web app vite root never
+  // mounts the employee chat route, so the browser sits on a splash.
+  if (normalizedPathname === '/' && isRemoteSurfaceLoginHandoff(rawUrl)) {
+    return { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
+  }
   if (
     normalizedPathname === '/' &&
     entryParams.get('login') !== '1' &&
@@ -825,6 +874,12 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
   }
 
   if (remotePrefixedViteAssetPath) {
+    return desktopViteTarget();
+  }
+
+  // packages/desktop-app/api/src is a Vite module path. The public /api prefix
+  // must not swallow it, or the remote shell cannot import those previews.
+  if (normalizedPathname === '/api/src' || normalizedPathname.startsWith('/api/src/')) {
     return desktopViteTarget();
   }
 
@@ -2417,12 +2472,22 @@ async function main() {
     : () => {};
   process.once('exit', stopSquadTransports);
 
+  const workerHealth = new Map();
   const startManagedWorker = worker => {
     const child = startWorker(worker);
     children.add(child);
+    workerHealth.set(worker.port, {
+      spawnedAt: Date.now(),
+      consecutiveFailures: 0,
+      recycling: false,
+      child,
+      worker,
+    });
 
     child.once('close', () => {
       children.delete(child);
+      const current = workerHealth.get(worker.port);
+      if (current?.child === child) workerHealth.delete(worker.port);
       if (shuttingDown) {
         return;
       }
@@ -2440,6 +2505,37 @@ async function main() {
     });
     return child;
   };
+
+  const healthTimer = setInterval(
+    async () => {
+      if (shuttingDown) return;
+      for (const [port, record] of workerHealth) {
+        if (record.recycling || !record.child || record.child.exitCode !== null) continue;
+        const probe = await probeListener({
+          port,
+          path: '/health',
+          timeoutMs: Number.parseInt(process.env.AGLIT_DEV_LISTENER_PROBE_MS || '2500', 10),
+        });
+        if (shuttingDown || !workerHealth.has(port) || workerHealth.get(port) !== record) continue;
+        const decision = noteWorkerProbe(record, probe, Date.now(), {
+          minAgeMs: Number.parseInt(process.env.AGLIT_DEV_WORKER_RECYCLE_MIN_AGE_MS || '90000', 10),
+          failuresRequired: Number.parseInt(
+            process.env.AGLIT_DEV_WORKER_RECYCLE_FAILURES || '2',
+            10
+          ),
+        });
+        record.consecutiveFailures = decision.consecutiveFailures;
+        if (!decision.recycle) continue;
+        record.recycling = true;
+        console.warn(
+          `${record.worker.color}[${record.worker.name}]${RESET} Port ${port} is accepting connections without answering /health. Recycling that worker.`
+        );
+        killProcessTree(record.child.pid);
+      }
+    },
+    Number.parseInt(process.env.AGLIT_DEV_WORKER_HEALTH_INTERVAL_MS || '20000', 10)
+  );
+  healthTimer.unref?.();
 
   WORKERS.forEach(startManagedWorker);
   localSubdomainHostProxy = await startLocalSubdomainHostProxy();

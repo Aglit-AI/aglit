@@ -12,7 +12,12 @@ import { Request, Response } from 'express';
 import * as fs from 'fs';
 import { container, delay, inject, singleton } from 'tsyringe';
 
-import type { AglitToolRequestMeta, ToolApprovalMode, ToolId } from '@aglit-ai/types';
+import type {
+  AglitToolRequestMeta,
+  ToolApprovalMode,
+  ToolId,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
 import {
   AgentAsset,
   AgentConfig,
@@ -130,7 +135,6 @@ import {
   resolveSessionScopedApprovalImage,
 } from './approval-image-policy';
 import {
-  buildTerminalApprovalNotificationInput,
   captureApprovalNotificationWithDeadline,
   createApprovalNotificationPreview,
 } from './approval-notification-preview';
@@ -5673,25 +5677,27 @@ export class AgentManagementService {
             sessionId: requestSessionId,
             sessionPath,
             toolExecutionId: pendingEntry.id,
-            agentName: agentConfig.name || 'Agent',
-            displayName: toolDisplayName,
-            actionLabel: pendingToolActionLabel,
             approvalRequest,
-            toolReason: normalizedToolReason,
-            toolArgs: notificationToolArgs,
-            targetLabel: isSensitiveApproval
-              ? normalizeOptionalString(streamIdentityHints.windowName)
-              : (normalizeOptionalString(argsWithPreview.name) ??
-                normalizeOptionalString(streamIdentityHints.windowName) ??
-                normalizeOptionalString(argsWithPreview.windowId) ??
-                normalizeOptionalString(argsWithPreview.deviceId)),
-            terminalPreview: resolvedToolId.trim().toLowerCase().includes('terminal')
-              ? buildTerminalApprovalNotificationInput({
-                  args: argsWithPreview,
-                  previewPayload: pendingToolPreviewPayload,
-                  sensitiveText: isSensitiveApproval,
-                })
-              : undefined,
+            execution: {
+              id: pendingEntry.id,
+              result: null,
+              isError: false,
+              timestamp: new Date(),
+              filePath: '',
+              presentation: createToolPresentation({
+                toolName: resolvedToolId,
+                displayName: toolDisplayName,
+                actionLabel: pendingToolActionLabel,
+              }),
+              toolName: resolvedToolId,
+              arguments: argsWithPreview,
+              metadata: {
+                ...pendingToolPreviewPayload,
+                displayName: toolDisplayName,
+                actionLabel: pendingToolActionLabel,
+                toolReason: normalizedToolReason,
+              },
+            } as ToolExecutionRecord,
             sourceImageAssetUri: notificationPreviewSourceImage,
             sensitiveText: isSensitiveApproval,
           });

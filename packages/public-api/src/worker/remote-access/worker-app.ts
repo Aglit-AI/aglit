@@ -6879,7 +6879,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     requestHostname === 'app.aglit.ai' &&
     isPageEntryRequest &&
     !hasScopedAccessContext &&
-    !isExplicitPrimaryAppLoginRequest
+    !isExplicitPrimaryAppLoginRequest &&
+    // Local app.aglit.dev is presented to the worker as the production route host.
+    // Keep that dev surface on the app shell instead of sending the browser to the marketing site.
+    !isLocalDevRequestHost
   ) {
     return Response.redirect('https://aglit.ai', 302);
   }

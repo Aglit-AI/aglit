@@ -1362,6 +1362,16 @@ function handleMessage(message) {
       });
       break;
 
+    case 'attach':
+      forwardMessage({
+        type: 'attach',
+        tabId: message.tabId,
+        persist: message.persist === true,
+        requestId: message.requestId,
+        auth: createMessageAuth('attach'),
+      });
+      break;
+
     case 'executeScript':
       // Forward to extension
       forwardMessage({

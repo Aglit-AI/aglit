@@ -2,38 +2,15 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { Terminal } from 'lucide-react';
 
-import type { TerminalSessionPreviewItem } from '../../../../api/src/services/agent/terminal-action-preview';
-import { TerminalStreamView } from '../live-stream/TerminalStreamView';
-import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
-import { isTerminalProofImagePath } from '../live-stream/terminalAssetPath';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
-import { useIsTimelineToolPreview } from './TimelineToolPreviewContext';
+import type { TerminalSessionPreviewItem } from './terminal-action-preview';
 
 export {
   TerminalActionTimelinePreview,
   type TerminalSessionPreviewItem,
-} from '../../../../api/src/services/agent/terminal-action-preview';
-
-interface TerminalSnapshotPreviewProps {
-  title?: string;
-  executedCommand?: string | null;
-  commandCount?: number;
-  content?: string | null;
-  status?: string | null;
-  windowId?: string;
-  terminalSessionId?: string | null;
-  streamLabel?: string | null;
-  streamIcon?: string | null;
-  streamId?: string | null;
-  frame?: VisualFrame | null;
-  streamSessionId?: string | null;
-  resolveStreamById?: (streamId: string) => LiveStream | null;
-  resolveAssetUrl?: (path: string) => string;
-  emptyWhenNoContent?: boolean;
-}
+} from './terminal-action-preview';
 
 export const TerminalSessionListPreview = memo(
   ({ sessions }: { sessions: TerminalSessionPreviewItem[] }) => {
@@ -67,148 +44,3 @@ export const TerminalSessionListPreview = memo(
   }
 );
 TerminalSessionListPreview.displayName = 'TerminalSessionListPreview';
-
-export const TerminalSnapshotPreview = memo(
-  ({
-    title,
-    executedCommand,
-    commandCount,
-    content,
-    status,
-    windowId,
-    terminalSessionId,
-    streamLabel,
-    streamIcon,
-    streamId,
-    frame,
-    streamSessionId,
-    resolveStreamById,
-    resolveAssetUrl,
-    emptyWhenNoContent = false,
-  }: TerminalSnapshotPreviewProps) => {
-    const { t } = useTypedTranslation();
-    const isTimelinePreview = useIsTimelineToolPreview();
-    const previewTitle = title ?? t('toolPreviews.terminal.snapshot');
-    const normalizedExecutedCommand = executedCommand?.trim().replace(/\s+/g, ' ');
-    const terminalHeaderTitle = normalizedExecutedCommand
-      ? `${previewTitle} · ${normalizedExecutedCommand}`
-      : previewTitle;
-    const fallbackContent = content?.trim() || undefined;
-
-    if (isTimelinePreview && (normalizedExecutedCommand || fallbackContent)) {
-      return (
-        <div className="min-w-0 space-y-1.5 text-foreground">
-          <ToolPreviewHeader icon={<Terminal size={12} />} title={previewTitle} />
-          {normalizedExecutedCommand ? (
-            <div className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5 font-mono text-[11px] text-neutral-800">
-              <span className="select-none text-neutral-400">$ </span>
-              <span className="whitespace-pre-wrap break-words">{normalizedExecutedCommand}</span>
-            </div>
-          ) : null}
-          {fallbackContent ? (
-            <pre className="max-h-[72px] overflow-auto whitespace-pre-wrap break-words rounded-md border border-neutral-200 bg-white px-2 py-1.5 font-mono text-[10px] leading-4 text-neutral-700">
-              {fallbackContent}
-            </pre>
-          ) : null}
-          {status ? (
-            <div className="truncate text-[10px] text-neutral-500" title={status}>
-              {status}
-            </div>
-          ) : null}
-        </div>
-      );
-    }
-
-    // Timeline previews are persisted snapshots, not live terminal clients. A terminal/window id
-    // by itself proves identity, not that preview content exists. Rendering ToolLiveStreamPreview
-    // for an empty historical stream leaves a black card promising that content will arrive even
-    // though the terminal action has already settled.
-    const resolvedStream = streamId && resolveStreamById ? resolveStreamById(streamId) : null;
-    const hasResolvedFrames = Boolean(resolvedStream?.frames?.length);
-    if (emptyWhenNoContent && !fallbackContent) {
-      return (
-        <div className="py-1 font-mono text-[10px] leading-4 text-neutral-500">
-          <span aria-label={previewTitle}>$</span>
-          {status && (
-            <div className="truncate text-[10px] text-neutral-500" title={status}>
-              {status}
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    if (isTimelinePreview && !fallbackContent && !frame && !hasResolvedFrames) {
-      return null;
-    }
-
-    const proofImageFrame =
-      frame && 'path' in frame && isTerminalProofImagePath(frame.path) ? frame : null;
-
-    const effectiveStreamId =
-      streamId ?? windowId ?? (frame && 'path' in frame ? frame.path : null);
-    if (effectiveStreamId) {
-      return (
-        <div className="min-w-0 space-y-1">
-          {status && (
-            <div className="truncate text-[10px] text-neutral-500" title={status}>
-              {status}
-            </div>
-          )}
-          <ToolLiveStreamPreview
-            title={previewTitle}
-            terminalHeaderTitle={terminalHeaderTitle}
-            streamLabel={streamLabel ?? undefined}
-            streamIcon={streamIcon ?? undefined}
-            streamId={effectiveStreamId}
-            fallbackFrame={frame}
-            streamSessionId={streamSessionId ?? undefined}
-            terminalSessionId={terminalSessionId ?? windowId ?? undefined}
-            terminalContent={fallbackContent}
-            resolveStreamById={resolveStreamById}
-            resolveAssetUrl={resolveAssetUrl}
-            preferLiveStreamFrames
-            proofImagePath={
-              proofImageFrame ? (proofImageFrame as { path: string }).path : undefined
-            }
-          />
-        </div>
-      );
-    }
-
-    if (!fallbackContent) {
-      return (
-        <div className="space-y-1 py-1">
-          <ToolPreviewHeader icon={<Terminal size={12} />} title={previewTitle} />
-          {commandCount !== undefined && (
-            <div className="text-[10px] text-neutral-500">
-              {t('toolPreviews.terminal.commandsCapturedLabel')} {commandCount}
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    return (
-      <div className="min-w-0 space-y-2">
-        <ToolPreviewHeader icon={<Terminal size={12} />} title={previewTitle} />
-        {status && (
-          <div className="truncate text-[10px] text-neutral-500" title={status}>
-            {status}
-          </div>
-        )}
-        <div className="h-[120px] min-h-[92px] w-full overflow-hidden rounded-lg">
-          <TerminalStreamView
-            content={fallbackContent}
-            title={terminalHeaderTitle}
-            variant="compact"
-            interactive={false}
-            autoFocusTerminal={false}
-            hideFromAccessibility={false}
-          />
-        </div>
-      </div>
-    );
-  }
-);
-TerminalSnapshotPreview.displayName = 'TerminalSnapshotPreview';

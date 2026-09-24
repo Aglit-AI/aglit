@@ -86,6 +86,31 @@ function resolveDevRemoteAccessOrigin(env = process.env) {
   return url.origin;
 }
 
+// A tmux session can export an isolated origin while the env file opts into the
+// packaged listener. Keep that pair together so the public API process can start.
+function reconcileInheritedPackagedOrigin(env = process.env, readValue = () => null) {
+  if (!shouldUsePackagedDataOwner(env)) return false;
+  const origin = String(env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN || '').trim();
+  const port = String(env.AGLIT_LOCAL_REMOTE_ACCESS_PORT || '').trim();
+  let originPort = '';
+  if (origin) {
+    try {
+      originPort = new URL(origin).port;
+    } catch {
+      originPort = '';
+    }
+  }
+  const conflicts = (origin && originPort !== '49118') || (port && port !== '49118');
+  if (!conflicts) return false;
+  const fileOrigin = String(readValue('AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN') || '').trim();
+  const filePort = String(readValue('AGLIT_LOCAL_REMOTE_ACCESS_PORT') || '').trim();
+  if (fileOrigin) env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN = fileOrigin;
+  else delete env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN;
+  if (filePort) env.AGLIT_LOCAL_REMOTE_ACCESS_PORT = filePort;
+  else delete env.AGLIT_LOCAL_REMOTE_ACCESS_PORT;
+  return true;
+}
+
 function applyDevUserDataIsolation(env = process.env, options = {}) {
   if (!options.force && String(env.NODE_ENV || '').toLowerCase() === 'production') {
     return null;
@@ -177,4 +202,5 @@ module.exports = {
   ISOLATED_DEV_PORTS,
   shouldUsePackagedDataOwner,
   resolveDevRemoteAccessOrigin,
+  reconcileInheritedPackagedOrigin,
 };

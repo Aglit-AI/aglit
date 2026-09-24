@@ -1,0 +1,36 @@
+$defs:
+  P1BrowserAttachDebuggerInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: attach_debugger
+      windowId:
+        type: string
+        description: OS window id for an Electron automation target.
+      tabId:
+        oneOf:
+          - type: integer
+          - type: string
+            pattern: '^\\d+$'
+        description: Chrome tab id. Attaches the extension debugger and leaves it attached.
+      runtime:
+        type: string
+        enum:
+          - chrome
+          - electron-automation
+    required:
+      - action
+    additionalProperties: true
+  P1BrowserAttachDebuggerOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: attach_debugger
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

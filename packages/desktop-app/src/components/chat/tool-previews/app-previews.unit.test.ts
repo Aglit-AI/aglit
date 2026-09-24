@@ -31,7 +31,7 @@ describe('AppViewPreview', () => {
       })
     );
 
-    expect(markup).toContain('View Notes');
+    expect(markup).toContain('Notes');
     expect(markup).toContain('/session-assets/notes.png');
     expect(markup).not.toContain('com.apple.Notes');
     expect(markup).not.toContain('Project Notes');

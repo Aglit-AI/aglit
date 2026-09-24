@@ -4,15 +4,11 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, type ReactNode } from 'react';
+import { type ReactNode, memo } from 'react';
 
 import { FileText, ShieldAlert } from 'lucide-react';
 
-import {
-  SplitDiffPreview,
-  extractPatchFilePath,
-  sanitizeDiffDisplayText,
-} from '../../../live-stream/SplitDiffPreview';
+import { sanitizeDiffDisplayText } from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
 import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { KeyValueGrid } from '../../browserPreviewUtils';
@@ -22,8 +18,6 @@ import { ToolRequestProps } from '../../shared';
 const FILE_REQUEST_SURFACE_CLASS = 'flex min-w-0 flex-col gap-1 py-1 text-neutral-900';
 const FILE_REQUEST_TITLE_CLASS = 'text-xs font-medium';
 const FILE_REQUEST_PATH_CLASS = 'truncate font-mono text-[11px] text-neutral-700';
-const FILE_REQUEST_CODE_CLASS =
-  'max-h-[100px] overflow-x-auto rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5 font-mono text-[11px] text-neutral-700';
 
 function FileActionRequest({
   title,
@@ -192,110 +186,6 @@ export const FileViewRequest = memo(
   }
 );
 FileViewRequest.displayName = 'FileViewRequest';
-
-// p1_file action="write"
-export const FileWriteRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const content = typeof args.content === 'string' ? args.content : undefined;
-  const overwrite = typeof args.overwrite === 'boolean' ? args.overwrite : undefined;
-  const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  return (
-    <FileActionRequest title={t('toolRequest.writeFile')} path={filePath}>
-      <KeyValueGrid
-        rows={[
-          { label: t('toolRequest.labels.overwrite'), value: overwrite },
-          { label: t('toolRequest.labels.chars'), value: content ? content.length : undefined },
-          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
-        ]}
-      />
-      {content ? (
-        <pre className={FILE_REQUEST_CODE_CLASS}>
-          {content.length > 400 ? content.slice(0, 400) + '\n...' : content}
-        </pre>
-      ) : null}
-    </FileActionRequest>
-  );
-});
-FileWriteRequest.displayName = 'FileWriteRequest';
-
-// p1_file action="update"
-export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const content = typeof args.content === 'string' ? args.content : undefined;
-  const patchText = typeof args.patch === 'string' ? args.patch : undefined;
-  const effectiveFilePath = filePath ?? extractPatchFilePath(patchText);
-  const mode =
-    typeof args.mode === 'string'
-      ? args.mode
-      : typeof args.action === 'string' && args.action === 'patch'
-        ? 'patch'
-        : undefined;
-  const startLine = typeof args.start_line === 'number' ? args.start_line : undefined;
-  const endLine = typeof args.end_line === 'number' ? args.end_line : undefined;
-  const lineNumbers = Array.isArray(args.line_numbers) ? args.line_numbers : undefined;
-  const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const lineNumbersDisplay =
-    lineNumbers && lineNumbers.length > 0
-      ? lineNumbers
-          .slice(0, 8)
-          .map(item => String(item))
-          .join(', ')
-      : undefined;
-  return (
-    <FileActionRequest
-      title={`${t('toolRequest.updateFile')}${mode ? ` (${mode})` : ''}`}
-      path={effectiveFilePath}
-    >
-      {mode === 'patch' ? (
-        <div className="flex items-center gap-1 text-[10px] text-neutral-500">
-          <FileText size={12} />
-          <span className="font-medium">Patch</span>
-        </div>
-      ) : null}
-      <KeyValueGrid
-        rows={[
-          { label: t('toolRequest.labels.mode'), value: mode },
-          { label: t('toolRequest.labels.start'), value: startLine },
-          { label: t('toolRequest.labels.end'), value: endLine },
-          { label: t('toolRequest.labels.lines'), value: lineNumbersDisplay },
-          {
-            label: t('toolRequest.labels.chars'),
-            value: content ? content.length : patchText ? patchText.length : undefined,
-          },
-          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
-        ]}
-      />
-      {patchText ? (
-        <SplitDiffPreview
-          diffText={patchText.length > 2000 ? patchText.slice(0, 2000) + '\n...' : patchText}
-          className="rounded border border-neutral-200"
-        />
-      ) : content ? (
-        <pre className={FILE_REQUEST_CODE_CLASS}>
-          {content.length > 400 ? content.slice(0, 400) + '\n...' : content}
-        </pre>
-      ) : null}
-    </FileActionRequest>
-  );
-});
-FileUpdateRequest.displayName = 'FileUpdateRequest';
-
-// p1_file_delete
-export const FileDeleteRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  return (
-    <FileActionRequest title={t('toolRequest.deleteFile')} path={filePath}>
-      <KeyValueGrid
-        rows={[{ label: t('toolRequest.labels.window'), value: windowId, mono: true }]}
-      />
-    </FileActionRequest>
-  );
-});
-FileDeleteRequest.displayName = 'FileDeleteRequest';
 
 // p1_file_image_analyze
 export const FileImageAnalyzeRequest = memo(({ args }: ToolRequestProps) => {

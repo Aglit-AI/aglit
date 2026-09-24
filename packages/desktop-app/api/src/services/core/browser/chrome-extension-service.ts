@@ -2036,6 +2036,30 @@ export class ChromeExtensionService {
     }
   }
 
+  async attachDebugger(
+    tabId: number
+  ): Promise<{ success: boolean; tabId?: number; error?: string }> {
+    try {
+      const available = await this.ensureAvailable();
+      if (!available) {
+        return { success: false, error: 'Chrome extension not available' };
+      }
+      const response = await this.sendNativeMessage(
+        { type: 'attach', tabId, persist: true },
+        12000
+      );
+      if (response.ok) {
+        return { success: true, tabId: response.tabId ?? tabId };
+      }
+      return { success: false, error: response.error || 'Failed to attach debugger' };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
   /**
    * Get current page info (title, URL) from the active tab
    */

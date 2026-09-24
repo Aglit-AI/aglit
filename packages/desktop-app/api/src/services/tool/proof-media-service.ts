@@ -8,7 +8,7 @@ import {
   isEffectivelyBlackProofImage,
   type NormalizedProofBoundingBox,
 } from './proof-image-quality';
-import { ensureSyntheticNonImageProofImage } from './first-party-providers/terminal/terminal-proof-image-service';
+import { ensureFileProofImage } from './first-party-providers/terminal/terminal-proof-image-service';
 import { captureFileTextProofImage } from '../agent/approval-notification-preview';
 import { isTextProofPath } from '../agent/file-text-preview-policy';
 
@@ -19,8 +19,8 @@ export type ResolvedProofMedia = {
   assetPath: string;
   mimeType: string;
   kind: ProofMediaKind;
-  thumbnailAssetUri: string;
-  thumbnailPath: string;
+  thumbnailAssetUri?: string;
+  thumbnailPath?: string;
 };
 
 type ScopedAsset = {
@@ -215,7 +215,7 @@ export const resolveProofMedia = async (options: {
       }
     }
     if (!isTextFile) {
-      generatedThumbnailUri = await ensureSyntheticNonImageProofImage({
+      generatedThumbnailUri = await ensureFileProofImage({
         sessionPath: source.sessionPath,
         agentId: options.agentId,
         sessionId: options.sessionId,
@@ -240,6 +240,13 @@ export const resolveProofMedia = async (options: {
   }
 
   if (!thumbnail) {
+    // Preserve the real attachment without inventing visual evidence for opaque files/audio.
+    if (
+      (kind === 'audio' || (kind === 'file' && !isTextProofPath(source.localPath))) &&
+      !options.boundingBox
+    ) {
+      return { proof: { assetUri: source.assetUri, assetPath: source.localPath, mimeType, kind } };
+    }
     return { error: 'A notification thumbnail could not be generated for the proof asset.' };
   }
 

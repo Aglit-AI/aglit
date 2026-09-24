@@ -196,6 +196,9 @@ function runManagedUiBuild({ env, cwd, timeoutMs }) {
       timeoutMs,
     }
   );
+  require('./validate-dist-assets').validatePreviewCaptureAssets(
+    env?.AGLIT_VITE_BUILD_OUT_DIR || path.join(cwd, 'dist')
+  );
 }
 
 function parseDeployNumber(value, fallback) {
@@ -691,6 +694,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
   'typecheck-ui': [
     'packages/desktop-app/src/',
     'packages/desktop-app/index.html',
+    'packages/desktop-app/preview-capture.html',
     'packages/desktop-app/vite.config.',
     'packages/shared-ui/',
     'packages/public-api-client/',
@@ -700,6 +704,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
   'build-ui': [
     'packages/desktop-app/src/',
     'packages/desktop-app/index.html',
+    'packages/desktop-app/preview-capture.html',
     'packages/desktop-app/vite.config.',
     'packages/shared-ui/',
     'packages/public-api-client/',

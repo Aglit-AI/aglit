@@ -104,7 +104,7 @@ describe('resolveProofMedia', () => {
     );
   });
 
-  it('creates an image notification card for audio proof', async () => {
+  it('preserves audio attachments without fabricating visual proof', async () => {
     const audioPath = path.join(sessionPath, 'audio', 'proof.wav');
     await fs.promises.mkdir(path.dirname(audioPath), { recursive: true });
     await fs.promises.writeFile(audioPath, Buffer.from('audio'));
@@ -121,11 +121,9 @@ describe('resolveProofMedia', () => {
         kind: 'audio',
         mimeType: 'audio/wav',
         assetUri: `/session-assets/${agentId}/${sessionId}/audio/proof.wav`,
-        thumbnailAssetUri: expect.stringMatching(
-          new RegExp(`^/session-assets/${agentId}/${sessionId}/proofs/non-image-proof-`)
-        ),
       })
     );
+    expect(result.proof?.thumbnailAssetUri).toBeUndefined();
   });
 
   it('uses the shared Files text preview as the notification thumbnail', async () => {

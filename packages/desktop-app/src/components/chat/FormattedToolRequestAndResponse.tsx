@@ -25,31 +25,18 @@ import { ToolPreviewPresentationProvider } from './shared/ToolPreviewPresentatio
 import { buildExecuteToolsChildren } from './shared/executeToolsModel';
 import { resolveTodoAction } from './shared/todoActions';
 import {
-  AppClickPreview,
   AppOpenRequestPreview,
   AppOpenResponsePreview,
-  AppScrollPreview,
-  AppTypePreview,
   AppViewPreview,
   BrowserCheckDownloadProgressPreview,
-  BrowserClickPreview,
   BrowserDownloadPreview,
   BrowserJavaScriptPreview,
   BrowserJavaScriptResponsePreview,
-  BrowserScrollPreview,
-  BrowserSnapshotPreview,
-  BrowserTypePreview,
-  DesktopClickPreview,
-  DesktopDragPreview,
-  DesktopScreenshotPreview,
-  DesktopScrollPreview,
-  DesktopViewPreview,
   FileDeletePreview,
   FileUpdatePreview,
   FileWritePreview,
   TerminalActionTimelinePreview,
   TerminalSessionListPreview,
-  TerminalSnapshotPreview,
   getLanguageFromPath,
 } from './tool-previews';
 import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
@@ -106,8 +93,6 @@ import {
   CloseDesktopSessionResponse,
   CloseTerminalProfileResourcesRequest,
   CloseTerminalProfileResourcesResponse,
-  CloseTerminalRequest,
-  CloseTerminalResponse,
   CompareAgentVersionsRequest,
   CompareAgentVersionsResponse,
   // System (publishing)
@@ -208,8 +193,6 @@ import {
   MarkTodoDoneResponse,
   MobileDeviceRequest,
   MobileDeviceResponse,
-  // Terminal
-  OpenTerminalRequest,
   PhotosRequest,
   PhotosResponse,
   PreviewAgentRequest,
@@ -222,7 +205,6 @@ import {
   SearchMcpServersResponse,
   SpeakRequest,
   SpeakResponse,
-  TerminalTypeRequest,
   TestAgentRequest,
   TestAgentResponse,
   TestToolRequest,
@@ -238,7 +220,6 @@ import {
   ViewSessionResponse,
   ViewTaskRequest,
   ViewTaskResponse,
-  ViewTerminalRequest,
   ViewTodosRequest,
   ViewTodosResponse,
   WaitRequest,
@@ -395,25 +376,6 @@ const toTrimmedString = (value: unknown): string | null => {
     return String(value);
   }
   return null;
-};
-
-const resolveAppIdFromArgs = (
-  args: Record<string, unknown> | undefined | null
-): string | undefined => {
-  if (!args || typeof args !== 'object') {
-    return undefined;
-  }
-  const candidateKeys = ['appId', 'app_id', 'appId', 'bundle_id', 'app'] as const;
-  for (const key of candidateKeys) {
-    const rawValue = args[key];
-    if (typeof rawValue === 'string') {
-      const trimmed = rawValue.trim();
-      if (trimmed.length > 0) {
-        return trimmed;
-      }
-    }
-  }
-  return undefined;
 };
 
 const extractTextSummary = (result: unknown): string | undefined => {
@@ -1182,19 +1144,6 @@ function FormattedToolRequestAndResponseComponent({
         toTrimmedString(resultTerminalMeta?.terminalSessionId) ??
         previewStreamId ??
         soleTerminalPreviewStreamId;
-      const terminalStreamId =
-        terminalWindowId ??
-        previewStreamId ??
-        toTrimmedString(componentPreviewMeta?.streamId) ??
-        toTrimmedString(meta?.streamId) ??
-        soleTerminalPreviewStreamId;
-      const terminalFrame =
-        ((componentPreviewMeta?.latestFrame ??
-          componentPreviewMeta?.afterFrame ??
-          componentPreviewMeta?.frame ??
-          meta?.latestFrame ??
-          meta?.afterFrame ??
-          meta?.frame) as VisualFrame | undefined) ?? null;
       const typedTerminalOutput = extractTypedOutput<{ output?: string }>(
         result,
         componentPreviewMeta
@@ -1207,24 +1156,6 @@ function FormattedToolRequestAndResponseComponent({
         toTrimmedString(args.command) ??
         (action === 'type' ? toTrimmedString(args.text) : null) ??
         (action === 'change_directory' ? toTrimmedString(args.path) : null);
-      const renderTerminalPreview = (commandCount?: number) => (
-        <TerminalSnapshotPreview
-          title={toTrimmedString(previewMeta?.displayName) ?? undefined}
-          executedCommand={executedCommand}
-          commandCount={commandCount}
-          content={terminalOutput}
-          windowId={terminalWindowId ?? undefined}
-          terminalSessionId={terminalWindowId}
-          frame={terminalFrame}
-          streamLabel={previewStreamLabel}
-          streamIcon={previewStreamIcon}
-          streamId={terminalStreamId}
-          streamSessionId={previewStreamSessionId ?? executionSessionId}
-          resolveStreamById={effectiveResolveStreamById}
-          resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-          emptyWhenNoContent={isTimelinePreview && action === 'open'}
-        />
-      );
       const idCandidates = [
         resultRecord?.terminalIds,
         componentPreviewMeta?.terminalIds,
@@ -1259,66 +1190,18 @@ function FormattedToolRequestAndResponseComponent({
         <TerminalSessionListPreview sessions={terminalSessions} />
       );
 
-      if (isTimelinePreview) {
-        if (action === 'list' && showResponse) {
-          return renderTerminalSessionList();
-        }
-        return (
-          <TerminalActionTimelinePreview
-            action={action}
-            command={executedCommand}
-            output={terminalOutput}
-            terminalLabel={terminalLabel}
-            sessions={terminalSessions}
-            isError={execution.isError}
-            isResponse={showResponse}
-          />
-        );
-      }
-
-      switch (action) {
-        case 'open':
-          if (showResponse) {
-            return renderTerminalPreview();
-          }
-          return <OpenTerminalRequest args={args} />;
-        case 'type':
-        case 'run_command':
-          if (showResponse) {
-            return renderTerminalPreview();
-          }
-          return <TerminalTypeRequest args={args} />;
-        case 'view':
-        case 'snapshot': {
-          if (!showResponse) {
-            return <ViewTerminalRequest args={args} />;
-          }
-          return renderTerminalPreview();
-        }
-        case 'close':
-          if (showResponse) {
-            return (
-              <CloseTerminalResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <CloseTerminalRequest args={args} />;
-        case 'list':
-          if (showResponse) {
-            return renderTerminalSessionList();
-          }
-          return <ViewTerminalRequest args={args} />;
-        default: {
-          if (showResponse) {
-            return renderTerminalPreview(meta?.commandCount as number | undefined);
-          }
-          return <ViewTerminalRequest args={args} />;
-        }
-      }
+      if (action === 'list' && showResponse) return renderTerminalSessionList();
+      return (
+        <TerminalActionTimelinePreview
+          action={action}
+          command={executedCommand}
+          output={terminalOutput}
+          terminalLabel={terminalLabel}
+          sessions={terminalSessions}
+          isError={execution.isError}
+          isResponse={showResponse}
+        />
+      );
     }
 
     // Browser Tools - unified p1_browser with action discriminator
@@ -1363,115 +1246,6 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <BrowserNavigateRequest args={args} />;
-        case 'click': {
-          const clickMeta =
-            previewMeta ??
-            ((result && typeof result === 'object'
-              ? (result as Record<string, unknown>)._meta
-              : undefined) as Record<string, unknown> | undefined);
-          const clickX =
-            typeof args.x === 'number'
-              ? args.x
-              : typeof clickMeta?.x === 'number'
-                ? clickMeta.x
-                : undefined;
-          const clickY =
-            typeof args.y === 'number'
-              ? args.y
-              : typeof clickMeta?.y === 'number'
-                ? clickMeta.y
-                : undefined;
-          const frameSrc =
-            previewFrame && typeof previewFrame.path === 'string'
-              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-              : null;
-          const overlay =
-            previewFrame && clickX !== undefined && clickY !== undefined
-              ? computeClickOverlay(
-                  {
-                    ...clickMeta,
-                    ...argsRecord,
-                    x: clickX,
-                    y: clickY,
-                    coordinateSystem:
-                      argsRecord.coordinateSystem ?? clickMeta?.coordinateSystem ?? 'viewport',
-                  },
-                  previewFrame
-                )
-              : null;
-          const screenshotUrl = frameSrc ? undefined : extractScreenshotUrl(result, previewMeta);
-          return (
-            <BrowserClickPreview
-              reason={args.x_aglit_ai_tool_reason as string | undefined}
-              x={clickX}
-              y={clickY}
-              selector={
-                (args.selector as string | undefined) ?? (clickMeta?.selector as string | undefined)
-              }
-              screenshotUrl={screenshotUrl}
-              frameSrc={frameSrc}
-              overlay={overlay}
-              streamId={previewStreamId}
-              streamSessionId={previewStreamSessionId}
-              resolveStreamById={effectiveResolveStreamById}
-              resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-              displayName={toTrimmedString(previewMeta?.displayName) ?? undefined}
-              actionLabel={toTrimmedString(previewMeta?.actionLabel) ?? undefined}
-              appIcon={toTrimmedString(previewMeta?.appIcon) ?? undefined}
-            />
-          );
-        }
-        case 'type_text': {
-          const frameSrc =
-            previewFrame && typeof previewFrame.path === 'string'
-              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-              : extractScreenshotUrl(result, previewMeta);
-          return (
-            <BrowserTypePreview
-              reason={args.x_aglit_ai_tool_reason as string | undefined}
-              text={((args.text ?? args.value) as string | undefined) ?? ''}
-              selector={args.selector as string | undefined}
-              screenshotUrl={frameSrc}
-              displayName={toTrimmedString(previewMeta?.displayName) ?? undefined}
-              actionLabel={toTrimmedString(previewMeta?.actionLabel) ?? undefined}
-              appIcon={toTrimmedString(previewMeta?.appIcon) ?? undefined}
-            />
-          );
-        }
-        case 'scroll': {
-          const frameSrc =
-            previewFrame && typeof previewFrame.path === 'string'
-              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-              : extractScreenshotUrl(result, previewMeta);
-          return (
-            <BrowserScrollPreview
-              reason={args.x_aglit_ai_tool_reason as string | undefined}
-              direction={args.direction as string | undefined}
-              amount={(args.amount ?? args.distance) as number | undefined}
-              screenshotUrl={frameSrc}
-              displayName={toTrimmedString(previewMeta?.displayName) ?? undefined}
-              actionLabel={toTrimmedString(previewMeta?.actionLabel) ?? undefined}
-              appIcon={toTrimmedString(previewMeta?.appIcon) ?? undefined}
-            />
-          );
-        }
-        case 'view': {
-          const frameSrc =
-            previewFrame && typeof previewFrame.path === 'string'
-              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-              : extractScreenshotUrl(result, previewMeta);
-          return (
-            <BrowserSnapshotPreview
-              reason={args.x_aglit_ai_tool_reason as string | undefined}
-              url={(previewMeta?.url ?? args.url) as string | undefined}
-              title={previewMeta?.title as string | undefined}
-              screenshotUrl={frameSrc}
-              displayName={toTrimmedString(previewMeta?.displayName) ?? undefined}
-              actionLabel={toTrimmedString(previewMeta?.actionLabel) ?? undefined}
-              appIcon={toTrimmedString(previewMeta?.appIcon) ?? undefined}
-            />
-          );
-        }
         case 'execute_javascript':
           return renderBrowserExecuteJavascript();
         case 'query_dom':
@@ -1693,222 +1467,6 @@ function FormattedToolRequestAndResponseComponent({
             />
           );
         }
-
-        case 'view':
-        case 'screenshot': {
-          const frameSrc =
-            previewFrame && typeof previewFrame.path === 'string'
-              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-              : undefined;
-          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
-          const meta = previewMeta;
-          const firstWindow = Array.isArray(meta?.windows)
-            ? (meta.windows[0] as Record<string, unknown> | undefined)
-            : undefined;
-          const appName =
-            (meta?.appName as string | undefined) ??
-            previewStream?.appName ??
-            argumentAppName ??
-            undefined;
-          const windowTitle =
-            (meta?.windowTitle as string | undefined) ??
-            (firstWindow?.title as string | undefined) ??
-            previewStream?.windowName ??
-            undefined;
-          if (desktopAction === 'screenshot') {
-            return (
-              <DesktopScreenshotPreview
-                reason={args.x_aglit_ai_tool_reason}
-                screenshotUrl={screenshotUrl}
-                displayId={meta?.displayId as number | undefined}
-              />
-            );
-          }
-          return (
-            <DesktopViewPreview
-              reason={args.x_aglit_ai_tool_reason}
-              screenshotUrl={screenshotUrl}
-              displayId={meta?.displayId as number | undefined}
-              appName={appName}
-              displayName={desktopDisplayName}
-              actionLabel={desktopActionLabel}
-              windowTitle={windowTitle}
-              appIcon={desktopAppIcon}
-              streamId={previewStreamId}
-              streamSessionId={previewStreamSessionId}
-              fallbackFrame={previewFrame}
-              resolveStreamById={effectiveResolveStreamById}
-              resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-            />
-          );
-        }
-
-        case 'click': {
-          const meta =
-            previewMeta ??
-            ((result && typeof result === 'object'
-              ? (result as Record<string, unknown>)._meta
-              : undefined) as Record<string, unknown> | undefined);
-          const beforeFrame = meta?.beforeFrame as VisualFrame | undefined;
-          const latestFrame = (meta?.latestFrame || meta?.frame) as VisualFrame | undefined;
-          const frameForPreview: VisualFrame | null =
-            previewFrame ?? beforeFrame ?? latestFrame ?? null;
-          const frameSrc =
-            frameForPreview && typeof frameForPreview.path === 'string'
-              ? (resolveSessionAssetSrc([frameForPreview.path]) ?? frameForPreview.path)
-              : undefined;
-          const overlay = frameForPreview ? computeClickOverlay(argsRecord, frameForPreview) : null;
-          const screenshotUrl = frameSrc ? undefined : extractScreenshotUrl(result, previewMeta);
-          const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
-          const appName =
-            (meta?.appName as string | undefined) ??
-            previewStream?.appName ??
-            argumentAppName ??
-            undefined;
-          const streamLabel =
-            previewStreamLabel ?? (meta?.windowTitle as string | undefined) ?? appName ?? undefined;
-          const streamIcon =
-            previewStreamIcon ?? (meta?.appIcon as string | undefined) ?? undefined;
-          const x = typeof args.x === 'number' ? args.x : 0;
-          const y = typeof args.y === 'number' ? args.y : 0;
-          const clickType =
-            (args.click_type as string | undefined) ||
-            (args.clickType as string | undefined) ||
-            (args.button as string | undefined);
-          if (appId || appName) {
-            return (
-              <AppClickPreview
-                appId={appId}
-                appName={appName}
-                reason={args.x_aglit_ai_tool_reason}
-                x={x}
-                y={y}
-                screenshotUrl={screenshotUrl}
-                frameSrc={frameSrc ?? null}
-                appIcon={streamIcon ?? desktopAppIcon}
-                displayName={desktopDisplayName}
-                actionLabel={desktopActionLabel}
-              />
-            );
-          }
-          return (
-            <DesktopClickPreview
-              reason={args.x_aglit_ai_tool_reason}
-              x={x}
-              y={y}
-              clickType={clickType}
-              screenshotUrl={screenshotUrl}
-              frameSrc={frameSrc ?? null}
-              overlay={overlay ?? null}
-              streamLabel={streamLabel}
-              streamIcon={streamIcon}
-              displayName={desktopDisplayName}
-              actionLabel={desktopActionLabel}
-              streamId={previewStreamId}
-              streamSessionId={previewStreamSessionId}
-              resolveStreamById={effectiveResolveStreamById}
-              resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-            />
-          );
-        }
-
-        case 'scroll': {
-          const meta =
-            previewMeta ??
-            ((result && typeof result === 'object'
-              ? (result as Record<string, unknown>)._meta
-              : undefined) as Record<string, unknown> | undefined);
-          const beforeFrame = meta?.beforeFrame as VisualFrame | undefined;
-          const latestFrame = (meta?.latestFrame || meta?.frame) as VisualFrame | undefined;
-          const frameForPreview = previewFrame ?? beforeFrame ?? latestFrame;
-          const frameSrc = frameForPreview?.path
-            ? (resolveSessionAssetSrc([frameForPreview.path]) ?? frameForPreview.path)
-            : undefined;
-          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
-          const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
-          const appName = (meta?.appName as string | undefined) ?? argumentAppName ?? undefined;
-          const direction = args.direction as string | undefined;
-          const amount =
-            (args.amount as number | undefined) ?? (args.distance as number | undefined);
-          if (appId || appName) {
-            return (
-              <AppScrollPreview
-                appId={appId}
-                appName={appName}
-                appIcon={desktopAppIcon}
-                displayName={desktopDisplayName}
-                actionLabel={desktopActionLabel}
-                reason={args.x_aglit_ai_tool_reason}
-                direction={direction}
-                amount={amount}
-                screenshotUrl={screenshotUrl}
-              />
-            );
-          }
-          return (
-            <DesktopScrollPreview
-              reason={args.x_aglit_ai_tool_reason}
-              direction={direction}
-              amount={amount}
-              screenshotUrl={screenshotUrl}
-            />
-          );
-        }
-
-        case 'drag': {
-          const frameSrc =
-            previewFrame && typeof previewFrame.path === 'string'
-              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-              : undefined;
-          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
-          return (
-            <DesktopDragPreview
-              reason={args.x_aglit_ai_tool_reason}
-              startX={(args.startX ?? args.start_x) as number | undefined}
-              startY={(args.startY ?? args.start_y) as number | undefined}
-              endX={(args.endX ?? args.end_x) as number | undefined}
-              endY={(args.endY ?? args.end_y) as number | undefined}
-              screenshotUrl={screenshotUrl}
-            />
-          );
-        }
-
-        case 'type': {
-          const frameSrc =
-            previewFrame && typeof previewFrame.path === 'string'
-              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-              : undefined;
-          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
-          const meta = previewMeta;
-          const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
-          return (
-            <AppTypePreview
-              appId={appId}
-              appName={
-                (meta?.appName as string | undefined) ??
-                previewStream?.appName ??
-                argumentAppName ??
-                undefined
-              }
-              appIcon={desktopAppIcon}
-              displayName={desktopDisplayName}
-              actionLabel={desktopActionLabel}
-              text={(args.text as string | undefined) || (args.value as string | undefined) || ''}
-              reason={args.x_aglit_ai_tool_reason}
-              screenshotUrl={screenshotUrl}
-            />
-          );
-        }
-
-        case 'move_cursor':
-          return (
-            <DesktopClickPreview
-              reason={args.x_aglit_ai_tool_reason}
-              x={typeof args.x === 'number' ? args.x : 0}
-              y={typeof args.y === 'number' ? args.y : 0}
-              screenshotUrl={undefined}
-            />
-          );
 
         case 'focus':
           if (showResponse) {

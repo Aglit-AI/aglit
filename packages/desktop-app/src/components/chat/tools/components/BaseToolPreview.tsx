@@ -5,7 +5,7 @@ import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
 import { memo } from 'react';
 
-import { CheckCircle2, Clock, Loader2, Play, XCircle } from 'lucide-react';
+import { CheckCircle2, XCircle } from 'lucide-react';
 
 import { ExpandableSecureImage } from '../../../shared/ExpandableSecureMedia';
 import { useIsTimelineToolPreview } from '../../tool-previews/TimelineToolPreviewContext';
@@ -88,83 +88,6 @@ export const BaseResponsePreview = memo(
   }
 );
 BaseResponsePreview.displayName = 'BaseResponsePreview';
-
-interface ActionRequestProps {
-  title: string;
-  reason?: string | null;
-}
-
-/** Simple action request - just shows action and reason */
-export const ActionRequest = memo(({ title, reason }: ActionRequestProps) => (
-  <BaseRequestPreview
-    icon={<Play size={12} className="text-blue-400" />}
-    title={title}
-    reason={reason}
-  />
-));
-ActionRequest.displayName = 'ActionRequest';
-
-interface ActionResponseProps {
-  title: string;
-  isError?: boolean;
-  message?: string | null;
-}
-
-/** Simple action response - success/error with optional message */
-export const ActionResponse = memo(({ title, isError, message }: ActionResponseProps) => (
-  <BaseResponsePreview title={title} isError={isError}>
-    {message && <div className="text-[10px] text-muted-foreground">{message}</div>}
-  </BaseResponsePreview>
-));
-ActionResponse.displayName = 'ActionResponse';
-
-interface VisualActionResponseProps {
-  title: string;
-  isError?: boolean;
-  framePath?: string | null;
-}
-
-/** Visual action response - shows a frame/screenshot */
-export const VisualActionResponse = memo(
-  ({ title, isError, framePath }: VisualActionResponseProps) => (
-    <BaseResponsePreview title={title} isError={isError} framePath={framePath} />
-  )
-);
-VisualActionResponse.displayName = 'VisualActionResponse';
-
-interface WaitingRequestProps {
-  title: string;
-  seconds?: number;
-  reason?: string | null;
-}
-
-/** Waiting request - shows wait time */
-export const WaitingRequest = memo(({ title, seconds, reason }: WaitingRequestProps) => (
-  <BaseRequestPreview
-    icon={<Clock size={12} className="text-amber-400" />}
-    title={seconds ? `${title} ${seconds}s` : title}
-    reason={reason}
-  />
-));
-WaitingRequest.displayName = 'WaitingRequest';
-
-interface LoadingResponseProps {
-  title: string;
-  message?: string | null;
-}
-
-/** Loading response - shows spinner */
-export const LoadingResponse = memo(({ title, message }: LoadingResponseProps) => (
-  <div className="space-y-1.5">
-    <ToolPreviewHeader
-      icon={<Loader2 size={12} className="animate-spin" />}
-      title={title}
-      tone="info"
-    />
-    {message && <div className="text-[10px] text-muted-foreground">{message}</div>}
-  </div>
-));
-LoadingResponse.displayName = 'LoadingResponse';
 
 interface CodeBlockProps {
   code: string;

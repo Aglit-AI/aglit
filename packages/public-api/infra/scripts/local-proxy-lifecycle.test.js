@@ -83,6 +83,33 @@ test('normal HTTP response completion still delivers the complete body', async t
   assert.equal(body, 'complete response');
 });
 
+test('an upstream that accepts and never answers ends with 504', async t => {
+  const upstream = http.createServer(() => {});
+  const upstreamPort = await listen(upstream);
+  const proxy = http.createServer((req, res) => {
+    const outgoing = http.request({ host: '127.0.0.1', port: upstreamPort }, incoming =>
+      incoming.pipe(res)
+    );
+    outgoing.on('error', () => {
+      if (!res.headersSent) res.destroy();
+    });
+    bindHttpProxyLifecycle(req, res, outgoing, { timeoutMs: 200 });
+    req.pipe(outgoing);
+  });
+  const port = await listen(proxy);
+  t.after(() => {
+    proxy.closeAllConnections();
+    upstream.closeAllConnections();
+    proxy.close();
+    upstream.close();
+  });
+  const [response] = await once(http.get({ host: '127.0.0.1', port }), 'response');
+  let body = '';
+  for await (const chunk of response) body += chunk;
+  assert.equal(response.statusCode, 504);
+  assert.match(body, /timed out/);
+});
+
 test('aborting before upstream headers closes the pending upstream request', async t => {
   let resolveAccepted;
   let resolveClosed;

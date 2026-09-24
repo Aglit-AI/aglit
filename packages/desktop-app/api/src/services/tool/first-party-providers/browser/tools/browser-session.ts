@@ -14,6 +14,7 @@ import { ListBrowsersTool } from './list-browsers';
 import { ListTabsTool } from './list-tabs';
 import { ListWindowsTool } from './list-windows';
 import { ListHistoryTool } from './list-history';
+import { AttachDebuggerTool } from './attach-debugger';
 import { NavigateTool } from './navigate';
 import { NavigateWithDebuggerTool } from './navigate-with-debugger';
 import { NavigateWithNetworkLogsTool } from './navigate-with-network-logs';
@@ -30,6 +31,7 @@ import { QueryDomTool } from './query-dom';
 type BrowserSessionOperation =
   | 'list'
   | 'navigate'
+  | 'attach_debugger'
   | 'navigate_with_debugger'
   | 'navigate_with_network_logs'
   | 'execute_javascript'
@@ -60,6 +62,7 @@ function assertNever(x: never): never {
 export class BrowserSessionTool extends BaseTool {
   private readonly listBrowsersTool: ListBrowsersTool;
   private readonly navigateTool: NavigateTool;
+  private readonly attachDebuggerTool: AttachDebuggerTool;
   private readonly navigateWithDebuggerTool: NavigateWithDebuggerTool;
   private readonly navigateWithNetworkLogsTool: NavigateWithNetworkLogsTool;
   private readonly executeJavaScriptTool: ExecuteJavaScriptTool;
@@ -86,6 +89,7 @@ export class BrowserSessionTool extends BaseTool {
     super();
     this.listBrowsersTool = container.resolve(ListBrowsersTool);
     this.navigateTool = container.resolve(NavigateTool);
+    this.attachDebuggerTool = container.resolve(AttachDebuggerTool);
     this.navigateWithDebuggerTool = container.resolve(NavigateWithDebuggerTool);
     this.navigateWithNetworkLogsTool = container.resolve(NavigateWithNetworkLogsTool);
     this.executeJavaScriptTool = container.resolve(ExecuteJavaScriptTool);
@@ -140,17 +144,13 @@ export class BrowserSessionTool extends BaseTool {
     if (!action) {
       return this.createErrorResult('action is required');
     }
-    if ((args.action as string) === 'attach_debugger') {
-      return this.createErrorResult(
-        'p1_browser action "attach_debugger" was removed. Use view_logs, query_dom, or execute_javascript; the browser plugin already exposes network requests.'
-      );
-    }
-
     switch (action) {
       case 'list':
         return await this.runTool(this.listBrowsersTool, args, context);
       case 'navigate':
         return await this.runTool(this.navigateTool, args, context);
+      case 'attach_debugger':
+        return await this.runTool(this.attachDebuggerTool, args, context);
       case 'navigate_with_debugger':
         return await this.runTool(this.navigateWithDebuggerTool, args, context);
       case 'navigate_with_network_logs':

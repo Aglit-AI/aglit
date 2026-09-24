@@ -197,7 +197,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   public isManagedHostname(hostname: string): boolean {
     const normalizedHostname = this.normalizeConfiguredHostname(hostname);
     const domain = this.resolveDeviceApiDomain().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?-api\\.${domain}$`).test(
+    return new RegExp(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?-api(?:-dev)?\\.${domain}$`).test(
       normalizedHostname
     );
   }
@@ -273,7 +273,20 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     }
 
     const domain = this.resolveDeviceApiDomain();
-    return `${deviceId}-api.${domain}`;
+    const label = this.isDevelopmentTunnelRuntime() ? 'api-dev' : 'api';
+    return `${deviceId}-${label}.${domain}`;
+  }
+
+  private isDevelopmentTunnelRuntime(): boolean {
+    if (process.env.AGLIT_MANAGED_DEVICE === '1') {
+      return false;
+    }
+    const mode = String(process.env.AGLIT_RUNTIME_MODE || '')
+      .trim()
+      .toLowerCase();
+    if (mode === 'development') return true;
+    if (mode === 'production') return false;
+    return String(process.env.NODE_ENV || '').toLowerCase() === 'development';
   }
 
   private resolveTunnelToken(options?: Pick<TunnelSpawnOptions, 'metadata'>): string {

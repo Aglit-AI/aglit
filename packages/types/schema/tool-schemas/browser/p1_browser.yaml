@@ -10,6 +10,7 @@ p1_browser:
     - view_logs
     - view_assets
     - query_dom
+    - attach_debugger
     - scroll
     - check_download_progress
   inputSchema:
@@ -32,6 +33,7 @@ p1_browser:
       - $ref: ./click.yaml#/$defs/P1BrowserClickInput
       - $ref: ./scroll.yaml#/$defs/P1BrowserScrollInput
       - $ref: ./type_text.yaml#/$defs/P1BrowserTypeTextInput
+      - $ref: ./attach_debugger.yaml#/$defs/P1BrowserAttachDebuggerInput
       - $ref: ./view_logs.yaml#/$defs/P1BrowserViewLogsInput
       - $ref: ./view_assets.yaml#/$defs/P1BrowserViewAssetsInput
       - $ref: ./select_file.yaml#/$defs/P1BrowserSelectFileInput
@@ -58,6 +60,7 @@ p1_browser:
         click: ./click.yaml#/$defs/P1BrowserClickInput
         scroll: ./scroll.yaml#/$defs/P1BrowserScrollInput
         type_text: ./type_text.yaml#/$defs/P1BrowserTypeTextInput
+        attach_debugger: ./attach_debugger.yaml#/$defs/P1BrowserAttachDebuggerInput
         view_logs: ./view_logs.yaml#/$defs/P1BrowserViewLogsInput
         view_assets: ./view_assets.yaml#/$defs/P1BrowserViewAssetsInput
         select_file: ./select_file.yaml#/$defs/P1BrowserSelectFileInput
@@ -83,6 +86,7 @@ p1_browser:
       - $ref: ./click.yaml#/$defs/P1BrowserClickOutput
       - $ref: ./scroll.yaml#/$defs/P1BrowserScrollOutput
       - $ref: ./type_text.yaml#/$defs/P1BrowserTypeTextOutput
+      - $ref: ./attach_debugger.yaml#/$defs/P1BrowserAttachDebuggerOutput
       - $ref: ./view_logs.yaml#/$defs/P1BrowserViewLogsOutput
       - $ref: ./view_assets.yaml#/$defs/P1BrowserViewAssetsOutput
       - $ref: ./select_file.yaml#/$defs/P1BrowserSelectFileOutput

@@ -103,6 +103,13 @@ The September 18 follow-up adds load controls without disabling Metro:
   local public API when detailed tracing is needed. Production warning behavior
   is unchanged.
 
+A listening public API port is not proof the shared stack is usable. `listener-health.js`
+probes `/health`. Several agents may attach to one owner. The owner recycles a worker
+that accepts connections and never answers, after that worker is old enough to have
+finished starting. The local subdomain proxy closes an upstream that goes quiet and
+returns 504, so one stuck worker cannot pin the browser. Other agents must not start
+a second stack or kill a listener they do not own.
+
 Focused behavioral checks cover backoff/recovery, scoped in-flight reads, hidden
 viewer suspension/resume, automation leases, and persistent-layout transitions.
 The queue was observed waiting behind an existing check. UI, public API, and web

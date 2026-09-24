@@ -8,6 +8,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 
 import { FileViewRequest } from './index';
 
+jest.mock('@/i18n', () => ({ useTypedTranslation: () => ({ t: (key: string) => key }) }));
+
 const mockResolveSessionAssetSrc = jest.mocked(resolveSessionAssetSrc);
 const mockFetchTextWithSignedHeaders = jest.mocked(fetchTextWithSignedHeaders);
 
@@ -124,7 +126,7 @@ describe('FileViewRequest image preview', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('{\n  "status": "ok"\n}')).toBeTruthy();
+      expect(screen.getByText('{\n  "status": "ok"\n}', { normalizer: text => text })).toBeTruthy();
     });
     expect(mockFetchTextWithSignedHeaders).toHaveBeenCalledWith(
       '/session-assets/root-agent/session-123/host-file?path=%2FUsers%2Fallen%2FLibrary%2FApplication%20Support%2Fdata.full-response.json'

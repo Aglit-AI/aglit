@@ -109,6 +109,20 @@ describe('TryCloudflareTunnelProvider', () => {
       '17c125cde5b5f413-api.aglit.ai'
     );
     expect(provider.isManagedHostname('17c125cde5b5f413-api.aglit.ai')).toBe(true);
+    expect(provider.isManagedHostname('17c125cde5b5f413-api-dev.aglit.ai')).toBe(true);
+  });
+
+  it('uses the api-dev hostname for a development runtime', () => {
+    withEnv({
+      AGLIT_REMOTE_ACCESS_DEVICE_ID: '17c125cde5b5f413',
+      AGLIT_RUNTIME_MODE: 'development',
+    });
+
+    const provider = new TryCloudflareTunnelProvider({ binaryPathCandidates: [] });
+
+    expect(provider.getConfiguredTunnelUrl({ localPort: 49218 })).toBe(
+      '17c125cde5b5f413-api-dev.aglit.ai'
+    );
   });
 
   it('does not derive a hostname from an invalid device id', () => {

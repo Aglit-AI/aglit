@@ -9,6 +9,80 @@ import { ToolResponseProps, extractTypedOutput } from '../../shared';
 const toRecord = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 
+const firstString = (...values: unknown[]): string | undefined => {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
+};
+
+const firstNumber = (...values: unknown[]): number | undefined => {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return undefined;
+};
+
+export const DesktopFocusWindowResponse = memo(
+  ({ args, result, isError, _meta }: ToolResponseProps) => {
+    const output = extractTypedOutput<{
+      appId?: string;
+      appName?: string;
+      windowId?: number | string;
+      windowTitle?: string;
+    }>(result, _meta);
+    const argsRecord = toRecord(args) ?? {};
+    const metadata = toRecord(_meta) ?? {};
+    const appName =
+      output?.appName ??
+      (typeof metadata.appName === 'string' ? metadata.appName : undefined) ??
+      (typeof argsRecord.appName === 'string' ? argsRecord.appName : undefined);
+    const windowTitle =
+      output?.windowTitle ??
+      (typeof metadata.windowTitle === 'string' ? metadata.windowTitle : undefined) ??
+      (typeof argsRecord.windowTitle === 'string' ? argsRecord.windowTitle : undefined);
+    const appId =
+      output?.appId ??
+      (typeof metadata.appId === 'string' ? metadata.appId : undefined) ??
+      (typeof argsRecord.appId === 'string' ? argsRecord.appId : undefined);
+    const windowId =
+      output?.windowId ??
+      (typeof metadata.windowId === 'number' || typeof metadata.windowId === 'string'
+        ? metadata.windowId
+        : undefined) ??
+      (typeof argsRecord.windowId === 'number' || typeof argsRecord.windowId === 'string'
+        ? argsRecord.windowId
+        : undefined);
+    const target = appName || windowTitle || appId || (windowId ? `window #${windowId}` : null);
+
+    return (
+      <div className="space-y-1.5">
+        <ToolPreviewHeader
+          icon={isError ? <XCircle size={12} /> : <AppWindow size={12} />}
+          title={isError ? 'Window focus failed' : target ? `Focused ${target}` : 'Window focused'}
+          tone={isError ? 'error' : 'default'}
+        />
+        {windowTitle && windowTitle !== target ? (
+          <div className="truncate text-[10px] text-muted-foreground">{windowTitle}</div>
+        ) : null}
+      </div>
+    );
+  }
+);
+DesktopFocusWindowResponse.displayName = 'DesktopFocusWindowResponse';
+
+// The central tool renderer intentionally sends unhandled p1_desktop actions
+// through one canonical response. Route by the persisted action here so a
+// recording result cannot be interpreted as an empty application list.
+export const DesktopWindowResponse = memo((props: ToolResponseProps) =>
+  props.args.action === 'stop_recording' ? (
+    <DesktopStopRecordingResponse {...props} />
+  ) : (
+    <DesktopListOpenApplicationsResponse {...props} />
+  )
+);
+DesktopWindowResponse.displayName = 'DesktopWindowResponse';
+
 export const DesktopListOpenApplicationsResponse = memo(
   ({ result, isError, _meta }: ToolResponseProps) => {
     const output = extractTypedOutput<{ applications?: unknown[]; apps?: unknown[] }>(
@@ -96,22 +170,6 @@ export const DesktopListOpenApplicationsResponse = memo(
     );
   }
 );
-DesktopListOpenApplicationsResponse.displayName = 'DesktopListOpenApplicationsResponse';
-
-const firstString = (...values: unknown[]): string | undefined => {
-  for (const value of values) {
-    if (typeof value === 'string' && value.trim()) return value.trim();
-  }
-  return undefined;
-};
-
-const firstNumber = (...values: unknown[]): number | undefined => {
-  for (const value of values) {
-    if (typeof value === 'number' && Number.isFinite(value)) return value;
-  }
-  return undefined;
-};
-
 export const DesktopStopRecordingResponse = memo(
   ({ result, isError, _meta }: ToolResponseProps) => {
     const resultRecord = toRecord(result);
@@ -177,64 +235,3 @@ export const DesktopStopRecordingResponse = memo(
     );
   }
 );
-DesktopStopRecordingResponse.displayName = 'DesktopStopRecordingResponse';
-
-export const DesktopFocusWindowResponse = memo(
-  ({ args, result, isError, _meta }: ToolResponseProps) => {
-    const output = extractTypedOutput<{
-      appId?: string;
-      appName?: string;
-      windowId?: number | string;
-      windowTitle?: string;
-    }>(result, _meta);
-    const argsRecord = toRecord(args) ?? {};
-    const metadata = toRecord(_meta) ?? {};
-    const appName =
-      output?.appName ??
-      (typeof metadata.appName === 'string' ? metadata.appName : undefined) ??
-      (typeof argsRecord.appName === 'string' ? argsRecord.appName : undefined);
-    const windowTitle =
-      output?.windowTitle ??
-      (typeof metadata.windowTitle === 'string' ? metadata.windowTitle : undefined) ??
-      (typeof argsRecord.windowTitle === 'string' ? argsRecord.windowTitle : undefined);
-    const appId =
-      output?.appId ??
-      (typeof metadata.appId === 'string' ? metadata.appId : undefined) ??
-      (typeof argsRecord.appId === 'string' ? argsRecord.appId : undefined);
-    const windowId =
-      output?.windowId ??
-      (typeof metadata.windowId === 'number' || typeof metadata.windowId === 'string'
-        ? metadata.windowId
-        : undefined) ??
-      (typeof argsRecord.windowId === 'number' || typeof argsRecord.windowId === 'string'
-        ? argsRecord.windowId
-        : undefined);
-    const target = appName || windowTitle || appId || (windowId ? `window #${windowId}` : null);
-
-    return (
-      <div className="space-y-1.5">
-        <ToolPreviewHeader
-          icon={isError ? <XCircle size={12} /> : <AppWindow size={12} />}
-          title={isError ? 'Window focus failed' : target ? `Focused ${target}` : 'Window focused'}
-          tone={isError ? 'error' : 'default'}
-        />
-        {windowTitle && windowTitle !== target ? (
-          <div className="truncate text-[10px] text-muted-foreground">{windowTitle}</div>
-        ) : null}
-      </div>
-    );
-  }
-);
-DesktopFocusWindowResponse.displayName = 'DesktopFocusWindowResponse';
-
-// The central tool renderer intentionally sends unhandled p1_desktop actions
-// through one canonical response. Route by the persisted action here so a
-// recording result cannot be interpreted as an empty application list.
-export const DesktopWindowResponse = memo((props: ToolResponseProps) =>
-  props.args.action === 'stop_recording' ? (
-    <DesktopStopRecordingResponse {...props} />
-  ) : (
-    <DesktopListOpenApplicationsResponse {...props} />
-  )
-);
-DesktopWindowResponse.displayName = 'DesktopWindowResponse';

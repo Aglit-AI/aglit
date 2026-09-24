@@ -1,142 +1,18 @@
-import React, { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server.node';
-
+import { type ToolExecutionRecord, createToolPresentation } from '@aglit-ai/types';
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 
+import { resolveDesktopDistDir } from '../../utils/dist-path-resolver';
 import { getNonImagePreviewLines } from '../tool/first-party-providers/terminal/terminal-proof-image-service';
-import { FileTextPreview } from './FileTextPreview';
-import { TerminalActionTimelinePreview } from './terminal-action-preview';
-
-type ApprovalPreviewProps = {
-  agentName: string;
-  displayName: string;
-  actionLabel: string;
-  approvalRequest: string;
-  toolReason: string;
-  toolArgs: string;
-  targetLabel?: string;
-  terminalPreview?: {
-    action: string;
-    command?: string;
-    output?: string;
-  };
-  sourceImage?: string;
-};
 
 const normalizeText = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
-
-export const buildTerminalApprovalNotificationInput = (input: {
-  args: Record<string, unknown>;
-  previewPayload?: Record<string, unknown> | null;
-  sensitiveText: boolean;
-}): NonNullable<ApprovalPreviewProps['terminalPreview']> => {
-  if (input.sensitiveText) {
-    return {
-      action: normalizeText(input.args.action) || 'view',
-      command: 'Sensitive command redacted',
-    };
-  }
-  return {
-    action: normalizeText(input.args.action) || 'view',
-    command: normalizeText(input.args.text) || normalizeText(input.args.command) || undefined,
-    output:
-      normalizeText(input.previewPayload?.output) ||
-      normalizeText(input.previewPayload?.content) ||
-      undefined,
-  };
+export type ToolPreviewCaptureInput = {
+  execution: ToolExecutionRecord;
+  phase: 'request' | 'response';
+  approvalRequest?: string;
+  sourceImage?: string;
 };
-
-function ApprovalNotificationContent({
-  agentName,
-  displayName,
-  actionLabel,
-  approvalRequest,
-  toolReason,
-  toolArgs,
-  targetLabel,
-  terminalPreview,
-  sourceImage,
-}: ApprovalPreviewProps) {
-  return (
-    <main id="approval-preview">
-      {sourceImage ? (
-        <img className="proof-image" src={sourceImage} alt="Approval context" />
-      ) : null}
-      <section className="approval-details">
-        <header>
-          <span className="approval-icon">?</span>
-          <div>
-            <strong>{agentName} needs approval</strong>
-            <div className="subtitle">
-              {displayName} · {actionLabel}
-            </div>
-          </div>
-        </header>
-        <div className="section-label">REQUEST</div>
-        <h1>{approvalRequest}</h1>
-        {targetLabel ? (
-          <div className="detail-row">
-            <b>Target / device</b>
-            <span>{targetLabel}</span>
-          </div>
-        ) : null}
-        {toolReason ? (
-          <div className="reason">
-            <div className="section-label">REASON</div>
-            <p>{toolReason}</p>
-          </div>
-        ) : null}
-        {terminalPreview ? (
-          <div className="terminal-preview">
-            <div className="section-label">TOOL REQUEST</div>
-            <TerminalActionTimelinePreview
-              action={terminalPreview.action}
-              command={terminalPreview.command}
-              output={terminalPreview.output}
-              isResponse={Boolean(terminalPreview.output)}
-              terminalLabel={targetLabel}
-            />
-          </div>
-        ) : toolArgs ? (
-          <div className="detail-row">
-            <b>Tool request</b>
-            <span>{toolArgs}</span>
-          </div>
-        ) : null}
-        <footer>Open the chat to review the full request and respond.</footer>
-      </section>
-    </main>
-  );
-}
-
-const CAPTURE_CSS = `
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: #fff; font-family: Arial, sans-serif; color: #171717; }
-  #approval-preview { width: 390px; display: flex; flex-direction: column; background: #fff; }
-  .proof-image { display: block; max-height: 175px; width: 100%; object-fit: contain; background: #020617; }
-  .approval-details { padding: 16px 18px 14px; }
-  header { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid #e5e5e5; }
-  header strong { font-size: 16px; }
-  .approval-icon { display: grid; place-items: center; width: 30px; height: 30px; flex-shrink: 0; border-radius: 8px; background: #eff6ff; color: #2563eb; font-size: 20px; font-weight: 700; }
-  .subtitle { margin-top: 3px; font-size: 12px; color: #525252; }
-  .section-label { margin: 12px 0 6px; color: #737373; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
-  h1 { margin: 0 0 10px; font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; }
-  .detail-row { display: flex; gap: 8px; padding: 8px 0; border-top: 1px solid #e5e5e5; font-size: 13px; }
-  .detail-row b { min-width: 90px; color: #525252; }
-  .detail-row span { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .terminal-preview .section-label { margin-bottom: 7px; }
-  .terminal-preview [aria-label] { min-width: 0; border-radius: 10px; border: 1px solid #262626; background: #0a0a0a; box-shadow: inset 0 1px 4px #0005; overflow: visible; }
-  .terminal-preview [aria-label] > div { padding: 10px; font: 13px/1.4 Menlo, Consolas, monospace; }
-  .terminal-preview [aria-label] > div > div:first-child { display: grid; grid-template-columns: auto 1fr; color: #f5f5f5; }
-  .terminal-preview [aria-label] span { color: #34d399; padding-right: 8px; }
-  .terminal-preview [aria-label] div[title] { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .terminal-preview [aria-label] pre { margin: 7px 0 0; max-height: none; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.4 Menlo, Consolas, monospace; color: #d4d4d4; }
-  .reason p { font-size: 13px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; color: #404040; }
-  footer { margin-top: 14px; border-top: 1px solid #e5e5e5; padding-top: 10px; color: #737373; font-size: 11px; }
-`;
-
 let captureBrowser: Promise<import('playwright').Browser> | null = null;
 let captureIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -203,56 +79,139 @@ const releaseCaptureBrowser = (): void => {
   captureIdleTimer.unref?.();
 };
 
-export const renderApprovalNotificationHtml = (input: ApprovalPreviewProps): string =>
-  `<!doctype html><html><head><meta charset="utf-8"><style>${CAPTURE_CSS}</style></head><body>${renderToStaticMarkup(createElement(ApprovalNotificationContent, input))}</body></html>`;
+/** The caller owns the returned page's isolated context and must close it. */
+export async function createToolPreviewCapturePage(
+  browser: import('playwright').Browser,
+  input: ToolPreviewCaptureInput
+): Promise<import('playwright').Page> {
+  let context: import('playwright').BrowserContext | null = null;
+  try {
+    const dist = resolveDesktopDistDir(['preview-capture.html']);
+    if (!fs.existsSync(path.join(dist, 'preview-capture.html')))
+      throw new Error('Built preview-capture.html is missing');
+    context = await browser.newContext({
+      viewport: { width: 390, height: 900 },
+      deviceScaleFactor: 2,
+      serviceWorkers: 'block',
+    });
+    await context.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      const relativePath = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+      const candidate = path.resolve(dist, relativePath);
+      // No runtime API, external websites, filesystem escape, or arbitrary file reads.
+      if (
+        url.origin !== 'https://preview.aglit.invalid' ||
+        !candidate.startsWith(path.resolve(dist) + path.sep) ||
+        !(relativePath === 'preview-capture.html' || relativePath.startsWith('assets/'))
+      ) {
+        await route.abort();
+        return;
+      }
+      try {
+        const contentType: Record<string, string> = {
+          '.html': 'text/html',
+          '.js': 'text/javascript',
+          '.css': 'text/css',
+          '.woff2': 'font/woff2',
+          '.woff': 'font/woff',
+          '.png': 'image/png',
+          '.svg': 'image/svg+xml',
+        };
+        await route.fulfill({
+          body: await fs.promises.readFile(candidate),
+          contentType: contentType[path.extname(candidate)] || 'application/octet-stream',
+        });
+      } catch {
+        await route.abort();
+      }
+    });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('https://preview.aglit.invalid/preview-capture.html', {
+      waitUntil: 'load',
+      timeout: 5000,
+    });
+    await page.waitForFunction(
+      () => typeof (window as any).__aglitRenderToolPreview === 'function',
+      undefined,
+      { timeout: 3000 }
+    );
+    await page.evaluate(value => (window as any).__aglitRenderToolPreview(value), input);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all(Array.from(document.images).map(image => image.decode().catch(() => {})));
+    });
+    if (errors.length) throw new Error(errors.join('; '));
+    const preview = page.locator('#tool-preview-capture');
+    if (!(await preview.innerText()).trim() && !(await preview.locator('img').count()))
+      throw new Error('Empty tool preview');
+    return page;
+  } catch (error) {
+    await context?.close().catch(() => {});
+    throw error;
+  }
+}
 
-const FILE_PREVIEW_CSS = `
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: #fff; color: #171717; font-family: Arial, sans-serif; }
-  #file-preview { width: 390px; padding: 14px; }
-  [data-file-text-preview] > div:first-child { display: flex; align-items: center; gap: 6px; font-size: 12px; }
-  [data-file-text-preview] > div:first-child > div { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-  [data-file-text-preview] > div:first-child > span { display: flex; min-width: 0; overflow: hidden; border: 1px solid #e5e7eb; border-radius: 5px; background: #f5f5f5; padding: 3px 6px; font: 11px Menlo, Consolas, monospace; }
-  [data-file-text-preview] > div:first-child > span span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  [data-file-text-preview] > div:first-child > span span:last-child { flex-shrink: 0; font-weight: 700; }
-  [data-code-preview] { height: auto; max-height: none; overflow: visible; margin-top: 6px; border-radius: 5px; background: #0f172a; }
-  [data-code-preview] pre { margin: 0; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; color: #f1f5f9; font: 12px/1.5 Menlo, Consolas, monospace; }
-`;
+/** Render the actual timeline component and production CSS; never reimplement tool markup. */
+export async function captureToolPreviewImage(
+  input: ToolPreviewCaptureInput,
+  outputPath: string
+): Promise<boolean> {
+  let browser: import('playwright').Browser | null = null;
+  let page: import('playwright').Page | null = null;
+  try {
+    browser = await acquireCaptureBrowser();
+    page = await createToolPreviewCapturePage(browser, input);
+    await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
+    await page
+      .locator('#tool-preview-capture')
+      .screenshot({ path: outputPath, animations: 'disabled', timeout: 5000 });
+    return true;
+  } catch (error) {
+    console.warn('[tool-preview-capture] Failed:', error instanceof Error ? error.message : error);
+    return false;
+  } finally {
+    await page
+      ?.context()
+      .close()
+      .catch(() => {});
+    if (browser?.isConnected()) releaseCaptureBrowser();
+  }
+}
 
 export async function captureFileTextProofImage(input: {
   sourcePath: string;
   outputPath: string;
   displayPath: string;
 }): Promise<boolean> {
-  let browser: import('playwright').Browser | null = null;
-  let page: import('playwright').Page | null = null;
-  try {
-    const content = (await getNonImagePreviewLines(input.sourcePath)).join('\n');
-    if (!content) return false;
-    const markup = renderToStaticMarkup(
-      createElement(FileTextPreview, {
-        filePath: input.displayPath,
-        content,
-        readLabel: 'Read file',
-      })
-    );
-    const html = `<!doctype html><html><head><meta charset="utf-8"><style>${FILE_PREVIEW_CSS}</style></head><body><main id="file-preview">${markup}</main></body></html>`;
-    await fs.promises.mkdir(path.dirname(input.outputPath), { recursive: true });
-    browser = await acquireCaptureBrowser();
-    page = await browser.newPage({ viewport: { width: 390, height: 900 }, deviceScaleFactor: 2 });
-    await page.setContent(html, { waitUntil: 'load', timeout: 2_000 });
-    await page.locator('#file-preview').screenshot({ path: input.outputPath, timeout: 5_000 });
-    return true;
-  } catch (error) {
-    console.warn(
-      '[approval-notification-preview] Failed to render file proof image:',
-      error instanceof Error ? error.message : error
-    );
-    return false;
-  } finally {
-    await page?.close().catch(() => {});
-    if (browser?.isConnected()) releaseCaptureBrowser();
-  }
+  const content = (await getNonImagePreviewLines(input.sourcePath)).join('\n');
+  if (!content) return false;
+  return captureToolPreviewImage(
+    {
+      phase: 'response',
+      execution: {
+        id: 'file-proof',
+        toolName: 'p1_file',
+        isError: false,
+        timestamp: new Date(),
+        filePath: input.sourcePath,
+        presentation: createToolPresentation({
+          toolName: 'p1_file',
+          displayName: 'File',
+          actionLabel: 'Read file',
+        }),
+        arguments: { action: 'view', path: input.displayPath },
+        result: { filePath: input.displayPath, content },
+        metadata: {
+          displayName: 'File',
+          actionLabel: 'Read file',
+          result: { filePath: input.displayPath, content },
+        },
+      } as ToolExecutionRecord,
+    },
+    input.outputPath
+  );
 }
 
 const resolveScopedAssetPath = (input: {
@@ -290,19 +249,11 @@ export async function createApprovalNotificationPreview(input: {
   sessionId: string;
   sessionPath: string;
   toolExecutionId: string;
-  agentName: string;
-  displayName: string;
-  actionLabel?: string | null;
+  execution: ToolExecutionRecord;
   approvalRequest: string;
-  toolReason?: string | null;
-  toolArgs?: string | null;
-  targetLabel?: string | null;
-  terminalPreview?: ApprovalPreviewProps['terminalPreview'];
   sourceImageAssetUri?: string | null;
   sensitiveText?: boolean;
 }): Promise<string | null> {
-  let browser: import('playwright').Browser | null = null;
-  let page: import('playwright').Page | null = null;
   try {
     const sourcePath = input.sensitiveText
       ? null
@@ -313,39 +264,43 @@ export async function createApprovalNotificationPreview(input: {
           sessionPath: input.sessionPath,
         });
     const sourceImage = sourcePath
-      ? `data:image/png;base64,${(await sharp(sourcePath).resize(390, 175, { fit: 'inside' }).png().toBuffer()).toString('base64')}`
+      ? `data:image/png;base64,${(await sharp(sourcePath).resize(780, 512, { fit: 'inside', withoutEnlargement: true }).png().toBuffer()).toString('base64')}`
       : undefined;
-    const html = renderApprovalNotificationHtml({
-      agentName: normalizeText(input.agentName) || 'Agent',
-      displayName: normalizeText(input.displayName) || 'Tool',
-      actionLabel: normalizeText(input.actionLabel) || 'Requested action',
-      approvalRequest: normalizeText(input.approvalRequest),
-      toolReason: normalizeText(input.toolReason),
-      toolArgs: normalizeText(input.toolArgs),
-      targetLabel: normalizeText(input.targetLabel),
-      terminalPreview: input.terminalPreview,
-      sourceImage,
-    });
-    const outputDirectory = path.join(input.sessionPath, 'approval-notifications');
-    await fs.promises.mkdir(outputDirectory, { recursive: true });
-    const safeExecutionId = input.toolExecutionId.replace(/[^a-zA-Z0-9_-]/g, '-');
-    const fileName = `approval-${safeExecutionId}.png`;
-    const outputPath = path.join(outputDirectory, fileName);
-    browser = await acquireCaptureBrowser();
-    page = await browser.newPage({ viewport: { width: 390, height: 900 }, deviceScaleFactor: 2 });
-    await page.setContent(html, { waitUntil: 'load', timeout: 2_000 });
-    await page
-      .locator('#approval-preview')
-      .screenshot({ path: outputPath, animations: 'disabled', timeout: 5_000 });
-    return `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/approval-notifications/${encodeURIComponent(fileName)}`;
+    // Redact the complete execution before it crosses into a browser, including nested metadata.
+    const execution = input.sensitiveText
+      ? ({
+          id: input.toolExecutionId,
+          toolName: input.execution.toolName,
+          result: null,
+          isError: false,
+          timestamp: input.execution.timestamp,
+          filePath: '',
+          presentation: createToolPresentation({
+            toolName: input.execution.toolName,
+            displayName: 'Sensitive action',
+            actionLabel: 'Approval required',
+          }),
+          arguments: { x_aglit_ai_tool_reason: 'Sensitive request details redacted' },
+          metadata: {
+            displayName: 'Sensitive action',
+            actionLabel: 'Approval required',
+            toolReason: 'Sensitive request details redacted',
+          },
+        } as ToolExecutionRecord)
+      : input.execution;
+    const name = `approval-${input.toolExecutionId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
+    const ok = await captureToolPreviewImage(
+      { execution, phase: 'request', approvalRequest: input.approvalRequest, sourceImage },
+      path.join(input.sessionPath, 'approval-notifications', name)
+    );
+    return ok
+      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/approval-notifications/${encodeURIComponent(name)}`
+      : null;
   } catch (error) {
     console.warn(
-      '[approval-notification-preview] Failed to render approval notification image:',
+      '[tool-preview-capture] Approval failed:',
       error instanceof Error ? error.message : error
     );
     return null;
-  } finally {
-    await page?.close().catch(() => {});
-    if (browser?.isConnected()) releaseCaptureBrowser();
   }
 }

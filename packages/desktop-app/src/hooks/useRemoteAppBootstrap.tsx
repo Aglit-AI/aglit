@@ -2964,10 +2964,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setAuthenticatedAccountSecondaryLabel(null);
         setAuthenticatedAccountUsesUserOauth(false);
         setError(null);
-        setShowLoginDialog(canPromptForRemoteLogin && !requiresTwoFactor);
-        setShowTwoFactorPage(canPromptForRemoteLogin && requiresTwoFactor && !requiresEmail);
+        // An employee URL is a concrete destination. Leaving initialization set
+        // keeps the shell on the loading mark after auth is missing.
+        const canShowLogin = canPromptForRemoteLogin || Boolean(effectiveDeviceId);
+        setShowLoginDialog(canShowLogin && !requiresTwoFactor);
+        setShowTwoFactorPage(canShowLogin && requiresTwoFactor && !requiresEmail);
         setIsAuthenticated(false);
         setRemoteRuntimeAuthReady(false);
+        setIsInitializing(false);
         return;
       }
       if (ok && requiresTwoFactor) {

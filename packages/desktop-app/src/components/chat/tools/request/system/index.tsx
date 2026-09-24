@@ -5,7 +5,6 @@ import { memo } from 'react';
 
 import {
   Bot,
-  ClipboardCheck,
   Download,
   Eye,
   GitCompare,
@@ -44,10 +43,10 @@ import {
 import { ToolRequestProps } from '../../shared';
 
 export { AddTodosRequest } from './AddTodosRequest';
-export { ViewTodosRequest } from './ViewTodosRequest';
-export { MarkTodoDoneRequest } from './MarkTodoDoneRequest';
-export { WaitRequest } from './WaitRequest';
 export { CustomToolRequest } from './CustomToolRequest';
+export { MarkTodoDoneRequest } from './MarkTodoDoneRequest';
+export { ViewTodosRequest } from './ViewTodosRequest';
+export { WaitRequest } from './WaitRequest';
 
 const truncateText = (value: string, maxLength: number) =>
   value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
@@ -207,39 +206,6 @@ export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
 });
 SpeakRequest.displayName = 'SpeakRequest';
 
-// p1_system_execute_tool
-export const ExecuteToolRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const toolName = args.toolName as string | undefined;
-  const reason = args.x_aglit_ai_tool_reason as string | undefined;
-  const parameters = args.parameters as Record<string, unknown> | undefined;
-  const testContext = args.testContext as Record<string, unknown> | undefined;
-  const paramsJson = formatJsonBlock(parameters, 900);
-  const contextJson = formatJsonBlock(testContext, 900);
-  return (
-    <div className="space-y-2 rounded border border-blue-900/50 bg-blue-950/20 p-2">
-      <RequestHeader
-        title={t('toolRequest.executeTool', { tool: toolName || t('common.tool') })}
-        reason={reason}
-      />
-      <KeyValueGrid rows={[{ label: t('common.tool'), value: toolName }]} />
-      {paramsJson && (
-        <div className="space-y-0.5">
-          <div className="text-[10px] text-slate-500">{t('toolRequest.labels.parameters')}</div>
-          <CodeBlock code={paramsJson} />
-        </div>
-      )}
-      {contextJson && (
-        <div className="space-y-0.5">
-          <div className="text-[10px] text-slate-500">{t('toolRequest.labels.context')}</div>
-          <CodeBlock code={contextJson} />
-        </div>
-      )}
-    </div>
-  );
-});
-ExecuteToolRequest.displayName = 'ExecuteToolRequest';
-
 const isAlwaysHiddenExecuteToolsCall = (call: Record<string, unknown>): boolean => {
   const toolName =
     typeof call.name === 'string' && call.name.trim().length > 0
@@ -378,17 +344,6 @@ export const ListToolsRequest = memo(({ args }: ToolRequestProps) => {
   );
 });
 ListToolsRequest.displayName = 'ListToolsRequest';
-
-export const ListToolNamesRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const reason = args.x_aglit_ai_tool_reason as string | undefined;
-  return (
-    <div className="space-y-2 rounded border border-slate-800/70 bg-slate-900/60 p-2">
-      <RequestHeader title={t('toolRequest.listToolNames')} reason={reason} />
-    </div>
-  );
-});
-ListToolNamesRequest.displayName = 'ListToolNamesRequest';
 
 // p1_system_list_agents
 export const ListAgentsRequest = memo(({ args }: ToolRequestProps) => {
@@ -702,29 +657,6 @@ export const CreateOrUpdateBrowserProfileRequest = memo(({ args }: ToolRequestPr
   );
 });
 CreateOrUpdateBrowserProfileRequest.displayName = 'CreateOrUpdateBrowserProfileRequest';
-
-export const DeleteBrowserProfileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const profileId = args.profileId as string | undefined;
-  const action = args.action as string | undefined;
-  const reason = args.x_aglit_ai_tool_reason as string | undefined;
-  return (
-    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
-      <div className="flex items-center gap-2 text-rose-200">
-        <Trash2 size={14} className="text-rose-400" />
-        <span className="font-medium text-sm">{t('toolRequest.deleteBrowserProfile')}</span>
-      </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      {profileId && (
-        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
-          {profileId}
-        </div>
-      )}
-      <KeyValueGrid rows={[{ label: t('toolRequest.labels.action'), value: action }]} />
-    </div>
-  );
-});
-DeleteBrowserProfileRequest.displayName = 'DeleteBrowserProfileRequest';
 
 export const LaunchBrowserProfileRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
@@ -1233,22 +1165,6 @@ export const CloseDesktopAppProfileResourcesRequest = memo(({ args }: ToolReques
 });
 CloseDesktopAppProfileResourcesRequest.displayName = 'CloseDesktopAppProfileResourcesRequest';
 
-// Session management
-export const ListBrowserSessionsRequest = memo((_props: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const action = 'list_sessions';
-  return (
-    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
-      <div className="flex items-center gap-2 text-blue-200">
-        <Layers size={14} className="text-blue-400" />
-        <span className="font-medium text-sm">{t('toolRequest.listBrowserSessions')}</span>
-      </div>
-      <KeyValueGrid rows={[{ label: t('toolRequest.labels.action'), value: action }]} />
-    </div>
-  );
-});
-ListBrowserSessionsRequest.displayName = 'ListBrowserSessionsRequest';
-
 export const CloseBrowserSessionRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const sessionId = args.sessionId as string | undefined;
@@ -1318,42 +1234,6 @@ export const CloseDesktopSessionRequest = memo(({ args }: ToolRequestProps) => {
   );
 });
 CloseDesktopSessionRequest.displayName = 'CloseDesktopSessionRequest';
-
-export const ListTerminalSessionsRequest = memo((_props: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const action = 'list_sessions';
-  return (
-    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
-      <div className="flex items-center gap-2 text-emerald-200">
-        <Layers size={14} className="text-emerald-400" />
-        <span className="font-medium text-sm">{t('toolRequest.listTerminalSessions')}</span>
-      </div>
-      <KeyValueGrid rows={[{ label: t('toolRequest.labels.action'), value: action }]} />
-    </div>
-  );
-});
-ListTerminalSessionsRequest.displayName = 'ListTerminalSessionsRequest';
-
-export const CloseTerminalSessionRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const sessionId = args.sessionId as string | undefined;
-  const action = args.action as string | undefined;
-  return (
-    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
-      <div className="flex items-center gap-2 text-rose-200">
-        <XCircle size={14} className="text-rose-400" />
-        <span className="font-medium text-sm">{t('toolRequest.closeTerminalSession')}</span>
-      </div>
-      {sessionId && (
-        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
-          {sessionId}
-        </div>
-      )}
-      <KeyValueGrid rows={[{ label: t('toolRequest.labels.action'), value: action }]} />
-    </div>
-  );
-});
-CloseTerminalSessionRequest.displayName = 'CloseTerminalSessionRequest';
 
 // Publishing
 export const CreateApiKeyRequest = memo(({ args }: ToolRequestProps) => {
@@ -1770,61 +1650,6 @@ export const SearchMcpServersRequest = memo(({ args }: ToolRequestProps) => {
   );
 });
 SearchMcpServersRequest.displayName = 'SearchMcpServersRequest';
-
-// Evaluation
-export const GetEvaluationRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const targetType = args.targetType as string | undefined;
-  const targetId = args.targetId as string | undefined;
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <ClipboardCheck size={14} className="text-blue-400" />
-        <span className="font-medium text-sm">{t('toolRequest.getEvaluation')}</span>
-      </div>
-      {targetType && targetId && (
-        <div className="text-xs text-slate-500">
-          {targetType}: {targetId}
-        </div>
-      )}
-    </div>
-  );
-});
-GetEvaluationRequest.displayName = 'GetEvaluationRequest';
-
-export const ClearEvaluationRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const evaluationIds = args.evaluationIds as string[] | undefined;
-  const count = Array.isArray(evaluationIds) ? evaluationIds.length : 0;
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-amber-300">
-        <ClipboardCheck size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.clearEvaluations', { count })}</span>
-      </div>
-    </div>
-  );
-});
-ClearEvaluationRequest.displayName = 'ClearEvaluationRequest';
-
-// Agent management continued
-export const DeleteAgentRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const agentId = args.agentId as string | undefined;
-  const reason = args.x_aglit_ai_tool_reason as string | undefined;
-  return (
-    <BaseRequestPreview
-      icon={<Trash2 size={14} className="text-rose-400" />}
-      title={t('toolRequest.deleteAgent')}
-      reason={reason}
-    >
-      <KeyValueGrid
-        rows={[{ label: t('toolRequest.labels.agentId'), value: agentId, mono: true }]}
-      />
-    </BaseRequestPreview>
-  );
-});
-DeleteAgentRequest.displayName = 'DeleteAgentRequest';
 
 export const PreviewAgentRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();

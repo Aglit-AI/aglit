@@ -7,16 +7,12 @@ export type RemoteDeviceOriginEnv = {
 
 const DEVICE_API_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
-export const getPublicRemoteDeviceId = (
-  deviceId: string | null | undefined
-): string | null => {
+export const getPublicRemoteDeviceId = (deviceId: string | null | undefined): string | null => {
   const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
   return normalizedDeviceId || null;
 };
 
-export const getRemoteDeviceIdAliases = (
-  deviceId: string | null | undefined
-): string[] => {
+export const getRemoteDeviceIdAliases = (deviceId: string | null | undefined): string[] => {
   const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
   return normalizedDeviceId ? [normalizedDeviceId] : [];
 };
@@ -38,6 +34,19 @@ export const buildDeterministicDeviceApiOrigin = (
   }
   const domain = env.DOMAIN_NAME?.trim().toLowerCase() || 'aglit.ai';
   return `https://${publicDeviceId}-api.${domain}`;
+};
+
+/** Peer local-dev desktops publish this hostname. Production keeps `{deviceId}-api`. */
+export const buildDevelopmentPeerDeviceOrigin = (
+  deviceId: string | null | undefined,
+  domainName?: string
+): string | null => {
+  const publicDeviceId = getPublicRemoteDeviceId(deviceId)?.trim().toLowerCase() || '';
+  if (!publicDeviceId || !DEVICE_API_LABEL_PATTERN.test(publicDeviceId)) {
+    return null;
+  }
+  const domain = domainName?.trim().toLowerCase() || 'aglit.ai';
+  return `https://${publicDeviceId}-api-dev.${domain}`;
 };
 
 export const resolveDeviceTunnelUrl = (
@@ -62,5 +71,7 @@ export const remoteDeviceIdsMatch = (
   if (!normalizedCandidate || !normalizedRequested) {
     return false;
   }
-  return getPublicRemoteDeviceId(normalizedCandidate) === getPublicRemoteDeviceId(normalizedRequested);
+  return (
+    getPublicRemoteDeviceId(normalizedCandidate) === getPublicRemoteDeviceId(normalizedRequested)
+  );
 };

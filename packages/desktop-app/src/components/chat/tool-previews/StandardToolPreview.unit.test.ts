@@ -1,5 +1,5 @@
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToStaticMarkup } from 'react-dom/server.node';
 
 import { ToolPreviewPresentationProvider } from '../shared/ToolPreviewPresentation';
 import { StandardToolPreview } from './StandardToolPreview';

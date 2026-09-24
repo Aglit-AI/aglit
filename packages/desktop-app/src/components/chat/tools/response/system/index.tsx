@@ -7,7 +7,6 @@ import { memo } from 'react';
 import {
   Bot,
   CheckCircle2,
-  ClipboardCheck,
   Download,
   Eye,
   GitCompare,
@@ -17,7 +16,6 @@ import {
   Link,
   List,
   Monitor,
-  Play,
   Plus,
   RefreshCw,
   Search,
@@ -48,13 +46,13 @@ import {
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 export { AddTodosResponse } from './AddTodosResponse';
+export { CameraResponse } from './CameraResponse';
+export { CustomToolResponse } from './CustomToolResponse';
 export { InitializeTaskResponse } from './InitializeTaskResponse';
-export { ViewTodosResponse } from './ViewTodosResponse';
 export { MarkTodoDoneResponse } from './MarkTodoDoneResponse';
 export { TodoListSnapshot, type TodoItem } from './TodoListSnapshot';
+export { ViewTodosResponse } from './ViewTodosResponse';
 export { WaitResponse } from './WaitResponse';
-export { CustomToolResponse } from './CustomToolResponse';
-export { CameraResponse } from './CameraResponse';
 
 const truncateText = (value: string, maxLength: number) =>
   value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
@@ -870,47 +868,6 @@ export const SpeakResponse = memo(({ args, result, isError, _meta }: ToolRespons
 });
 SpeakResponse.displayName = 'SpeakResponse';
 
-// p1_system_execute_tool
-export const ExecuteToolResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const toolName = args.toolName as string | undefined;
-  const output = extractTypedOutput<{
-    result?: unknown;
-    toolName?: string;
-    executionTime?: number;
-  }>(result, _meta);
-  const resultJson = formatJsonBlock(output?.result, 900);
-  return (
-    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-950/40 p-3">
-      <div className="flex items-center gap-1.5 text-neutral-950">
-        {isError ? <XCircle size={12} /> : <Play size={12} />}
-        <span className="font-medium">
-          {isError
-            ? t('toolResponse.toolExecutionFailed', {
-                tool: output?.toolName || toolName || t('toolResponse.tool'),
-              })
-            : t('toolResponse.toolExecuted', {
-                tool: output?.toolName || toolName || t('toolResponse.tool'),
-              })}
-        </span>
-      </div>
-      <KeyValueGrid
-        rows={[
-          { label: t('toolResponse.labels.tool'), value: output?.toolName || toolName },
-          { label: t('toolResponse.labels.time'), value: output?.executionTime },
-        ]}
-      />
-      {resultJson && (
-        <div className="space-y-1">
-          <div className="text-xs text-slate-500">{t('toolResponse.labels.result')}</div>
-          <CodeBlock code={resultJson} />
-        </div>
-      )}
-    </div>
-  );
-});
-ExecuteToolResponse.displayName = 'ExecuteToolResponse';
-
 // p1_system action: execute_tools
 export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
@@ -1101,41 +1058,6 @@ export const ListToolsResponse = memo(({ isError, result, _meta }: ToolResponseP
   );
 });
 ListToolsResponse.displayName = 'ListToolsResponse';
-
-export const ListToolNamesResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const output = extractTypedOutput<{ tools?: string[]; count?: number }>(result, _meta);
-  const tools = Array.isArray(output?.tools) ? output?.tools : [];
-  const count = output?.count ?? tools.length;
-  return (
-    <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-3">
-      <div className="flex items-center gap-1.5 text-neutral-950">
-        {isError ? <XCircle size={12} /> : <List size={12} />}
-        <span className="font-medium">
-          {isError ? t('toolResponse.listFailed') : t('toolResponse.toolNamesCount', { count })}
-        </span>
-      </div>
-      {tools.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 text-[11px]">
-          {tools.slice(0, 12).map(tool => (
-            <span
-              key={tool}
-              className="rounded-full border border-slate-600/40 bg-slate-800/40 px-2 py-0.5 text-slate-300"
-            >
-              {tool}
-            </span>
-          ))}
-          {tools.length > 12 && (
-            <span className="text-[11px] text-slate-500">
-              {t('toolResponse.moreCount', { count: tools.length - 12 })}
-            </span>
-          )}
-        </div>
-      )}
-    </div>
-  );
-});
-ListToolNamesResponse.displayName = 'ListToolNamesResponse';
 
 // p1_system_list_agents
 export const ListAgentsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
@@ -1419,24 +1341,6 @@ export const CreateOrUpdateAgentResponse = memo(
   }
 );
 CreateOrUpdateAgentResponse.displayName = 'CreateOrUpdateAgentResponse';
-
-// Used for p1_system_create_or_update_agent with delete=true (operation: 'deleted')
-export const DeleteAgentResponse = memo(({ args, isError }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const agentId = args.agentId as string | undefined;
-  return (
-    <BaseResponsePreview
-      title={isError ? t('toolResponse.deleteFailed') : t('toolResponse.agentDeleted')}
-      isError={isError}
-      icon={isError ? <XCircle size={12} /> : <Trash2 size={12} />}
-    >
-      <KeyValueGrid
-        rows={[{ label: t('toolResponse.labels.agentId'), value: agentId, mono: true }]}
-      />
-    </BaseResponsePreview>
-  );
-});
-DeleteAgentResponse.displayName = 'DeleteAgentResponse';
 
 // p1_system_preview_agent
 export const PreviewAgentResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
@@ -1790,37 +1694,6 @@ export const CreateOrUpdateBrowserProfileResponse = memo(
   }
 );
 CreateOrUpdateBrowserProfileResponse.displayName = 'CreateOrUpdateBrowserProfileResponse';
-
-export const DeleteBrowserProfileResponse = memo(
-  ({ isError, result, _meta, args }: ToolResponseProps) => {
-    const { t } = useTypedTranslation();
-    const typedResult = extractTypedOutput<{
-      success?: boolean;
-      operation?: string;
-      profile?: unknown;
-    }>(result, _meta);
-    const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
-    const profileId = (profile?.id as string | undefined) || (args.profileId as string | undefined);
-    const hasError = typedResult?.success === false || isError;
-    return (
-      <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-        <div className="flex items-center gap-1.5 text-neutral-950">
-          {hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
-          <span className="font-medium">
-            {hasError ? t('toolResponse.deleteFailed') : t('toolResponse.profileDeleted')}
-          </span>
-        </div>
-        <KeyValueGrid
-          rows={[
-            { label: t('toolResponse.labels.operation'), value: typedResult?.operation },
-            { label: t('toolResponse.labels.profileId'), value: profileId, mono: true },
-          ]}
-        />
-      </div>
-    );
-  }
-);
-DeleteBrowserProfileResponse.displayName = 'DeleteBrowserProfileResponse';
 
 export const LaunchBrowserProfileResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
@@ -2463,50 +2336,6 @@ export const CloseDesktopAppProfileResourcesResponse = memo(
 );
 CloseDesktopAppProfileResourcesResponse.displayName = 'CloseDesktopAppProfileResourcesResponse';
 
-// Session management responses
-export const ListBrowserSessionsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
-    result,
-    _meta
-  );
-  const sessions = Array.isArray(typedResult?.sessions) ? typedResult?.sessions : [];
-  const count = sessions.length;
-  const hasError = typedResult?.success === false || isError;
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-neutral-950">
-        {hasError ? <XCircle size={12} /> : <Layers size={12} />}
-        <span className="font-medium">
-          {hasError
-            ? t('toolResponse.listFailed')
-            : t('toolResponse.browserSessionsCount', { count })}
-        </span>
-      </div>
-      {sessions.length > 0 && (
-        <div className="space-y-1">
-          {sessions.slice(0, 3).map((session, index) => {
-            const record = toRecord(session);
-            if (!record) return null;
-            return (
-              <BrowserSessionCard
-                key={(record.sessionId as string | undefined) || index}
-                session={record}
-              />
-            );
-          })}
-          {count > 3 && (
-            <div className="text-xs text-slate-500">
-              {t('toolResponse.moreSessionsCount', { count: count - 3 })}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-});
-ListBrowserSessionsResponse.displayName = 'ListBrowserSessionsResponse';
-
 export const CloseBrowserSessionResponse = memo(
   ({ isError, result, _meta, args }: ToolResponseProps) => {
     const { t } = useTypedTranslation();
@@ -2611,83 +2440,6 @@ export const CloseDesktopSessionResponse = memo(
   }
 );
 CloseDesktopSessionResponse.displayName = 'CloseDesktopSessionResponse';
-
-export const ListTerminalSessionsResponse = memo(
-  ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTypedTranslation();
-    const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
-      result,
-      _meta
-    );
-    const sessions = Array.isArray(typedResult?.sessions) ? typedResult?.sessions : [];
-    const count = sessions.length;
-    const hasError = typedResult?.success === false || isError;
-    return (
-      <div className="space-y-1.5">
-        <div className="flex items-center gap-1.5 text-neutral-950">
-          {hasError ? <XCircle size={12} /> : <Layers size={12} />}
-          <span className="font-medium">
-            {hasError
-              ? t('toolResponse.listFailed')
-              : t('toolResponse.terminalSessionsCount', { count })}
-          </span>
-        </div>
-        {sessions.length > 0 && (
-          <div className="space-y-1">
-            {sessions.slice(0, 3).map((session, index) => {
-              const record = toRecord(session);
-              if (!record) return null;
-              return (
-                <TerminalSessionCard
-                  key={(record.sessionId as string | undefined) || index}
-                  session={record}
-                />
-              );
-            })}
-            {count > 3 && (
-              <div className="text-xs text-slate-500">
-                {t('toolResponse.moreSessionsCount', { count: count - 3 })}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    );
-  }
-);
-ListTerminalSessionsResponse.displayName = 'ListTerminalSessionsResponse';
-
-export const CloseTerminalSessionResponse = memo(
-  ({ isError, result, _meta, args }: ToolResponseProps) => {
-    const { t } = useTypedTranslation();
-    const typedResult = extractTypedOutput<{
-      success?: boolean;
-      session?: unknown;
-      sessionId?: string;
-    }>(result, _meta);
-    const session = toRecord(typedResult?.session);
-    const sessionId =
-      typedResult?.sessionId ||
-      (session?.sessionId as string | undefined) ||
-      (args.sessionId as string | undefined);
-    const hasError = typedResult?.success === false || isError;
-    return (
-      <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-        <div className="flex items-center gap-1.5 text-neutral-950">
-          {hasError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
-          <span className="font-medium">
-            {hasError ? t('toolResponse.closeFailed') : t('toolResponse.terminalSessionClosed')}
-          </span>
-        </div>
-        <KeyValueGrid
-          rows={[{ label: t('toolResponse.labels.session'), value: sessionId, mono: true }]}
-        />
-        {session && <TerminalSessionCard session={session} />}
-      </div>
-    );
-  }
-);
-CloseTerminalSessionResponse.displayName = 'CloseTerminalSessionResponse';
 
 // Publishing responses
 export const CreateApiKeyResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
@@ -3104,43 +2856,6 @@ export const SearchMcpServersResponse = memo(({ isError, _meta }: ToolResponsePr
   );
 });
 SearchMcpServersResponse.displayName = 'SearchMcpServersResponse';
-
-// Evaluation responses
-export const GetEvaluationResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const result = extractTypedOutput<{ evaluations?: unknown[] }>(_meta?.result, _meta);
-  const count = Array.isArray(result?.evaluations) ? result.evaluations.length : 0;
-  return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-1.5 text-neutral-950">
-        {isError ? <XCircle size={12} /> : <ClipboardCheck size={12} />}
-        <span className="font-medium">
-          {isError ? t('common.status.failed') : t('toolResponse.evaluationsCount', { count })}
-        </span>
-      </div>
-    </div>
-  );
-});
-GetEvaluationResponse.displayName = 'GetEvaluationResponse';
-
-export const ClearEvaluationResponse = memo(({ args, isError }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const evaluationIds = args.evaluationIds as string[] | undefined;
-  const count = Array.isArray(evaluationIds) ? evaluationIds.length : 0;
-  return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-1.5 text-neutral-950">
-        {isError ? <XCircle size={12} /> : <ClipboardCheck size={12} />}
-        <span className="font-medium">
-          {isError
-            ? t('toolResponse.clearFailed')
-            : t('toolResponse.evaluationsCleared', { count })}
-        </span>
-      </div>
-    </div>
-  );
-});
-ClearEvaluationResponse.displayName = 'ClearEvaluationResponse';
 
 // Task management responses
 export const CreateOrUpdateTaskResponse = memo(

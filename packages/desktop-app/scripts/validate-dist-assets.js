@@ -16,6 +16,7 @@ const path = require('path');
 
 const REQUIRED_HTML_ENTRIES = [
   'index.html',
+  'preview-capture.html',
   'session-overlay.html',
   'dialog-overlay.html',
   'screen-overlay.html',
@@ -38,7 +39,36 @@ function isProductionStyleName(filename) {
   return !isDevStyleName(filename);
 }
 
+// The runtime uses this same production entry for notification and proof screenshots.
+function validatePreviewCaptureAssets(distPath) {
+  const htmlPath = path.join(distPath, 'preview-capture.html');
+  if (!fs.existsSync(htmlPath)) throw new Error('Missing shared preview-capture.html');
+  const html = fs.readFileSync(htmlPath, 'utf8');
+  const assets = [...html.matchAll(/(?:src|href)=["'](?:\.\/|\/)assets\/([^"']+)["']/g)].map(
+    match => match[1]
+  );
+  if (
+    !assets.some(asset => asset.endsWith('.js')) ||
+    !assets.some(asset => asset.endsWith('.css'))
+  ) {
+    throw new Error('Shared preview capture must include the production renderer and CSS');
+  }
+  for (const asset of assets) {
+    const target = path.resolve(distPath, 'assets', asset);
+    if (
+      !target.startsWith(path.resolve(distPath, 'assets') + path.sep) ||
+      !fs.existsSync(target) ||
+      !fs.statSync(target).isFile() ||
+      fs.statSync(target).size === 0
+    ) {
+      throw new Error(`Missing shared preview capture asset: ${asset}`);
+    }
+  }
+  return true;
+}
+
 function validateDistAssets(distPath) {
+  validatePreviewCaptureAssets(distPath);
   const indexPath = path.join(distPath, 'index.html');
   const assetsPath = path.join(distPath, 'assets');
 
@@ -198,4 +228,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { validateDistAssets };
+module.exports = { validateDistAssets, validatePreviewCaptureAssets };

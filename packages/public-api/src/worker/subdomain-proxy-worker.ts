@@ -18,7 +18,7 @@ import {
 import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { shouldLogInfo } from '../core/info-logging';
-import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
+import { buildDevelopmentPeerDeviceOrigin } from './remote-access/device-registry';
 import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
 import managedDevices from './managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
@@ -57,6 +57,7 @@ const ALWAYS_LOG_EVENT_TYPES = new Set([
 ]);
 
 const SUBDOMAIN_HASH_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/i;
+const DEVICE_API_DEV_SUBDOMAIN_SUFFIX = '-api-dev';
 const DEVICE_API_SUBDOMAIN_SUFFIX = '-api';
 const DEVICE_ASSET_ORIGIN_CACHE_VERSION = '2';
 const DEVICE_BROWSER_CACHE_RECOVERY_VERSION = '1';
@@ -129,11 +130,18 @@ const resolveDeterministicDeviceApiId = (
   subdomainHash: string | null | undefined
 ): string | null => {
   const normalized = normalizeSubdomainHash(subdomainHash);
-  if (!normalized || !normalized.endsWith(DEVICE_API_SUBDOMAIN_SUFFIX)) {
+  if (!normalized) {
     return null;
   }
-  const deviceId = normalized.slice(0, -DEVICE_API_SUBDOMAIN_SUFFIX.length);
-  return normalizeSubdomainHash(deviceId);
+  const suffix = normalized.endsWith(DEVICE_API_DEV_SUBDOMAIN_SUFFIX)
+    ? DEVICE_API_DEV_SUBDOMAIN_SUFFIX
+    : normalized.endsWith(DEVICE_API_SUBDOMAIN_SUFFIX)
+      ? DEVICE_API_SUBDOMAIN_SUFFIX
+      : '';
+  if (!suffix) {
+    return null;
+  }
+  return normalizeSubdomainHash(normalized.slice(0, -suffix.length));
 };
 
 const getSetCookieHeaders = (headers: Headers): string[] => {
@@ -968,10 +976,7 @@ app.all('*', async c => {
         candidateOrigin ||
         (localDeviceId === deterministicDeviceApiId
           ? getLocalRemoteAccessOrigin(c.env as Env)
-          : buildDeterministicDeviceApiOrigin(deterministicDeviceApiId, {
-              ENVIRONMENT: 'production',
-              DOMAIN_NAME: (c.env as Env).DOMAIN_NAME,
-            }));
+          : buildDevelopmentPeerDeviceOrigin(deterministicDeviceApiId, (c.env as Env).DOMAIN_NAME));
       if (!targetOrigin) return c.json({ error: 'Device transport unavailable' }, 503);
       const proxyUrl = new URL(`${targetOrigin}${url.pathname}`);
       proxyUrl.search = url.search;

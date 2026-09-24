@@ -3,6 +3,10 @@
 const { spawn } = require('child_process');
 const net = require('net');
 const path = require('path');
+const {
+  probeListener,
+  healthPathForSharedService,
+} = require('../../../scripts/dev/listener-health');
 
 const repoRoot = path.resolve(__dirname, '../../..');
 
@@ -38,7 +42,10 @@ function parseArgs(argv) {
     }
   }
 
-  parsed.command = argv.slice(separatorIndex + 1).join(' ').trim();
+  parsed.command = argv
+    .slice(separatorIndex + 1)
+    .join(' ')
+    .trim();
   return parsed;
 }
 
@@ -101,6 +108,22 @@ async function main() {
   }
 
   if (await isServiceReachable(host, port)) {
+    const healthPath = healthPathForSharedService({ label, port });
+    if (healthPath) {
+      const probe = await probeListener({
+        host: host === 'localhost' ? '127.0.0.1' : host,
+        port,
+        path: healthPath,
+        timeoutMs: Number.parseInt(process.env.AGLIT_DEV_LISTENER_PROBE_MS || '2500', 10),
+      });
+      if (probe.state === 'wedged') {
+        console.error(
+          `[${label}] ${host}:${port} is accepting connections without answering ${healthPath}. ` +
+            'Not attaching to that shared service. The public API owner recycles it; retry after it answers.'
+        );
+        process.exit(1);
+      }
+    }
     console.log(`[${label}] Reusing existing listener on ${host}:${port}`);
     process.exit(0);
   }

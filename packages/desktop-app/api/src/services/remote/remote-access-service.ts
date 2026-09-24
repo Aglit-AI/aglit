@@ -8204,9 +8204,14 @@ export class RemoteAccessService extends EventEmitter {
       process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
       process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
       '';
+    const developmentRuntime =
+      process.env.AGLIT_MANAGED_DEVICE !== '1' &&
+      (process.env.AGLIT_RUNTIME_MODE || process.env.NODE_ENV || '').toLowerCase() ===
+        'development';
     if (
       explicitManagedDeviceId &&
       registeredDevice.deviceId === explicitManagedDeviceId &&
+      !developmentRuntime &&
       !this.isManagedRemoteAccessRuntime()
     ) {
       throw new RegistrationError(

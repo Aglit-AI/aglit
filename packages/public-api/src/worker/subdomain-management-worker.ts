@@ -119,8 +119,26 @@ const derivePublicKeyFingerprint = async (publicKeyPem: string): Promise<string>
 const isValidDeviceId = (deviceId: string): boolean =>
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(normalizeDeviceId(deviceId));
 
-const buildDeviceApiHostname = (deviceId: string, domain: string): string =>
-  `${normalizeDeviceId(deviceId)}-api.${domain.trim().toLowerCase()}`;
+const PRODUCTION_DEVICE_API_LABEL = 'api';
+const DEVELOPMENT_DEVICE_API_LABEL = 'api-dev';
+
+const deviceApiLabelForRuntime = (runtimeMode: string): string =>
+  runtimeMode === 'development' ? DEVELOPMENT_DEVICE_API_LABEL : PRODUCTION_DEVICE_API_LABEL;
+
+const buildDeviceApiHostname = (
+  deviceId: string,
+  domain: string,
+  runtimeMode = 'production'
+): string =>
+  `${normalizeDeviceId(deviceId)}-${deviceApiLabelForRuntime(runtimeMode)}.${domain.trim().toLowerCase()}`;
+
+const buildDeviceTunnelName = (deviceId: string, runtimeMode: string): string =>
+  `${normalizeDeviceId(deviceId)}-${deviceApiLabelForRuntime(runtimeMode)}`;
+
+const deviceTunnelBindingKey = (deviceId: string, runtimeMode: string): string =>
+  runtimeMode === 'development'
+    ? `device-tunnel-binding:${deviceId}:development`
+    : `device-tunnel-binding:${deviceId}`;
 
 const getManagedDeviceIdentity = (deviceId: string) =>
   managedDeviceRegistry.find(entry => normalizeDeviceId(entry.deviceId ?? '') === deviceId)
@@ -289,6 +307,11 @@ const validateManagedDeviceRuntimeClaims = (
   const deviceTunnel = requestData.deviceTunnel;
   const runtimeMode = normalizeRuntimeMode(deviceTunnel?.runtimeMode);
   const runtimeInstanceId = normalizeRuntimeInstanceId(deviceTunnel?.runtimeInstanceId);
+  // Development uses a separate api-dev tunnel and must not satisfy the packaged
+  // production claim that owns the production api tunnel.
+  if (runtimeMode === 'development') {
+    return null;
+  }
   if (
     deviceTunnel?.managedDevice !== true ||
     deviceTunnel?.isPackaged !== true ||
@@ -355,7 +378,8 @@ const provisionDeviceTunnel = async (
     }
   }
 
-  const bindingKey = `device-tunnel-binding:${deviceId}`;
+  const runtimeMode = normalizeRuntimeMode(requestData.deviceTunnel?.runtimeMode) || 'production';
+  const bindingKey = deviceTunnelBindingKey(deviceId, runtimeMode);
   const existingBinding = await env.SUBDOMAIN_REGISTRY.get<DeviceTunnelBinding>(bindingKey, 'json');
   if (
     existingBinding &&
@@ -366,8 +390,8 @@ const provisionDeviceTunnel = async (
   }
 
   const domain = env.DOMAIN_NAME?.trim() || 'aglit.ai';
-  const hostname = buildDeviceApiHostname(deviceId, domain);
-  const tunnelName = `${deviceId}-api`;
+  const hostname = buildDeviceApiHostname(deviceId, domain, runtimeMode);
+  const tunnelName = buildDeviceTunnelName(deviceId, runtimeMode);
   const localPort = getRequestedLocalPort(env, requestData.deviceTunnel?.localPort);
   const tunnel = await ensureCloudflareTunnel(env, tunnelName);
   await ensureCloudflareTunnelConfiguration(env, tunnel.id, hostname, localPort);

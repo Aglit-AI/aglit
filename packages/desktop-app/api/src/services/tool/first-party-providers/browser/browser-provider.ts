@@ -1078,6 +1078,7 @@ export class BrowserProvider {
             : undefined;
       const isSessionNavigationOperation =
         sessionOperation === 'navigate' ||
+        sessionOperation === 'attach_debugger' ||
         sessionOperation === 'navigate_with_debugger' ||
         sessionOperation === 'navigate_with_network_logs';
       const isNavigateOperation = isBrowserSessionTool && sessionOperation === 'navigate';
@@ -1220,7 +1221,8 @@ export class BrowserProvider {
           agentId: context.agentId,
           createNewTab: normalizedRequestedAction === 'open_tab',
           // An inferred browser/session ID is not an explicitly selected Chrome window.
-          windowId: normalizedRequestedAction === 'open_tab' ? explicitWindowTarget : resolvedBrowserId,
+          windowId:
+            normalizedRequestedAction === 'open_tab' ? explicitWindowTarget : resolvedBrowserId,
           tabId: resolvedTabId,
           browserProfileId,
           browserType:

@@ -32,14 +32,27 @@ export const FileTextPreview = React.memo(function FileTextPreview({
           {suffixMatch ? <span className="shrink-0 font-semibold">{suffixMatch[2]}</span> : null}
         </span>
       </div>
-      <div
-        data-code-preview
-        className="h-36 w-full overflow-auto rounded border-0 bg-slate-950/70 shadow-none"
-      >
-        <pre className="m-0 whitespace-pre-wrap break-words p-3 font-mono text-xs leading-relaxed text-slate-100 text-left">
-          {content}
-        </pre>
-      </div>
+      <FileTextContent content={content} />
+    </div>
+  );
+});
+
+/** Shared text artifact body for fetched files, tool responses, and captured notifications. */
+export const FileTextContent = React.memo(function FileTextContent({
+  content,
+  heightClassName = 'h-36',
+}: {
+  content: string;
+  heightClassName?: string;
+}) {
+  return (
+    <div
+      data-code-preview
+      className={`${heightClassName} w-full overflow-auto rounded border-0 bg-slate-950/70 shadow-none`}
+    >
+      <pre className="m-0 whitespace-pre-wrap break-words p-3 font-mono text-xs leading-relaxed text-slate-100 text-left">
+        {content}
+      </pre>
     </div>
   );
 });

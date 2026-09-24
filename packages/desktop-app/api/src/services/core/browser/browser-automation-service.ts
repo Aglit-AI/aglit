@@ -3844,6 +3844,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     );
   }
 
+  async attachDebuggerToTab(
+    tabId: number
+  ): Promise<{ success: boolean; tabId?: number; error?: string }> {
+    return this.chromeExtensionService.attachDebugger(tabId);
+  }
+
   async getConsoleLogSnapshot(
     sessionId: string,
     options?: {

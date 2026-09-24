@@ -36,7 +36,7 @@ describe('FileViewResponse', () => {
 
     expect(markup).toContain('const viewedContent = true;');
     expect(markup).toContain('class="min-w-0 space-y-2 text-foreground"');
-    expect(markup).toContain('w-full min-w-0 overflow-auto');
+    expect(markup).toContain('data-file-text-preview');
     expect(markup).not.toContain('space-y-2 rounded-lg border');
   });
 

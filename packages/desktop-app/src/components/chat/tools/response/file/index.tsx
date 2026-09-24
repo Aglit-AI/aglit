@@ -6,24 +6,13 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import {
-  ExternalLink,
-  Eye,
-  File,
-  FileEdit,
-  FileText,
-  ImageIcon,
-  Trash2,
-  XCircle,
-} from 'lucide-react';
+import { ExternalLink, Eye, File, ImageIcon, XCircle } from 'lucide-react';
 
+import { isTextProofPath } from '../../../../../../api/src/services/agent/file-text-preview-policy';
 import { SecureImage } from '../../../../shared/SecureMedia';
-import {
-  SplitDiffPreview,
-  extractPatchFilePath,
-  sanitizeDiffDisplayText,
-} from '../../../live-stream/SplitDiffPreview';
+import { sanitizeDiffDisplayText } from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface, inferPreviewKind } from '../../../shared/FilePreviewSurface';
+import { FileTextPreview } from '../../../shared/FileTextPreview';
 import { useIsTimelineToolPreview } from '../../../tool-previews/TimelineToolPreviewContext';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
@@ -163,7 +152,7 @@ export const FileViewResponse = memo(
           icon={hasError ? <XCircle size={12} /> : <Eye size={12} />}
           title={t('toolResponse.fileView')}
         />
-        <FilePathLabel filePath={displayFilePath} />
+        {!hasInlineTextPreview && <FilePathLabel filePath={displayFilePath} />}
         <div
           className={`${isTimelinePreview ? 'hidden' : 'flex'} flex-wrap gap-2 text-[10px] text-muted-foreground`}
         >
@@ -171,7 +160,10 @@ export const FileViewResponse = memo(
           {isTruncated ? <span>truncated</span> : null}
           {mimeType ? <span>{mimeType}</span> : null}
         </div>
-        {sourceUrl && hasSourcePreview && !show3dPreview ? (
+        {sourceUrl &&
+        hasSourcePreview &&
+        !show3dPreview &&
+        !(content && filePath && isTextProofPath(filePath)) ? (
           <FilePreviewSurface
             filePath={filePath}
             sourceUrl={sourceUrl}
@@ -179,11 +171,11 @@ export const FileViewResponse = memo(
             maxHeightClassName="max-h-[240px]"
           />
         ) : content && !show3dPreview ? (
-          <pre
-            className={`${isTimelinePreview ? 'h-[96px]' : 'max-h-[160px]'} w-full min-w-0 overflow-auto rounded-lg bg-muted/35 px-3 py-2 font-mono text-[10px] text-foreground`}
-          >
-            {content.length > 1000 ? content.slice(0, 1000) + '\n...' : content}
-          </pre>
+          <FileTextPreview
+            filePath={displayFilePath || 'File'}
+            content={content}
+            readLabel={t('toolResponse.fileView')}
+          />
         ) : null}
         {show3dPreview && filePath && (
           <Model3DPreview filePath={filePath} mimeType={mimeType} height={280} />
@@ -193,133 +185,6 @@ export const FileViewResponse = memo(
   }
 );
 FileViewResponse.displayName = 'FileViewResponse';
-
-// p1_file action="write"
-export const FileWriteResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const output = extractTypedOutput<{
-    success?: boolean;
-    filePath?: string;
-    bytesWritten?: number;
-  }>(result, _meta);
-  const meta = (output as { _meta?: Record<string, unknown> } | null)?._meta;
-  const metaFilePath =
-    meta && typeof meta.filePath === 'string' ? (meta.filePath as string) : undefined;
-  const contentItems = (output as { content?: unknown[] } | null)?.content;
-  const contentText = extractContentText(contentItems);
-  const rawIsError = (output as { isError?: boolean } | null)?.isError;
-  const filePath = output?.filePath || metaFilePath || argsPath;
-  const displayFilePath = redactSessionPathForDisplay(filePath);
-  const hasError = output?.success === false || rawIsError === true || isError;
-  const success = !hasError;
-  const bytesWritten = output?.bytesWritten;
-  return (
-    <div className="flex min-w-0 flex-col gap-1 py-1 text-neutral-900">
-      <ToolPreviewHeader
-        icon={hasError ? <XCircle size={12} /> : <File size={12} />}
-        title={success ? t('toolResponse.fileWritten') : t('toolResponse.writeFailed')}
-      />
-      <FilePathLabel filePath={displayFilePath} />
-      <KeyValueGrid rows={[{ label: t('toolResponse.labels.bytes'), value: bytesWritten }]} />
-      {contentText && (
-        <pre className="max-h-[100px] overflow-x-auto rounded border border-border/70 bg-muted/40 px-3 py-2 font-mono text-xs text-foreground">
-          {contentText.length > 600 ? contentText.slice(0, 600) + '\n...' : contentText}
-        </pre>
-      )}
-    </div>
-  );
-});
-FileWriteResponse.displayName = 'FileWriteResponse';
-
-// p1_file action="update"
-export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const action = typeof args.action === 'string' ? args.action.toLowerCase() : undefined;
-  const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const output = extractTypedOutput<{
-    success?: boolean;
-    filePath?: string;
-    diff?: string;
-    linesModified?: number;
-  }>(result, _meta);
-  const meta = (output as { _meta?: Record<string, unknown> } | null)?._meta;
-  const metaFilePath =
-    meta && typeof meta.filePath === 'string' ? (meta.filePath as string) : undefined;
-  const contentItems = (output as { content?: unknown[] } | null)?.content;
-  const contentText = extractContentText(contentItems);
-  const rawIsError = (output as { isError?: boolean } | null)?.isError;
-  const rawPatch = typeof args.patch === 'string' ? args.patch : undefined;
-  const diff = output?.diff ?? rawPatch;
-  const filePath = output?.filePath || metaFilePath || argsPath || extractPatchFilePath(diff);
-  const displayFilePath = redactSessionPathForDisplay(filePath);
-  const linesModified = output?.linesModified;
-  const hasError = output?.success === false || rawIsError === true || isError;
-  const success = !hasError;
-  const isPatchAction = action === 'patch';
-  return (
-    <div className="flex min-w-0 flex-col gap-1 py-1 text-neutral-900">
-      <ToolPreviewHeader
-        icon={
-          hasError ? (
-            <XCircle size={12} />
-          ) : isPatchAction ? (
-            <FileText size={12} />
-          ) : (
-            <FileEdit size={12} />
-          )
-        }
-        title={success ? t('toolResponse.fileUpdated') : t('toolResponse.updateFailed')}
-      />
-      <FilePathLabel filePath={displayFilePath} />
-      <KeyValueGrid rows={[{ label: t('toolResponse.labels.lines'), value: linesModified }]} />
-      {diff && (
-        <SplitDiffPreview
-          diffText={diff.length > 2000 ? diff.slice(0, 2000) + '\n...' : diff}
-          className="rounded border border-border/60"
-        />
-      )}
-      {!diff && contentText && (
-        <pre className="max-h-[120px] overflow-x-auto rounded border border-border/70 bg-muted/40 px-3 py-2 font-mono text-xs text-foreground">
-          {contentText.length > 800 ? contentText.slice(0, 800) + '\n...' : contentText}
-        </pre>
-      )}
-    </div>
-  );
-});
-FileUpdateResponse.displayName = 'FileUpdateResponse';
-
-// p1_file_delete
-export const FileDeleteResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const output = extractTypedOutput<{ success?: boolean; filePath?: string }>(result, _meta);
-  const meta = (output as { _meta?: Record<string, unknown> } | null)?._meta;
-  const metaFilePath =
-    meta && typeof meta.filePath === 'string' ? (meta.filePath as string) : undefined;
-  const contentItems = (output as { content?: unknown[] } | null)?.content;
-  const contentText = extractContentText(contentItems);
-  const rawIsError = (output as { isError?: boolean } | null)?.isError;
-  const filePath = output?.filePath || metaFilePath || argsPath;
-  const displayFilePath = redactSessionPathForDisplay(filePath);
-  const hasError = output?.success === false || rawIsError === true || isError;
-  const success = !hasError;
-  return (
-    <div className="flex min-w-0 flex-col gap-1 py-1 text-neutral-900">
-      <ToolPreviewHeader
-        icon={hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
-        title={success ? t('toolResponse.fileDeleted') : t('toolResponse.deleteFailed')}
-      />
-      <FilePathLabel filePath={displayFilePath} />
-      {contentText && (
-        <pre className="max-h-[100px] overflow-x-auto rounded border border-border/70 bg-muted/40 px-3 py-2 font-mono text-xs text-foreground">
-          {contentText.length > 600 ? contentText.slice(0, 600) + '\n...' : contentText}
-        </pre>
-      )}
-    </div>
-  );
-});
-FileDeleteResponse.displayName = 'FileDeleteResponse';
 
 // p1_file_image_analyze
 export const FileImageAnalyzeResponse = memo(

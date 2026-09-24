@@ -2,10 +2,8 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { Eye, FileEdit, FilePlus, FileText, Trash2 } from 'lucide-react';
+import { FileEdit, FilePlus, FileText, Trash2 } from 'lucide-react';
 
-import { FileTextPreview } from '../../../../api/src/services/agent/FileTextPreview';
-import { isTextProofPath } from '../../../../api/src/services/agent/file-text-preview-policy';
 import { CodePreview } from '../live-stream/CodePreview';
 import {
   SplitDiffPreview,
@@ -13,7 +11,6 @@ import {
   sanitizeDiffDisplayText,
 } from '../live-stream/SplitDiffPreview';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
-import { Model3DPreview } from '../tools/response/file/Model3DPreview';
 import { shortenPath } from './helpers';
 
 interface FileWritePreviewProps {
@@ -178,59 +175,3 @@ const FileDeletePreviewContent = ({ filePath }: FileDeletePreviewProps) => {
     </div>
   );
 };
-
-interface FileViewPreviewProps {
-  filePath: string;
-  content?: string;
-  language: string | null;
-  mimeType?: string;
-}
-
-export const FileViewPreview = memo(
-  ({ filePath, content, language, mimeType }: FileViewPreviewProps) => {
-    const { t } = useTypedTranslation();
-    const normalizedPath = filePath.toLowerCase();
-    const normalizedMime = (mimeType || '').toLowerCase();
-    if (isTextProofPath(normalizedPath) || normalizedMime === 'text/plain') {
-      return content ? (
-        <FileTextPreview
-          filePath={filePath}
-          content={content}
-          readLabel={t('toolPreviews.file.read')}
-        />
-      ) : null;
-    }
-    const show3dPreview =
-      normalizedPath.endsWith('.glb') ||
-      normalizedPath.endsWith('.gltf') ||
-      normalizedPath.endsWith('.stl') ||
-      normalizedPath.endsWith('.fbx') ||
-      normalizedMime.includes('gltf') ||
-      normalizedMime.includes('stl') ||
-      normalizedMime.includes('fbx') ||
-      normalizedMime.includes('obj') ||
-      normalizedMime.includes('usdz');
-
-    return (
-      <div className="space-y-1 text-foreground">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <ToolPreviewHeader icon={<Eye size={12} />} title={t('toolPreviews.file.read')} />
-          <FilePathLabel filePath={filePath} />
-        </div>
-        {show3dPreview ? (
-          <Model3DPreview filePath={filePath} mimeType={mimeType} />
-        ) : (
-          content && (
-            <CodePreview
-              value={content}
-              language={language}
-              textSize="xs"
-              className="h-36 border-0 bg-transparent shadow-none"
-            />
-          )
-        )}
-      </div>
-    );
-  }
-);
-FileViewPreview.displayName = 'FileViewPreview';

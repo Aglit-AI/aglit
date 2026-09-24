@@ -1,0 +1,68 @@
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+
+import type { ToolExecutionRecord } from '@aglit-ai/types';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+import { FormattedToolRequestAndResponse } from './components/chat/FormattedToolRequestAndResponse';
+import { ToolPreviewPresentationProvider } from './components/chat/shared/ToolPreviewPresentation';
+import { TimelineToolPreviewProvider } from './components/chat/tool-previews/TimelineToolPreviewContext';
+import { ToolPreviewHeader } from './components/chat/tools/components/ToolPreviewHeader';
+import './i18n';
+import './index.css';
+import './preview-capture.css';
+import { useToolPresentationStore } from './stores/toolPresentationStore';
+
+export type ToolPreviewCaptureInput = {
+  execution: ToolExecutionRecord;
+  phase: 'request' | 'response';
+  approvalRequest?: string;
+  sourceImage?: string;
+};
+const root = createRoot(document.getElementById('root')!);
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+});
+
+// This entry has no app bootstrap, credentials, runtime API, or live session subscriptions.
+// The capture service supplies an already scoped, sanitized execution and blocks network I/O.
+(window as any).__aglitRenderToolPreview = (input: ToolPreviewCaptureInput) => {
+  const presentation = useToolPresentationStore
+    .getState()
+    .resolvePresentation({ execution: input.execution });
+  flushSync(() =>
+    root.render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <main
+            id="tool-preview-capture"
+            className="w-[390px] bg-background p-3 text-foreground"
+            data-preview-surface="notification"
+          >
+            {input.approvalRequest ? (
+              <p className="mb-2 text-[11px] font-medium">{input.approvalRequest}</p>
+            ) : null}
+            {input.sourceImage ? (
+              <img
+                src={input.sourceImage}
+                alt="Approval context"
+                className="mb-2 max-h-64 w-full object-contain"
+              />
+            ) : null}
+            <ToolPreviewPresentationProvider presentation={presentation}>
+              <ToolPreviewHeader title="Tool activity" />
+            </ToolPreviewPresentationProvider>
+            <TimelineToolPreviewProvider>
+              <FormattedToolRequestAndResponse
+                execution={input.execution}
+                showResponse={input.phase === 'response'}
+                showApprovalFallback={input.phase === 'request'}
+              />
+            </TimelineToolPreviewProvider>
+          </main>
+        </QueryClientProvider>
+      </MemoryRouter>
+    )
+  );
+};

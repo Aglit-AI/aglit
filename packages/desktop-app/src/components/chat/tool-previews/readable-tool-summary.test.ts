@@ -63,4 +63,23 @@ describe('readable tool summaries', () => {
       )
     ).toBe('Status: Available');
   });
+
+  it('summarizes a current run with durable status and the latest employee update', () => {
+    expect(
+      readableToolSummary({
+        success: true,
+        action: 'get_run',
+        activity: {
+          status: 'available',
+          messages: [
+            { role: 'assistant', text: 'Older update.' },
+            { role: 'user', text: 'Please continue.' },
+            { role: 'assistant', text: 'The phone bridge is healthy.' },
+          ],
+        },
+        run: { status: 'running' },
+        durable_state: { status: 'running' },
+      })
+    ).toBe('Running — The phone bridge is healthy.');
+  });
 });
