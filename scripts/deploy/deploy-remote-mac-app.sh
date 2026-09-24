@@ -5167,8 +5167,12 @@ uid = str(os.getuid())
 domain = f'gui/{uid}'
 main_label = 'ai.aglit.desktop.managed'
 
-def read_status(port):
-    req = urllib.request.Request(f'http://127.0.0.1:{port}/__aglit/deploy/status')
+def read_status(port, control_path='/__aglit/deploy/status', body=None):
+    req = urllib.request.Request(
+        f'http://127.0.0.1:{port}{control_path}',
+        data=json.dumps(body).encode('utf-8') if body is not None else None,
+        headers={'content-type': 'application/json'},
+    )
     from urllib.parse import urlsplit
     control_url = urlsplit(req.full_url)
     if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
@@ -5236,8 +5240,12 @@ if actual_active_id and active.get('desktopCaptureReady') is not True and not sk
         capture_probe = json.loads(response.read().decode('utf-8'))
     if capture_probe.get('success') is not True or capture_probe.get('generationId') != actual_active_id:
         raise RuntimeError(f'active generation {actual_active_id} failed live desktop capture readiness')
-    # Candidate capture remains independently gated during promotion. Do not forge
-    # supervisor readiness or disable that gate merely to repair an old saved flag.
+    # Record only the successful generation-matched probe via the supervisor API,
+    # so a preserving controller handoff can retain this verified readiness.
+    report = read_status(remote_port, '/__aglit/deploy/report-desktop-ready', {'generationId': actual_active_id})
+    if report.get('success') is not True:
+        raise RuntimeError(f'could not persist verified capture readiness for {actual_active_id}')
+    # Candidate capture remains independently gated during promotion.
 
 loaded = subprocess.run(
     ['launchctl', 'print', f'{domain}/{main_label}'], capture_output=True, text=True, check=True
@@ -10485,8 +10493,12 @@ uid = str(os.getuid())
 domain = f'gui/{uid}'
 main_label = 'ai.aglit.desktop.managed'
 
-def read_status(port):
-    req = urllib.request.Request(f'http://127.0.0.1:{port}/__aglit/deploy/status')
+def read_status(port, control_path='/__aglit/deploy/status', body=None):
+    req = urllib.request.Request(
+        f'http://127.0.0.1:{port}{control_path}',
+        data=json.dumps(body).encode('utf-8') if body is not None else None,
+        headers={'content-type': 'application/json'},
+    )
     from urllib.parse import urlsplit
     control_url = urlsplit(req.full_url)
     if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
@@ -10554,8 +10566,12 @@ if actual_active_id and active.get('desktopCaptureReady') is not True and not sk
         capture_probe = json.loads(response.read().decode('utf-8'))
     if capture_probe.get('success') is not True or capture_probe.get('generationId') != actual_active_id:
         raise RuntimeError(f'active generation {actual_active_id} failed live desktop capture readiness')
-    # Candidate capture remains independently gated during promotion. Do not forge
-    # supervisor readiness or disable that gate merely to repair an old saved flag.
+    # Record only the successful generation-matched probe via the supervisor API,
+    # so a preserving controller handoff can retain this verified readiness.
+    report = read_status(remote_port, '/__aglit/deploy/report-desktop-ready', {'generationId': actual_active_id})
+    if report.get('success') is not True:
+        raise RuntimeError(f'could not persist verified capture readiness for {actual_active_id}')
+    # Candidate capture remains independently gated during promotion.
 
 loaded = subprocess.run(
     ['launchctl', 'print', f'{domain}/{main_label}'], capture_output=True, text=True, check=True

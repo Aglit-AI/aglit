@@ -16,7 +16,7 @@ class CapturePreflightTest(unittest.TestCase):
         gate = script[start:script.index('\nloaded = ', start)]
         response = io.BytesIO(json.dumps(probe).encode())
         with patch('urllib.request.urlopen', return_value=response) as request:
-            exec(gate, {'actual_active_id':'active', 'active':{'desktopCaptureReady':ready,'remotePort':port}, 'skip_desktop_capture_ready_gate':False, 'urllib':__import__('urllib'), 'json':json})
+            exec(gate, {'actual_active_id':'active', 'active':{'desktopCaptureReady':ready,'remotePort':port}, 'skip_desktop_capture_ready_gate':False, 'urllib':__import__('urllib'), 'json':json, 'remote_port':49118, 'read_status':lambda *args: {'success':True}})
             return request.call_count
 
     def test_live_capture_recovers_stale_flag_in_both_adapters(self):
