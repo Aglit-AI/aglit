@@ -1,3 +1,4 @@
+import { protectConsoleOutput } from '../shared/console-output';
 import 'reflect-metadata';
 import path from 'path';
 import fs from 'fs';
@@ -15,6 +16,8 @@ import {
   rejectDesktopDisplayMediaSelection,
   selectEnumeratedDesktopCaptureSource,
 } from './runtime-supervisor-capture-source';
+
+protectConsoleOutput();
 
 type CaptureTarget = PersistentDesktopPublisherOrchestration & { requestedAt: number };
 

@@ -1,3 +1,4 @@
+import { protectConsoleOutput } from '../shared/console-output';
 import { exec, execSync, spawn, spawnSync } from 'child_process';
 import { getLocalSdkAuthorizationHeaders } from '../api/src/services/sdk/local-sdk-authorization';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
@@ -62,6 +63,8 @@ import {
   selectStaleBridgeResourcePids,
   normalizeProcessCommand,
 } from './restart-resource-preservation';
+protectConsoleOutput();
+
 export const logger = log;
 const execAsync = promisify(exec);
 const WINDOWS_STARTUP_PROCESS_COMMAND_TIMEOUT_MS = 2500;
@@ -1809,23 +1812,6 @@ try {
   console.log('🔧 Running as pure Node.js MCP server (no Electron context)');
 }
 
-const isBrokenPipeError = (error: unknown): boolean => {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED';
-};
-
-const attachBrokenPipeGuard = (stream: NodeJS.WriteStream | undefined): void => {
-  stream?.on('error', (error: NodeJS.ErrnoException) => {
-    if (isBrokenPipeError(error)) {
-      return;
-    }
-
-    process.nextTick(() => {
-      throw error;
-    });
-  });
-};
-
 const resolveConsoleLogLevel = (): false | string => {
   const configuredLevel = process.env.AGLIT_LOG_CONSOLE_LEVEL?.trim();
   if (!configuredLevel || configuredLevel === '0' || configuredLevel.toLowerCase() === 'false') {
@@ -1834,9 +1820,6 @@ const resolveConsoleLogLevel = (): false | string => {
 
   return configuredLevel;
 };
-
-attachBrokenPipeGuard(process.stdout);
-attachBrokenPipeGuard(process.stderr);
 
 // Configure logging so bundled builds persist diagnostics to disk
 try {
@@ -1882,6 +1865,7 @@ try {
   log.transports.ipc.level = false;
 
   Object.assign(console, log.functions);
+  protectConsoleOutput(console, []);
 
   try {
     const targetFile = log.transports.file.getFile();
@@ -7454,59 +7438,6 @@ console.log('🔍 [DEBUG] Mode detection:', {
   MCP_MODE: process.env.MCP_MODE,
   'stdout.isTTY': process.stdout.isTTY,
 });
-
-// Global EPIPE protection for console methods
-function protectConsoleFromEPIPE() {
-  const originalLog = console.log;
-  const originalError = console.error;
-  const originalWarn = console.warn;
-  const originalInfo = console.info;
-
-  console.log = (...args) => {
-    try {
-      originalLog.apply(console, args);
-    } catch (error) {
-      // Silently ignore EPIPE errors to prevent crashes
-      if ((error as any).code !== 'EPIPE') {
-        // Re-throw non-EPIPE errors
-        throw error;
-      }
-    }
-  };
-
-  console.error = (...args) => {
-    try {
-      originalError.apply(console, args);
-    } catch (error) {
-      if ((error as any).code !== 'EPIPE') {
-        throw error;
-      }
-    }
-  };
-
-  console.warn = (...args) => {
-    try {
-      originalWarn.apply(console, args);
-    } catch (error) {
-      if ((error as any).code !== 'EPIPE') {
-        throw error;
-      }
-    }
-  };
-
-  console.info = (...args) => {
-    try {
-      originalInfo.apply(console, args);
-    } catch (error) {
-      if ((error as any).code !== 'EPIPE') {
-        throw error;
-      }
-    }
-  };
-}
-
-// Apply EPIPE protection immediately
-protectConsoleFromEPIPE();
 
 // mainWindow variable now declared at top of file
 let mcpRouter: any = null;
