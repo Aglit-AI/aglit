@@ -129,6 +129,27 @@ describe('resolveToolPresentationModel', () => {
     expect(model.actionTitle).toBe('Read File');
   });
 
+  it('uses the employee run action metadata when a persisted label repeated the reason', () => {
+    const model = resolveToolPresentationModel({
+      execution: execution({
+        toolName: 'p1_employee',
+        toolId: 'p1_employee',
+        arguments: { action: 'get_run' },
+        presentation: {
+          resolvedToolId: 'p1_employee',
+          displayName: 'Employee',
+          actionLabel: 'Canonical reason',
+          appIcon: null,
+          appId: null,
+        },
+      }),
+    });
+
+    expect(model.displayName).toBe('Employee');
+    expect(model.operationLabel).toBe('Check Run');
+    expect(model.actionTitle).toBe('Check Run');
+  });
+
   it('repairs legacy contextual browser metadata with the canonical tool identity', () => {
     const model = resolveToolPresentationModel({
       execution: execution({

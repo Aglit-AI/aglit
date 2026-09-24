@@ -16,15 +16,15 @@ interface StandardToolPreviewProps {
  */
 export const StandardToolPreview = memo(
   ({ fallbackTitle, summary, isError = false }: StandardToolPreviewProps) => (
-    <div className="space-y-1 py-1" data-standard-tool-preview>
-      <ToolPreviewHeader title={fallbackTitle} tone={isError ? 'error' : 'default'} />
-      <p
-        className={`whitespace-pre-wrap break-words text-[10px] leading-relaxed ${
-          isError ? 'text-rose-600' : 'text-muted-foreground'
-        }`}
-      >
-        {summary}
-      </p>
+    <div className="py-1" data-standard-tool-preview>
+      <ToolPreviewHeader
+        title={fallbackTitle}
+        tone={isError ? 'error' : 'default'}
+        detail={
+          <span className={isError ? 'text-rose-600' : 'text-muted-foreground'}>{summary}</span>
+        }
+        hideReason
+      />
     </div>
   )
 );

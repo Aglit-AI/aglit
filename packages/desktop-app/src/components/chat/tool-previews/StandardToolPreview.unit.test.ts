@@ -34,5 +34,8 @@ describe('StandardToolPreview', () => {
     expect(markup).toContain('Delegate work');
     expect(markup).toContain('Assign the accessibility review');
     expect(markup).not.toContain('Internal fallback');
+    expect(markup.match(/Assign the accessibility review/g)).toHaveLength(1);
+    expect(markup).toContain('data-tool-preview-header-detail');
+    expect(markup).not.toContain('data-tool-preview-header-reason');
   });
 });

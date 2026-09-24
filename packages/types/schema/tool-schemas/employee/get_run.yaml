@@ -7,6 +7,10 @@ $defs:
       action:
         type: string
         const: get_run
+        x_aglit_ai_action_presentation:
+          get_run:
+            actionLabel: Check Run
+            resolvedToolId: p1_employee
       employee_id:
         type: string
         minLength: 1

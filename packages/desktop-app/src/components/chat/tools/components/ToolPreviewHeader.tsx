@@ -11,8 +11,10 @@ interface ToolPreviewHeaderProps {
   title: string;
   tone?: ToolPreviewHeaderTone;
   status?: ReactNode;
+  detail?: ReactNode;
   action?: ReactNode;
   reason?: ReactNode;
+  hideReason?: boolean;
 }
 
 const ToolPreviewHeaderActionContext = createContext<ReactNode>(null);
@@ -31,7 +33,16 @@ const normalizedText = (value: ReactNode): string =>
   typeof value === 'string' ? value.trim().toLocaleLowerCase() : '';
 
 export const ToolPreviewHeader = memo(
-  ({ icon, title, tone = 'default', status, action, reason }: ToolPreviewHeaderProps) => {
+  ({
+    icon,
+    title,
+    tone = 'default',
+    status,
+    detail,
+    action,
+    reason,
+    hideReason = false,
+  }: ToolPreviewHeaderProps) => {
     const contextualAction = useContext(ToolPreviewHeaderActionContext);
     const presentation = useToolPreviewPresentation();
     const isTimelinePreview = useIsTimelineToolPreview();
@@ -56,6 +67,7 @@ export const ToolPreviewHeader = memo(
     const candidateReason = presentation?.reason?.trim() || reason;
     const reasonText = normalizedText(candidateReason);
     const resolvedReason =
+      !hideReason &&
       reasonText &&
       reasonText !== normalizedText(resolvedTitle) &&
       reasonText !== normalizedText(resolvedOperationLabel)
@@ -90,6 +102,15 @@ export const ToolPreviewHeader = memo(
           {resolvedStatus ? (
             <span className="inline-flex shrink-0 items-center" data-tool-preview-header-status>
               {resolvedStatus}
+            </span>
+          ) : null}
+          {detail ? (
+            <span
+              className="min-w-0 flex-1 truncate text-[10px] font-normal text-neutral-500"
+              title={typeof detail === 'string' ? detail : undefined}
+              data-tool-preview-header-detail
+            >
+              {detail}
             </span>
           ) : null}
           {resolvedAction ? (
