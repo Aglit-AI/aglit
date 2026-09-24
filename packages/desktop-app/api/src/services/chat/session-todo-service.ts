@@ -412,7 +412,7 @@ export class SessionTodoService {
     agentId: string,
     sessionId: string,
     itemId: string,
-    proof: SessionTodoProof,
+    proof: SessionTodoProof | undefined,
     completionSummary: string,
     notes?: string
   ): Promise<SessionTodoItem | null> {

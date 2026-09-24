@@ -1827,7 +1827,7 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
-  it('requires image proof when the session contains tracked todos', async () => {
+  it('allows a nonvisual final reply when the session contains tracked todos', async () => {
     const provider = createProviderWithStubs({
       sessionTodoService: {
         list: jest
@@ -1846,8 +1846,7 @@ describe('SystemToolsProvider approval gating', () => {
       } as any
     );
 
-    expect(result.isError).toBe(true);
-    expect(toolText(result)).toContain('contains tracked todos');
+    expect(result.isError).not.toBe(true);
   });
 
   it('still sends mobile push when focus suppresses only the local desktop notification', async () => {

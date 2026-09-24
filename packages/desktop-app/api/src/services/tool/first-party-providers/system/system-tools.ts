@@ -2006,20 +2006,6 @@ export class SystemToolsProvider {
     try {
       const targetAgentId = (context?.agentId || 'unknown').toString();
       const sessionId = context?.sessionId?.toString();
-      const sessionTodos =
-        sessionId && targetAgentId !== 'unknown'
-          ? await this.sessionTodoService.list(targetAgentId, sessionId).catch(error => {
-              console.warn(
-                '[SystemTools] Failed to inspect todos for response proof policy:',
-                error
-              );
-              return [];
-            })
-          : [];
-      // Queued follow-up messages share the same persistence file as tracked todos, but they are
-      // delivery state rather than completion work. Requiring visual proof for a plain reply can
-      // strand the session after the model has already produced its answer.
-      const requiresCompletionProof = sessionTodos.some(item => item.type === 'todo');
       const explicitProof =
         args.proof && typeof args.proof === 'object' && !Array.isArray(args.proof)
           ? (args.proof as Record<string, unknown>)
@@ -2035,11 +2021,6 @@ export class SystemToolsProvider {
         typeof explicitProof?.thumbnailAssetUri === 'string'
           ? explicitProof.thumbnailAssetUri.trim()
           : '';
-      if (requiresCompletionProof && !explicitProofAssetUri) {
-        return this.createErrorResult(
-          'respond_to_user requires proof.assetUri because this session contains tracked todos.'
-        );
-      }
       if (explicitProofAssetUri && !explicitProofAssetUri.startsWith('/session-assets/')) {
         return this.createErrorResult(
           'proof.assetUri must be an agent/session-scoped /session-assets/... media URI.'

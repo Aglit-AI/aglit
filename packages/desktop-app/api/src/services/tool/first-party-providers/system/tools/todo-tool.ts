@@ -42,7 +42,9 @@ type TodoCompletionDetails = {
 };
 
 type TodoProofReviewer = (details: TodoCompletionDetails) => Promise<CompletionProofVerdict | void>;
-type TodoCompletedNotifier = (details: TodoCompletionDetails) => Promise<void>;
+type TodoCompletedNotifier = (
+  details: Omit<TodoCompletionDetails, 'assetUri'> & { assetUri?: string }
+) => Promise<void>;
 
 type TodoCancelledNotifier = (details: {
   agentId: string;
@@ -327,20 +329,13 @@ export class TodoTool extends BaseTool {
 
     const actionCount = [hasMediaProof, hasCancellation].filter(Boolean).length;
 
-    if (actionCount === 0) {
-      return this.createErrorResult(
-        'Must provide proof with an explicit completed image execution or other scoped media asset, or cancelledType for cancellation.',
-        { windowId: 'system' }
-      );
-    }
-
     if (actionCount > 1) {
       return this.createErrorResult('Provide only ONE of: proof or cancelledType', {
         windowId: 'system',
       });
     }
 
-    if (hasMediaProof && !trimmedCompletionSummary) {
+    if (!hasCancellation && !trimmedCompletionSummary) {
       return this.createErrorResult(
         'completionSummary is required for todo completion and must explain what changed and how the todo was completed.',
         { windowId: 'system' }
@@ -456,34 +451,38 @@ export class TodoTool extends BaseTool {
       }
 
       // Handle completion with proof
-      const proof = await this.resolveProof(
-        agentId,
-        sessionId,
-        proofAssetUri!,
-        existingTodo.content,
-        new Date(existingTodo.createdAt).getTime(),
-        proofBoundingBox,
-        proofCaption,
-        proofMimeType,
-        proofThumbnailAssetUri
-      );
+      const proof = hasMediaProof
+        ? await this.resolveProof(
+            agentId,
+            sessionId,
+            proofAssetUri!,
+            existingTodo.content,
+            new Date(existingTodo.createdAt).getTime(),
+            proofBoundingBox,
+            proofCaption,
+            proofMimeType,
+            proofThumbnailAssetUri
+          )
+        : { proof: null, error: undefined };
 
-      if (!proof.proof) {
+      if (hasMediaProof && !proof.proof) {
         return this.createErrorResult(
           proof.error || 'Could not validate the session-scoped proof media.',
           { windowId: 'system' }
         );
       }
 
-      const proofVerification = await this.notifyProofBackedTodoCompleted(
-        agentId,
-        sessionId,
-        existingTodo.id,
-        existingTodo.content,
-        trimmedCompletionSummary!,
-        proof.proof
-      );
-      if (proofVerification.verdict !== 'pass') {
+      const proofVerification = proof.proof
+        ? await this.notifyProofBackedTodoCompleted(
+            agentId,
+            sessionId,
+            existingTodo.id,
+            existingTodo.content,
+            trimmedCompletionSummary!,
+            proof.proof
+          )
+        : undefined;
+      if (proofVerification && proofVerification.verdict !== 'pass') {
         return this.createErrorResult(
           `Todo proof was not accepted (${proofVerification.verdict}): ${proofVerification.reason}`,
           { windowId: 'system' }
@@ -494,7 +493,7 @@ export class TodoTool extends BaseTool {
         agentId,
         sessionId,
         todoId,
-        proof.proof,
+        proof.proof ?? undefined,
         trimmedCompletionSummary!,
         notes
       );
@@ -505,20 +504,20 @@ export class TodoTool extends BaseTool {
 
       await this.emitTodosUpdated(agentId, sessionId);
 
-      const proofSummary = proof.proof.description || 'Visual proof';
+      const proofSummary = proof.proof?.description || 'Visual proof';
       const proofImagePath =
-        proof.proof.thumbnailAssetUri ||
-        proof.proof.framePath ||
-        (proof.proof.mimeType?.startsWith('image/') ? proof.proof.assetUri : undefined);
+        proof.proof?.thumbnailAssetUri ||
+        proof.proof?.framePath ||
+        (proof.proof?.mimeType?.startsWith('image/') ? proof.proof?.assetUri : undefined);
       const completedTodoProofItem = {
         id: updatedItem.id,
         content: updatedItem.content,
         completionSummary: trimmedCompletionSummary!,
-        ...(proof.proof.displayName || proof.proof.toolName
-          ? { proofLabel: proof.proof.displayName || proof.proof.toolName }
+        ...(proof.proof?.displayName || proof.proof?.toolName
+          ? { proofLabel: proof.proof?.displayName || proof.proof?.toolName }
           : {}),
-        proofAssetPath: proof.proof.assetUri,
-        ...(proof.proof.mimeType ? { proofMimeType: proof.proof.mimeType } : {}),
+        proofAssetPath: proof.proof?.assetUri,
+        ...(proof.proof?.mimeType ? { proofMimeType: proof.proof?.mimeType } : {}),
         ...(proofImagePath ? { proofImagePath } : {}),
       };
       try {
@@ -531,14 +530,16 @@ export class TodoTool extends BaseTool {
             todoId: updatedItem.id,
             todoContent: updatedItem.content,
             completionSummary: trimmedCompletionSummary!,
-            completedTodoProofItems: [completedTodoProofItem],
+            ...(proof.proof ? { completedTodoProofItems: [completedTodoProofItem] } : {}),
           },
-          proof: {
-            assetUri: proof.proof.assetUri,
-            mimeType: proof.proof.mimeType,
-            thumbnailAssetUri: proofImagePath,
-            caption: updatedItem.content,
-          },
+          proof: proof.proof
+            ? {
+                assetUri: proof.proof?.assetUri,
+                mimeType: proof.proof?.mimeType,
+                thumbnailAssetUri: proofImagePath,
+                caption: updatedItem.content,
+              }
+            : undefined,
         });
         if (!deliveredTimeline) {
           throw new Error('Completion timeline delivery returned no persisted card.');
@@ -562,9 +563,9 @@ export class TodoTool extends BaseTool {
           todoId: updatedItem.id,
           todoContent: updatedItem.content,
           completionSummary: trimmedCompletionSummary!,
-          assetUri: proof.proof.assetUri,
-          mimeType: proof.proof.mimeType,
-          thumbnailAssetUri: proof.proof.thumbnailAssetUri,
+          assetUri: proof.proof?.assetUri,
+          mimeType: proof.proof?.mimeType,
+          thumbnailAssetUri: proof.proof?.thumbnailAssetUri,
           imageUrl: proofImagePath,
         });
       } catch (notificationError) {

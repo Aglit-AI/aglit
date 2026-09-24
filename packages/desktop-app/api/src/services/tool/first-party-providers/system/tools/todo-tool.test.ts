@@ -199,7 +199,7 @@ describe('TodoTool', () => {
     expect(todoService.addTodos).not.toHaveBeenCalled();
   });
 
-  it('rejects completion without explicit image proof', async () => {
+  it('rejects completion without a completion summary', async () => {
     const agentId = 'agent-test';
     const sessionId = 'session-test';
     const todoId = 'todo-1';
@@ -245,9 +245,63 @@ describe('TodoTool', () => {
 
     expect(result.isError).toBe(true);
     expect(String((result.content as any[])?.[0]?.text)).toMatch(
-      /must provide proof with an explicit completed image execution/i
+      /completionSummary is required/i
     );
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
+  });
+
+  it('completes nonvisual work without media proof and delivers its summary', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-test';
+    const todoId = 'todo-1';
+
+    const todoService = {
+      getSessionPath: jest
+        .fn()
+        .mockReturnValue(path.join(os.tmpdir(), 'aglit-missing-todo-proof-session')),
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Close the owned review terminal',
+        status: 'pending',
+        type: 'todo',
+      }),
+      markTodoDone: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Close the owned review terminal',
+        status: 'completed',
+        type: 'todo',
+      }),
+      list: jest.fn().mockResolvedValue([]),
+      getSummary: jest.fn().mockResolvedValue({
+        total: 0,
+        pending: 0,
+        inProgress: 0,
+        completed: 0,
+        cancelled: 0,
+      }),
+    } as any;
+
+    const chatHistoryService = {
+      getConversationById: jest.fn(),
+    } as any;
+
+    const tool = new TodoTool(todoService, chatHistoryService);
+    const result = await tool.execute(
+      {
+        action: 'mark_done',
+        todoId,
+        completionSummary: 'Closed the owned review terminal and verified it exited.',
+      } as any,
+      { agentId, sessionId, id: 'exec-1' } as any
+    );
+
+    expect(result.isError).not.toBe(true);
+    expect(todoService.markTodoDone).toHaveBeenCalledWith(agentId, sessionId, todoId, undefined, 'Closed the owned review terminal and verified it exited.', undefined);
+    expect(deliverAssistantTimelineMessage).toHaveBeenCalledWith(expect.objectContaining({
+      content: '✅ Close the owned review terminal\nClosed the owned review terminal and verified it exited.',
+      proof: undefined,
+    }));
+    expect(chatHistoryService.getConversationById).not.toHaveBeenCalled();
   });
 
   it('rejects a proof image that does not exist in the active session', async () => {
