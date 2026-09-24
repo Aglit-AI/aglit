@@ -107,6 +107,37 @@ def find_renderer_helper(app_path):
     return renderer
 
 
+def capture_signing_identity(app_path):
+    team_id, app_requirement = signing_details(app_path, APP_BUNDLE_ID)
+    helpers = {
+        signing_details(helper, HELPER_BUNDLE_ID, team_id)[1]
+        for helper in find_capture_helpers(app_path)
+    }
+    if len(helpers) != 1:
+        raise RuntimeError("packaged screen capture helpers do not share one stable identity")
+    _, renderer_requirement = signing_details(
+        find_renderer_helper(app_path), RENDERER_HELPER_BUNDLE_ID, team_id
+    )
+    return team_id, {
+        APP_BUNDLE_ID: app_requirement,
+        HELPER_BUNDLE_ID: next(iter(helpers)),
+        RENDERER_HELPER_BUNDLE_ID: renderer_requirement,
+    }
+
+
+def verify_capture_signing_continuity(app_path, candidate_path):
+    current_team, current_requirements = capture_signing_identity(app_path)
+    candidate_team, candidate_requirements = capture_signing_identity(candidate_path)
+    changed = [client for client in CAPTURE_CLIENT_IDS
+               if current_requirements[client] != candidate_requirements[client]]
+    if current_team != candidate_team or changed:
+        raise RuntimeError(
+            "Refusing permission identity change during deploy: " + ", ".join(changed or ["signing team"])
+            + ". Preserve the existing signed identity; permission migration requires explicit setup."
+        )
+    return current_team
+
+
 def repair_supervisor_launch_identity(plist_path, app_path):
     if not plist_path.is_file():
         raise RuntimeError(f"managed supervisor LaunchAgent is missing: {plist_path}")
@@ -335,6 +366,7 @@ def main():
         default=str(Path.home() / "Library/LaunchAgents/ai.aglit.desktop.managed.plist"),
     )
     parser.add_argument("--no-reload-tccd", action="store_true")
+    parser.add_argument("--verify-only", action="store_true", help="Read-only deployment signing continuity check; never changes privacy grants or processes.")
     args = parser.parse_args()
 
     app_path = Path(args.app)
@@ -347,6 +379,11 @@ def main():
         raise RuntimeError(f"canonical managed app is missing: {app_path}")
     if not signing_app_path.is_dir():
         raise RuntimeError(f"managed signing app is missing: {signing_app_path}")
+    if args.verify_only:
+        team_id = verify_capture_signing_continuity(app_path, signing_app_path)
+        print(json.dumps({"success": True, "mode": "verify-only", "teamId": team_id,
+                          "app": str(app_path), "signingApp": str(signing_app_path)}))
+        return
     if not tcc_db.is_file():
         raise RuntimeError(f"user TCC database is missing: {tcc_db}")
 

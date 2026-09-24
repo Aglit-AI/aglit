@@ -145,5 +145,44 @@ class ManagedMacosTccTest(unittest.TestCase):
         kill.assert_not_called()
 
 
+class SigningContinuityTest(unittest.TestCase):
+    def test_same_identity_is_accepted_without_privacy_mutations(self):
+        identity = ("TEAM", {client: client.encode() for client in MODULE.CAPTURE_CLIENT_IDS})
+        with mock.patch.object(MODULE, "capture_signing_identity", return_value=identity), \
+             mock.patch.object(MODULE, "grant_permissions") as grant, \
+             mock.patch.object(MODULE, "reload_user_tccd") as reload:
+            self.assertEqual(MODULE.verify_capture_signing_continuity(Path("old"), Path("new")), "TEAM")
+            grant.assert_not_called()
+            reload.assert_not_called()
+
+    def test_each_changed_process_identity_blocks_promotion(self):
+        old = {client: client.encode() for client in MODULE.CAPTURE_CLIENT_IDS}
+        for client in MODULE.CAPTURE_CLIENT_IDS:
+            with self.subTest(client=client):
+                new = {**old, client: b"different signer or bundle identity"}
+                with mock.patch.object(MODULE, "capture_signing_identity", side_effect=[("TEAM", old), ("TEAM", new)]):
+                    with self.assertRaisesRegex(RuntimeError, "Refusing permission identity change"):
+                        MODULE.verify_capture_signing_continuity(Path("old"), Path("new"))
+
+    def test_team_change_blocks_promotion(self):
+        req = {client: client.encode() for client in MODULE.CAPTURE_CLIENT_IDS}
+        with mock.patch.object(MODULE, "capture_signing_identity", side_effect=[("OLD", req), ("NEW", req)]):
+            with self.assertRaisesRegex(RuntimeError, "signing team"):
+                MODULE.verify_capture_signing_continuity(Path("old"), Path("new"))
+
+    def test_verify_only_does_not_read_or_write_privacy_database(self):
+        with mock.patch("sys.argv", [str(SCRIPT_PATH), "--verify-only"]), \
+             mock.patch.object(Path, "is_dir", return_value=True), \
+             mock.patch.object(Path, "is_file", side_effect=AssertionError("privacy database touched")), \
+             mock.patch.object(MODULE, "verify_capture_signing_continuity", return_value="TEAM"), \
+             mock.patch.object(MODULE, "repair_supervisor_launch_identity") as repair, \
+             mock.patch.object(MODULE, "grant_permissions") as grant, \
+             mock.patch.object(MODULE, "reload_user_tccd") as reload:
+            MODULE.main()
+            repair.assert_not_called()
+            grant.assert_not_called()
+            reload.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

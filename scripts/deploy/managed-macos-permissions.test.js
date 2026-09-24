@@ -42,7 +42,7 @@ test('managed VM bootstrap removes only dev Electron processes that collide with
   assert.match(bootstrapScript, /port >= 49117 && port <= 49398/);
   assert.match(
     bootstrapScript,
-    /ensure_vm_running\(vm_name\)\s+stop_stale_dev_runtime_port_collisions\(vm_name\)\s+sync_vm_guest_time\(vm_name\)/
+    /ensure_vm_running\(vm_name\)[\s\S]*stop_stale_dev_runtime_port_collisions\(vm_name\)\s+sync_vm_guest_time\(vm_name\)/
   );
   assert.doesNotMatch(
     bootstrapScript.match(
@@ -126,4 +126,13 @@ test('managed screen permission requests never invoke interactive Electron permi
     'PermissionManager.requestScreenRecordingPermission(systemPreferences)'
   );
   assert.ok(managedGuardIndex >= 0 && managedGuardIndex < interactiveRequestIndex);
+});
+
+
+test('normal deployment preserves privacy grants and enables capture readiness', () => {
+  assert.match(macDeployScript, /SKIP_DESKTOP_CAPTURE_READY_GATE="\$\{AGLIT_DEPLOY_SKIP_DESKTOP_CAPTURE_READY_GATE:-0\}"/);
+  const checks = [...macDeployScript.matchAll(/def verify_guest_managed_capture_identity[\s\S]*?(?=\ndef )/g)];
+  assert.equal(checks.length, 2);
+  for (const [body] of checks) assert.match(body, /args = \['--app', target_app, '--verify-only'\]/);
+  assert.doesNotMatch(macDeployScript, /repair_guest_managed_capture_permissions/);
 });

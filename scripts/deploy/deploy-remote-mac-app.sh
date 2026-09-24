@@ -107,8 +107,8 @@ REMOTE_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_DEPLOY_LOCK_TTL_SECONDS:-1200}"
 GUEST_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_GUEST_DEPLOY_LOCK_TTL_SECONDS:-1800}"
 PROMOTE_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_PROMOTE_TIMEOUT_SECONDS:-1500}"
 ALLOW_ACTIVE_WEBRTC_PROMOTION="${AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION:-0}"
-# Temporary rollout policy: health probes remain observable but do not block managed promotion.
-SKIP_DESKTOP_CAPTURE_READY_GATE="${AGLIT_DEPLOY_SKIP_DESKTOP_CAPTURE_READY_GATE:-1}"
+# Screen capture is a release gate; HTTP health cannot prove macOS privacy access.
+SKIP_DESKTOP_CAPTURE_READY_GATE="${AGLIT_DEPLOY_SKIP_DESKTOP_CAPTURE_READY_GATE:-0}"
 GUEST_METADATA_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_GUEST_METADATA_TIMEOUT_SECONDS:-60}"
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
@@ -4408,7 +4408,7 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
             managed_workspace_ids,
         )
         ensure_managed_supervisor_workspace_scope(vm_name, remote_port, managed_workspace_ids)
-        repair_guest_managed_capture_permissions(vm_name)
+        verify_guest_managed_capture_identity(vm_name)
         return True
     launch_agent = tart_shell(
         vm_name,
@@ -4607,10 +4607,10 @@ print(message)
         managed_secrets=True,
     )
 
-def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):
+def verify_guest_managed_capture_identity(vm_name, signing_app_path=None):
     if not managed_macos_tcc_script_bytes:
-        raise RuntimeError('managed macOS TCC repair script was not provided to fanout')
-    args = ['--app', target_app]
+        raise RuntimeError('managed macOS signing identity verifier was not provided to fanout')
+    args = ['--app', target_app, '--verify-only']
     if signing_app_path:
         args.extend(['--signing-app', signing_app_path])
     result = tart_python(
@@ -4620,7 +4620,7 @@ def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):
         timeout=90,
     )
     output = result.stdout.decode('utf-8', errors='replace').strip()
-    print(f'managed macOS TCC repair for {vm_name}: {output}')
+    print(f'managed macOS capture identity verified for {vm_name}: {output}')
 
 def promotion_failure_classifier_source():
     return r'''def classify_promotion_failure(body, status):
@@ -7036,7 +7036,7 @@ done''',
                         timeout=300,
                     )
                     print('prewarmed candidate Electron, Node, and MCP runtime before promotion gate')
-                repair_guest_managed_capture_permissions(vm_name, signing_app_path=stage_app)
+                verify_guest_managed_capture_identity(vm_name, signing_app_path=stage_app)
 
                 if supervisor_recovery_required or not supervisor_available(
                     vm_name, supervisor_port, wait_seconds=8
@@ -9714,7 +9714,7 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
             managed_workspace_ids,
         )
         ensure_managed_supervisor_workspace_scope(vm_name, remote_port, managed_workspace_ids)
-        repair_guest_managed_capture_permissions(vm_name)
+        verify_guest_managed_capture_identity(vm_name)
         return True
     launch_agent = tart_shell(
         vm_name,
@@ -9913,10 +9913,10 @@ print(message)
         managed_secrets=True,
     )
 
-def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):
+def verify_guest_managed_capture_identity(vm_name, signing_app_path=None):
     if not managed_macos_tcc_script_bytes:
-        raise RuntimeError('managed macOS TCC repair script was not provided to fanout')
-    args = ['--app', target_app]
+        raise RuntimeError('managed macOS signing identity verifier was not provided to fanout')
+    args = ['--app', target_app, '--verify-only']
     if signing_app_path:
         args.extend(['--signing-app', signing_app_path])
     result = tart_python(
@@ -9926,7 +9926,7 @@ def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):
         timeout=90,
     )
     output = result.stdout.decode('utf-8', errors='replace').strip()
-    print(f'managed macOS TCC repair for {vm_name}: {output}')
+    print(f'managed macOS capture identity verified for {vm_name}: {output}')
 
 def promotion_failure_classifier_source():
     return r'''def classify_promotion_failure(body, status):
@@ -12326,7 +12326,7 @@ done''',
                         timeout=300,
                     )
                     print('prewarmed candidate Electron, Node, and MCP runtime before promotion gate')
-                repair_guest_managed_capture_permissions(vm_name, signing_app_path=stage_app)
+                verify_guest_managed_capture_identity(vm_name, signing_app_path=stage_app)
 
                 if supervisor_recovery_required or not supervisor_available(
                     vm_name, supervisor_port, wait_seconds=8
