@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as path from 'path';
+import { isTextProofPath } from '../../../agent/file-text-preview-policy';
 import { PathManager } from '../../../../utils/path-manager';
 import {
   getTerminalProofQualityWarnings,
@@ -313,23 +314,6 @@ const getTerminalPreviewLines = async (
   }
 };
 
-const NON_IMAGE_TEXT_EXTENSIONS = new Set([
-  '.ansi',
-  '.txt',
-  '.log',
-  '.md',
-  '.json',
-  '.yaml',
-  '.yml',
-  '.csv',
-  '.tsv',
-  '.xml',
-  '.html',
-  '.js',
-  '.ts',
-  '.py',
-  '.sh',
-]);
 const VIDEO_PROOF_EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.avi', '.mkv']);
 
 const sessionProofAssetPath = (
@@ -376,9 +360,8 @@ const extractVideoProofFrame = async (sourcePath: string, outputPath: string): P
   }
 };
 
-const getNonImagePreviewLines = async (localPath: string): Promise<string[]> => {
-  const ext = path.extname(localPath).toLowerCase();
-  if (!NON_IMAGE_TEXT_EXTENSIONS.has(ext)) {
+export const getNonImagePreviewLines = async (localPath: string): Promise<string[]> => {
+  if (!isTextProofPath(localPath)) {
     return [];
   }
 

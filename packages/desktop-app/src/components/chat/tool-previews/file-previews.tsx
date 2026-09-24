@@ -4,6 +4,8 @@ import { memo } from 'react';
 
 import { Eye, FileEdit, FilePlus, FileText, Trash2 } from 'lucide-react';
 
+import { FileTextPreview } from '../../../../api/src/services/agent/FileTextPreview';
+import { isTextProofPath } from '../../../../api/src/services/agent/file-text-preview-policy';
 import { CodePreview } from '../live-stream/CodePreview';
 import {
   SplitDiffPreview,
@@ -189,6 +191,15 @@ export const FileViewPreview = memo(
     const { t } = useTypedTranslation();
     const normalizedPath = filePath.toLowerCase();
     const normalizedMime = (mimeType || '').toLowerCase();
+    if (isTextProofPath(normalizedPath) || normalizedMime === 'text/plain') {
+      return content ? (
+        <FileTextPreview
+          filePath={filePath}
+          content={content}
+          readLabel={t('toolPreviews.file.read')}
+        />
+      ) : null;
+    }
     const show3dPreview =
       normalizedPath.endsWith('.glb') ||
       normalizedPath.endsWith('.gltf') ||

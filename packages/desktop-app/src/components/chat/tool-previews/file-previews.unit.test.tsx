@@ -40,13 +40,37 @@ describe('FileUpdatePreview', () => {
 });
 
 describe('FileViewPreview', () => {
-  it('does not add a second bordered card around the shared code preview', () => {
+  it('uses the same text component as notification capture for Files output', () => {
+    const markup = renderToStaticMarkup(
+      <FileViewPreview
+        filePath="/tmp/review.txt"
+        content="Review summary\nStatus: Ready"
+        language="text"
+      />
+    );
+
+    expect(markup).toContain('data-file-text-preview');
+    expect(markup).toContain('review.txt');
+    expect(markup).toContain('Review summary');
+    expect(markup).toContain('Status: Ready');
+  });
+
+  it('uses the same Files component for logs and code files', () => {
+    const logMarkup = renderToStaticMarkup(
+      <FileViewPreview
+        filePath="/tmp/notification.log"
+        content="Delivery accepted"
+        language="text"
+      />
+    );
     const markup = renderToStaticMarkup(
       <FileViewPreview filePath="/tmp/example.ts" content="const ok = true;" language="ts" />
     );
 
-    expect(markup).toContain('border-0');
-    expect(markup).toContain('bg-transparent');
-    expect(markup).toContain('shadow-none');
+    expect(logMarkup).toContain('data-file-text-preview');
+    expect(logMarkup).toContain('notification.log');
+    expect(logMarkup).toContain('Delivery accepted');
+    expect(markup).toContain('data-file-text-preview');
+    expect(markup).toContain('example.ts');
   });
 });

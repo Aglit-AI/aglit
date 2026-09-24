@@ -7,6 +7,7 @@ import path from 'node:path';
 import { ReadableStream, TransformStream, WritableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import sharp from 'sharp';
+import { closeApprovalNotificationCaptureBrowser } from '../../../../agent/approval-notification-preview';
 
 jest.mock('../../../../chat/assistant-message-delivery', () => ({
   deliverAssistantTimelineMessage: jest.fn(() => ({ id: 'todo-completion-card' })),
@@ -49,6 +50,10 @@ const completedProofHistory = (assetUri: string, toolName = 'p1_browser') =>
   }) as any;
 
 describe('TodoTool', () => {
+  afterAll(async () => {
+    await closeApprovalNotificationCaptureBrowser();
+  });
+
   it.each(['completed', 'pending', 'cancelled'])(
     'always returns available proof for %s todos',
     async status => {
@@ -390,17 +395,26 @@ describe('TodoTool', () => {
         const proof = todoService.markTodoDone.mock.calls[0][3];
         expect(proof.toolName).toBe(image ? 'visual_proof' : 'file_review');
         expect(proof.description).toContain(source);
-        expect(proof.thumbnailAssetUri).toMatch(
-          image ? /preview\.png$/ : /non-image-proof-.*\.png$/
-        );
+        expect(proof.thumbnailAssetUri).toMatch(image ? /preview\.png$/ : /file-preview-.*\.png$/);
         const localAsset = path.join(
           sessionPath,
           decodeURIComponent(proof.assetUri.split('/session-test/')[1])
         );
         expect(fs.readFileSync(localAsset)).toEqual(fs.readFileSync(source));
+        const thumbnailPath = path.join(
+          sessionPath,
+          decodeURIComponent(proof.thumbnailAssetUri.split('/session-test/')[1])
+        );
+        expect((await sharp(thumbnailPath).metadata()).width).toBe(image ? 80 : 780);
         expect(notify).toHaveBeenCalledWith(
           expect.objectContaining({ assetUri: proof.assetUri, imageUrl: proof.thumbnailAssetUri })
         );
+        if (process.env.AGLIT_CAPTURE_NOTIFICATION_PAYLOAD === '1') {
+          console.info('Completed todo notification media:', {
+            assetUri: notify.mock.calls[0][0].assetUri,
+            imageUrl: notify.mock.calls[0][0].imageUrl,
+          });
+        }
         expect(reviewer).not.toHaveBeenCalled();
         expect(history.getConversationById).not.toHaveBeenCalled();
         fs.writeFileSync(source, 'Changed after attachment');

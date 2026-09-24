@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { createHash } from 'node:crypto';
 
 import { PathManager } from '../../utils/path-manager';
 import {
@@ -8,6 +9,8 @@ import {
   type NormalizedProofBoundingBox,
 } from './proof-image-quality';
 import { ensureSyntheticNonImageProofImage } from './first-party-providers/terminal/terminal-proof-image-service';
+import { captureFileTextProofImage } from '../agent/approval-notification-preview';
+import { isTextProofPath } from '../agent/file-text-preview-policy';
 
 export type ProofMediaKind = 'image' | 'video' | 'audio' | 'file';
 
@@ -45,6 +48,7 @@ const MIME_BY_EXTENSION: Record<string, string> = {
   '.ogv': 'video/ogg',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
+  '.txt': 'text/plain',
   '.wav': 'audio/wav',
   '.webm': 'video/webm',
   '.webp': 'image/webp',
@@ -189,12 +193,35 @@ export const resolveProofMedia = async (options: {
   } else if (kind === 'image') {
     thumbnail = source;
   } else {
-    let generatedThumbnailUri = await ensureSyntheticNonImageProofImage({
-      sessionPath: source.sessionPath,
-      agentId: options.agentId,
-      sessionId: options.sessionId,
-      sourcePath: source.assetUri,
-    });
+    let generatedThumbnailUri: string | undefined;
+    const isTextFile = kind === 'file' && isTextProofPath(source.localPath);
+    if (isTextFile) {
+      const stats = await fs.promises.stat(source.localPath);
+      if (stats.size <= 256 * 1024) {
+        const fileName = `file-preview-${createHash('sha256').update(`${source.assetUri}:${stats.mtimeMs}`).digest('hex').slice(0, 16)}.png`;
+        const outputPath = path.join(source.sessionPath, 'proofs', fileName);
+        if (
+          await captureFileTextProofImage({
+            sourcePath: source.localPath,
+            outputPath,
+            displayPath: path.basename(source.localPath),
+          })
+        ) {
+          generatedThumbnailUri = `/session-assets/${encodeURIComponent(source.scope)}/${encodeURIComponent(source.sessionId)}/proofs/${encodeURIComponent(fileName)}`;
+        }
+      }
+      if (!generatedThumbnailUri) {
+        return { error: 'The Files text preview could not be captured for this proof asset.' };
+      }
+    }
+    if (!isTextFile) {
+      generatedThumbnailUri = await ensureSyntheticNonImageProofImage({
+        sessionPath: source.sessionPath,
+        agentId: options.agentId,
+        sessionId: options.sessionId,
+        sourcePath: source.assetUri,
+      });
+    }
     if (generatedThumbnailUri) {
       if (source.scope !== 'sessions') {
         generatedThumbnailUri = generatedThumbnailUri.replace(

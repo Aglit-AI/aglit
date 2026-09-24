@@ -142,7 +142,7 @@ describe('createApprovalNotificationPreview', () => {
       const metadata = await sharp(
         path.join(sessionPath, 'approval-notifications', 'approval-tool-1.png')
       ).metadata();
-      expect(metadata).toMatchObject({ width: 1200, format: 'png' });
+      expect(metadata).toMatchObject({ width: 780, format: 'png' });
       expect(metadata.height).toBeGreaterThan(500);
     } finally {
       cleanSessionPath(sessionPath);
@@ -169,7 +169,7 @@ describe('createApprovalNotificationPreview', () => {
       const metadata = await sharp(
         path.join(sessionPath, 'approval-notifications', 'approval-tool-1.png')
       ).metadata();
-      expect(metadata.width).toBe(1200);
+      expect(metadata.width).toBe(780);
       expect(metadata.height).toBeGreaterThan(900);
       const html = renderApprovalNotificationHtml({
         ...baseInput,
@@ -221,9 +221,9 @@ describe('createApprovalNotificationPreview', () => {
       expect(uri).toContain('/approval-notifications/approval-tool-1.png');
       const outputPath = path.join(sessionPath, 'approval-notifications', 'approval-tool-1.png');
       const metadata = await sharp(outputPath).metadata();
-      expect(metadata).toMatchObject({ width: 1200, format: 'png' });
+      expect(metadata).toMatchObject({ width: 780, format: 'png' });
       const { data, info } = await sharp(outputPath)
-        .extract({ left: 400, top: 20, width: 200, height: 50 })
+        .extract({ left: 260, top: 20, width: 130, height: 50 })
         .raw()
         .toBuffer({ resolveWithObject: true });
       const red = data.filter((_value, index) => index % info.channels === 0);
@@ -264,7 +264,7 @@ describe('createApprovalNotificationPreview', () => {
       const sensitiveMetadata = await sharp(
         path.join(sessionPath, 'approval-notifications', 'approval-sensitive-tool.png')
       ).metadata();
-      expect(sensitiveMetadata.width).toBe(1200);
+      expect(sensitiveMetadata.width).toBe(780);
       expect(sensitiveMetadata.height).toBeLessThan(metadata.height! - 300);
       expect(
         await countSecretPixels(
