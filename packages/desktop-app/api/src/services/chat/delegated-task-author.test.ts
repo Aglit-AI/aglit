@@ -1,7 +1,7 @@
 import type { Task } from '@aglit-ai/types';
 import { delegatedTaskExecution } from '../devices/canonical-employee-task';
 import { employeeTaskOwnership } from '@aglit-ai/types/employee-task-delegation';
-import { getDelegatedTaskAuthor } from './delegated-task-author';
+import { getDelegatedTaskAuthor, getEmployeeCoordinationAuthor } from './delegated-task-author';
 import { getTaskContinuationAuthor, withTaskContinuationAuthor } from './task-continuation-author';
 
 jest.mock('../workspace/workspace-service', () => ({
@@ -77,7 +77,7 @@ test('a same-team peer laptop carries its signed agent identity as the author', 
     kind: 'agent',
     id: 'peer-agent',
     displayName: 'Peer',
-    role: 'manager',
+    role: 'teammate',
   });
 });
 test('ordinary task metadata cannot opt into manager authorship', async () => {
@@ -113,4 +113,14 @@ test('requires the complete persisted delegation rather than an arbitrary author
     author: { displayName: 'Spoofed' },
   };
   await expect(getDelegatedTaskAuthor(invalid, storage)).rejects.toThrow();
+});
+
+test('continuations use the current authenticated teammate, not the original manager', async () => {
+  (getManagedWorkspaceAgent as jest.Mock).mockResolvedValueOnce({ name: 'Peer' });
+  await expect(
+    getEmployeeCoordinationAuthor({ ...scope, sourceDeviceId: 'peer-device' }, storage)
+  ).resolves.toEqual({ kind: 'agent', id: 'peer-agent', displayName: 'Peer', role: 'teammate' });
+  await expect(
+    getEmployeeCoordinationAuthor({ ...scope, sourceDeviceId: 'unknown-device' }, storage)
+  ).rejects.toThrow('assignment');
 });

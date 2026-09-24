@@ -32,5 +32,16 @@ it('uses the authenticated human sender independently of the original requester'
     'allen@example.com',
     'other@example.com'
   );
-  expect(result).toContain('"sender":{"kind":"user","email":"other@example.com"}');
+  expect(result).toContain('"sender":{"kind":"user","name":"Other","email":"other@example.com"}');
+});
+
+it('preserves human kind and name when persisted author metadata is supplied', () => {
+  const message = withMessageSenderContext(
+    'Hello',
+    createAuthenticatedUserAuthor('allen@aglit.ai')!,
+    'other@example.com'
+  );
+  const context = JSON.parse(message.split('): ')[1].split('\n')[0]);
+  expect(context.sender).toEqual({ kind: 'user', name: 'Allen', email: 'allen@aglit.ai' });
+  expect(context.originalRequester.email).toBe('other@example.com');
 });

@@ -368,14 +368,15 @@ export class ChatTool extends ChatInvocationTool {
     if (context?.metadata?.userInitiated === true) {
       const remoteAuth = context.metadata.remoteAuth as { userEmail?: unknown } | undefined;
       const authenticatedUserAuthor = createAuthenticatedUserAuthor(remoteAuth?.userEmail);
-      return authenticatedUserAuthor ? { author: authenticatedUserAuthor } : {};
+      if (authenticatedUserAuthor) return { author: authenticatedUserAuthor };
+      // Local SDK/UI dispatch may request immediate delivery without carrying a
+      // human principal. That delivery flag must not erase the calling agent.
     }
     const sourceAgentId = context?.agentId;
     if (
       !sourceAgentId ||
       (sourceAgentId === targetAgentId &&
-        (!targetSessionId || !context?.sessionId || context.sessionId === targetSessionId)) ||
-      context?.metadata?.userInitiated === true
+        (!targetSessionId || !context?.sessionId || context.sessionId === targetSessionId))
     ) {
       return {};
     }
@@ -391,7 +392,9 @@ export class ChatTool extends ChatInvocationTool {
     context?: ToolExecutionContext
   ): Promise<string> {
     const metadata = await this.getMessageAuthorMetadata(agentId, context, sessionId);
-    const author = metadata.author as { displayName?: string; role?: string } | undefined;
+    const author = metadata.author as
+      | { kind?: 'user' | 'agent'; id?: string; displayName?: string; role?: string }
+      | undefined;
     // Only the current authenticated call can identify a human sender. The
     // persisted task/session requester is an audience, not the sender of a turn.
     const remoteAuth = context?.metadata?.remoteAuth as { userEmail?: string } | undefined;
@@ -404,7 +407,7 @@ export class ChatTool extends ChatInvocationTool {
       author,
       sessionPath ? this.readSessionRequestedByEmail(sessionPath) : null,
       senderEmail,
-      Boolean(getTaskContinuationAuthor(context))
+      getTaskContinuationAuthor(context)?.role === 'manager'
     );
   }
 

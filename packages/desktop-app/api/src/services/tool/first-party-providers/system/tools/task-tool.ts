@@ -1,3 +1,4 @@
+import { getEmployeeCoordinationAuthor } from '../../../../chat/delegated-task-author';
 /**
  * Unified Task Tool - Consolidated automation task management
  * Combines: create_or_update_task, delete_task, list_tasks, view_task
@@ -919,20 +920,7 @@ export class TaskTool extends BaseTool {
               if (args.send_follow_up === false)
                 return this.createErrorResult('Employee continuation requires a follow-up message');
               const storage = container.resolve(FileStorageManager);
-              const assignments = await getManagedWorkspaceDeviceAssignments(
-                storage,
-                delegation.workspaceId
-              );
-              const manager = assignments.find(
-                entry => entry.employeeId === delegation.managerEmployeeId
-              );
-              const managerProfile =
-                manager &&
-                (await getManagedWorkspaceAgent(storage, delegation.workspaceId, manager.agentId));
-              if (!manager || !managerProfile?.name)
-                return this.createErrorResult(
-                  'Authenticated manager profile is unavailable for continuation'
-                );
+              const author = await getEmployeeCoordinationAuthor(delegation, storage);
               const continued = await container
                 .resolve(TaskSchedulerService)
                 .continueTaskRun(task, {
@@ -940,7 +928,7 @@ export class TaskTool extends BaseTool {
                   ...(run?.id ? { runId: run.id } : {}),
                   message,
                   focus: args.focus === true,
-                  author: { kind: 'agent', id: manager.agentId, displayName: managerProfile.name },
+                  author,
                 });
               return this.createSuccessResult(
                 {
@@ -955,7 +943,7 @@ export class TaskTool extends BaseTool {
                   ...(continued ? { runId: continued.runId } : {}),
                 },
                 continued
-                  ? `${managerProfile.name} updated task: ${userSummary}`
+                  ? `${author.displayName} updated task: ${userSummary}`
                   : 'The existing employee task session could not be continued.'
               );
             }

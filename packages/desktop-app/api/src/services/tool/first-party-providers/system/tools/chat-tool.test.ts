@@ -508,7 +508,8 @@ describe('ChatTool', () => {
   it('persists a manager continuation as an authored message while retaining employee run ownership', async () => {
     const { withTaskContinuationAuthor } =
       await import('../../../../chat/task-continuation-author');
-    const author = { kind: 'agent' as const, id: 'aglit-mike-agent', displayName: 'Mike' };
+    jest.spyOn(chatTool, 'resolveExistingSession').mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
+    const author = { kind: 'agent' as const, id: 'aglit-mike-agent', displayName: 'Mike', role: 'manager' };
     const context = withTaskContinuationAuthor(
       {
         agentId: 'test-agent',
@@ -561,7 +562,7 @@ describe('ChatTool', () => {
       author: {
         kind: 'agent',
         id: 'completion-proof-verifier',
-        displayName: 'Song (Reviewer)',
+        displayName: 'Completion check',
         role: 'reviewer',
       },
     });
@@ -577,7 +578,7 @@ describe('ChatTool', () => {
         agentId: 'other-agent',
         metadata: { userInitiated: true },
       })
-    ).resolves.toEqual({});
+    ).resolves.toEqual({ author: { kind: 'agent', id: 'other-agent', displayName: 'Maya' } });
   });
 
   it('persists the authenticated human author for a user-initiated follow-up', async () => {
@@ -592,6 +593,46 @@ describe('ChatTool', () => {
     ).resolves.toEqual({
       author: { kind: 'user', id: 'allen@aglit.ai', displayName: 'Allen' },
     });
+  });
+
+  it.each(['queue_message', 'send_message'])(
+    '%s delivers the local SDK caller name despite its user-initiated delivery flag',
+    async action => {
+      jest.spyOn(chatTool, 'resolveExistingSession').mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
+      jest.spyOn(chatTool, 'assertSessionExists').mockReturnValue(TEST_SESSION_PATH);
+      jest.spyOn(chatTool, 'sessionExists').mockReturnValue(true);
+      mockHasSessionTimelineEntries.mockReturnValue(true);
+      mockAgentService.getAgent.mockImplementation(async (id: string) => ({ id, name: id === 'other-agent' ? 'Maya' : 'Recipient' }));
+      const result = await chatTool.execute({
+        action, agent_id: 'test-agent', session_id: 'test-session-123',
+        message: 'Review the result', resume_inactive_session: false,
+        ...(action === 'send_message' ? { completion_mode: 'queued' } : {}),
+      }, { agentId: 'other-agent', sessionId: 'sender-session', metadata: { userInitiated: true } });
+      expect(result.isError).toBe(false);
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+        'test-session-123',
+        expect.stringContaining('"sender":{"kind":"agent","name":"Maya","role":"agent"}'),
+        expect.anything()
+      );
+    }
+  );
+
+  it('does not infer a human sender from an unverified delivery flag or supplied author', async () => {
+    await expect(chatTool.getMessageAuthorMetadata('test-agent', {
+      metadata: { userInitiated: true, author: { kind: 'user', id: 'allen@aglit.ai', displayName: 'Allen' } },
+    })).resolves.toEqual({});
+  });
+
+  it('gives only a verified manager scoped decision authority', async () => {
+    const { withTaskContinuationAuthor } = await import('../../../../chat/task-continuation-author');
+    for (const role of ['manager', 'teammate']) {
+      const context = withTaskContinuationAuthor({ id: 'continuation', agentId: 'test-agent' }, {
+        kind: 'agent', id: 'sender-agent', displayName: role === 'manager' ? 'Mike' : 'Miki', role,
+      });
+      const message = await chatTool.prepareAttributedMessage('Check', 'test-agent', 'test-session', null, context);
+      expect(message.includes('authenticated assigned manager')).toBe(role === 'manager');
+      expect(message).toContain(role === 'manager' ? 'Mike' : 'Miki');
+    }
   });
 
   it('attributes reviewer feedback to the configured workspace profile', async () => {
@@ -625,7 +666,7 @@ describe('ChatTool', () => {
           },
           'recipient-session'
         )
-      ).resolves.toEqual({});
+      ).resolves.toEqual({ author: { kind: 'agent', id: 'test-agent', displayName: 'Agle' } });
     });
 
     it.each(['queue_message', 'send_message'])(
@@ -1047,7 +1088,8 @@ describe('ChatTool', () => {
     it('persists the manager author on the initial employee task message', async () => {
       const { withTaskContinuationAuthor } =
         await import('../../../../chat/task-continuation-author');
-      const author = { kind: 'agent' as const, id: 'aglit-mike-agent', displayName: 'Mike' };
+      jest.spyOn(chatTool, 'resolveExistingSession').mockReturnValue({ agentId: 'test-agent', sessionPath: TEST_SESSION_PATH });
+    const author = { kind: 'agent' as const, id: 'aglit-mike-agent', displayName: 'Mike', role: 'manager' };
       const schedule = jest
         .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
         .mockImplementation(() => undefined);
