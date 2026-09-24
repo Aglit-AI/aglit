@@ -12,6 +12,7 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const { snapshotRemoteUi, verifyRemoteUi } = require('./verify-remote-ui.cjs');
 
 const WRANGLER_COMMAND = 'pnpm';
 const WRANGLER_BASE_ARGS = ['exec', 'wrangler'];
@@ -184,6 +185,7 @@ async function uploadAPNsSecrets() {
 }
 
 async function main() {
+  const uiSnapshot = snapshotRemoteUi(path.resolve(__dirname, '../../remote-access-dist'));
   const heavyDeployReleaseSignal = String(
     process.env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH || ''
   ).trim();
@@ -210,6 +212,7 @@ async function main() {
   }
 
   if (process.env.AGLIT_PUBLIC_API_MAIN_WORKER_ONLY === '1') {
+    await verifyRemoteUi(uiSnapshot);
     console.log('Skipping unchanged notification and subdomain proxy workers.');
     console.log('\n' + '='.repeat(60));
     console.log('DEPLOYMENT COMPLETE');
@@ -245,6 +248,8 @@ async function main() {
     console.error('Failed to deploy subdomain proxy worker');
     throw error;
   }
+
+  await verifyRemoteUi(uiSnapshot);
 
   console.log('\n[2/2] Uploading APNs push notification secrets...\n');
   await uploadAPNsSecrets();
