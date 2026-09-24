@@ -1546,11 +1546,18 @@ try {
     [System.IO.File]::WriteAllBytes($codexWrapperPath, [System.Convert]::FromBase64String($codexProxyWrapperPs1Base64))
     [System.IO.File]::WriteAllBytes($codexProxyPath, [System.Convert]::FromBase64String($codexSignedProxyJsBase64))
 
-    $nativeCodex = @(
-      Get-ChildItem -LiteralPath (Join-Path $appRuntimeRoot 'node_modules') -Recurse -Filter 'codex.exe' -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '\\node_modules\\@openai\\codex-win32-[^\\]+\\vendor\\' } |
-        Select-Object -First 1
-    )[0]
+    # These are the same native package layouts required by packaging. Never
+    # recurse through node_modules: junctions and large trees can stall installs.
+    $codexPlatform = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+    $codexTriple = if ($codexPlatform -eq 'arm64') { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }
+    $nativeCodex = $null
+    foreach ($nativeSubdirectory in @('codex', 'bin')) {
+      $nativePath = Join-Path $appRuntimeRoot ("node_modules\@openai\codex-win32-{0}\vendor\{1}\{2}\codex.exe" -f $codexPlatform, $codexTriple, $nativeSubdirectory)
+      if (Test-Path -LiteralPath $nativePath -PathType Leaf) {
+        $nativeCodex = Get-Item -LiteralPath $nativePath
+        break
+      }
+    }
     $codexJs = Join-Path $appRuntimeRoot 'node_modules\@openai\codex\bin\codex.js'
     if ($null -ne $nativeCodex -and -not [string]::IsNullOrWhiteSpace([string]$nativeCodex.FullName)) {
       $realShim = @"
