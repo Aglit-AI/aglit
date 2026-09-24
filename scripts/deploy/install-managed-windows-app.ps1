@@ -1153,23 +1153,28 @@ try {
         # A cold controller has no in-memory generation table to inherit. It
         # restores the same durable runtime as a new *-recovery generation. Treat
         # that as continuity only after the exact controller, publisher, runtime
-        # health and capture checks below all pass.
+        # live health and publisher identity checks below all pass.
         $acceptedActiveGeneration = $observedActiveGenerationId -ceq $ActiveGenerationId -or
           $observedActiveGenerationId.EndsWith('-recovery', [StringComparison]::Ordinal)
         if ($observed.success -eq $true -and $acceptedActiveGeneration -and
             $observed.supervisor.process.buildInfo.supervisorFingerprint -ceq $Fingerprint -and
             [IO.Path]::GetFullPath([string]$observed.supervisor.process.appPath) -ieq [IO.Path]::GetFullPath($ControllerExe) -and
-            $active.status -eq 'ready' -and $active.lastHealth.ok -eq $true -and $active.desktopCaptureReady -eq $true -and
+            $active.status -eq 'ready' -and
             ([string]::IsNullOrWhiteSpace($PublisherFingerprint) -or ($observed.supervisor.persistentPublisher.fingerprint -ceq $PublisherFingerprint -and $observed.supervisor.persistentPublisher.alive -eq $true))) {
           $canary = Invoke-RestMethod -Uri ("http://127.0.0.1:49118/__aglit/deploy/canary/" + $observedActiveGenerationId + '/health') -Headers $currentHeaders -TimeoutSec 15
-          if ($canary.success -eq $true) { return $observed }
+          # Status may retain the first failed startup probe. Test live health rather
+          # than waiting for that cached result to change. Windows does not maintain
+          # the Darwin-only desktopCaptureReady promotion flag; real desktop capture
+          # remains a separate post-deploy QA check.
+          if ($canary.success -eq $true -and $canary.generationId -ceq $observedActiveGenerationId -and
+              $canary.generationHealth.ok -eq $true) { return $observed }
         }
       } catch {
         if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -in @(401,403)) { throw }
       }
       Start-Sleep -Seconds 2
     } while ((Get-Date) -lt $deadline)
-    throw 'Windows controller refresh failed exact build, preserved generation, health or capture verification.'
+    throw 'Windows controller refresh failed exact build, preserved generation, live health or publisher verification.'
   }
 
   function Update-ManagedWindowsControllerService {
@@ -3499,6 +3504,17 @@ function Set-AglitManagedProcessPolicy {
     Add-Content -Path $log -Value ("affinity-$Label-error=" + $Process.Id + ":" + $_.Exception.Message)
   }
 }
+function Test-AglitManagedSupervisorProcess {
+  param($Process, [string]$Executable)
+  if ($Process.Name -ine 'Aglit AI.exe') { return $false }
+  $command = [string]$Process.CommandLine
+  # Electron renderers share the executable but cannot own the supervisor ports.
+  if ($command -notmatch '(?:^|\s)--aglit-runtime-supervisor(?:\s|$)' -or
+      $command -match '(?:^|\s)--type=') { return $false }
+  if ([string]$Process.ExecutablePath -ieq $Executable) { return $true }
+  $quotedExecutable = '^\s*"?' + [regex]::Escape($Executable) + '"?(?:\s|$)'
+  return $command -imatch $quotedExecutable
+}
 Add-Content -Path $log -Value ("exe-exists=" + (Test-Path -LiteralPath $exe))
 Add-Content -Path $log -Value ("wd-exists=" + (Test-Path -LiteralPath $wd))
 try {
@@ -3510,12 +3526,7 @@ try {
   try {
     while ($true) {
       $existing = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-        Where-Object {
-          $_.Name -eq 'Aglit AI.exe' -and (
-            $_.ExecutablePath -eq $exe -or
-            (-not [string]::IsNullOrWhiteSpace($_.CommandLine) -and $_.CommandLine -like "*$exe*")
-          )
-        } |
+        Where-Object { Test-AglitManagedSupervisorProcess -Process $_ -Executable $exe } |
         Select-Object -First 1
       if ($null -ne $existing) {
         Add-Content -Path $log -Value ("watching-existing-pid=" + $existing.ProcessId)

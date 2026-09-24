@@ -186,7 +186,15 @@ try {
   . ([scriptblock]::Create($verifyFunction.Extent.Text))
   function Get-Date { $script:clockTick++; return ([datetime]'2026-09-18T00:00:00Z').AddSeconds(181 * ($script:clockTick - 1)) }
   function Start-Sleep { param($Seconds) }
-  foreach ($scenario in @('healthy','healthy-recovery','wrong-controller','wrong-publisher','dead-publisher','wrong-active','unhealthy-active','capture-not-ready')) {
+  function Invoke-RestMethod { param($Uri, $Headers, $TimeoutSec)
+    if ($Uri -like '*deploy/status') { return $script:status }
+    if ($Uri -like '*/canary/*/health') {
+      $id = if ($scenario -eq 'wrong-canary') { 'other-generation' } else { $script:status.supervisor.activeGenerationId }
+      return [pscustomobject]@{success=($scenario -ne 'unhealthy-active');generationId=$id;generationHealth=[pscustomobject]@{ok=($scenario -ne 'unhealthy-active')}}
+    }
+    throw ('Unexpected verification request: ' + $Uri)
+  }
+  foreach ($scenario in @('healthy','healthy-recovery','wrong-controller','wrong-publisher','dead-publisher','wrong-active','unhealthy-active','wrong-canary','stale-health','capture-not-ready')) {
     $script:status=New-Status; $script:clockTick=0
     $script:status.supervisor.process.appPath=$candidateExe
     $script:status.supervisor.process.buildInfo.supervisorFingerprint='new-fingerprint'
@@ -206,12 +214,13 @@ try {
       'dead-publisher' { $script:status.supervisor.persistentPublisher.alive=$false }
       'wrong-active' { $script:status.supervisor.activeGenerationId='wrong' }
       'unhealthy-active' { $script:status.supervisor.generations.'old-active'.lastHealth.ok=$false }
+      'stale-health' { $script:status.supervisor.generations.'old-active'.lastHealth.ok=$false }
       'capture-not-ready' { $script:status.supervisor.generations.'old-active'.desktopCaptureReady=$false }
     }
     $rejected=$false
     try { Wait-ManagedWindowsControllerIdentity -Fingerprint 'new-fingerprint' -ActiveGenerationId 'old-active' -ControllerExe $candidateExe -Headers @{} -PublisherFingerprint 'new-publisher' | Out-Null } catch { $rejected=$true }
-    if ($scenario -in @('healthy','healthy-recovery') -and $rejected) { throw "Healthy exact owner rejected: $scenario" }
-    if ($scenario -notin @('healthy','healthy-recovery') -and -not $rejected) { throw "Unsafe controller verification accepted: $scenario" }
+    if ($scenario -in @('healthy','healthy-recovery','stale-health','capture-not-ready') -and $rejected) { throw "Healthy exact owner rejected: $scenario" }
+    if ($scenario -notin @('healthy','healthy-recovery','stale-health','capture-not-ready') -and -not $rejected) { throw "Unsafe controller verification accepted: $scenario" }
   }
-  Write-Output 'PASS actual controller/publisher fingerprint, generation health and capture verification'
+  Write-Output 'PASS exact controller/publisher identity and fresh generation health despite stale Windows readiness'
 } finally { if (Test-Path $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force } }
