@@ -5224,7 +5224,20 @@ if actual_active_id and actual_active_id != expected_active_id:
         f'expected={expected_active_id} actual={actual_active_id}'
     )
 if actual_active_id and active.get('desktopCaptureReady') is not True and not skip_desktop_capture_ready_gate:
-    raise RuntimeError(f'active generation {actual_active_id} is not durably desktop-capture ready')
+    # Older generations deployed with capture gating disabled have no saved readiness.
+    # Revalidate the real helper instead of making that stale flag block its own repair.
+    active_remote_port = int(active.get('remotePort') or 0)
+    if active_remote_port <= 0:
+        raise RuntimeError(f'active generation {actual_active_id} has no capture probe port')
+    probe_request = urllib.request.Request(
+        f'http://127.0.0.1:{active_remote_port}/__aglit/runtime/desktop-capture-ready?timeoutMs=45000'
+    )
+    with urllib.request.urlopen(probe_request, timeout=50) as response:
+        capture_probe = json.loads(response.read().decode('utf-8'))
+    if capture_probe.get('success') is not True or capture_probe.get('generationId') != actual_active_id:
+        raise RuntimeError(f'active generation {actual_active_id} failed live desktop capture readiness')
+    # Candidate capture remains independently gated during promotion. Do not forge
+    # supervisor readiness or disable that gate merely to repair an old saved flag.
 
 loaded = subprocess.run(
     ['launchctl', 'print', f'{domain}/{main_label}'], capture_output=True, text=True, check=True
@@ -10529,7 +10542,20 @@ if actual_active_id and actual_active_id != expected_active_id:
         f'expected={expected_active_id} actual={actual_active_id}'
     )
 if actual_active_id and active.get('desktopCaptureReady') is not True and not skip_desktop_capture_ready_gate:
-    raise RuntimeError(f'active generation {actual_active_id} is not durably desktop-capture ready')
+    # Older generations deployed with capture gating disabled have no saved readiness.
+    # Revalidate the real helper instead of making that stale flag block its own repair.
+    active_remote_port = int(active.get('remotePort') or 0)
+    if active_remote_port <= 0:
+        raise RuntimeError(f'active generation {actual_active_id} has no capture probe port')
+    probe_request = urllib.request.Request(
+        f'http://127.0.0.1:{active_remote_port}/__aglit/runtime/desktop-capture-ready?timeoutMs=45000'
+    )
+    with urllib.request.urlopen(probe_request, timeout=50) as response:
+        capture_probe = json.loads(response.read().decode('utf-8'))
+    if capture_probe.get('success') is not True or capture_probe.get('generationId') != actual_active_id:
+        raise RuntimeError(f'active generation {actual_active_id} failed live desktop capture readiness')
+    # Candidate capture remains independently gated during promotion. Do not forge
+    # supervisor readiness or disable that gate merely to repair an old saved flag.
 
 loaded = subprocess.run(
     ['launchctl', 'print', f'{domain}/{main_label}'], capture_output=True, text=True, check=True
