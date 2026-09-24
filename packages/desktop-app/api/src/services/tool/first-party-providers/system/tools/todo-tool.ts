@@ -1102,50 +1102,53 @@ export class TodoTool extends BaseTool {
         };
       }
       const media = resolved.proof;
-      if (requiresTimeVaryingVideoProof(todoContent) && media.kind !== 'video') {
-        return {
-          proof: null,
-          error:
-            'This todo describes a time-varying visual issue, so its primary proof must be a screen recording. Capture a video of the issue and identify the exact frame that shows it. A still image is not sufficient.',
-        };
-      }
-      if (
-        requiresRenderedProductProof(todoContent) &&
-        media.kind !== 'image' &&
-        media.kind !== 'video'
-      ) {
-        return {
-          proof: null,
-          error:
-            'This todo describes a visual product outcome, so its primary proof must be an image or video. Audio and generic file proof may be used for matching non-visual outcomes.',
-        };
-      }
-      if (
-        requiresRenderedProductProof(todoContent) &&
-        isTerminalProofAsset(assetUri, media.assetPath)
-      ) {
-        return {
-          proof: null,
-          error:
-            'This todo describes a visual product outcome, so terminal output or test results cannot be its completion proof. Capture the actual finished UI, screen, page, dialog, form, or app state and use that rendered screenshot instead. Terminal results may remain supporting evidence.',
-        };
-      }
-      if (isTerminalProofAsset(assetUri, media.assetPath)) {
-        const qualityWarnings = await readTerminalProofQualityWarnings(media.assetPath);
-        if (qualityWarnings.length > 0) {
+      // File inspection proves the artifact even when its title mentions UI.
+      if (!(filePath && media.kind === 'file')) {
+        if (requiresTimeVaryingVideoProof(todoContent) && media.kind !== 'video') {
           return {
             proof: null,
             error:
-              'The terminal proof contains an interrupted command, shell continuation prompt, or command error. Produce a clean successful terminal result and capture a fresh compact snapshot before completing this todo.',
+              'This todo describes a time-varying visual issue, so its primary proof must be a screen recording. Capture a video of the issue and identify the exact frame that shows it. A still image is not sufficient.',
           };
         }
-      }
-      if (requiresFocusedPreviewCrop(todoContent) && !isFocusedPreviewCrop(boundingBox)) {
-        return {
-          proof: null,
-          error:
-            'This todo is about metadata, preview, or thumbnail presentation, so a whole-screen frame is not focused enough. Inspect the image and provide proof.boundingBox that crops to the finished preview/thumbnail itself (no more than 70% of the source image area).',
-        };
+        if (
+          requiresRenderedProductProof(todoContent) &&
+          media.kind !== 'image' &&
+          media.kind !== 'video'
+        ) {
+          return {
+            proof: null,
+            error:
+              'This todo describes a visual product outcome, so its primary proof must be an image or video. Audio and generic file proof may be used for matching non-visual outcomes.',
+          };
+        }
+        if (
+          requiresRenderedProductProof(todoContent) &&
+          isTerminalProofAsset(assetUri, media.assetPath)
+        ) {
+          return {
+            proof: null,
+            error:
+              'This todo describes a visual product outcome, so terminal output or test results cannot be its completion proof. Capture the actual finished UI, screen, page, dialog, form, or app state and use that rendered screenshot instead. Terminal results may remain supporting evidence.',
+          };
+        }
+        if (isTerminalProofAsset(assetUri, media.assetPath)) {
+          const qualityWarnings = await readTerminalProofQualityWarnings(media.assetPath);
+          if (qualityWarnings.length > 0) {
+            return {
+              proof: null,
+              error:
+                'The terminal proof contains an interrupted command, shell continuation prompt, or command error. Produce a clean successful terminal result and capture a fresh compact snapshot before completing this todo.',
+            };
+          }
+        }
+        if (requiresFocusedPreviewCrop(todoContent) && !isFocusedPreviewCrop(boundingBox)) {
+          return {
+            proof: null,
+            error:
+              'This todo is about metadata, preview, or thumbnail presentation, so a whole-screen frame is not focused enough. Inspect the image and provide proof.boundingBox that crops to the finished preview/thumbnail itself (no more than 70% of the source image area).',
+          };
+        }
       }
 
       return {

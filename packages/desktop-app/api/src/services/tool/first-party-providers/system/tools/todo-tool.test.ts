@@ -324,7 +324,7 @@ describe('TodoTool', () => {
         fs.utimesSync(source, new Date(reviewedAt + 1000), new Date(reviewedAt + 1000));
       const todo = {
         id: 'todo-file',
-        content: 'Review receipt summary',
+        content: 'Review iPhone preview source',
         status: 'pending',
         createdAt: new Date(),
         type: 'todo',
