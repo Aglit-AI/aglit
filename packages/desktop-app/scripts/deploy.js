@@ -5700,6 +5700,21 @@ function rewriteExternalResourceSymlinks(appPath) {
   visit(resourcesDir);
 }
 
+function overlayManagedMacRuntimeResources(deltaApp, sealedApp) {
+  const sourceResources = path.join(deltaApp, 'Contents', 'Resources');
+  const targetResources = path.join(sealedApp, 'Contents', 'Resources');
+  // Replace each supplied subtree, preserving only resources absent from the delta.
+  // Workspace permissions/prompts and extension versions must travel with the new runtime.
+  for (const entry of fs.readdirSync(sourceResources)) {
+    const target = path.join(targetResources, entry);
+    fs.rmSync(target, { recursive: true, force: true });
+    fs.cpSync(path.join(sourceResources, entry), target, {
+      recursive: true,
+      verbatimSymlinks: true,
+    });
+  }
+}
+
 function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
   const baselineApp = resolveSignedManagedMacBaselineApp();
   if (!baselineApp || !fs.existsSync(unpackedDeltaAppPath)) {
@@ -5721,13 +5736,11 @@ function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
     'Resources',
     'app.asar.unpacked'
   );
-  const targetUnpacked = path.join(sealedApp, 'Contents', 'Resources', 'app.asar.unpacked');
   if (!fs.existsSync(sealedApp) || !fs.existsSync(sourceUnpacked)) {
     fs.rmSync(sealedApp, { recursive: true, force: true });
     return null;
   }
-  fs.rmSync(targetUnpacked, { recursive: true, force: true });
-  fs.cpSync(sourceUnpacked, targetUnpacked, { recursive: true, verbatimSymlinks: true });
+  overlayManagedMacRuntimeResources(unpackedDeltaAppPath, sealedApp);
   rewriteExternalResourceSymlinks(sealedApp);
   if (!signManagedMacBundleForTcc(sealedApp)) {
     fs.rmSync(sealedApp, { recursive: true, force: true });
@@ -11507,6 +11520,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  overlayManagedMacRuntimeResources,
   verifyManagedBundleIsolation,
   main,
   runChecks,
