@@ -140,7 +140,9 @@ const CAPTURE_CSS = `
 let captureBrowser: Promise<import('playwright').Browser> | null = null;
 let captureIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
-export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 3_000;
+// Cold Chromium startup on a busy managed VM can exceed three seconds.
+// Keep notification delivery bounded while allowing the real preview to finish.
+export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 8_000;
 
 export async function captureApprovalNotificationWithDeadline(
   capture: () => Promise<string | null>,

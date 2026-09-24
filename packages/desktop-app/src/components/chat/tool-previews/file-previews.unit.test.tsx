@@ -28,7 +28,7 @@ describe('FileUpdatePreview', () => {
       <FileUpdatePreview action="patch" filePath="Patch" content={patch} language="tsx" />
     );
 
-    expect(markup).toContain('.../desktop-app/src/example.tsx');
+    expect(markup.replace(/<[^>]*>/g, '')).toContain('.../desktop-app/src/example.tsx');
     expect(markup).not.toMatch(/Begin Patch|End Patch|Update File:/iu);
     expect(markup).toContain('bg-rose-100/95');
     expect(markup).toContain('bg-emerald-100/95');

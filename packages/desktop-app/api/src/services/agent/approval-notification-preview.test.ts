@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 import sharp from 'sharp';
 
 import {
+  APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS,
   buildTerminalApprovalNotificationInput,
   captureApprovalNotificationWithDeadline,
   closeApprovalNotificationCaptureBrowser,
@@ -60,7 +61,7 @@ describe('createApprovalNotificationPreview', () => {
         const elapsedMs = Math.round(performance.now() - startedAt);
         console.info(`Approval notification ${state}: ${elapsedMs}ms; image=${image ?? 'none'}`);
         expect(image).toContain(`/approval-notifications/approval-${state}.png`);
-        expect(elapsedMs).toBeLessThan(3_000);
+        expect(elapsedMs).toBeLessThan(APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS);
         expect(
           fs.existsSync(path.join(sessionPath, 'approval-notifications', `approval-${state}.png`))
         ).toBe(true);
