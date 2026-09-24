@@ -195,15 +195,20 @@ function Stop-TimedOutGuestManagedInstaller {
     [string]$TargetVmName,
     [string]$TargetGuestUser,
     [string]$TargetGuestPassword,
-    [datetime]$StartedAt
+    [datetime]$StartedAt,
+    [string]$InstallerScriptPath
   )
 
+  if ([string]::IsNullOrWhiteSpace($InstallerScriptPath) -or
+      $InstallerScriptPath -notmatch '\\ManagedStaging\\[^\\]+\.install-payload\.json\.installer\.ps1$') {
+    return @()
+  }
   $securePassword = ConvertTo-SecureString $TargetGuestPassword -AsPlainText -Force
   $credential = New-Object System.Management.Automation.PSCredential($TargetGuestUser, $securePassword)
   $earliestUtc = $StartedAt.AddMinutes(-2).ToUniversalTime().ToString('o')
   $stoppedPids = @(
     Invoke-Command -VMName $TargetVmName -Credential $credential -ScriptBlock {
-      param([string]$EarliestUtc)
+      param([string]$EarliestUtc, [string]$OwnedInstallerPath)
 
       $earliest = [datetime]::Parse(
         $EarliestUtc,
@@ -214,9 +219,7 @@ function Stop-TimedOutGuestManagedInstaller {
         Where-Object {
           $_.Name -in @('powershell.exe', 'pwsh.exe') -and
           $_.CreationDate.ToUniversalTime() -ge $earliest -and
-          [string]$_.CommandLine -match 'ManagedStaging' -and
-          [string]$_.CommandLine -match '\.installer\.ps1' -and
-          [string]$_.CommandLine -match '\.install-payload\.json'
+          ([string]$_.CommandLine).IndexOf($OwnedInstallerPath, [StringComparison]::OrdinalIgnoreCase) -ge 0
         } |
         ForEach-Object {
           & taskkill.exe /PID $_.ProcessId /T /F 2>$null | Out-Null
@@ -225,7 +228,7 @@ function Stop-TimedOutGuestManagedInstaller {
           }
           $_.ProcessId
         }
-    } -ArgumentList $earliestUtc -ErrorAction Stop
+    } -ArgumentList $earliestUtc, $InstallerScriptPath -ErrorAction Stop
   )
   return $stoppedPids
 }
@@ -299,18 +302,6 @@ try {
   } else {
     $exitCode = [int]$installProcess.ExitCode
   }
-  if ($exitCode -ne 0) {
-    try {
-      $stoppedGuestInstallers = @(Stop-TimedOutGuestManagedInstaller `
-        -TargetVmName $VmName `
-        -TargetGuestUser $GuestUser `
-        -TargetGuestPassword $GuestPassword `
-        -StartedAt $installStartedAt)
-      Add-Content -LiteralPath $StderrPath -Value "[host-runner] stopped failed guest managed installer trees count=$($stoppedGuestInstallers.Count)"
-    } catch {
-      Add-Content -LiteralPath $StderrPath -Value "[host-runner] failed to stop guest managed installer trees: $($_.Exception.Message)"
-    }
-  }
   Write-HostRunnerTiming -Name 'install-script-process' -StartedAt $installStartedAt -Details "exitCode=$exitCode"
 
   if ($exitCode -eq 0) {
@@ -353,6 +344,28 @@ try {
     Write-Error ($_ | Out-String)
   }
   $exitCode = 1
+}
+
+# A killed host PowerShell can report zero without successful install evidence.
+# Decide failure first, then reap only the exact guest installer started by this run.
+if ($exitCode -ne 0 -and $null -ne $installStartedAt) {
+  try {
+    $ownedScript = $null
+    if (Test-Path -LiteralPath $StdoutPath) {
+      foreach ($line in Get-Content -LiteralPath $StdoutPath) {
+        if ($line -match '^\[guest-installer\] script=(.+)$') { $ownedScript = $Matches[1].Trim() }
+      }
+    }
+    $stoppedGuestInstallers = @(Stop-TimedOutGuestManagedInstaller `
+      -TargetVmName $VmName `
+      -TargetGuestUser $GuestUser `
+      -TargetGuestPassword $GuestPassword `
+      -StartedAt $installStartedAt `
+      -InstallerScriptPath $ownedScript)
+    Add-Content -LiteralPath $StderrPath -Value "[host-runner] stopped failed guest managed installer trees count=$($stoppedGuestInstallers.Count)"
+  } catch {
+    Add-Content -LiteralPath $StderrPath -Value "[host-runner] failed to stop owned guest managed installer: $($_.Exception.Message)"
+  }
 }
 
 Set-Content -LiteralPath $ExitCodePath -Value ([string]$exitCode) -NoNewline

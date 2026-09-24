@@ -1291,9 +1291,11 @@ else
       cp -R "$bundled_action_tools_resources" "$runtime_delta_stage_root/$bundled_action_tools_delta_entry"
       runtime_delta_tar_args+=(-C "$runtime_delta_stage_root" "$bundled_action_tools_delta_entry")
     fi
-    bundled_chrome_extension_resources="$ROOT_DIR/packages/chrome-extension"
-    if [[ ! -d "$bundled_chrome_extension_resources" ]]; then
-      bundled_chrome_extension_resources="$SOURCE_APP/Contents/Resources/chrome-extension"
+    # Preserve the version and bytes already sealed into the source artifact.
+    bundled_chrome_extension_resources="$SOURCE_APP/Contents/Resources/chrome-extension"
+    if [[ ! -f "$bundled_chrome_extension_resources/manifest.json" ]]; then
+      echo "Managed source artifact is missing its Chrome extension manifest" >&2
+      exit 1
     fi
     if [[ -d "$bundled_chrome_extension_resources" ]]; then
       cp -R "$bundled_chrome_extension_resources" "$runtime_delta_stage_root/$bundled_chrome_extension_delta_entry"

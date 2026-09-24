@@ -4252,6 +4252,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   try {
     Set-Content -LiteralPath $hostGuestInstallScriptPath -Value $guestInstallScriptBlock.ToString() -Encoding UTF8
     Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $hostGuestInstallScriptPath -GuestTempPath $guestInstallScriptTemp | Out-Null
+    # Emit only the exact owned script path, never payload contents or credentials.
+    Write-Host ("[guest-installer] script=" + $guestInstallScriptTemp)
     # Health and browser readiness have separate budgets. Reserve time for staging
     # and rollback as well, so remoting cannot interrupt an in-progress recovery.
     # Iris-class guests (12GB) take much longer than Eglit (32GB) to robocopy Electron
