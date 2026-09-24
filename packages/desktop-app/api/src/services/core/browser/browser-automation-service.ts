@@ -214,7 +214,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   private static readonly EXTENSION_APP_NAME = 'Google Chrome';
   private static readonly PLAYWRIGHT_CAPTURE_COOLDOWN_MS = 900;
   private static readonly CAPTURE_CONTENTION_PATTERN =
-    /target tab is busy|busy with another debugger operation|another debugger operation|debugger operation in progress/i;
+    /target tab is busy|busy with another debugger operation|another debugger operation|debugger operation in progress|Screenshot deadline exceeded/i;
   private static readonly CAPTURE_DEBUG =
     process.env.AGLIT_BROWSER_CAPTURE_DEBUG === '1' ||
     process.env.AGLIT_BROWSER_CAPTURE_DEBUG === 'true';

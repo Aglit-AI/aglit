@@ -200,6 +200,39 @@ describe('BrowserAutomationService live stream presentation', () => {
     }
   });
 
+  it('resets only the retained background tab after a screenshot deadline expires', async () => {
+    const service = createService();
+    service.trackExtensionSession('session-1', 'agent-1', '17', 'chrome', undefined, 42, 17);
+    service.buildExtensionControllerMetadataForSession = jest.fn().mockResolvedValue({});
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([{ id: 42, windowId: 17, active: false }]),
+      captureScreenshot: jest
+        .fn()
+        .mockResolvedValueOnce({
+          success: false,
+          error: 'Screenshot deadline exceeded; allowFocus is false, refusing to use captureVisibleTab.',
+        })
+        .mockResolvedValueOnce({ success: true, dataUrl: 'data:image/png;base64,AA==' }),
+      resetDebugger: jest.fn().mockResolvedValue({ success: true }),
+    };
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-deadline-background-'));
+    const screenshotPath = path.join(tempDir, 'owned.png');
+
+    try {
+      await expect(
+        service.screenshot('session-1', screenshotPath, { tabId: 42, allowFocus: false })
+      ).resolves.toEqual({ success: true, screenshotPath, format: 'png' });
+      expect(service.chromeExtensionService.resetDebugger).toHaveBeenCalledWith(42);
+      expect(service.chromeExtensionService.captureScreenshot).toHaveBeenCalledTimes(2);
+      expect(service.chromeExtensionService.captureScreenshot).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ tabId: 42, allowFocus: false })
+      );
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it('does not capture another tab when an explicit screenshot target closes during capture', async () => {
     const service = createService();
     service.extensionSessions.set('session-1', {
