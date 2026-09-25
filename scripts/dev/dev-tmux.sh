@@ -135,6 +135,10 @@ desktop_vite_recovery_command() {
   printf '%s' "cd '$PROJECT_ROOT' && echo '=== DESKTOP VITE ===' && node '$PROJECT_ROOT/scripts/dev/keep-desktop-vite.js'"
 }
 
+local_dev_keeper_command() {
+  printf '%s' "cd '$PROJECT_ROOT' && echo '=== LOCAL DEV KEEPER ===' && node '$PROJECT_ROOT/scripts/dev/keep-local-dev.js'"
+}
+
 public_api_pane_command() {
   printf '%s' "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN='$AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN' bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'"
 }
@@ -177,6 +181,7 @@ is_requested_dev_stack_healthy() {
     node "$PROJECT_ROOT/scripts/dev/listener-health.js" --port 8787 --path /health --timeout-ms "${AGLIT_DEV_LISTENER_PROBE_MS:-2500}" >/dev/null || return 1
     node "$PROJECT_ROOT/scripts/dev/listener-health.js" --port 8789 --path /health --timeout-ms "${AGLIT_DEV_LISTENER_PROBE_MS:-2500}" >/dev/null || return 1
     is_port_listening "$REMOTE_ACCESS_SERVER_PORT" || return 1
+    node "$PROJECT_ROOT/scripts/dev/listener-health.js" --port "$REMOTE_ACCESS_SERVER_PORT" --path /health --timeout-ms "${AGLIT_DEV_LISTENER_PROBE_MS:-2500}" >/dev/null || return 1
     local_remote_access_origin_matches || return 1
     if [[ "$OSTYPE" == darwin* ]]; then
       is_port_listening 443 || return 1
@@ -190,6 +195,9 @@ is_requested_dev_stack_healthy() {
 
 recover_dev_session_services() {
   ensure_local_https_dev
+  if ! pgrep -f 'scripts/dev/keep-local-dev.js' >/dev/null 2>&1; then
+    start_recovery_window "local-dev-keeper" "$(local_dev_keeper_command)"
+  fi
   if ! is_port_listening 5174; then
     start_recovery_window "desktop-vite" "$(desktop_vite_recovery_command)"
   fi

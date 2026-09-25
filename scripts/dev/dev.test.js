@@ -179,6 +179,7 @@ test('shared dev ports do not overlap the managed generation pool', () => {
   assert.match(tmuxScript, /is_port_listening "\$SERVER_PORT"/);
   assert.match(tmuxScript, /is_port_listening 5174/);
   assert.match(tmuxScript, /keep-desktop-vite\.js/);
+  assert.match(tmuxScript, /keep-local-dev\.js/);
   assert.match(tmuxScript, /recover_dev_session_services/);
   assert.match(tmuxScript, /ensure-local-aglit-dev\.js/);
 });
