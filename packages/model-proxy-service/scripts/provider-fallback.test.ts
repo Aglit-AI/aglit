@@ -37,7 +37,7 @@ const writeCodexAuth = (home: string, token: string) => {
   );
 };
 
-test('Codex quota rotates onto Grok using xAI credentials, then GLM', async t => {
+test('Codex quota stays on Codex and does not call Grok or GLM', async t => {
   const root = mkdtempSync(join(tmpdir(), 'aglit-provider-fallback-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const codexHome = join(root, 'codex');
@@ -120,19 +120,16 @@ test('Codex quota rotates onto Grok using xAI credentials, then GLM', async t =>
       input: [{ type: 'message', role: 'user', content: 'hello' }],
     }),
   });
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get('x-aglit-model-route'), GLM_FALLBACK_MODEL);
+  assert.equal(response.status, 429);
+  assert.notEqual(response.headers.get('x-aglit-routed-provider'), 'glm');
+  assert.notEqual(response.headers.get('x-aglit-routed-provider'), 'grok');
   assert.deepEqual(
     seen.map(entry => entry.target),
-    ['codex', 'grok', 'glm']
+    ['codex']
   );
-  assert.equal(seen[1]?.model, GROK_FALLBACK_MODEL);
-  assert.equal(seen[1]?.authorization, 'Bearer xai-test-key');
-  assert.equal(seen[2]?.model, GLM_FALLBACK_MODEL);
-  assert.equal(seen[2]?.authorization, 'Bearer glm-test-key');
 });
 
-test('Codex quota succeeds on Grok without reaching GLM', async t => {
+test('Codex quota does not succeed through Grok or GLM', async t => {
   const root = mkdtempSync(join(tmpdir(), 'aglit-provider-fallback-grok-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const codexHome = join(root, 'codex');
@@ -184,9 +181,9 @@ test('Codex quota succeeds on Grok without reaching GLM', async t => {
     method: 'POST',
     body: JSON.stringify({ model: 'gpt-5.6-sol', input: 'hello' }),
   });
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get('x-aglit-model-route'), GROK_FALLBACK_MODEL);
-  assert.equal(grokRequests, 1);
+  assert.equal(response.status, 429);
+  assert.notEqual(response.headers.get('x-aglit-routed-provider'), 'glm');
+  assert.equal(grokRequests, 0);
   assert.equal(glmRequests, 0);
 });
 
@@ -201,7 +198,7 @@ const postResponses = async (
     body: JSON.stringify(body),
   });
 
-test('Codex 401 rotates onto Grok and sticks for the session', async t => {
+test('Codex 401 stays on Codex instead of sticking the session to Grok', async t => {
   const root = mkdtempSync(join(tmpdir(), 'aglit-provider-fallback-401-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const codexHome = join(root, 'codex');
@@ -247,21 +244,20 @@ test('Codex 401 rotates onto Grok and sticks for the session', async t => {
     { model: 'gpt-5.6-sol', input: 'hello' },
     { 'x-aglit-session-id': 'session-401' }
   );
-  assert.equal(first.status, 200);
-  assert.equal(first.headers.get('x-aglit-model-route'), GROK_FALLBACK_MODEL);
-  assert.equal(first.headers.get('x-aglit-routed-provider'), 'grok');
+  assert.equal(first.status, 502);
+  assert.notEqual(first.headers.get('x-aglit-routed-provider'), 'grok');
   const second = await postResponses(
     port,
     { model: 'gpt-5.6-sol', input: 'follow-up' },
     { 'x-aglit-session-id': 'session-401' }
   );
-  assert.equal(second.status, 200);
-  assert.equal(second.headers.get('x-aglit-routed-provider'), 'grok');
-  assert.equal(codexRequests, 1);
-  assert.equal(grokRequests, 2);
+  assert.notEqual(second.status, 200);
+  assert.notEqual(second.headers.get('x-aglit-routed-provider'), 'grok');
+  assert.equal(grokRequests, 0);
+  assert.ok(codexRequests >= 1);
 });
 
-test('Codex 422 protocol failure rotates onto Grok without more Codex homes', async t => {
+test('Codex 422 protocol failure is not rewritten onto Grok', async t => {
   const root = mkdtempSync(join(tmpdir(), 'aglit-provider-fallback-422-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const homes = ['a', 'b'].map(name => join(root, name));
@@ -307,9 +303,62 @@ test('Codex 422 protocol failure rotates onto Grok without more Codex homes', as
   });
   const port = await listen(gateway);
   const response = await postResponses(port, { model: 'gpt-5.6-sol', input: 'hello' });
+  assert.equal(response.status, 422);
+  assert.notEqual(response.headers.get('x-aglit-routed-provider'), 'grok');
+  assert.equal(codexRequests, 1);
+});
+
+test('explicit grok model still reaches the Grok backend', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'aglit-provider-explicit-grok-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const codexHome = join(root, 'codex');
+  writeCodexAuth(codexHome, 'codex-unused');
+
+  let codexRequests = 0;
+  let grokModel: string | undefined;
+  const codexBackend = http.createServer((_req, res) => {
+    codexRequests += 1;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{}');
+  });
+  const grokBackend = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString() || '{}') as { model?: string };
+      grokModel = body.model;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end('data: {"type":"response.completed","response":{"id":"grok_explicit"}}\n\n');
+    });
+  });
+  const grokPort = await listen(grokBackend);
+  const codexPort = await listen(codexBackend);
+  const gateway = createModelProxyServer({
+    host: '127.0.0.1',
+    port: 0,
+    backend: 'codex',
+    upstreamBaseUrl: null,
+    upstreamAuthorization: null,
+    allowUnsignedRequests: true,
+    codexHome,
+    grokApiKey: 'xai-test-key',
+    grokApiBaseUrl: `http://127.0.0.1:${grokPort}/v1`,
+    glmFallbackBaseUrl: null,
+    glmFallbackApiKey: null,
+    codexBackendBaseUrl: `http://127.0.0.1:${codexPort}/backend-api/codex`,
+    grokHome: join(root, 'missing-grok'),
+  });
+  t.after(async () => {
+    await close(gateway);
+    await close(codexBackend);
+    await close(grokBackend);
+  });
+  const port = await listen(gateway);
+  const response = await postResponses(port, { model: GROK_FALLBACK_MODEL, input: 'hello' });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('x-aglit-routed-provider'), 'grok');
-  assert.equal(codexRequests, 1);
+  assert.equal(grokModel, GROK_FALLBACK_MODEL);
+  assert.equal(codexRequests, 0);
 });
 
 const sessionIdForPeer = (peer: 'codex' | 'grok' | 'glm'): string => {
