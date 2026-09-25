@@ -1,9 +1,13 @@
-const PRODUCTION_PUBLIC_API_ORIGIN = 'https://app.aglit.ai';
-const DEVELOPMENT_PUBLIC_API_ORIGIN = 'https://app.aglit.dev';
-
-const isPackagedProductionRuntime = (): boolean =>
-  (process.env.AGLIT_RUNTIME_MODE ?? '').trim().toLowerCase() === 'production' ||
-  (process.env.AGLIT_IS_PACKAGED ?? '').trim() === '1';
+export const readConfiguredAppOrigin = (): string => {
+  const value =
+    process.env.AGLIT_APP_ORIGIN?.trim() ||
+    process.env.AGLIT_PUBLIC_API_BASE_URL?.trim() ||
+    process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN?.trim();
+  if (!value) {
+    throw new Error('AGLIT_APP_ORIGIN is required');
+  }
+  return value;
+};
 
 const normalizeSignedOrchestrationOrigin = (value: string): string => {
   let parsed: URL;
@@ -27,18 +31,44 @@ const normalizeSignedOrchestrationOrigin = (value: string): string => {
   return parsed.href;
 };
 
+const readProcessApiOrigin = (): string | null => {
+  const value = process.env.AGLIT_PUBLIC_API_URL?.trim();
+  if (!value) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error(
+      'AGLIT_PUBLIC_API_URL must be an origin without credentials, path, query, or fragment'
+    );
+  }
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    parsed.username ||
+    parsed.password ||
+    parsed.pathname !== '/' ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new Error(
+      'AGLIT_PUBLIC_API_URL must be an origin without credentials, path, query, or fragment'
+    );
+  }
+  return parsed.href;
+};
+
 /**
- * Packaged production publishers remain fixed to app.aglit.ai. For a development runtime, the
- * remote-access route authenticates the worker identity and signed request body before forwarding
- * orchestration to the loopback-only supervisor. This helper then preserves the callback origin
- * from that verified body after strict HTTPS-origin validation.
+ * The publisher calls back to the API origin this process was given.
+ * AGLIT_PUBLIC_API_URL is that origin when the runtime is pointed at one.
+ * Otherwise orchestration supplies the signed HTTPS app origin.
  */
 export const resolvePersistentPublisherPublicApiBaseUrl = async (
   fallback?: string,
   _fetchImpl?: typeof fetch,
   requestOrigin?: string | null
 ): Promise<string> => {
-  if (isPackagedProductionRuntime()) return PRODUCTION_PUBLIC_API_ORIGIN;
+  const processOrigin = readProcessApiOrigin();
+  if (processOrigin) return processOrigin;
 
   const signedOrigin = requestOrigin?.trim();
   if (signedOrigin) return normalizeSignedOrchestrationOrigin(signedOrigin);
@@ -46,7 +76,5 @@ export const resolvePersistentPublisherPublicApiBaseUrl = async (
   const configuredOrigin = fallback?.trim();
   if (configuredOrigin) return normalizeSignedOrchestrationOrigin(configuredOrigin);
 
-  return isPackagedProductionRuntime()
-    ? PRODUCTION_PUBLIC_API_ORIGIN
-    : DEVELOPMENT_PUBLIC_API_ORIGIN;
+  return normalizeSignedOrchestrationOrigin(readConfiguredAppOrigin());
 };

@@ -105,11 +105,7 @@ export const shouldUseAbsoluteViteDevUrls = (
     return true;
   }
   const normalized = normalizeHostname(requestHostname);
-  return (
-    normalized === 'localhost' ||
-    normalized === '127.0.0.1' ||
-    normalized === '0.0.0.0'
-  );
+  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '0.0.0.0';
 };
 
 export const resolveDevelopmentRemoteApiBaseUrl = (
@@ -506,6 +502,40 @@ export const getLocalDevRemoteAccessOrigin = (env: RemoteChatEnv): string =>
       `http://127.0.0.1:${env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49118'}`
   );
 
+type DeviceTunnelRegistry = {
+  get<T>(key: string, type: 'json'): Promise<T | null>;
+};
+
+type DeviceTunnelRegistration = {
+  status?: string;
+  mcpServerInfo?: { tunnelUrl?: string };
+};
+
+/** The registered device tunnel. The same record the subdomain proxy forwards to. */
+export const resolveRegisteredDeviceTunnelOrigin = async (
+  deviceId: string | null | undefined,
+  env: RemoteChatEnv & { SUBDOMAIN_REGISTRY?: DeviceTunnelRegistry }
+): Promise<string | null> => {
+  const normalizedDeviceId = deviceId?.trim().toLowerCase();
+  if (!normalizedDeviceId || !env.SUBDOMAIN_REGISTRY) return null;
+  const registration = await env.SUBDOMAIN_REGISTRY.get<DeviceTunnelRegistration>(
+    `${normalizedDeviceId}-api`,
+    'json'
+  );
+  if (registration?.status !== 'active') return null;
+  const tunnelUrl = registration.mcpServerInfo?.tunnelUrl?.trim();
+  if (!tunnelUrl) return null;
+  try {
+    const url = new URL(tunnelUrl);
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) {
+      return null;
+    }
+    return url.origin;
+  } catch {
+    return null;
+  }
+};
+
 /** Transport override only; the requested device must match the installed local key. */
 export const getLocalDevRemoteAccessOriginForDevice = (
   deviceId: string | null | undefined,
@@ -513,9 +543,11 @@ export const getLocalDevRemoteAccessOriginForDevice = (
   request: Request
 ): string | null => {
   const localDeviceId = env.DEV_REMOTE_ACCESS_DEVICE_ID?.trim();
-  return localDeviceId && deviceId?.trim() === localDeviceId &&
+  return localDeviceId &&
+    deviceId?.trim() === localDeviceId &&
     isLocalDevRemoteSurfaceRequest(request, env)
-    ? getLocalDevRemoteAccessOrigin(env) : null;
+    ? getLocalDevRemoteAccessOrigin(env)
+    : null;
 };
 
 export const resolveAuthProxyTunnelOrigin = (

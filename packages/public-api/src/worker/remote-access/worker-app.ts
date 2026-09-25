@@ -78,6 +78,7 @@ import {
   getLocalDevMainApiOrigin,
   getLocalDevRemoteAccessOrigin,
   getLocalDevRemoteAccessOriginForDevice,
+  resolveRegisteredDeviceTunnelOrigin,
   isLocalDevRemoteSurfaceRequest,
   resolveAuthProxyTunnelOrigin,
   isLoopbackHostname,
@@ -1029,7 +1030,7 @@ const normalizeCompanyAssetLogoUrl = (companyLogoUrl: unknown): string | null =>
     const url = new URL(raw);
     if (
       url.pathname.startsWith('/remote-access/assets/company-assets/') &&
-      (url.hostname === 'app.aglit.ai' || url.hostname.endsWith('.aglit.ai'))
+      (url.hostname === 'console.aglit.ai' || url.hostname.endsWith('.aglit.ai'))
     ) {
       return `${url.pathname}${url.search}${url.hash}`;
     }
@@ -3266,7 +3267,7 @@ const getWorkspaceTunnelUnreachableHint = (requestedDeviceId: string | null | un
 
 const buildErrorHtml = (
   content: ErrorPageContent,
-  appBaseUrl: string = 'https://app.aglit.ai',
+  appBaseUrl: string = 'https://console.aglit.ai',
   options: { hideBackLink?: boolean } = {}
 ): string => {
   const actions = (content.actions ?? [])
@@ -3636,7 +3637,7 @@ const handleSessionSyncOptions = (c: HonoRequestContext) => {
 };
 
 // CORS preflight handler for remote-access API routes
-// Allows production origins (app.aglit.ai) plus any DEV_ALLOWED_ORIGINS in dev
+// Allows production origins (console.aglit.ai) plus any DEV_ALLOWED_ORIGINS in dev
 const handleRemoteAccessOptions = (c: HonoRequestContext) => {
   const nonce = generateNonce();
   const env = getRemoteEnv(c);
@@ -3849,8 +3850,8 @@ const handleSessionSync = async (c: HonoRequestContext) => {
             redirectUrl.hostname === '127.0.0.1' ||
             redirectUrl.hostname === 'aglit.test' ||
             redirectUrl.hostname.endsWith('.aglit.test') ||
-            redirectUrl.hostname === 'aglit.dev' ||
-            redirectUrl.hostname.endsWith('.aglit.dev'));
+            redirectUrl.hostname === 'aglit.app' ||
+            redirectUrl.hostname.endsWith('.aglit.app'));
         if (
           redirectUrl.origin === requestUrl.origin ||
           redirectUrl.origin === expectedOrigin ||
@@ -4899,6 +4900,8 @@ const resolveWorkspaceTunnelBaseUrl = async (
   const env = getRemoteEnv(c);
   const localOrigin = getLocalDevRemoteAccessOriginForDevice(requestedDeviceId, env, c.req.raw);
   if (localOrigin) return localOrigin;
+  const squadOrigin = await resolveRegisteredDeviceTunnelOrigin(requestedDeviceId, env);
+  if (squadOrigin) return squadOrigin;
 
   if (workspaceId && requestedDeviceId) {
     const deterministicDevice = buildDeterministicDeviceRegistration(
@@ -5104,7 +5107,13 @@ const resolveAnonymousWorkspaceTunnelBaseUrl = async (
     );
   }
 
-  const normalizedTunnel = resolveDeviceTunnelOrigin(selectedDevice, getRemoteEnv(c));
+  const squadOrigin = await resolveRegisteredDeviceTunnelOrigin(
+    selectedDevice.deviceId,
+    getRemoteEnv(c)
+  );
+  const normalizedTunnel = squadOrigin
+    ? { origin: squadOrigin }
+    : resolveDeviceTunnelOrigin(selectedDevice, getRemoteEnv(c));
   infoLog('[RemoteChatProxy] Anonymous workspace tunnel selected', {
     workspaceId,
     requestedDeviceId,
@@ -5268,7 +5277,7 @@ const readInternalResolutionHeader = (c: HonoRequestContext, name: string): stri
     c.req.header('x-forwarded-host') ??
     c.req.header('x-original-host');
   const hostname = (forwardedHost ?? url.hostname).split(',')[0]?.trim().toLowerCase() || '';
-  if (hostname === 'app.aglit.ai' || !hostname.endsWith('.aglit.ai')) {
+  if (hostname === 'console.aglit.ai' || !hostname.endsWith('.aglit.ai')) {
     return null;
   }
   return c.req.header(name)?.trim() || null;
@@ -5321,6 +5330,17 @@ const resolveAgentBaseUrl = async (
   });
 
   if (deviceId) {
+    const squadOrigin = await resolveRegisteredDeviceTunnelOrigin(deviceId, env);
+    if (squadOrigin) {
+      infoLog('[RemoteChatProxy] Agent tunnel selected from device registration', {
+        userId: user.id,
+        requestedDeviceId,
+        deviceId,
+        agentId: originalAgentId,
+        tunnelOrigin: squadOrigin,
+      });
+      return squadOrigin;
+    }
     const deterministicDevice = buildDeterministicDeviceRegistration(env, deviceId);
     const deterministicOrigin = deterministicDevice
       ? resolveDeviceTunnelOrigin(deterministicDevice, env).origin
@@ -5885,7 +5905,7 @@ const serveRemoteAccessPageEntry = async (
     isDev &&
     (isLocalDevHostname(url.hostname) ||
       isLocalDevRequest ||
-      (env.ENVIRONMENT === 'development' && url.hostname === 'app.aglit.dev'));
+      (env.ENVIRONMENT === 'development' && url.hostname === 'console.aglit.app'));
   infoLog('[RemoteChatProxy] Rendering remote page shell', {
     pathname: url.pathname,
     hostname: url.hostname,
@@ -5909,7 +5929,7 @@ const serveRemoteAccessPageEntry = async (
     (!isBrowserHostedAppHostname(normalizedRequestHostname) &&
       (normalizedRequestHostname.endsWith('.aglit.ai') ||
         normalizedRequestHostname.endsWith('.aglit.test') ||
-        normalizedRequestHostname.endsWith('.aglit.dev') ||
+        normalizedRequestHostname.endsWith('.aglit.app') ||
         normalizedRequestHostname.endsWith('.localhost')));
   const localPublicApiHostname = isLoopbackHostname(normalizedRequestHostname)
     ? normalizedRequestHostname
@@ -6237,7 +6257,7 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
   const requestedDeviceId = url.searchParams.get('deviceId')?.trim() || '';
   const requestHostname = url.hostname.trim().toLowerCase();
   const vanitySubdomain =
-    requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
+    requestHostname !== 'console.aglit.ai' && requestHostname.endsWith('.aglit.ai')
       ? requestHostname.split('.')[0] || null
       : null;
 
@@ -6406,7 +6426,9 @@ const proxyEmployeeRequest = async (
   request: AuthenticatedEmployeeRequest
 ): Promise<Response> => {
   const env = getRemoteEnv(c);
-  const origin = resolveDeviceTunnelOrigin({ deviceId: request.targetDeviceId }, env).origin;
+  const origin =
+    (await resolveRegisteredDeviceTunnelOrigin(request.targetDeviceId, env)) ||
+    resolveDeviceTunnelOrigin({ deviceId: request.targetDeviceId }, env).origin;
   if (!origin) return c.json({ error: 'Employee transport unavailable' }, 503);
   const pathname = new URL(c.req.url).pathname;
   const file = request.kind === 'file';
@@ -6512,7 +6534,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const isLocalDevRequestHost = isLocalDevRemoteSurfaceRequest(c.req.raw, env);
   const resolvedVanitySubdomain =
     readInternalResolutionHeader(c, 'x-aglit-vanity-subdomain') ||
-    (requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
+    (requestHostname !== 'console.aglit.ai' && requestHostname.endsWith('.aglit.ai')
       ? requestHostname.split('.')[0] || null
       : null);
   const resolvedWorkspaceIdFromHeader = readInternalResolutionHeader(
@@ -6529,7 +6551,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       (env.ENVIRONMENT === 'development' && isLocalDevHostname(requestHostname))) &&
     earlyNormalizedPathname === '/';
   const isPrimaryAppUnscopedRemoteAccessPageRequest =
-    requestHostname === 'app.aglit.ai' &&
+    requestHostname === 'console.aglit.ai' &&
     (earlyNormalizedPathname === '/' ||
       earlyNormalizedPathname === REMOTE_ACCESS_PAGE_PREFIX ||
       earlyNormalizedPathname === `${REMOTE_ACCESS_PAGE_PREFIX}/`);
@@ -6578,7 +6600,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     ? REMOTE_ACCESS_PAGE_PREFIX
     : canonicalizeRemoteAccessPath(rawPathname);
   if (
-    requestHostname === 'app.aglit.ai' &&
+    requestHostname === 'console.aglit.ai' &&
     (earlyNormalizedPathname === REMOTE_ACCESS_PAGE_PREFIX ||
       earlyNormalizedPathname === `${REMOTE_ACCESS_PAGE_PREFIX}/`) &&
     SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())
@@ -6612,7 +6634,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   const allowViteDev =
     isLocalDevHostname(url.hostname) ||
-    (env.ENVIRONMENT === 'development' && url.hostname === 'app.aglit.dev');
+    (env.ENVIRONMENT === 'development' && url.hostname === 'console.aglit.app');
 
   const agentIdFromQuery = url.searchParams.get('agentId')?.trim() || null;
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
@@ -6821,7 +6843,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       Boolean(pageEntryMatch));
   const vanitySubdomain =
     resolvedVanitySubdomain ||
-    (requestHostname !== 'app.aglit.ai' &&
+    (requestHostname !== 'console.aglit.ai' &&
     (requestHostname.endsWith('.aglit.ai') || requestHostname.endsWith('.localhost'))
       ? requestHostname.split('.')[0] || null
       : null);
@@ -6876,11 +6898,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
   if (
     !authenticatedUser &&
-    requestHostname === 'app.aglit.ai' &&
+    requestHostname === 'console.aglit.ai' &&
     isPageEntryRequest &&
     !hasScopedAccessContext &&
     !isExplicitPrimaryAppLoginRequest &&
-    // Local app.aglit.dev is presented to the worker as the production route host.
+    // Local console.aglit.app is presented to the worker as the production route host.
     // Keep that dev surface on the app shell instead of sending the browser to the marketing site.
     !isLocalDevRequestHost
   ) {
@@ -6962,7 +6984,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         deviceId: requestedDeviceId,
         vanitySubdomain,
         absoluteBrandingOrigin:
-          requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
+          requestHostname !== 'console.aglit.ai' && requestHostname.endsWith('.aglit.ai')
             ? url.origin.replace(/\/$/, '')
             : null,
         requestOrigin: url.origin,
@@ -6971,7 +6993,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       requestedDeviceId,
       {
         absoluteBrandingOrigin:
-          requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
+          requestHostname !== 'console.aglit.ai' && requestHostname.endsWith('.aglit.ai')
             ? url.origin.replace(/\/$/, '')
             : null,
         vanitySubdomain,
@@ -7176,7 +7198,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           title: 'User not found',
           message: 'We could not find an Aglit account for this Google email.',
           hint: 'Sign in with the same Google account you used in the desktop app.',
-          actions: [{ label: 'Switch account', href: 'https://app.aglit.ai/', primary: true }],
+          actions: [{ label: 'Switch account', href: 'https://console.aglit.ai/', primary: true }],
         },
         nonce
       );
@@ -8780,9 +8802,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               code: 'auth_required',
               title: 'Sign in required',
               message: 'Sign in again so we can connect to your desktop agent.',
-              hint: 'Your session may have expired. Sign in on app.aglit.ai and reload this page.',
+              hint: 'Your session may have expired. Sign in on console.aglit.ai and reload this page.',
               actions: [
-                { label: 'Sign in', href: 'https://app.aglit.ai/', primary: true },
+                { label: 'Sign in', href: 'https://console.aglit.ai/', primary: true },
                 { label: 'Retry', href: c.req.url },
               ],
             },
@@ -8980,7 +9002,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const proxiedApiBase = isDevForHtml ? apiPrefix : `${url.origin}${apiPrefix}`;
         const isVanityWorkspaceHtml =
           hasScopedAccessContext &&
-          url.hostname.trim().toLowerCase() !== 'app.aglit.ai' &&
+          url.hostname.trim().toLowerCase() !== 'console.aglit.ai' &&
           url.hostname.trim().toLowerCase().endsWith('.aglit.ai');
         const vanityWorkspaceHtmlBootstrap = resolveBuiltinPublicWorkspaceBootstrap({
           workspaceId: trimOptionalString(publishedWorkspaceAccessPayload?.workspaceId),
