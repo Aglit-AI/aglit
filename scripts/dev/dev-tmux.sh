@@ -14,7 +14,7 @@ SESSION_NAME="aglit-dev"
 PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export TERM="${TERM:-xterm-256color}"
 # Isolated Electron stays off the packaged supervisor ports (49117 and 49217 + n*20).
-# Hosted app.aglit.dev and its publisher wake requests use the local dev runtime.
+# Hosted console.aglit.app and its publisher wake requests use the local dev runtime.
 # Honor an explicitly configured origin before falling back to isolated 55218.
 export AGLIT_DEV_WITH_ELECTRON="${AGLIT_DEV_ELECTRON_ENABLED:-1}"
 default_local_remote_access_origin="http://127.0.0.1:55218"
@@ -131,6 +131,10 @@ desktop_pane_command() {
   printf '%s' "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_DEV_WITH_PUBLIC_API=0 pnpm --dir '$PROJECT_ROOT/packages/desktop-app' run dev"
 }
 
+desktop_vite_recovery_command() {
+  printf '%s' "cd '$PROJECT_ROOT' && echo '=== DESKTOP VITE ===' && node '$PROJECT_ROOT/scripts/dev/keep-desktop-vite.js'"
+}
+
 public_api_pane_command() {
   printf '%s' "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN='$AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN' bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'"
 }
@@ -187,7 +191,7 @@ is_requested_dev_stack_healthy() {
 recover_dev_session_services() {
   ensure_local_https_dev
   if ! is_port_listening 5174; then
-    start_recovery_window "desktop-vite" "$(desktop_pane_command)"
+    start_recovery_window "desktop-vite" "$(desktop_vite_recovery_command)"
   fi
   if [[ "$AGLIT_DEV_WITH_PUBLIC_API" == "1" ]] && {
     ! is_port_listening 8787 ||

@@ -22,7 +22,7 @@ const micromarkUtilSymbolPath = path.resolve(
   'micromark-util-symbol/lib/default.js'
 );
 
-const DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL = 'https://app.aglit.ai/api';
+const DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL = 'https://console.aglit.ai/api';
 
 const isDisabledFlag = (value: string | undefined): boolean => {
   return ['0', 'false', 'no', 'off'].includes(
@@ -46,9 +46,9 @@ const LOCAL_PUBLIC_HMR_CLIENT_PORT = 443;
 const isBrowserPublicDevHostname = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
   return (
-    normalized === 'app.aglit.dev' ||
-    normalized.endsWith('.aglit.dev') ||
-    normalized === 'app.aglit.test' ||
+    normalized === 'console.aglit.app' ||
+    normalized.endsWith('.aglit.app') ||
+    normalized === 'console.aglit.test' ||
     normalized.endsWith('.aglit.test') ||
     normalized === 'app.localhost' ||
     (normalized.endsWith('.localhost') && normalized !== 'localhost')
@@ -217,9 +217,27 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   const isBundledBuild = mode === 'production';
   const isLocalDevBuild = env.AGLIT_LOCAL_DEV_BUILD === '1' || env.NODE_ENV === 'development';
   const jsxRuntimeNodeEnv = command === 'serve' ? 'development' : 'production';
-  const serverPort = env.SERVER_PORT || '49117';
+  // .env.development still records the packaged generation ports (49217/49218).
+  // Local Vite must not proxy the renderer at that generation or it stalls production.
+  const packagedRuntimePorts = new Set(['49117', '49118', '49119', '49217', '49218']);
+  const configuredServerPort = env.SERVER_PORT || '49117';
+  const serverPort =
+    isLocalDevBuild && packagedRuntimePorts.has(configuredServerPort)
+      ? env.AGLIT_DEV_SERVER_PORT || '55217'
+      : configuredServerPort;
   const loopbackHost = env.VITE_LOOPBACK_HOST || '127.0.0.1';
-  const apiBaseUrl = env.VITE_API_BASE_URL || `http://${loopbackHost}:${serverPort}`;
+  const configuredApiBaseUrl = env.VITE_API_BASE_URL || '';
+  let configuredApiPort = '';
+  try {
+    configuredApiPort = configuredApiBaseUrl ? new URL(configuredApiBaseUrl).port : '';
+  } catch {
+    configuredApiPort = '';
+  }
+  const apiBaseUrl =
+    isLocalDevBuild &&
+    (!configuredApiBaseUrl || packagedRuntimePorts.has(configuredApiPort))
+      ? `http://${loopbackHost}:${serverPort}`
+      : configuredApiBaseUrl || `http://${loopbackHost}:${serverPort}`;
   // Shared data requires the signed worker boundary even when only Vite was launched.
   const usePublicApiDev =
     env.AGLIT_DEV_WITH_PUBLIC_API === '1' ||
@@ -538,7 +556,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     // script. The desktop bundle is served both at `/` locally and beneath
     // `/remote-access/` through the public device proxy; an absolute `/`
     // base makes Vite's dynamic CSS preload helper request `/assets/...`
-    // from app.aglit.ai instead of `/remote-access/assets/...`.
+    // from console.aglit.ai instead of `/remote-access/assets/...`.
     base: './',
     resolve: {
       // Prefer TypeScript source files over compiled JS for workspace packages
