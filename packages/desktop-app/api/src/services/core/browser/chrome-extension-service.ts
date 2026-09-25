@@ -1693,7 +1693,15 @@ export class ChromeExtensionService {
     await this.ensureNativeHostInstalled('explicit-extension-ensure');
     if (await this.isExtensionAvailable()) return true;
     if (await this.recoverAvailabilityFromConnectedNativeHost()) return true;
-    if (!(await this.bootstrapChromeWindowForExtension('explicit-extension-ensure', preferredUrl)))
+    // Explicit setup must activate the installed profile even if Chrome is only
+    // showing its profile picker or another profile. Background recovery keeps
+    // its no-extra-window guard; this path is deduplicated and rate limited.
+    if (
+      !(await this.bootstrapChromeWindowForExtension(
+        'explicit-extension-ensure',
+        preferredUrl || 'about:blank'
+      ))
+    )
       return false;
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
