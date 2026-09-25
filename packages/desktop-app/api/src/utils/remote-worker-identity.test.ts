@@ -2,6 +2,8 @@ import type { Request } from 'express';
 import { createHash, generateKeyPairSync, sign } from 'crypto';
 
 import {
+  REMOTE_WORKER_IDENTITY_PUBLIC_KEY,
+  remoteWorkerIdentityPublicKeys,
   verifyRemoteWorkerEmailIdentity,
   verifyRemoteWorkerIdentity,
 } from './remote-worker-identity';
@@ -34,11 +36,7 @@ const buildPayload = (input: {
     `bodyHash=${input.bodyHash}`,
   ].join('\n');
 
-const buildEmailPayload = (input: {
-  email: string;
-  timestamp: string;
-  nonce: string;
-}): string =>
+const buildEmailPayload = (input: { email: string; timestamp: string; nonce: string }): string =>
   [
     'version=v1',
     `email=${input.email}`,
@@ -181,6 +179,26 @@ describe('verifyRemoteWorkerIdentity', () => {
         authMode: 'oauth',
       },
     });
+  });
+
+  it('keeps the committed worker public key when env names a different key', () => {
+    const req = createSignedRequest({
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+    });
+
+    expect(remoteWorkerIdentityPublicKeys()[0]).toBe(REMOTE_WORKER_IDENTITY_PUBLIC_KEY);
+    expect(remoteWorkerIdentityPublicKeys()).toContain(
+      process.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY
+    );
+
+    const result = verifyRemoteWorkerIdentity(req, {
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+      authMode: 'oauth',
+    });
+
+    expect(result.ok).toBe(true);
   });
 
   it('uses the built-in public key fallback when the env key is absent', () => {

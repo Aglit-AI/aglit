@@ -2,7 +2,9 @@ import type { Request } from 'express';
 import { createHash, createPublicKey, verify } from 'crypto';
 
 const WORKER_IDENTITY_PUBLIC_KEY_ENV = 'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY';
-const WORKER_IDENTITY_PUBLIC_KEY_FALLBACK =
+// SPKI of the public API worker signer. Verification always trusts this key.
+// A machine env file may add another key for tests, but it must not replace this one.
+export const REMOTE_WORKER_IDENTITY_PUBLIC_KEY =
   'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoeWRN/V9J6sBqpQY2taCQ1kVfr1+bSYy16tApg04EPTzmjMXYHbsbjFj4/yIsE40CxN+ZmbpaPESkTOXz+Q72acmJ8pO6VJMr2kzIumzjuyn+vb3GsLbCdgnFyWg9Wfnqjs0KLc43nGfem/h9M0HfWDRqL1F/QswCdfFq5POKOzagTR9BdFH1DmlFLbzF5elbhtPmKwz9yWJRMUKFO7LCY/5PRVHpburW/wLE/rqhFsLT/6BX1CWApGCOOcH/fHD2TTrdkkK7Hdfrh2cd7w57vHPA4UD4KD80k+YWbMVUsSPwXfYk2SYL3Kddd6FfxCx04TRZYfaTcKzkTUYDmgYJwIDAQAB';
 const WORKER_IDENTITY_VERSION = 'v1';
 const WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
@@ -228,13 +230,46 @@ function claimsEqual(left: RemoteWorkerIdentityClaims, right: RemoteWorkerIdenti
   );
 }
 
-function getWorkerIdentityPublicKeyMaterial(): string | null {
+export function remoteWorkerIdentityPublicKeys(): string[] {
+  const keys = [REMOTE_WORKER_IDENTITY_PUBLIC_KEY];
   const configured = process.env[WORKER_IDENTITY_PUBLIC_KEY_ENV]?.trim();
-  if (configured) {
-    return configured;
+  if (configured && configured !== REMOTE_WORKER_IDENTITY_PUBLIC_KEY) {
+    keys.push(configured);
   }
-  const fallback = WORKER_IDENTITY_PUBLIC_KEY_FALLBACK.trim();
-  return fallback.length > 0 ? fallback : null;
+  return keys;
+}
+
+function verifyPayloadWithWorkerKeys(
+  payload: string,
+  signature: string,
+  failureMessage = 'Worker identity signature verification failed'
+): { ok: true } | { ok: false; message: string } {
+  const payloadBytes = Buffer.from(payload, 'utf8');
+  const signatureBytes = Buffer.from(signature, 'base64');
+  let lastError: string | null = null;
+  let sawKey = false;
+  for (const material of remoteWorkerIdentityPublicKeys()) {
+    try {
+      const publicKey = createPublicKey({
+        key: normalizeBase64Der(material),
+        format: 'der',
+        type: 'spki',
+      });
+      sawKey = true;
+      if (verify('sha256', payloadBytes, publicKey, signatureBytes)) {
+        return { ok: true };
+      }
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : 'Worker identity verification failed';
+    }
+  }
+  if (!sawKey) {
+    return {
+      ok: false,
+      message: lastError ?? `${WORKER_IDENTITY_PUBLIC_KEY_ENV} is not configured`,
+    };
+  }
+  return { ok: false, message: failureMessage };
 }
 
 export function verifyRemoteWorkerIdentity(
@@ -261,15 +296,6 @@ export function verifyRemoteWorkerIdentity(
       ok: false,
       code: 'REMOTE_WORKER_IDENTITY_INVALID',
       message: 'Unsupported worker identity signature metadata',
-    };
-  }
-
-  const publicKeyMaterial = getWorkerIdentityPublicKeyMaterial();
-  if (!publicKeyMaterial) {
-    return {
-      ok: false,
-      code: 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING',
-      message: `${WORKER_IDENTITY_PUBLIC_KEY_ENV} is not configured`,
     };
   }
 
@@ -340,37 +366,19 @@ export function verifyRemoteWorkerIdentity(
     bodyHash,
   });
 
-  try {
-    const publicKey = createPublicKey({
-      key: normalizeBase64Der(publicKeyMaterial),
-      format: 'der',
-      type: 'spki',
-    });
-    const isValid = verify(
-      'sha256',
-      Buffer.from(payload, 'utf8'),
-      publicKey,
-      Buffer.from(signature, 'base64')
-    );
-
-    if (!isValid) {
-      console.warn(
-        `[RemoteWorkerIdentity] Verification failed: method=${req.method.toUpperCase()} path=${path} email=${claims.email} userId=${claims.userId ?? ''} authMode=${claims.authMode} bodyHash=${bodyHash} rawBody=${(req as RequestWithRawBody).rawBody != null} bodyType=${verificationBody == null ? 'null' : Buffer.isBuffer(verificationBody) ? 'buffer' : typeof verificationBody}`
-      );
-      return {
-        ok: false,
-        code: 'REMOTE_WORKER_IDENTITY_INVALID',
-        message: 'Worker identity signature verification failed',
-      };
-    }
-  } catch (error) {
+  const verified = verifyPayloadWithWorkerKeys(payload, signature);
+  if (!verified.ok) {
+    const code =
+      verified.message === `${WORKER_IDENTITY_PUBLIC_KEY_ENV} is not configured`
+        ? 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
+        : 'REMOTE_WORKER_IDENTITY_INVALID';
     console.warn(
-      `[RemoteWorkerIdentity] Verification threw: method=${req.method.toUpperCase()} path=${path} email=${claims.email} userId=${claims.userId ?? ''} authMode=${claims.authMode} bodyHash=${bodyHash}`
+      `[RemoteWorkerIdentity] Verification failed: method=${req.method.toUpperCase()} path=${path} email=${claims.email} userId=${claims.userId ?? ''} authMode=${claims.authMode} bodyHash=${bodyHash} rawBody=${(req as RequestWithRawBody).rawBody != null} bodyType=${verificationBody == null ? 'null' : Buffer.isBuffer(verificationBody) ? 'buffer' : typeof verificationBody}`
     );
     return {
       ok: false,
-      code: 'REMOTE_WORKER_IDENTITY_INVALID',
-      message: error instanceof Error ? error.message : 'Worker identity verification failed',
+      code,
+      message: verified.message,
     };
   }
 
@@ -414,15 +422,6 @@ export function verifyRemoteWorkerEmailIdentity(
       ok: false,
       code: 'REMOTE_WORKER_IDENTITY_INVALID',
       message: 'Unsupported worker email identity signature metadata',
-    };
-  }
-
-  const publicKeyMaterial = getWorkerIdentityPublicKeyMaterial();
-  if (!publicKeyMaterial) {
-    return {
-      ok: false,
-      code: 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING',
-      message: `${WORKER_IDENTITY_PUBLIC_KEY_ENV} is not configured`,
     };
   }
 
@@ -483,31 +482,19 @@ export function verifyRemoteWorkerEmailIdentity(
     nonce,
   });
 
-  try {
-    const publicKey = createPublicKey({
-      key: normalizeBase64Der(publicKeyMaterial),
-      format: 'der',
-      type: 'spki',
-    });
-    const isValid = verify(
-      'sha256',
-      Buffer.from(payload, 'utf8'),
-      publicKey,
-      Buffer.from(signature, 'base64')
-    );
-
-    if (!isValid) {
-      return {
-        ok: false,
-        code: 'REMOTE_WORKER_IDENTITY_INVALID',
-        message: 'Worker email identity signature verification failed',
-      };
-    }
-  } catch (error) {
+  const verified = verifyPayloadWithWorkerKeys(
+    payload,
+    signature,
+    'Worker email identity signature verification failed'
+  );
+  if (!verified.ok) {
     return {
       ok: false,
-      code: 'REMOTE_WORKER_IDENTITY_INVALID',
-      message: error instanceof Error ? error.message : 'Worker email identity verification failed',
+      code:
+        verified.message === `${WORKER_IDENTITY_PUBLIC_KEY_ENV} is not configured`
+          ? 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
+          : 'REMOTE_WORKER_IDENTITY_INVALID',
+      message: verified.message,
     };
   }
 
