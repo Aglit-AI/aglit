@@ -25,6 +25,7 @@ import type { RemoteChatEnv } from '../remote-access/contracts';
 import {
   getRemoteAssetCacheControl,
   isLocalDevRemoteSurfaceRequest,
+  loadStaticChatTemplate,
   resolveAuthProxyTunnelOrigin,
   resolveDevelopmentRemoteApiBaseUrl,
   shouldUseAbsoluteViteDevUrls,
@@ -33,6 +34,25 @@ import {
 const asRemoteEnv = (env: Record<string, string>): RemoteChatEnv => env as unknown as RemoteChatEnv;
 
 describe('remote access module boundaries', () => {
+  it('keeps asking desktop Vite to recover instead of caching the outage', async () => {
+    const originalFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      throw new Error('Network connection lost.');
+    }) as typeof fetch;
+    try {
+      const env = asRemoteEnv({ DEV_VITE_SERVER_URL: 'http://127.0.0.1:5174' });
+      const first = await loadStaticChatTemplate(env, { allowViteDev: true });
+      const second = await loadStaticChatTemplate(env, { allowViteDev: true });
+      expect(first).toContain('Desktop dev server is restarting');
+      expect(second).toContain('Desktop dev server is restarting');
+      expect(calls).toBe(2);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('resolves only valid deterministic device origins', () => {
     expect(
       buildDeterministicDeviceApiOrigin('device-123', {
@@ -48,6 +68,13 @@ describe('remote access module boundaries', () => {
       })
     ).toBe('http://device-123-api.localhost:8788');
     expect(
+      buildDeterministicDeviceApiOrigin('device-123', {
+        ENVIRONMENT: 'development',
+        DOMAIN_NAME: 'aglit.ai',
+        AGLIT_DEVICE_API_ORIGIN: 'https://{deviceId}-api.aglit.app',
+      })
+    ).toBe('https://device-123-api.aglit.app');
+    expect(
       buildDeterministicDeviceApiOrigin('../invalid', { ENVIRONMENT: 'production' })
     ).toBeNull();
     expect(getRemoteDeviceIdAliases(' device-123 ')).toEqual(['device-123']);
@@ -59,7 +86,7 @@ describe('remote access module boundaries', () => {
       'set-cookie':
         'aglit_remote_session=token; Domain=api.aglit.ai; Path=/private; SameSite=None, unrelated=value; Path=/unchanged',
     });
-    normalizeRemoteSessionResponseCookies(headers, 'https://app.aglit.ai/remote-access');
+    normalizeRemoteSessionResponseCookies(headers, 'https://console.aglit.ai/remote-access');
     const combined = headers.get('set-cookie') ?? '';
     expect(combined).toContain('aglit_remote_session=token; Path=/; SameSite=Strict; Secure');
     expect(combined).not.toContain('Domain=api.aglit.ai');
@@ -74,11 +101,11 @@ describe('remote access module boundaries', () => {
       )
     ).toHaveLength(2);
     const headers = new Headers();
-    clearRemoteSessionCookies(headers, 'https://app.aglit.ai/remote-access');
+    clearRemoteSessionCookies(headers, 'https://console.aglit.ai/remote-access');
     const combined = headers.get('set-cookie') ?? '';
     expect(combined).toContain('aglit_remote_session=');
     expect(combined).toContain('aglit_remote_session_token=');
-    expect(combined).toContain('Domain=app.aglit.ai');
+    expect(combined).toContain('Domain=console.aglit.ai');
     expect(combined).toContain('Max-Age=0');
   });
 
@@ -86,21 +113,21 @@ describe('remote access module boundaries', () => {
     const env = asRemoteEnv({ ENVIRONMENT: 'development' });
     expect(
       isLocalDevRemoteSurfaceRequest(
-        new Request('https://app.aglit.dev/remote-access/api/auth'),
+        new Request('https://console.aglit.app/remote-access/api/auth'),
         env
       )
     ).toBe(true);
     expect(
       isLocalDevRemoteSurfaceRequest(
         new Request('http://127.0.0.1:8787/remote-access/api/auth', {
-          headers: { 'x-forwarded-host': 'app.aglit.dev' },
+          headers: { 'x-forwarded-host': 'console.aglit.app' },
         }),
         env
       )
     ).toBe(true);
     expect(
       isLocalDevRemoteSurfaceRequest(
-        new Request('https://app.aglit.ai/remote-access/api/auth'),
+        new Request('https://console.aglit.ai/remote-access/api/auth'),
         asRemoteEnv({ ENVIRONMENT: 'production' })
       )
     ).toBe(false);
@@ -112,7 +139,7 @@ describe('remote access module boundaries', () => {
           DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:49118',
           DEV_REMOTE_ACCESS_DEVICE_ID: '6274c588cc041450',
         }),
-        new Request('https://app.aglit.dev/remote-access/api/auth')
+        new Request('https://console.aglit.app/remote-access/api/auth')
       )
     ).toBe('http://127.0.0.1:49118');
     expect(
@@ -123,9 +150,9 @@ describe('remote access module boundaries', () => {
           DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:49118',
           DEV_REMOTE_ACCESS_DEVICE_ID: '6274c588cc041450',
         }),
-        new Request('https://app.aglit.dev/remote-access/api/auth')
+        new Request('https://console.aglit.app/remote-access/api/auth')
       )
-    ).toBe('https://9ebc83c5d85d7b0e-api.aglit.dev');
+    ).toBe('https://9ebc83c5d85d7b0e-api.aglit.app');
     expect(
       resolveAuthProxyTunnelOrigin(
         { deviceId: '6274c588cc041450' },
@@ -133,14 +160,14 @@ describe('remote access module boundaries', () => {
           ENVIRONMENT: 'development',
           DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:49118',
         }),
-        new Request('https://app.aglit.dev/remote-access/api/auth')
+        new Request('https://console.aglit.app/remote-access/api/auth')
       )
-    ).toBe('https://6274c588cc041450-api.aglit.dev');
+    ).toBe('https://6274c588cc041450-api.aglit.app');
     expect(
       resolveAuthProxyTunnelOrigin(
         { deviceId: '6274c588cc041450' },
         asRemoteEnv({ ENVIRONMENT: 'production', DOMAIN_NAME: 'aglit.ai' }),
-        new Request('https://app.aglit.ai/remote-access/api/auth')
+        new Request('https://console.aglit.ai/remote-access/api/auth')
       )
     ).toBe('https://6274c588cc041450-api.aglit.ai');
   });
@@ -149,7 +176,7 @@ describe('remote access module boundaries', () => {
     expect(shouldUseAbsoluteViteDevUrls('localhost', null)).toBe(true);
     expect(shouldUseAbsoluteViteDevUrls('fd81:ab67:d21b::2', null)).toBe(false);
     expect(shouldUseAbsoluteViteDevUrls('app.localhost', null)).toBe(false);
-    expect(shouldUseAbsoluteViteDevUrls('app.aglit.dev', null)).toBe(false);
+    expect(shouldUseAbsoluteViteDevUrls('console.aglit.app', null)).toBe(false);
     expect(shouldUseAbsoluteViteDevUrls('localhost', 'mobile')).toBe(false);
     expect(shouldUseAbsoluteViteDevUrls('app.localhost', 'mobile')).toBe(false);
     expect(

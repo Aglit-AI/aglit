@@ -32,6 +32,34 @@ let cachedStaticBaseChatHtml: string | null = null;
 let staticAssetManifest: Record<string, string> | null = null;
 let loggedTemplateSource = false;
 
+const VITE_DEV_FETCH_TIMEOUT_MS = 4000;
+
+const fetchViteDev = (url: string, method = 'GET'): Promise<Response> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), VITE_DEV_FETCH_TIMEOUT_MS);
+  return fetch(url, { method, signal: controller.signal }).finally(() => clearTimeout(timer));
+};
+
+/** Shown while desktop Vite is down or restarting. Not cached, so the next request can use Vite. */
+export const buildViteDevRecoveryDocument = (): string => `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aglit</title>
+    <meta http-equiv="refresh" content="2" />
+    <style>
+      html, body { margin: 0; min-height: 100%; background: #fbfbfc; color: #171717; }
+      body { display: flex; align-items: center; justify-content: center; font: 14px/1.45 -apple-system, BlinkMacSystemFont, sans-serif; }
+      p { margin: 0; max-width: 28rem; padding: 1.5rem; }
+    </style>
+  </head>
+  <body>
+    <p>Desktop dev server is restarting. This page reloads automatically.</p>
+    <script>setTimeout(function () { location.reload(); }, 2000);</script>
+  </body>
+</html>`;
+
 const withoutTrailingSlash = (value: string): string => {
   let result = value;
   while (result.length > 1 && result.endsWith('/')) {
@@ -239,9 +267,10 @@ export const loadStaticChatTemplate = async (
   options: StaticChatTemplateOptions = {}
 ): Promise<string> => {
   const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
-  if (viteServerUrl && options.allowViteDev !== false) {
+  const expectViteDev = Boolean(viteServerUrl) && options.allowViteDev !== false;
+  if (viteServerUrl && expectViteDev) {
     try {
-      const response = await fetch(`${viteServerUrl}/index.html`);
+      const response = await fetchViteDev(`${viteServerUrl}/index.html`);
       if (response.ok) {
         const html = await transformViteTemplate(
           await response.text(),
@@ -253,8 +282,9 @@ export const loadStaticChatTemplate = async (
       }
       console.warn('[RemoteChatProxy] Vite template request failed', response.status);
     } catch (error) {
-      console.warn('[RemoteChatProxy] Vite template unavailable; using static shell', error);
+      console.warn('[RemoteChatProxy] Vite template unavailable; waiting for it to recover', error);
     }
+    return buildViteDevRecoveryDocument();
   }
 
   if (cachedStaticBaseChatHtml) {
@@ -335,7 +365,7 @@ export const fetchStaticAsset = async (
   const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
   if (viteServerUrl && options.allowViteDev !== false) {
     try {
-      const response = await fetch(`${viteServerUrl}/${normalizedKey}`, { method: upperMethod });
+      const response = await fetchViteDev(`${viteServerUrl}/${normalizedKey}`, upperMethod);
       if (response.ok && !isUnexpectedHtml(response)) {
         return response;
       }
@@ -440,9 +470,9 @@ export const isLocalDevSurfaceHostname = (hostname: string): boolean => {
   }
   return (
     isLoopbackHostname(normalized) ||
-    normalized === 'app.aglit.dev' ||
-    normalized.endsWith('.aglit.dev') ||
-    normalized === 'app.aglit.test' ||
+    normalized === 'console.aglit.app' ||
+    normalized.endsWith('.aglit.app') ||
+    normalized === 'console.aglit.test' ||
     normalized.endsWith('.aglit.test')
   );
 };
