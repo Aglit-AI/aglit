@@ -1524,6 +1524,22 @@ try {
   }
   Add-GuestTiming -Name 'write-managed-identity-settings' -StartedAt $guestStepStartedAt
 
+  # Existing generation-based installs return before the startup template is rewritten.
+  # Migrate this known managed runner before any controller refresh snapshots its hash.
+  $existingRunnerPath = Join-Path $startupDir 'Start Aglit AI Prod.ps1'
+  if (Test-Path -LiteralPath $existingRunnerPath -PathType Leaf) {
+    $existingRunnerText = [IO.File]::ReadAllText($existingRunnerPath)
+    if ($existingRunnerText.Contains('function Set-AglitManagedProcessPolicy {')) {
+      $normalRunnerText = $existingRunnerText.Replace(
+        '$Process.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::AboveNormal',
+        '$Process.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal'
+      ).Replace(':AboveNormal")', ':Normal")')
+      if ($normalRunnerText -cne $existingRunnerText) {
+        [IO.File]::WriteAllText($existingRunnerPath, $normalRunnerText, (New-Object Text.UTF8Encoding($false)))
+      }
+    }
+  }
+
   $guestStepStartedAt = Get-Date
   if (
     -not [string]::IsNullOrWhiteSpace($managedDevicePrivateKeyBase64) -and
