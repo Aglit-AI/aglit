@@ -103,22 +103,16 @@ export const createRemoteDesktopRealtimeHandlers = (
 
   const REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL = 'aglit-remote-desktop-viewer-input-v1';
   const resolvePublisherCallbackBaseUrl = (env: RemoteChatEnv): string => {
-    if ((env.ENVIRONMENT ?? '').trim().toLowerCase() !== 'development') {
-      return `https://app.${trimOptionalString(env.DOMAIN_NAME) || 'aglit.ai'}`;
-    }
-
-    const configuredOrigin = trimOptionalString(env.DEV_PUBLISHER_CALLBACK_ORIGIN);
+    const configuredOrigin = trimOptionalString(env.AGLIT_APP_ORIGIN);
     if (!configuredOrigin) {
-      throw new Error(
-        'DEV_PUBLISHER_CALLBACK_ORIGIN is required to wake a remote publisher in development'
-      );
+      throw new Error('AGLIT_APP_ORIGIN is required');
     }
 
     let parsed: URL;
     try {
       parsed = new URL(configuredOrigin);
     } catch {
-      throw new Error('DEV_PUBLISHER_CALLBACK_ORIGIN must be a valid HTTPS origin');
+      throw new Error('AGLIT_APP_ORIGIN must be a valid HTTPS origin');
     }
     if (
       parsed.protocol !== 'https:' ||
@@ -129,7 +123,7 @@ export const createRemoteDesktopRealtimeHandlers = (
       parsed.hash
     ) {
       throw new Error(
-        'DEV_PUBLISHER_CALLBACK_ORIGIN must be an HTTPS origin without credentials, path, query, or fragment'
+        'AGLIT_APP_ORIGIN must be an HTTPS origin without credentials, path, query, or fragment'
       );
     }
     return parsed.href;
@@ -222,6 +216,103 @@ export const createRemoteDesktopRealtimeHandlers = (
     throw new Error(`Persistent publisher orchestration failed (${response.status}: ${errorCode})`);
   };
 
+  const readDevicePublishers = async (
+    c: HonoRequestContext,
+    record: CloudflareRealtimeSessionRecord
+  ): Promise<Array<Record<string, unknown>>> => {
+    const targetOrigin = await resolveWorkspaceTunnelBaseUrl(
+      c,
+      record.workspaceId,
+      record.participantSubject,
+      record.deviceId,
+      'query',
+      generateNonce(),
+      record.participantEmail ?? null
+    );
+    if (typeof targetOrigin !== 'string') return [];
+    const streamId = record.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID;
+    const presenceUrl = new URL(
+      '/remote-access/api/system/remote-desktop/realtime/publisher/presence',
+      targetOrigin
+    );
+    presenceUrl.searchParams.set('streamId', streamId);
+    const presenceRequest = await createProxiedRequest(
+      getRemoteEnv(c),
+      new Request(presenceUrl.toString(), { method: 'GET' }),
+      presenceUrl.toString(),
+      {
+        email: record.participantEmail || 'publisher@aglit.ai',
+        source: 'public-email-session',
+        id: record.participantSubject,
+        registeredUserId: record.participantSubject,
+      },
+      record.agentId,
+      null,
+      {
+        workerIdentity: {
+          email: record.participantEmail || 'publisher@aglit.ai',
+          userId: record.participantSubject,
+          deviceId: record.deviceId,
+          authMode: 'email',
+        },
+      }
+    );
+    const response = await fetch(presenceRequest);
+    if (!response.ok) return [];
+    const payload = asRecord(await response.json().catch(() => null));
+    return Array.isArray(payload?.publishers)
+      ? payload.publishers
+          .map(asRecord)
+          .filter((item): item is Record<string, unknown> => Boolean(item))
+      : [];
+  };
+
+  const deviceHasLivePublisher = async (
+    c: HonoRequestContext,
+    record: CloudflareRealtimeSessionRecord
+  ): Promise<boolean> => {
+    try {
+      const publishers = await readDevicePublishers(c, record);
+      if (publishers.length === 0) return true;
+      return publishers.some(
+        item => typeof item.realtimeSessionId === 'string' && item.realtimeSessionId.trim()
+      );
+    } catch {
+      return true;
+    }
+  };
+
+  const readLivePublisherSession = async (
+    c: HonoRequestContext,
+    record: CloudflareRealtimeSessionRecord,
+    sourceSessionId: string
+  ): Promise<CloudflareRealtimeSessionRecord | null> => {
+    try {
+      const publishers = await readDevicePublishers(c, record);
+      const match = publishers.find(item => item.realtimeSessionId === sourceSessionId);
+      if (!match || typeof match.deviceId !== 'string' || match.deviceId !== record.deviceId)
+        return null;
+      const streamId =
+        typeof match.streamId === 'string' && match.streamId.trim()
+          ? match.streamId.trim()
+          : record.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID;
+      return {
+        realtimeSessionId: sourceSessionId,
+        participantId: sourceSessionId,
+        participantRole: 'publisher',
+        participantSubject: record.participantSubject,
+        deviceId: record.deviceId,
+        workspaceId: record.workspaceId,
+        chatSessionId: record.chatSessionId,
+        agentId: record.agentId,
+        streamId,
+        createdAt: new Date().toISOString(),
+      };
+    } catch {
+      return null;
+    }
+  };
+
   const scheduleBackgroundWork = (c: HonoRequestContext, promise: Promise<unknown>): void => {
     const executionCtx = (() => {
       try {
@@ -298,7 +389,16 @@ export const createRemoteDesktopRealtimeHandlers = (
           deviceId: input.record.deviceId,
           streamId,
         });
-        if (publisherReady && publishers.length === 0 && !input.forceRestart) {
+        const deviceAlreadyPublishing =
+          publisherReady &&
+          publishers.length === 0 &&
+          (await deviceHasLivePublisher(input.c, input.record));
+        if (
+          publisherReady &&
+          publishers.length === 0 &&
+          !input.forceRestart &&
+          !deviceAlreadyPublishing
+        ) {
           // A stale supervisor acknowledgement cannot prove that its media session still
           // exists. Recover through the preserving publisher lifecycle, once per wake.
           await orchestratePersistentRemoteDesktopPublisher({
@@ -1084,10 +1184,12 @@ export const createRemoteDesktopRealtimeHandlers = (
             403
           );
         }
-        const source = await loadCloudflareRealtimeSession(getRemoteEnv(c), sourceSessionId, {
+        const storedSource = await loadCloudflareRealtimeSession(getRemoteEnv(c), sourceSessionId, {
           readOnlyCache: true,
           caller: 'realtime-source-track-validation',
         });
+        const source =
+          storedSource ?? (await readLivePublisherSession(c, authorized.record, sourceSessionId));
         const sourceAuthorization = authorizeRealtimeDataChannelSource({
           source,
           subscriber: authorized.record,
@@ -1153,25 +1255,34 @@ export const createRemoteDesktopRealtimeHandlers = (
           .filter((sessionId): sessionId is string => Boolean(sessionId))
       );
       if (staleSourceSessionIds.size > 0) {
-        await Promise.all(
-          [...staleSourceSessionIds].map(sessionId =>
-            deleteCloudflareRealtimeSession(getRemoteEnv(c), sessionId)
-          )
-        );
+        const publisherStillLive = await deviceHasLivePublisher(c, authorized.record);
         console.warn('[RemoteDesktopRealtime] pruned-stale-publisher-tracks', {
           viewerSessionId: authorized.record.realtimeSessionId,
           staleSourceSessionIds: [...staleSourceSessionIds],
           deviceId: authorized.record.deviceId,
           streamId: authorized.record.streamId,
+          publisherStillLive,
+          trackErrors: responseTracks.filter(isMissingRemoteRealtimeTrack).map(track => ({
+            trackName: track.trackName ?? null,
+            errorCode: track.errorCode ?? null,
+            errorDescription: track.errorDescription ?? null,
+          })),
         });
-        if (authorized.authenticatedUser && authorized.registeredUserId) {
-          await wakePersistentPublisher({
-            c,
-            authenticatedUser: authorized.authenticatedUser,
-            registeredUserId: authorized.registeredUserId,
-            record: authorized.record,
-            forceRestart: true,
-          });
+        if (!publisherStillLive) {
+          await Promise.all(
+            [...staleSourceSessionIds].map(sessionId =>
+              deleteCloudflareRealtimeSession(getRemoteEnv(c), sessionId)
+            )
+          );
+          if (authorized.authenticatedUser && authorized.registeredUserId) {
+            await wakePersistentPublisher({
+              c,
+              authenticatedUser: authorized.authenticatedUser,
+              registeredUserId: authorized.registeredUserId,
+              record: authorized.record,
+              forceRestart: true,
+            });
+          }
         }
       }
       if (Array.isArray(responsePayload.tracks)) {
