@@ -149,3 +149,26 @@ test('reset refuses to clear a real in-flight file input operation', async () =>
   releaseFileInput();
   await activeFileInput;
 });
+
+// Exercise the native transport used by desktop tools, not only popup messages.
+test('native messages dispatch debugger attach, detach, and reset to the shared handlers', async () => {
+  const start = source.indexOf('async function handleNativeMessageCore(');
+  const end = source.indexOf('\n// Auto-connect on startup', start);
+  const calls = [];
+  const context = vm.createContext({
+    withBrowserActionIndicator: (_message, handler) => handler(),
+    handleAttach: async message => { calls.push(message); return { ok: true, tabId: message.tabId }; },
+    handleDetach: async message => { calls.push(message); return { ok: true, tabId: message.tabId }; },
+    handleResetDebugger: async message => { calls.push(message); return { ok: true, tabId: message.tabId }; },
+  });
+  vm.runInContext(source.slice(start, end), context);
+  for (const type of ['attach', 'detach', 'resetDebugger']) {
+    const message = { type, tabId: 42, persist: true };
+    const result = await context.handleNativeMessageCore(message);
+    assert.equal(result.ok, true);
+    assert.equal(result.tabId, 42);
+    assert.equal(calls.at(-1), message);
+  }
+  const unknown = await context.handleNativeMessageCore({ type: 'not-a-command' });
+  assert.equal(unknown.ok, false);
+});

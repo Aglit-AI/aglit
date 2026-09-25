@@ -4963,6 +4963,11 @@ async function handleNativeExtensionReload(message) {
 async function handleNativeMessageCore(message) {
   return await withBrowserActionIndicator(message, async () => {
     switch (message?.type) {
+      case 'attach':
+        return handleAttach(message);
+      case 'detach':
+        return handleDetach(message);
+
       case 'reloadExtension':
         return handleNativeExtensionReload(message);
 
