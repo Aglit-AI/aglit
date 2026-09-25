@@ -33,7 +33,7 @@ Public API Router (aglit.ai/api/*)
 
 ## Local hosted worker lifecycle
 
-Reuse the canonical `https://app.aglit.dev/` services for validation.
+Reuse the canonical `https://console.aglit.app/` services for validation.
 `scripts/dev/run-public-api-stack.sh` supervises the public stack separately from
 the model proxy, reuses healthy services, and defers to a live public lock owner
 during startup. Public service loss must not terminate active model providers.
@@ -128,7 +128,7 @@ Set the following variables before running `pnpm run deploy` (these are Worker r
 | --- | --- |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID |
 | `DOMAIN` | Base domain (e.g. `aglit.ai`) |
-| `APP_HOST` | App hostname (`app.${DOMAIN}` by default) |
+| `APP_HOST` | App hostname (`console.${DOMAIN}` by default) |
 | `GOOGLE_CLIENT_ID` | OAuth client ID consumed by the Workers |
 | `STRIPE_PRO_PRICE_ID`, `STRIPE_BUSINESS_PRICE_ID`, `STRIPE_ENTERPRISE_PRICE_ID` | Stripe price identifiers |
 | `CF_USER_REGISTRY_NAMESPACE_ID` | KV namespace ID for the user registry |

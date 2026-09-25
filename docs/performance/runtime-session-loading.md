@@ -64,7 +64,7 @@ capture is independent of the product runtime.
 
 ```mermaid
 flowchart LR
-  Browser[app.aglit.dev browser] --> Proxy[Local HTTPS proxy]
+  Browser[console.aglit.app browser] --> Proxy[Local HTTPS proxy]
   Proxy --> Vite[Vite and authenticated API workers]
   Workers[Worker diagnostics] --> Queue[Bounded asynchronous log output]
   Queue --> Tmux[tmux and rotating logs]
@@ -73,7 +73,7 @@ flowchart LR
 
 ### Recovery evidence (2026-09-06)
 
-- Local authenticated `app.aglit.dev` rendered the Agle workspace and recent chats after recovery.
+- Local authenticated `console.aglit.app` rendered the Agle workspace and recent chats after recovery.
   The isolated dev stream remained connecting. The proxy was subsequently restored to the current
   canonical supervisor target (`49118`, rather than isolated `55218`). Its fresh browser check
   reached the scoped workspace URL but still showed a blank page, despite HTTP 200 responses.
@@ -317,7 +317,7 @@ this change does not claim to eliminate every synchronous operation in the runti
 
 Validation is in progress: the focused API typecheck passed. Local cold module loading and
 runtime restarts interrupted the initial ten-tab attempt; these are not successful latency
-samples. The existing local conversation `6bbb7e7f-c3c4-4b62-bf1f-0792cd3af983` subsequently rendered its history and file attachments on `app.aglit.dev`. Production deployment and the repeat ten-chat comparison remain pending.
+samples. The existing local conversation `6bbb7e7f-c3c4-4b62-bf1f-0792cd3af983` subsequently rendered its history and file attachments on `console.aglit.app`. Production deployment and the repeat ten-chat comparison remain pending.
 
 ### Follow-up simplification
 
@@ -696,7 +696,7 @@ Mini-chat visibility uses the shared visibility subscription, including the expl
 lease. The redundant “This desktop is also open in another tab” warning is removed; actual control
 ownership and multi-account notices remain.
 
-Local product evidence from the owned background tab on `https://app.aglit.dev`:
+Local product evidence from the owned background tab on `https://console.aglit.app`:
 
 - Final Tasks trace: six successful task-list requests at 111–176 ms; one stale employee registration
   returned missing-agent 404, isolated from the successful scopes. No desktop-start requests from

@@ -184,7 +184,7 @@ Remote networking is now driven by provider-agnostic configuration. Set the foll
 - `AGLIT_REMOTE_PROVIDER`: Logical provider identifier (`cloudflare`, `aws`, `gcp`, `custom`). Defaults to `cloudflare`.
 - `AGLIT_REMOTE_DOMAIN`: Primary domain used for stable subdomains (e.g., `aglit.ai`).
 - `DOMAIN`: Optional fallback domain (used when the specific remote variables are not set).
-- `AGLIT_REMOTE_APP_HOST`: OAuth/UI host (defaults to `app.${AGLIT_REMOTE_DOMAIN}`).
+- `AGLIT_REMOTE_APP_HOST`: OAuth/UI host (defaults to `console.${AGLIT_REMOTE_DOMAIN}`).
 - `AGLIT_REMOTE_MANAGEMENT_URL`: Base URL for the management API (defaults to `https://{appHost}/api`).
 - `AGLIT_TUNNEL_PROVIDER`: Tunnel implementation (`trycloudflare`, `aws`, `gcp`, `custom`, `disabled`). Defaults to `trycloudflare` when tunnels are enabled.
 - `AGLIT_TUNNEL_AUTO_INSTALL`: Set to `0` to skip automatic dependency installation for the tunnel binary.
@@ -207,7 +207,7 @@ Disabling a feature removes the associated routes/endpoints (for example, settin
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Web App (app.aglit.ai)
+    participant Browser as Web App (console.aglit.ai)
     participant Worker as Cloudflare Remote Chat Worker
     participant KV as Worker KV
     participant Desktop as Desktop Remote Access Server

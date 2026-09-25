@@ -77,7 +77,7 @@ The public host proxy uses `resolveDevRemoteAccessOrigin(env)` from `packages/de
 This is an implementation checkpoint, not completed recovery proof. No runtime reload, deployment, competing server, unit test, or broad build was performed.
 
 - `node --check packages/public-api/infra/scripts/dev-local.js` and `bash -n scripts/dev/run-public-api-stack.sh` passed (`LIFECYCLE_SYNTAX_OK`, inspected tool execution `454e9d9b-b5fc-42c6-92a2-7c47db2240e1`).
-- Existing-service baseline at 23:20:50 UTC: `https://app.aglit.dev/` HTTP 200 in 1.088721 seconds; 8788 owner PID 67251, 8787 worker PID 69811, 8789 worker PID 69807, model listener PID 805. Evidence: `df8468c4-e192-44b1-b88c-c4f9bb28e690`. This is reachability evidence, not authenticated UI or recovery proof.
+- Existing-service baseline at 23:20:50 UTC: `https://console.aglit.app/` HTTP 200 in 1.088721 seconds; 8788 owner PID 67251, 8787 worker PID 69811, 8789 worker PID 69807, model listener PID 805. Evidence: `df8468c4-e192-44b1-b88c-c4f9bb28e690`. This is reachability evidence, not authenticated UI or recovery proof.
 - Dedicated background verification tab 694852919, window 694852808, was opened at the hosted product and redirected to the device/workspace chats route. Repeated view attempts failed with native-host timeout or debugger-busy; JavaScript inspection also failed with native messaging timeout (`0c104a34-26fa-4b71-ad79-0a4db8bbf13d`). No screenshot was accepted or claimed as proof.
 - Parent AGLE-2181 was notified of script ownership and asked to coordinate canonical public-stack replacement and desktop-only restart. The healthy services were left running while shared runtime work remained active.
 

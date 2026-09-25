@@ -29,7 +29,7 @@ Each invocation resolves the MCP executable again and pins symlinks to the concr
 
 ```mermaid
 sequenceDiagram
-    participant UI as Authenticated app.aglit.dev UI
+    participant UI as Authenticated console.aglit.app UI
     participant Proxy as Existing local hosted proxy
     participant Owner as Packaged stable supervisor
     participant Runtime as Selected packaged generation

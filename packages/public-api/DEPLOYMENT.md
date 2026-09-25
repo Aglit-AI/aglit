@@ -17,9 +17,9 @@ This starts:
 Features:
 - Worker executes locally so device auth can reach `127.0.0.1:49118`
 - Uses local KV (persisted to `.wrangler/state/dev`)
-- Application routing stays on `app.aglit.dev` (`ENVIRONMENT=development`)
+- Application routing stays on `console.aglit.app` (`ENVIRONMENT=development`)
 - Environment loaded from `.env.development`
-- Sign in on `app.aglit.dev` creates the local account through the normal auth flow
+- Sign in on `console.aglit.app` creates the local account through the normal auth flow
 
 ### Production Data Mode
 

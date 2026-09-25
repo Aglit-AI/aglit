@@ -11,12 +11,13 @@ manifest, including its harness configuration and role defaults; employee select
 does not select or create a separate workspace. The backend resolves the workspace
 and employee profile from the registered device and its installed identity key.
 Public navigation uses `/employees/<deviceId>/chats` without workspace identifiers.
-The normal local launcher supplies `https://app.aglit.dev` as the publisher callback
-origin; set `DEV_PUBLISHER_CALLBACK_ORIGIN` explicitly when using another HTTPS dev origin.
+The normal local launcher supplies `AGLIT_APP_ORIGIN` (`https://console.aglit.app`) as the
+publisher callback origin. Device tunnels use `AGLIT_DEVICE_API_ORIGIN`
+(`https://{deviceId}-api.aglit.app`). Set those env values to choose the endpoint.
 
 ## Start the coordinator
 
-Use the existing authenticated `https://app.aglit.dev/` surface on the coordinator.
+Use the existing authenticated `https://console.aglit.app/` surface on the coordinator.
 Create an untracked `.dev-locks/development-squad.json` configuration. Every device
 must already exist in the managed-device registry, and the coordinator's installed
 development key must match its registry identity. Example for Agle and Mike:
@@ -103,9 +104,9 @@ idle development launcher. A health response alone does not verify this trust:
 an actual authenticated scoped request must pass the existing Worker identity
 middleware. A mismatch correctly returns `REMOTE_WORKER_IDENTITY_INVALID`.
 
-Use the coordinator's `app.aglit.dev` browser surface for the initial cross-device
+Use the coordinator's `console.aglit.app` browser surface for the initial cross-device
 gate. To use a participant's browser, set its optional `ssh.webProxyPort` to the
-local HTTPS proxy port used by its existing `app.aglit.dev` setup (normally 8788).
+local HTTPS proxy port used by its existing `console.aglit.app` setup (normally 8788).
 First coordinate stopping that participant's idle local Worker/proxy; keep its
 development desktop runtime and production services running. The same SSH
 connection then forwards the browser's HTTPS traffic to the coordinator's
@@ -121,7 +122,7 @@ alone is insufficient. Set the participant's development `NODE_EXTRA_CA_CERTS`
 to a PEM bundle containing the coordinator's public CA and any existing local
 development CAs. Keep private CA keys on their original hosts. This setting is
 loaded when Node starts, so apply it before launching the idle development
-runtime. Verify a Node HTTPS request to `https://app.aglit.dev/` without disabling
+runtime. Verify a Node HTTPS request to `https://console.aglit.app/` without disabling
 certificate checks, then verify the actual publisher. Never set
 `NODE_TLS_REJECT_UNAUTHORIZED=0` to work around a trust mismatch.
 
@@ -133,7 +134,7 @@ the inference path; this feature does not change provider credentials or speed.
 
 ```mermaid
 sequenceDiagram
-  participant UI as app.aglit.dev
+  participant UI as console.aglit.app
   participant W as Local Worker with isolated KV
   participant M as Mike development runtime
   participant E as Employee development runtime

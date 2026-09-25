@@ -40,6 +40,13 @@ model proxy. Managed laptops use the device-signed local signer
 is not required. Do not spawn grok.com or native ChatGPT because a prefer-local
 flag or public token was missing.
 
+Codex and GPT requests stay on Codex. Quota, auth, and protocol failures rotate
+Codex homes only. The gateway does not rewrite those requests onto `grok-4.6`
+or `glm-5.3-flash-cloudflare`, and it does not keep a session on Grok or GLM
+after an earlier fallback. A request reaches the Grok homes only when its model
+starts with `grok-`. GLM is used only when the request names
+`glm-5.3-flash-cloudflare`.
+
 ## Proof that a device is on the proxy
 
 All of the following must be true on that device’s live session. Any one miss
@@ -131,7 +138,7 @@ need the public API token plus the generated `models_base_url`.
 
 ## Hosted follow-ups vs proxy routing
 
-A hosted chat on `app.aglit.ai` / `app.aglit.dev` that can *view* another
+A hosted chat on `console.aglit.ai` / `console.aglit.app` that can *view* another
 employee’s session but gets `401` on `tools/execute` is a remote-auth failure,
 not proof that Grok OAuth is expired. After HMAC-only public sessions, login
 and `/me/session-transfer` must carry the signed `s1.` cookie value into

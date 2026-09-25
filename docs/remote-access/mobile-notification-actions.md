@@ -30,7 +30,7 @@ sequenceDiagram
   API->>Desktop: Authenticated scoped chat request
   Desktop-->>App: Persisted session timeline
 
-  OS->>API: Reply / Approve / Reject with one-time capability (app.aglit.ai)
+  OS->>API: Reply / Approve / Reject with one-time capability (console.aglit.ai)
   API->>Notify: Exact-path service binding
   Notify->>Notify: Validate request shape and device routing scope
   Notify->>Desktop: Worker-signed request + opaque capability
@@ -39,7 +39,7 @@ sequenceDiagram
 ```
 
 The notification-action route is an explicit, metadata-free capability exception. Its public URL
-remains on `app.aglit.ai` so mobile auth and cookie origin never change. The Public API delegates
+remains on `console.aglit.ai` so mobile auth and cookie origin never change. The Public API delegates
 only the two exact notification paths through a Cloudflare service binding to the isolated
 notification capability worker. That worker accepts only the documented capability operations,
 requires a short-lived bearer capability and idempotency key, routes by the notification's

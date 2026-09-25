@@ -3,7 +3,7 @@
 This package contains two separate React applications:
 
 1. **Landing Page (aglit.ai)** - Marketing website on port 5173
-2. **Authenticated App (app.aglit.ai)** - OAuth-protected remote access on port 6173
+2. **Authenticated App (console.aglit.ai)** - OAuth-protected remote access on port 6173
 
 ## Development
 
@@ -11,7 +11,7 @@ This package contains two separate React applications:
 # Landing page (aglit.ai) - Port 5173
 pnpm run dev
 
-# Authenticated app (app.aglit.ai) - Port 6173
+# Authenticated app (console.aglit.ai) - Port 6173
 pnpm run dev:app
 
 # Authenticated app with local Vite routes proxied to production public API
@@ -74,9 +74,9 @@ pnpm run deploy:production
 If OAuth cookies are set on `.aglit.ai`, malicious users can access them via their subdomain and steal credentials.
 
 **Correct Architecture**:
-- OAuth cookies MUST be set ONLY on `app.aglit.ai` (never on `aglit.ai`)
+- OAuth cookies MUST be set ONLY on `console.aglit.ai` (never on `aglit.ai`)
 - Landing page (`aglit.ai`) is public and unauthenticated
-- Authenticated app (`app.aglit.ai`) uses OAuth-protected proxy endpoints
+- Authenticated app (`console.aglit.ai`) uses OAuth-protected proxy endpoints
 - Worker validates OAuth token and proxies to user's desktop tunnel
 
 ### Production Build Security
@@ -94,7 +94,7 @@ See `vite.config.ts` and `vite.config.app.ts` for security configurations.
 
 Use `pnpm run dev:app:prod-proxy` when the app shell should run locally on the
 Vite dev server while `/api`, `/auth`, `/remote-access`, and related public API
-routes proxy to `https://app.aglit.ai`. The browser client still uses local
+routes proxy to `https://console.aglit.ai`. The browser client still uses local
 relative URLs, so routing, cookies, and remote-access paths exercise the same
 local app code path instead of navigating directly to production URLs.
 
@@ -114,14 +114,14 @@ The proxy target can also be selected explicitly with
 - **Domain**: https://aglit.ai
 - **Purpose**: Marketing website, public and unauthenticated
 
-### Authenticated App (app.aglit.ai)
+### Authenticated App (console.aglit.ai)
 - **Framework**: React 18 with TypeScript
 - **Build Tool**: Vite 5
 - **Config**: `vite.config.app.ts`
 - **Entry**: `app.html` → `src/app-main.tsx` → `src/AppRouter.tsx`
 - **Port**: 6173 (development)
 - **Output**: `dist-app/`
-- **Domain**: https://app.aglit.ai
+- **Domain**: https://console.aglit.ai
 - **Purpose**: OAuth-protected remote access to user's agents and chats
 - **Routes**:
   - `/agents` - Lists user's public agents (via `/api/users/agents-proxy`)

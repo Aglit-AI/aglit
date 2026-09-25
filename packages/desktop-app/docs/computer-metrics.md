@@ -41,7 +41,7 @@ tool invocation cannot prove the macOS partial-output recovery.
 ## Validation
 
 Use the actual `computer_metrics` tool on macOS after its background refresh,
-plus the authenticated `app.aglit.dev` product surface. Retain the tool result
+plus the authenticated `console.aglit.app` product surface. Retain the tool result
 and an inspected session-scoped screenshot showing populated metrics. Initial
 null values are not proof of a failed probe; Windows does not implement this
 socket probe.

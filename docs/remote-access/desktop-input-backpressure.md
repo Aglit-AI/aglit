@@ -57,7 +57,7 @@ AGLE-2200 remains open. This source change has not been loaded into the running
 supervisor. The existing local setup delegates persistent publishing to the
 managed supervisor, so renderer/API HMR alone does not exercise this code. The
 required gate is coordinated local supervisor replacement, then an authenticated
-`https://app.aglit.dev/` scroll→click→type check with matched dispatch timestamps,
+`https://console.aglit.app/` scroll→click→type check with matched dispatch timestamps,
 fresh visual proof, and verification of bounded pending requests under a busy
 runtime. The user removed the blanket physical-iPhone testing requirement on September 8.
 The real local product input gate remains applicable. No production deployment or restart was performed. The owned local

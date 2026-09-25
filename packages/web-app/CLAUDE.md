@@ -5,7 +5,7 @@
 The web-app package contains two separate React frontend applications:
 
 1. **Landing Page (aglit.ai)** - Marketing website on port 5173
-2. **Authenticated App (app.aglit.ai)** - OAuth-protected remote access on port 6173
+2. **Authenticated App (console.aglit.ai)** - OAuth-protected remote access on port 6173
 
 Both share the same codebase but use different entry points and Vite configurations.
 
@@ -19,15 +19,15 @@ Both share the same codebase but use different entry points and Vite configurati
 - This allows credential theft and unauthorized access to other users' accounts
 
 **Correct Architecture:**
-- OAuth cookies MUST be set ONLY on `app.aglit.ai` domain (never on `aglit.ai`)
+- OAuth cookies MUST be set ONLY on `console.aglit.ai` domain (never on `aglit.ai`)
 - Landing page (`aglit.ai`) remains public and unauthenticated
-- Authenticated app (`app.aglit.ai`) uses OAuth-protected proxy endpoints
+- Authenticated app (`console.aglit.ai`) uses OAuth-protected proxy endpoints
 - Cloudflare Worker validates OAuth token and proxies to user's desktop tunnel via KV lookup
 
 **Implementation:**
-- OAuth flow happens at `app.aglit.ai`
+- OAuth flow happens at `console.aglit.ai`
 - Worker endpoints: `/api/users/agents-proxy` and `/api/users/chats-proxy`
-- Worker validates OAuth session cookies (scoped to `app.aglit.ai`)
+- Worker validates OAuth session cookies (scoped to `console.aglit.ai`)
 - Worker looks up user's tunnel URL from KV storage (`user-tunnel:{userId}`)
 - Worker proxies request to user's desktop at `{tunnelUrl}/remote-access/user/api/agents` or `{tunnelUrl}/remote-access/user/api/chats`
 
@@ -331,7 +331,7 @@ pnpm run preview:web
 
 ### Port Configuration
 - **Frontend**: http://localhost:5173 (Vite) - aglit.ai landing page
-- **App Frontend**: http://localhost:6173 (Vite) - app.aglit.ai authenticated app
+- **App Frontend**: http://localhost:6173 (Vite) - console.aglit.ai authenticated app
 - **Backend**: http://localhost:8081 (API backend)
 
 ### Persistent Development Environment

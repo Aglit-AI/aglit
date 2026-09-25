@@ -58,7 +58,7 @@ the development runtime. Production-reserved ports 49117–49119 are rejected.
 
 ```mermaid
 flowchart LR
-  Browser[Chrome: https://app.aglit.dev] --> Hosts[Windows hosts: 127.0.0.1]
+  Browser[Chrome: https://console.aglit.app] --> Hosts[Windows hosts: 127.0.0.1]
   Hosts --> Forward[IP Helper loopback 443]
   Forward --> Proxy[Local TLS host proxy 8788]
   Proxy --> Worker[Local hosted workers 8787 / 8789]
@@ -68,16 +68,19 @@ flowchart LR
   Proxy --> Shared[Shared renderer Vite 5174]
 ```
 
-Open only `https://app.aglit.dev/` for product validation and sign in with the configured Google
+Open only `https://console.aglit.app/` for product validation and sign in with the configured Google
 account. This setup does not bypass authentication or use renderer origins as product URLs.
+The app and device endpoints are the env values `AGLIT_APP_ORIGIN` and
+`AGLIT_DEVICE_API_ORIGIN` (`https://{deviceId}-api.aglit.app` locally,
+`https://{deviceId}-api.aglit.ai` in production). Code does not insert an `api-dev` hostname.
 Windows hosts entries cover the fixed names in the setup script; they do **not** implement
 wildcard DNS for arbitrary workspace/device subdomains. Use canonical scoped app routes rather
-than assuming every `*.aglit.dev` name resolves locally.
+than assuming every `*.aglit.app` name resolves locally.
 
 Recovery:
 
 - If Chrome reaches a public host, rerun setup and check for a conflicting hosts entry or DNS
-  policy. The setup flushes Windows DNS and requires app.aglit.dev to resolve only to loopback.
+  policy. The setup flushes Windows DNS and requires console.aglit.app to resolve only to loopback.
 - If TLS is rejected, rerun setup as the same user and inspect the local CA trust prompt. Never
   disable certificate checking or copy another machine's CA private key.
 - If port 443 is absent, rerun elevated setup to check the existing portproxy and start IP Helper.

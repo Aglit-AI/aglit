@@ -36,7 +36,7 @@ Metro/dev-client runs. Physical-device testing uses the same public API/device-a
 path as production instead of silently calling localhost runtime routes.
 
 - `.env.development` - Local development support values; API endpoints are overridden to production-shaped defaults unless explicitly requested
-- `.env.production` - Production builds (points to `app.aglit.ai`)
+- `.env.production` - Production builds (points to `console.aglit.ai`)
 
 ```bash
 # Development mode (Metro/dev client, production-shaped API/device-api endpoints)

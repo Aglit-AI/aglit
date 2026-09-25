@@ -413,7 +413,7 @@ SFU source record. A warm publisher does not publish its tracks again, so discov
 only on the original track-registration event. Stale provider tracks still use the existing
 invalidation and publisher-restart path.
 
-Local product verification (2026-09-08): the existing scoped chat at `app.aglit.dev` showed
+Local product verification (2026-09-08): the existing scoped chat at `console.aglit.app` showed
 Desktop and Files side by side in the thumbnail row at a constrained split width, with zero
 primary stream surfaces mounted. Clicking Desktop mounted one fullscreen primary surface;
 Exit live stream restored the thumbnail row and zero primary surfaces. The thumbnail showed
@@ -528,7 +528,7 @@ checks that the reservation lives within the desktop media query.
 Physical Android diagnosis verified the exact rule correction on the same live
 production stream (stage 32→411 CSS pixels, right inset→0, decoded frames kept
 advancing). This in-page diagnostic is not deployed-source proof. Canonical
-app.aglit.dev source validation uses the original Mike AGLI-13 in an owned
+console.aglit.app source validation uses the original Mike AGLI-13 in an owned
 488px browser window; the source-layout gate passes (488px stage, right inset zero)
 and its focused desktop regression passes. Local remote publisher discovery still
 returns publisher_not_ready, so local video decoding is a separate open gate.
