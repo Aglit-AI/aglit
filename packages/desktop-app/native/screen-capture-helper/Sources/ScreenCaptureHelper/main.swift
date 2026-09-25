@@ -2246,8 +2246,12 @@ final class ScreenCaptureHelper {
         }
         let start = CFAbsoluteTimeGetCurrent()
         // Use excludingDesktopWindows(true) for faster enumeration - skips desktop wallpaper windows
-        // onScreenWindowsOnly: false to include minimized windows we may need to capture
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        // onScreenWindowsOnly: false to include minimized windows we may need to capture.
+        // ScreenCaptureKit content enumeration must start on the main thread. Off the main
+        // thread this call never returns while another stream is already capturing.
+        let content = try await Task { @MainActor in
+            try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        }.value
         cachedContent = content
         contentCacheTime = Date()
         sckLogSlow("SCShareableContent.excludingDesktopWindows", start: start, thresholdMs: 750)
@@ -2475,7 +2479,9 @@ final class ScreenCaptureHelper {
         try stream.addStreamOutput(collector, type: .screen, sampleHandlerQueue: DispatchQueue.global())
         let frameTask = Task { try await collector.awaitFirstFrame() }
         let startCaptureAt = CFAbsoluteTimeGetCurrent()
-        try await stream.startCapture()
+        try await Task { @MainActor in
+            try await stream.startCapture()
+        }.value
         sckLogSlow("SCStream.startCapture", start: startCaptureAt, thresholdMs: 300)
 
         do {
@@ -2522,7 +2528,9 @@ final class ScreenCaptureHelper {
         let stream = SCStream(filter: filterResult.filter, configuration: configuration, delegate: nil)
         try stream.addStreamOutput(collector, type: .screen, sampleHandlerQueue: DispatchQueue.global())
         let startCaptureAt = CFAbsoluteTimeGetCurrent()
-        try await stream.startCapture()
+        try await Task { @MainActor in
+            try await stream.startCapture()
+        }.value
         sckLogSlow("SCStream.startCapture (stream session)", start: startCaptureAt, thresholdMs: 300)
         sckLogSlow("Create stream session", start: start, thresholdMs: 1000)
         return StreamSession(key: key, target: command.target, stream: stream, collector: collector, initialWindowStatus: filterResult.windowStatus)
@@ -2736,7 +2744,7 @@ final class ScreenCaptureHelper {
 
 @main
 struct ScreenCaptureHelperMain {
-    static func main() async {
+    static func main() {
         if #available(macOS 13.0, *) {
             if CommandLine.arguments.contains("--check-accessibility") {
                 let trusted = AXIsProcessTrusted()
@@ -2744,14 +2752,14 @@ struct ScreenCaptureHelperMain {
                 exit(trusted ? 0 : 2)
             }
 
+            // ScreenCaptureKit work is queued onto this thread. The stdin loop must not
+            // run here, or a capture can never start while another stream is open.
             _ = NSApplication.shared
             NSApp?.setActivationPolicy(.prohibited)
             let helper = ScreenCaptureHelper()
             let parentPid = getppid()
             sckLog("Helper starting (pid=\(ProcessInfo.processInfo.processIdentifier), parent=\(parentPid))", force: true)
 
-            // Monitor parent process — exit immediately if the parent dies so we don't
-            // become an orphan that keeps the macOS screen-recording indicator active.
             let parentSource = DispatchSource.makeProcessSource(identifier: parentPid, eventMask: .exit, queue: .global())
             parentSource.setEventHandler {
                 sckLog("Parent process \(parentPid) exited — shutting down", force: true)
@@ -2760,7 +2768,15 @@ struct ScreenCaptureHelperMain {
             parentSource.resume()
 
             helper.writeReady()
-            await helper.run()
+            DispatchQueue.global(qos: .userInitiated).async {
+                Task {
+                    await helper.run()
+                    DispatchQueue.main.async {
+                        CFRunLoopStop(CFRunLoopGetMain())
+                    }
+                }
+            }
+            CFRunLoopRun()
         } else {
             let errorMessage = "ScreenCaptureKit requires macOS 13 or newer."
             FileHandle.standardError.write("\(errorMessage)\n".data(using: .utf8)!)
