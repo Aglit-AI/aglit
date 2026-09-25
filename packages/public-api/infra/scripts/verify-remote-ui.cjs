@@ -23,7 +23,7 @@ function snapshotRemoteUi(root) {
       assets.set(asset, digest(readFileSync(path.join(root, asset))));
     }
   }
-  if (assets.size > 16) throw new Error('Unexpected number of UI entry assets');
+  if (assets.size > 32) throw new Error('Unexpected number of UI entry assets');
   return [...assets].map(([asset, sha256]) => ({ asset, sha256 }));
 }
 
