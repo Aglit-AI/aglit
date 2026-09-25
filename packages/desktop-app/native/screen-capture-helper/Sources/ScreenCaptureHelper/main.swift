@@ -2479,9 +2479,7 @@ final class ScreenCaptureHelper {
         try stream.addStreamOutput(collector, type: .screen, sampleHandlerQueue: DispatchQueue.global())
         let frameTask = Task { try await collector.awaitFirstFrame() }
         let startCaptureAt = CFAbsoluteTimeGetCurrent()
-        try await Task { @MainActor in
-            try await stream.startCapture()
-        }.value
+        try await startStreamCapture(stream, timeoutMs: timeoutMs)
         sckLogSlow("SCStream.startCapture", start: startCaptureAt, thresholdMs: 300)
 
         do {
@@ -2500,6 +2498,25 @@ final class ScreenCaptureHelper {
             frameTask.cancel()
             try? await stream.stopCapture()
             throw error
+        }
+    }
+
+    /// `startCapture` can sit forever while another stream is open. Exit this
+    /// helper so the parent runtime stays up and can start a new helper.
+    private func startStreamCapture(_ stream: SCStream, timeoutMs: Int) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in
+                try await stream.startCapture()
+            }
+            group.addTask {
+                let nanos = UInt64(max(timeoutMs, 1)) * 1_000_000
+                try await Task.sleep(nanoseconds: nanos)
+                let message = "SCStream.startCapture timed out after \(timeoutMs)ms\n"
+                FileHandle.standardError.write(Data(message.utf8))
+                exit(75)
+            }
+            defer { group.cancelAll() }
+            try await group.next()
         }
     }
 
@@ -2528,9 +2545,7 @@ final class ScreenCaptureHelper {
         let stream = SCStream(filter: filterResult.filter, configuration: configuration, delegate: nil)
         try stream.addStreamOutput(collector, type: .screen, sampleHandlerQueue: DispatchQueue.global())
         let startCaptureAt = CFAbsoluteTimeGetCurrent()
-        try await Task { @MainActor in
-            try await stream.startCapture()
-        }.value
+        try await startStreamCapture(stream, timeoutMs: 8_000)
         sckLogSlow("SCStream.startCapture (stream session)", start: startCaptureAt, thresholdMs: 300)
         sckLogSlow("Create stream session", start: start, thresholdMs: 1000)
         return StreamSession(key: key, target: command.target, stream: stream, collector: collector, initialWindowStatus: filterResult.windowStatus)
