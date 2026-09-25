@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * Privileged TCP forwarder so local browsers can use https://app.aglit.dev
+ * Privileged TCP forwarder so local browsers can use https://console.aglit.app
  * without a port. Listens on 127.0.0.1:443 and ::1:443, then forwards to
  * the unprivileged HTTPS subdomain proxy on 127.0.0.1:8788.
  */
@@ -33,9 +33,7 @@ function listen(host) {
     process.exit(1);
   });
   server.listen(LISTEN_PORT, host, () => {
-    console.log(
-      `[aglit-dev-443] ${host}:${LISTEN_PORT} -> ${UPSTREAM_HOST}:${UPSTREAM_PORT}`
-    );
+    console.log(`[aglit-dev-443] ${host}:${LISTEN_PORT} -> ${UPSTREAM_HOST}:${UPSTREAM_PORT}`);
   });
 }
 

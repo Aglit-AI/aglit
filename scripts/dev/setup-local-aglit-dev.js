@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * One-time local machine setup for https://app.aglit.dev/ local development (`agile.dev` is not an Aglit hostname).
+ * One-time local machine setup for https://console.aglit.app/ local development (`agile.dev` is not an Aglit hostname).
  *
  * This script:
  *   1. Installs mkcert (and nss) via Homebrew when needed
@@ -24,12 +24,16 @@ const HOSTS_MARKER_BEGIN = '# BEGIN aglit.test local-dev';
 const HOSTS_MARKER_END = '# END aglit.test local-dev';
 const HOSTS_NAMES = [
   'aglit.test',
-  'app.aglit.test',
+  'console.aglit.test',
   'www.aglit.test',
-  'aglit.dev',
-  'app.aglit.dev',
-  'www.aglit.dev',
+  'aglit.app',
+  'console.aglit.app',
+  'www.aglit.app',
   'app.localhost',
+  // aglit.dev is registered outside this Cloudflare account. Keep it on loopback.
+  'aglit.dev',
+  'console.aglit.dev',
+  'www.aglit.dev',
 ];
 const LOCAL_DNS_BIND_ADDRESS = '10.0.0.1';
 const DNSMASQ_CONF_SNIPPET = [
@@ -37,6 +41,7 @@ const DNSMASQ_CONF_SNIPPET = [
   `listen-address=${LOCAL_DNS_BIND_ADDRESS}`,
   'bind-interfaces',
   'address=/aglit.test/127.0.0.1',
+  'address=/aglit.app/127.0.0.1',
   'address=/aglit.dev/127.0.0.1',
   '',
 ].join('\n');
@@ -172,10 +177,10 @@ function ensureHostsRecords() {
     }
   }
   if (next === current) {
-    console.log(`Hosts already contain aglit.dev local-dev records: ${hostsPath}`);
+    console.log(`Hosts already contain aglit.app local-dev records: ${hostsPath}`);
     return;
   }
-  console.log(`Updating ${hostsPath} with aglit.dev local-dev records...`);
+  console.log(`Updating ${hostsPath} with aglit.app local-dev records...`);
   if (process.platform === 'win32') {
     fs.writeFileSync(hostsPath, next, 'utf8');
   } else {
@@ -252,6 +257,7 @@ function ensureDnsmasqWildcard() {
   }
 
   sudoWriteFile('/etc/resolver/aglit.test', RESOLVER_CONTENTS);
+  sudoWriteFile('/etc/resolver/aglit.app', RESOLVER_CONTENTS);
   sudoWriteFile('/etc/resolver/aglit.dev', RESOLVER_CONTENTS);
   console.log('✓ /etc/resolver/aglit.test now sends *.aglit.test queries to local dnsmasq');
 }
@@ -385,11 +391,11 @@ function ensureHttpsPortForwarder() {
     'system',
     '/Library/LaunchDaemons/com.aglit.local-dev-https.plist',
   ]);
-  console.log('✓ https://app.aglit.dev now forwards to the local 8788 proxy');
+  console.log('✓ https://console.aglit.app now forwards to the local 8788 proxy');
 }
 
 function verifyResolution() {
-  const names = ['app.aglit.dev', 'aglit.dev', 'anthropic.aglit.dev'];
+  const names = ['console.aglit.app', 'aglit.app', 'anthropic.aglit.app'];
   run('sudo', ['killall', '-HUP', 'mDNSResponder']);
   for (const name of names) {
     const result = run('python3', [
@@ -426,21 +432,21 @@ async function main() {
     throw new Error('Automated local DNS/TLS setup supports macOS and Windows.');
   }
 
-  console.log('Setting up this device for https://app.aglit.dev local development');
+  console.log('Setting up this device for https://console.aglit.app local development');
   ensureCertificates();
   ensureHostsRecords();
   if (process.platform === 'darwin') ensureDnsmasqWildcard();
   ensureHttpsPortForwarder();
   if (process.platform === 'win32') {
     mustRun('ipconfig.exe', ['/flushdns']);
-    const addresses = await require('dns').promises.lookup('app.aglit.dev', { all: true });
+    const addresses = await require('dns').promises.lookup('console.aglit.app', { all: true });
     if (!addresses.length || addresses.some(address => address.address !== '127.0.0.1')) {
       throw new Error(
-        'app.aglit.dev does not resolve exclusively to loopback. Check conflicting hosts entries or DNS policy.'
+        'console.aglit.app does not resolve exclusively to loopback. Check conflicting hosts entries or DNS policy.'
       );
     }
-    console.log('app.aglit.dev resolves to 127.0.0.1');
-    console.log('Local app origin: https://app.aglit.dev/');
+    console.log('console.aglit.app resolves to 127.0.0.1');
+    console.log('Local app origin: https://console.aglit.app/');
     console.log('Windows hosts entries are exact names, not wildcard DNS.');
     return;
   }
@@ -448,9 +454,9 @@ async function main() {
   run('sudo', ['killall', '-HUP', 'mDNSResponder']);
   verifyResolution();
   console.log('');
-  console.log('Local app origin: https://app.aglit.dev');
-  console.log('Vanity workspaces: https://<workspace>.aglit.dev');
-  console.log('Device APIs: https://<deviceId>-api.aglit.dev');
+  console.log('Local app origin: https://console.aglit.app');
+  console.log('Vanity workspaces: https://<workspace>.aglit.app');
+  console.log('Device APIs: https://<deviceId>-api.aglit.app');
 }
 
 main().catch(error => {

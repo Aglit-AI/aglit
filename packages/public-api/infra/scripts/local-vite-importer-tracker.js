@@ -13,7 +13,7 @@ class LocalViteImporterTracker {
       return null;
     }
     try {
-      const url = new URL(urlLike, 'https://app.aglit.dev');
+      const url = new URL(urlLike, 'https://console.aglit.app');
       return url.pathname || '/';
     } catch {
       return null;

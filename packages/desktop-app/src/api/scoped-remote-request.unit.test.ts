@@ -28,7 +28,7 @@ it('authenticates and decrypts proof bytes on the explicit device and preserves 
   const oldFetch = global.fetch;
   const oldWindow = (global as any).window;
   const oldCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
-  (global as any).window = { location: { origin: 'https://app.aglit.dev' } };
+  (global as any).window = { location: { origin: 'https://console.aglit.app' } };
   Object.defineProperty(globalThis, 'crypto', {
     configurable: true,
     value: {

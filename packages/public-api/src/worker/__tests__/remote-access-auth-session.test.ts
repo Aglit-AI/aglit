@@ -9,11 +9,9 @@ describe('remote access session cookie normalization', () => {
     expect(
       rewriteRemoteSessionSetCookie(
         'aglit_remote_session=abc123; Domain=tunnel.example.com; Path=/; HttpOnly; SameSite=Lax',
-        'https://app.aglit.ai/remote-access/user/api/chats/active'
+        'https://console.aglit.ai/remote-access/user/api/chats/active'
       )
-    ).toBe(
-      'aglit_remote_session=abc123; HttpOnly; Path=/remote-access; SameSite=Strict; Secure'
-    );
+    ).toBe('aglit_remote_session=abc123; HttpOnly; Path=/remote-access; SameSite=Strict; Secure');
   });
 
   it('splits collapsed cookies without splitting an Expires timestamp', () => {
@@ -35,7 +33,7 @@ describe('remote access session cookie normalization', () => {
 
     normalizeRemoteSessionResponseCookies(
       headers,
-      'https://app.aglit.ai/remote-access/user/api/chats/active'
+      'https://console.aglit.ai/remote-access/user/api/chats/active'
     );
 
     const normalized = headers.get('set-cookie') ?? '';

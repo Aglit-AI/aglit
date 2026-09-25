@@ -27,7 +27,7 @@ const resolvePublicApiProxyTarget = (): string => {
     .toLowerCase();
 
   if (targetMode === 'production' || targetMode === 'prod' || targetMode === 'remote') {
-    return 'https://app.aglit.ai';
+    return 'https://console.aglit.ai';
   }
 
   return `http://localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`;

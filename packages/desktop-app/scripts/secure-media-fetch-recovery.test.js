@@ -32,7 +32,7 @@ function loadMedia(firstStatus, browserWindow, conversation) {
     {
       API_CONFIG: {},
       REMOTE_API_PREFIX: '/remote-access/user/api',
-      getApiUrl: x => 'https://app.aglit.ai' + x,
+      getApiUrl: x => 'https://console.aglit.ai' + x,
       getRemoteUserAuthHeaders: () => ({}),
       isRemoteUserChat: () => true,
       ensureRemoteAgentContext: x => x,
@@ -74,7 +74,11 @@ function loadMedia(firstStatus, browserWindow, conversation) {
           pageBasePath: '/remote-access/user',
         }),
       };
-    if (id.includes('sessionRequestScope')) return {readSessionRequestBinding:()=>conversation ? {...conversation.sessionContext,agentId:conversation.agentId} : null};
+    if (id.includes('sessionRequestScope'))
+      return {
+        readSessionRequestBinding: () =>
+          conversation ? { ...conversation.sessionContext, agentId: conversation.agentId } : null,
+      };
     if (id.includes('sessionConversationStore'))
       return {
         useSessionConversationStore: {
@@ -108,7 +112,7 @@ function loadMedia(firstStatus, browserWindow, conversation) {
     Blob,
     FileReader: Reader,
     window: browserWindow ?? {
-      location: { origin: 'https://app.aglit.ai', pathname: '/employees/mike/chats/session' },
+      location: { origin: 'https://console.aglit.ai', pathname: '/employees/mike/chats/session' },
     },
     setTimeout,
     clearTimeout,
@@ -160,7 +164,7 @@ test('a failed proof displays an error and recovers through the viewer retry but
   const React = require('react');
   const { createRoot } = require('react-dom/client');
   const dom = new JSDOM('<div id="root"></div>', {
-    url: 'https://app.aglit.ai/employees/mike/chats/session',
+    url: 'https://console.aglit.ai/employees/mike/chats/session',
   });
   const previousWindow = global.window;
   const previousDocument = global.document;
@@ -206,7 +210,7 @@ test('changing proof source cannot retain another file as its fallback', async (
   const React = require('react');
   const { createRoot } = require('react-dom/client');
   const dom = new JSDOM('<div id="root"></div>', {
-    url: 'https://app.aglit.ai/employees/mike/chats/session',
+    url: 'https://console.aglit.ai/employees/mike/chats/session',
   });
   const previousWindow = global.window;
   const previousDocument = global.document;

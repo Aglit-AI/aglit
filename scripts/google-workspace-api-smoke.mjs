@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
 import fs from 'fs';
+import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
-import { createRequire } from 'module';
 
-const MANAGEMENT_API_BASE = 'https://app.aglit.ai/api/users';
+const MANAGEMENT_API_BASE = 'https://console.aglit.ai/api/users';
 const OAUTH_BASE_CANDIDATES = [
   process.env.AGLIT_OAUTH_BASE_URL,
   'http://localhost:49217',
@@ -20,9 +20,12 @@ const REQUIRED_WORKSPACE_SCOPES = [
 ];
 const API_ENABLEMENT_LINKS = {
   docs: 'https://console.developers.google.com/apis/api/docs.googleapis.com/overview?project=457287340016',
-  sheets: 'https://console.developers.google.com/apis/api/sheets.googleapis.com/overview?project=457287340016',
-  slides: 'https://console.developers.google.com/apis/api/slides.googleapis.com/overview?project=457287340016',
-  drive: 'https://console.developers.google.com/apis/api/drive.googleapis.com/overview?project=457287340016',
+  sheets:
+    'https://console.developers.google.com/apis/api/sheets.googleapis.com/overview?project=457287340016',
+  slides:
+    'https://console.developers.google.com/apis/api/slides.googleapis.com/overview?project=457287340016',
+  drive:
+    'https://console.developers.google.com/apis/api/drive.googleapis.com/overview?project=457287340016',
   adminApiControls: 'https://admin.google.com/ac/owl/domainwidedelegation',
 };
 
@@ -113,9 +116,7 @@ function normalizeParsedResult(parsed) {
 function parseToolResultJson(result) {
   const rawContent = result?.rawResult?.content?.[0];
   const textToParse =
-    rawContent?.type === 'text' && rawContent?.text
-      ? rawContent.text
-      : (result?.response ?? '');
+    rawContent?.type === 'text' && rawContent?.text ? rawContent.text : (result?.response ?? '');
   const parsed = normalizeParsedResult(textToParse);
   if (typeof parsed === 'string') {
     try {
@@ -128,8 +129,7 @@ function parseToolResultJson(result) {
 }
 
 function unwrapToolResult(parsed) {
-  const value =
-    parsed && typeof parsed === 'object' ? (parsed?.result ?? parsed) : parsed;
+  const value = parsed && typeof parsed === 'object' ? (parsed?.result ?? parsed) : parsed;
   return normalizeParsedResult(value);
 }
 
@@ -169,8 +169,7 @@ function configureLocalSdkEnv() {
     );
   }
   process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC || '1';
-  process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK =
-    process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '1';
+  process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '1';
 }
 
 function loadSdkModule() {
@@ -246,16 +245,15 @@ async function executeLocalTool(toolName, args) {
 }
 
 async function navigateWithP1Browser(url) {
-  const result = await executeLocalTool('p1_browser',
-    {
-      action: 'navigate',
-      url,
-      openInBackground: false,
-      background: false,
-      active: true,
-      reason: 'Open Google Workspace resource for visible live edit stream',
-      timeout: BROWSER_TIMEOUT_MS,
-    });
+  const result = await executeLocalTool('p1_browser', {
+    action: 'navigate',
+    url,
+    openInBackground: false,
+    background: false,
+    active: true,
+    reason: 'Open Google Workspace resource for visible live edit stream',
+    timeout: BROWSER_TIMEOUT_MS,
+  });
   if (!result?.success) {
     return {
       opened: false,
@@ -267,27 +265,24 @@ async function navigateWithP1Browser(url) {
   const parsed = unwrapToolResult(parseToolResultJson(result));
   const parsedResult = parsed && typeof parsed?.result === 'object' ? parsed.result : {};
   const parsedMeta = parsed && typeof parsed?._meta === 'object' ? parsed._meta : {};
-  const rawMeta = result?.rawResult?._meta && typeof result.rawResult._meta === 'object'
-    ? result.rawResult._meta
-    : {};
+  const rawMeta =
+    result?.rawResult?._meta && typeof result.rawResult._meta === 'object'
+      ? result.rawResult._meta
+      : {};
   return {
     opened: true,
     error: '',
     tabId: String(
       parsed?.tabId ||
-      parsed?.targetTabId ||
-      parsedResult?.tabId ||
-      parsedResult?.targetTabId ||
-      parsedMeta?.tabId ||
-      rawMeta?.tabId ||
-      ''
+        parsed?.targetTabId ||
+        parsedResult?.tabId ||
+        parsedResult?.targetTabId ||
+        parsedMeta?.tabId ||
+        rawMeta?.tabId ||
+        ''
     ),
     windowId: String(
-      parsed?.windowId ||
-      parsedResult?.windowId ||
-      parsedMeta?.windowId ||
-      rawMeta?.windowId ||
-      ''
+      parsed?.windowId || parsedResult?.windowId || parsedMeta?.windowId || rawMeta?.windowId || ''
     ),
   };
 }
@@ -577,8 +572,7 @@ async function getSheetCellState(accessToken, spreadsheetId, rangeA1) {
       errorMessage: '',
     };
   }
-  const cell =
-    response?.payload?.sheets?.[0]?.data?.[0]?.rowData?.[0]?.values?.[0] || {};
+  const cell = response?.payload?.sheets?.[0]?.data?.[0]?.rowData?.[0]?.values?.[0] || {};
   const errorValue = cell?.effectiveValue?.errorValue || null;
   return {
     ok: true,
@@ -653,7 +647,8 @@ function buildImageFormulaUrlCandidates(fileId, uploadedMeta = {}, fallbackUrl =
 }
 
 function deriveAccessBlockHints(summary) {
-  const tests = summary?.tests && typeof summary.tests === 'object' ? Object.values(summary.tests) : [];
+  const tests =
+    summary?.tests && typeof summary.tests === 'object' ? Object.values(summary.tests) : [];
   const failedDetails = tests
     .filter(test => test && typeof test === 'object')
     .map(test => String(test.error || ''))
@@ -856,9 +851,14 @@ async function run() {
 
   try {
     const prdTitle = `Aglit PRD E2E ${nowTag}`;
-    const createDoc = await googleRequest(accessToken, 'POST', 'https://docs.googleapis.com/v1/documents', {
-      title: prdTitle,
-    });
+    const createDoc = await googleRequest(
+      accessToken,
+      'POST',
+      'https://docs.googleapis.com/v1/documents',
+      {
+        title: prdTitle,
+      }
+    );
 
     if (!createDoc.ok) {
       recordResult('docs_prd_formatting', 'failed', {
@@ -938,7 +938,8 @@ async function run() {
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(docId)}/export?mimeType=${encodeURIComponent('application/vnd.openxmlformats-officedocument.wordprocessingml.document')}`
       );
 
-      const passed = updateDoc.ok && readDoc.ok && bodyVerified && headingBoldVerified && exportDoc.ok;
+      const passed =
+        updateDoc.ok && readDoc.ok && bodyVerified && headingBoldVerified && exportDoc.ok;
       recordResult('docs_prd_formatting', passed ? 'passed' : 'partial', {
         docId,
         docUrl,
@@ -1043,7 +1044,8 @@ async function run() {
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(spreadsheetId)}/export?mimeType=${encodeURIComponent('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')}`
       );
 
-      let imageSourceUrl = 'https://www.gstatic.com/images/branding/googlelogo/1x/googlelogo_color_272x92dp.png';
+      let imageSourceUrl =
+        'https://www.gstatic.com/images/branding/googlelogo/1x/googlelogo_color_272x92dp.png';
       let imageFileId = '';
       let imageUploadError = '';
       let imagePermissionOk = false;
@@ -1058,15 +1060,21 @@ async function run() {
       let imageUrlCandidates = [imageSourceUrl];
       let imageFormulaAttemptResults = [];
       let selectedImageUrl = '';
-      sheetExternalUrlAccess = await enableSheetExternalUrlAccess(accessToken, spreadsheetId).catch(error => ({
-        ok: false,
-        status: 0,
-        verifyStatus: 0,
-        allowed: false,
-        error: String(error),
-      }));
+      sheetExternalUrlAccess = await enableSheetExternalUrlAccess(accessToken, spreadsheetId).catch(
+        error => ({
+          ok: false,
+          status: 0,
+          verifyStatus: 0,
+          allowed: false,
+          error: String(error),
+        })
+      );
       if (SHEET_IMAGE_PATH) {
-        const uploadedImage = await uploadLocalImageForSheet(accessToken, SHEET_IMAGE_PATH, summary);
+        const uploadedImage = await uploadLocalImageForSheet(
+          accessToken,
+          SHEET_IMAGE_PATH,
+          summary
+        );
         if (uploadedImage.success) {
           imageSourceUrl = uploadedImage.publicUrl;
           imageFileId = uploadedImage.fileId;
@@ -1201,7 +1209,12 @@ async function run() {
         `https://slides.googleapis.com/v1/presentations/${encodeURIComponent(presentationId)}:batchUpdate`,
         {
           requests: [
-            { createSlide: { objectId: slideId, slideLayoutReference: { predefinedLayout: 'BLANK' } } },
+            {
+              createSlide: {
+                objectId: slideId,
+                slideLayoutReference: { predefinedLayout: 'BLANK' },
+              },
+            },
             {
               createShape: {
                 objectId: shapeId,

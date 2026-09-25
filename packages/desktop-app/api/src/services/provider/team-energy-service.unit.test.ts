@@ -1,12 +1,11 @@
 import { describe, expect, it } from '@jest/globals';
 
-
 import { normalizeTeamEnergyStatus, resolveTeamEnergyStatusUrl } from './team-energy-service';
 
 describe('team-energy-service', () => {
   it('resolves status beside the versioned public model proxy path', () => {
-    expect(resolveTeamEnergyStatusUrl('https://app.aglit.ai/api/models/v1')).toBe(
-      'https://app.aglit.ai/api/models/status'
+    expect(resolveTeamEnergyStatusUrl('https://console.aglit.ai/api/models/v1')).toBe(
+      'https://console.aglit.ai/api/models/status'
     );
   });
 

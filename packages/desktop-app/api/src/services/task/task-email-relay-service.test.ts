@@ -285,7 +285,7 @@ describe('TaskEmailRelayService', () => {
         examplePhrases: ['Pull the latest dashboard numbers'],
         workspaceLink: 'https://openai.aglit.ai/remote-access?workspaceId=openai',
         auditLink: {
-          url: 'https://app.aglit.ai/agents/aglit-agle-agent/chats/session-1?audit=1',
+          url: 'https://console.aglit.ai/agents/aglit-agle-agent/chats/session-1?audit=1',
           expiresAt: '2026-04-27T00:00:00.000Z',
           recipientEmail: 'alex@example.com',
           sessionId: 'session-1',
@@ -312,13 +312,13 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('In-Reply-To: <message-1@example.com>');
     expect(rawMime).toContain('References: <parent@example.com> <message-1@example.com>');
     expect(rawMime).toContain(
-      'https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
+      'https://console.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
     );
     expect(rawMime).toContain('Audit');
-    expect(rawMime).toContain('https://app.aglit.ai/mobile/open?target=');
+    expect(rawMime).toContain('https://console.aglit.ai/mobile/open?target=');
     expect(rawMime).toContain('View Workspace');
     expect(rawMime).toContain(
-      'https://app.aglit.ai/agents/aglit-agle-agent/chats/session-1?audit=1'
+      'https://console.aglit.ai/agents/aglit-agle-agent/chats/session-1?audit=1'
     );
     expect(rawMime).toContain('loginToken=login-token-1');
     expect(rawMime).not.toContain('target=aglit-ai%3A%2F%2Fsession%2Faglit-agle-agent%2Fsession-1');
@@ -352,7 +352,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('class="email-card-inner"');
     expect(
       rawMime.indexOf(
-        'https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
+        'https://console.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
       )
     ).toBeLessThan(rawMime.indexOf('class="email-content"'));
     expect(rawMime.indexOf('Try asking next')).toBeGreaterThan(rawMime.indexOf('View Workspace'));
@@ -491,10 +491,10 @@ describe('TaskEmailRelayService', () => {
     const rawMime = decodeBase64Url(body.raw);
     expect(rawMime).toContain('Content-Type: multipart/alternative;');
     expect(rawMime).toContain(
-      'src="https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png"'
+      'src="https://console.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png"'
     );
     expect(rawMime).not.toContain('Content-ID: <aglit-logo-icon>');
-    expect(rawMime).not.toContain('https://app.aglit.ai/logo-icon-white.png');
+    expect(rawMime).not.toContain('https://console.aglit.ai/logo-icon-white.png');
     expect(rawMime).toContain('alt="Myra"');
   });
 
@@ -683,7 +683,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).not.toMatch(/^Reply-To:/m);
     expect(rawMime).not.toContain('From: "Demo Aglit" <allen@aglit.ai>');
     expect(rawMime).toContain(
-      'https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
+      'https://console.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
     );
   });
 
@@ -2880,7 +2880,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('Audit');
     expect(rawMime).toContain('https://example.com/chats?sessionId=session-audit-1');
     expect(rawMime).toContain('loginToken=login-token');
-    expect(rawMime).not.toContain('href="https://app.aglit.ai/mobile/open?target=');
+    expect(rawMime).not.toContain('href="https://console.aglit.ai/mobile/open?target=');
     expect(rawMime).not.toContain('target=aglit-ai%3A%2F%2Fsession%2Fagent-audit-1');
     expect(rawMime).not.toContain('Open in Mobile App');
     expect(rawMime).not.toContain('Attached files');
@@ -2895,7 +2895,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('&quot;Show me the same data as a Google Sheet&quot;');
     expect(rawMime).toContain('mailto:ops@example.com?subject=Attachment+test');
     expect(rawMime).toContain(
-      'https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
+      'https://console.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png'
     );
     expect(rawMime).toContain('alt="Assistant"');
     expect((rawMime.match(/class="email-card"/g) ?? []).length).toBe(2);
@@ -3111,7 +3111,7 @@ describe('TaskEmailRelayService', () => {
     );
     expect(auditLink).not.toBeNull();
     expect(auditLink?.url).toContain(
-      'https://app.aglit.ai/agents/agent-audit-fallback/chats/session-audit-fallback-1'
+      'https://console.aglit.ai/agents/agent-audit-fallback/chats/session-audit-fallback-1'
     );
     expect(auditLink?.url).toContain('loginToken=login-token-fallback');
   });
@@ -3233,7 +3233,7 @@ describe('TaskEmailRelayService', () => {
 
     const auditLink = await service.createAuditLink('aglit-agle-agent', 'session-audit-aglit-1');
     expect(auditLink).not.toBeNull();
-    expect(auditLink?.url).toContain('https://app.aglit.ai/employees/');
+    expect(auditLink?.url).toContain('https://console.aglit.ai/employees/');
     expect(auditLink?.url).toContain('/chats/session-audit-aglit-1');
     expect(auditLink?.url).not.toContain('workspaceId=workspace_aglit');
     expect(auditLink?.url).not.toContain('sessionId=session-audit-aglit-1');

@@ -13,7 +13,7 @@
  * 1. Loads environment from .env.development (default) or .env.production (--prod)
  * 2. Starts multiple wrangler dev instances for each worker
  * 3. Assigns different ports to avoid conflicts
- * 4. Runs the worker locally so hosted app.aglit.dev can reach the desktop
+ * 4. Runs the worker locally so hosted console.aglit.app can reach the desktop
  *    remote-access origin. `pnpm run dev` uses the isolated dev runtime on 55218
  *    so publisher wake requests and the hosted viewer share a control plane.
  * 5. Default KV is local. `--prod` uses production KV bindings.
@@ -288,7 +288,15 @@ const LOCAL_OVERRIDES = {
   LOG_LEVEL: process.env.AGLIT_DEV_VERBOSE_LOGS === '1' ? 'debug' : 'warn',
   AGLIT_DEV_WITH_PUBLIC_API: isProdMode ? process.env.AGLIT_DEV_WITH_PUBLIC_API || '0' : '1',
   DOMAIN_NAME: 'aglit.ai',
-  REMOTE_DEMO_DOMAIN_ROOT: process.env.REMOTE_DEMO_DOMAIN_ROOT || 'aglit.dev',
+  REMOTE_DEMO_DOMAIN_ROOT:
+    process.env.REMOTE_DEMO_DOMAIN_ROOT || process.env.AGLIT_LOCAL_DEV_DOMAIN_ROOT || 'aglit.app',
+  AGLIT_DEVICE_API_ORIGIN:
+    process.env.AGLIT_DEVICE_API_ORIGIN ||
+    `https://{deviceId}-api.${process.env.REMOTE_DEMO_DOMAIN_ROOT || process.env.AGLIT_LOCAL_DEV_DOMAIN_ROOT || 'aglit.app'}`,
+  AGLIT_APP_ORIGIN:
+    process.env.AGLIT_APP_ORIGIN ||
+    process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN ||
+    `https://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'console.aglit.app'}`,
   MODEL_WORKER_BASE_URL: process.env.MODEL_WORKER_BASE_URL || 'https://mike.tailnet.ts.net',
   DEV_APP_HOST: `localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
   DEV_ALLOWED_ORIGINS:
@@ -297,10 +305,10 @@ const LOCAL_OVERRIDES = {
       `http://localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
       `http://localhost:${process.env.AGLIT_LOCAL_WEB_VITE_PORT || process.env.VITE_WEB_APP_PORT || '5173'}`,
       `http://localhost:${process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173'}`,
-      `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.aglit.dev'}:${process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173'}`,
-      `https://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.aglit.dev'}`,
-      `https://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.aglit.dev'}:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`,
-      'https://app.aglit.test',
+      `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'console.aglit.app'}:${process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173'}`,
+      `https://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'console.aglit.app'}`,
+      `https://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'console.aglit.app'}:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`,
+      'https://console.aglit.test',
       `http://app.localhost:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`,
       `https://app.localhost:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`,
       'http://localhost:5173',
@@ -321,7 +329,9 @@ const LOCAL_OVERRIDES = {
   DEV_SUBDOMAIN_PROXY_UPSTREAM_ORIGIN: `http://127.0.0.1:${LOCAL_SUBDOMAIN_UPSTREAM_PORT}`,
   DEV_PUBLISHER_CALLBACK_ORIGIN:
     process.env.DEV_PUBLISHER_CALLBACK_ORIGIN ||
-    `https://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.aglit.dev'}`,
+    process.env.AGLIT_APP_ORIGIN ||
+    process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN ||
+    `https://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'console.aglit.app'}`,
   DEV_REMOTE_ACCESS_ORIGIN: LOCAL_REMOTE_ACCESS_ORIGIN,
   DEV_REMOTE_ACCESS_DEVICE_ID: LOCAL_REMOTE_ACCESS_DEVICE_ID,
   DEV_ISOLATED_SQUAD: developmentSquad ? '1' : '0',
@@ -391,14 +401,22 @@ function warnIfEmailDeliveryUnavailable() {
 }
 const STABLE_REMOTE_ACCESS_DIST_DIR = 'remote-access-dist';
 const DEV_REMOTE_ACCESS_DIST_DIR = 'remote-access-dev-dist';
-const DEFAULT_LOCAL_APP_HOST = process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.aglit.dev';
+const DEFAULT_LOCAL_APP_HOST = process.env.AGLIT_LOCAL_APP_HOSTNAME || 'console.aglit.app';
 const LOCAL_APP_PUBLIC_PROTOCOL =
   DEFAULT_LOCAL_APP_HOST.endsWith('.aglit.test') ||
   DEFAULT_LOCAL_APP_HOST === 'aglit.test' ||
-  DEFAULT_LOCAL_APP_HOST.endsWith('.aglit.dev') ||
-  DEFAULT_LOCAL_APP_HOST === 'aglit.dev'
+  DEFAULT_LOCAL_APP_HOST.endsWith('.aglit.app') ||
+  DEFAULT_LOCAL_APP_HOST === 'aglit.app'
     ? 'https'
     : 'http';
+
+function configuredLocalDomainRoot() {
+  return String(
+    process.env.AGLIT_LOCAL_DEV_DOMAIN_ROOT || process.env.REMOTE_DEMO_DOMAIN_ROOT || 'aglit.app'
+  )
+    .trim()
+    .toLowerCase();
+}
 
 function isLoopbackHost(hostname) {
   const normalized = String(hostname || '')
@@ -427,17 +445,34 @@ function resolveLocalProxyForwardedHost(requestHost) {
   return normalizedHost;
 }
 
+function configuredDeviceApiHostSuffix() {
+  const template = String(
+    process.env.AGLIT_DEVICE_API_ORIGIN ||
+      `https://{deviceId}-api.${process.env.REMOTE_DEMO_DOMAIN_ROOT || process.env.AGLIT_LOCAL_DEV_DOMAIN_ROOT || 'aglit.app'}`
+  );
+  const token = '{deviceId}';
+  const host = template
+    .replace(/^https?:\/\//i, '')
+    .split('/')[0]
+    .toLowerCase();
+  const tokenAt = host.indexOf(token);
+  if (tokenAt < 0) {
+    return '';
+  }
+  return host.slice(tokenAt + token.length).replace(/:\d+$/, '');
+}
+
 function isLocalDeviceApiHostname(hostname) {
   const normalized = String(hostname || '')
     .trim()
     .toLowerCase();
+  const configuredSuffix = configuredDeviceApiHostSuffix();
   return (
     normalized.endsWith('-api.localhost') ||
-    normalized.endsWith('-api-dev.localhost') ||
     normalized.endsWith('-api.aglit.test') ||
-    normalized.endsWith('-api-dev.aglit.test') ||
-    normalized.endsWith('-api.aglit.dev') ||
-    normalized.endsWith('-api-dev.aglit.dev')
+    (configuredSuffix.length > 1 &&
+      normalized.endsWith(configuredSuffix) &&
+      normalized.length > configuredSuffix.length)
   );
 }
 
@@ -451,8 +486,8 @@ function isLocalAppProxyHostname(hostname) {
   return (
     normalized === configured ||
     normalized === 'app.localhost' ||
-    normalized === 'app.aglit.test' ||
-    normalized === 'app.aglit.dev'
+    normalized === 'console.aglit.test' ||
+    normalized === `console.${configuredLocalDomainRoot()}`
   );
 }
 
@@ -485,12 +520,12 @@ function isAllowedLocalDeviceApiCorsOrigin(origin) {
       hostname === 'localhost' ||
       hostname === '127.0.0.1' ||
       hostname.endsWith('.localhost') ||
-      hostname === 'app.aglit.ai' ||
+      hostname === 'console.aglit.ai' ||
       hostname.endsWith('.aglit.ai') ||
-      hostname === 'app.aglit.test' ||
+      hostname === 'console.aglit.test' ||
       hostname.endsWith('.aglit.test') ||
-      hostname === 'app.aglit.dev' ||
-      hostname.endsWith('.aglit.dev')
+      hostname === configuredLocalDomainRoot() ||
+      hostname.endsWith(`.${configuredLocalDomainRoot()}`)
     );
   } catch {
     return false;
@@ -785,7 +820,7 @@ function isRemoteSurfaceLoginHandoff(rawUrl) {
     const redirectTo = parsed.searchParams.get('redirectTo');
     if (!redirectTo) return false;
     const targetPath = normalizeProxyPathname(
-      new URL(redirectTo, 'https://app.aglit.dev').pathname
+      new URL(redirectTo, 'https://console.aglit.app').pathname
     );
     return (
       targetPath === '/employees' ||
@@ -814,7 +849,7 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
   };
   const appViteTarget = () => {
     // `/src/main.tsx` is the entry for both the public app and the remote desktop
-    // UI on app.aglit.dev. Remembering it after a /devices/ visit would otherwise
+    // UI on console.aglit.app. Remembering it after a /devices/ visit would otherwise
     // send the login page's child modules (react, fetchWithAuth.ts) to desktop Vite.
     forgetLocalDesktopViteImporter(rawUrl);
     return { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT };
@@ -825,9 +860,8 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
   const isDocumentNavigation =
     String(headers['sec-fetch-dest'] || '').toLowerCase() === 'document' || acceptsHtml;
   const entryParams = new URL(rawUrl || '/', 'http://localhost').searchParams;
-  // Unauthenticated employee pages redirect to /?login=1&redirectTo=/employees/...
-  // That handoff has to stay on the remote shell. The web app vite root never
-  // mounts the employee chat route, so the browser sits on a splash.
+  // Employee and remote-access handoffs stay on the remote shell. A root
+  // login URL is the web home, which is where Google and Apple are chosen.
   if (normalizedPathname === '/' && isRemoteSurfaceLoginHandoff(rawUrl)) {
     return { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
   }
@@ -1831,11 +1865,11 @@ function startLocalSubdomainHostProxy() {
     if (
       originalHostname === '127.0.0.1' ||
       originalHostname === 'localhost' ||
-      originalHostname === 'aglit.dev' ||
-      originalHostname === 'www.aglit.dev' ||
+      originalHostname === 'aglit.app' ||
+      originalHostname === 'www.aglit.app' ||
       originalHostname === 'aglit.test' ||
       originalHostname === 'www.aglit.test' ||
-      originalHostname === 'app.aglit.test'
+      originalHostname === 'console.aglit.test'
     ) {
       const redirectLocation = `${canonicalAppOrigin}${req.url || '/'}`;
       res.writeHead(307, {
@@ -2439,7 +2473,7 @@ async function main() {
   } else {
     console.log('Using local KV storage (persisted to .wrangler/state/dev)');
     console.log(
-      'Sign in on app.aglit.dev to create the local account. Default is not production data.'
+      'Sign in on console.aglit.app to create the local account. Default is not production data.'
     );
     console.log('');
   }
@@ -2491,7 +2525,7 @@ async function main() {
       if (shuttingDown) {
         return;
       }
-      // A worker restart must not tear down the stable app.aglit.dev host proxy or healthy workers.
+      // A worker restart must not tear down the stable console.aglit.app host proxy or healthy workers.
       const restartDelayMs = 2_000;
       console.warn(
         `${worker.color}[${worker.name}]${RESET} Restarting local worker in ${restartDelayMs}ms.`

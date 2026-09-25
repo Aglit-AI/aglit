@@ -101,7 +101,7 @@ describe('DesktopTypeTool background targeting', () => {
     const result = await new DesktopTypeTool(desktopService).execute({
       appId: 'com.google.Chrome',
       windowId: '77',
-      text: 'https://app.aglit.dev/\r',
+      text: 'https://console.aglit.app/\r',
       replace_existing: true,
       focus_address_bar: true,
     });
@@ -109,7 +109,7 @@ describe('DesktopTypeTool background targeting', () => {
     expect(result.isError).not.toBe(true);
     expect(desktopService.replaceBrowserAddressInProcess).toHaveBeenCalledWith(
       4242,
-      'https://app.aglit.dev/',
+      'https://console.aglit.app/',
       { windowNumber: 77, pressEnter: false }
     );
     expect(desktopService.sendKeyToProcess).not.toHaveBeenCalled();

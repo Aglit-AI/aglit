@@ -12,19 +12,19 @@ describe('resolveRemoteSurfaceHostOverride', () => {
     assert.equal(
       resolveRemoteSurfaceHostOverride({
         platform: 'ios',
-        ios: ' https://app.aglit.dev/ ',
-        shared: 'https://app.aglit.ai/',
+        ios: ' https://console.aglit.app/ ',
+        shared: 'https://console.aglit.ai/',
         fallback: 'https://fallback.invalid/',
       }),
-      'https://app.aglit.dev/'
+      'https://console.aglit.app/'
     );
     assert.equal(
       resolveRemoteSurfaceHostOverride({
         platform: 'ios',
-        shared: ' https://app.aglit.dev/ ',
+        shared: ' https://console.aglit.app/ ',
         fallback: 'https://fallback.invalid/',
       }),
-      'https://app.aglit.dev/'
+      'https://console.aglit.app/'
     );
   });
 
@@ -45,9 +45,9 @@ describe('preferDevClientLocalSurfaceHost', () => {
     assert.equal(
       preferDevClientLocalSurfaceHost({
         isDev: false,
-        hostUrl: 'https://app.aglit.ai/',
+        hostUrl: 'https://console.aglit.ai/',
       }),
-      'https://app.aglit.ai/'
+      'https://console.aglit.ai/'
     );
   });
 
@@ -55,17 +55,17 @@ describe('preferDevClientLocalSurfaceHost', () => {
     assert.equal(
       preferDevClientLocalSurfaceHost({
         isDev: true,
-        hostUrl: 'https://app.aglit.ai/',
+        hostUrl: 'https://console.aglit.ai/',
       }),
-      'https://app.aglit.dev'
+      'https://console.aglit.app'
     );
     assert.equal(
       preferDevClientLocalSurfaceHost({
         isDev: true,
-        hostUrl: 'https://app.aglit.ai/',
-        localSurfaceHostUrl: ' https://app.aglit.dev/ ',
+        hostUrl: 'https://console.aglit.ai/',
+        localSurfaceHostUrl: ' https://console.aglit.app/ ',
       }),
-      'https://app.aglit.dev'
+      'https://console.aglit.app'
     );
   });
 
@@ -73,9 +73,9 @@ describe('preferDevClientLocalSurfaceHost', () => {
     assert.equal(
       preferDevClientLocalSurfaceHost({
         isDev: true,
-        hostUrl: 'https://app.aglit.dev',
+        hostUrl: 'https://console.aglit.app',
       }),
-      'https://app.aglit.dev'
+      'https://console.aglit.app'
     );
   });
 });
@@ -86,7 +86,7 @@ describe('rewritePhysicalIosViteSurfaceHost', () => {
       rewritePhysicalIosViteSurfaceHost({
         isDev: true,
         isIos: true,
-        hostUrl: 'https://app.aglit.dev',
+        hostUrl: 'https://console.aglit.app',
         usbTunnelHost: '192.168.1.20',
       }),
       'http://192.168.1.20:6173'
@@ -107,10 +107,10 @@ describe('rewritePhysicalIosViteSurfaceHost', () => {
       rewritePhysicalIosViteSurfaceHost({
         isDev: true,
         isIos: true,
-        hostUrl: 'https://app.aglit.ai',
+        hostUrl: 'https://console.aglit.ai',
         usbTunnelHost: '169.254.102.237',
       }),
-      'https://app.aglit.ai'
+      'https://console.aglit.ai'
     );
   });
 
@@ -119,7 +119,7 @@ describe('rewritePhysicalIosViteSurfaceHost', () => {
       rewritePhysicalIosViteSurfaceHost({
         isDev: true,
         isIos: true,
-        hostUrl: 'https://app.aglit.dev',
+        hostUrl: 'https://console.aglit.app',
         usbTunnelHost: 'fd81:ab67:d21b::2',
       }),
       'http://[fd81:ab67:d21b::2]:16173'
@@ -137,9 +137,9 @@ describe('rewritePhysicalIosViteSurfaceHost', () => {
       rewritePhysicalIosViteSurfaceHost({
         isDev: true,
         isIos: true,
-        hostUrl: 'https://app.aglit.dev',
+        hostUrl: 'https://console.aglit.app',
       }),
-      'https://app.aglit.dev'
+      'https://console.aglit.app'
     );
   });
 });

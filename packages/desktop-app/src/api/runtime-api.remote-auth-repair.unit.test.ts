@@ -248,7 +248,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     mockRemoteScopeDeviceId = null;
     window.history.replaceState({}, '', '/');
 
-    expect(detectContext({ hostname: 'app.aglit.ai', pathname: '/' })).toBe('remote');
+    expect(detectContext({ hostname: 'console.aglit.ai', pathname: '/' })).toBe('remote');
   });
 
   it('encrypts empty mutating typed requests so DELETE cleanup satisfies remote E2E enforcement', async () => {

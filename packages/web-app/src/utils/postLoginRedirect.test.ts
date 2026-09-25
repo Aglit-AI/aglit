@@ -7,18 +7,18 @@ import {
 } from './postLoginRedirect';
 
 describe('postLoginRedirect', () => {
-  it('canonicalizes production redirects to app.aglit.ai and keeps localhost targets local', () => {
+  it('canonicalizes production redirects to console.aglit.ai and keeps localhost targets local', () => {
     expect(
       normalizePostLoginRedirect(
         'https://anthropic.aglit.ai/remote-access?workspaceId=workspace123'
       )
-    ).toBe('https://app.aglit.ai/remote-access?workspaceId=workspace123');
+    ).toBe('https://console.aglit.ai/remote-access?workspaceId=workspace123');
 
-    expect(normalizePostLoginRedirect('https://app.aglit.ai/devices/device-1/chats?login=1')).toBe(
-      'https://app.aglit.ai/devices/device-1/chats?login=1'
-    );
+    expect(
+      normalizePostLoginRedirect('https://console.aglit.ai/devices/device-1/chats?login=1')
+    ).toBe('https://console.aglit.ai/devices/device-1/chats?login=1');
 
-    expect(normalizePostLoginRedirect('https://aglit.ai/')).toBe('https://app.aglit.ai/');
+    expect(normalizePostLoginRedirect('https://aglit.ai/')).toBe('https://console.aglit.ai/');
 
     expect(
       normalizePostLoginRedirect(
@@ -30,9 +30,9 @@ describe('postLoginRedirect', () => {
 
     expect(
       normalizePostLoginRedirect(
-        'https://anthropic.aglit.dev/remote-access?workspaceId=workspace123&deviceId=device123'
+        'https://anthropic.aglit.app/remote-access?workspaceId=workspace123&deviceId=device123'
       )
-    ).toBe('https://anthropic.aglit.dev/remote-access?workspaceId=workspace123&deviceId=device123');
+    ).toBe('https://anthropic.aglit.app/remote-access?workspaceId=workspace123&deviceId=device123');
   });
 
   it('rejects external redirect targets', () => {
@@ -62,7 +62,7 @@ describe('postLoginRedirect', () => {
         '?redirectTo=https%3A%2F%2Fanthropic.aglit.ai%2Fremote-access%3FworkspaceId%3Dabc&foo=bar'
       )
     ).toEqual({
-      redirectTo: 'https://app.aglit.ai/remote-access?workspaceId=abc',
+      redirectTo: 'https://console.aglit.ai/remote-access?workspaceId=abc',
       nextSearch: '?foo=bar',
     });
   });

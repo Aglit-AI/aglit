@@ -42,7 +42,7 @@ const APPLE_CLIENT_ID = import.meta.env.VITE_APPLE_CLIENT_ID || 'ai.aglit.signin
 const FACEBOOK_APP_ID =
   import.meta.env.VITE_FACEBOOK_APP_ID || import.meta.env.VITE_META_APP_ID || '1457037565868722';
 // Default redirect base for OAuth callbacks
-const DEFAULT_REDIRECT_BASE = import.meta.env.VITE_APP_HOST || 'https://app.aglit.ai';
+const DEFAULT_REDIRECT_BASE = import.meta.env.VITE_APP_HOST || 'https://console.aglit.ai';
 const OAUTH_CALLBACK_PATH = '/oauth/callback';
 const APPLE_OAUTH_CALLBACK_PATH = '/auth/apple/callback';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';

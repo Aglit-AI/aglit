@@ -196,8 +196,26 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
 
   public isManagedHostname(hostname: string): boolean {
     const normalizedHostname = this.normalizeConfiguredHostname(hostname);
+    const template = process.env.AGLIT_DEVICE_API_ORIGIN?.trim() || '';
+    const token = '{deviceId}';
+    if (template.includes(token)) {
+      const sample = this.hostnameFromDeviceApiOrigin('deviceid');
+      const marker = sample.indexOf('deviceid');
+      if (marker >= 0) {
+        const prefix = sample.slice(0, marker);
+        const suffix = sample.slice(marker + 'deviceid'.length);
+        if (normalizedHostname.startsWith(prefix) && normalizedHostname.endsWith(suffix)) {
+          const deviceId = normalizedHostname.slice(
+            prefix.length,
+            normalizedHostname.length - suffix.length
+          );
+          return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId);
+        }
+      }
+      return false;
+    }
     const domain = this.resolveDeviceApiDomain().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?-api(?:-dev)?\\.${domain}$`).test(
+    return new RegExp(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?-api\\.${domain}$`).test(
       normalizedHostname
     );
   }
@@ -272,21 +290,26 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       return '';
     }
 
+    const fromEnv = this.hostnameFromDeviceApiOrigin(deviceId);
+    if (fromEnv) {
+      return fromEnv;
+    }
+
     const domain = this.resolveDeviceApiDomain();
-    const label = this.isDevelopmentTunnelRuntime() ? 'api-dev' : 'api';
-    return `${deviceId}-${label}.${domain}`;
+    return `${deviceId}-api.${domain}`;
   }
 
-  private isDevelopmentTunnelRuntime(): boolean {
-    if (process.env.AGLIT_MANAGED_DEVICE === '1') {
-      return false;
+  private hostnameFromDeviceApiOrigin(deviceId: string): string {
+    const template = process.env.AGLIT_DEVICE_API_ORIGIN?.trim() || '';
+    const token = '{deviceId}';
+    if (!template.includes(token)) {
+      return '';
     }
-    const mode = String(process.env.AGLIT_RUNTIME_MODE || '')
-      .trim()
-      .toLowerCase();
-    if (mode === 'development') return true;
-    if (mode === 'production') return false;
-    return String(process.env.NODE_ENV || '').toLowerCase() === 'development';
+    try {
+      return new URL(template.split(token).join(deviceId)).hostname.toLowerCase();
+    } catch {
+      return '';
+    }
   }
 
   private resolveTunnelToken(options?: Pick<TunnelSpawnOptions, 'metadata'>): string {

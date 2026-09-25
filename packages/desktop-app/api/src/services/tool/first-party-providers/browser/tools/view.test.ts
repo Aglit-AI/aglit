@@ -126,7 +126,7 @@ describe('BrowserViewTool', () => {
       getExtensionAppId: jest.fn().mockReturnValue('com.google.Chrome'),
       getExtensionStreamId: jest.fn((windowId: string | number) => String(windowId)),
       getPageInfo: jest.fn().mockResolvedValue({
-        url: 'https://app.aglit.dev/',
+        url: 'https://console.aglit.app/',
         title: 'Aglit',
       }),
       getSession: jest.fn(),
@@ -186,7 +186,9 @@ describe('BrowserViewTool', () => {
       resolveExtensionStreamWindowId: jest.fn().mockReturnValue('123'),
       getExtensionAppId: jest.fn().mockReturnValue('com.google.Chrome'),
       getExtensionStreamId: jest.fn().mockReturnValue('123'),
-      getPageInfo: jest.fn().mockResolvedValue({ url: 'https://app.aglit.dev/', title: 'Aglit' }),
+      getPageInfo: jest
+        .fn()
+        .mockResolvedValue({ url: 'https://console.aglit.app/', title: 'Aglit' }),
       getSession: jest.fn(),
     };
     const tool = new BrowserViewTool(

@@ -1,7 +1,7 @@
 /**
  * Fetch wrapper that automatically handles 401 errors by redirecting to login
  *
- * When visiting https://app.aglit.ai/, if we get a "Failed to load resource: the server
+ * When visiting https://console.aglit.ai/, if we get a "Failed to load resource: the server
  * responded with a status of 401 ()" error, this will automatically redirect to aglit.ai
  * to re-authenticate.
  *
@@ -65,7 +65,7 @@ export const clearAglitCookies = (): void => {
 
 /**
  * Determine whether we should automatically redirect on 401 responses.
- * Only the authenticated app host (app.aglit.ai or app.aglit.dev) should force redirects.
+ * Only the authenticated app host (console.aglit.ai or console.aglit.app) should force redirects.
  */
 const shouldAutoRedirectOn401 = (): boolean => {
   if (typeof window === 'undefined') {

@@ -59,7 +59,7 @@ describe('getResolvedAgentId', () => {
       get: (header: string) => {
         const normalized = header.toLowerCase();
         if (normalized === 'x-forwarded-host') {
-          return 'app.aglit.ai';
+          return 'console.aglit.ai';
         }
         return undefined;
       },

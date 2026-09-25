@@ -12,7 +12,7 @@ info:
     and syncs the session cookie before returning to that route. API requests retain
     401 JSON and authorization denials retain 403; route identifiers never grant access.
 servers:
-  - url: https://app.aglit.ai
+  - url: https://console.aglit.ai
     description: Production public API origin
   - url: http://localhost:8787
     description: Local development public API origin

@@ -20,8 +20,8 @@ export const isLocalDevelopmentHostname = (
     normalized.endsWith('.localhost') ||
     normalized === 'aglit.test' ||
     normalized.endsWith('.aglit.test') ||
-    normalized === 'aglit.dev' ||
-    normalized.endsWith('.aglit.dev')
+    normalized === 'aglit.app' ||
+    normalized.endsWith('.aglit.app')
   ) {
     return true;
   }

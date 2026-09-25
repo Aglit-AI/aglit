@@ -135,9 +135,9 @@ export function shouldUseSimulatorPushDelivery(
 function isProductionPushBaseUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
-    return parsed.hostname === 'app.aglit.ai';
+    return parsed.hostname === 'console.aglit.ai';
   } catch {
-    return url.includes('app.aglit.ai');
+    return url.includes('console.aglit.ai');
   }
 }
 
@@ -500,7 +500,7 @@ function sendSimulatorPush(
  * Push Notification Service
  *
  * Manages device registration and push notification delivery for mobile clients.
- * Sends notifications via the cloud relay at app.aglit.ai which handles APNs communication.
+ * Sends notifications via the cloud relay at console.aglit.ai which handles APNs communication.
  *
  * Storage: ~/.aglit-ai/push-devices/{deviceId}.json
  */

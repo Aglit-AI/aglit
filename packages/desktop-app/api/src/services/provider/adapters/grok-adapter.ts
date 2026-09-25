@@ -220,7 +220,7 @@ function copyAuthFile(source: string, dest: string, options: { overwrite: boolea
 const GROK_AUTH_REFRESH_SKEW_MS = 60_000;
 const DEFAULT_GROK_OAUTH_TOKEN_URL = 'https://auth.x.ai/oauth2/token';
 const DEFAULT_GROK_OAUTH_CLIENT_ID = 'b1a00492-073a-47ea-816f-4c329264a828';
-const DEFAULT_PUBLIC_GROK_PROXY_BASE_URL = 'https://app.aglit.ai/api/models/v1';
+const DEFAULT_PUBLIC_GROK_PROXY_BASE_URL = 'https://console.aglit.ai/api/models/v1';
 
 const decodeJwtExpiryMs = (token: string): number | null => {
   const parts = token.split('.');

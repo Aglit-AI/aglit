@@ -74,13 +74,13 @@ const normalizeConfiguredPostLoginRedirect = (value: string | null | undefined):
   normalizePostLoginRedirect(value, ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES);
 const isLocalWebHost = (hostname: string): boolean => isLocalWebDevHost(hostname);
 const isAuthenticatedWebAppHost = (hostname: string): boolean =>
-  hostname === 'app.aglit.ai' || isLocalWebAppHost(hostname);
+  hostname === 'console.aglit.ai' || isLocalWebAppHost(hostname);
 const isWorkspaceVanityHost = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
   const hostname = (window.location.hostname || '').trim().toLowerCase();
-  return hostname.endsWith('.aglit.ai') && hostname !== 'app.aglit.ai';
+  return hostname.endsWith('.aglit.ai') && hostname !== 'console.aglit.ai';
 };
 const VANITY_HOST_DISPLAY_NAMES: Record<string, string> = {
   a16z: 'a16z',
@@ -280,7 +280,7 @@ const getRemoteAccessAppOrigin = (): string => {
 
 const getAppEntryUrl = (): string => {
   if (typeof window === 'undefined') {
-    return APP_CHAT_BASE_URL || 'https://app.aglit.ai/';
+    return APP_CHAT_BASE_URL || 'https://console.aglit.ai/';
   }
 
   const hostname = window.location.hostname.trim().toLowerCase();
@@ -288,7 +288,7 @@ const getAppEntryUrl = (): string => {
     return `${getLocalAppPublicOrigin()}/`;
   }
 
-  return APP_CHAT_BASE_URL || 'https://app.aglit.ai/';
+  return APP_CHAT_BASE_URL || 'https://console.aglit.ai/';
 };
 
 const getFacebookDesktopCallbackPort = (state: string): string => {
@@ -1277,7 +1277,7 @@ function MarketingHomePage() {
       authLoading ||
       user ||
       typeof window === 'undefined' ||
-      window.location.hostname !== 'app.aglit.ai' ||
+      window.location.hostname !== 'console.aglit.ai' ||
       window.location.pathname !== '/'
     ) {
       return;

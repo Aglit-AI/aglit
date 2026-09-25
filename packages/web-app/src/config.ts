@@ -19,7 +19,7 @@ export const LOCAL_DEV_APP_HOSTNAME =
 /**
  * Detect if running on localhost and return appropriate default URLs.
  * In local dev, use relative URLs so Vite proxy can forward to localhost:8787.
- * In production, use app.aglit.ai absolute URLs.
+ * In production, use console.aglit.ai absolute URLs.
  */
 /** Check if the hostname is a local development address */
 export const isLocalWebDevHost = (hostname: string): boolean =>
@@ -27,14 +27,14 @@ export const isLocalWebDevHost = (hostname: string): boolean =>
   matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME);
 
 export const isLocalWebAppHost = (hostname: string): boolean =>
-  hostname === 'app.aglit.ai' || hostname.startsWith('app.') || isLocalWebDevHost(hostname);
+  hostname === 'console.aglit.ai' || hostname.startsWith('console.') || isLocalWebDevHost(hostname);
 
 const isVanityWorkspaceHost = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
   return (
-    (normalized.endsWith('.aglit.ai') && normalized !== 'app.aglit.ai') ||
-    (normalized.endsWith('.aglit.test') && normalized !== 'app.aglit.test') ||
-    (normalized.endsWith('.aglit.dev') && normalized !== 'app.aglit.dev')
+    (normalized.endsWith('.aglit.ai') && normalized !== 'console.aglit.ai') ||
+    (normalized.endsWith('.aglit.test') && normalized !== 'console.aglit.test') ||
+    (normalized.endsWith('.aglit.app') && normalized !== 'console.aglit.app')
   );
 };
 
@@ -50,7 +50,7 @@ const getDefaultApiBaseUrl = (): string => {
       return '/api';
     }
   }
-  return 'https://app.aglit.ai/api';
+  return 'https://console.aglit.ai/api';
 };
 
 const getDefaultChatBaseUrl = (): string => {
@@ -62,11 +62,11 @@ const getDefaultChatBaseUrl = (): string => {
     }
     if (isVanityWorkspaceHost(hostname)) {
       // Keep vanity remote-app requests on the same origin so branding/auth/assets
-      // are resolved through the subdomain/public-api layer instead of app.aglit.ai.
+      // are resolved through the subdomain/public-api layer instead of console.aglit.ai.
       return '';
     }
   }
-  return 'https://app.aglit.ai';
+  return 'https://console.aglit.ai';
 };
 
 export const API_BASE_URL = apiBaseEnv.length > 0 ? apiBaseEnv : getDefaultApiBaseUrl();

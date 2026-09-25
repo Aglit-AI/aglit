@@ -6,28 +6,28 @@ account_id = "8ccd8a0c0c37fbe50594937c55680004"
 
 # Routes for main API worker
 routes = [
-  { pattern = "app.aglit.ai/*", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/*", zone_name = "aglit.ai" },
   # Production app root renders the Anywhere Access remote page.
-  { pattern = "app.aglit.ai/", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/favicon.png", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/favicon.png", zone_name = "aglit.ai" },
   # Vite production chunks are hosted directly by the Workers Assets binding.
-  { pattern = "app.aglit.ai/assets/*", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/assets/*", zone_name = "aglit.ai" },
   # Route every API namespace through the deny-by-default parent worker. Keep
   # this consolidated so newly mounted or unknown API paths cannot fall through
   # to the Pages application shell before authentication runs.
-  { pattern = "app.aglit.ai/api/*", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/auth/*", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/users/*", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/me/*", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/companies/*", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/session/*", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/api/*", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/auth/*", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/users/*", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/me/*", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/companies/*", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/session/*", zone_name = "aglit.ai" },
   # Anywhere Access chat routes
-  { pattern = "app.aglit.ai/employees", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/employees/*", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/remote-access", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/remote-access/*", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/workspace-branding/*", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/agents/*", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/employees", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/employees/*", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/remote-access", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/remote-access/*", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/workspace-branding/*", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/agents/*", zone_name = "aglit.ai" },
 ]
 
 [assets]
@@ -79,6 +79,8 @@ STRIPE_PRO_PRICE_ID = "price_1SDqBKEwtBHbiQViocR5Gk2u"
 STRIPE_BUSINESS_PRICE_ID = "price_1SDqBqEwtBHbiQViKLbgxrND"
 STRIPE_ENTERPRISE_PRICE_ID = "price_1SDqGkEwtBHbiQViEw0ty6rd"
 DOMAIN_NAME = "aglit.ai"
+AGLIT_DEVICE_API_ORIGIN = "https://{deviceId}-api.aglit.ai"
+AGLIT_APP_ORIGIN = "https://console.aglit.ai"
 MODEL_WORKER_BASE_URL = "https://models.aglit.ai"
 MODEL_WORKER_RESOLVE_OVERRIDE = "model-proxy-origin.aglit.ai"
 

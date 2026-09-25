@@ -47,7 +47,7 @@ const STANDALONE_WORKSPACES = [
     vanitySubdomains: [],
     disableVanitySubdomains: true,
     includeBootstrapResources: true,
-    allowlistCompanyLogoUrl: 'https://app.aglit.ai/logo.png',
+    allowlistCompanyLogoUrl: 'https://console.aglit.ai/logo.png',
   },
 ];
 
@@ -176,7 +176,6 @@ const readJsonIfExists = async filePath => {
   }
 };
 
-
 const loadStandaloneWorkspaceMetadata = async config => {
   const defaultsRoot = path.join(REPO_ROOT, 'packages', config.packageDirName, 'dist', 'defaults');
   const metadata = await readJsonIfExists(path.join(defaultsRoot, 'metadata.json'));
@@ -197,11 +196,15 @@ const createResourceSummary = (item, type) => {
   if (type === 'tasks') {
     const task = item.task && typeof item.task === 'object' ? item.task : item;
     const taskName = typeof task?.name === 'string' ? task.name.trim() : '';
-    const sequenceTool = task && typeof task === 'object' && task.sequence && typeof task.sequence === 'object'
-      ? task.sequence.tool
-      : null;
+    const sequenceTool =
+      task && typeof task === 'object' && task.sequence && typeof task.sequence === 'object'
+        ? task.sequence.tool
+        : null;
     const sequenceToolId =
-      sequenceTool && typeof sequenceTool === 'object' && typeof sequenceTool.id === 'string' && sequenceTool.id.trim().length > 0
+      sequenceTool &&
+      typeof sequenceTool === 'object' &&
+      typeof sequenceTool.id === 'string' &&
+      sequenceTool.id.trim().length > 0
         ? sequenceTool.id.trim()
         : '';
     const derivedId =
@@ -210,7 +213,10 @@ const createResourceSummary = (item, type) => {
         : sequenceToolId
           ? sequenceToolId.replace(/^task-node-/, '')
           : taskName
-            ? taskName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+            ? taskName
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '')
             : '';
     if (!derivedId || !taskName) {
       return null;
@@ -239,15 +245,11 @@ const createResourceSummary = (item, type) => {
     return null;
   }
 
-  const descriptionCandidates = [
-    item.description,
-    item.shortDescription,
-    item.summary,
-  ];
+  const descriptionCandidates = [item.description, item.shortDescription, item.summary];
   const description =
-    descriptionCandidates.find(
-      value => typeof value === 'string' && value.trim().length > 0
-    )?.trim() ?? undefined;
+    descriptionCandidates
+      .find(value => typeof value === 'string' && value.trim().length > 0)
+      ?.trim() ?? undefined;
 
   const examplePhrasesRaw = Array.isArray(item.examplePhrases) ? item.examplePhrases : [];
   const examplePhrases = uniqueStrings(
@@ -287,9 +289,7 @@ const loadBootstrapResources = async workspaceDir => {
     const filePath = path.join(workspaceDir, ...relativeParts);
     const payload = await readJsonIfExists(filePath);
     const items = Array.isArray(payload)
-      ? payload
-          .map(item => createResourceSummary(item, outputKey))
-          .filter(Boolean)
+      ? payload.map(item => createResourceSummary(item, outputKey)).filter(Boolean)
       : [];
     resources[outputKey] = items;
   }
@@ -347,10 +347,16 @@ const buildWorkspaceEntry = async workspaceDirName => {
   const workspaceEntry = {
     workspaceKey: workspaceDirName,
     workspaceId,
-    ...(Array.isArray(metadata.deviceAssignments) ? { deviceAssignments: metadata.deviceAssignments } : {}),
+    ...(Array.isArray(metadata.deviceAssignments)
+      ? { deviceAssignments: metadata.deviceAssignments }
+      : {}),
     ...(Array.isArray(metadata.employeeTeams) ? { employeeTeams: metadata.employeeTeams } : {}),
-    ...(Array.isArray(metadata.employeeProfiles) ? { employeeProfiles: metadata.employeeProfiles } : {}),
-    ...(Array.isArray(metadata.retiredEmployeeDeviceIds) ? { retiredEmployeeDeviceIds: metadata.retiredEmployeeDeviceIds } : {}),
+    ...(Array.isArray(metadata.employeeProfiles)
+      ? { employeeProfiles: metadata.employeeProfiles }
+      : {}),
+    ...(Array.isArray(metadata.retiredEmployeeDeviceIds)
+      ? { retiredEmployeeDeviceIds: metadata.retiredEmployeeDeviceIds }
+      : {}),
     vanitySubdomains,
     slug: metadata.slug,
     displayName: metadata.displayName,
@@ -364,7 +370,8 @@ const buildWorkspaceEntry = async workspaceDirName => {
     metadata.primaryAssistantAgentId.trim().length > 0
       ? { primaryAssistantAgentId: metadata.primaryAssistantAgentId.trim() }
       : {}),
-    ...(typeof metadata.primaryAssistantName === 'string' && metadata.primaryAssistantName.trim().length > 0
+    ...(typeof metadata.primaryAssistantName === 'string' &&
+    metadata.primaryAssistantName.trim().length > 0
       ? { primaryAssistantName: metadata.primaryAssistantName.trim() }
       : {}),
     ...(typeof metadata.primaryAssistantShortDescription === 'string' &&
@@ -374,9 +381,7 @@ const buildWorkspaceEntry = async workspaceDirName => {
     ...(Array.isArray(metadata.primaryAssistantExamplePhrases) &&
     metadata.primaryAssistantExamplePhrases.length > 0
       ? {
-          primaryAssistantExamplePhrases: uniqueStrings(
-            metadata.primaryAssistantExamplePhrases
-          ),
+          primaryAssistantExamplePhrases: uniqueStrings(metadata.primaryAssistantExamplePhrases),
         }
       : {}),
     ...(metadata.websiteBranding ? { websiteBranding: metadata.websiteBranding } : {}),
@@ -389,7 +394,7 @@ const buildWorkspaceEntry = async workspaceDirName => {
       : Array.isArray(metadata.remoteAccessAllowedEmailPatterns) &&
           metadata.remoteAccessAllowedEmailPatterns.length > 0
         ? { remoteAccessAllowedEmailPatterns: metadata.remoteAccessAllowedEmailPatterns }
-      : {}),
+        : {}),
     ...(override.isDemoComputer === true ? { isDemoComputer: true } : {}),
     ...(bootstrapResources ? { bootstrapResources } : {}),
   };
@@ -417,11 +422,19 @@ const buildStandaloneWorkspaceEntry = async config => {
     config.disableVanitySubdomains === true
       ? []
       : Array.isArray(config.vanitySubdomains) && config.vanitySubdomains.length > 0
-      ? config.vanitySubdomains.map(normalizeToken)
-      : [metadata.slug, metadata.displayName, metadata.companyName, metadata.companyId, ...(Array.isArray(config.aliasHints) ? config.aliasHints : [])].map(normalizeToken)
+        ? config.vanitySubdomains.map(normalizeToken)
+        : [
+            metadata.slug,
+            metadata.displayName,
+            metadata.companyName,
+            metadata.companyId,
+            ...(Array.isArray(config.aliasHints) ? config.aliasHints : []),
+          ].map(normalizeToken)
   );
   if (vanitySubdomains.length === 0 && config.disableVanitySubdomains !== true) {
-    throw new Error(`No vanity subdomains could be derived for standalone workspace ${config.packageDirName}`);
+    throw new Error(
+      `No vanity subdomains could be derived for standalone workspace ${config.packageDirName}`
+    );
   }
   const bootstrapResources = config.includeBootstrapResources
     ? await loadBootstrapResources(defaultsRoot)
@@ -435,10 +448,16 @@ const buildStandaloneWorkspaceEntry = async config => {
     workspaceEntry: {
       workspaceKey: config.packageDirName,
       workspaceId,
-      ...(Array.isArray(metadata.deviceAssignments) ? { deviceAssignments: metadata.deviceAssignments } : {}),
-    ...(Array.isArray(metadata.employeeTeams) ? { employeeTeams: metadata.employeeTeams } : {}),
-    ...(Array.isArray(metadata.employeeProfiles) ? { employeeProfiles: metadata.employeeProfiles } : {}),
-    ...(Array.isArray(metadata.retiredEmployeeDeviceIds) ? { retiredEmployeeDeviceIds: metadata.retiredEmployeeDeviceIds } : {}),
+      ...(Array.isArray(metadata.deviceAssignments)
+        ? { deviceAssignments: metadata.deviceAssignments }
+        : {}),
+      ...(Array.isArray(metadata.employeeTeams) ? { employeeTeams: metadata.employeeTeams } : {}),
+      ...(Array.isArray(metadata.employeeProfiles)
+        ? { employeeProfiles: metadata.employeeProfiles }
+        : {}),
+      ...(Array.isArray(metadata.retiredEmployeeDeviceIds)
+        ? { retiredEmployeeDeviceIds: metadata.retiredEmployeeDeviceIds }
+        : {}),
       vanitySubdomains,
       slug: metadata.slug,
       displayName: metadata.displayName,
@@ -448,16 +467,20 @@ const buildStandaloneWorkspaceEntry = async config => {
       companyId: metadata.companyId,
       companyName: metadata.companyName,
       ...(companyLogoUrl ? { companyLogoUrl } : {}),
-      ...(typeof metadata.primaryAssistantAgentId === 'string' && metadata.primaryAssistantAgentId.trim().length > 0
+      ...(typeof metadata.primaryAssistantAgentId === 'string' &&
+      metadata.primaryAssistantAgentId.trim().length > 0
         ? { primaryAssistantAgentId: metadata.primaryAssistantAgentId.trim() }
         : {}),
-      ...(typeof metadata.primaryAssistantName === 'string' && metadata.primaryAssistantName.trim().length > 0
+      ...(typeof metadata.primaryAssistantName === 'string' &&
+      metadata.primaryAssistantName.trim().length > 0
         ? { primaryAssistantName: metadata.primaryAssistantName.trim() }
         : {}),
-      ...(typeof metadata.primaryAssistantShortDescription === 'string' && metadata.primaryAssistantShortDescription.trim().length > 0
+      ...(typeof metadata.primaryAssistantShortDescription === 'string' &&
+      metadata.primaryAssistantShortDescription.trim().length > 0
         ? { primaryAssistantShortDescription: metadata.primaryAssistantShortDescription.trim() }
         : {}),
-      ...(Array.isArray(metadata.primaryAssistantExamplePhrases) && metadata.primaryAssistantExamplePhrases.length > 0
+      ...(Array.isArray(metadata.primaryAssistantExamplePhrases) &&
+      metadata.primaryAssistantExamplePhrases.length > 0
         ? { primaryAssistantExamplePhrases: uniqueStrings(metadata.primaryAssistantExamplePhrases) }
         : {}),
       ...(metadata.runtime && typeof metadata.runtime === 'object'
@@ -504,7 +527,10 @@ const main = async () => {
     workspaceEntries.push(resolved.workspaceEntry);
     companyEntries.push(resolved.companyEntry);
     for (const token of resolved.workspaceEntry.vanitySubdomains) {
-      if (workspaceIdByVanityToken[token] && workspaceIdByVanityToken[token] !== resolved.workspaceEntry.workspaceId) {
+      if (
+        workspaceIdByVanityToken[token] &&
+        workspaceIdByVanityToken[token] !== resolved.workspaceEntry.workspaceId
+      ) {
         throw new Error(
           `Duplicate vanity token "${token}" for ${resolved.workspaceEntry.workspaceId} and ${workspaceIdByVanityToken[token]}`
         );
@@ -513,13 +539,15 @@ const main = async () => {
     }
   }
 
-
   for (const config of STANDALONE_WORKSPACES) {
     const resolved = await buildStandaloneWorkspaceEntry(config);
     workspaceEntries.push(resolved.workspaceEntry);
     companyEntries.push(resolved.companyEntry);
     for (const token of resolved.workspaceEntry.vanitySubdomains) {
-      if (workspaceIdByVanityToken[token] && workspaceIdByVanityToken[token] !== resolved.workspaceEntry.workspaceId) {
+      if (
+        workspaceIdByVanityToken[token] &&
+        workspaceIdByVanityToken[token] !== resolved.workspaceEntry.workspaceId
+      ) {
         throw new Error(
           `Duplicate vanity token "${token}" for ${resolved.workspaceEntry.workspaceId} and ${workspaceIdByVanityToken[token]}`
         );

@@ -152,12 +152,12 @@ jest.mock('../services/core/datadog-metrics.js', () => ({
 
 jest.mock('../config/remote-config.js', () => ({
   getRemoteInfraConfig: () => ({
-    managementApiUrl: 'https://app.aglit.ai/api',
+    managementApiUrl: 'https://console.aglit.ai/api',
     features: { publicChatEnabled: true },
   }),
-  getManagementApiBaseUrl: () => 'https://app.aglit.ai/api',
+  getManagementApiBaseUrl: () => 'https://console.aglit.ai/api',
   getAgentStoreBaseUrl: () => 'https://store.aglit.ai',
-  getAppBaseUrl: () => 'https://app.aglit.ai',
+  getAppBaseUrl: () => 'https://console.aglit.ai',
 }));
 
 jest.mock('./remote-access-assets-server', () => ({
@@ -399,7 +399,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
 
     const authCheckResponse = await request(app)
       .get('/api/auth?workspaceId=ws_workspace_1')
-      .set('Host', 'app.aglit.ai');
+      .set('Host', 'console.aglit.ai');
 
     expect(authCheckResponse.status).toBe(401);
     expect(authCheckResponse.body).toEqual(
@@ -414,7 +414,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
 
     const requestCodeResponse = await request(app)
       .post('/api/auth?workspaceId=ws_workspace_1')
-      .set('Host', 'app.aglit.ai')
+      .set('Host', 'console.aglit.ai')
       .send({
         email: 'person@anthropic.com',
         requestCode: true,
@@ -649,7 +649,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
 
     const authCheckResponse = await request(app)
       .get('/api/auth?workspaceId=ws_workspace_1')
-      .set('Host', 'app.aglit.ai');
+      .set('Host', 'console.aglit.ai');
 
     expect(authCheckResponse.status).toBe(401);
     expect(authCheckResponse.body).toEqual(
@@ -684,7 +684,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
 
     const response = await request(app)
       .post('/api/auth?workspaceId=ws_workspace_1')
-      .set('Host', 'app.aglit.ai')
+      .set('Host', 'console.aglit.ai')
       .send({
         apiKey: 'sk_invalid_workspace_key',
         email: 'allen@aglit.ai',
@@ -721,7 +721,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
 
     const authCheckResponse = await request(app)
       .get('/api/auth?sessionId=public-email-session-1')
-      .set('Host', 'app.aglit.ai');
+      .set('Host', 'console.aglit.ai');
 
     expect(authCheckResponse.status).toBe(200);
     expect(authCheckResponse.body).toEqual(
@@ -772,7 +772,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
       app.use('/api', createRemoteAccessRouter().apiRouter);
       const response = await request(app)
         .get('/api/auth?workspaceId=workspace_1&sessionId=session-123&loginToken=valid-token')
-        .set('Host', 'app.aglit.ai');
+        .set('Host', 'console.aglit.ai');
 
       expect(response.status).toBe(200);
       expect(response.body.resolvedAgentId).toBe('agent-email-auth');
@@ -811,7 +811,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
 
     const response = await request(app)
       .get('/api/auth?workspaceId=workspace_1&sessionId=session-123&loginToken=valid-token')
-      .set('Host', 'app.aglit.ai');
+      .set('Host', 'console.aglit.ai');
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(
@@ -869,7 +869,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
 
     const response = await request(app)
       .get('/workspace_1?apiKey=sk_workspace_key')
-      .set('Host', 'app.aglit.ai');
+      .set('Host', 'console.aglit.ai');
 
     expect(response.status).toBe(200);
     expect(response.text).toBe('rendered');

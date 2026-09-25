@@ -1095,7 +1095,7 @@ const normalizeCompanyLogoUrlForRequest = (
     const url = new URL(raw);
     if (
       url.pathname.startsWith('/remote-access/assets/company-assets/') &&
-      (url.hostname === 'app.aglit.ai' || url.hostname.endsWith('.aglit.ai'))
+      (url.hostname === 'console.aglit.ai' || url.hostname.endsWith('.aglit.ai'))
     ) {
       return `${url.pathname}${url.search}${url.hash}`;
     }
@@ -1463,7 +1463,7 @@ const fetchPublicApiEmailAuth = async (
         error: error instanceof Error ? error.message : String(error),
       }
     );
-    await createDesktopPublicApiClient('https://app.aglit.ai').invoke(path, input);
+    await createDesktopPublicApiClient('https://console.aglit.ai').invoke(path, input);
   }
 };
 

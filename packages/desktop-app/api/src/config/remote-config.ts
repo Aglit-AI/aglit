@@ -90,7 +90,7 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
   const domainRoot =
     process.env.AGLIT_REMOTE_DOMAIN || process.env.DOMAIN || process.env.AGLIT_DOMAIN || 'aglit.ai';
 
-  const defaultAppHostname = `app.${domainRoot}`;
+  const defaultAppHostname = `console.${domainRoot}`;
   const appHostname =
     process.env.AGLIT_REMOTE_APP_HOST ||
     process.env.AGLIT_APP_HOST ||

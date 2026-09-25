@@ -878,7 +878,7 @@ export class CodexAdapter implements ProviderAdapter {
     const aglitModelProviderBaseUrl = (
       preferLocalModelProxy
         ? localModelProxyBaseUrl || 'http://127.0.0.1:49281/backend-api/codex'
-        : env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://app.aglit.ai/api/models/v1'
+        : env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://console.aglit.ai/api/models/v1'
     )
       .trim()
       .replace(/\/+$/, '');

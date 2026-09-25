@@ -56,7 +56,7 @@ export const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session'
 export const PUBLIC_API_REMOTE_AUTH_SESSION_HEADER = 'x-aglit-public-chat-session';
 export const PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM = 'sessionId';
 export const PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER = 'x-aglit-user-email';
-export const DEFAULT_PUBLIC_API_ROOT_URL = 'https://app.aglit.ai';
+export const DEFAULT_PUBLIC_API_ROOT_URL = 'https://console.aglit.ai';
 export const DEFAULT_PUBLIC_API_BASE_URL = `${DEFAULT_PUBLIC_API_ROOT_URL}/api`;
 export const DEFAULT_PUBLIC_API_REMOTE_ACCESS_API_URL = `${DEFAULT_PUBLIC_API_ROOT_URL}/remote-access/api`;
 export const DEFAULT_PUBLIC_API_OAUTH_CALLBACK_URL = `${DEFAULT_PUBLIC_API_ROOT_URL}/oauth/callback`;
@@ -218,7 +218,8 @@ export type PublicApiLogoutResponse = {
   message?: string;
 };
 
-export type PublicApiDeviceListResponse = components['schemas']['PublicApiRemoteDesktopDeviceListResponse'];
+export type PublicApiDeviceListResponse =
+  components['schemas']['PublicApiRemoteDesktopDeviceListResponse'];
 
 export type PublicApiRemoteDeviceRegistrationInput = {
   deviceId: string;

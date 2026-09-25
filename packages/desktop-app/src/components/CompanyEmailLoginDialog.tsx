@@ -6,7 +6,11 @@ import {
   type EmailLoginDialogVerifyCodeResult,
   CompanyEmailLoginDialog as SharedCompanyEmailLoginDialog,
 } from '@aglit-ai/shared-ui';
-import { getLocalPublicApiOrigin, getProductionAppOrigin } from '@aglit-ai/types';
+import {
+  getLocalPublicApiOrigin,
+  getProductionAppOrigin,
+  isLocalDevHostname,
+} from '@aglit-ai/types';
 
 import analyticsService from '../analytics';
 import { runtimeAPI } from '../api/runtime-api';
@@ -105,7 +109,10 @@ const isLocalHostLike = (hostname: string): boolean => {
 const canWriteCurrentOriginSessionCookies = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
   return (
-    isLocalHostLike(normalized) || normalized === 'app.aglit.ai' || normalized.endsWith('.aglit.ai')
+    isLocalHostLike(normalized) ||
+    isLocalDevHostname(normalized) ||
+    normalized === 'console.aglit.ai' ||
+    normalized.endsWith('.aglit.ai')
   );
 };
 
@@ -150,9 +157,9 @@ const resolveCanonicalPublicAppOrigin = (): string => {
 
   const hostname = window.location.hostname.trim().toLowerCase();
   if (
-    hostname === 'app.aglit.ai' ||
-    hostname === 'app.aglit.test' ||
-    hostname === 'app.aglit.dev' ||
+    hostname === 'console.aglit.ai' ||
+    hostname === 'console.aglit.test' ||
+    hostname === 'console.aglit.app' ||
     hostname === 'app.localhost'
   ) {
     return window.location.origin;
@@ -163,7 +170,7 @@ const resolveCanonicalPublicAppOrigin = (): string => {
   if (
     hostname.endsWith('.localhost') ||
     hostname.endsWith('.aglit.test') ||
-    hostname.endsWith('.aglit.dev') ||
+    hostname.endsWith('.aglit.app') ||
     hostname.endsWith('.aglit.ai')
   ) {
     return window.location.origin;

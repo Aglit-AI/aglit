@@ -162,7 +162,7 @@ export const resolveRemoteRuntimeApiBaseUrl = (remoteRuntimeApiBasePath: string)
   }
 
   const normalizedPath = remoteRuntimeApiBasePath.trim().replace(/\/$/, '');
-  // app.aglit.dev is the canonical local public-app origin. Keep scoped API requests on that
+  // console.aglit.app is the canonical local public-app origin. Keep scoped API requests on that
   // origin so its auth cookies and the Public API host proxy remain in the request path. Vanity
   // local development hosts still use the direct loopback Public API origin.
   if (
@@ -374,7 +374,7 @@ const getRemoteRuntimeApiBase = (): RemoteRuntimeApiBase | null => {
       (isBrowserHostedAppHostname(currentHostname) ||
         currentHostname.endsWith('.localhost') ||
         currentHostname.endsWith('.aglit.test') ||
-        currentHostname.endsWith('.aglit.dev'))
+        currentHostname.endsWith('.aglit.app'))
     ) {
       return REMOTE_API_PREFIX;
     }
@@ -470,10 +470,7 @@ const isRemoteApiPath = (pathname: string): boolean => pathname.startsWith(REMOT
 const isRemoteChatsCollectionPath = (pathname: string): boolean =>
   pathname === `${REMOTE_API_PREFIX}/chats`;
 
-const isScopedRemoteApiRequest = (
-  pathname: string,
-  _search: string
-): boolean => {
+const isScopedRemoteApiRequest = (pathname: string, _search: string): boolean => {
   if (!isRemoteApiPath(pathname)) {
     return false;
   }
@@ -652,8 +649,8 @@ const getDesktopLocalApiBaseUrlInternal = (): string => {
     rawRendererHost.endsWith('.localhost') ||
     rawRendererHost === 'aglit.test' ||
     rawRendererHost.endsWith('.aglit.test') ||
-    rawRendererHost === 'aglit.dev' ||
-    rawRendererHost.endsWith('.aglit.dev')
+    rawRendererHost === 'aglit.app' ||
+    rawRendererHost.endsWith('.aglit.app')
       ? '127.0.0.1'
       : rawRendererHost;
   const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
@@ -806,7 +803,7 @@ export const resolveWorkspaceBrandingUrl = (
       if (
         currentHostname.endsWith('.localhost') ||
         currentHostname.endsWith('.aglit.test') ||
-        currentHostname.endsWith('.aglit.dev')
+        currentHostname.endsWith('.aglit.app')
       ) {
         return `${window.location.origin}${normalizedPath}`;
       }

@@ -55,7 +55,9 @@ describe('terminal resource guard', () => {
   });
 
   it('blocks terminal browser navigation that can steal the wrong Chrome profile', () => {
-    const result = assessTerminalCommandResourceRisk('open -a "Google Chrome" https://app.aglit.ai');
+    const result = assessTerminalCommandResourceRisk(
+      'open -a "Google Chrome" https://console.aglit.ai'
+    );
 
     expect(result.blocked).toBe(true);
     expect(result.reason).toContain('wrong Chrome profile/window');
@@ -63,7 +65,7 @@ describe('terminal resource guard', () => {
 
   it('blocks AppleScript Chrome navigation from terminal commands', () => {
     const result = assessTerminalCommandResourceRisk(
-      'osascript -e \'tell application "Google Chrome" to open location "https://app.aglit.ai"\''
+      'osascript -e \'tell application "Google Chrome" to open location "https://console.aglit.ai"\''
     );
 
     expect(result.blocked).toBe(true);
@@ -73,7 +75,7 @@ describe('terminal resource guard', () => {
   it('allows intentional browser launch debugging with an explicit override', () => {
     process.env.AGLIT_ALLOW_TERMINAL_BROWSER_LAUNCH = '1';
 
-    const result = assessTerminalCommandResourceRisk('open https://app.aglit.ai');
+    const result = assessTerminalCommandResourceRisk('open https://console.aglit.ai');
 
     expect(result.blocked).toBe(false);
   });

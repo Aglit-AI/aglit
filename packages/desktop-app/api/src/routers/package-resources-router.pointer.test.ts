@@ -475,7 +475,7 @@ describe('workspaces router pointer mode', () => {
       updatePreference: 'latest',
       companyId: 'aglit.ai',
       companyName: 'Aglit AI',
-      companyLogoUrl: 'https://app.aglit.ai/logo.png',
+      companyLogoUrl: 'https://console.aglit.ai/logo.png',
     });
 
     expect(importResponse.status).toBe(200);
@@ -1701,7 +1701,7 @@ describe('workspaces router pointer mode', () => {
               scopeId: 'meridian.ai',
               sourceType: 'zip_url',
               source:
-                'https://app.aglit.ai/api/users/me/workspaces/ws_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://console.aglit.ai/api/users/me/workspaces/ws_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
               slug: 'meridian-ai-workspace',
               displayName: 'Meridian Package',
               version: '1.0.0',
@@ -1743,7 +1743,7 @@ describe('workspaces router pointer mode', () => {
               id: 'ws_server_pkg',
               sourceType: 'zip_url',
               sourceReference:
-                'https://app.aglit.ai/api/users/me/workspaces/ws_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://console.aglit.ai/api/users/me/workspaces/ws_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
               scopeType: 'company',
               scopeId: 'meridian.ai',
             }),
@@ -1783,7 +1783,7 @@ describe('workspaces router pointer mode', () => {
 
       const originalFetch = global.fetch;
       const originalPublicApiBaseUrl = process.env.AGLIT_PUBLIC_API_BASE_URL;
-      process.env.AGLIT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai';
+      process.env.AGLIT_PUBLIC_API_BASE_URL = 'https://console.aglit.ai';
       const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.includes('/api/companies/me/roles')) {
@@ -1806,7 +1806,7 @@ describe('workspaces router pointer mode', () => {
                 scopeId: 'meridian.ai',
                 sourceType: 'zip_url',
                 source:
-                  'https://app.aglit.ai/api/users/me/workspaces/ws_server_pkg_fallback/artifact?scopeType=company&scopeId=meridian.ai',
+                  'https://console.aglit.ai/api/users/me/workspaces/ws_server_pkg_fallback/artifact?scopeType=company&scopeId=meridian.ai',
                 slug: 'meridian-ai-workspace',
                 displayName: 'Meridian Package',
                 version: '1.0.0',
@@ -1855,7 +1855,7 @@ describe('workspaces router pointer mode', () => {
 
         expect(fetchMock).toHaveBeenCalledTimes(2);
         const effectiveFetchUrl = String(fetchMock.mock.calls[1]?.[0] || '');
-        expect(effectiveFetchUrl).toContain('https://app.aglit.ai/api/users/me/workspaces');
+        expect(effectiveFetchUrl).toContain('https://console.aglit.ai/api/users/me/workspaces');
       } finally {
         (global as any).fetch = originalFetch;
         if (originalPublicApiBaseUrl === undefined) {
@@ -1892,7 +1892,7 @@ describe('workspaces router pointer mode', () => {
               scopeId: 'meridian.ai',
               sourceType: 'zip_url',
               source:
-                'https://app.aglit.ai/api/users/me/workspaces/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://console.aglit.ai/api/users/me/workspaces/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
               slug: 'meridian-ai-workspace',
               displayName: 'Meridian Package',
               version: '1.0.0',
@@ -1943,7 +1943,7 @@ describe('workspaces router pointer mode', () => {
               id: firstReference.id,
               sourceType: 'zip_url',
               sourceReference:
-                'https://app.aglit.ai/api/users/me/workspaces/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://console.aglit.ai/api/users/me/workspaces/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
             }),
           ])
         );
@@ -1956,7 +1956,7 @@ describe('workspaces router pointer mode', () => {
             ? listResponse.body.references.filter(
                 (entry: any) =>
                   entry.sourceReference ===
-                  'https://app.aglit.ai/api/users/me/workspaces/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai'
+                  'https://console.aglit.ai/api/users/me/workspaces/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai'
               )
             : []
         ).toHaveLength(1);
@@ -2110,7 +2110,7 @@ describe('workspaces router pointer mode', () => {
         displayName: 'Meridian',
         sourceType: 'zip_url',
         sourceReference:
-          'https://app.aglit.ai/api/users/me/workspaces/empty_patterns/artifact?scopeType=company&scopeId=meridian.ai',
+          'https://console.aglit.ai/api/users/me/workspaces/empty_patterns/artifact?scopeType=company&scopeId=meridian.ai',
         origin: 'server',
         updatePreference: 'latest',
         enabled: true,
@@ -2146,7 +2146,7 @@ describe('workspaces router pointer mode', () => {
               scopeId: 'meridian.ai',
               sourceType: 'zip_url',
               source:
-                'https://app.aglit.ai/api/users/me/workspaces/empty_patterns/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://console.aglit.ai/api/users/me/workspaces/empty_patterns/artifact?scopeType=company&scopeId=meridian.ai',
               slug: 'meridian-ai-aglit',
               displayName: 'Meridian',
               version: '1.0.0',
@@ -2479,7 +2479,7 @@ describe('workspaces router pointer mode', () => {
           scopeType: 'company',
           scopeId: 'aglit.ai',
           sourceType: 'zip_url',
-          source: `https://app.aglit.ai/api/users/me/workspaces/${workspaceId}/artifact?scopeType=company&scopeId=aglit.ai`,
+          source: `https://console.aglit.ai/api/users/me/workspaces/${workspaceId}/artifact?scopeType=company&scopeId=aglit.ai`,
           slug: 'fixture-workspace',
           displayName: 'Fixture Aglit',
         },
@@ -2937,7 +2937,7 @@ describe('workspaces router pointer mode', () => {
               enabled: true,
               metadata: {
                 companyName: 'Aglit AI',
-                companyLogoUrl: 'https://app.aglit.ai/logo.png',
+                companyLogoUrl: 'https://console.aglit.ai/logo.png',
               },
             },
           ],

@@ -108,7 +108,7 @@ const main = async () => {
 
   try {
     const response = await app.fetch(
-      new Request('https://app.aglit.ai/api/models/v1/responses', {
+      new Request('https://console.aglit.ai/api/models/v1/responses', {
         method: 'POST',
         headers: {
           Authorization: 'Bearer public-api-user-token',
@@ -138,7 +138,7 @@ const main = async () => {
       throw new Error(`Expected default model account pool, got ${upstreamSawModelAccountPoolId}.`);
     }
     const demoResponse = await app.fetch(
-      new Request('https://app.aglit.ai/api/models/v1/responses', {
+      new Request('https://console.aglit.ai/api/models/v1/responses', {
         method: 'POST',
         headers: {
           Authorization: 'Bearer public-api-user-token',
@@ -159,7 +159,9 @@ const main = async () => {
       throw new Error(`Unexpected demo account proxy response: ${demoResponse.status} ${demoText}`);
     }
     if (upstreamSawModelAccountPoolId !== 'demo-pool') {
-      throw new Error(`Expected demo-pool model account pool, got ${upstreamSawModelAccountPoolId}.`);
+      throw new Error(
+        `Expected demo-pool model account pool, got ${upstreamSawModelAccountPoolId}.`
+      );
     }
     console.log('[public-api model proxy smoke] passed');
   } finally {

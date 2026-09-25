@@ -143,7 +143,7 @@ export const normalizeCloudflareRealtimePublicApiBaseUrl = (baseUrl: string): st
   try {
     const parsed = new URL(
       baseUrl,
-      typeof window !== 'undefined' ? window.location.origin : 'https://app.aglit.ai'
+      typeof window !== 'undefined' ? window.location.origin : 'https://console.aglit.ai'
     );
     if (parsed.pathname.startsWith('/remote-access/')) {
       return parsed.origin;
@@ -386,7 +386,7 @@ export const createCloudflareRealtimeViewerBindings = (
     scope,
   }),
   async getViewerSource(requestScope) {
-    const origin = new URL(apiBaseUrl || 'https://app.aglit.ai').origin;
+    const origin = new URL(apiBaseUrl || 'https://console.aglit.ai').origin;
     const cached = peekPublisherPresence(origin, requestScope);
     if (cached) {
       return cached;

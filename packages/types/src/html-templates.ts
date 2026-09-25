@@ -15,8 +15,7 @@ export interface SuccessPageOptions {
   customScript?: string;
 }
 
-export const AGLIT_EMAIL_BLUE_LOGO_URL =
-  'https://app.aglit.ai/favicon.png';
+export const AGLIT_EMAIL_BLUE_LOGO_URL = 'https://console.aglit.ai/favicon.png';
 
 export interface AglitEmailLogoOptions {
   alt?: string;

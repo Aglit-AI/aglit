@@ -73,7 +73,7 @@ const SESSION_CONFIG_FILENAME = 'session-config.json';
 const ISOLATED_CODE_AGENT_TTL_MS = 12 * 60 * 60 * 1000;
 const CODE_RUN_PROGRESS_INITIAL_DELAY_MS = 30_000;
 const CODE_RUN_PROGRESS_INTERVAL_MS = 30_000;
-const DEFAULT_PUBLIC_MODEL_PROXY_BASE_URL = 'https://app.aglit.ai/api/models/v1';
+const DEFAULT_PUBLIC_MODEL_PROXY_BASE_URL = 'https://console.aglit.ai/api/models/v1';
 
 export const resolveCodeCallerSessionPath = (params: {
   userDataPath: string;

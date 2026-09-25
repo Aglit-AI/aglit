@@ -8,9 +8,9 @@ const WEB_BACK_HOSTS = (() => {
     'localhost',
     'app.localhost',
     'aglit.test',
-    'app.aglit.test',
-    'aglit.dev',
-    'app.aglit.dev',
+    'console.aglit.test',
+    'aglit.app',
+    'console.aglit.app',
     '127.0.0.1',
   ]);
   try {

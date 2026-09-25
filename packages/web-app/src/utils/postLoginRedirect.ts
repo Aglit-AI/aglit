@@ -53,8 +53,8 @@ const normalizeRedirectUrl = (
     normalized.endsWith('.localhost') ||
     normalized === 'aglit.test' ||
     normalized.endsWith('.aglit.test') ||
-    normalized === 'aglit.dev' ||
-    normalized.endsWith('.aglit.dev') ||
+    normalized === 'aglit.app' ||
+    normalized.endsWith('.aglit.app') ||
     normalizedAllowedLocalDevHostnames.has(normalizeHostname(normalized))
   ) {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -65,12 +65,12 @@ const normalizeRedirectUrl = (
 
   if (
     normalized === 'aglit.ai' ||
-    normalized === 'app.aglit.ai' ||
+    normalized === 'console.aglit.ai' ||
     normalized.endsWith('.aglit.ai')
   ) {
     const canonical = new URL(parsed.toString());
     canonical.protocol = 'https:';
-    canonical.hostname = 'app.aglit.ai';
+    canonical.hostname = 'console.aglit.ai';
     canonical.port = '';
     return canonical.toString();
   }

@@ -16,7 +16,7 @@ export const resolveRemoteSurfaceHostOverride = (input: {
   );
 };
 
-const DEFAULT_DEV_CLIENT_LOCAL_SURFACE_HOST = 'https://app.aglit.dev';
+const DEFAULT_DEV_CLIENT_LOCAL_SURFACE_HOST = 'https://console.aglit.app';
 
 export const preferDevClientLocalSurfaceHost = (input: {
   isDev: boolean;
@@ -33,7 +33,7 @@ export const preferDevClientLocalSurfaceHost = (input: {
     return input.hostUrl;
   }
   try {
-    if (new URL(input.hostUrl).hostname !== 'app.aglit.ai') {
+    if (new URL(input.hostUrl).hostname !== 'console.aglit.ai') {
       return input.hostUrl;
     }
   } catch {
@@ -100,8 +100,8 @@ export const rewritePhysicalIosViteSurfaceHost = (input: {
       hostname.endsWith('.local') ||
       hostname === 'localhost' ||
       hostname === '127.0.0.1' ||
-      hostname === 'app.aglit.dev' ||
-      hostname.endsWith('.aglit.dev');
+      hostname === 'console.aglit.app' ||
+      hostname.endsWith('.aglit.app');
     if (!shouldRewrite) {
       return input.hostUrl;
     }

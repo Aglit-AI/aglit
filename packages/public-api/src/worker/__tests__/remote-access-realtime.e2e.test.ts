@@ -82,6 +82,7 @@ const createEnv = async () => {
     USER_SESSIONS: createInMemoryKV(),
     SCOPED_REMOTE_DEVICES: createInMemoryKV(),
     ENVIRONMENT: 'test',
+    AGLIT_APP_ORIGIN: 'https://console.aglit.ai',
     GOOGLE_CLIENT_ID: 'client',
     GOOGLE_CLIENT_SECRET: 'secret',
     AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: await createWorkerPrivateKey(),
@@ -199,7 +200,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     authState.session = null;
     const env = await createEnv();
     const unauthenticated = await createApp().request(
-      `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
+      `https://console.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
       viewerRequest({ agentId: 'agent-1', participantRole: 'viewer' }),
       env
     );
@@ -213,7 +214,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     };
     authState.csrfValid = false;
     const invalidCsrf = await createApp().request(
-      `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
+      `https://console.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
       viewerRequest({ agentId: 'agent-1', participantRole: 'viewer' }),
       env
     );
@@ -252,7 +253,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
         );
       try {
         const response = await app.request(
-          `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
+          `https://console.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -303,7 +304,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       tracks: [{ location: 'local', kind: 'video', trackName: 'desktop-video', mid: '0' }],
     });
     const response = await createApp().request(
-      'https://app.aglit.ai/remote-access/api/employees/591197d57223499c/chats/viewer-chat/remote-desktop/realtime/agents/aglit-brian-agent/orchestration?streamId=display-1',
+      'https://console.aglit.ai/remote-access/api/employees/591197d57223499c/chats/viewer-chat/remote-desktop/realtime/agents/aglit-brian-agent/orchestration?streamId=display-1',
       viewerGetRequest(),
       env
     );
@@ -314,7 +315,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
   it('does not accept browser user authentication for publisher session creation', async () => {
     const env = await createEnv();
     const response = await createApp().request(
-      `https://app.aglit.ai${basePath}`,
+      `https://console.aglit.ai${basePath}`,
       viewerRequest({ agentId: 'agent-1', participantRole: 'publisher' }),
       env
     );
@@ -325,7 +326,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
   it('creates a signed device publisher without any chat or agent probe', async () => {
     const env = await createEnv();
     const requestPath = `/remote-access/api/employees/${managedDeviceId}/chats/chat-1/remote-desktop/realtime/sessions`;
-    const requestUrl = `https://app.aglit.ai${requestPath}`;
+    const requestUrl = `https://console.aglit.ai${requestPath}`;
     const body = JSON.stringify({
       agentId: 'agent-1',
       participantRole: 'publisher',
@@ -368,7 +369,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
   it('defaults a signed publisher agentId from the managed employee roster', async () => {
     const env = await createEnv();
     const requestPath = `/remote-access/api/employees/${managedDeviceId}/chats/chat-1/remote-desktop/realtime/sessions`;
-    const requestUrl = `https://app.aglit.ai${requestPath}`;
+    const requestUrl = `https://console.aglit.ai${requestPath}`;
     const body = JSON.stringify({
       participantRole: 'publisher',
       streamId: 'display-1',
@@ -429,7 +430,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
           workspaceId: managedWorkspaceId,
           sessionId: 'chat-1',
           streamType: 'desktop',
-          publicApiBaseUrl: 'https://app.aglit.ai',
+          publicApiBaseUrl: 'https://console.aglit.ai',
         });
         if (orchestrationAttempts === 1) {
           return new Response(JSON.stringify({ error: 'generation_promoting' }), {
@@ -465,7 +466,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       };
       const app = createApp();
       const response = await app.request(
-        `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
+        `https://console.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
         request,
         env,
         executionCtx
@@ -495,7 +496,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(orchestrationAttempts).toBe(1);
       const repeatedResponse = await app.request(
-        `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
+        `https://console.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
         request,
         env,
         executionCtx
@@ -596,7 +597,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       });
       try {
         const response = await createApp().request(
-          `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
+          `https://console.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
           viewerRequest({ agentId: 'agent-1', participantRole: 'viewer' }),
           env,
           executionCtx
@@ -622,7 +623,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
         // Refresh after the discovery lease expires, while the first client is alive.
         nowSpy.mockReturnValue(Date.now() + 61_000);
         const second = await createApp().request(
-          `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
+          `https://console.aglit.ai${basePath.replace('device-1', managedDeviceId)}`,
           viewerRequest({ agentId: 'agent-1', participantRole: 'viewer' }),
           env,
           executionCtx
@@ -632,7 +633,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
         await Promise.all(backgroundPromises);
         expect(presenceWrites).toHaveLength(2);
         const closed = await createApp().request(
-          `https://app.aglit.ai${basePath.replace('device-1', managedDeviceId)}/nonblocking-viewer-session`,
+          `https://console.aglit.ai${basePath.replace('device-1', managedDeviceId)}/nonblocking-viewer-session`,
           { ...viewerRequest({ agentId: 'agent-1' }), method: 'DELETE' },
           env
         );
@@ -697,7 +698,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     });
     try {
       const response = await createApp().request(
-        `https://app.aglit.ai${basePath}/viewer-session/tracks`,
+        `https://console.aglit.ai${basePath}/viewer-session/tracks`,
         viewerRequest({
           agentId: 'agent-1',
           tracks: [
@@ -782,7 +783,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     );
     try {
       const response = await createApp().request(
-        `https://app.aglit.ai${basePath}/viewer-session/tracks`,
+        `https://console.aglit.ai${basePath}/viewer-session/tracks`,
         viewerRequest({
           agentId: 'agent-1',
           tracks: [
@@ -862,7 +863,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     );
     try {
       const response = await createApp().request(
-        `https://app.aglit.ai${basePath}/viewer-session/tracks`,
+        `https://console.aglit.ai${basePath}/viewer-session/tracks`,
         viewerRequest({
           agentId: 'agent-1',
           tracks: [
@@ -915,7 +916,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch');
     try {
       const response = await createApp().request(
-        `https://app.aglit.ai${basePath}/viewer-session/tracks`,
+        `https://console.aglit.ai${basePath}/viewer-session/tracks`,
         viewerRequest({
           agentId: 'agent-1',
           tracks: [
@@ -948,7 +949,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch');
     try {
       const response = await createApp().request(
-        `https://app.aglit.ai${basePath}/viewer-session/tracks`,
+        `https://console.aglit.ai${basePath}/viewer-session/tracks`,
         viewerRequest({
           agentId: 'agent-1',
           tracks: [
@@ -1048,7 +1049,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     });
     try {
       const establish = await createApp().request(
-        `https://app.aglit.ai${basePath}/viewer-session/datachannels/establish`,
+        `https://console.aglit.ai${basePath}/viewer-session/datachannels/establish`,
         viewerRequest({
           agentId: 'agent-1',
           sessionDescription: { type: 'offer', sdp: 'data-offer' },
@@ -1061,7 +1062,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       });
 
       const add = await createApp().request(
-        `https://app.aglit.ai${basePath}/viewer-session/datachannels`,
+        `https://console.aglit.ai${basePath}/viewer-session/datachannels`,
         viewerRequest({
           agentId: 'agent-1',
           dataChannels: [
@@ -1079,7 +1080,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       expect(add.status).toBe(200);
 
       const close = await createApp().request(
-        `https://app.aglit.ai${basePath}/viewer-session/datachannels/close`,
+        `https://console.aglit.ai${basePath}/viewer-session/datachannels/close`,
         viewerRequest({ agentId: 'agent-1', dataChannels: [{ id: 1 }, { id: 2 }] }, 'PUT'),
         env
       );
@@ -1130,7 +1131,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     });
 
     try {
-      const closeUrl = `https://app.aglit.ai${basePath}/viewer-session`;
+      const closeUrl = `https://console.aglit.ai${basePath}/viewer-session`;
       const failedClose = await createApp().request(
         closeUrl,
         viewerRequest({ agentId: 'agent-1' }, 'DELETE'),
@@ -1192,7 +1193,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     );
     try {
       const response = await createApp().request(
-        `https://app.aglit.ai${basePath}/expired-viewer-session`,
+        `https://console.aglit.ai${basePath}/expired-viewer-session`,
         viewerRequest({ agentId: 'agent-1' }, 'DELETE'),
         env
       );
@@ -1234,7 +1235,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch');
     try {
       const response = await createApp().request(
-        `https://app.aglit.ai${basePath}/viewer-session/datachannels`,
+        `https://console.aglit.ai${basePath}/viewer-session/datachannels`,
         viewerRequest({
           agentId: 'agent-1',
           dataChannels: [
@@ -1271,7 +1272,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch');
     try {
       const response = await createApp().request(
-        `https://app.aglit.ai${basePath}/viewer-session/datachannels`,
+        `https://console.aglit.ai${basePath}/viewer-session/datachannels`,
         viewerRequest({
           agentId: 'agent-1',
           dataChannels: [
@@ -1330,7 +1331,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     );
     try {
       const response = await createApp().request(
-        `https://app.aglit.ai${basePath}/viewer-session/datachannels`,
+        `https://console.aglit.ai${basePath}/viewer-session/datachannels`,
         viewerRequest({
           agentId: 'agent-1',
           dataChannels: [
@@ -1365,7 +1366,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     const env = await createEnv();
     const orchestrationPath = `/remote-access/api/employees/${managedDeviceId}/chats/chat-1/remote-desktop/realtime/agents/agent-1/orchestration`;
     const userResponse = await createApp().request(
-      `https://app.aglit.ai${orchestrationPath}`,
+      `https://console.aglit.ai${orchestrationPath}`,
       viewerGetRequest(),
       env
     );
@@ -1386,7 +1387,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     };
     await createCloudflareRealtimeSession(env, managedViewerSession);
     await storeCloudflareRealtimeSession(env, managedViewerSession);
-    const requestUrl = `https://app.aglit.ai${orchestrationPath}`;
+    const requestUrl = `https://console.aglit.ai${orchestrationPath}`;
     const managedResponse = await createApp().request(
       requestUrl,
       { headers: createSignedDeviceHeaders({ method: 'GET', requestUrl }) },

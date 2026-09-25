@@ -14,11 +14,15 @@ function context() {
 test('wildcards preserve literal URL boundaries and special characters', () => {
   const { compileWildcardPattern: compile } = context();
   const cases = [
-    ['https://app.aglit.dev/*', 'https://app.aglit.dev/chats', true],
-    ['https://app.aglit.dev/*', 'https://appXaglitXdev/chats', false],
-    ['https://app.aglit.dev/*', 'https://evil.test/?next=https://app.aglit.dev/chats', false],
-    ['https://app.aglit.dev/*', 'hXtXtXpXs://app.aglit.dev/chats', false],
-    ['https://app.aglit.dev/*', 'https://app.aglit.dev.evil.test/chats', false],
+    ['https://console.aglit.app/*', 'https://console.aglit.app/chats', true],
+    ['https://console.aglit.app/*', 'https://appXaglitXdev/chats', false],
+    [
+      'https://console.aglit.app/*',
+      'https://evil.test/?next=https://console.aglit.app/chats',
+      false,
+    ],
+    ['https://console.aglit.app/*', 'hXtXtXpXs://console.aglit.app/chats', false],
+    ['https://console.aglit.app/*', 'https://console.aglit.app.evil.test/chats', false],
     ['*://*.google.com/*', 'https://accounts.google.com/signin', true],
     ['https://host/?q=[a]+(b)', 'https://host/?q=[a]+(b)', true],
     ['abc', 'xabc', false],
@@ -36,13 +40,17 @@ test('wildcards preserve literal URL boundaries and special characters', () => {
 });
 test('long OAuth-like URLs and repeated wildcards cannot stall navigation', () => {
   const ctx = context();
-  vm.runInContext(`
+  vm.runInContext(
+    `
     const url = 'https://accounts.google.com/signin?continue=' +
-      'https%3A%2F%2Fapp.aglit.dev%2F&scope='.repeat(4000);
-    if (compileWildcardPattern('https://app.aglit.dev/*').test(url)) throw Error('origin mismatch');
+      'https%3A%2F%2Fconsole.aglit.app%2F&scope='.repeat(4000);
+    if (compileWildcardPattern('https://console.aglit.app/*').test(url)) throw Error('origin mismatch');
     if (!compileWildcardPattern('*://*.google.com/*').test(url)) throw Error('google mismatch');
     if (compileWildcardPattern('*a'.repeat(40) + 'z').test('a'.repeat(100000))) throw Error('suffix mismatch');
-  `, ctx, { timeout: 500 });
+  `,
+    ctx,
+    { timeout: 500 }
+  );
 });
 test('cached patterns retain stable semantics', () => {
   const { compileWildcardPattern: compile } = context();

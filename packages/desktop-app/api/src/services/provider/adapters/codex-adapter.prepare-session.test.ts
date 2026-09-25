@@ -815,13 +815,13 @@ describe('CodexAdapter prepareSession', () => {
       projectPath: '/tmp/project',
       env: {
         AGLIT_PUBLIC_API_ACCESS_TOKEN: 'test-token',
-        AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1/',
+        AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://console.aglit.ai/api/models/v1/',
       },
     });
 
     expect(config).toContain('model_provider = "aglit"');
     expect(config).toContain('[model_providers.aglit]');
-    expect(config).toContain('base_url = "https://app.aglit.ai/api/models/v1"');
+    expect(config).toContain('base_url = "https://console.aglit.ai/api/models/v1"');
     expect(config).toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
     expect(config).toContain('requires_openai_auth = false');
   });
@@ -837,14 +837,14 @@ describe('CodexAdapter prepareSession', () => {
       env: {
         AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: '1',
         AGLIT_PUBLIC_API_ACCESS_TOKEN: 'test-token',
-        AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1/',
+        AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://console.aglit.ai/api/models/v1/',
       },
     });
 
     expect(config).toContain('model_provider = "aglit"');
     expect(config).toContain('[model_providers.aglit]');
     expect(config).toContain('name = "Aglit"');
-    expect(config).toContain('base_url = "https://app.aglit.ai/api/models/v1"');
+    expect(config).toContain('base_url = "https://console.aglit.ai/api/models/v1"');
     expect(config).toContain('wire_api = "responses"');
     expect(config).toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
     expect(config).toContain('requires_openai_auth = false');
@@ -883,7 +883,7 @@ describe('CodexAdapter prepareSession', () => {
       projectPath: '/tmp/project',
       env: {
         AGLIT_PUBLIC_API_ACCESS_TOKEN: 'public-token',
-        AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1',
+        AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://console.aglit.ai/api/models/v1',
         AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy',
         AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281/backend-api/codex',
         AGLIT_PREFER_LOCAL_MODEL_PROXY: '1',
@@ -892,7 +892,7 @@ describe('CodexAdapter prepareSession', () => {
 
     expect(config).toContain('base_url = "http://127.0.0.1:49281/backend-api/codex"');
     expect(config).toContain('env_key = "AGLIT_PROXY_DUMMY_TOKEN"');
-    expect(config).not.toContain('base_url = "https://app.aglit.ai/api/models/v1"');
+    expect(config).not.toContain('base_url = "https://console.aglit.ai/api/models/v1"');
   });
 
   it('configures Codex to use the local Aglit model provider from process env when explicitly forced', () => {
@@ -949,7 +949,7 @@ describe('CodexAdapter prepareSession', () => {
         commandPath: __filename,
         projectPath: '/tmp/project',
         env: {
-          AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1/',
+          AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://console.aglit.ai/api/models/v1/',
         },
       })
     ).toThrow('Codex requires Aglit model proxy authentication');

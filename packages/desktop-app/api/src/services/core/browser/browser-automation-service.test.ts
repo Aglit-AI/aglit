@@ -210,7 +210,8 @@ describe('BrowserAutomationService live stream presentation', () => {
         .fn()
         .mockResolvedValueOnce({
           success: false,
-          error: 'Screenshot deadline exceeded; allowFocus is false, refusing to use captureVisibleTab.',
+          error:
+            'Screenshot deadline exceeded; allowFocus is false, refusing to use captureVisibleTab.',
         })
         .mockResolvedValueOnce({ success: true, dataUrl: 'data:image/png;base64,AA==' }),
       resetDebugger: jest.fn().mockResolvedValue({ success: true }),
@@ -450,7 +451,7 @@ describe('BrowserAutomationService live stream presentation', () => {
       windowId: '17',
       tabId: 2003,
       screenshotPath: '/tmp/view.png',
-      pageUrl: 'https://app.aglit.dev/',
+      pageUrl: 'https://console.aglit.app/',
       pageTitle: 'Aglit',
     });
 
@@ -719,7 +720,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
         {
           id: 202,
           index: 0,
-          url: 'https://app.aglit.dev/',
+          url: 'https://console.aglit.app/',
           title: 'Aglit',
           active: true,
           windowId: 8,
@@ -1069,14 +1070,14 @@ describe('BrowserAutomationService browser profile session modes', () => {
       service,
       'session-1',
       'web-auto-cold-background-session-1',
-      'https://app.aglit.dev/',
+      'https://console.aglit.app/',
       { openInNewTab: true, openInBackground: true, timeoutMs: 8000 },
       'root-agent'
     );
 
     expect(openTab).toHaveBeenCalledTimes(1);
     expect(openTab).toHaveBeenCalledWith(
-      'https://app.aglit.dev/',
+      'https://console.aglit.app/',
       expect.objectContaining({
         active: false,
         windowId: 17,
@@ -1599,7 +1600,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
         {
           id: 9001,
           index: 0,
-          url: 'https://app.aglit.ai/employees/device/chats',
+          url: 'https://console.aglit.ai/employees/device/chats',
           title: 'Aglit Workspace',
           active: true,
           windowId: 101,
@@ -1623,7 +1624,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
       {
         index: 0,
         tabId: 9001,
-        url: 'https://app.aglit.ai/employees/device/chats',
+        url: 'https://console.aglit.ai/employees/device/chats',
         title: 'Aglit Workspace',
         isActive: true,
       },

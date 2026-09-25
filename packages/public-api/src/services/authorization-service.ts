@@ -103,7 +103,7 @@ const ISOLATE_ORIGIN_REVOKE_RECHECK_MS = 60_000;
 const sharedRevokeRequest = (canonicalSessionId: string): Request => {
   const digest = createHash('sha256').update(canonicalSessionId).digest('hex');
   // Cache API only stores URLs on this zone. A fake hostname never hits.
-  return new Request(`https://app.aglit.ai/__aglit/session-revoke/${digest}`, {
+  return new Request(`https://console.aglit.ai/__aglit/session-revoke/${digest}`, {
     method: 'GET',
   });
 };

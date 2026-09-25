@@ -8,9 +8,9 @@ $guard = $ast.Find({ param($node) $node -is [Management.Automation.Language.Func
 if (-not $guard) { throw 'Durable gateway guard missing' }
 # Evaluate only the pure validation function, never the bootstrap script.
 Invoke-Expression $guard.Extent.Text
-Assert-DurableModelGateway 'https://app.aglit.ai'
-Assert-DurableModelGateway 'https://app.aglit.ai/'
-foreach ($url in @('', 'http://127.0.0.1:55347', 'http://172.21.160.1:55357', 'https://127.0.0.1', 'https://localhost', 'https://app.aglit.dev', 'https://temporary.trycloudflare.com', 'https://app.aglit.ai:55347', 'https://user:password@app.aglit.ai', 'https://app.aglit.ai/path', 'https://app.aglit.ai/?route=temporary')) {
+Assert-DurableModelGateway 'https://console.aglit.ai'
+Assert-DurableModelGateway 'https://console.aglit.ai/'
+foreach ($url in @('', 'http://127.0.0.1:55347', 'http://172.21.160.1:55357', 'https://127.0.0.1', 'https://localhost', 'https://console.aglit.app', 'https://temporary.trycloudflare.com', 'https://console.aglit.ai:55347', 'https://user:password@console.aglit.ai', 'https://console.aglit.ai/path', 'https://console.aglit.ai/?route=temporary')) {
   $rejected = $false
   try { Assert-DurableModelGateway $url } catch { $rejected = $true }
   if (-not $rejected) { throw 'Unsafe gateway accepted' }

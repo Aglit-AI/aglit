@@ -132,7 +132,9 @@ const getServiceAccountAccessToken = async (
   });
   if (!response.ok) {
     const text = await response.text().catch(() => '');
-    throw new Error(`Failed to mint Gmail service-account access token: ${text || response.status}`);
+    throw new Error(
+      `Failed to mint Gmail service-account access token: ${text || response.status}`
+    );
   }
   const payload = (await response.json()) as { access_token?: string };
   const accessToken = payload.access_token?.trim();
@@ -140,6 +142,19 @@ const getServiceAccountAccessToken = async (
     throw new Error('Gmail service-account token response was missing access_token.');
   }
   return { accessToken, delegatedUserEmail };
+};
+
+export const hasGmailSendCredentials = (env: GmailSendEnv): boolean => {
+  if (!env.GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL?.trim()) {
+    return false;
+  }
+  if (env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON?.trim()) {
+    return true;
+  }
+  return Boolean(
+    env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL?.trim() &&
+    env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY?.trim()
+  );
 };
 
 export const getGmailSendFromEmail = (env: GmailSendEnv, fallback: string): string =>

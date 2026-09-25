@@ -13,22 +13,22 @@ describe('remoteWorkspaceAuthRedirect', () => {
       buildRemoteWorkspaceLoginUrl(
         'https://anthropic.aglit.ai/remote-access?workspaceId=workspace123'
       )
-    ).toBe('https://app.aglit.ai/?redirectTo=https%3A%2F%2Fanthropic.aglit.ai%2F&login=1');
+    ).toBe('https://console.aglit.ai/?redirectTo=https%3A%2F%2Fanthropic.aglit.ai%2F&login=1');
   });
 
   it('builds a production app login redirect for browser-hosted scoped app routes', () => {
-    expect(buildRemoteWorkspaceLoginUrl('https://app.aglit.ai/employees/device123/chats')).toBe(
-      'https://app.aglit.ai/?redirectTo=https%3A%2F%2Fapp.aglit.ai%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats&login=1'
+    expect(buildRemoteWorkspaceLoginUrl('https://console.aglit.ai/employees/device123/chats')).toBe(
+      'https://console.aglit.ai/?redirectTo=https%3A%2F%2Fconsole.aglit.ai%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats&login=1'
     );
   });
 
-  it('builds a local app login redirect for aglit.dev vanity hosts', () => {
+  it('builds a local app login redirect for aglit.app vanity hosts', () => {
     expect(
       buildRemoteWorkspaceLoginUrl(
-        'https://anthropic.aglit.dev/remote-access?workspaceId=workspace123&deviceId=device123'
+        'https://anthropic.aglit.app/remote-access?workspaceId=workspace123&deviceId=device123'
       )
     ).toBe(
-      'https://app.aglit.dev/?redirectTo=https%3A%2F%2Fanthropic.aglit.dev%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats&login=1'
+      'https://console.aglit.app/?redirectTo=https%3A%2F%2Fanthropic.aglit.app%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats&login=1'
     );
   });
 
@@ -56,16 +56,17 @@ describe('remoteWorkspaceAuthRedirect', () => {
 
   it('recognizes a hosted login entry and restores its scoped route after authentication', () => {
     const loginUrl =
-      'https://app.aglit.ai/?login=1&redirectTo=%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats%3Fqa%3D1';
+      'https://console.aglit.ai/?login=1&redirectTo=%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats%3Fqa%3D1';
 
     expect(isRemoteWorkspaceLoginEntry(loginUrl)).toBe(true);
     expect(resolveRemoteWorkspaceLoginRedirect(loginUrl)).toBe(
-      'https://app.aglit.ai/devices/device123/workspaces/workspace123/chats?qa=1'
+      'https://console.aglit.ai/devices/device123/workspaces/workspace123/chats?qa=1'
     );
   });
 
   it('rejects untrusted hosted-login redirect targets', () => {
-    const loginUrl = 'https://app.aglit.ai/?login=1&redirectTo=https%3A%2F%2Fexample.com%2Fsteal';
+    const loginUrl =
+      'https://console.aglit.ai/?login=1&redirectTo=https%3A%2F%2Fexample.com%2Fsteal';
 
     expect(isRemoteWorkspaceLoginEntry(loginUrl)).toBe(true);
     expect(resolveRemoteWorkspaceLoginRedirect(loginUrl)).toBeNull();

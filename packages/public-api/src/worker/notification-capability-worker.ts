@@ -1,7 +1,9 @@
 import type { Context } from 'hono';
 import { Hono } from 'hono';
+import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 
 type NotificationWorkerEnv = {
+  AGLIT_DEVICE_API_ORIGIN?: string;
   ENVIRONMENT?: string;
   DOMAIN_NAME?: string;
   REMOTE_DEMO_DOMAIN_ROOT?: string;
@@ -57,17 +59,8 @@ const sha256Base64url = async (value: string): Promise<string> =>
     new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))
   );
 
-const deterministicDeviceOrigin = (deviceId: string, env: NotificationWorkerEnv): string => {
-  const label = deviceId.trim().toLowerCase();
-  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) return '';
-  if (env.ENVIRONMENT !== 'production') {
-    const devRoot = env.REMOTE_DEMO_DOMAIN_ROOT?.trim() || 'aglit.dev';
-    const protocol = devRoot === 'localhost' || devRoot.endsWith('.localhost') ? 'http' : 'https';
-    const portSuffix = protocol === 'https' ? '' : `:${env.DEV_SUBDOMAIN_PROXY_PORT?.trim() || '8788'}`;
-    return `${protocol}://${label}-api.${devRoot}${portSuffix}`;
-  }
-  return `https://${label}-api.${env.DOMAIN_NAME?.trim() || 'aglit.ai'}`;
-};
+const deterministicDeviceOrigin = (deviceId: string, env: NotificationWorkerEnv): string =>
+  buildDeterministicDeviceApiOrigin(deviceId, env) ?? '';
 
 const createStandaloneSignedRequest = async (options: {
   env: NotificationWorkerEnv;

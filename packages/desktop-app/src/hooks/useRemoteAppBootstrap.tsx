@@ -426,9 +426,9 @@ const resolveCanonicalPublicAppOrigin = (): string => {
 
   const hostname = window.location.hostname.trim().toLowerCase();
   if (
-    hostname === 'app.aglit.ai' ||
-    hostname === 'app.aglit.test' ||
-    hostname === 'app.aglit.dev' ||
+    hostname === 'console.aglit.ai' ||
+    hostname === 'console.aglit.test' ||
+    hostname === 'console.aglit.app' ||
     hostname === 'app.localhost'
   ) {
     return window.location.origin;
@@ -439,7 +439,7 @@ const resolveCanonicalPublicAppOrigin = (): string => {
   if (
     hostname.endsWith('.localhost') ||
     hostname.endsWith('.aglit.test') ||
-    hostname.endsWith('.aglit.dev') ||
+    hostname.endsWith('.aglit.app') ||
     hostname.endsWith('.aglit.ai')
   ) {
     return window.location.origin;
@@ -518,9 +518,9 @@ const isLocalVanityRemoteWorkspaceHost = (): boolean => {
   const hostname = (window.location.hostname || '').trim().toLowerCase();
   return (
     hostname.endsWith('.localhost') ||
-    (hostname.endsWith('.aglit.test') && hostname !== 'app.aglit.test') ||
-    (hostname.endsWith('.aglit.dev') && hostname !== 'app.aglit.dev') ||
-    (hostname.endsWith('.aglit.ai') && hostname !== 'app.aglit.ai')
+    (hostname.endsWith('.aglit.test') && hostname !== 'console.aglit.test') ||
+    (hostname.endsWith('.aglit.app') && hostname !== 'console.aglit.app') ||
+    (hostname.endsWith('.aglit.ai') && hostname !== 'console.aglit.ai')
   );
 };
 

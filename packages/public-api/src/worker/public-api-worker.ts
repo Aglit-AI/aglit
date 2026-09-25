@@ -130,7 +130,7 @@ const userManagementApiRoutes = userManagementApp.routes;
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://accounts.google.com https://apis.google.com https://appleid.cdn-apple.com https://static.cloudflareinsights.com https://www.googletagmanager.com; connect-src 'self' blob: https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://appleid.apple.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: aglit-ai: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://www.google-analytics.com; media-src 'self' data: blob: https: aglit-ai:; frame-src 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; object-src 'none'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://accounts.google.com https://apis.google.com https://appleid.cdn-apple.com https://static.cloudflareinsights.com https://www.googletagmanager.com; connect-src 'self' blob: https://console.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://appleid.apple.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: aglit-ai: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://www.google-analytics.com; media-src 'self' data: blob: https: aglit-ai:; frame-src 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; object-src 'none'; upgrade-insecure-requests",
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -413,7 +413,7 @@ const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
 // Allowed CORS origins
 const ALLOWED_ORIGINS = [
   // Production
-  'https://app.aglit.ai',
+  'https://console.aglit.ai',
   'https://aglit.ai',
   // Development
   ...getAllowedLocalAppOrigins(),
@@ -433,7 +433,7 @@ const isAllowedCorsOrigin = (origin: string | undefined): origin is string => {
   try {
     const parsed = new URL(origin);
     const hostname = parsed.hostname.trim().toLowerCase();
-    return hostname === 'app.aglit.ai' || hostname.endsWith('.localhost');
+    return hostname === 'console.aglit.ai' || hostname.endsWith('.localhost');
   } catch {
     return false;
   }
@@ -1057,7 +1057,7 @@ app.post('/auth/apple/callback', async c => {
           `aglit-ai://oauth/apple/callback?apple_error=${encodeURIComponent(error)}`
         );
       }
-      return c.redirect(`https://app.aglit.ai?apple_error=${encodeURIComponent(error)}`);
+      return c.redirect(`https://console.aglit.ai?apple_error=${encodeURIComponent(error)}`);
     }
 
     if (!idToken) {
@@ -1065,7 +1065,7 @@ app.post('/auth/apple/callback', async c => {
       if (state && state.includes('::desktop::')) {
         return c.redirect('aglit-ai://oauth/apple/callback?apple_error=missing_token');
       }
-      return c.redirect('https://app.aglit.ai?apple_error=missing_token');
+      return c.redirect('https://console.aglit.ai?apple_error=missing_token');
     }
 
     // Parse user data if provided (only on first sign-in)
@@ -1117,12 +1117,12 @@ app.post('/auth/apple/callback', async c => {
       originHostname = '';
     }
     const isLocalDev = isLocalDevHostname(callbackHostname) || isLocalDevHostname(originHostname);
-    const redirectBase = isLocalDev ? getLocalAppPublicOrigin() : 'https://app.aglit.ai';
+    const redirectBase = isLocalDev ? getLocalAppPublicOrigin() : 'https://console.aglit.ai';
 
     return c.redirect(`${redirectBase}/?${redirectParams.toString()}`);
   } catch (error) {
     console.error('Apple Sign In callback error:', error);
-    return c.redirect('https://app.aglit.ai?apple_error=callback_failed');
+    return c.redirect('https://console.aglit.ai?apple_error=callback_failed');
   }
 });
 

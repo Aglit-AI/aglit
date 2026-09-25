@@ -43,7 +43,7 @@ const urlBase64ToArrayBuffer = (value: string): ArrayBuffer => {
 };
 
 const publicApiClient = createPublicApiClient({
-  baseUrl: typeof window !== 'undefined' ? window.location.origin : 'https://app.aglit.ai',
+  baseUrl: typeof window !== 'undefined' ? window.location.origin : 'https://console.aglit.ai',
   credentials: 'include',
   resolveHeaders: () => getRemotePublicApiAuthHeaders(),
 });

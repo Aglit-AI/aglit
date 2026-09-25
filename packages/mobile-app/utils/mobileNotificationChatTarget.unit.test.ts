@@ -50,7 +50,7 @@ test('clears one-time launch data after the notification session page finishes l
         pendingLaunchMessage: 'Show proof',
         loginToken: 'token-1',
       },
-      'https://app.aglit.ai/remote-access/chats/session-1'
+      'https://console.aglit.ai/remote-access/chats/session-1'
     ),
     {
       agentId: 'root-agent',
@@ -74,7 +74,7 @@ test('drops the notification override after navigation leaves the scoped session
         sessionId: 'session-1',
         title: 'Session',
       },
-      'https://app.aglit.ai/remote-access'
+      'https://console.aglit.ai/remote-access'
     ),
     null
   );
@@ -92,8 +92,8 @@ test('preserves the requested chat and one-time data through session handoff doc
   };
   for (const url of [
     'about:blank',
-    'https://app.aglit.ai/',
-    'https://app.aglit.ai/remote-access/api/session/sync',
+    'https://console.aglit.ai/',
+    'https://console.aglit.ai/remote-access/api/session/sync',
   ]) {
     assert.equal(reconcileNotificationChatTargetForUrl(target, url), target);
   }

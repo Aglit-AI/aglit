@@ -26,7 +26,7 @@ jest.mock('@aglit-ai/public-api-client', () => {
 });
 
 jest.mock('../../../config/api', () => ({
-  getApiBaseUrl: () => 'https://app.aglit.ai/',
+  getApiBaseUrl: () => 'https://console.aglit.ai/',
   getRemotePublicApiAuthHeaders: () => ({}),
 }));
 
@@ -71,7 +71,7 @@ describe('createDefaultCloudflareRealtimeViewerBindings auth startup', () => {
         { method: 'GET', url: 'http://localhost/api/users/me' },
         {
           method: 'POST',
-          url: 'https://app.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
+          url: 'https://console.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
         },
       ]);
     } finally {

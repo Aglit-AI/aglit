@@ -1611,7 +1611,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$codexWrapperPath" %*
     $codexSecrets = @(
       '# Durable local Codex proxy secrets imported by managed Windows install.',
       "AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY=$managedDevicePrivateKeyBase64",
-      'MODEL_WORKER_BASE_URL=https://app.aglit.ai',
+      'MODEL_WORKER_BASE_URL=https://console.aglit.ai',
       'AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE=managed-device',
       "AGLIT_MANAGED_DEVICE_ID=$managedDeviceId",
       "AGLIT_REMOTE_ACCESS_DEVICE_ID=$managedDeviceId",
@@ -1677,7 +1677,7 @@ requires_openai_auth = false
           $legacySignerTarget = [uri]([string]$legacySignerHealth.targetBaseUrl)
           $legacySignerReady = $legacySignerHealth.ok -eq $true -and
             $legacySignerTarget.Scheme -eq 'https' -and
-            $legacySignerTarget.Host -eq 'app.aglit.ai' -and
+            $legacySignerTarget.Host -eq 'console.aglit.ai' -and
             $legacySignerTarget.IsDefaultPort -and
             [string]::IsNullOrWhiteSpace($legacySignerTarget.UserInfo) -and
             ($legacySignerTarget.AbsolutePath -eq '/' -or [string]::IsNullOrWhiteSpace($legacySignerTarget.AbsolutePath)) -and

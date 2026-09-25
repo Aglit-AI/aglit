@@ -27,6 +27,9 @@ const getMacExecutablePath = appName =>
 const getFrameworksPath = appName => path.join(getAppBundlePath(appName), 'Contents', 'Frameworks');
 
 function signDevAppIfAvailable(appName, bundleId) {
+  if (process.env.SKIP_CODE_SIGNING === '1' || (process.env.CSC_NAME || '').trim() === '-') {
+    return;
+  }
   const appPath = getAppBundlePath(appName);
   try {
     const details = execFileSync('codesign', ['-d', '-r-', appPath], {

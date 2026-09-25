@@ -94,10 +94,14 @@ export const resolveRemoteWorkspaceLoginRedirect = (currentUrl: string): string 
     const loginHost = loginUrl.hostname.toLowerCase();
     const redirectHost = redirectUrl.hostname.toLowerCase();
     const isSameOrigin = redirectUrl.origin === loginUrl.origin;
+    const redirectPath = redirectUrl.pathname.replace(/\/+$/, '') || '/';
+    if (isSameOrigin && redirectPath === '/') {
+      return null;
+    }
     const environmentSuffix = loginHost.endsWith('.aglit.ai')
       ? '.aglit.ai'
-      : loginHost.endsWith('.aglit.dev')
-        ? '.aglit.dev'
+      : loginHost.endsWith('.aglit.app')
+        ? '.aglit.app'
         : loginHost.endsWith('.aglit.test')
           ? '.aglit.test'
           : loginHost.endsWith('.localhost')

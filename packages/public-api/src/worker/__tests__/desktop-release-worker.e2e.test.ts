@@ -41,7 +41,7 @@ const createMacReleaseR2 = async () => {
     },
     manifestUrl: '/api/users/me/desktop/releases/mac/latest-mac.yml',
     manifestName: 'latest-mac.yml',
-    releasePageUrl: 'https://app.aglit.ai/api/users/me/desktop/releases/mac',
+    releasePageUrl: 'https://console.aglit.ai/api/users/me/desktop/releases/mac',
     assetNames: ['Aglit.AI-1.2.3-mac-arm64.zip'],
     assets: [
       {
@@ -143,7 +143,7 @@ describe('desktop release worker', () => {
 
     const env = { AGLIT_ARTIFACTS: r2 };
     const metadataResponse = await app.request(
-      'https://app.aglit.ai/me/desktop/releases/mac',
+      'https://console.aglit.ai/me/desktop/releases/mac',
       { method: 'GET', headers: { Authorization: 'Bearer test-user-token' } },
       env
     );
@@ -158,7 +158,7 @@ describe('desktop release worker', () => {
     });
 
     const manifestResponse = await app.request(
-      'https://app.aglit.ai/me/desktop/releases/mac/latest-mac.yml',
+      'https://console.aglit.ai/me/desktop/releases/mac/latest-mac.yml',
       { method: 'GET', headers: { Authorization: 'Bearer test-user-token' } },
       env
     );
@@ -169,7 +169,7 @@ describe('desktop release worker', () => {
     );
 
     const assetResponse = await app.request(
-      'https://app.aglit.ai/me/desktop/releases/mac/assets/Aglit.AI-1.2.3-mac-arm64.zip',
+      'https://console.aglit.ai/me/desktop/releases/mac/assets/Aglit.AI-1.2.3-mac-arm64.zip',
       { method: 'GET', headers: { Authorization: 'Bearer test-user-token' } },
       env
     );
@@ -182,7 +182,7 @@ describe('desktop release worker', () => {
     const env = { AGLIT_ARTIFACTS: await createMacReleaseR2() };
 
     const response = await app.request(
-      'https://app.aglit.ai/me/desktop/releases/mac/latest-mac.yml?noCache=test',
+      'https://console.aglit.ai/me/desktop/releases/mac/latest-mac.yml?noCache=test',
       { method: 'GET' },
       env
     );
@@ -194,7 +194,7 @@ describe('desktop release worker', () => {
     const env = { AGLIT_ARTIFACTS: await createMacReleaseR2() };
 
     const response = await app.request(
-      'https://app.aglit.ai/me/desktop/releases/mac/latest-mac.yml?noCache=test',
+      'https://console.aglit.ai/me/desktop/releases/mac/latest-mac.yml?noCache=test',
       { method: 'GET', headers: { Cookie: 'aglit_session_id=session-123' } },
       env
     );
@@ -205,7 +205,8 @@ describe('desktop release worker', () => {
 
   it('serves latest manifest HEAD requests with managed-device signatures including noCache', async () => {
     const env = { AGLIT_ARTIFACTS: await createMacReleaseR2() };
-    const requestUrl = 'https://app.aglit.ai/me/desktop/releases/mac/latest-mac.yml?noCache=test';
+    const requestUrl =
+      'https://console.aglit.ai/me/desktop/releases/mac/latest-mac.yml?noCache=test';
 
     const response = await app.request(
       requestUrl,
@@ -222,7 +223,8 @@ describe('desktop release worker', () => {
 
   it('serves latest manifest GET requests with managed-device signatures including noCache', async () => {
     const env = { AGLIT_ARTIFACTS: await createMacReleaseR2() };
-    const requestUrl = 'https://app.aglit.ai/me/desktop/releases/mac/latest-mac.yml?noCache=test';
+    const requestUrl =
+      'https://console.aglit.ai/me/desktop/releases/mac/latest-mac.yml?noCache=test';
 
     const response = await app.request(
       requestUrl,

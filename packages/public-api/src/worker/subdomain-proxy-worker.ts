@@ -32,6 +32,8 @@ interface Env {
   PUBLIC_API?: Fetcher;
   ENVIRONMENT: string;
   CLOUDFLARE_ACCOUNT_ID: string;
+  AGLIT_DEVICE_API_ORIGIN?: string;
+  AGLIT_APP_ORIGIN?: string;
   REMOTE_DEMO_DOMAIN_ROOT?: string;
   MODELS_PROXY_TUNNEL_URL?: string;
   MODELS_PROXY_RESOLVE_OVERRIDE?: string;
@@ -57,7 +59,6 @@ const ALWAYS_LOG_EVENT_TYPES = new Set([
 ]);
 
 const SUBDOMAIN_HASH_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/i;
-const DEVICE_API_DEV_SUBDOMAIN_SUFFIX = '-api-dev';
 const DEVICE_API_SUBDOMAIN_SUFFIX = '-api';
 const DEVICE_ASSET_ORIGIN_CACHE_VERSION = '2';
 const DEVICE_BROWSER_CACHE_RECOVERY_VERSION = '1';
@@ -92,12 +93,12 @@ const VANITY_STATIC_ASSET_PREFIXES = [
 const VANITY_STATIC_ASSET_EXTENSION_PATTERN =
   /\.(?:css|js|mjs|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|otf|mp4|webm)$/i;
 
-const LOCAL_DEV_FALLBACK_ROOT = 'aglit.dev';
+const LOCAL_DEV_FALLBACK_ROOT = 'aglit.app';
 
 const getDefaultDemoDomainRoot = (env: Env): string =>
   env.ENVIRONMENT === 'production' ? 'aglit.ai' : LOCAL_DEV_FALLBACK_ROOT;
 
-const getHostedPublicApiOrigin = (): string => 'https://app.aglit.ai';
+const getHostedPublicApiOrigin = (): string => 'https://console.aglit.ai';
 const isLocalAppHost = (hostname: string, env: Env): boolean =>
   env.ENVIRONMENT !== 'production' && isLocalAppHostname(hostname);
 
@@ -130,18 +131,11 @@ const resolveDeterministicDeviceApiId = (
   subdomainHash: string | null | undefined
 ): string | null => {
   const normalized = normalizeSubdomainHash(subdomainHash);
-  if (!normalized) {
+  if (!normalized || !normalized.endsWith(DEVICE_API_SUBDOMAIN_SUFFIX)) {
     return null;
   }
-  const suffix = normalized.endsWith(DEVICE_API_DEV_SUBDOMAIN_SUFFIX)
-    ? DEVICE_API_DEV_SUBDOMAIN_SUFFIX
-    : normalized.endsWith(DEVICE_API_SUBDOMAIN_SUFFIX)
-      ? DEVICE_API_SUBDOMAIN_SUFFIX
-      : '';
-  if (!suffix) {
-    return null;
-  }
-  return normalizeSubdomainHash(normalized.slice(0, -suffix.length));
+  const deviceId = normalized.slice(0, -DEVICE_API_SUBDOMAIN_SUFFIX.length);
+  return normalizeSubdomainHash(deviceId);
 };
 
 const getSetCookieHeaders = (headers: Headers): string[] => {
@@ -185,14 +179,14 @@ const isAllowedDeviceApiCorsOrigin = (origin: string | null, env: Env): origin i
   try {
     const parsed = new URL(origin);
     const hostname = parsed.hostname.trim().toLowerCase();
-    if (hostname === 'app.aglit.ai' || hostname.endsWith('.aglit.ai')) {
+    if (hostname === 'console.aglit.ai' || hostname.endsWith('.aglit.ai')) {
       return true;
     }
     if (
-      hostname === 'app.aglit.test' ||
+      hostname === 'console.aglit.test' ||
       hostname.endsWith('.aglit.test') ||
-      hostname === 'app.aglit.dev' ||
-      hostname.endsWith('.aglit.dev')
+      hostname === 'console.aglit.app' ||
+      hostname.endsWith('.aglit.app')
     ) {
       return true;
     }
@@ -267,7 +261,7 @@ const resolveSubdomainHash = (hostname: string, env: Env): SubdomainResolutionRe
   if (
     normalizedHost.endsWith('.aglit.ai') ||
     normalizedHost.endsWith('.aglit.test') ||
-    normalizedHost.endsWith('.aglit.dev')
+    normalizedHost.endsWith('.aglit.app')
   ) {
     const extracted = normalizedHost.replace(/\.aglit\.(ai|test|dev)$/, '');
     const normalized = normalizeSubdomainHash(extracted);
@@ -336,7 +330,7 @@ const extractWorkspaceSubdomainCandidate = (hostname: string, env: Env): string 
   const normalizedHost = hostname.trim().toLowerCase();
   const candidateHosts = ['.aglit.ai'];
   if (env.ENVIRONMENT !== 'production') {
-    candidateHosts.push(`.${getDemoDomainRoot(env)}`, '.aglit.test', '.aglit.dev', '.localhost');
+    candidateHosts.push(`.${getDemoDomainRoot(env)}`, '.aglit.test', '.aglit.app', '.localhost');
   }
 
   for (const suffix of candidateHosts) {
@@ -610,7 +604,7 @@ const withDeviceShellCacheRecovery = async (
   }
 
   const html = await response.text();
-  const recoveryScript = `<script>(function(){try{var key='aglit.deviceShellCacheRecovery';var version='${DEVICE_BROWSER_CACHE_RECOVERY_VERSION}';if(localStorage.getItem(key)===version){return;}localStorage.setItem(key,version);var nextUrl=new URL(location.href);nextUrl.searchParams.set('__aglit_cache_recovery',version);location.replace(nextUrl.toString());}catch(_error){}})();</script>`;
+  const recoveryScript = `<script>(function(){try{var key='aglit.appiceShellCacheRecovery';var version='${DEVICE_BROWSER_CACHE_RECOVERY_VERSION}';if(localStorage.getItem(key)===version){return;}localStorage.setItem(key,version);var nextUrl=new URL(location.href);nextUrl.searchParams.set('__aglit_cache_recovery',version);location.replace(nextUrl.toString());}catch(_error){}})();</script>`;
   const recoveredHtml = html.replace(/<head(?:\s[^>]*)?>/i, match => `${match}${recoveryScript}`);
 
   const headers = new Headers(response.headers);
@@ -791,8 +785,8 @@ app.all('*', async c => {
       .find(Boolean) || url.host;
   const hostname = requestHostWithPort.replace(/:\d+$/, '').trim().toLowerCase() || url.hostname;
 
-  // Exclude app.aglit.ai - let Cloudflare Pages handle it
-  if (hostname === 'app.aglit.ai') {
+  // Exclude console.aglit.ai - let Cloudflare Pages handle it
+  if (hostname === 'console.aglit.ai') {
     return fetch(c.req.raw);
   }
 
@@ -833,11 +827,11 @@ app.all('*', async c => {
 
   if (
     (c.env as Env).ENVIRONMENT !== 'production' &&
-    (hostname === 'aglit.dev' ||
-      hostname === 'www.aglit.dev' ||
+    (hostname === 'aglit.app' ||
+      hostname === 'www.aglit.app' ||
       hostname === 'aglit.test' ||
       hostname === 'www.aglit.test' ||
-      hostname === 'app.aglit.test')
+      hostname === 'console.aglit.test')
   ) {
     return Response.redirect(`${getLocalAppPublicOrigin()}${url.pathname}${url.search}`, 307);
   }
@@ -943,34 +937,31 @@ app.all('*', async c => {
         );
         const normalizeKey = (value: string | undefined) => value?.replace(/\s/g, '') || '';
         const registeredKey = normalizeKey(candidate.publicKey);
-        const localTransport = (() => {
-          try {
-            const transport = new URL(candidate.mcpServerInfo?.tunnelUrl || '');
-            const usable =
-              candidate.subdomainHash === subdomainHash &&
-              candidate.status === 'active' &&
-              candidate.managedByRegistry === true &&
-              candidate.routeKind === 'tunnel' &&
-              candidate.mcpServerInfo?.tunnelStatus === 'active' &&
-              managedDevice?.remoteAccess?.enabled !== false &&
-              Boolean(registeredKey) &&
-              registeredKey === normalizeKey(managedDevice?.deviceIdentity?.publicKey) &&
-              transport.protocol === 'http:' &&
-              transport.hostname === '127.0.0.1' &&
-              !transport.username &&
-              !transport.password &&
-              transport.pathname === '/' &&
-              !transport.search &&
-              !transport.hash;
-            return usable ? transport.origin : null;
-          } catch {
-            return null;
+        try {
+          const transport = new URL(candidate.mcpServerInfo?.tunnelUrl || '');
+          if (
+            candidate.subdomainHash !== subdomainHash ||
+            candidate.status !== 'active' ||
+            candidate.managedByRegistry !== true ||
+            candidate.routeKind !== 'tunnel' ||
+            candidate.mcpServerInfo?.tunnelStatus !== 'active' ||
+            managedDevice?.remoteAccess?.enabled === false ||
+            !registeredKey ||
+            registeredKey !== normalizeKey(managedDevice?.deviceIdentity?.publicKey) ||
+            transport.protocol !== 'http:' ||
+            transport.hostname !== '127.0.0.1' ||
+            transport.username ||
+            transport.password ||
+            transport.pathname !== '/' ||
+            transport.search ||
+            transport.hash
+          ) {
+            return c.json({ error: 'Device transport unavailable' }, 503);
           }
-        })();
-        if (localDeviceId === deterministicDeviceApiId && !localTransport) {
+          candidateOrigin = transport.origin;
+        } catch {
           return c.json({ error: 'Device transport unavailable' }, 503);
         }
-        candidateOrigin = localTransport;
       }
       if ((c.env as Env).DEV_ISOLATED_SQUAD === '1' && !candidateOrigin) {
         return c.json({ error: 'Development device is not registered' }, 503);
@@ -979,13 +970,13 @@ app.all('*', async c => {
         candidateOrigin ||
         (localDeviceId === deterministicDeviceApiId
           ? getLocalRemoteAccessOrigin(c.env as Env)
-          : buildDeterministicDeviceApiOrigin(deterministicDeviceApiId, {
-              ENVIRONMENT: 'production',
-              DOMAIN_NAME: (c.env as Env).DOMAIN_NAME,
-            }));
+          : buildDeterministicDeviceApiOrigin(deterministicDeviceApiId, c.env as Env));
       if (!targetOrigin) return c.json({ error: 'Device transport unavailable' }, 503);
       const proxyUrl = new URL(`${targetOrigin}${url.pathname}`);
       proxyUrl.search = url.search;
+      if (!candidateOrigin && proxyUrl.host === hostname) {
+        return c.json({ error: 'Development device is not registered' }, 503);
+      }
       logEvent(c, 'DEV_DEVICE_API_PROXY', {
         hostname,
         subdomainHash,

@@ -1293,7 +1293,7 @@ export function WorkspacePage() {
     const runtimeOrigin =
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
-        : 'https://app.aglit.ai';
+        : 'https://console.aglit.ai';
     let runtimeUrl: URL | null = null;
     try {
       runtimeUrl = new URL(runtimeOrigin);
@@ -1333,7 +1333,7 @@ export function WorkspacePage() {
       return runtimeOrigin;
     }
 
-    return 'https://app.aglit.ai';
+    return 'https://console.aglit.ai';
   }, [demoAccountHash, isProductionBuild]);
 
   const buildDemoUrlForReference = useCallback(

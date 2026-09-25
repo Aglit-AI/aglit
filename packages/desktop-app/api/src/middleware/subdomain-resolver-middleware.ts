@@ -106,7 +106,7 @@ function extractSubdomain(host: string, options: SubdomainResolutionOptions = {}
   }
 
   // Handle production domains (*.domainRoot)
-  if (lowerHost === domainRoot || lowerHost === `app.${domainRoot}`) {
+  if (lowerHost === domainRoot || lowerHost === `console.${domainRoot}`) {
     return null;
   }
 

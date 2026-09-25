@@ -269,7 +269,8 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     name?: string;
     url?: string;
   }): ProviderAuthCxPolicy {
-    const haystack = `${provider.id || ''} ${provider.name || ''} ${provider.url || ''}`.toLowerCase();
+    const haystack =
+      `${provider.id || ''} ${provider.name || ''} ${provider.url || ''}`.toLowerCase();
     for (const entry of PROVIDER_AUTH_CX_POLICIES) {
       if (haystack.includes(entry.key)) {
         return entry.policy;
@@ -592,9 +593,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           state: this.generateStateParameter(),
         };
       }
-      throw new Error(
-        `Provider ${providerId} is missing OAuth configuration. ${policy.adminHint}`
-      );
+      throw new Error(`Provider ${providerId} is missing OAuth configuration. ${policy.adminHint}`);
     }
 
     // Update status
@@ -1637,7 +1636,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       get clientMetadata() {
         return {
           client_name: 'Aglit MCP Client',
-          client_uri: 'https://app.aglit.ai',
+          client_uri: 'https://console.aglit.ai',
           redirect_uris: [redirectUrl],
           token_endpoint_auth_method: 'none',
         };

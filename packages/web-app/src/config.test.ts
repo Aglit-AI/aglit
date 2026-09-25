@@ -11,7 +11,7 @@ describe('matchesConfiguredLocalAppHostname', () => {
   });
 
   it('does not classify hosts as local when no hostname is configured', () => {
-    expect(matchesConfiguredLocalAppHostname('app.aglit.ai', '')).toBe(false);
+    expect(matchesConfiguredLocalAppHostname('console.aglit.ai', '')).toBe(false);
   });
 
   it('does not match a different hostname', () => {

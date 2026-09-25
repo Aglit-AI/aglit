@@ -75,8 +75,10 @@ function loadEnvFiles() {
           const key = match[1].trim();
           let value = match[2].trim();
           // Remove surrounding quotes if present
-          if ((value.startsWith('"') && value.endsWith('"')) ||
-              (value.startsWith("'") && value.endsWith("'"))) {
+          if (
+            (value.startsWith('"') && value.endsWith('"')) ||
+            (value.startsWith("'") && value.endsWith("'"))
+          ) {
             value = value.slice(1, -1);
           }
           // Allow later env files to override earlier env files, but never override
@@ -145,16 +147,16 @@ const DESKTOP_ONLY_MODE = String(process.env.AGLIT_DEV_DESKTOP_ONLY || '0') === 
 const WITH_PUBLIC_API = String(process.env.AGLIT_DEV_WITH_PUBLIC_API || '0') === '1';
 const WITH_WEB = String(process.env.AGLIT_DEV_WITH_WEB || '0') === '1';
 const WITH_MOBILE = String(process.env.AGLIT_DEV_WITH_MOBILE || '0') === '1';
-const WATCH_INTERFACES = process.env.AGLIT_DEV_WATCH_INTERFACES === '1' ||
+const WATCH_INTERFACES =
+  process.env.AGLIT_DEV_WATCH_INTERFACES === '1' ||
   (!DESKTOP_ONLY_MODE && process.env.AGLIT_DEV_WATCH_INTERFACES === undefined);
-const WATCH_WORKSPACES = process.env.AGLIT_DEV_WATCH_WORKSPACES === '1' ||
+const WATCH_WORKSPACES =
+  process.env.AGLIT_DEV_WATCH_WORKSPACES === '1' ||
   (!DESKTOP_ONLY_MODE && process.env.AGLIT_DEV_WATCH_WORKSPACES === undefined);
 const WATCH_TYPECHECKS = process.env.AGLIT_DEV_WATCH_TYPECHECKS === '1';
 const WATCH_PUBLIC_CHAT = process.env.AGLIT_DEV_WATCH_PUBLIC_CHAT === '1';
 const VERIFY_NATIVE_DEPS =
-  String(
-    process.env.AGLIT_DEV_VERIFY_NATIVE_DEPS ?? (DESKTOP_ONLY_MODE ? '0' : '1')
-  ) !== '0';
+  String(process.env.AGLIT_DEV_VERIFY_NATIVE_DEPS ?? (DESKTOP_ONLY_MODE ? '0' : '1')) !== '0';
 
 // Ports used by dev servers that should be cleaned up before starting.
 // Defaults are dev-safe and avoid touching production's 49117-series ports.
@@ -171,8 +173,7 @@ const DEV_PORTS = Array.from(
       // Desktop-only reloads must preserve that independent service lifecycle.
       ...(DESKTOP_ONLY_MODE ? [] : [8787, 8788]),
     ].filter(
-      port =>
-        Number.isFinite(port) && port > 0 && !PRODUCTION_RESERVED_PORTS.has(Number(port))
+      port => Number.isFinite(port) && port > 0 && !PRODUCTION_RESERVED_PORTS.has(Number(port))
     )
   )
 );
@@ -201,7 +202,6 @@ devEnv.VITE_DESKTOP_APP_PORT = String(DEV_DESKTOP_UI_PORT);
 if (typeof devEnv.AGLIT_DISABLE_GOOGLE_ANALYTICS === 'undefined') {
   devEnv.AGLIT_DISABLE_GOOGLE_ANALYTICS = '1';
 }
-
 
 // Color codes for console output
 const colors = {
@@ -232,7 +232,10 @@ function log(message, color = colors.reset, level = 'info') {
 
 function runCommand(command, args, cwd = ROOT_DIR, label = '') {
   return new Promise((resolve, reject) => {
-    log(`${colors.blue}[${label}]${colors.reset} Starting: ${command} ${args.join(' ')}`, colors.dim);
+    log(
+      `${colors.blue}[${label}]${colors.reset} Starting: ${command} ${args.join(' ')}`,
+      colors.dim
+    );
 
     const process = spawn(command, args, {
       cwd,
@@ -244,7 +247,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
     let stdout = '';
     let stderr = '';
 
-    process.stdout.on('data', (data) => {
+    process.stdout.on('data', data => {
       const output = data.toString();
       stdout += output;
       appendDevLog(`[${label}] ${output.trimEnd()}`);
@@ -255,7 +258,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
         'webpack compiled',
         'Local:',
         'ready in',
-        'page reload'
+        'page reload',
       ];
 
       const lines = output.split(/\r?\n/);
@@ -267,7 +270,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
       });
     });
 
-    process.stderr.on('data', (data) => {
+    process.stderr.on('data', data => {
       const output = data.toString();
       stderr += output;
       appendDevLog(`[${label}] ${output.trimEnd()}`);
@@ -281,7 +284,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
       // Log to file only (avoid double logging)
     });
 
-    process.on('close', (code) => {
+    process.on('close', code => {
       if (code === 0) {
         log(`[${label}] Completed successfully`, colors.green);
         resolve({ stdout, stderr, code });
@@ -291,7 +294,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
       }
     });
 
-    process.on('error', (error) => {
+    process.on('error', error => {
       log(`[${label}] Error: ${error.message}`, colors.red, 'error');
       reject(error);
     });
@@ -332,7 +335,7 @@ function watchChromeExtensionChanges() {
     if (inFlight) return;
     inFlight = true;
     postJson(ensureUrl)
-      .then(async (res) => {
+      .then(async res => {
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
         }
@@ -342,7 +345,7 @@ function watchChromeExtensionChanges() {
           colors.green
         );
       })
-      .catch((error) => {
+      .catch(error => {
         log(`[WARN] Failed to refresh extension bundle: ${error.message}`, colors.yellow, 'warn');
       })
       .finally(() => {
@@ -398,10 +401,13 @@ function watchChromeExtensionChanges() {
 function runCommandBackground(command, args, cwd = ROOT_DIR, label = '', options = {}) {
   const { failOnExit = true, extraEnv = null, onExit = null } = options;
 
-  log(`${colors.blue}[${label}]${colors.reset} Starting background: ${command} ${args.join(' ')}`, colors.dim);
+  log(
+    `${colors.blue}[${label}]${colors.reset} Starting background: ${command} ${args.join(' ')}`,
+    colors.dim
+  );
 
   let recentOutput = '';
-  const appendRecentOutput = (chunk) => {
+  const appendRecentOutput = chunk => {
     recentOutput += chunk;
     if (recentOutput.length > 24000) {
       recentOutput = recentOutput.slice(-24000);
@@ -412,10 +418,10 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '', options
     cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
     shell: true,
-    env: { ...devEnv, ...(extraEnv || {}) }
+    env: { ...devEnv, ...(extraEnv || {}) },
   });
 
-  childProcess.stdout.on('data', (data) => {
+  childProcess.stdout.on('data', data => {
     const output = data.toString();
     appendRecentOutput(output);
     const lines = output.split(/\r?\n/);
@@ -430,7 +436,7 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '', options
           'ready in',
           'page reload',
           '> Local:',
-          '> Network:'
+          '> Network:',
         ];
 
         if (!verbosePatterns.some(pattern => trimmed.includes(pattern))) {
@@ -440,7 +446,7 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '', options
     });
   });
 
-  childProcess.stderr.on('data', (data) => {
+  childProcess.stderr.on('data', data => {
     const output = data.toString();
     appendRecentOutput(output);
     const lines = output.split(/\r?\n/);
@@ -452,7 +458,7 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '', options
     });
   });
 
-  childProcess.on('close', (code) => {
+  childProcess.on('close', code => {
     // Only log non-zero exit codes to reduce noise
     if (code !== 0 && code !== null) {
       const finalizeFailure = () => {
@@ -563,9 +569,15 @@ function getDevPortCleanupHelpers() {
     // matching process name alone must never authorize killing another stack.
     if (!/\b(node|pnpm|electron)\b/.test(normalized) || isWin) return false;
     const result = spawnSync('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
-      encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore'],
     });
-    const cwd = normalizeCommand((result.stdout || '').split('\n').find(line => line.startsWith('n'))?.slice(1));
+    const cwd = normalizeCommand(
+      (result.stdout || '')
+        .split('\n')
+        .find(line => line.startsWith('n'))
+        ?.slice(1)
+    );
     return cwd === normalizedRoot || cwd.startsWith(`${normalizedRoot}/`);
   };
 
@@ -706,7 +718,9 @@ function getEsbuildBinaryCandidates() {
   candidates.push(viteBundledPath);
 
   try {
-    const rootEsbuildPath = require.resolve('@esbuild/win32-x64/esbuild.exe', { paths: [ROOT_DIR] });
+    const rootEsbuildPath = require.resolve('@esbuild/win32-x64/esbuild.exe', {
+      paths: [ROOT_DIR],
+    });
     candidates.push(rootEsbuildPath);
   } catch {
     // optional
@@ -870,7 +884,11 @@ function startDesktopUiWatcher(watchers) {
   if (process.platform === 'win32') {
     setTimeout(() => {
       if (usingFallback) {
-        log(`[${label}] Using ESBUILD_BINARY_PATH fallback for this dev session`, colors.yellow, 'warn');
+        log(
+          `[${label}] Using ESBUILD_BINARY_PATH fallback for this dev session`,
+          colors.yellow,
+          'warn'
+        );
       }
     }, 5000);
   }
@@ -931,7 +949,10 @@ function cleanupDevPorts() {
           killedAny = true;
         }
       } else {
-        const pids = execSync(`lsof -nP -t -a -iTCP:${port} -sTCP:LISTEN`, { encoding: 'utf-8', stdio: 'pipe' })
+        const pids = execSync(`lsof -nP -t -a -iTCP:${port} -sTCP:LISTEN`, {
+          encoding: 'utf-8',
+          stdio: 'pipe',
+        })
           .trim()
           .split('\n')
           .filter(Boolean)
@@ -963,14 +984,17 @@ function cleanupDevPorts() {
 async function main() {
   const ownership = await acquireDevRuntimeOwner();
   if (!ownership.acquired) {
-    log(`Development runtime already owned by another dev watcher; reuse the existing stack. No builds or port cleanup were started.`, colors.yellow);
+    log(
+      `Development runtime already owned by another dev watcher; reuse the existing stack. No builds or port cleanup were started.`,
+      colors.yellow
+    );
     devLogStream.end();
     return;
   }
   log('Starting Development Watch with Dependency Management', colors.bright);
   if (DESKTOP_ONLY_MODE) {
     log(
-      'Desktop-only mode enabled: skipping heavyweight workspace/mobile watchers while still starting the remote browser surfaces required by app.aglit.dev.',
+      'Desktop-only mode enabled: skipping heavyweight workspace/mobile watchers while still starting the remote browser surfaces required by console.aglit.app.',
       colors.dim
     );
   }
@@ -985,63 +1009,104 @@ async function main() {
           signal: AbortSignal.timeout(5000),
         });
         const health = response.ok ? await response.json() : null;
-        reuseDesktopSupervisor = health?.server === 'deploy-supervisor' &&
-          health.status === 'ok' && Boolean(health.activeGenerationId) &&
+        reuseDesktopSupervisor =
+          health?.server === 'deploy-supervisor' &&
+          health.status === 'ok' &&
+          Boolean(health.activeGenerationId) &&
           health.generationHealth?.ok === true &&
           health.generationHealth.mainGenerationId === health.activeGenerationId &&
           health.generationHealth.remoteGenerationId === health.activeGenerationId;
       } catch {
         // An occupied API port is not permission to stop an unverified owner.
       }
-      if (!reuseDesktopSupervisor && await isLocalPortListening(DEV_SERVER_PORT)) {
-        throw new Error('Existing desktop API is not a verified ready supervisor; preserve it and inspect its owner before startup.');
+      if (!reuseDesktopSupervisor && (await isLocalPortListening(DEV_SERVER_PORT))) {
+        throw new Error(
+          'Existing desktop API is not a verified ready supervisor; preserve it and inspect its owner before startup.'
+        );
       }
     }
     if (reuseDesktopSupervisor) {
-      log('Reusing ready desktop supervisor; preserving API generations and providers.', colors.green);
+      log(
+        'Reusing ready desktop supervisor; preserving API generations and providers.',
+        colors.green
+      );
     } else {
-    // Clean up any stale dev processes first
-    await cleanupDevPorts();
+      // Clean up any stale dev processes first
+      await cleanupDevPorts();
 
-    await runCommand('node', ['scripts/sync/sync-agent-interface.js'], ROOT_DIR, 'AGENT-INTERFACE-SYNC');
-    await runCommand('node', ['scripts/sync/sync-tool-interface.js'], ROOT_DIR, 'TOOL-INTERFACE-SYNC');
-    await runCommand('node', ['scripts/sync/sync-task-interface.js'], ROOT_DIR, 'TASK-INTERFACE-SYNC');
+      await runCommand(
+        'node',
+        ['scripts/sync/sync-agent-interface.js'],
+        ROOT_DIR,
+        'AGENT-INTERFACE-SYNC'
+      );
+      await runCommand(
+        'node',
+        ['scripts/sync/sync-tool-interface.js'],
+        ROOT_DIR,
+        'TOOL-INTERFACE-SYNC'
+      );
+      await runCommand(
+        'node',
+        ['scripts/sync/sync-task-interface.js'],
+        ROOT_DIR,
+        'TASK-INTERFACE-SYNC'
+      );
 
-    // Build packages (reduced verbosity)
-    log('Building packages...', colors.yellow);
-    await runCommand('pnpm', ['--filter', '@aglit-ai/types', 'run', 'build'], ROOT_DIR, 'TYPES-BUILD');
-    await runCommand('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'build'], ROOT_DIR, 'CRYPTO-BUILD');
-    // Vite imports the SDK while loading its config, before Electron can build
-    // runtime dependencies. A clean checkout must build that entry first.
-    await runCommand('pnpm', ['--filter', '@aglit-ai/sdk', 'run', 'build:dev'], ROOT_DIR, 'SDK-BUILD');
-    await runCommand('pnpm', ['--filter', '@aglit-ai/public-api-client', 'run', 'dev'], ROOT_DIR, 'PUBLIC-API-CLIENT-BUILD');
-    await runCommand(
-      'pnpm',
-      ['--filter', '@aglit-ai/aglit-workspace', 'run', 'build'],
-      ROOT_DIR,
-      'AGLIT-AGLIT-BUILD'
-    );
-    await runCommand(
-      'pnpm',
-      ['--filter', '@aglit-ai/enterprise-workspace', 'run', 'build'],
-      ROOT_DIR,
-      'ENTERPRISE-WORKSPACE-BUILD'
-    );
-    if (VERIFY_NATIVE_DEPS) {
-      log('Verifying native dependencies...', colors.yellow);
+      // Build packages (reduced verbosity)
+      log('Building packages...', colors.yellow);
       await runCommand(
         'pnpm',
-        ['--filter', '@aglit-ai/desktop-app', 'run', 'rebuild'],
+        ['--filter', '@aglit-ai/types', 'run', 'build'],
         ROOT_DIR,
-        'ELECTRON-REBUILD'
+        'TYPES-BUILD'
       );
-    } else {
-      log(
-        'Skipping native dependency rebuild in desktop-only mode. Set AGLIT_DEV_VERIFY_NATIVE_DEPS=1 after native dependency changes.',
-        colors.dim
+      await runCommand(
+        'pnpm',
+        ['--filter', '@aglit-ai/crypto', 'run', 'build'],
+        ROOT_DIR,
+        'CRYPTO-BUILD'
       );
-    }
-
+      // Vite imports the SDK while loading its config, before Electron can build
+      // runtime dependencies. A clean checkout must build that entry first.
+      await runCommand(
+        'pnpm',
+        ['--filter', '@aglit-ai/sdk', 'run', 'build:dev'],
+        ROOT_DIR,
+        'SDK-BUILD'
+      );
+      await runCommand(
+        'pnpm',
+        ['--filter', '@aglit-ai/public-api-client', 'run', 'dev'],
+        ROOT_DIR,
+        'PUBLIC-API-CLIENT-BUILD'
+      );
+      await runCommand(
+        'pnpm',
+        ['--filter', '@aglit-ai/aglit-workspace', 'run', 'build'],
+        ROOT_DIR,
+        'AGLIT-AGLIT-BUILD'
+      );
+      await runCommand(
+        'pnpm',
+        ['--filter', '@aglit-ai/enterprise-workspace', 'run', 'build'],
+        ROOT_DIR,
+        'ENTERPRISE-WORKSPACE-BUILD'
+      );
+      if (VERIFY_NATIVE_DEPS) {
+        log('Verifying native dependencies...', colors.yellow);
+        await runCommand(
+          'pnpm',
+          ['--filter', '@aglit-ai/desktop-app', 'run', 'rebuild'],
+          ROOT_DIR,
+          'ELECTRON-REBUILD'
+        );
+      } else {
+        log(
+          'Skipping native dependency rebuild in desktop-only mode. Set AGLIT_DEV_VERIFY_NATIVE_DEPS=1 after native dependency changes.',
+          colors.dim
+        );
+      }
     }
 
     // Start watchers with dependency order
@@ -1049,15 +1114,36 @@ async function main() {
     const watchers = [];
 
     if (WATCH_INTERFACES) {
-      watchers.push(runCommandBackground('node', ['scripts/sync/watch-interfaces.js'], ROOT_DIR, 'INTERFACES-WATCH'));
+      watchers.push(
+        runCommandBackground(
+          'node',
+          ['scripts/sync/watch-interfaces.js'],
+          ROOT_DIR,
+          'INTERFACES-WATCH'
+        )
+      );
     }
 
     if (WATCH_WORKSPACES) {
       // Start watchers with reduced startup logging
-      watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/types', 'run', 'watch'], ROOT_DIR, 'TYPES-WATCH'));
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['--filter', '@aglit-ai/types', 'run', 'watch'],
+          ROOT_DIR,
+          'TYPES-WATCH'
+        )
+      );
       await new Promise(resolve => setTimeout(resolve, 2000));
 
-      watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'watch'], ROOT_DIR, 'CRYPTO-WATCH'));
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['--filter', '@aglit-ai/crypto', 'run', 'watch'],
+          ROOT_DIR,
+          'CRYPTO-WATCH'
+        )
+      );
       await new Promise(resolve => setTimeout(resolve, 2000));
 
       watchers.push(
@@ -1083,11 +1169,22 @@ async function main() {
     // Desktop-only Electron bundles API TypeScript directly with esbuild. A
     // second full API tsc blocks startup on unrelated diagnostics and consumes
     // substantial VM memory without providing its runtime implementation.
-    if (!reuseDesktopSupervisor && (!DESKTOP_ONLY_MODE || process.env.AGLIT_DEV_STRICT_ELECTRON_TSC === '1')) {
+    if (
+      !reuseDesktopSupervisor &&
+      (!DESKTOP_ONLY_MODE || process.env.AGLIT_DEV_STRICT_ELECTRON_TSC === '1')
+    ) {
       ensureApiEmitReadiness();
-      await runCommand('pnpm', ['exec', 'tsc', '-p', './api/tsconfig.json'], DESKTOP_APP_DIR, 'API-BUILD');
+      await runCommand(
+        'pnpm',
+        ['exec', 'tsc', '-p', './api/tsconfig.json'],
+        DESKTOP_APP_DIR,
+        'API-BUILD'
+      );
     } else {
-      log('Desktop-only: API transpilation is handled by the Electron bundle; set AGLIT_DEV_STRICT_ELECTRON_TSC=1 for blocking type checks.', colors.dim);
+      log(
+        'Desktop-only: API transpilation is handled by the Electron bundle; set AGLIT_DEV_STRICT_ELECTRON_TSC=1 for blocking type checks.',
+        colors.dim
+      );
     }
 
     if (WATCH_TYPECHECKS) {
@@ -1103,23 +1200,29 @@ async function main() {
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
 
-    const desktopElectronWatcher = reuseDesktopSupervisor ? null : runCommandBackground(
-      'pnpm',
-      ['--dir', DESKTOP_APP_DIR, 'run', 'dev:electron'],
-      ROOT_DIR,
-      'DESKTOP-ELECTRON'
-    );
+    const desktopElectronWatcher = reuseDesktopSupervisor
+      ? null
+      : runCommandBackground(
+          'pnpm',
+          ['--dir', DESKTOP_APP_DIR, 'run', 'dev:electron'],
+          ROOT_DIR,
+          'DESKTOP-ELECTRON'
+        );
     if (desktopElectronWatcher) watchers.push(desktopElectronWatcher);
-    const validationInput = desktopElectronWatcher && process.env.AGLIT_DEV_AUTO_RESTART === '0'
-      ? require('readline').createInterface({ input: process.stdin })
-      : null;
+    const validationInput =
+      desktopElectronWatcher && process.env.AGLIT_DEV_AUTO_RESTART === '0'
+        ? require('readline').createInterface({ input: process.stdin })
+        : null;
     if (validationInput) {
       validationInput.on('line', line => {
         if (line.trim() === 'rs' && !desktopElectronWatcher.stdin.destroyed) {
           desktopElectronWatcher.stdin.write('rs\n');
         }
       });
-      log('Validation mode: type rs to rebuild/restart Electron after an edit batch.', colors.yellow);
+      log(
+        'Validation mode: type rs to rebuild/restart Electron after an edit batch.',
+        colors.yellow
+      );
     }
 
     // Wait for backend API before starting optional UI/watch surfaces.
@@ -1156,14 +1259,18 @@ async function main() {
         watchers.push(
           runCommandBackground(
             'pnpm',
-          ['exec', 'bash', 'scripts/dev/run-public-api-stack.sh'],
+            ['exec', 'bash', 'scripts/dev/run-public-api-stack.sh'],
             ROOT_DIR,
             'PUBLIC-API',
             { failOnExit: false }
           )
         );
       } else {
-        log('PUBLIC-API', 'Skipping public API dev server (set AGLIT_DEV_WITH_PUBLIC_API=1 to enable).', colors.yellow);
+        log(
+          'PUBLIC-API',
+          'Skipping public API dev server (set AGLIT_DEV_WITH_PUBLIC_API=1 to enable).',
+          colors.yellow
+        );
       }
 
       if (WITH_WEB) {
@@ -1216,14 +1323,18 @@ async function main() {
         watchers.push(
           runCommandBackground(
             'pnpm',
-          ['exec', 'bash', 'scripts/dev/run-public-api-stack.sh'],
+            ['exec', 'bash', 'scripts/dev/run-public-api-stack.sh'],
             ROOT_DIR,
             'PUBLIC-API',
             { failOnExit: false }
           )
         );
       } else {
-        log('PUBLIC-API', 'Skipping public API dev server (set AGLIT_DEV_WITH_PUBLIC_API=1 to enable).', colors.yellow);
+        log(
+          'PUBLIC-API',
+          'Skipping public API dev server (set AGLIT_DEV_WITH_PUBLIC_API=1 to enable).',
+          colors.yellow
+        );
       }
 
       if (WITH_MOBILE) {
@@ -1237,7 +1348,11 @@ async function main() {
           )
         );
       } else {
-        log('MOBILE-APP', 'Skipping mobile dev server (set AGLIT_DEV_WITH_MOBILE=1 to enable).', colors.yellow);
+        log(
+          'MOBILE-APP',
+          'Skipping mobile dev server (set AGLIT_DEV_WITH_MOBILE=1 to enable).',
+          colors.yellow
+        );
       }
     }
 
@@ -1287,7 +1402,6 @@ async function main() {
 
     // Keep the process alive
     await new Promise(() => {});
-
   } catch (error) {
     log(`Failed to start development watch: ${error.message}`, colors.red);
     process.exit(1);

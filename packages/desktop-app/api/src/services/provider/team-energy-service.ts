@@ -2,7 +2,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 
 import { resolveAglitPublicModelProxyAccessToken } from './model-proxy-token';
 
-const DEFAULT_PUBLIC_MODEL_PROXY_BASE_URL = 'https://app.aglit.ai/api/models/v1';
+const DEFAULT_PUBLIC_MODEL_PROXY_BASE_URL = 'https://console.aglit.ai/api/models/v1';
 const TEAM_ENERGY_REQUEST_TIMEOUT_MS = 10_000;
 const TEAM_ENERGY_ERROR_BODY_LIMIT = 240;
 

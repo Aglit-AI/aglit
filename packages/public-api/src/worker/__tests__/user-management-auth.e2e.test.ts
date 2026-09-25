@@ -414,7 +414,7 @@ describe('User management auth routes', () => {
       await env.EMAIL_TO_USER_ID.put('allen@aglit.ai', 'google_google-77');
       authState.bearerUser = { id: 'google-77', email: 'allen@aglit.ai' };
       const response = await app.request(
-        'https://app.aglit.ai/me',
+        'https://console.aglit.ai/me',
         {
           headers: {
             Authorization: 'Bearer verified-token',
@@ -449,7 +449,7 @@ describe('User management auth routes', () => {
         csrfToken: 'csrf-token',
       };
       const response = await app.request(
-        'https://app.aglit.ai/me',
+        'https://console.aglit.ai/me',
         {
           headers: {
             'x-aglit-public-chat-session': 'restored-session',
@@ -964,7 +964,10 @@ describe('User management auth routes', () => {
         emailAlias: 'lucas@aglit.ai',
       },
     ]);
-    const latestFrameUrl = new URL(listedDevice?.lastDesktopFrameUrl ?? '', 'https://app.aglit.ai');
+    const latestFrameUrl = new URL(
+      listedDevice?.lastDesktopFrameUrl ?? '',
+      'https://console.aglit.ai'
+    );
     expect(latestFrameUrl.pathname).toBe(
       '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png'
     );
@@ -1557,7 +1560,7 @@ describe('User management auth routes', () => {
         body: JSON.stringify({
           provider: 'google',
           authorizationCode: 'auth-code',
-          redirectUri: 'https://app.aglit.ai/oauth/callback',
+          redirectUri: 'https://console.aglit.ai/oauth/callback',
           oauthClientId: 'client',
         }),
       },
@@ -1587,7 +1590,7 @@ describe('User management auth routes', () => {
       'auth-code',
       'client',
       'secret',
-      'https://app.aglit.ai/oauth/callback'
+      'https://console.aglit.ai/oauth/callback'
     );
   });
 

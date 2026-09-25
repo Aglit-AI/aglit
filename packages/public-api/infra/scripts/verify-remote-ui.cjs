@@ -62,7 +62,7 @@ async function verifyRemoteUi(
     let failure;
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
-        const bytes = await read('https://app.aglit.ai/remote-access/' + asset);
+        const bytes = await read('https://console.aglit.ai/remote-access/' + asset);
         if (digest(bytes) !== sha256) throw new Error('deployed content differs from build');
         failure = null;
         break;

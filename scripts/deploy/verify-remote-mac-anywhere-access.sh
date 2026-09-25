@@ -159,7 +159,7 @@ while time.time() < deadline:
         headers={
             'Accept': 'application/json',
             # Cloudflare occasionally classifies urllib's default UA differently than a browser.
-            'User-Agent': 'Mozilla/5.0 (compatible; AglitRemoteVerify/1.0; +https://app.aglit.ai)',
+            'User-Agent': 'Mozilla/5.0 (compatible; AglitRemoteVerify/1.0; +https://console.aglit.ai)',
         },
     )
     try:

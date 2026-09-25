@@ -4,11 +4,11 @@ const DEFAULT_LOCAL_WEB_VITE_PORT = '5173';
 const DEFAULT_LOCAL_APP_VITE_PORT = '6173';
 const DEFAULT_LOCAL_DESKTOP_VITE_PORT = '5174';
 const DEFAULT_LOCAL_DESKTOP_RUNTIME_PORT = '49217';
-const DEFAULT_LOCAL_DEV_DOMAIN_ROOT = 'aglit.dev';
-const DEFAULT_LOCAL_APP_HOSTNAME = `app.${DEFAULT_LOCAL_DEV_DOMAIN_ROOT}`;
+const DEFAULT_LOCAL_DEV_DOMAIN_ROOT = 'aglit.app';
+const DEFAULT_LOCAL_APP_HOSTNAME = `console.${DEFAULT_LOCAL_DEV_DOMAIN_ROOT}`;
 export const LEGACY_LOCAL_APP_HOSTNAME = 'app.localhost';
 const LEGACY_LOCAL_DEV_DOMAIN_ROOT = 'aglit.test';
-const DEFAULT_PRODUCTION_APP_HOST = 'app.aglit.ai';
+const DEFAULT_PRODUCTION_APP_HOST = 'console.aglit.ai';
 const DEFAULT_REMOTE_ACCESS_SESSION_SYNC_PATH = '/remote-access/api/session/sync';
 
 const trimEnvValue = (value: string | undefined | null): string | null => {
@@ -282,8 +282,8 @@ export const getAllowedLocalAppOrigins = (): string[] => [
       getLocalAppViteOrigin('localhost'),
       getLocalAppPublicOrigin(),
       `https://${LOCAL_APP_HOSTNAME}:${LOCAL_SUBDOMAIN_PROXY_PORT}`,
-      'https://app.aglit.dev',
-      'https://app.aglit.test',
+      'https://console.aglit.app',
+      'https://console.aglit.test',
       getLocalAppPublicOrigin(LEGACY_LOCAL_APP_HOSTNAME),
       getLocalAppViteOrigin('127.0.0.1'),
       getLocalWebViteOrigin('localhost'),

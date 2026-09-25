@@ -23,6 +23,7 @@ import {
 } from 'react';
 
 import { type RuntimeEncryptedPayloadEnvelope, runtimeAPI } from '../../api/runtime-api';
+import { readSessionRequestBinding } from '../../api/sessionRequestScope';
 import {
   API_CONFIG,
   REMOTE_API_PREFIX,
@@ -41,7 +42,6 @@ import {
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
-import { readSessionRequestBinding } from '../../api/sessionRequestScope';
 import { extractSessionIdFromSessionAssetPath } from '../../utils/sessionAssetPath';
 import { shouldRetrySecureMediaStatus } from './secureMediaRetryPolicy';
 import {
@@ -247,14 +247,10 @@ const rescopeRemoteSessionAssetAgent = (value: string): string => {
   if (isDesktopLocalShell()) return value;
   return appendSessionAssetDeviceScope(
     value,
-    sessionAssetSourceScope(
-      value,
-      useRemoteScopeStore.getState(),
-      sessionId => {
-        const binding = readSessionRequestBinding(sessionId);
-        return binding ? {agentId: binding.agentId, sessionContext: binding} : null;
-      }
-    )
+    sessionAssetSourceScope(value, useRemoteScopeStore.getState(), sessionId => {
+      const binding = readSessionRequestBinding(sessionId);
+      return binding ? { agentId: binding.agentId, sessionContext: binding } : null;
+    })
   );
 };
 
@@ -2519,7 +2515,7 @@ export const SecureVideo = memo(function SecureVideo({
         onVideoError?.(event);
         const resolvedSrc = resolveSecureMediaRequestUrl(src) ?? src;
         if (resolvedSrc && urlNeedsSecureFetch(resolvedSrc)) {
-          // app.aglit.dev authenticates public API calls with a bearer header. A media element
+          // console.aglit.app authenticates public API calls with a bearer header. A media element
           // cannot attach that header, so retry a rejected signed URL through the authenticated
           // fetch path and give the player a memory-efficient blob URL.
           resolveWithAuthenticatedFetch(resolvedSrc);

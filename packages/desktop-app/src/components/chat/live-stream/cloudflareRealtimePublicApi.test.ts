@@ -14,8 +14,8 @@ Object.defineProperty(globalThis, 'Response', { configurable: true, value: NodeF
 describe('normalizeCloudflareRealtimePublicApiBaseUrl', () => {
   it('uses the host origin when the configured base already contains the remote-access mount', () => {
     expect(
-      normalizeCloudflareRealtimePublicApiBaseUrl('https://app.aglit.ai/remote-access/api')
-    ).toBe('https://app.aglit.ai');
+      normalizeCloudflareRealtimePublicApiBaseUrl('https://console.aglit.ai/remote-access/api')
+    ).toBe('https://console.aglit.ai');
     expect(
       normalizeCloudflareRealtimePublicApiBaseUrl(
         'https://dedicated-http-host.example/remote-access/api'
@@ -36,13 +36,16 @@ describe('normalizeCloudflareRealtimePublicApiBaseUrl', () => {
       )
     ).toBe('http://localhost:8787');
     expect(
-      resolveCloudflareRealtimePublicApiTransportBaseUrl('https://app.aglit.ai/remote-access/api', {
-        hostname: 'app.aglit.ai',
-        origin: 'https://app.aglit.ai',
-        port: '',
-        protocol: 'https:',
-      })
-    ).toBe('https://app.aglit.ai');
+      resolveCloudflareRealtimePublicApiTransportBaseUrl(
+        'https://console.aglit.ai/remote-access/api',
+        {
+          hostname: 'console.aglit.ai',
+          origin: 'https://console.aglit.ai',
+          port: '',
+          protocol: 'https:',
+        }
+      )
+    ).toBe('https://console.aglit.ai');
   });
 });
 
@@ -56,7 +59,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
     'handles viewer release status %s / %s without hiding other failures',
     async (status, error, complete) => {
       const client = createPublicApiClient({
-        baseUrl: 'https://app.aglit.ai',
+        baseUrl: 'https://console.aglit.ai',
         fetch: async () =>
           new Response(JSON.stringify({ error }), {
             status: Number(status),
@@ -97,7 +100,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       );
     };
     const client = createPublicApiClient({
-      baseUrl: 'https://app.aglit.ai',
+      baseUrl: 'https://console.aglit.ai',
       fetch: fetchMock,
     });
     const invoke = createCloudflareRealtimeViewerInvoker(client);
@@ -117,7 +120,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       expect.objectContaining({
         body: { participantRole: 'viewer', streamId: 'stream-1' },
         method: 'POST',
-        url: 'https://app.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
+        url: 'https://console.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
       })
     );
     expect(requests[0].headers.get('Content-Type')).toBe('application/json');
@@ -132,7 +135,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       return new Response('{}', { status: 500 });
     }) as typeof fetch;
     const client = createPublicApiClient({
-      baseUrl: 'https://app.aglit.ai',
+      baseUrl: 'https://console.aglit.ai',
       fetch: async () => new Response('{}', { status: 500 }),
     });
     const scope = {
@@ -146,7 +149,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       client,
       scope,
       undefined,
-      'https://app.aglit.ai'
+      'https://console.aglit.ai'
     );
     try {
       await expect(bindings.getViewerSource(scope)).rejects.toMatchObject({
@@ -170,7 +173,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
         method: init?.method,
         url,
       });
-      if (url === 'https://app.aglit.ai/api/users/me') {
+      if (url === 'https://console.aglit.ai/api/users/me') {
         document.cookie = 'aglit_csrf_token=fresh; path=/';
         return new Response(JSON.stringify({ user: { email: 'allen@aglit.ai' } }), {
           status: 200,
@@ -193,7 +196,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       });
     }) as typeof fetch;
     const client = createPublicApiClient({
-      baseUrl: 'https://app.aglit.ai',
+      baseUrl: 'https://console.aglit.ai',
       fetch: globalThis.fetch,
       resolveHeaders: () => ({
         'X-AGLIT-CSRF': document.cookie.includes('fresh') ? 'fresh' : 'stale',
@@ -214,13 +217,13 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       expect(requests.map(request => [request.method, request.url, request.csrf])).toEqual([
         [
           'POST',
-          'https://app.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
+          'https://console.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
           'stale',
         ],
-        ['GET', 'https://app.aglit.ai/api/users/me', null],
+        ['GET', 'https://console.aglit.ai/api/users/me', null],
         [
           'POST',
-          'https://app.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
+          'https://console.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
           'fresh',
         ],
       ]);
@@ -254,7 +257,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       });
     }) as typeof fetch;
     const client = createPublicApiClient({
-      baseUrl: 'https://app.aglit.ai',
+      baseUrl: 'https://console.aglit.ai',
       fetch: globalThis.fetch,
       resolveHeaders: () => ({
         'X-AGLIT-CSRF': document.cookie.includes('verified-fresh')
@@ -284,7 +287,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
         ['GET', 'http://localhost/api/users/me', null],
         [
           'POST',
-          'https://app.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
+          'https://console.aglit.ai/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions',
           'verified-fresh',
         ],
       ]);
@@ -302,7 +305,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
         headers: { 'Content-Type': 'application/json' },
       });
     globalThis.fetch = fetchMock;
-    const client = createPublicApiClient({ baseUrl: 'https://app.aglit.ai', fetch: fetchMock });
+    const client = createPublicApiClient({ baseUrl: 'https://console.aglit.ai', fetch: fetchMock });
     const bindings = createCloudflareRealtimeViewerBindings(client, {
       agentId: 'agent-1',
       deviceId: 'device-1',
@@ -352,7 +355,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       });
     }) as typeof fetch;
     const client = createPublicApiClient({
-      baseUrl: 'https://app.aglit.ai',
+      baseUrl: 'https://console.aglit.ai',
       fetch: globalThis.fetch,
     });
     const bindings = createCloudflareRealtimeViewerBindings(client, {
@@ -383,7 +386,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
     globalThis.fetch = (async input => {
       const url = String(input);
       urls.push(url);
-      if (url === 'https://app.aglit.ai/api/users/me') {
+      if (url === 'https://console.aglit.ai/api/users/me') {
         return new Response(JSON.stringify({ user: { email: 'allen@aglit.ai' } }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -395,7 +398,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       );
     }) as typeof fetch;
     const client = createPublicApiClient({
-      baseUrl: 'https://app.aglit.ai',
+      baseUrl: 'https://console.aglit.ai',
       fetch: globalThis.fetch,
     });
     const bindings = createCloudflareRealtimeViewerBindings(client, {
@@ -445,7 +448,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       );
     }) as typeof fetch;
     const client = createPublicApiClient({
-      baseUrl: 'https://app.aglit.ai',
+      baseUrl: 'https://console.aglit.ai',
       fetch: globalThis.fetch,
     });
     const bindings = createCloudflareRealtimeViewerBindings(client, {

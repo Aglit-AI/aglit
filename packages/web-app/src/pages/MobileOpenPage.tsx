@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
-const SAFE_FALLBACK_HOSTS = new Set(['app.aglit.ai', 'aglit.ai']);
+const SAFE_FALLBACK_HOSTS = new Set(['console.aglit.ai', 'aglit.ai']);
 const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
 
@@ -29,12 +29,10 @@ const detectClientPlatform = (): ClientPlatform => {
   if (typeof navigator === 'undefined') {
     return 'desktop';
   }
-  const platform =
-    typeof navigator.platform === 'string' ? navigator.platform.toLowerCase() : '';
+  const platform = typeof navigator.platform === 'string' ? navigator.platform.toLowerCase() : '';
   const userAgent =
     typeof navigator.userAgent === 'string' ? navigator.userAgent.toLowerCase() : '';
-  const touchPoints =
-    typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0;
+  const touchPoints = typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0;
   if (/iphone|ipad|ipod/.test(userAgent) || (platform.includes('mac') && touchPoints > 1)) {
     return 'ios';
   }
@@ -50,7 +48,9 @@ export function MobileOpenPage() {
   const nativeTarget = searchParams.get('target');
   const fallbackUrl = searchParams.get('fallback');
   const safeNativeTarget = isSafeNativeTarget(nativeTarget) ? nativeTarget : null;
-  const safeFallbackUrl = isSafeFallbackUrl(fallbackUrl) ? fallbackUrl : 'https://app.aglit.ai/';
+  const safeFallbackUrl = isSafeFallbackUrl(fallbackUrl)
+    ? fallbackUrl
+    : 'https://console.aglit.ai/';
   const platform = useMemo(() => detectClientPlatform(), []);
   const isMobilePlatform = platform === 'ios' || platform === 'android';
   const installUrl = platform === 'android' ? ANDROID_PLAY_STORE_URL : IOS_APP_STORE_URL;
@@ -59,7 +59,7 @@ export function MobileOpenPage() {
     try {
       return new URL(safeFallbackUrl).hostname;
     } catch {
-      return 'app.aglit.ai';
+      return 'console.aglit.ai';
     }
   }, [safeFallbackUrl]);
 
@@ -88,11 +88,7 @@ export function MobileOpenPage() {
   return (
     <main className="min-h-screen bg-slate-950 text-white">
       <div className="mx-auto flex min-h-screen w-full max-w-lg flex-col items-center justify-center px-6 py-12 text-center">
-        <img
-          src="/logo-icon-white.png"
-          alt="Aglit AI"
-          className="mb-8 h-14 w-14 rounded-2xl"
-        />
+        <img src="/logo-icon-white.png" alt="Aglit AI" className="mb-8 h-14 w-14 rounded-2xl" />
         <h1 className="text-2xl font-semibold tracking-normal">Opening Aglit AI</h1>
         <p className="mt-3 text-sm leading-6 text-slate-300">
           If the mobile app does not open automatically, continue in the browser or install the app.

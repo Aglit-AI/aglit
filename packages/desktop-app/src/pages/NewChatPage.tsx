@@ -1706,8 +1706,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
       !hostname.endsWith('.localhost') &&
       hostname !== 'aglit.test' &&
       !hostname.endsWith('.aglit.test') &&
-      hostname !== 'aglit.dev' &&
-      !hostname.endsWith('.aglit.dev')
+      hostname !== 'aglit.app' &&
+      !hostname.endsWith('.aglit.app')
     ) {
       return;
     }

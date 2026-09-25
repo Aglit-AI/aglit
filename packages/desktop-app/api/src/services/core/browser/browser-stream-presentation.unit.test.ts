@@ -22,10 +22,10 @@ describe('browser stream presentation', () => {
 
     const presentation = await service.resolveBrowserStreamPresentation({
       browserType: 'chrome',
-      pageUrl: 'https://app.aglit.dev/',
+      pageUrl: 'https://console.aglit.app/',
       pageTitle: 'Aglit',
       standardSiteName: 'Aglit',
-      standardFaviconUrl: 'https://app.aglit.dev/favicon.ico',
+      standardFaviconUrl: 'https://console.aglit.app/favicon.ico',
     });
 
     expect(presentation).toEqual(

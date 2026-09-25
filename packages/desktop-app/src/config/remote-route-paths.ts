@@ -18,6 +18,9 @@ const readConfiguredRemoteDevPort = (): string => {
   return configuredPort || DEFAULT_REMOTE_DEV_PORT;
 };
 
+const isHostedLocalDevPort = (port: string): boolean =>
+  port === '' || port === '80' || port === '443' || port === readConfiguredRemoteDevPort();
+
 const isLoopbackLikeHostname = (hostname: string): boolean => isLocalDevHostname(hostname);
 
 export type RemoteRoutePage = RemoteBrowserRoutePage;
@@ -78,7 +81,9 @@ export const isRemoteDevHostLocation = (
   }
   const hostname = typeof locationLike.hostname === 'string' ? locationLike.hostname : '';
   const port = typeof locationLike.port === 'string' ? locationLike.port : '';
-  return isLoopbackLikeHostname(hostname) && port === readConfiguredRemoteDevPort();
+  // Browsers omit the default port, so https://app.<local-domain> has port "".
+  // The local forwarder serves that origin from 443. Direct proxy access stays on 8788.
+  return isLoopbackLikeHostname(hostname) && isHostedLocalDevPort(port);
 };
 
 export const isRemoteDeviceRoutePath = (pathname: string): boolean => {

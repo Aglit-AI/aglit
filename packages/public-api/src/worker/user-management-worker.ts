@@ -6,6 +6,7 @@
  */
 
 import { buildFcmData } from './fcm-notification-data';
+import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 
 import {
   type APNsEnvironment,
@@ -75,7 +76,11 @@ import {
   createPushNotificationManagementWorker,
   type PushNotificationManagementWorkerDependencies,
 } from './push-notification-management-worker';
-import { getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
+import {
+  getGmailSendFromEmail,
+  hasGmailSendCredentials,
+  sendGmailRawMessage,
+} from './gmail-send-service';
 import {
   type AgentEmailBox,
   type DeviceRegistration,
@@ -94,8 +99,8 @@ const isLocalDevHost = (hostname: string): boolean =>
   hostname === '10.0.2.2' ||
   hostname === 'aglit.test' ||
   hostname.endsWith('.aglit.test') ||
-  hostname === 'aglit.dev' ||
-  hostname.endsWith('.aglit.dev');
+  hostname === 'aglit.app' ||
+  hostname.endsWith('.aglit.app');
 
 const isSecureRequest = (requestUrl: string): boolean => {
   const url = new URL(requestUrl);
@@ -230,7 +235,7 @@ const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Content-Security-Policy':
-    "default-src 'self'; media-src 'self' blob: data:; script-src 'self' blob: https://accounts.google.com https://apis.google.com; connect-src 'self' blob: https://app.aglit.ai https://app.aglit.test https://*.aglit.test https://app.aglit.dev:* https://*.aglit.dev:* https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.aglit.dev https://*.trycloudflare.com wss://*.aglit.ai wss://*.aglit.test wss://app.aglit.test wss://*.aglit.dev wss://app.aglit.dev:* wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; frame-src 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; object-src 'none'; upgrade-insecure-requests",
+    "default-src 'self'; media-src 'self' blob: data:; script-src 'self' blob: https://accounts.google.com https://apis.google.com; connect-src 'self' blob: https://console.aglit.ai https://console.aglit.test https://*.aglit.test https://console.aglit.app:* https://*.aglit.app:* https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.aglit.app https://*.trycloudflare.com wss://*.aglit.ai wss://*.aglit.test wss://console.aglit.test wss://*.aglit.app wss://console.aglit.app:* wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; frame-src 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; object-src 'none'; upgrade-insecure-requests",
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -1614,20 +1619,6 @@ async function sendWebPushNotification(
   }
   return { success: false, error: errorMessage, statusCode: response.status };
 }
-
-const DEVICE_API_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-
-const buildDeterministicDeviceApiOrigin = (
-  deviceId: string | null | undefined,
-  env: Pick<Env, 'DOMAIN_NAME'>
-): string | null => {
-  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim().toLowerCase() : '';
-  if (!normalizedDeviceId || !DEVICE_API_LABEL_PATTERN.test(normalizedDeviceId)) {
-    return null;
-  }
-  const domain = env.DOMAIN_NAME?.trim().toLowerCase() || 'aglit.ai';
-  return `https://${normalizedDeviceId}-api.${domain}`;
-};
 
 const parseCookieValue = (cookieHeader: string | null, name: string): string | null => {
   if (!cookieHeader) {
@@ -3344,7 +3335,7 @@ export const USER_WORKER_PUBLIC_ROUTES = [
 ];
 
 const ALLOWED_OAUTH_REDIRECT_ORIGINS = new Set([
-  'https://app.aglit.ai',
+  'https://console.aglit.ai',
   'http://localhost:49117',
   'http://127.0.0.1:49117',
   'http://localhost:49118',
@@ -3734,7 +3725,14 @@ const sendEmailLoginCode = async (
   to: string,
   code: string,
   options: { refreshTokenOverride?: string | null } = {}
-): Promise<{ delivery: 'gmail-service-account' }> => {
+): Promise<{ delivery: 'gmail-service-account' | 'development-log' }> => {
+  if (
+    (env.ENVIRONMENT || '').trim().toLowerCase() !== 'production' &&
+    !hasGmailSendCredentials(env)
+  ) {
+    console.info(`[email-login] development verification code for ${to} is ${code}`);
+    return { delivery: 'development-log' };
+  }
   const content = buildAglitEmailLoginCodeContent(code, {
     expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
   });
@@ -3756,7 +3754,7 @@ const resolveCanonicalPublicApiBaseUrl = (env: Env): string => {
   const rootDomain = domainName.endsWith('.aglit.ai')
     ? 'aglit.ai'
     : domainName.replace(/^app\./, '');
-  return `https://app.${rootDomain}`;
+  return `https://console.${rootDomain}`;
 };
 
 const proxyCanonicalEmailLoginAuth = async (
@@ -4588,7 +4586,7 @@ app.post('/create-with-oauth', async c => {
 
           // For Apple, redirect_uri should match what was used in the sign-in request
           const appleRedirectUri =
-            requestBody.redirectUri || 'https://app.aglit.ai/auth/apple/callback';
+            requestBody.redirectUri || 'https://console.aglit.ai/auth/apple/callback';
 
           const tokenResult = await authService.exchangeAppleAuthorizationCode(
             authorizationCode,

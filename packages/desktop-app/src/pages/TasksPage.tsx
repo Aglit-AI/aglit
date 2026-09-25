@@ -1658,7 +1658,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                         allowedWebsitesText: event.target.value,
                       }))
                     }
-                    placeholder="app.aglit.ai, github.com"
+                    placeholder="console.aglit.ai, github.com"
                     className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
                     disabled={creating}
                   />

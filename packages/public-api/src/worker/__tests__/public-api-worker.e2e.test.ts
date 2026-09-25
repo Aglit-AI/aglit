@@ -104,7 +104,7 @@ describe('Public API worker security and CORS', () => {
   it('authenticates managed-device Realtime orchestration at the parent boundary', async () => {
     const env = createEnv();
     const requestUrl =
-      `https://app.aglit.ai/remote-access/api/devices/${managedDeviceId}` +
+      `https://console.aglit.ai/remote-access/api/devices/${managedDeviceId}` +
       `/workspaces/${managedWorkspaceId}/chats/chat-1/remote-desktop/realtime` +
       '/agents/agent-1/orchestration?streamId=display-1';
 
@@ -133,7 +133,7 @@ describe('Public API worker security and CORS', () => {
   it('rejects an invalid managed-device Realtime signature before route dispatch', async () => {
     const env = createEnv();
     const requestUrl =
-      `https://app.aglit.ai/remote-access/api/devices/${managedDeviceId}` +
+      `https://console.aglit.ai/remote-access/api/devices/${managedDeviceId}` +
       `/workspaces/${managedWorkspaceId}/chats/chat-1/remote-desktop/realtime` +
       '/agents/agent-1/orchestration';
     const headers = createSignedManagedDeviceHeaders(requestUrl);
@@ -148,7 +148,7 @@ describe('Public API worker security and CORS', () => {
   it('does not ask device-signed agent requests for a human HMAC session cookie', async () => {
     const env = createEnv();
     const requestUrl =
-      'https://app.aglit.ai/remote-access/api/agents/aglit-agle-agent/tools/execute';
+      'https://console.aglit.ai/remote-access/api/agents/aglit-agle-agent/tools/execute';
     const body = JSON.stringify({ method: 'tools/call', params: { name: 'p1_task' } });
     const response = await app.request(
       requestUrl,
@@ -185,17 +185,17 @@ describe('Public API worker security and CORS', () => {
       },
     };
 
-    const response = await app.request('https://app.aglit.ai/', { method: 'GET' }, env);
+    const response = await app.request('https://console.aglit.ai/', { method: 'GET' }, env);
 
     expect(response.status).toBe(302);
-    expect(response.headers.get('location')).toBe('https://app.aglit.ai/remote-access');
+    expect(response.headers.get('location')).toBe('https://console.aglit.ai/remote-access');
     expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
 
   it('canonicalizes trailing-slash employee pages before parent authentication', async () => {
     const env = { ...createEnv(), ENVIRONMENT: 'production' };
     const response = await app.request(
-      'https://app.aglit.ai/employees/device-shared/chats/session-1/?from=browser',
+      'https://console.aglit.ai/employees/device-shared/chats/session-1/?from=browser',
       {
         method: 'GET',
         headers: { Accept: 'text/html', 'Sec-Fetch-Dest': 'document' },
@@ -205,7 +205,7 @@ describe('Public API worker security and CORS', () => {
 
     expect(response.status).toBe(302);
     expect(response.headers.get('location')).toBe(
-      'https://app.aglit.ai/employees/device-shared/chats/session-1?from=browser'
+      'https://console.aglit.ai/employees/device-shared/chats/session-1?from=browser'
     );
   });
 
@@ -223,7 +223,7 @@ describe('Public API worker security and CORS', () => {
     };
 
     const response = await app.request(
-      'https://app.aglit.ai/oauth/callback?code=google-code&state=oauth-state',
+      'https://console.aglit.ai/oauth/callback?code=google-code&state=oauth-state',
       {
         headers: {
           Accept: 'text/html',
@@ -236,7 +236,7 @@ describe('Public API worker security and CORS', () => {
     expect(response.status).toBe(200);
     await expect(response.text()).resolves.toContain('oauth-callback-shell');
     expect(assetFetch).toHaveBeenCalledTimes(1);
-    expect(assetFetch.mock.calls[0]?.[0].url).toBe('https://app.aglit.ai/');
+    expect(assetFetch.mock.calls[0]?.[0].url).toBe('https://console.aglit.ai/');
   });
 
   it('keeps non-document OAuth requests behind authentication', async () => {
@@ -248,11 +248,11 @@ describe('Public API worker security and CORS', () => {
 
     const [callbackApiResponse, oauthApiResponse] = await Promise.all([
       app.request(
-        'https://app.aglit.ai/oauth/callback?code=google-code&state=oauth-state',
+        'https://console.aglit.ai/oauth/callback?code=google-code&state=oauth-state',
         { headers: { Accept: 'application/json' } },
         env
       ),
-      app.request('https://app.aglit.ai/oauth/google/auth-url', {}, env),
+      app.request('https://console.aglit.ai/oauth/google/auth-url', {}, env),
     ]);
 
     expect(callbackApiResponse.status).toBe(401);
@@ -269,15 +269,15 @@ describe('Public API worker security and CORS', () => {
       },
     };
 
-    const response = await app.request('https://app.aglit.ai/devices', { method: 'GET' }, env);
+    const response = await app.request('https://console.aglit.ai/devices', { method: 'GET' }, env);
 
     expect(response.status).toBe(401);
     expect(response.headers.get('location')).toBeNull();
     expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
   it.each([
-    'https://app.aglit.ai/api/users/create-with-oauth',
-    'https://app.aglit.ai/api/users/create-with-oauth/',
+    'https://console.aglit.ai/api/users/create-with-oauth',
+    'https://console.aglit.ai/api/users/create-with-oauth/',
   ])('allows the mounted OAuth bootstrap through the parent boundary at %s', async url => {
     const env = createEnv();
     const response = await app.request(
@@ -298,12 +298,12 @@ describe('Public API worker security and CORS', () => {
     'validates session-sync credentials before viewer scoping (%s)',
     async query => {
       const response = await app.request(
-        `https://app.aglit.ai/remote-access/api/session/sync${query}`,
+        `https://console.aglit.ai/remote-access/api/session/sync${query}`,
         {
           method: 'POST',
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
-            Origin: 'https://app.aglit.ai',
+            Origin: 'https://console.aglit.ai',
           },
           body: new URLSearchParams({
             sessionId: 'missing-session',
@@ -337,12 +337,12 @@ describe('Public API worker security and CORS', () => {
     expect(await env.USER_SESSIONS.get(`session:${session.sessionId}`, 'text')).toBeNull();
 
     const response = await app.request(
-      'https://app.aglit.ai/remote-access/api/session/sync',
+      'https://console.aglit.ai/remote-access/api/session/sync',
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
-          Origin: 'https://app.aglit.ai',
+          Origin: 'https://console.aglit.ai',
         },
         body: new URLSearchParams({
           sessionId: signedSessionId,
@@ -369,12 +369,12 @@ describe('Public API worker security and CORS', () => {
     const signedSessionId = authService.toSessionCookieValue(session);
 
     const response = await app.request(
-      'https://app.aglit.ai/remote-access/api/session/sync',
+      'https://console.aglit.ai/remote-access/api/session/sync',
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Origin: 'https://app.aglit.ai',
+          Origin: 'https://console.aglit.ai',
           Cookie: `aglit_session_id=${signedSessionId}`,
         },
         body: JSON.stringify({
@@ -401,7 +401,7 @@ describe('Public API worker security and CORS', () => {
     const signedSessionId = authService.toSessionCookieValue(session);
 
     const response = await app.request(
-      'https://app.aglit.ai/me/session-transfer',
+      'https://console.aglit.ai/me/session-transfer',
       {
         method: 'GET',
         headers: {

@@ -4532,7 +4532,7 @@ needs_rewrite = (
     or env.get('AGLIT_MANAGED_WORKSPACE_IDS') != managed_workspace_ids
     or env.get('AGLIT_MANAGED_DEVICE_ID') != device_id
     or env.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR') != require_two_factor
-    or env.get('AGLIT_PUBLIC_API_BASE_URL') != 'https://app.aglit.ai'
+    or env.get('AGLIT_PUBLIC_API_BASE_URL') != 'https://console.aglit.ai'
     or not expected_worker_public_key
     or env.get('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY') != expected_worker_public_key
 )
@@ -4555,7 +4555,7 @@ env.update({
     'AGLIT_MANAGED_APP_RENICE': env.get('AGLIT_MANAGED_APP_RENICE', '1'),
     'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '0'),
     'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
-    'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
+    'AGLIT_PUBLIC_API_BASE_URL': 'https://console.aglit.ai',
     'AGLIT_SDK_XPC_ONLY': '0',
     'PYTHONDONTWRITEBYTECODE': '1',
     'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
@@ -5156,7 +5156,7 @@ program_args[0] = executable
 payload['ProgramArguments'] = program_args
 payload['WorkingDirectory'] = os.path.expanduser('~')
 environment = dict(payload.get('EnvironmentVariables') or {})
-environment['AGLIT_PUBLIC_API_BASE_URL'] = 'https://app.aglit.ai'
+environment['AGLIT_PUBLIC_API_BASE_URL'] = 'https://console.aglit.ai'
 environment['AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT'] = os.path.join(
     app_path, 'Contents', 'Resources', 'workspaces'
 )
@@ -6477,7 +6477,7 @@ payload = {{
         'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
         'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '0'),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
-        'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
+        'AGLIT_PUBLIC_API_BASE_URL': 'https://console.aglit.ai',
         'AGLIT_SDK_XPC_ONLY': '0',
         'PYTHONDONTWRITEBYTECODE': '1',
         'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
@@ -6659,7 +6659,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         # A packaged managed app must never inherit a local-dev URL from the
         # user's launchd environment.
-        'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
+        'AGLIT_PUBLIC_API_BASE_URL': 'https://console.aglit.ai',
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', ''),
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get(
             'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
@@ -6724,7 +6724,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_MANAGED_APP_RENICE {q(os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'))}
   launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '0'))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
-  launchctl setenv AGLIT_PUBLIC_API_BASE_URL https://app.aglit.ai
+  launchctl setenv AGLIT_PUBLIC_API_BASE_URL https://console.aglit.ai
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN {q(guest_model_proxy_env(vm_name)['AGLIT_PROXY_DUMMY_TOKEN'])}
   launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL {q(guest_model_proxy_env(vm_name)['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'])}
   if [ -f "$plist" ]; then
@@ -9874,7 +9874,7 @@ needs_rewrite = (
     or env.get('AGLIT_MANAGED_WORKSPACE_IDS') != managed_workspace_ids
     or env.get('AGLIT_MANAGED_DEVICE_ID') != device_id
     or env.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR') != require_two_factor
-    or env.get('AGLIT_PUBLIC_API_BASE_URL') != 'https://app.aglit.ai'
+    or env.get('AGLIT_PUBLIC_API_BASE_URL') != 'https://console.aglit.ai'
     or not expected_worker_public_key
     or env.get('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY') != expected_worker_public_key
 )
@@ -9897,7 +9897,7 @@ env.update({
     'AGLIT_MANAGED_APP_RENICE': env.get('AGLIT_MANAGED_APP_RENICE', '1'),
     'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '0'),
     'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
-    'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
+    'AGLIT_PUBLIC_API_BASE_URL': 'https://console.aglit.ai',
     'AGLIT_SDK_XPC_ONLY': '0',
     'PYTHONDONTWRITEBYTECODE': '1',
     'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
@@ -10497,7 +10497,7 @@ program_args[0] = executable
 payload['ProgramArguments'] = program_args
 payload['WorkingDirectory'] = os.path.expanduser('~')
 environment = dict(payload.get('EnvironmentVariables') or {})
-environment['AGLIT_PUBLIC_API_BASE_URL'] = 'https://app.aglit.ai'
+environment['AGLIT_PUBLIC_API_BASE_URL'] = 'https://console.aglit.ai'
 environment['AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT'] = os.path.join(
     app_path, 'Contents', 'Resources', 'workspaces'
 )
@@ -11809,7 +11809,7 @@ payload = {{
         'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
         'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '0'),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
-        'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
+        'AGLIT_PUBLIC_API_BASE_URL': 'https://console.aglit.ai',
         'AGLIT_SDK_XPC_ONLY': '0',
         'PYTHONDONTWRITEBYTECODE': '1',
         'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
@@ -11991,7 +11991,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         # A packaged managed app must never inherit a local-dev URL from the
         # user's launchd environment.
-        'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
+        'AGLIT_PUBLIC_API_BASE_URL': 'https://console.aglit.ai',
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', ''),
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get(
             'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
@@ -12053,7 +12053,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_MANAGED_APP_RENICE {q(os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'))}
   launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '0'))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
-  launchctl setenv AGLIT_PUBLIC_API_BASE_URL https://app.aglit.ai
+  launchctl setenv AGLIT_PUBLIC_API_BASE_URL https://console.aglit.ai
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN {q(guest_model_proxy_env(vm_name)['AGLIT_PROXY_DUMMY_TOKEN'])}
   launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL {q(guest_model_proxy_env(vm_name)['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'])}
   if [ -f "$plist" ]; then

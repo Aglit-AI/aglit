@@ -1,5 +1,5 @@
 (function () {
-  const LOCAL_APP_HOSTNAME = 'app.aglit.dev';
+  const LOCAL_APP_HOSTNAME = 'console.aglit.app';
   const LOCAL_APP_PROTOCOL = 'https';
   const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
 

@@ -54,7 +54,7 @@ const GMAIL_MONITORED_MAILBOX_REQUIRED_SCOPES = [
 ];
 const GMAIL_SEND_REQUIRED_SCOPES = ['https://www.googleapis.com/auth/gmail.send'];
 const LOGIN_LINK_QUERY_PARAM = 'loginToken';
-const APP_BASE_URL = 'https://app.aglit.ai';
+const APP_BASE_URL = 'https://console.aglit.ai';
 const MOBILE_OPEN_PATH = '/mobile/open';
 const UPGRADE_PLAN_URL = 'https://aglit.ai/#upgrade-plan';
 const EMAIL_EXAMPLE_PHRASE_LIMIT = 4;

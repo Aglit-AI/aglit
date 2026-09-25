@@ -86,8 +86,8 @@ if (
     window.location.hostname.endsWith('.localhost') ||
     window.location.hostname === 'aglit.test' ||
     window.location.hostname.endsWith('.aglit.test') ||
-    window.location.hostname === 'aglit.dev' ||
-    window.location.hostname.endsWith('.aglit.dev'))
+    window.location.hostname === 'aglit.app' ||
+    window.location.hostname.endsWith('.aglit.app'))
 ) {
   const existingErrors = Array.isArray((window as any).__AGLIT_ERROR_LOG__)
     ? ((window as any).__AGLIT_ERROR_LOG__ as unknown[])

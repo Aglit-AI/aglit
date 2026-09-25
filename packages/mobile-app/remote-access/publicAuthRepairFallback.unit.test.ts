@@ -36,14 +36,14 @@ describe('shouldShowNativeLoginScreen', () => {
 
 describe('isMobileWebLoginUrl', () => {
   it('detects the shared web login query', () => {
-    expect(isMobileWebLoginUrl('https://app.aglit.ai/?login=1')).toBe(true);
+    expect(isMobileWebLoginUrl('https://console.aglit.ai/?login=1')).toBe(true);
     expect(
-      isMobileWebLoginUrl('https://app.aglit.ai/devices/abc/chats?workspaceId=ws&login=1')
+      isMobileWebLoginUrl('https://console.aglit.ai/devices/abc/chats?workspaceId=ws&login=1')
     ).toBe(true);
   });
 
   it('ignores authenticated product routes', () => {
-    expect(isMobileWebLoginUrl('https://app.aglit.ai/devices/abc/chats')).toBe(false);
+    expect(isMobileWebLoginUrl('https://console.aglit.ai/devices/abc/chats')).toBe(false);
     expect(isMobileWebLoginUrl(null)).toBe(false);
   });
 });

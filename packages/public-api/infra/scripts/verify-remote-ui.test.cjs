@@ -27,7 +27,7 @@ test('compares production against the pre-upload snapshot despite a later rebuil
   assert.equal(snapshot.length, 1);
   await verifyRemoteUi(snapshot, {
     read: async url => {
-      assert.equal(url, 'https://app.aglit.ai/remote-access/assets/current.js');
+      assert.equal(url, 'https://console.aglit.ai/remote-access/assets/current.js');
       return Buffer.from('new UI');
     },
   });

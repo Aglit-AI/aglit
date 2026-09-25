@@ -3154,9 +3154,9 @@ components:
           nullable: true
 
     # =========================================================================
-    # USER CHAT INPUTS (WITH agentId - query parameter for app.aglit.ai)
+    # USER CHAT INPUTS (WITH agentId - query parameter for console.aglit.ai)
     # =========================================================================
-    # These schemas are for USER chat routes accessed via app.aglit.ai where
+    # These schemas are for USER chat routes accessed via console.aglit.ai where
     # the user must specify which agent they want to interact with.
     # ALL UserChat* input schemas MUST include agentId as a required field.
 
@@ -3179,7 +3179,7 @@ components:
       additionalProperties: true
       description: |
         Response for user chat session initialization.
-        This is for USER chat routes only (app.aglit.ai with query param).
+        This is for USER chat routes only (console.aglit.ai with query param).
       required: [sessionId]
       properties:
         success:

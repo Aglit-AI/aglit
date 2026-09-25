@@ -8,14 +8,18 @@ const isLoopbackWebHostname = (hostname: string): boolean => {
     normalized.endsWith('.localhost') ||
     normalized === 'aglit.test' ||
     normalized.endsWith('.aglit.test') ||
-    normalized === 'aglit.dev' ||
-    normalized.endsWith('.aglit.dev')
+    normalized === 'aglit.app' ||
+    normalized.endsWith('.aglit.app')
   );
 };
 
 const isAppLikeWebHostname = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
-  return normalized === 'app.aglit.ai' || normalized.startsWith('app.') || isLoopbackWebHostname(normalized);
+  return (
+    normalized === 'console.aglit.ai' ||
+    normalized.startsWith('console.') ||
+    isLoopbackWebHostname(normalized)
+  );
 };
 
 export const resolveAppHostUnknownRouteRecoveryPath = (

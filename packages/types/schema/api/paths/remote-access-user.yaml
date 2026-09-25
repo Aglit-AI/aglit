@@ -4,7 +4,7 @@
 #
 # SECURITY: Agent ID Resolution
 # User chat routes are the ONLY routes that accept agentId as a query parameter.
-# This is because user chat is accessed via app.aglit.ai (not agent subdomains)
+# This is because user chat is accessed via console.aglit.ai (not agent subdomains)
 # and requires the user to specify which agent they want to interact with.
 #
 # For subdomain access (hash.aglit.ai, *.trycloudflare.com), the subdomain

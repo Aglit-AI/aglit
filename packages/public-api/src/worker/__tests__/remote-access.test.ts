@@ -2129,7 +2129,7 @@ describe('Remote user proxy signing behavior', () => {
     });
 
     const response = await app.fetch(
-      new Request('https://app.aglit.ai/me/agents?deviceId=device-win', {
+      new Request('https://console.aglit.ai/me/agents?deviceId=device-win', {
         method: 'GET',
         headers: new Headers({
           ...baseHeaders,
@@ -2236,7 +2236,7 @@ describe('Remote user proxy signing behavior', () => {
 
     const response = await app.fetch(
       new Request(
-        'https://app.aglit.ai/me/agents/root-agent/tools/execute?remoteDeviceId=device-win',
+        'https://console.aglit.ai/me/agents/root-agent/tools/execute?remoteDeviceId=device-win',
         {
           method: 'POST',
           headers: new Headers(baseHeaders),
@@ -2426,7 +2426,7 @@ describe('Remote user proxy signing behavior', () => {
 
     const response = await app.fetch(
       new Request(
-        'https://app.aglit.ai/me/agents/root-agent/tools/execute?remoteDeviceId=device-win',
+        'https://console.aglit.ai/me/agents/root-agent/tools/execute?remoteDeviceId=device-win',
         {
           method: 'POST',
           headers: new Headers(baseHeaders),
@@ -2563,7 +2563,7 @@ describe('Remote user proxy signing behavior', () => {
 
     const response = await app.fetch(
       new Request(
-        'https://app.aglit.ai/me/agents/root-agent/tools/execute?remoteDeviceId=1941d46707f6af42',
+        'https://console.aglit.ai/me/agents/root-agent/tools/execute?remoteDeviceId=1941d46707f6af42',
         {
           method: 'POST',
           headers: new Headers(baseHeaders),

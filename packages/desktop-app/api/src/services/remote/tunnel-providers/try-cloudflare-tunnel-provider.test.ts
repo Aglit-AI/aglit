@@ -102,6 +102,7 @@ describe('TryCloudflareTunnelProvider', () => {
     withEnv({
       AGLIT_REMOTE_ACCESS_DEVICE_ID: '17c125cde5b5f413',
     });
+    delete process.env.AGLIT_DEVICE_API_ORIGIN;
 
     const provider = new TryCloudflareTunnelProvider({ binaryPathCandidates: [] });
 
@@ -109,20 +110,21 @@ describe('TryCloudflareTunnelProvider', () => {
       '17c125cde5b5f413-api.aglit.ai'
     );
     expect(provider.isManagedHostname('17c125cde5b5f413-api.aglit.ai')).toBe(true);
-    expect(provider.isManagedHostname('17c125cde5b5f413-api-dev.aglit.ai')).toBe(true);
   });
 
-  it('uses the api-dev hostname for a development runtime', () => {
+  it('uses AGLIT_DEVICE_API_ORIGIN without inserting an api-dev label', () => {
     withEnv({
       AGLIT_REMOTE_ACCESS_DEVICE_ID: '17c125cde5b5f413',
-      AGLIT_RUNTIME_MODE: 'development',
+      AGLIT_DEVICE_API_ORIGIN: 'https://{deviceId}-api.aglit.app',
     });
 
     const provider = new TryCloudflareTunnelProvider({ binaryPathCandidates: [] });
 
-    expect(provider.getConfiguredTunnelUrl({ localPort: 49218 })).toBe(
-      '17c125cde5b5f413-api-dev.aglit.ai'
+    expect(provider.getConfiguredTunnelUrl({ localPort: 49118 })).toBe(
+      '17c125cde5b5f413-api.aglit.app'
     );
+    expect(provider.isManagedHostname('17c125cde5b5f413-api.aglit.app')).toBe(true);
+    expect(provider.isManagedHostname('17c125cde5b5f413-api-dev.aglit.app')).toBe(false);
   });
 
   it('does not derive a hostname from an invalid device id', () => {

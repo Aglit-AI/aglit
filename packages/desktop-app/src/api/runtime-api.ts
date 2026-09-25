@@ -302,7 +302,7 @@ const runtimePublicApiClient = publicApiClient.createPublicApiClient({
   baseUrl:
     typeof window !== 'undefined' && typeof window.location?.origin === 'string'
       ? window.location.origin
-      : 'https://app.aglit.ai',
+      : 'https://console.aglit.ai',
   credentials: 'include',
   security: {
     setRemoteSessionToken,
@@ -902,7 +902,7 @@ const detectContext = (locationOverride?: {
     return 'remote';
   }
 
-  // app.aglit.ai (and its app.aglit.dev development equivalent) always serves
+  // console.aglit.ai (and its console.aglit.app development equivalent) always serves
   // browser traffic through the protected remote-access proxy. The hosted home
   // route can render before a device/workspace scope hydrates, so hostname is
   // the only stable signal preventing chat mutations from falling through to
@@ -961,8 +961,8 @@ const shouldUseDesktopLocalApiBaseForBrowserRuntime = (context: ChatContext): bo
     hostname.endsWith('.localhost') ||
     hostname === 'aglit.test' ||
     hostname.endsWith('.aglit.test') ||
-    hostname === 'aglit.dev' ||
-    hostname.endsWith('.aglit.dev')
+    hostname === 'aglit.app' ||
+    hostname.endsWith('.aglit.app')
   );
 };
 

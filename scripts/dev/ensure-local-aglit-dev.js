@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * Fast, non-interactive check that https://app.aglit.dev can be served locally.
+ * Fast, non-interactive check that https://console.aglit.app can be served locally.
  * Full one-time machine setup remains `pnpm run dev:setup-aglit-dev`.
  */
 
@@ -27,9 +27,7 @@ function canConnect(port, host = '127.0.0.1') {
 async function main() {
   const certs = resolveLocalDevTlsCerts();
   if (!certs) {
-    console.warn(
-      '[local-dev] HTTPS certificates are missing. Run: pnpm run dev:setup-aglit-dev'
-    );
+    console.warn('[local-dev] HTTPS certificates are missing. Run: pnpm run dev:setup-aglit-dev');
   } else {
     console.log(`[local-dev] HTTPS certs ready (${certs.certPath})`);
   }
@@ -39,11 +37,13 @@ async function main() {
   }
 
   if (await canConnect(443)) {
-    console.log('[local-dev] https://app.aglit.dev (:443) is listening');
+    console.log('[local-dev] https://console.aglit.app (:443) is listening');
     return;
   }
 
-  console.warn('[local-dev] :443 is not listening; attempting to kickstart the local HTTPS forwarder...');
+  console.warn(
+    '[local-dev] :443 is not listening; attempting to kickstart the local HTTPS forwarder...'
+  );
   const kick = spawnSync(
     'sudo',
     ['-n', 'launchctl', 'kickstart', '-k', 'system/com.aglit.local-dev-https'],
@@ -56,7 +56,7 @@ async function main() {
 
   console.warn(
     [
-      '[local-dev] https://app.aglit.dev needs the privileged :443 forwarder.',
+      '[local-dev] https://console.aglit.app needs the privileged :443 forwarder.',
       'Run: pnpm run dev:setup-aglit-dev',
     ].join(' ')
   );

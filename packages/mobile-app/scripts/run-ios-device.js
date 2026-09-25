@@ -64,7 +64,7 @@ function setEnvDefault(key, value) {
 }
 
 function applyProductionEndpointDefaults() {
-  const apiRootUrl = 'https://app.aglit.ai';
+  const apiRootUrl = 'https://console.aglit.ai';
   const apiBaseUrl = `${apiRootUrl}/api`;
   const remoteAccessApiUrl = `${apiRootUrl}/remote-access/api`;
   const oauthCallbackUrl = `${apiRootUrl}/oauth/callback`;

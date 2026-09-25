@@ -4974,7 +4974,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     id: string,
     previousId: string | null
   ): Promise<void> {
-    if (process.platform !== 'darwin' || previousId === id) {
+    if (process.platform !== 'darwin' || previousId === id || this.options.developmentEntryPath) {
       return;
     }
 

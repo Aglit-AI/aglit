@@ -10,7 +10,7 @@ describe('app startup paths', () => {
   it('recovers unsupported browser-hosted production paths to root', () => {
     expect(
       resolveBrowserHostedStartupPath({
-        hostname: 'app.aglit.ai',
+        hostname: 'console.aglit.ai',
         pathname: '/legacy-dead-link',
         isRemotePageMode: false,
         isTwoFactorMode: false,
@@ -21,7 +21,7 @@ describe('app startup paths', () => {
   it('preserves valid concrete routes and non-browser-hosted paths', () => {
     expect(
       resolveBrowserHostedStartupPath({
-        hostname: 'app.aglit.ai',
+        hostname: 'console.aglit.ai',
         pathname: '/tasks',
         isRemotePageMode: false,
         isTwoFactorMode: false,
@@ -29,7 +29,7 @@ describe('app startup paths', () => {
     ).toBe('/tasks');
     expect(
       resolveBrowserHostedStartupPath({
-        hostname: 'app.aglit.ai',
+        hostname: 'console.aglit.ai',
         pathname: '/employees/device_123/chats/session_789',
         isRemotePageMode: true,
         isTwoFactorMode: false,

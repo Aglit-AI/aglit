@@ -41,7 +41,7 @@ const HOME_DESCRIPTION =
   'Have your own AI worker do anything, anytime, anywhere with Aglit AI, with explicit approvals, scoped permissions, and local-first control.';
 const HOME_CANONICAL_URL = 'https://aglit.ai/';
 const HOME_OG_IMAGE = 'https://aglit.ai/logo.png';
-const APP_CANONICAL_BASE_URL = 'https://app.aglit.ai';
+const APP_CANONICAL_BASE_URL = 'https://console.aglit.ai';
 const BLOG_CANONICAL_BASE_URL = 'https://aglit.ai/blog';
 const INDEX_ROBOTS = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
 const APP_NOINDEX_ROBOTS =
@@ -462,7 +462,7 @@ function SeoListener() {
 }
 
 // Main application component
-// Serves both aglit.ai (landing) and app.aglit.ai (authenticated app)
+// Serves both aglit.ai (landing) and console.aglit.ai (authenticated app)
 // Domain separation is for OAuth cookie security only
 function App() {
   return (

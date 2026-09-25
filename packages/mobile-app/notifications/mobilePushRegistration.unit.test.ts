@@ -88,7 +88,7 @@ describe('mobilePushRegistration', () => {
       },
       userEmail: 'user@example.com',
       encryptionPublicKey: 'mobile-encryption-public-key',
-      apiBaseUrl: 'https://app.aglit.ai/api',
+      apiBaseUrl: 'https://console.aglit.ai/api',
       appVersion: '1.0.214',
     };
 
@@ -109,7 +109,7 @@ describe('mobilePushRegistration', () => {
 
   it('propagates the native iOS APNs environment into registration', async () => {
     const registration = await registerForPushNotificationsAsync({
-      apiBaseUrl: 'https://app.aglit.ai/api',
+      apiBaseUrl: 'https://console.aglit.ai/api',
       appVersion: '1.0.214',
     });
     expect(registration).toMatchObject({
@@ -128,7 +128,7 @@ describe('mobilePushRegistration', () => {
         },
         userEmail: 'user@example.com',
         encryptionPublicKey: 'mobile-encryption-public-key',
-        apiBaseUrl: 'https://app.aglit.ai/api',
+        apiBaseUrl: 'https://console.aglit.ai/api',
         appVersion: '1.0.214',
       })
     ).resolves.toBe(true);
@@ -145,7 +145,7 @@ describe('mobilePushRegistration', () => {
 
     await expect(
       registerForPushNotificationsAsync({
-        apiBaseUrl: 'https://app.aglit.ai/api',
+        apiBaseUrl: 'https://console.aglit.ai/api',
         appVersion: '1.0.214',
       })
     ).resolves.toBeNull();
@@ -171,7 +171,7 @@ describe('mobilePushRegistration', () => {
         },
         userEmail: 'user@example.com',
         encryptionPublicKey: null,
-        apiBaseUrl: 'https://app.aglit.ai/api',
+        apiBaseUrl: 'https://console.aglit.ai/api',
         appVersion: '1.0.214',
       })
     ).resolves.toBe(false);

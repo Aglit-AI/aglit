@@ -8,7 +8,7 @@ import type { RemoteChatEnv } from './contracts';
 
 type HonoRequestContext = Context;
 
-export const PRODUCTION_SESSION_SYNC_ORIGINS = ['https://app.aglit.ai'];
+export const PRODUCTION_SESSION_SYNC_ORIGINS = ['https://console.aglit.ai'];
 
 export const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -70,7 +70,7 @@ export const hasDevOrigins = (allowedOrigins: string[]): boolean =>
       o.includes('localhost') ||
       o.includes('127.0.0.1') ||
       o.includes('aglit.test') ||
-      o.includes('aglit.dev')
+      o.includes('aglit.app')
   );
 
 export const isLocalDevHostname = (hostname: string): boolean => isSharedLocalDevHostname(hostname);
@@ -87,13 +87,13 @@ export const getAppBaseUrl = (env: RemoteChatEnv): string => {
     // The direct Vite origin is only a fallback for older local configurations.
     const allowedOrigins = parseAllowedOrigins(env);
     const webAppOrigin =
-      allowedOrigins.find(o => o.includes('app.aglit.test')) ??
-      allowedOrigins.find(o => o.includes('app.aglit.dev')) ??
+      allowedOrigins.find(o => o.includes('console.aglit.test')) ??
+      allowedOrigins.find(o => o.includes('console.aglit.app')) ??
       allowedOrigins.find(o => o.includes('app.localhost:8788')) ??
       allowedOrigins.find(o => o.includes(':6173'));
     return webAppOrigin || getLocalAppPublicOrigin();
   }
-  return 'https://app.aglit.ai';
+  return 'https://console.aglit.ai';
 };
 
 export const buildSecurityHeaders = (
@@ -112,7 +112,7 @@ export const buildSecurityHeaders = (
         o.includes('localhost') ||
         o.includes('127.0.0.1') ||
         o.includes('aglit.test') ||
-        o.includes('aglit.dev')
+        o.includes('aglit.app')
       );
     }
   });
@@ -141,11 +141,11 @@ export const buildSecurityHeaders = (
       "default-src 'self'",
       "media-src 'self' blob: data:",
       `script-src 'self' blob: 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com${extraScriptSrc}`,
-      `connect-src 'self' blob: https://app.aglit.ai https://app.aglit.test https://*.aglit.test https://app.aglit.dev:* https://*.aglit.dev:* https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.aglit.dev https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://stats.g.doubleclick.net https://www.googletagmanager.com wss://*.aglit.ai wss://*.aglit.test wss://app.aglit.test wss://*.aglit.dev wss://app.aglit.dev:* wss://*.trycloudflare.com${extraConnectSrc}`,
+      `connect-src 'self' blob: https://console.aglit.ai https://console.aglit.test https://*.aglit.test https://console.aglit.app:* https://*.aglit.app:* https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.aglit.app https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://stats.g.doubleclick.net https://www.googletagmanager.com wss://*.aglit.ai wss://*.aglit.test wss://console.aglit.test wss://*.aglit.app wss://console.aglit.app:* wss://*.trycloudflare.com${extraConnectSrc}`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
       // Allow https images so markdown/rendered content can load external assets
-      `img-src 'self' data: blob: https: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://app.aglit.ai https://www.google-analytics.com${extraImgSrc}`,
+      `img-src 'self' data: blob: https: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://console.aglit.ai https://www.google-analytics.com${extraImgSrc}`,
       "frame-src 'self' https://accounts.google.com",
       `frame-ancestors ${frameAncestors}`,
       "base-uri 'self' https://*.aglit.ai https://*.trycloudflare.com",

@@ -9,9 +9,9 @@ describe('extension profile Chrome bootstrap', () => {
     expect(
       buildChromeProfileBootstrapArgs({
         profileDirectory: 'Profile 1',
-        preferredUrl: 'https://app.aglit.dev/',
+        preferredUrl: 'https://console.aglit.app/',
       })
-    ).toEqual(['--profile-directory=Profile 1', 'https://app.aglit.dev/']);
+    ).toEqual(['--profile-directory=Profile 1', 'https://console.aglit.app/']);
   });
 
   it('does not open another blank recovery window when Chrome is already running', () => {
@@ -19,7 +19,7 @@ describe('extension profile Chrome bootstrap', () => {
     expect(
       shouldBootstrapChromeWindow({
         chromeRunning: true,
-        preferredUrl: 'https://app.aglit.dev/',
+        preferredUrl: 'https://console.aglit.app/',
       })
     ).toBe(true);
     expect(shouldBootstrapChromeWindow({ chromeRunning: false })).toBe(true);

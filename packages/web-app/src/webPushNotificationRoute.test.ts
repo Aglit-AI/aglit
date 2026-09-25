@@ -18,7 +18,7 @@ const buildNotificationUrl = (workerPath: string, data: Record<string, unknown>)
     self: {
       addEventListener: jest.fn(),
       clients: { matchAll: jest.fn() },
-      location: { origin: 'https://app.aglit.ai' },
+      location: { origin: 'https://console.aglit.ai' },
       registration: {},
     },
   };

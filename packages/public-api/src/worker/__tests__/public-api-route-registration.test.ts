@@ -40,7 +40,7 @@ describe('public api route registration', () => {
 
   it('lets desktop release routes use their own signed-device auth', async () => {
     const response = await app.request(
-      'https://app.aglit.ai/api/users/me/desktop/releases/mac/latest-mac.yml',
+      'https://console.aglit.ai/api/users/me/desktop/releases/mac/latest-mac.yml',
       {
         headers: {
           'x-aglit-device-id': '6ff440cb793a8849',

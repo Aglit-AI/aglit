@@ -221,7 +221,7 @@ describe('BrowserProvider action recording target resolution', () => {
       {
         action: 'open_tab',
         sessionId: 'stale-browser-local-session',
-        url: 'https://app.aglit.dev/',
+        url: 'https://console.aglit.app/',
         openInBackground: true,
       },
       context
@@ -466,7 +466,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
       windowId: 'browser-1',
       runtime: 'chrome',
       page: {
-        url: jest.fn(() => 'https://app.aglit.ai/'),
+        url: jest.fn(() => 'https://console.aglit.ai/'),
       },
     };
     const browserService = {
@@ -526,7 +526,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     expect(browserService.getSession).not.toHaveBeenCalledWith('agle-p0-finish-iris-mr1by36x');
     expect(browserService.triggerBackgroundCapture).toHaveBeenCalledWith(
       'agle-p0-finish-iris-mr1by36x',
-      'https://app.aglit.ai/',
+      'https://console.aglit.ai/',
       'p1_browser',
       'aglit-agle-agent',
       'browser-1'
@@ -551,7 +551,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
       _meta: {
         action: 'list_tabs',
         sessionId: 'chat-session-123',
-        tabs: [{ tabId: 17, title: 'Aglit Workspace', url: 'https://app.aglit.dev/' }],
+        tabs: [{ tabId: 17, title: 'Aglit Workspace', url: 'https://console.aglit.app/' }],
         totalTabs: 1,
         activeTabIndex: 0,
       },
@@ -631,7 +631,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     expect(result.content).toEqual([
       {
         type: 'text',
-        text: 'Found 1 browser tab(s).\ntabIds: 17\n- tabId=17 Aglit Workspace https://app.aglit.dev/',
+        text: 'Found 1 browser tab(s).\ntabIds: 17\n- tabId=17 Aglit Workspace https://console.aglit.app/',
       },
       {
         type: 'resource_link',

@@ -23,7 +23,7 @@ const DEFAULT_SCOPES = [
   'instagram_business_manage_messages',
 ];
 const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
-const DEFAULT_PUBLIC_REDIRECT_URI = 'https://app.aglit.ai/oauth/callback';
+const DEFAULT_PUBLIC_REDIRECT_URI = 'https://console.aglit.ai/oauth/callback';
 const DEFAULT_DESKTOP_CALLBACK_PATH = '/user/oauth/facebook/callback';
 
 const parseDotenv = (filePath: string): Map<string, string> => {

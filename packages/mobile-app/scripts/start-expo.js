@@ -949,7 +949,7 @@ function setEnvDefault(key, value, { override = false } = {}) {
 }
 
 function applyProductionEndpointDefaults({ override = false } = {}) {
-  const apiRootUrl = 'https://app.aglit.ai';
+  const apiRootUrl = 'https://console.aglit.ai';
   const apiBaseUrl = `${apiRootUrl}/api`;
   const remoteAccessApiUrl = `${apiRootUrl}/remote-access/api`;
   const oauthCallbackUrl = `${apiRootUrl}/oauth/callback`;
@@ -1044,7 +1044,7 @@ function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
   const remoteSurfaceHostUrl =
     process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN?.trim() ||
     rootEnv.AGLIT_LOCAL_APP_PUBLIC_ORIGIN?.trim() ||
-    `https://app.aglit.dev`;
+    `https://console.aglit.app`;
 
   const publicApiUrlKeys = [
     'EXPO_PUBLIC_API_BASE_URL',

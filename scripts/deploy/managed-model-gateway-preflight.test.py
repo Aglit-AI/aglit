@@ -45,9 +45,9 @@ class GatewayPreflightTest(unittest.TestCase):
     def test_rejects_candidate_and_unsafe_routes_even_when_liveness_is_ok(self):
         for script in scripts():
             for gateway in ['http://127.0.0.1:55347', 'http://192.168.64.1:8787', 'https://localhost',
-                            'https://127.0.0.1', 'https://[::1]', 'https://app.aglit.dev',
-                            'https://temporary.trycloudflare.com', 'https://app.aglit.ai:55347', 'https://user:password@app.aglit.ai',
-                            'https://app.aglit.ai/candidate', 'https://app.aglit.ai?upstream=local']:
+                            'https://127.0.0.1', 'https://[::1]', 'https://console.aglit.app',
+                            'https://temporary.trycloudflare.com', 'https://console.aglit.ai:55347', 'https://user:password@console.aglit.ai',
+                            'https://console.aglit.ai/candidate', 'https://console.aglit.ai?upstream=local']:
                 with self.subTest(gateway=gateway), self.assertRaisesRegex(RuntimeError, 'durable HTTPS'):
                     self.run_gate(script, gateway)
 
@@ -63,7 +63,7 @@ class GatewayPreflightTest(unittest.TestCase):
 
     def test_requires_the_quota_free_post_preflight_after_durable_route_check(self):
         for script in scripts():
-            request = self.run_gate(script, 'https://app.aglit.ai')
+            request = self.run_gate(script, 'https://console.aglit.ai')
             self.assertEqual(request.call_count, 2)
             preflight = request.call_args.args[0]
             self.assertEqual(preflight.full_url,
@@ -71,7 +71,7 @@ class GatewayPreflightTest(unittest.TestCase):
             self.assertEqual(preflight.data, b'{}')
             for status, header in [(200, 'ready'), (204, ''), (405, 'ready')]:
                 with self.subTest(status=status, header=header), self.assertRaisesRegex(RuntimeError, 'refusing rollout'):
-                    self.run_gate(script, 'https://app.aglit.ai', status, header)
+                    self.run_gate(script, 'https://console.aglit.ai', status, header)
 
 
 if __name__ == '__main__':

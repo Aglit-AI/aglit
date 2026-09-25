@@ -188,7 +188,7 @@ function applyDevUserDataIsolation(env = process.env, options = {}) {
       'Development Squad requires an installed development key matching the managed registry'
     );
   }
-  env.AGLIT_PUBLIC_API_BASE_URL = env.AGLIT_DEV_PUBLIC_API_BASE_URL || 'https://app.aglit.dev';
+  env.AGLIT_PUBLIC_API_BASE_URL = env.AGLIT_DEV_PUBLIC_API_BASE_URL || 'https://console.aglit.app';
   for (const [key, fallback] of Object.entries(ISOLATED_DEV_PORTS)) {
     env[key] = String(env[`AGLIT_DEV_${key}`] || '').trim() || fallback;
   }

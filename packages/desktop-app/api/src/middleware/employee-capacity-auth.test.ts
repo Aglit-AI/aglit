@@ -181,7 +181,7 @@ test('public boundary permits only signed direct-report snapshot and claims repl
   };
   const auth = load(filename, mocks).authenticateEmployeeRequest;
   const request = (payload: unknown, target = route) =>
-    new Request(`https://app.aglit.ai${target}`, {
+    new Request(`https://console.aglit.ai${target}`, {
       method: 'POST',
       headers: { 'x-aglit-device-id': 'source', 'x-aglit-request-nonce': 'nonce' },
       body: JSON.stringify(payload),
@@ -799,7 +799,7 @@ test('file transfer admits signed teammates at both boundaries and denies cross-
       },
     };
     const publicRequest = (m = manifest) =>
-      new Request('https://app.aglit.ai' + fileRoute, { method: 'PUT', headers: headers(m) });
+      new Request('https://console.aglit.ai' + fileRoute, { method: 'PUT', headers: headers(m) });
     const accepted = await publicAuth(publicRequest(), env);
     assert.equal(accepted.kind, 'file');
     assert.equal(accepted.targetDeviceId, 'target');

@@ -272,10 +272,10 @@ async function main() {
   }
   if (!resolveLocalDevTlsCerts())
     throw new Error('Run pnpm run dev:setup-aglit-dev from elevated PowerShell first.');
-  const addresses = await dns.lookup('app.aglit.dev', { all: true });
+  const addresses = await dns.lookup('console.aglit.app', { all: true });
   if (!addresses.length || addresses.some(address => address.address !== '127.0.0.1')) {
     throw new Error(
-      'app.aglit.dev must resolve exclusively to loopback. Run pnpm run dev:setup-aglit-dev.'
+      'console.aglit.app must resolve exclusively to loopback. Run pnpm run dev:setup-aglit-dev.'
     );
   }
   if (!(await canConnect(443)))
@@ -386,7 +386,7 @@ async function main() {
     }
   }
   console.log(
-    '[dev] Hosted stack listening at https://app.aglit.dev/ — sign in using the configured Google account.'
+    '[dev] Hosted stack listening at https://console.aglit.app/ — sign in using the configured Google account.'
   );
 }
 

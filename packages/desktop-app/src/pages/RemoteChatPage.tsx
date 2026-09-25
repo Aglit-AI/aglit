@@ -270,8 +270,8 @@ const shouldBypassWorkspaceSessionValidation = (): boolean => {
     hostname.endsWith('.localhost') ||
     hostname === 'aglit.test' ||
     hostname.endsWith('.aglit.test') ||
-    hostname === 'aglit.dev' ||
-    hostname.endsWith('.aglit.dev');
+    hostname === 'aglit.app' ||
+    hostname.endsWith('.aglit.app');
   const localRoute = useRemoteRouteStore.getState();
   if (
     isElectronDesktopContext() &&
@@ -2234,7 +2234,7 @@ export function RemoteChatPage({
     const appBaseUrl =
       (window as any).__AGLIT_APP_BASE_URL__ ??
       (window as any).__PUBLIC_CHAT_APP_URL__ ??
-      'https://app.aglit.ai';
+      'https://console.aglit.ai';
     window.location.assign(appBaseUrl);
   }, [trackRemoteEvent]);
 
@@ -2337,8 +2337,8 @@ export function RemoteChatPage({
       hostname.endsWith('.localhost') ||
       hostname === 'aglit.test' ||
       hostname.endsWith('.aglit.test') ||
-      hostname === 'aglit.dev' ||
-      hostname.endsWith('.aglit.dev')
+      hostname === 'aglit.app' ||
+      hostname.endsWith('.aglit.app')
     ) {
       return getDesktopLocalApiBaseUrl();
     }
@@ -3036,7 +3036,7 @@ export function RemoteChatPage({
           typeof window !== 'undefined' &&
           (window.location.hostname.trim().toLowerCase().endsWith('.localhost') ||
             window.location.hostname.trim().toLowerCase().endsWith('.aglit.test') ||
-            window.location.hostname.trim().toLowerCase().endsWith('.aglit.dev')) &&
+            window.location.hostname.trim().toLowerCase().endsWith('.aglit.app')) &&
           isScopedSessionRoute;
 
         const canPreserveScopedRemoteSession =
@@ -3275,7 +3275,9 @@ export function RemoteChatPage({
               return;
             }
             clearRetryState();
-            setError('Sign in required. Open app.aglit.ai, sign in again, then reload this page.');
+            setError(
+              'Sign in required. Open console.aglit.ai, sign in again, then reload this page.'
+            );
           } else if (normalizedProxyCode.includes('tunnel')) {
             clearRetryState();
             const errorInfo = REMOTE_ACCESS_ERRORS.TUNNEL_UNREACHABLE;
@@ -3345,7 +3347,9 @@ export function RemoteChatPage({
           }
           clearRetryState();
           if (response.status === 401 || response.status === 403) {
-            setError('Sign in required. Open app.aglit.ai, sign in again, then reload this page.');
+            setError(
+              'Sign in required. Open console.aglit.ai, sign in again, then reload this page.'
+            );
           } else {
             const errorInfo =
               response.status >= 500
@@ -3951,7 +3955,7 @@ export function RemoteChatPage({
           typeof window !== 'undefined' &&
           (window.location.hostname.trim().toLowerCase().endsWith('.localhost') ||
             window.location.hostname.trim().toLowerCase().endsWith('.aglit.test') ||
-            window.location.hostname.trim().toLowerCase().endsWith('.aglit.dev')) &&
+            window.location.hostname.trim().toLowerCase().endsWith('.aglit.app')) &&
           isScopedRemoteChatRoute();
 
         if (isNetworkError && isLocalVanityRemoteRoute) {

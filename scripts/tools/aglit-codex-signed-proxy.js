@@ -12,7 +12,7 @@ const tls = require('tls');
 
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 49281;
-const DEFAULT_TARGET_BASE_URL = 'https://app.aglit.ai';
+const DEFAULT_TARGET_BASE_URL = 'https://console.aglit.ai';
 const DEFAULT_WORKER_ID = 'mike';
 const DEFAULT_MAX_CONCURRENT_STREAMS = 32;
 const DEFAULT_MAX_QUEUED_REQUESTS = 256;
@@ -139,13 +139,13 @@ function resolveConfig() {
     ? fs.readFileSync(managedDeviceKeyPath, 'utf8').trim()
     : '';
   const authMode =
-    get('AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE') ||
-    (managedDeviceKey ? 'managed-device' : 'worker');
+    get('AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE') || (managedDeviceKey ? 'managed-device' : 'worker');
   const privateKey =
     authMode === 'managed-device' && managedDeviceKey
       ? managedDeviceKey
       : get('AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY') || managedDeviceKey;
-  if (!['worker', 'managed-device'].includes(authMode)) throw new Error('Invalid proxy authentication mode');
+  if (!['worker', 'managed-device'].includes(authMode))
+    throw new Error('Invalid proxy authentication mode');
   if (!privateKey) {
     throw new Error(
       'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY is not configured. Set it in the environment, ~/.aglit-ai/codex-proxy.env, or the repo .env.development file.'
@@ -427,8 +427,7 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
           fail(sessionError);
           return;
         }
-        lastError =
-          sessionError instanceof Error ? sessionError.message : String(sessionError);
+        lastError = sessionError instanceof Error ? sessionError.message : String(sessionError);
         invalidate(next, sessionError);
       });
       next.once('connect', connected);
@@ -664,12 +663,20 @@ function buildSignedHeaders({
   const dispatchId = randomUUID();
   const bodySha256 = sha256Hex(body);
   if (config.authMode === 'managed-device') {
-    const forwarded = Object.fromEntries(Object.entries(stripRequestHeaders(req.headers))
-      .filter(([name]) => !name.toLowerCase().startsWith('x-aglit-') ||
-        ['x-aglit-session-id', 'x-aglit-workspace-id'].includes(name.toLowerCase())));
+    const forwarded = Object.fromEntries(
+      Object.entries(stripRequestHeaders(req.headers)).filter(
+        ([name]) =>
+          !name.toLowerCase().startsWith('x-aglit-') ||
+          ['x-aglit-session-id', 'x-aglit-workspace-id'].includes(name.toLowerCase())
+      )
+    );
     const canonical = [
-      `method=${req.method || 'GET'}`, `path=${requestPath}`, `timestamp=${timestamp}`,
-      `nonce=${nonce}`, `deviceId=${config.deviceId}`, `bodySha256=${bodySha256}`,
+      `method=${req.method || 'GET'}`,
+      `path=${requestPath}`,
+      `timestamp=${timestamp}`,
+      `nonce=${nonce}`,
+      `deviceId=${config.deviceId}`,
+      `bodySha256=${bodySha256}`,
     ].join('\n');
     return {
       ...forwarded,
@@ -681,7 +688,9 @@ function buildSignedHeaders({
       'x-aglit-signature-version': 'v1',
       'x-aglit-signature-algorithm': 'RSA-SHA256',
       'x-aglit-request-signature': signCanonical(config.privateKey, canonical)
-        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, ''),
     };
   }
   const canonical = buildCanonical({
@@ -1060,7 +1069,9 @@ function rememberResponsesTransportBody(cache, entry, cacheDir) {
 function isAglitPublicModelOrigin(targetBaseUrl) {
   try {
     const host = new URL(targetBaseUrl).hostname;
-    return host === 'app.aglit.ai' || host === 'app.aglit.dev' || host === 'models.aglit.ai';
+    return (
+      host === 'console.aglit.ai' || host === 'console.aglit.app' || host === 'models.aglit.ai'
+    );
   } catch {
     return false;
   }
@@ -1341,7 +1352,9 @@ function requestViaConnectHost(config, options) {
   const targetUrl = options.url;
   const connectHost = config.http2ConnectHost;
   const connectPort =
-    config.http2ConnectPort || Number(targetUrl.port) || (targetUrl.protocol === 'https:' ? 443 : 80);
+    config.http2ConnectPort ||
+    Number(targetUrl.port) ||
+    (targetUrl.protocol === 'https:' ? 443 : 80);
   const transport = targetUrl.protocol === 'http:' ? http : https;
   const headers = { ...options.headers, Host: targetUrl.host };
   return new Promise((resolve, reject) => {
@@ -1501,8 +1514,13 @@ function main() {
   const generations = new Set();
   const createGeneration = nextConfig => {
     const target = new URL(nextConfig.targetBaseUrl);
-    if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password ||
-        target.search || target.hash) {
+    if (
+      !['http:', 'https:'].includes(target.protocol) ||
+      target.username ||
+      target.password ||
+      target.search ||
+      target.hash
+    ) {
       throw new Error('Invalid configured model upstream URL.');
     }
     const generation = {
@@ -1527,8 +1545,16 @@ function main() {
     try {
       const next = resolveConfig();
       // Only trusted upstream transport settings reload; identity stays fixed.
-      const keys = ['targetBaseUrl', 'forceHttp2', 'http2ConnectHost', 'http2ConnectPort',
-        'http2SessionCount', 'http2IsolatedUploadBytes', 'connectTimeoutMs', 'upstreamIdleTimeoutMs'];
+      const keys = [
+        'targetBaseUrl',
+        'forceHttp2',
+        'http2ConnectHost',
+        'http2ConnectPort',
+        'http2SessionCount',
+        'http2IsolatedUploadBytes',
+        'connectTimeoutMs',
+        'upstreamIdleTimeoutMs',
+      ];
       if (keys.every(key => next[key] === current.config[key])) return;
       const nextConfig = { ...config };
       for (const key of keys) nextConfig[key] = next[key];
@@ -1544,9 +1570,13 @@ function main() {
   };
   const validRequestTarget = req => {
     const requestPath = req.url || '/';
-    return requestPath.startsWith('/') && !requestPath.startsWith('//') &&
-      !requestPath.includes('\\') && new URL(requestPath, current.config.targetBaseUrl).origin ===
-        new URL(current.config.targetBaseUrl).origin;
+    return (
+      requestPath.startsWith('/') &&
+      !requestPath.startsWith('//') &&
+      !requestPath.includes('\\') &&
+      new URL(requestPath, current.config.targetBaseUrl).origin ===
+        new URL(current.config.targetBaseUrl).origin
+    );
   };
   const server = http.createServer((req, res) => {
     if (stopping) {
@@ -1561,23 +1591,25 @@ function main() {
     }
     const generation = current;
     generation.requests += 1;
-    handleRequest(req, res, generation.config, generation.transport).catch(error => {
-      if (res.headersSent) {
-        res.destroy(error);
-        return;
-      }
-      const queueFull = error?.code === 'AGLIT_PROXY_QUEUE_FULL';
-      res.writeHead(queueFull ? 503 : 502, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          error: queueFull ? 'signed_proxy_overloaded' : 'signed_proxy_failed',
-          message: error instanceof Error ? error.message : String(error),
-        })
-      );
-    }).finally(() => {
-      generation.requests -= 1;
-      drain(generation);
-    });
+    handleRequest(req, res, generation.config, generation.transport)
+      .catch(error => {
+        if (res.headersSent) {
+          res.destroy(error);
+          return;
+        }
+        const queueFull = error?.code === 'AGLIT_PROXY_QUEUE_FULL';
+        res.writeHead(queueFull ? 503 : 502, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            error: queueFull ? 'signed_proxy_overloaded' : 'signed_proxy_failed',
+            message: error instanceof Error ? error.message : String(error),
+          })
+        );
+      })
+      .finally(() => {
+        generation.requests -= 1;
+        drain(generation);
+      });
   });
   server.on('upgrade', (req, socket, head) => {
     if (stopping) {

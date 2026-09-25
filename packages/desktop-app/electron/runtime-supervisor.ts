@@ -190,7 +190,9 @@ app
             userDataPath: app.getPath('userData'),
             deviceId: managedDeviceId,
             publicApiBaseUrl:
-              process.env.AGLIT_PUBLIC_API_BASE_URL?.trim() || 'https://app.aglit.ai',
+              process.env.AGLIT_APP_ORIGIN?.trim() ||
+              process.env.AGLIT_PUBLIC_API_BASE_URL?.trim() ||
+              '',
             prepareCapture(webContentsId, request) {
               pendingCaptureTargets.set(webContentsId, {
                 ...request,

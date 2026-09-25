@@ -31,17 +31,17 @@ describe('navigation commit verification', () => {
     const readPageInfo = jest
       .fn()
       .mockResolvedValueOnce({ url: 'https://example.com/', title: 'Example' })
-      .mockResolvedValueOnce({ url: 'https://app.aglit.dev/', title: 'Aglit' });
+      .mockResolvedValueOnce({ url: 'https://console.aglit.app/', title: 'Aglit' });
 
     await expect(
       awaitNavigationCommit(
         staleResult,
         'https://example.com/',
-        'https://app.aglit.dev/',
+        'https://console.aglit.app/',
         readPageInfo,
         1000
       )
-    ).resolves.toMatchObject({ url: 'https://app.aglit.dev/', title: 'Aglit', tabId: 123 });
+    ).resolves.toMatchObject({ url: 'https://console.aglit.app/', title: 'Aglit', tabId: 123 });
     expect(readPageInfo).toHaveBeenCalledTimes(2);
   });
 
@@ -50,7 +50,7 @@ describe('navigation commit verification', () => {
       awaitNavigationCommit(
         staleResult,
         'https://example.com/',
-        'https://app.aglit.dev/',
+        'https://console.aglit.app/',
         async () => ({ url: 'https://example.com/' }),
         1
       )
@@ -65,7 +65,7 @@ describe('navigation commit verification', () => {
       awaitNavigationCommit(
         redirected,
         'https://example.com/',
-        'https://app.aglit.dev/',
+        'https://console.aglit.app/',
         readPageInfo,
         1000
       )
@@ -82,24 +82,36 @@ describe('navigation commit verification', () => {
       })
       .mockResolvedValueOnce({
         success: true,
-        returnValue: { url: 'https://app.aglit.dev/', readyState: 'loading', hasContent: false },
+        returnValue: {
+          url: 'https://console.aglit.app/',
+          readyState: 'loading',
+          hasContent: false,
+        },
       })
       .mockResolvedValueOnce({
         success: true,
-        returnValue: { url: 'https://app.aglit.dev/', readyState: 'complete', hasContent: true },
+        returnValue: {
+          url: 'https://console.aglit.app/',
+          readyState: 'complete',
+          hasContent: true,
+        },
       })
       .mockResolvedValueOnce({
         success: true,
-        returnValue: { url: 'https://app.aglit.dev/', readyState: 'complete', hasContent: true },
+        returnValue: {
+          url: 'https://console.aglit.app/',
+          readyState: 'complete',
+          hasContent: true,
+        },
       });
 
-    await awaitNavigationPaint('https://app.aglit.dev/', readDocument, 1000);
+    await awaitNavigationPaint('https://console.aglit.app/', readDocument, 1000);
     expect(readDocument).toHaveBeenCalledTimes(4);
   });
 
   it('fails explicitly when the destination document does not paint', async () => {
     await expect(
-      awaitNavigationPaint('https://app.aglit.dev/', async () => ({ success: false }), 1)
+      awaitNavigationPaint('https://console.aglit.app/', async () => ({ success: false }), 1)
     ).rejects.toThrow('not ready for a browser capture');
   });
 
@@ -113,7 +125,7 @@ describe('navigation commit verification', () => {
       .mockResolvedValueOnce({
         success: true,
         returnValue: {
-          url: 'https://app.aglit.dev/devices/device-1/workspaces/workspace-1/chats',
+          url: 'https://console.aglit.app/devices/device-1/workspaces/workspace-1/chats',
           readyState: 'complete',
           hasContent: true,
         },
@@ -121,13 +133,13 @@ describe('navigation commit verification', () => {
       .mockResolvedValueOnce({
         success: true,
         returnValue: {
-          url: 'https://app.aglit.dev/devices/device-1/workspaces/workspace-1/chats',
+          url: 'https://console.aglit.app/devices/device-1/workspaces/workspace-1/chats',
           readyState: 'complete',
           hasContent: true,
         },
       });
 
-    await awaitNavigationPaint('https://app.aglit.dev/', readDocument, 1000, true);
+    await awaitNavigationPaint('https://console.aglit.app/', readDocument, 1000, true);
     expect(readDocument).toHaveBeenCalledTimes(3);
   });
 
@@ -136,12 +148,16 @@ describe('navigation commit verification', () => {
       .fn()
       .mockResolvedValueOnce({
         success: true,
-        returnValue: { url: 'https://app.aglit.dev/', readyState: 'complete', hasContent: true },
+        returnValue: {
+          url: 'https://console.aglit.app/',
+          readyState: 'complete',
+          hasContent: true,
+        },
       })
       .mockResolvedValueOnce({
         success: true,
         returnValue: {
-          url: 'https://app.aglit.dev/chats',
+          url: 'https://console.aglit.app/chats',
           readyState: 'loading',
           hasContent: false,
         },
@@ -149,7 +165,7 @@ describe('navigation commit verification', () => {
       .mockResolvedValueOnce({
         success: true,
         returnValue: {
-          url: 'https://app.aglit.dev/chats',
+          url: 'https://console.aglit.app/chats',
           readyState: 'complete',
           hasContent: true,
         },
@@ -157,13 +173,13 @@ describe('navigation commit verification', () => {
       .mockResolvedValueOnce({
         success: true,
         returnValue: {
-          url: 'https://app.aglit.dev/chats',
+          url: 'https://console.aglit.app/chats',
           readyState: 'complete',
           hasContent: true,
         },
       });
 
-    await awaitNavigationPaint('https://app.aglit.dev/', readDocument, 1500, true);
+    await awaitNavigationPaint('https://console.aglit.app/', readDocument, 1500, true);
     expect(readDocument).toHaveBeenCalledTimes(4);
   });
 });
@@ -185,7 +201,7 @@ const createBrowserServiceMock = (): jest.Mocked<
   getPageInfo: jest.fn().mockResolvedValue({ url: '', title: '' }),
   executeJavaScript: jest.fn().mockResolvedValue({
     success: true,
-    returnValue: { url: 'https://app.aglit.dev/', readyState: 'complete', hasContent: true },
+    returnValue: { url: 'https://console.aglit.app/', readyState: 'complete', hasContent: true },
   }),
   getLightweightMetadata: jest.fn(),
 });
@@ -204,7 +220,7 @@ describe('NavigateTool electron automation runtime', () => {
       sessionId: 'session-1',
       tabId: 123,
       windowId: 'browser-window',
-      url: 'https://app.aglit.dev/',
+      url: 'https://console.aglit.app/',
       title: 'Aglit',
     } as any);
     browserService.getLightweightMetadata.mockRejectedValue(new Error('test stop'));
@@ -215,7 +231,7 @@ describe('NavigateTool electron automation runtime', () => {
     );
     await (tool as any).executeWithBrowser({
       agentId: 'root-agent',
-      url: 'https://app.aglit.dev/',
+      url: 'https://console.aglit.app/',
       runtime: 'chrome',
     });
 
@@ -231,7 +247,7 @@ describe('NavigateTool electron automation runtime', () => {
     browserService.resolveSessionIdForAgent.mockReturnValue('session-1');
     browserService.getPageInfo
       .mockResolvedValueOnce({ url: 'https://example.com/', title: 'Example' })
-      .mockResolvedValueOnce({ url: 'https://app.aglit.dev/', title: 'Aglit' });
+      .mockResolvedValueOnce({ url: 'https://console.aglit.app/', title: 'Aglit' });
     browserService.navigateToUrl.mockResolvedValue({
       success: true,
       sessionId: 'session-1',
@@ -249,7 +265,7 @@ describe('NavigateTool electron automation runtime', () => {
     await (tool as any).executeWithBrowser({
       agentId: 'root-agent',
       tabId: 123,
-      url: 'https://app.aglit.dev/',
+      url: 'https://console.aglit.app/',
     });
 
     expect(browserService.getPageInfo).toHaveBeenCalledTimes(2);
@@ -260,7 +276,7 @@ describe('NavigateTool electron automation runtime', () => {
     );
     expect(browserService.getLightweightMetadata).toHaveBeenCalledWith(
       'session-1',
-      expect.objectContaining({ url: 'https://app.aglit.dev/', title: 'Aglit' })
+      expect.objectContaining({ url: 'https://console.aglit.app/', title: 'Aglit' })
     );
   });
 

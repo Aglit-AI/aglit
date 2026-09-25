@@ -8121,7 +8121,7 @@ async function initializeServices() {
       console.log(
         `🔧 [CORS] Configuring CORS for desktop app on port: ${desktopAppPort} (from env: ${process.env.VITE_DESKTOP_APP_PORT})`
       );
-      // Web app port (app.aglit.ai in prod, localhost:6173 in dev)
+      // Web app port (console.aglit.ai in prod, localhost:6173 in dev)
       const webAppPort = process.env.VITE_APP_PORT || '6173';
       console.log(
         `🔧 [CORS] Configuring CORS for web app on port: ${webAppPort} (from env: ${process.env.VITE_APP_PORT})`
@@ -11047,7 +11047,10 @@ if (shouldRunRuntimeSupervisor) {
           ipcMain,
           userDataPath: PathManager.getUserDataPath(),
           deviceId: managedDeviceId,
-          publicApiBaseUrl: process.env.AGLIT_PUBLIC_API_BASE_URL?.trim() || 'https://app.aglit.ai',
+          publicApiBaseUrl:
+            process.env.AGLIT_APP_ORIGIN?.trim() ||
+            process.env.AGLIT_PUBLIC_API_BASE_URL?.trim() ||
+            '',
           prepareCapture(webContentsId, request) {
             pendingDisplayMediaTargetsByWebContentsId.set(webContentsId, {
               streamId: request.streamId,
@@ -11381,8 +11384,9 @@ if (shouldRunRuntimeSupervisor) {
             userDataPath: PathManager.getUserDataPath(),
             deviceId: localManagedDeviceId,
             publicApiBaseUrl:
-              process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL?.trim() ||
-              'http://127.0.0.1:8787',
+              process.env.AGLIT_APP_ORIGIN?.trim() ||
+              process.env.AGLIT_PUBLIC_API_BASE_URL?.trim() ||
+              '',
             prepareCapture(webContentsId, request) {
               pendingDisplayMediaTargetsByWebContentsId.set(webContentsId, {
                 streamId: request.streamId,

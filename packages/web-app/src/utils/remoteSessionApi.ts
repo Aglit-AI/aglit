@@ -55,7 +55,7 @@ const isRemoteWorkspaceHostname = (hostname: string): boolean => {
   return (
     normalized.endsWith('.localhost') ||
     normalized.endsWith('.aglit.test') ||
-    normalized.endsWith('.aglit.dev') ||
+    normalized.endsWith('.aglit.app') ||
     normalized.endsWith('.aglit.ai')
   );
 };

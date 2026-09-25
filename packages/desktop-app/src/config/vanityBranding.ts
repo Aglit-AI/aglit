@@ -70,7 +70,7 @@ const extractVanityToken = (hostname: string): string | null => {
   if (
     normalized.endsWith('.aglit.ai') ||
     normalized.endsWith('.aglit.test') ||
-    normalized.endsWith('.aglit.dev') ||
+    normalized.endsWith('.aglit.app') ||
     normalized.endsWith('.localhost')
   ) {
     const [token] = normalized.split('.');

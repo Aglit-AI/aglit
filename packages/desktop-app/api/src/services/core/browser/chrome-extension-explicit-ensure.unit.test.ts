@@ -29,10 +29,10 @@ describe('explicit extension setup', () => {
   });
   it('preserves the requested destination', async () => {
     const service = setup(false);
-    expect(await service.ensureExtensionConnected('https://app.aglit.ai/')).toBe(true);
+    expect(await service.ensureExtensionConnected('https://console.aglit.ai/')).toBe(true);
     expect(service.bootstrapChromeWindowForExtension).toHaveBeenCalledWith(
       'explicit-extension-ensure',
-      'https://app.aglit.ai/'
+      'https://console.aglit.ai/'
     );
   });
 });

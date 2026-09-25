@@ -61,7 +61,7 @@ describe('subdomain proxy worker', () => {
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(new Response('denied', { status: 401 }));
     const response = await app.request(
-      `https://${alias}.aglit.dev/remote-access/api/agents/test/tools/execute`,
+      `https://${alias}.aglit.app/remote-access/api/agents/test/tools/execute`,
       { method: 'POST', headers: { 'x-device-signature': 'signature' }, body: '{}' },
       env
     );
@@ -69,7 +69,7 @@ describe('subdomain proxy worker', () => {
     expect(upstream).toHaveBeenCalledTimes(1);
     const request = upstream.mock.calls[0][0] as Request;
     expect(request.url).toBe('http://127.0.0.1:55328/remote-access/api/agents/test/tools/execute');
-    expect(request.headers.get('x-forwarded-host')).toBe(`${alias}.aglit.dev`);
+    expect(request.headers.get('x-forwarded-host')).toBe(`${alias}.aglit.app`);
     expect(request.headers.get('x-device-signature')).toBe('signature');
   });
 
@@ -92,7 +92,7 @@ describe('subdomain proxy worker', () => {
       .mockResolvedValue(new Response('{"status":"ok"}', { status: 200 }));
 
     const response = await app.request(
-      `https://${alias}.aglit.dev/remote-access/api/health`,
+      `https://${alias}.aglit.app/remote-access/api/health`,
       {},
       env
     );
@@ -117,7 +117,7 @@ describe('subdomain proxy worker', () => {
     const upstream = jest.spyOn(globalThis, 'fetch');
 
     const response = await app.request(
-      'https://different-device-api.aglit.dev/remote-access/api/health',
+      'https://different-device-api.aglit.app/remote-access/api/health',
       {},
       env
     );
@@ -145,8 +145,8 @@ describe('subdomain proxy worker', () => {
     Object.defineProperties(upgrade, { status: { value: 101 }, webSocket: { value: socket } });
     jest.spyOn(globalThis, 'fetch').mockResolvedValue(upgrade);
     const response = await app.request(
-      `https://${alias}.aglit.dev/remote-access/api/system/remote-desktop/realtime/publisher/presence`,
-      { headers: { origin: 'https://app.aglit.dev', upgrade: 'websocket' } },
+      `https://${alias}.aglit.app/remote-access/api/system/remote-desktop/realtime/publisher/presence`,
+      { headers: { origin: 'https://console.aglit.app', upgrade: 'websocket' } },
       env
     );
     expect(response.status).toBe(101);
@@ -175,7 +175,7 @@ describe('subdomain proxy worker', () => {
       await env.SUBDOMAIN_REGISTRY.put(alias, JSON.stringify(registration));
       const upstream = jest.spyOn(globalThis, 'fetch');
       const response = await app.request(
-        `https://${alias}.aglit.dev/remote-access/api/health`,
+        `https://${alias}.aglit.app/remote-access/api/health`,
         {},
         env
       );
@@ -203,7 +203,7 @@ describe('subdomain proxy worker', () => {
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
     expect((request as Request).url).toBe(
-      'https://app.aglit.ai/remote-access/assets/company-assets/miki/company-logo.png'
+      'https://console.aglit.ai/remote-access/assets/company-assets/miki/company-logo.png'
     );
     expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('miki');
     expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
@@ -221,7 +221,9 @@ describe('subdomain proxy worker', () => {
     );
 
     expect(response.status).toBe(301);
-    expect(response.headers.get('location')).toBe('https://app.aglit.ai/remote-access?mode=chat');
+    expect(response.headers.get('location')).toBe(
+      'https://console.aglit.ai/remote-access?mode=chat'
+    );
     expect(env.PUBLIC_API.fetch).not.toHaveBeenCalled();
   });
 
@@ -243,7 +245,9 @@ describe('subdomain proxy worker', () => {
     expect(response.status).toBe(200);
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
-    expect((request as Request).url).toBe('https://app.aglit.ai/remote-access/assets/app-hash.js');
+    expect((request as Request).url).toBe(
+      'https://console.aglit.ai/remote-access/assets/app-hash.js'
+    );
   });
 
   it('rewrites vanity preserved root assets through the remote-access asset surface in production', async () => {
@@ -264,7 +268,7 @@ describe('subdomain proxy worker', () => {
     expect(response.status).toBe(200);
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
-    expect((request as Request).url).toBe('https://app.aglit.ai/remote-access/logo-icon.png');
+    expect((request as Request).url).toBe('https://console.aglit.ai/remote-access/logo-icon.png');
     expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('miki');
     expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
       MIKI_WORKSPACE_ID
@@ -285,7 +289,7 @@ describe('subdomain proxy worker', () => {
     expect(response.status).toBe(200);
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
-    expect((request as Request).url).toBe('https://app.aglit.ai/remote-access/logo.png');
+    expect((request as Request).url).toBe('https://console.aglit.ai/remote-access/logo.png');
   });
 
   it('rewrites vanity model assets through the remote-access asset surface in production', async () => {
@@ -306,7 +310,9 @@ describe('subdomain proxy worker', () => {
     expect(response.status).toBe(200);
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
-    expect((request as Request).url).toBe('https://app.aglit.ai/remote-access/models/aglit.vrm');
+    expect((request as Request).url).toBe(
+      'https://console.aglit.ai/remote-access/models/aglit.vrm'
+    );
   });
 
   it('forwards models.aglit.ai through the configured named tunnel origin', async () => {
@@ -345,7 +351,7 @@ describe('subdomain proxy worker', () => {
     expect(response.status).toBe(200);
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
-    expect((request as Request).url).toBe('https://app.aglit.ai/remote-access?mode=chat');
+    expect((request as Request).url).toBe('https://console.aglit.ai/remote-access?mode=chat');
     expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('miki');
     expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
       MIKI_WORKSPACE_ID
@@ -379,7 +385,7 @@ describe('subdomain proxy worker', () => {
     expect(response.status).toBe(200);
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
-    expect((request as Request).url).toBe('https://app.aglit.ai/remote-access/api/auth');
+    expect((request as Request).url).toBe('https://console.aglit.ai/remote-access/api/auth');
     expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('miki');
     expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
       MIKI_WORKSPACE_ID
@@ -411,7 +417,7 @@ describe('subdomain proxy worker', () => {
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
     expect((request as Request).url).toBe(
-      'https://app.aglit.ai/remote-access/user/api/session/sync'
+      'https://console.aglit.ai/remote-access/user/api/session/sync'
     );
   });
 
@@ -453,7 +459,7 @@ describe('subdomain proxy worker', () => {
     expect(response.status).toBe(200);
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
-    expect((request as Request).url).toBe('https://app.aglit.ai/remote-access?surface=chat');
+    expect((request as Request).url).toBe('https://console.aglit.ai/remote-access?surface=chat');
     expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('acme');
     expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
       'workspace-acme'
@@ -539,7 +545,7 @@ describe('subdomain proxy worker', () => {
     expect((request as Request).headers.get('x-aglit-resolved-device-id')).toBeNull();
   });
 
-  it('routes app.aglit.dev root requests to the local app vite server in development', async () => {
+  it('routes console.aglit.app root requests to the local app vite server in development', async () => {
     const env = createEnv();
     env.ENVIRONMENT = 'development';
 
@@ -550,7 +556,7 @@ describe('subdomain proxy worker', () => {
       })
     );
 
-    const response = await app.request('https://app.aglit.dev/', { method: 'GET' }, env);
+    const response = await app.request('https://console.aglit.app/', { method: 'GET' }, env);
 
     expect(response.status).toBe(200);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -675,7 +681,7 @@ describe('subdomain proxy worker', () => {
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
     expect((request as Request).url).toBe(
-      'https://app.aglit.ai/employees/device-1/chats?agentId=myra-personalization'
+      'https://console.aglit.ai/employees/device-1/chats?agentId=myra-personalization'
     );
     expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('miki');
     expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(

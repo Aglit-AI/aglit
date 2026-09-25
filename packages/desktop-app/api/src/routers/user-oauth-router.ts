@@ -32,9 +32,9 @@ let cachedAccessToken: { token: string; validatedAt: number } | null = null;
 
 // Apple OAuth configuration
 const APPLE_CLIENT_ID = process.env.APPLE_CLIENT_ID || 'ai.aglit.signin'; // Services ID from Apple Developer Portal
-const APPLE_OAUTH_REDIRECT_URI = 'https://app.aglit.ai/auth/apple/callback';
+const APPLE_OAUTH_REDIRECT_URI = 'https://console.aglit.ai/auth/apple/callback';
 const FACEBOOK_OAUTH_REDIRECT_URI =
-  process.env.AGLIT_FACEBOOK_OAUTH_REDIRECT_URI || 'https://app.aglit.ai/oauth/callback';
+  process.env.AGLIT_FACEBOOK_OAUTH_REDIRECT_URI || 'https://console.aglit.ai/oauth/callback';
 const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const GOOGLE_LOGIN_SCOPES = [
   'openid',

@@ -257,13 +257,13 @@ describe('GrokAdapter', () => {
       projectPath: '/tmp/project',
       env: {
         AGLIT_PUBLIC_API_ACCESS_TOKEN: 'token',
-        AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1',
+        AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://console.aglit.ai/api/models/v1',
         GROK_MODEL: 'grok-4.6',
       },
     }) as string;
 
     expect(config).toContain('[endpoints]');
-    expect(config).toContain('models_base_url = "https://app.aglit.ai/api/models/v1"');
+    expect(config).toContain('models_base_url = "https://console.aglit.ai/api/models/v1"');
     expect(config).toContain('[model."grok-4.6"]');
     expect(config).toContain('api_backend = "responses"');
     expect(config).toContain('env_key = ["XAI_API_KEY", "AGLIT_PUBLIC_API_ACCESS_TOKEN"]');
@@ -272,18 +272,18 @@ describe('GrokAdapter', () => {
   it('aliases the public model proxy token onto Grok CLI auth', () => {
     const env = applyGrokAglitProxyProcessEnv({
       AGLIT_PUBLIC_API_ACCESS_TOKEN: 'token',
-      AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1',
+      AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://console.aglit.ai/api/models/v1',
     });
 
     expect(env.XAI_API_KEY).toBe('token');
     expect(env.GROK_CODE_XAI_API_KEY).toBe('token');
-    expect(env.GROK_MODELS_BASE_URL).toBe('https://app.aglit.ai/api/models/v1');
+    expect(env.GROK_MODELS_BASE_URL).toBe('https://console.aglit.ai/api/models/v1');
   });
 
   it('keeps Grok HOME inside session GROK_HOME so host grok.com OIDC cannot override the proxy', () => {
     const env = applyGrokAglitProxyProcessEnv({
       AGLIT_PUBLIC_API_ACCESS_TOKEN: 'token',
-      AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1',
+      AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://console.aglit.ai/api/models/v1',
       GROK_HOME: '/tmp/session/.grok-home',
       HOME: '/Users/host',
     });

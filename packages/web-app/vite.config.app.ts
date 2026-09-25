@@ -34,14 +34,14 @@ const resolvePublicApiProxyTarget = (): string => {
     .toLowerCase();
 
   if (targetMode === 'production' || targetMode === 'prod' || targetMode === 'remote') {
-    return 'https://app.aglit.ai';
+    return 'https://console.aglit.ai';
   }
 
   return `http://localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`;
 };
 
 const localPublicApiTarget = resolvePublicApiProxyTarget();
-const productionPublicApiTarget = 'https://app.aglit.ai';
+const productionPublicApiTarget = 'https://console.aglit.ai';
 const localDesktopRuntimeTarget =
   process.env.VITE_DESKTOP_RUNTIME_URL ||
   process.env.AGLIT_LOCAL_DESKTOP_RUNTIME_ORIGIN ||
@@ -141,7 +141,7 @@ function appHtmlPlugin(): Plugin {
           'User-agent: *',
           'Disallow: /',
           '',
-          '# app.aglit.ai is intentionally excluded from search indexing.',
+          '# console.aglit.ai is intentionally excluded from search indexing.',
           '',
         ].join('\n'),
         'utf8'
@@ -189,7 +189,7 @@ function appHtmlPlugin(): Plugin {
   };
 }
 
-// Vite configuration for app.aglit.ai (authenticated app)
+// Vite configuration for console.aglit.ai (authenticated app)
 // Runs on port 6173 in development
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => ({
@@ -240,7 +240,7 @@ export default defineConfig(({ mode, command }) => ({
         },
       }),
       // Proxy API routes to local public-api worker (port 8787) in dev
-      // Set PUBLIC_API_URL env var to override (e.g., https://app.aglit.ai for prod testing)
+      // Set PUBLIC_API_URL env var to override (e.g., https://console.aglit.ai for prod testing)
       '/api': {
         target: localPublicApiTarget,
         changeOrigin: true,
@@ -292,7 +292,7 @@ export default defineConfig(({ mode, command }) => ({
         cookieDomainRewrite: { '*': '' },
       }),
       // Proxy remote-access routes through the public worker in dev to match
-      // production, where app.aglit.ai never talks to the desktop runtime
+      // production, where console.aglit.ai never talks to the desktop runtime
       // directly for browser-hosted remote pages.
       '/remote-access': withDevRemoteHtmlProxyFix({
         target: localPublicApiTarget,

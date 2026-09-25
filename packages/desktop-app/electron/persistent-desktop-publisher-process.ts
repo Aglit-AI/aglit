@@ -308,7 +308,7 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
 }): PersistentDesktopPublisherLifecycle => {
   const processes = new Map<number, ElectronPublisherProcess>();
   const identity = readManagedDeviceIdentity(options.userDataPath, options.deviceId);
-  const fallbackPublicApiBaseUrl = options.publicApiBaseUrl || 'https://app.aglit.ai';
+  const fallbackPublicApiBaseUrl = options.publicApiBaseUrl || 'https://console.aglit.ai';
   const resolveSignedRequestBaseUrl = (requestOrigin?: string | null) =>
     resolvePersistentPublisherPublicApiBaseUrl(fallbackPublicApiBaseUrl, fetch, requestOrigin);
   const current = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => {

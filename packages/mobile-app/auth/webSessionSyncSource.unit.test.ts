@@ -4,11 +4,11 @@ import { JSDOM } from 'jsdom';
 import { buildWebSessionSyncFormSource } from './webSessionSyncSource.ts';
 
 test('session handoff submits escaped credentials from the configured origin', () => {
-  const uri = 'https://app.aglit.ai/remote-access/api/session/sync';
+  const uri = 'https://console.aglit.ai/remote-access/api/session/sync';
   const fields = new URLSearchParams({
     sessionId: 'session',
     csrfToken: '\"><script>throw new Error("injection")</script>&',
-    redirectTo: 'https://app.aglit.ai/employees/device/chats/session',
+    redirectTo: 'https://console.aglit.ai/employees/device/chats/session',
   });
   const source = buildWebSessionSyncFormSource(uri, fields);
   let submission:
@@ -29,7 +29,7 @@ test('session handoff submits escaped credentials from the configured origin', (
     },
   });
   assert.deepEqual(submission, {
-    origin: 'https://app.aglit.ai',
+    origin: 'https://console.aglit.ai',
     action: uri,
     method: 'post',
     values: Array.from(fields.entries()),

@@ -67,7 +67,7 @@ async function fixture(t) {
   upstream.on('upgrade', (req, socket, head) => {
     if (
       req.url !== '/__vite_hmr_desktop?token=test-token' ||
-      req.headers.origin !== 'https://app.aglit.dev'
+      req.headers.origin !== 'https://console.aglit.app'
     ) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
@@ -83,7 +83,7 @@ async function fixture(t) {
       socket,
       head,
       { host: '127.0.0.1', port: upstream.address().port },
-      'app.aglit.dev'
+      'console.aglit.app'
     )
   );
   proxy.listen(0, '127.0.0.1');
@@ -106,7 +106,7 @@ test(
     const { wss, url } = await fixture(t);
     const upstreamConnected = once(wss, 'connection');
     const browser = new WebSocket(`${url}?token=test-token`, 'vite-hmr', {
-      origin: 'https://app.aglit.dev',
+      origin: 'https://console.aglit.app',
     });
     t.after(() => browser.terminate());
     const opened = once(browser, 'open');
@@ -148,7 +148,7 @@ test(
 test('rejects invalid token before accepting the browser socket', { timeout: 5000 }, async t => {
   const { url } = await fixture(t);
   const browser = new WebSocket(`${url}?token=wrong`, 'vite-hmr', {
-    origin: 'https://app.aglit.dev',
+    origin: 'https://console.aglit.app',
   });
   t.after(() => browser.terminate());
   let opened = false;

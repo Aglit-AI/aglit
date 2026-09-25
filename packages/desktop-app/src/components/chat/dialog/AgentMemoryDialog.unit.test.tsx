@@ -68,7 +68,7 @@ jest.mock('./useSessionProfiles', () => ({
       desktopAppProfileId: 'apps-profile',
     },
     fetchedProfiles: {
-      browserProfile: { allowedOrigins: ['https://app.aglit.ai'] },
+      browserProfile: { allowedOrigins: ['https://console.aglit.ai'] },
       terminalProfile: { allowedReadDirectories: ['/Users/admin/Projects/aglit-ai'] },
       desktopAppProfile: { allowedAppIds: ['com.apple.Safari'] },
     },
@@ -128,7 +128,7 @@ describe('AgentMemoryDialog', () => {
       ).toBeTruthy();
     });
     fireEvent.click(screen.getByRole('button', { name: 'Access' }));
-    expect(screen.getByText('https://app.aglit.ai')).toBeTruthy();
+    expect(screen.getByText('https://console.aglit.ai')).toBeTruthy();
     expect(screen.getByText('/Users/admin/Projects/aglit-ai')).toBeTruthy();
     expect(screen.getByText('com.apple.Safari')).toBeTruthy();
     expect(screen.getByText('p1_desktop')).toBeTruthy();
@@ -267,7 +267,7 @@ describe('AgentMemoryDialog', () => {
                   name: 'Remote chat website',
                   description: 'Use the authenticated production route.',
                   kind: 'website',
-                  website: 'app.aglit.ai',
+                  website: 'console.aglit.ai',
                 },
                 {
                   id: 'app-skill',

@@ -36,7 +36,9 @@ describe('ChromeExtensionService reconnected native host recovery', () => {
       .spyOn(service, 'bootstrapChromeWindowForExtension')
       .mockResolvedValue(true);
 
-    await expect(service.ensureExtensionConnected('https://app.aglit.dev/')).resolves.toBe(true);
+    await expect(service.ensureExtensionConnected('https://console.aglit.app/')).resolves.toBe(
+      true
+    );
     expect(bootstrap).not.toHaveBeenCalled();
     expect(service.extensionAvailable).toBe(true);
   });
@@ -61,7 +63,7 @@ describe('ChromeExtensionService reconnected native host recovery', () => {
         return { ok: false, error: 'Unexpected message' };
       });
 
-    const opened = await service.openTab('https://app.aglit.dev/', {
+    const opened = await service.openTab('https://console.aglit.app/', {
       active: false,
       newWindow: false,
       allowWindowBootstrap: true,

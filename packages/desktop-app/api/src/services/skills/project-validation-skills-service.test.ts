@@ -25,7 +25,7 @@ describe('discoverProjectValidationSkills', () => {
     );
     await fs.writeFile(
       path.join(root, '.aglit', 'skills', 'websites', 'remote-chat.skills.md'),
-      '---\nkind: website\nwebsite: app.aglit.ai\nname: Load remote chat\n---\n# Remote chat\n'
+      '---\nkind: website\nwebsite: console.aglit.ai\nname: Load remote chat\n---\n# Remote chat\n'
     );
     await fs.writeFile(
       path.join(root, '.aglit', 'skills', 'apps', 'ios-login.skills.md'),
@@ -41,7 +41,7 @@ describe('discoverProjectValidationSkills', () => {
       target: 'src/viewer.tsx',
     });
     expect(skills.find(skill => skill.kind === 'website')).toMatchObject({
-      website: 'app.aglit.ai',
+      website: 'console.aglit.ai',
     });
     expect(skills.find(skill => skill.kind === 'app')).toMatchObject({
       appId: 'ai.aglit.mobile',

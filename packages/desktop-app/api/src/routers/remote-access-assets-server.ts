@@ -806,7 +806,7 @@ export async function renderChatPage({
 }
 
 const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1']);
-const DEFAULT_APP_DOMAIN = 'app.aglit.ai';
+const DEFAULT_APP_DOMAIN = 'console.aglit.ai';
 export const APP_CHAT_DOMAIN =
   (process.env.APP_DOMAIN ?? DEFAULT_APP_DOMAIN).trim().toLowerCase() || DEFAULT_APP_DOMAIN;
 

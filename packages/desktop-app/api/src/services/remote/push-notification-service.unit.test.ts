@@ -35,8 +35,8 @@ describe('stripNotificationMarkdown', () => {
   });
 
   it('preserves ordinary URL and identifier punctuation', () => {
-    expect(stripNotificationMarkdown('See https://app.aglit.ai/a_b and task_id_1.')).toBe(
-      'See https://app.aglit.ai/a_b and task_id_1.'
+    expect(stripNotificationMarkdown('See https://console.aglit.ai/a_b and task_id_1.')).toBe(
+      'See https://console.aglit.ai/a_b and task_id_1.'
     );
   });
 });
@@ -283,7 +283,7 @@ describe('PushNotificationService notification image resolution', () => {
 
       expect(resolved).toMatchObject({
         localPath: proofPath,
-        notificationAssetBaseUrl: 'https://app.aglit.ai/remote-access/api',
+        notificationAssetBaseUrl: 'https://console.aglit.ai/remote-access/api',
         notificationAssetRoutingQuery: 'deviceId=desktop-1&workspaceId=workspace-1',
         mimeType: 'image/png',
       });
@@ -321,11 +321,11 @@ describe('PushNotificationService notification image resolution', () => {
     } as any;
     try {
       const source = (service as any).resolveLocalImageSource(
-        `https://app.aglit.ai/remote-access/api/session-assets/${agentId}/${sessionId}/${relativePath}?deviceId=desktop-1&workspaceId=workspace-1`
+        `https://console.aglit.ai/remote-access/api/session-assets/${agentId}/${sessionId}/${relativePath}?deviceId=desktop-1&workspaceId=workspace-1`
       );
       expect(source).toMatchObject({
         localPath,
-        notificationAssetBaseUrl: 'https://app.aglit.ai/remote-access/api',
+        notificationAssetBaseUrl: 'https://console.aglit.ai/remote-access/api',
         notificationAssetRoutingQuery: 'deviceId=desktop-1&workspaceId=workspace-1',
       });
       const encryptedUrl = (service as any).createEncryptedNotificationImageUrl(device, source);

@@ -3,7 +3,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { Response as NodeFetchResponse } from 'node-fetch';
-import { readManagedDeviceIdentity, signedManagedDeviceRequest } from './persistent-desktop-publisher-signing';
+import {
+  readManagedDeviceIdentity,
+  signedManagedDeviceRequest,
+} from './persistent-desktop-publisher-signing';
 
 Object.defineProperty(globalThis, 'Response', { configurable: true, value: NodeFetchResponse });
 
@@ -19,7 +22,7 @@ describe('persistent desktop publisher managed-device signing', () => {
     let observed: { headers: Headers; body: string; method: string; url: string } | null = null;
     try {
       await signedManagedDeviceRequest({
-        baseUrl: 'https://app.aglit.ai',
+        baseUrl: 'https://console.aglit.ai',
         body: { agentId: 'agent-1', participantRole: 'publisher' },
         deviceId: identity.deviceId,
         method: 'POST',
@@ -44,7 +47,7 @@ describe('persistent desktop publisher managed-device signing', () => {
       expect(request.headers.get('authorization')).toBeNull();
       expect(request.headers.get('x-aglit-device-id')).toBe('device-1');
       expect(request.headers.get('x-aglit-signed-path')).toBe('/publisher/path');
-      expect(request.url).toBe('https://app.aglit.ai/publisher/path?streamId=display-1');
+      expect(request.url).toBe('https://console.aglit.ai/publisher/path?streamId=display-1');
       const canonical = [
         `method=${request.method}`,
         'path=/publisher/path',
@@ -53,9 +56,17 @@ describe('persistent desktop publisher managed-device signing', () => {
         'deviceId=device-1',
         `bodySha256=${crypto.createHash('sha256').update(request.body).digest('hex')}`,
       ].join('\n');
-      const encoded = request.headers.get('x-aglit-request-signature')!.replace(/-/g, '+').replace(/_/g, '/');
+      const encoded = request.headers
+        .get('x-aglit-request-signature')!
+        .replace(/-/g, '+')
+        .replace(/_/g, '/');
       expect(
-        crypto.verify('RSA-SHA256', Buffer.from(canonical), publicKey, Buffer.from(encoded, 'base64'))
+        crypto.verify(
+          'RSA-SHA256',
+          Buffer.from(canonical),
+          publicKey,
+          Buffer.from(encoded, 'base64')
+        )
       ).toBe(true);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
@@ -73,7 +84,7 @@ describe('persistent desktop publisher managed-device signing', () => {
     try {
       await expect(
         signedManagedDeviceRequest({
-          baseUrl: 'https://app.aglit.ai/',
+          baseUrl: 'https://console.aglit.ai/',
           body: { tracks: [] },
           deviceId: identity.deviceId,
           method: 'POST',
@@ -105,7 +116,7 @@ describe('persistent desktop publisher managed-device signing', () => {
     try {
       await expect(
         signedManagedDeviceRequest({
-          baseUrl: 'https://app.aglit.ai/',
+          baseUrl: 'https://console.aglit.ai/',
           body: { tracks: [] },
           deviceId: identity.deviceId,
           method: 'POST',

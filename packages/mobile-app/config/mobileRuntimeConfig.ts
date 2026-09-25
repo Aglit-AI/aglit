@@ -239,8 +239,8 @@ const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: str
         parsed.hostname === '10.0.2.2' ||
         parsed.hostname === '::1' ||
         parsed.hostname.endsWith('.localhost') ||
-        parsed.hostname === 'aglit.dev' ||
-        parsed.hostname.endsWith('.aglit.dev');
+        parsed.hostname === 'aglit.app' ||
+        parsed.hostname.endsWith('.aglit.app');
       if (isLocalHost && (!parsed.port || parsed.port === '8787')) {
         const localAppPublicOrigin = override || localAppPublicOriginOverride;
         if (localAppPublicOrigin) {

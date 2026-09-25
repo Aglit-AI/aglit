@@ -1163,7 +1163,7 @@ const resolveAglitAvailableProviders = async (
 };
 
 const getAglitPublicModelProxyBaseUrl = (): string =>
-  (process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://app.aglit.ai/api/models/v1')
+  (process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://console.aglit.ai/api/models/v1')
     .trim()
     .replace(/\/+$/, '');
 

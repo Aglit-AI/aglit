@@ -235,8 +235,7 @@ const enableWebAppWatch = String(env.AGLIT_DEV_WATCH_WEB_APP || '0') !== '0';
 // root tmux stack can explicitly disable it and keep a single owner for ports 8787-8789.
 const enablePublicApiDev = String(env.AGLIT_DEV_WITH_PUBLIC_API ?? '1') === '1';
 const enableElectronDev = String(env.AGLIT_DEV_WITH_ELECTRON || '1') !== '0';
-const enableStandaloneApiDev =
-  !enableElectronDev && String(env.AGLIT_DEV_WITH_API ?? '1') !== '0';
+const enableStandaloneApiDev = !enableElectronDev && String(env.AGLIT_DEV_WITH_API ?? '1') !== '0';
 
 if (enablePublicApiDev) {
   env.AGLIT_DEV_WITH_PUBLIC_API = '1';
@@ -288,7 +287,7 @@ if (enableWebAppWatch) {
   );
 } else {
   console.log(
-    '[run-dev] Authenticated web-app watcher disabled. Set AGLIT_DEV_WATCH_WEB_APP=1 to restore app.aglit.dev HMR.'
+    '[run-dev] Authenticated web-app watcher disabled. Set AGLIT_DEV_WATCH_WEB_APP=1 to restore console.aglit.app HMR.'
   );
 }
 
