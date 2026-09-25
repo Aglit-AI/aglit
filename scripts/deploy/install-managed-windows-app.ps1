@@ -3518,8 +3518,9 @@ function Set-AglitManagedProcessPolicy {
     return
   }
   try {
-    $Process.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::AboveNormal
-    Add-Content -Path $log -Value ("priority-$Label=" + $Process.Id + ":AboveNormal")
+    # Elevated app priority can starve installers and browser helpers under load.
+    $Process.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
+    Add-Content -Path $log -Value ("priority-$Label=" + $Process.Id + ":Normal")
   } catch {
     Add-Content -Path $log -Value ("priority-$Label-error=" + $Process.Id + ":" + $_.Exception.Message)
   }
