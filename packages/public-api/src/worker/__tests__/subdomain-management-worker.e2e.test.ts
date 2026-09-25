@@ -116,6 +116,15 @@ describe('Subdomain management worker', () => {
         )
       )
       .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            result: { config: { ingress: [{ service: 'http_status:404' }] } },
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
         new Response(JSON.stringify({ success: true, result: { id: 'config-id' } }), {
           status: 200,
         })
@@ -231,6 +240,25 @@ describe('Subdomain management worker', () => {
         )
       )
       .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            result: {
+              config: {
+                ingress: [
+                  {
+                    hostname: `${deviceId}-api.aglit.ai`,
+                    service: 'http://127.0.0.1:49118',
+                  },
+                  { service: 'http_status:404' },
+                ],
+              },
+            },
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
         new Response(JSON.stringify({ success: true, result: { id: 'config-id' } }), {
           status: 200,
         })
@@ -320,6 +348,15 @@ describe('Subdomain management worker', () => {
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({ success: true, result: { id: 'tunnel-id', name: 'skewed-dev123-api' } }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            result: { config: { ingress: [{ service: 'http_status:404' }] } },
+          }),
           { status: 200 }
         )
       )

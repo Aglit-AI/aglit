@@ -16,6 +16,7 @@ import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { SubdomainManagementService } from '../core/services/subdomain-management-service';
 import managedDeviceRegistryRaw from './managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
+import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
@@ -28,6 +29,7 @@ interface Env {
   CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN?: string;
   REMOTE_ACCESS_SERVER_PORT?: string;
   DOMAIN_NAME?: string;
+  AGLIT_DEVICE_API_ORIGIN?: string;
   DEBUG?: string;
   RATE_LIMIT_WINDOW_MINUTES?: string;
   MAX_REQUESTS_PER_WINDOW?: string;
@@ -119,26 +121,16 @@ const derivePublicKeyFingerprint = async (publicKeyPem: string): Promise<string>
 const isValidDeviceId = (deviceId: string): boolean =>
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(normalizeDeviceId(deviceId));
 
-const PRODUCTION_DEVICE_API_LABEL = 'api';
-const DEVELOPMENT_DEVICE_API_LABEL = 'api-dev';
+const buildDeviceTunnelName = (deviceId: string): string => `${normalizeDeviceId(deviceId)}-api`;
 
-const deviceApiLabelForRuntime = (runtimeMode: string): string =>
-  runtimeMode === 'development' ? DEVELOPMENT_DEVICE_API_LABEL : PRODUCTION_DEVICE_API_LABEL;
-
-const buildDeviceApiHostname = (
-  deviceId: string,
-  domain: string,
-  runtimeMode = 'production'
-): string =>
-  `${normalizeDeviceId(deviceId)}-${deviceApiLabelForRuntime(runtimeMode)}.${domain.trim().toLowerCase()}`;
-
-const buildDeviceTunnelName = (deviceId: string, runtimeMode: string): string =>
-  `${normalizeDeviceId(deviceId)}-${deviceApiLabelForRuntime(runtimeMode)}`;
-
-const deviceTunnelBindingKey = (deviceId: string, runtimeMode: string): string =>
-  runtimeMode === 'development'
-    ? `device-tunnel-binding:${deviceId}:development`
-    : `device-tunnel-binding:${deviceId}`;
+const deviceApiHostname = (deviceId: string, env: Env): string | null => {
+  if (env.AGLIT_DEVICE_API_ORIGIN?.trim()) {
+    const origin = buildDeterministicDeviceApiOrigin(deviceId, env);
+    return origin ? new URL(origin).hostname : null;
+  }
+  const domain = env.DOMAIN_NAME?.trim().toLowerCase() || 'aglit.ai';
+  return `${normalizeDeviceId(deviceId)}-api.${domain}`;
+};
 
 const getManagedDeviceIdentity = (deviceId: string) =>
   managedDeviceRegistry.find(entry => normalizeDeviceId(entry.deviceId ?? '') === deviceId)
@@ -209,6 +201,13 @@ const ensureCloudflareTunnelConfiguration = async (
   localPort: number
 ): Promise<void> => {
   const accountId = env.CLOUDFLARE_ACCOUNT_ID.trim();
+  const current = await callCloudflareApi<{
+    config?: { ingress?: Array<{ hostname?: string; service?: string }> };
+  }>(env, `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`);
+  const service = `http://127.0.0.1:${localPort}`;
+  const kept = (current.config?.ingress ?? []).filter(
+    rule => rule.service !== 'http_status:404' && rule.hostname && rule.hostname !== hostname
+  );
   await callCloudflareApi<unknown>(
     env,
     `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`,
@@ -216,19 +215,33 @@ const ensureCloudflareTunnelConfiguration = async (
       method: 'PUT',
       body: JSON.stringify({
         config: {
-          ingress: [
-            {
-              hostname,
-              service: `http://127.0.0.1:${localPort}`,
-            },
-            {
-              service: 'http_status:404',
-            },
-          ],
+          ingress: [...kept, { hostname, service }, { service: 'http_status:404' }],
         },
       }),
     }
   );
+};
+
+const cloudflareZoneIdForHostname = async (env: Env, hostname: string): Promise<string> => {
+  const configuredDomain = env.DOMAIN_NAME?.trim().toLowerCase() || '';
+  const configuredZoneId = env.CLOUDFLARE_ZONE_ID?.trim();
+  if (
+    configuredZoneId &&
+    configuredDomain &&
+    (hostname === configuredDomain || hostname.endsWith(`.${configuredDomain}`))
+  ) {
+    return configuredZoneId;
+  }
+  const zoneName = hostname.split('.').filter(Boolean).slice(-2).join('.');
+  const zones = await callCloudflareApi<Array<{ id: string; name: string }>>(
+    env,
+    `/zones?name=${encodeURIComponent(zoneName)}`
+  );
+  const zone = zones.find(item => item.name === zoneName);
+  if (!zone?.id) {
+    throw new Error(`Cloudflare token cannot edit DNS for ${hostname}`);
+  }
+  return zone.id;
 };
 
 const ensureCloudflareDnsRecord = async (
@@ -236,10 +249,7 @@ const ensureCloudflareDnsRecord = async (
   hostname: string,
   tunnelId: string
 ): Promise<void> => {
-  const zoneId = env.CLOUDFLARE_ZONE_ID?.trim();
-  if (!zoneId) {
-    throw new Error('Cloudflare zone id is not configured');
-  }
+  const zoneId = await cloudflareZoneIdForHostname(env, hostname);
   const content = `${tunnelId}.cfargotunnel.com`;
   const existing = await callCloudflareApi<CloudflareDnsRecordResult[]>(
     env,
@@ -307,8 +317,6 @@ const validateManagedDeviceRuntimeClaims = (
   const deviceTunnel = requestData.deviceTunnel;
   const runtimeMode = normalizeRuntimeMode(deviceTunnel?.runtimeMode);
   const runtimeInstanceId = normalizeRuntimeInstanceId(deviceTunnel?.runtimeInstanceId);
-  // Development uses a separate api-dev tunnel and must not satisfy the packaged
-  // production claim that owns the production api tunnel.
   if (runtimeMode === 'development') {
     return null;
   }
@@ -379,7 +387,7 @@ const provisionDeviceTunnel = async (
   }
 
   const runtimeMode = normalizeRuntimeMode(requestData.deviceTunnel?.runtimeMode) || 'production';
-  const bindingKey = deviceTunnelBindingKey(deviceId, runtimeMode);
+  const bindingKey = `device-tunnel-binding:${deviceId}`;
   const existingBinding = await env.SUBDOMAIN_REGISTRY.get<DeviceTunnelBinding>(bindingKey, 'json');
   if (
     existingBinding &&
@@ -389,9 +397,11 @@ const provisionDeviceTunnel = async (
     return createErrorResponse('Forbidden', 'Device id is bound to a different key.');
   }
 
-  const domain = env.DOMAIN_NAME?.trim() || 'aglit.ai';
-  const hostname = buildDeviceApiHostname(deviceId, domain, runtimeMode);
-  const tunnelName = buildDeviceTunnelName(deviceId, runtimeMode);
+  const hostname = deviceApiHostname(deviceId, env);
+  if (!hostname) {
+    return createErrorResponse('Bad Request', 'Device API origin is not configured.');
+  }
+  const tunnelName = buildDeviceTunnelName(deviceId);
   const localPort = getRequestedLocalPort(env, requestData.deviceTunnel?.localPort);
   const tunnel = await ensureCloudflareTunnel(env, tunnelName);
   await ensureCloudflareTunnelConfiguration(env, tunnel.id, hostname, localPort);
