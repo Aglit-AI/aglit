@@ -36,3 +36,49 @@ describe('explicit extension setup', () => {
     );
   });
 });
+
+describe('prepared extension profile selection', () => {
+  it('selects an unpacked profile instead of a different profile with only a legacy store install', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'extension-profile-'));
+    const oldDirectory = process.env.AGLIT_CHROME_PROFILE_DIRECTORY;
+    delete process.env.AGLIT_CHROME_PROFILE_DIRECTORY;
+    try {
+      const profiles = ['Default', 'Profile 1'].map(profile => ({
+        root,
+        profile,
+        path: path.join(root, profile),
+      }));
+      for (const profile of profiles) fs.mkdirSync(profile.path);
+      fs.writeFileSync(
+        path.join(profiles[0].path, 'Secure Preferences'),
+        JSON.stringify({
+          extensions: { settings: { prepared: { location: 4, path: '/managed/unpacked' } } },
+        })
+      );
+      fs.writeFileSync(
+        path.join(profiles[1].path, 'Secure Preferences'),
+        JSON.stringify({ extensions: { settings: { legacy: { location: 7 } } } })
+      );
+      const service = Object.create(ChromeExtensionService.prototype) as any;
+      service.getManagedExtensionIds = () => [];
+      service.findInstalledExtensionIds = () => ['legacy'];
+      service.findExtensionIdsFromExtensionDirs = () => ['legacy'];
+      service.getChromeProfiles = () => profiles;
+      service.getPreparedBundleIdentity = () => ({
+        extensionId: 'prepared',
+        version: '1.2.60.114',
+      });
+      service.selectPreferredChromeProfile = (matches: any[]) => matches[0];
+      expect(service.resolvePreferredProfileDirectoryForExtension()).toBe('Default');
+      process.env.AGLIT_CHROME_PROFILE_DIRECTORY = 'Profile 1';
+      expect(service.resolvePreferredProfileDirectoryForExtension()).toBeNull();
+    } finally {
+      if (oldDirectory === undefined) delete process.env.AGLIT_CHROME_PROFILE_DIRECTORY;
+      else process.env.AGLIT_CHROME_PROFILE_DIRECTORY = oldDirectory;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

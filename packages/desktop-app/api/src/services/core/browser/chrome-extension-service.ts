@@ -440,6 +440,29 @@ export class ChromeExtensionService {
     ]);
 
     const profiles = this.getChromeProfiles();
+    // Unpacked extensions live outside Chrome's Extensions directory. Select the
+    // profile that actually installed the prepared ID, not a legacy store copy.
+    const preparedId = this.getPreparedBundleIdentity()?.extensionId;
+    const preparedProfiles = preparedId
+      ? profiles.filter(profile =>
+          ['Secure Preferences', 'Preferences'].some(name => {
+            try {
+              const preferences = JSON.parse(
+                fs.readFileSync(path.join(profile.path, name), 'utf8')
+              );
+              return Boolean(preferences.extensions?.settings?.[preparedId]);
+            } catch {
+              return false;
+            }
+          })
+        )
+      : [];
+    if (preparedProfiles.length) {
+      const configured = process.env[PREFERRED_CHROME_PROFILE_DIRECTORY_ENV]?.trim();
+      if (configured)
+        return preparedProfiles.find(profile => profile.profile === configured)?.profile ?? null;
+      return this.selectPreferredChromeProfile(preparedProfiles)?.profile ?? null;
+    }
     const extensionProfiles: Array<{ root: string; profile: string; path: string }> = [];
     for (const profile of profiles) {
       const extensionsDir = path.join(profile.path, 'Extensions');
