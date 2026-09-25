@@ -3,10 +3,44 @@ param(
   [Parameter(Mandatory=$true)][string]$SdkConfigPath,
   [Parameter(Mandatory=$true)][string[]]$RollbackAppPaths,
   [datetime]$ObservedBefore = (Get-Date),
+  [switch]$OrphanRenderersOnly,
   [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
 $deployRoot = Join-Path ([IO.Path]::GetFullPath($AppRoot)) '.aglit-deploys'
+function Get-ManagedLiveProcess {
+  param([int]$ProcessId)
+  try { return Get-Process -Id $ProcessId -ErrorAction Stop }
+  catch {
+    if ($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*') { return $null }
+    throw
+  }
+}
+function Remove-ManagedOrphanRenderers {
+  param([string]$DeployRoot, [datetime]$Before, [switch]$DryRun)
+  $ownedPattern = '^' + [regex]::Escape($DeployRoot.TrimEnd('\')) + '\\(?:controllers|generations)\\deploy-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}\\Aglit AI\.exe$'
+  foreach ($row in @(Get-CimInstance Win32_Process -Filter "Name='Aglit AI.exe'" -ErrorAction Stop)) {
+    if ([string]$row.ExecutablePath -notmatch $ownedPattern -or
+        [string]$row.CommandLine -notmatch '(?:^|\s)--type=renderer(?:\s|$)' -or
+        $null -eq $row.CreationDate -or $row.CreationDate -ge $Before) { continue }
+    try {
+      $live = Get-ManagedLiveProcess -ProcessId $row.ProcessId
+      if ($null -eq $live) { continue }
+      if ($live.MainModule.FileName -ine [string]$row.ExecutablePath -or
+          [Math]::Abs(($live.StartTime.ToUniversalTime() - $row.CreationDate.ToUniversalTime()).TotalMilliseconds) -gt 1) { continue }
+      $parent = Get-ManagedLiveProcess -ProcessId $row.ParentProcessId
+      if ($null -ne $parent -and $parent.StartTime.ToUniversalTime() -le $live.StartTime.ToUniversalTime()) { continue }
+      # Parent is gone or its PID was reused. Never stop descendants or other roles.
+      if (-not $DryRun) { $live.Kill() }
+      [pscustomobject]@{pid=$row.ProcessId;status=$(if($DryRun){'orphan'}else{'stopped-orphan-renderer'})}
+    } catch {
+      [pscustomobject]@{pid=$row.ProcessId;status='preserved';reason=$_.Exception.Message}
+    }
+  }
+}
+
+$orphanResults = @(Remove-ManagedOrphanRenderers -DeployRoot $deployRoot -Before $ObservedBefore -DryRun:$DryRun)
+if ($OrphanRenderersOnly) { $orphanResults | ConvertTo-Json -Depth 3 -Compress; return }
 # Only immutable managed bundles are eligible. Never walk user data or backups.
 $candidates = @()
 foreach ($container in @('controllers', 'generations')) {

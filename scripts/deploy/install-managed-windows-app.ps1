@@ -986,7 +986,8 @@ try {
       if (-not [string]::IsNullOrWhiteSpace($Details)) {
         $line += " details=$Details"
       }
-      Add-Content -LiteralPath $progressPath -Value $line -Encoding UTF8
+      # Catch the error locally; nonterminating errors escape via PowerShell remoting.
+      Add-Content -LiteralPath $progressPath -Value $line -Encoding UTF8 -ErrorAction Stop
     } catch {}
   }
 
@@ -1447,6 +1448,14 @@ try {
     }
     $generationBaselineRoot = Split-Path -Parent $activeGeneration.appPath
     $cleanupRollbackAppPaths += [string]$activeGeneration.appPath
+  }
+  # Retired Electron renderers can outlive their parent and saturate the guest.
+  # Reap only proven orphans before expensive staging; preserve every live owner.
+  if ($useGenerationPromotion) {
+    try {
+      $orphanCleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $cleanupRollbackAppPaths -ObservedBefore $cleanupObservedBefore -OrphanRenderersOnly
+      Write-Output ("Managed Windows orphan renderer cleanup: " + $orphanCleanup)
+    } catch { Write-Warning ("Orphan renderer ownership could not be verified; preserving processes: " + $_.Exception.Message) }
   }
   $systemSettingsPath = Join-Path $runtimeUserDataRoot 'system-settings.json'
   $guestStepStartedAt = Get-Date
