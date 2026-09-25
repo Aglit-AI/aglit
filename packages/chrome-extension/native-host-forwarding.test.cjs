@@ -1,0 +1,20 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const source = fs.readFileSync(path.join(__dirname, 'chrome-native-host.js'), 'utf8');
+const start = source.indexOf('function handleMessage(message) {');
+const end = source.indexOf('\n}', start) + 2;
+test('native bridge preserves screenshot budget, target, and focus restrictions', () => {
+  const forwarded = [];
+  const context = vm.createContext({ stdinDisconnected: false, log() {},
+    sendMessage: value => { forwarded.push(value); return true; },
+    createMessageAuth: type => ({ type }),
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const message = {type: 'captureScreenshot', tabId: 42, timeoutMs: 10000,
+    allowFocus: false, fromSurface: false, requestId: 'request', clientRequestId: 'client'};
+  assert.equal(context.handleMessage(message), true);
+  for (const [key, value] of Object.entries(message)) assert.equal(forwarded[0][key], value, key);
+});

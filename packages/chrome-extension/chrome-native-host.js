@@ -1472,6 +1472,7 @@ function handleMessage(message) {
       forwardMessage({
         type: 'captureScreenshot',
         tabId: message.tabId,
+        timeoutMs: message.timeoutMs,
         allowFocus: message.allowFocus,
         fromSurface: message.fromSurface,
         requestId: message.requestId,
