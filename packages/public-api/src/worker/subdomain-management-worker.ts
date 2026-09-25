@@ -386,7 +386,6 @@ const provisionDeviceTunnel = async (
     }
   }
 
-  const runtimeMode = normalizeRuntimeMode(requestData.deviceTunnel?.runtimeMode) || 'production';
   const bindingKey = `device-tunnel-binding:${deviceId}`;
   const existingBinding = await env.SUBDOMAIN_REGISTRY.get<DeviceTunnelBinding>(bindingKey, 'json');
   if (
