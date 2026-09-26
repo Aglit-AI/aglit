@@ -40,6 +40,18 @@ function normalizeArgValue(value) {
 
 const REMOTE_ACCESS_SCOPE_TYPES = new Set(['company', 'organization', 'team']);
 
+function applyRegistryRuntimeTarget(record, entry) {
+  if (!record || typeof record !== 'object') {
+    return record;
+  }
+  if (entry?.runtimeTarget === 'host') {
+    record.runtimeTarget = 'host';
+  } else {
+    delete record.runtimeTarget;
+  }
+  return record;
+}
+
 const shellQuote = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
 const kvGetCache = new Map();
 const kvListCache = new Map();
@@ -781,12 +793,12 @@ const buildUpdatedTunnelRecord = (existing, entry, options = {}) => {
       normalizeOptionalString(existing.lastSeen) ||
       NOW_ISO,
     ...(entry.platform ? { platform: entry.platform } : {}),
-    ...(entry.runtimeTarget === 'host' ? { runtimeTarget: 'host' } : {}),
     ...(entry.remoteAccessAllowedEmailPatterns.length > 0
       ? { remoteAccessAllowedEmailPatterns: entry.remoteAccessAllowedEmailPatterns }
       : {}),
     ...(entry.managedWorkspaces.length > 0 ? { managedWorkspaces: entry.managedWorkspaces } : {}),
   };
+  applyRegistryRuntimeTarget(updatedDevice, entry);
 
   const nextDevices = devices.filter(device => {
     const deviceId = normalizeOptionalString(device?.deviceId);
@@ -812,12 +824,11 @@ const buildUpdatedGlobalManagedDeviceRecord = (existing, entry, options = {}) =>
     ...record
   } = existingRecord;
   const healthySeenAt = options.probedHealthyAt || '';
-  return {
+  const updated = {
     ...record,
     deviceId: entry.deviceId,
     deviceName: entry.deviceName,
     ...(entry.platform ? { platform: entry.platform } : {}),
-    ...(entry.runtimeTarget === 'host' ? { runtimeTarget: 'host' } : {}),
     enabled: true,
     managedByRegistry: true,
     ownerUserId: entry.ownerUserId,
@@ -836,6 +847,7 @@ const buildUpdatedGlobalManagedDeviceRecord = (existing, entry, options = {}) =>
       normalizeOptionalString(record.lastUpdated) ||
       NOW_ISO,
   };
+  return applyRegistryRuntimeTarget(updated, entry);
 };
 
 const scopedRemoteDeviceKey = entry =>
@@ -899,34 +911,38 @@ const buildScopedRemoteDeviceRecord = (entry, tunnelRecord) => {
       `Updated tunnel record for ${entry.ownerUserId} does not include device ${entry.deviceId}`
     );
   }
-  return {
-    deviceId: entry.deviceId,
-    deviceName: entry.deviceName,
-    ...(entry.platform ? { platform: entry.platform } : {}),
-    ...(entry.runtimeTarget === 'host' ? { runtimeTarget: 'host' } : {}),
-    ...(device.specs && typeof device.specs === 'object' ? { specs: device.specs } : {}),
-    ...(Array.isArray(device.agentEmailBoxes) ? { agentEmailBoxes: device.agentEmailBoxes } : {}),
-    ...(normalizeOptionalString(device.appVersion) ? { appVersion: device.appVersion.trim() } : {}),
-    enabled: true,
-    registeredAt: normalizeOptionalString(device.registeredAt) || NOW_ISO,
-    lastSeen: normalizeOptionalString(device.lastSeen) || NOW_ISO,
-    lastUpdated: NOW_ISO,
-    scopeType: entry.scopeType,
-    scopeId: entry.scopeId,
-    companyId: entry.companyId,
-    ...(entry.organizationId ? { organizationId: entry.organizationId } : {}),
-    ...(entry.teamId ? { teamId: entry.teamId } : {}),
-    ownerUserId: entry.ownerUserId,
-    ownerEmail: entry.ownerEmail,
-    registeredByUserId: entry.registeredByUserId,
-    registeredByEmail: entry.registeredByEmail,
-    registeredByRole: entry.registeredByRole,
-    managedByRegistry: true,
-    ...(entry.remoteAccessAllowedEmailPatterns.length > 0
-      ? { remoteAccessAllowedEmailPatterns: entry.remoteAccessAllowedEmailPatterns }
-      : {}),
-    ...(entry.managedWorkspaces.length > 0 ? { managedWorkspaces: entry.managedWorkspaces } : {}),
-  };
+  return applyRegistryRuntimeTarget(
+    {
+      deviceId: entry.deviceId,
+      deviceName: entry.deviceName,
+      ...(entry.platform ? { platform: entry.platform } : {}),
+      ...(device.specs && typeof device.specs === 'object' ? { specs: device.specs } : {}),
+      ...(Array.isArray(device.agentEmailBoxes) ? { agentEmailBoxes: device.agentEmailBoxes } : {}),
+      ...(normalizeOptionalString(device.appVersion)
+        ? { appVersion: device.appVersion.trim() }
+        : {}),
+      enabled: true,
+      registeredAt: normalizeOptionalString(device.registeredAt) || NOW_ISO,
+      lastSeen: normalizeOptionalString(device.lastSeen) || NOW_ISO,
+      lastUpdated: NOW_ISO,
+      scopeType: entry.scopeType,
+      scopeId: entry.scopeId,
+      companyId: entry.companyId,
+      ...(entry.organizationId ? { organizationId: entry.organizationId } : {}),
+      ...(entry.teamId ? { teamId: entry.teamId } : {}),
+      ownerUserId: entry.ownerUserId,
+      ownerEmail: entry.ownerEmail,
+      registeredByUserId: entry.registeredByUserId,
+      registeredByEmail: entry.registeredByEmail,
+      registeredByRole: entry.registeredByRole,
+      managedByRegistry: true,
+      ...(entry.remoteAccessAllowedEmailPatterns.length > 0
+        ? { remoteAccessAllowedEmailPatterns: entry.remoteAccessAllowedEmailPatterns }
+        : {}),
+      ...(entry.managedWorkspaces.length > 0 ? { managedWorkspaces: entry.managedWorkspaces } : {}),
+    },
+    entry
+  );
 };
 
 const syncEntry = async entry => {

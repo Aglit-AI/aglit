@@ -180,11 +180,17 @@ const MANAGED_DEVICE_REGISTRY_BY_ID = new Map(
 );
 
 const isHostRuntimeTarget = (value: unknown): boolean => {
-  return (
-    Boolean(value) &&
-    typeof value === 'object' &&
-    (value as { runtimeTarget?: unknown }).runtimeTarget === 'host'
-  );
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const record = value as { deviceId?: unknown; runtimeTarget?: unknown };
+  const deviceId = typeof record.deviceId === 'string' ? record.deviceId.trim() : '';
+  const registryEntry = deviceId ? MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId) : undefined;
+  // Registry placement wins over a stale stored host flag.
+  if (registryEntry) {
+    return registryEntry.runtimeTarget === 'host';
+  }
+  return record.runtimeTarget === 'host';
 };
 
 const resolveDeviceDisplayName = (
@@ -1364,9 +1370,13 @@ const scopedRemoteDeviceToDeviceRegistration = (
     device.deviceId,
     device.managedByRegistry
   );
-  if (device.runtimeTarget === 'host' || registryMetadata?.runtimeTarget === 'host') {
+  if (isHostRuntimeTarget(device) || registryMetadata?.runtimeTarget === 'host') {
     return null;
   }
+  const registryOwnsRuntimeTarget = MANAGED_DEVICE_REGISTRY_BY_ID.has(device.deviceId.trim());
+  const effectiveRuntimeTarget = registryOwnsRuntimeTarget
+    ? registryMetadata?.runtimeTarget
+    : (registryMetadata?.runtimeTarget ?? device.runtimeTarget);
   return {
     deviceId: device.deviceId,
     deviceName: resolveDeviceDisplayName(
@@ -1382,9 +1392,7 @@ const scopedRemoteDeviceToDeviceRegistration = (
     ...((device.platform ?? registryMetadata?.platform)
       ? { platform: device.platform ?? registryMetadata?.platform }
       : {}),
-    ...((device.runtimeTarget ?? registryMetadata?.runtimeTarget)
-      ? { runtimeTarget: device.runtimeTarget ?? registryMetadata?.runtimeTarget }
-      : {}),
+    ...(effectiveRuntimeTarget ? { runtimeTarget: effectiveRuntimeTarget } : {}),
     ...((device.specs ?? registryMetadata?.specs)
       ? { specs: device.specs ?? registryMetadata?.specs }
       : {}),
