@@ -45,10 +45,6 @@ export type JoinRequestLike = {
   organizationId?: string;
 };
 
-export const AGLIT_INTERNAL_ADMIN_EMAILS = Object.freeze(['allen@aglit.ai'] as const);
-
-const AGLIT_INTERNAL_ADMIN_EMAIL_SET = new Set<string>(AGLIT_INTERNAL_ADMIN_EMAILS);
-
 const toHex = (bytes: ArrayBuffer): string =>
   Array.from(new Uint8Array(bytes))
     .map(byte => byte.toString(16).padStart(2, '0'))
@@ -56,9 +52,6 @@ const toHex = (bytes: ArrayBuffer): string =>
 
 export const normalizeEmail = (value: unknown): string =>
   typeof value === 'string' ? value.trim().toLowerCase() : '';
-
-export const hasAglitInternalAdminAccess = (email: string | null | undefined): boolean =>
-  AGLIT_INTERNAL_ADMIN_EMAIL_SET.has(normalizeEmail(email));
 
 export const getEmailDomain = (email: string | null | undefined): string | null => {
   if (typeof email !== 'string') {
@@ -244,7 +237,7 @@ export const resolveApprovalRoleForScope = (
 };
 
 export const canManageScopedMembership = (
-  actor: Pick<AuthenticatedScopeUser, 'email'>,
+  _actor: Pick<AuthenticatedScopeUser, 'email'>,
   memberships: ScopeMembershipRecord[],
   target: Pick<ScopeDescriptor, 'companyId' | 'organizationId' | 'teamId'> & {
     scopeType?: ScopeType;
@@ -252,10 +245,6 @@ export const canManageScopedMembership = (
     role: MemberRole;
   }
 ): boolean => {
-  if (hasAglitInternalAdminAccess(actor.email)) {
-    return true;
-  }
-
   for (const membership of memberships) {
     if (normalizeCompanyDomain(membership.companyId) !== normalizeCompanyDomain(target.companyId)) {
       continue;
@@ -286,14 +275,10 @@ export const canManageScopedMembership = (
 };
 
 export const canReviewJoinRequest = (
-  actor: Pick<AuthenticatedScopeUser, 'email'>,
+  _actor: Pick<AuthenticatedScopeUser, 'email'>,
   memberships: ScopeMembershipRecord[],
   request: JoinRequestLike
 ): boolean => {
-  if (hasAglitInternalAdminAccess(actor.email)) {
-    return true;
-  }
-
   for (const membership of memberships) {
     if (
       normalizeCompanyDomain(membership.companyId) !== normalizeCompanyDomain(request.companyId)
@@ -325,14 +310,10 @@ export const canReviewJoinRequest = (
 };
 
 export const resolveJoinRequestApprovalRole = (
-  actor: Pick<AuthenticatedScopeUser, 'email'>,
+  _actor: Pick<AuthenticatedScopeUser, 'email'>,
   memberships: ScopeMembershipRecord[],
   request: JoinRequestLike
 ): MemberRole | null => {
-  if (hasAglitInternalAdminAccess(actor.email)) {
-    return 'company_admin';
-  }
-
   for (const membership of memberships) {
     if (
       normalizeCompanyDomain(membership.companyId) !== normalizeCompanyDomain(request.companyId)
@@ -429,10 +410,6 @@ export const hasAglitScopeReadAccess = (
   const normalizedScopeId = scopeId.trim();
   if (!normalizedScopeId || !authenticatedUser.email) {
     return false;
-  }
-
-  if (hasAglitInternalAdminAccess(authenticatedUser.email)) {
-    return true;
   }
 
   if (scopeType === 'company') {

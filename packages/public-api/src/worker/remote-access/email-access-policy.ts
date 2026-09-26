@@ -1,5 +1,3 @@
-import { hasAglitInternalAdminAccess } from '../../services/company-scope-access-service';
-
 const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
 export const trimOptionalString = (value: unknown): string | null => {
@@ -69,9 +67,6 @@ export const isAllowedEmailForPatterns = (
   const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!normalizedEmail) {
     return false;
-  }
-  if (hasAglitInternalAdminAccess(normalizedEmail)) {
-    return true;
   }
   if (patterns.length === 0) {
     return false;

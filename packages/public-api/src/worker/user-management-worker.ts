@@ -7,6 +7,7 @@
 
 import { buildFcmData } from './fcm-notification-data';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
+import { isManagedDeviceViewerAuthorized } from './remote-access/managed-device-viewer-access';
 
 import {
   type APNsEnvironment,
@@ -44,7 +45,6 @@ import {
 } from '../services/authorization-service';
 import {
   getEmailDomain,
-  hasAglitInternalAdminAccess,
   normalizeCompanyDomain,
   type AuthenticatedScopeUser,
   type MemberRole,
@@ -2206,32 +2206,6 @@ const listManagedRegistryDevicesForUser = (
     return [];
   }
 
-  const isAllowedByEmailPattern = (patterns: unknown): boolean => {
-    if (!normalizedEmail || !Array.isArray(patterns)) {
-      return false;
-    }
-    if (hasAglitInternalAdminAccess(normalizedEmail)) {
-      return true;
-    }
-    return patterns.some(pattern => {
-      if (typeof pattern !== 'string') {
-        return false;
-      }
-      const normalizedPattern = pattern.trim().toLowerCase();
-      if (!normalizedPattern) {
-        return false;
-      }
-      if (normalizedPattern.startsWith('*@')) {
-        const domain = normalizedPattern.slice(2);
-        if (domain === 'aglit.ai') {
-          return false;
-        }
-        return Boolean(domain && normalizedEmail.endsWith(`@${domain}`));
-      }
-      return normalizedEmail === normalizedPattern;
-    });
-  };
-
   return MANAGED_DEVICE_REGISTRY.flatMap(device => {
     const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
     if (!deviceId) {
@@ -2242,10 +2216,7 @@ const listManagedRegistryDevicesForUser = (
           .filter((tag): tag is string => typeof tag === 'string')
           .map(tag => tag.trim().toLowerCase())
       : [];
-    if (
-      (device as { runtimeTarget?: unknown }).runtimeTarget === 'host' &&
-      registryTags.includes('lucas-host')
-    ) {
+    if (!isManagedDeviceViewerAuthorized(deviceId, normalizedEmail)) {
       return [];
     }
 
@@ -2258,26 +2229,6 @@ const listManagedRegistryDevicesForUser = (
         (ownerUserId === normalizedUserId || registeredByUserId === normalizedUserId)) ||
       (normalizedEmail &&
         (ownerEmail === normalizedEmail || registeredByEmail === normalizedEmail));
-    const matchesAllowedDeviceEmail = isAllowedByEmailPattern(
-      device.remoteAccessAllowedEmailPatterns
-    );
-    const matchesAllowedWorkspaceEmail = (device.workspaces ?? []).some(workspace => {
-      const workspaceRecord = workspace as {
-        remoteAccessAllowedEmailPatterns?: unknown;
-        remoteAccessAllowedEmailPatternsOverride?: unknown;
-      };
-      return (
-        isAllowedByEmailPattern(workspaceRecord.remoteAccessAllowedEmailPatterns) ||
-        isAllowedByEmailPattern(workspaceRecord.remoteAccessAllowedEmailPatternsOverride)
-      );
-    });
-    if (
-      (!matchesUser && !matchesAllowedDeviceEmail && !matchesAllowedWorkspaceEmail) ||
-      device.remoteAccess?.enabled === false
-    ) {
-      return [];
-    }
-
     const agentEmailBoxes = buildManagedDeviceAgentEmailBoxes(device);
 
     return [

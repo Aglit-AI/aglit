@@ -24,10 +24,6 @@ import {
   AuthorizationService,
   createAuthorizationService,
 } from '../../services/authorization-service';
-import {
-  AGLIT_INTERNAL_ADMIN_EMAILS,
-  hasAglitInternalAdminAccess,
-} from '../../services/company-scope-access-service';
 import { infoLog, initializeInfoLogging } from '../../core/info-logging';
 import { warnRepeatedUpstreamFailure } from '../../core/dev-request-logging';
 import {
@@ -47,6 +43,9 @@ import {
   resolveEmployeeAuthContext,
 } from './employee-auth-context';
 import managedDeviceRegistryRaw from '../managed-device-registry.json';
+import { isManagedDeviceViewerAuthorized } from './managed-device-viewer-access';
+
+export { isManagedDeviceViewerAuthorized };
 import {
   normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries,
   type ManagedDeviceRegistryEntry,
@@ -148,7 +147,7 @@ import type {
 type HonoRequestContext = Context;
 
 const WORKSPACE_COLOR_THEMES_ENABLED = false;
-const AGLIT_REMOTE_ACCESS_ALLOWED_EMAIL_PATTERNS = [...AGLIT_INTERNAL_ADMIN_EMAILS];
+const AGLIT_REMOTE_ACCESS_ALLOWED_EMAIL_PATTERNS = ['allen@aglit.ai'];
 
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
 const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
@@ -584,25 +583,6 @@ const applyManagedRegistryMetadataToDeviceRegistration = (
 /** Code-owned managed-device restrictions are a ceiling on stored sharing records.
  * A true result for an unmanaged device leaves ordinary ownership checks in charge.
  */
-export const isManagedDeviceViewerAuthorized = (
-  deviceId: string,
-  viewerEmail: string | null | undefined
-): boolean => {
-  const entry = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId.trim().toLowerCase());
-  if (!entry) return true;
-  if (entry.remoteAccess?.enabled === false || entry.runtimeTarget === 'host') return false;
-  const email = viewerEmail?.trim().toLowerCase();
-  if (!email) return false;
-  return (
-    email === entry.remoteAccess?.ownerEmail?.trim().toLowerCase() ||
-    email === entry.remoteAccess?.registeredByEmail?.trim().toLowerCase() ||
-    isAllowedEmailForPatterns(
-      email,
-      normalizeRemoteAccessAllowedEmailPatterns(entry.remoteAccessAllowedEmailPatterns)
-    )
-  );
-};
-
 const loadManagedRegistryDeviceForViewer = (
   requestedDeviceId: string | null | undefined,
   viewerEmail: string | null | undefined
@@ -1165,7 +1145,6 @@ const mergeGeneratedEnterpriseWorkspaceReferences = (
   if (!Array.isArray(record.references)) {
     return payload;
   }
-  const canSeeAllGeneratedWorkspaces = hasAglitInternalAdminAccess(viewerEmail);
   const references = [...record.references];
   const existingIds = new Set(
     references
@@ -1184,10 +1163,7 @@ const mergeGeneratedEnterpriseWorkspaceReferences = (
     if (existingIds.has(workspace.workspaceId)) {
       continue;
     }
-    if (
-      !canSeeAllGeneratedWorkspaces &&
-      !isAllowedEmailForPatterns(viewerEmail, workspace.remoteAccessAllowedEmailPatterns ?? [])
-    ) {
+    if (!isAllowedEmailForPatterns(viewerEmail, workspace.remoteAccessAllowedEmailPatterns ?? [])) {
       continue;
     }
     references.push(buildGeneratedEnterpriseWorkspaceReference(workspace));

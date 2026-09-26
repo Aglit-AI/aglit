@@ -13,7 +13,6 @@ import {
   canManageScopedMembership,
   canReviewJoinRequest,
   getEmailDomain,
-  hasAglitInternalAdminAccess,
   hasCompanyScopeAccess,
   normalizeCompanyDomain,
   normalizeCompanyScopeDescriptor,
@@ -675,10 +674,6 @@ const canAccessCompany = (
   if (!normalizedCompanyId) {
     return false;
   }
-  if (hasAglitInternalAdminAccess(actor.email)) {
-    return true;
-  }
-
   if (normalizeCompanyDomain(getEmailDomain(actor.email)) === normalizedCompanyId) {
     return true;
   }
@@ -1185,13 +1180,11 @@ app.get('/join-requests', requireAuth, async c => {
         request => normalizeCompanyDomain(request.companyId) === normalizeCompanyDomain(companyId)
       )
       .sort((a, b) => Date.parse(b.requestedAt) - Date.parse(a.requestedAt));
-    const canReviewJoinRequests =
-      hasAglitInternalAdminAccess(acting.subject.email) ||
-      acting.memberships.some(
-        membership =>
-          normalizeCompanyDomain(membership.companyId) === normalizeCompanyDomain(companyId) &&
-          isAdminRole(membership.role)
-      );
+    const canReviewJoinRequests = acting.memberships.some(
+      membership =>
+        normalizeCompanyDomain(membership.companyId) === normalizeCompanyDomain(companyId) &&
+        isAdminRole(membership.role)
+    );
     const adminRequests = canReviewJoinRequests
       ? (await listJoinRequestsForCompany(c.env, companyId))
           .filter(
@@ -1237,13 +1230,11 @@ app.get('/join-requests/pending', requireAuth, async c => {
     if (!canAccessCompany(acting.subject, acting.memberships, companyId)) {
       return c.json({ success: false, error: 'Not authorized for this company.' }, 403);
     }
-    const hasApprovalEntitlement =
-      hasAglitInternalAdminAccess(acting.subject.email) ||
-      acting.memberships.some(
-        membership =>
-          normalizeCompanyDomain(membership.companyId) === normalizeCompanyDomain(companyId) &&
-          isAdminRole(membership.role)
-      );
+    const hasApprovalEntitlement = acting.memberships.some(
+      membership =>
+        normalizeCompanyDomain(membership.companyId) === normalizeCompanyDomain(companyId) &&
+        isAdminRole(membership.role)
+    );
     if (!hasApprovalEntitlement) {
       return c.json({ success: false, error: 'Admin approval permission required.' }, 403);
     }
