@@ -5,6 +5,7 @@ const WEB_BACK_HOSTS = (() => {
   const hosts = new Set([
     'aglit.ai',
     'www.aglit.ai',
+    'console.aglit.ai',
     'localhost',
     'app.localhost',
     'aglit.test',
