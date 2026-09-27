@@ -1,5 +1,15 @@
 # Signed proxy upstream lifecycle
 
+HTTP/1.1 and HTTP/2 share the admission gate and active/queued request counters.
+Health advertises `upstreamRequestAccountingVersion: 2`; older HTTP/1.1 health
+counters do not establish that inference has drained. HTTP/1.1 now aborts on a
+downstream disconnect and uses the configured upstream idle timeout (120 seconds
+by default), reset by response headers and each received body chunk. This bounds
+silent upstream stalls without imposing a total deadline on an active stream.
+The explicit connect-host path receives the same abort signal. Timers, admission
+leases, and request listeners are released on every exit. No additional tests
+were run for this change at the user's explicit request.
+
 The signer watches atomic replacement of `~/.aglit-ai/codex-proxy.env` every
 second. SIGHUP also rereads the existing configuration. Both paths retain the
 normal precedence: process environment, proxy config, referenced env file,

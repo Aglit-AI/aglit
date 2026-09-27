@@ -1109,13 +1109,14 @@ function rewriteResponsesRequestPathForUpstream(requestPath, method, targetBaseU
   return requestPath;
 }
 
-async function pipeResponseBody(upstream, res) {
+async function pipeResponseBody(upstream, res, onChunk) {
   if (!upstream.body) {
     res.end();
     return;
   }
 
   for await (const chunk of upstream.body) {
+    onChunk?.();
     if (!res.write(Buffer.from(chunk))) {
       await Promise.race([once(res, 'drain'), once(res, 'close')]);
       if (res.destroyed || res.writableEnded) return;
@@ -1244,6 +1245,7 @@ async function handleRequest(req, res, config, sharedTransport) {
       JSON.stringify({
         ok: true,
         authenticatedPreflightVersion: 1,
+        upstreamRequestAccountingVersion: 2,
         loadedSourceSha256: LOADED_SOURCE_SHA256,
         authMode: config.authMode,
         deviceId: config.deviceId,
@@ -1317,31 +1319,62 @@ async function handleRequest(req, res, config, sharedTransport) {
 
   const upstreamUrl = new URL(upstreamRequestPath, config.targetBaseUrl);
   const headers = buildSignedHeaders({ req, config, body, requestPath: upstreamRequestPath });
-  const upstream = config.http2ConnectHost
-    ? await requestViaConnectHost(config, {
-        method,
-        url: upstreamUrl,
-        headers,
-        body: method === 'GET' || method === 'HEAD' ? undefined : body,
-      })
-    : await fetch(upstreamUrl, {
-        body: method === 'GET' || method === 'HEAD' ? undefined : body,
-        duplex: 'half',
-        headers,
-        method,
-      });
+  const abortController = new AbortController();
+  const abort = () => abortController.abort();
+  const onClose = () => {
+    if (!res.writableEnded) abort();
+  };
+  req.once('aborted', abort);
+  res.once('close', onClose);
+  let release;
+  let idleTimer;
+  const resetIdleTimer = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      abortController.abort(new Error('HTTP/1.1 upstream stream exceeded its idle timeout.'));
+    }, config.upstreamIdleTimeoutMs || DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS);
+    idleTimer.unref?.();
+  };
+  try {
+    // HTTP/1.1 must share the admission/accounting and cancellation contract with
+    // HTTP/2. Otherwise health reports idle while requests are still in flight.
+    release = await sharedTransport.gate.acquire(abortController.signal);
+    resetIdleTimer();
+    const upstream = config.http2ConnectHost
+      ? await requestViaConnectHost(config, {
+          method,
+          url: upstreamUrl,
+          headers,
+          body: method === 'GET' || method === 'HEAD' ? undefined : body,
+          signal: abortController.signal,
+        })
+      : await fetch(upstreamUrl, {
+          body: method === 'GET' || method === 'HEAD' ? undefined : body,
+          duplex: 'half',
+          headers,
+          method,
+          signal: abortController.signal,
+        });
 
-  const responseHeaders = {};
-  upstream.headers.forEach((value, key) => {
-    if (key.toLowerCase() === 'content-encoding') {
-      return;
-    }
+    resetIdleTimer();
+    const responseHeaders = {};
+    upstream.headers.forEach((value, key) => {
+      if (key.toLowerCase() === 'content-encoding') {
+        return;
+      }
 
-    responseHeaders[key] = value;
-  });
+      responseHeaders[key] = value;
+    });
 
-  res.writeHead(upstream.status, responseHeaders);
-  await pipeResponseBody(upstream, res);
+    res.writeHead(upstream.status, responseHeaders);
+    await pipeResponseBody(upstream, res, resetIdleTimer);
+  } finally {
+    clearTimeout(idleTimer);
+    abort();
+    release?.();
+    req.removeListener('aborted', abort);
+    res.removeListener('close', onClose);
+  }
 }
 
 function requestViaConnectHost(config, options) {
@@ -1362,6 +1395,7 @@ function requestViaConnectHost(config, options) {
         method: options.method || 'GET',
         path: `${targetUrl.pathname}${targetUrl.search}`,
         headers,
+        signal: options.signal,
       },
       upstreamRes => {
         resolve({
