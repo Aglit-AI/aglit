@@ -1892,7 +1892,7 @@ export class PushNotificationService {
   ): Promise<PushNotificationDeliveryResult[]> {
     const taskCreatedDedupe = await this.reserveNotificationDedupe(
       'task-created',
-      `${agentId.trim()}:${taskId.trim()}`,
+      `${agentId.trim()}:${taskId.trim()}:${options.sessionId?.trim() || 'task-only'}`,
       TASK_CREATED_NOTIFICATION_DEDUPE_TTL_MS,
       this.recentTaskCreatedNotifications
     );

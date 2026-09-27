@@ -23,6 +23,14 @@ test('applies shared guidance by reporting relationship and preserves custom obj
   );
 });
 
+test('managers dispatch independent outcomes before waiting and isolate human-input blockers', () => {
+  assert.match(MANAGER_ROLE_PROMPT, /dispatch them before waiting/);
+  assert.match(MANAGER_ROLE_PROMPT, /continue all unblocked assignments/);
+  assert.match(MANAGER_ROLE_PROMPT, /do not mistake missing roster data for an empty team/);
+  assert.match(MANAGER_ROLE_PROMPT, /Never recover a rejected delegation by dropping the instructions/);
+  assert.match(MANAGER_ROLE_PROMPT, /correct that same employee task with continue/);
+});
+
 test('names, missing relationships, and ambiguous assignments do not confer manager guidance', () => {
   assert.equal(withManagerRolePrompt('Agle manager', 'agle', assignments), 'Agle manager');
   assert.equal(withManagerRolePrompt(undefined, 'any-manager', []), undefined);

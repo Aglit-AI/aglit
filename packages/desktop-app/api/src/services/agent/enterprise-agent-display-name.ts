@@ -88,7 +88,8 @@ export function resolveManagedDeviceAgentDisplayName(
   }
   const assignedDevice = managedDevices.find(entry => entry.workspaces?.some(workspace =>
     'primaryAssistantAgentId' in workspace &&
-    workspace.primaryAssistantAgentId?.trim().toLowerCase() === normalizedId));
+    typeof workspace.primaryAssistantAgentId === 'string' &&
+    workspace.primaryAssistantAgentId.trim().toLowerCase() === normalizedId));
   if (assignedDevice?.deviceName?.trim()) return assignedDevice.deviceName.trim();
   const match = agentId.trim().match(MANAGED_DEVICE_AGENT_ID_PATTERN);
   const deviceSlug = match?.[1]?.trim().toLowerCase();

@@ -321,6 +321,11 @@ describe('cross-generation task process discovery', () => {
       }),
     };
     service.durableRuntime = {
+      claim: jest.fn(async () => ({
+        ...failedRun,
+        state: 'running',
+        ownerId: service.leaseOwnerId,
+      })),
       list: jest.fn(async () => []),
       setState: jest.fn(async () => {
         durableState = 'paused';
@@ -336,6 +341,7 @@ describe('cross-generation task process discovery', () => {
     };
     service.toolsProviderService.executeTool.mockResolvedValue({ isError: false, content: [] });
     service.tick = jest.fn();
+    const emitTaskChatReady = jest.spyOn(service, 'emitTaskChatReady').mockResolvedValue(undefined);
 
     try {
       await expect(
@@ -349,8 +355,18 @@ describe('cross-generation task process discovery', () => {
         sessionId: failedRun.sessionId,
         agentId: 'aglit-agle-agent',
       });
-      expect(service.durableRuntime.setState).toHaveBeenCalledWith(failedRun.id, 'paused');
-      expect(service.durableRuntime.resume).toHaveBeenCalledWith(failedRun.id);
+      expect(emitTaskChatReady).toHaveBeenCalledWith(
+        task,
+        expect.objectContaining({ runId: failedRun.id, sessionId: failedRun.sessionId }),
+        'aglit-agle-agent',
+        failedRun.sessionId,
+        expect.any(String)
+      );
+      expect(service.durableRuntime.claim).toHaveBeenCalledWith(
+        failedRun.id,
+        service.leaseOwnerId,
+        expect.any(Number)
+      );
       expect(service.durableRuntime.list).not.toHaveBeenCalled();
       expect(service.taskRunEnqueue.enqueue).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -5927,6 +5943,27 @@ describe('TaskSchedulerService chat task session routing', () => {
     ).toBe(false);
   });
 
+  it('holds permanent provider authentication failures without consuming another retry', async () => {
+    const service = createService();
+    const currentFailure = {
+      id: 'run-provider-auth-failure',
+      taskId: 'task-provider-auth-failure',
+      status: 'failed',
+      startedAt: new Date(Date.now() - 1_000).toISOString(),
+      finishedAt: new Date().toISOString(),
+      errorDetails:
+        '401 Unauthorized: Missing authentication. Provide a valid session cookie or Google bearer token.',
+    } as any;
+
+    const decision = await (service as any).shouldHoldAutomaticTaskRetry(
+      { id: currentFailure.taskId, trigger: [] },
+      currentFailure
+    );
+
+    expect(decision).toEqual({ hold: true, reason: 'provider_authentication' });
+    expect(service.taskService.listTaskRuns).not.toHaveBeenCalled();
+  });
+
   it('bounds repeated orphan recovery and holds the task after the retry limit', async () => {
     const service = createService();
     const currentFailure = {
@@ -7658,6 +7695,25 @@ describe('TaskSchedulerService chat task session routing', () => {
     await expect(service.resumePausedTaskRunForSession(completedRun.sessionId)).resolves.toBeNull();
     expect(service.resumeTaskRun).not.toHaveBeenCalled();
     expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+  });
+
+  it('resumes a paused run and claims its lease for a composer follow-up without a banner action', async () => {
+    const service = createService() as any;
+    service.leaseOwnerId = 'test-owner';
+    const task = { id: 'task-user-resume', name: 'User follow-up', status: 'paused' };
+    const run = { id: 'run-user-resume', taskId: task.id, sessionId: 'chat-user-resume', state: 'paused', updatedAt: Date.now() };
+    service.durableRuntime = {
+      getActiveBySessionId: jest.fn(async () => null),
+      list: jest.fn(async () => [run]),
+      claim: jest.fn(async () => ({ ...run, state: 'running', ownerId: 'test-owner' })),
+    };
+    service.taskService.getTask.mockResolvedValue(task);
+    service.resumeTaskRun = jest.fn(async () => ({ ...run, state: 'queued' }));
+    await expect(service.resumePausedTaskRunForSession(run.sessionId)).resolves.toEqual({
+      taskId: task.id, runId: run.id, ownerId: 'test-owner',
+    });
+    expect(service.resumeTaskRun).toHaveBeenCalledWith(task, run.id, { deferTick: true });
+    expect(service.durableRuntime.claim).toHaveBeenCalledWith(run.id, 'test-owner', expect.any(Number));
   });
 
   it('retains the same scheduler lease when a direct reply races its queued launch', async () => {

@@ -49,6 +49,7 @@ import { matchRemoteRoute } from '@/config/remote-route-paths';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useDocumentVisibility } from '@/hooks/useDocumentVisibility';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
+import { useTaskEmployeeDirectory } from '@/hooks/useTaskEmployeeDirectory';
 import { type Task as UITask, useTasks } from '@/hooks/useTasks';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceReferenceResources } from '@/hooks/useWorkspaceReferenceResources';
@@ -128,6 +129,7 @@ import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextSt
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
+import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import {
   type MiniChatDescriptor,
@@ -1840,6 +1842,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
+  const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const routeView = useRemoteRouteStore(state => state.view);
@@ -1859,6 +1862,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     headerWorkspaces: remoteHeaderWorkspaces,
     selectedHeaderWorkspaceId: selectedRemoteHeaderWorkspaceId,
     isRemoteScopedPage,
+    deviceId: taskRouteDeviceId,
+    primaryAgentId: taskRouteAgentId,
   } = useRemoteWorkspaceSelection();
   const {
     workspaces: allHeaderWorkspaces,
@@ -2331,6 +2336,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const remoteScopedAgentReady =
     !isRemoteScopedRoute || Boolean(effectiveRemoteWorkspaceTaskScopeId);
   const stableSessionLaunchAgentId = remoteScopedChatAgentReady ? sessionLaunchAgentId : null;
+  const preloadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
+  React.useEffect(() => {
+    if (
+      isRemoteScopedRoute &&
+      (!remoteScopedAgentReady ||
+        !remoteScopedChatAgentReady ||
+        (!remoteScopeAuthReady && !isRemoteAccessAuthReady()))
+    ) {
+      return;
+    }
+    void preloadRecentConversations(10);
+  }, [
+    isRemoteScopedRoute,
+    preloadRecentConversations,
+    remoteScopeAuthReady,
+    remoteScopedAgentReady,
+    remoteScopedChatAgentReady,
+  ]);
   const [mobileBridgeRuntimeVersion, setMobileBridgeRuntimeVersion] = React.useState(0);
   React.useEffect(() => {
     if (!isRemoteScopedRoute || typeof window === 'undefined') {
@@ -2399,14 +2422,41 @@ export const NewChatPage = React.memo(function NewChatPage() {
     routeDeviceId,
   ]);
   useActiveSessionsStream(isDocumentVisible && (!isRemoteScopedRoute || remoteScopedAgentReady));
-  const shouldLoadTasks = !isRemoteScopedRoute;
+  const taskDirectory = useTaskEmployeeDirectory(
+    {
+      deviceId: taskRouteDeviceId || '',
+      workspaceId: selectedWorkspaceTaskScopeId || '',
+      agentId: taskRouteAgentId || '',
+    },
+    isRemoteScopedRoute &&
+      Boolean(taskRouteDeviceId && selectedWorkspaceTaskScopeId && taskRouteAgentId)
+  );
+  const taskWeekRange = React.useMemo(() => {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - start.getDay());
+    const end = new Date(start);
+    end.setDate(end.getDate() + 7);
+    return { start: start.toISOString(), end: end.toISOString() };
+  }, []);
+  const shouldLoadTasks =
+    !isRemoteScopedRoute ||
+    (Boolean(taskRouteDeviceId && selectedWorkspaceTaskScopeId && taskRouteAgentId) &&
+      taskDirectory.ready);
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
-    workspaceId: effectiveRemoteWorkspaceTaskScopeId,
-    agentId: sessionLaunchAgentId,
-    deviceId: isRemoteScopedRoute
-      ? routeDeviceId || remoteScopeDeviceId || remoteHeaderSelectedDeviceId
-      : null,
+    workspaceId: isRemoteScopedRoute
+      ? selectedWorkspaceTaskScopeId
+      : effectiveRemoteWorkspaceTaskScopeId,
+    agentId: isRemoteScopedRoute ? taskDirectory.collectionScope.agentId : sessionLaunchAgentId,
+    deviceId: isRemoteScopedRoute ? taskDirectory.collectionScope.deviceId : null,
+    ...(isRemoteScopedRoute
+      ? {
+          rangeStart: taskWeekRange.start,
+          rangeEnd: taskWeekRange.end,
+          dateField: 'activity' as const,
+        }
+      : {}),
   });
   const tasks = tasksQuery.data ?? [];
   // Deterministic remote shell precedence after the top-level auth boundary:

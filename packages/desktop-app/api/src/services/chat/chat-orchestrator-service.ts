@@ -1775,6 +1775,7 @@ export const releaseProviderInvocationsForSession = async (
   sessionId: string,
   options: {
     reason?: string;
+    disposition?: 'paused' | 'completed';
     pausedByUser?: boolean;
     gracefulTimeoutMs?: number;
     forceTimeoutMs?: number;
@@ -1833,10 +1834,15 @@ export const releaseProviderInvocationsForSession = async (
   }
   // Persist dormancy before the native turn exits, so the scheduler cannot
   // interpret this intentional handoff as a crashed provider that needs recovery.
-  const { TaskSchedulerService } = await import('../task/task-scheduler-service');
-  await container
-    .resolve(TaskSchedulerService)
-    .pauseTaskRunForProviderRelease(normalizedSessionId, releaseReason);
+  // Completing a turn is not a task pause. The releasing invocation lease below
+  // prevents crash recovery while respond_to_user persists its final result.
+  // Only actual handoffs persist a resumable paused task/run.
+  if (options.disposition !== 'completed') {
+    const { TaskSchedulerService } = await import('../task/task-scheduler-service');
+    await container
+      .resolve(TaskSchedulerService)
+      .pauseTaskRunForProviderRelease(normalizedSessionId, releaseReason);
+  }
   const releaseStartedAt = new Date().toISOString();
   for (const [streamId, record] of recordsByStreamId) {
     const liveEntry = activeProviderInvocations.get(streamId);

@@ -24,9 +24,14 @@ import 'reflect-metadata';
 
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 import { captureApprovalNotificationWithDeadline } from './approval-notification-preview';
+import * as approvalPreview from './approval-notification-preview';
 import * as approvalImagePolicy from './approval-image-policy';
 import { PausedToolService, type PendingApprovalEntry } from './paused-tool-service';
 import { TaskService } from '../task/task-service';
+import {
+  clearUserCancelledFlag,
+  markSessionAsUserCancelled,
+} from '../chat/chat-orchestrator-service';
 
 const harnessRoots: string[] = [];
 const createHarness = async () => {
@@ -100,71 +105,89 @@ describe('AgentManagementService pending-approval dependency gate', () => {
     );
   });
 
-  it('allows the hidden user composer to queue a follow-up when p1_chat is not model-visible', async () => {
-    const harness = await createHarness();
-    const service = harness.agentManagementService as any;
-    const agent = service.registerEphemeralAgent({
-      id: 'restricted-manager-agent',
-      name: 'Restricted manager',
-      systemPrompt: 'Manage work without direct chat tooling.',
-      toolIds: ['p1_system'],
-      categories: ['Test'],
-      toolIdToAgentSpecificToolContext: {},
-    });
-    const executeTool = jest
-      .spyOn(service.requireToolsProviderService(), 'executeTool')
-      .mockResolvedValue({ content: [{ type: 'text', text: 'Message queued.' }] });
-    jest.spyOn(service, 'logToolExecution').mockResolvedValue(undefined);
-    const sessionId = 'restricted-manager-session';
-    const req: any = {
-      params: { agentId: agent.id },
-      body: {
-        id: 'rpc-user-composer-queue',
-        params: {
-          name: 'p1_chat',
-          arguments: {
-            action: 'queue_message',
-            session_id: sessionId,
-            agent_id: agent.id,
-            message: 'Handle this correction now.',
-            resume_inactive_session: true,
-            __userInitiated: true,
-            x_aglit_ai_tool_reason: 'User submitted a follow-up from the composer',
-            x_aglit_ai_risk_score: 20,
+  it.each([
+    [false, true],
+    [true, true],
+    [true, false],
+  ])(
+    'guards the hidden user composer with manual stop=%s and explicit resume=%s',
+    async (manuallyStopped, resumeInactive) => {
+      const harness = await createHarness();
+      const service = harness.agentManagementService as any;
+      const agent = service.registerEphemeralAgent({
+        id: 'restricted-manager-agent',
+        name: 'Restricted manager',
+        systemPrompt: 'Manage work without direct chat tooling.',
+        toolIds: ['p1_system'],
+        categories: ['Test'],
+        toolIdToAgentSpecificToolContext: {},
+      });
+      const executeTool = jest
+        .spyOn(service.requireToolsProviderService(), 'executeTool')
+        .mockResolvedValue({ content: [{ type: 'text', text: 'Message queued.' }] });
+      jest.spyOn(service, 'logToolExecution').mockResolvedValue(undefined);
+      const sessionId = 'restricted-manager-session';
+      if (manuallyStopped) markSessionAsUserCancelled(sessionId);
+      const req: any = {
+        params: { agentId: agent.id },
+        body: {
+          id: 'rpc-user-composer-queue',
+          params: {
+            name: 'p1_chat',
+            arguments: {
+              action: 'queue_message',
+              session_id: sessionId,
+              agent_id: agent.id,
+              message: 'Handle this correction now.',
+              resume_inactive_session: resumeInactive,
+              __userInitiated: true,
+              x_aglit_ai_tool_reason: 'User submitted a follow-up from the composer',
+              x_aglit_ai_risk_score: 20,
+            },
+          },
+          _meta: {
+            sessionId,
+            conversationSessionId: sessionId,
+            source: 'user',
+            hiddenFromConversation: true,
+            stream: false,
           },
         },
-        _meta: {
+        headers: {},
+        get: jest.fn().mockReturnValue(undefined),
+      };
+
+      const { res, state } = buildMockResponse();
+      try {
+        await service.executeAgentTool(req, res);
+      } finally {
+        clearUserCancelledFlag(sessionId);
+      }
+
+      if (manuallyStopped && !resumeInactive) {
+        expect(executeTool).not.toHaveBeenCalled();
+        expect(JSON.stringify(state.payload)).toContain('cancelled due to session stop');
+        return;
+      }
+
+      expect(state.statusCode).not.toBe(403);
+      expect(state.payload?.error).toBeUndefined();
+      expect(executeTool).toHaveBeenCalledWith(
+        'p1_chat',
+        expect.objectContaining({
+          action: 'queue_message',
+          session_id: sessionId,
+          message: 'Handle this correction now.',
+        }),
+        expect.objectContaining({
+          agentId: agent.id,
           sessionId,
-          conversationSessionId: sessionId,
-          source: 'user',
           hiddenFromConversation: true,
-          stream: false,
-        },
-      },
-      headers: {},
-      get: jest.fn().mockReturnValue(undefined),
-    };
-
-    const { res, state } = buildMockResponse();
-    await service.executeAgentTool(req, res);
-
-    expect(state.statusCode).not.toBe(403);
-    expect(state.payload?.error).toBeUndefined();
-    expect(executeTool).toHaveBeenCalledWith(
-      'p1_chat',
-      expect.objectContaining({
-        action: 'queue_message',
-        session_id: sessionId,
-        message: 'Handle this correction now.',
-      }),
-      expect.objectContaining({
-        agentId: agent.id,
-        sessionId,
-        hiddenFromConversation: true,
-        source: 'user',
-      })
-    );
-  });
+          source: 'user',
+        })
+      );
+    }
+  );
 
   it('does not let a provider forge user-initiation to bypass the p1_chat allowlist', async () => {
     const harness = await createHarness();
@@ -302,6 +325,7 @@ describe('AgentManagementService pending-approval dependency gate', () => {
   });
 
   it('does not resolve explicit or live source frames for a sensitive approval', async () => {
+    const renderPreview = jest.spyOn(approvalPreview, 'createApprovalNotificationPreview').mockResolvedValue(null);
     const harness = await createHarness();
     const service = harness.agentManagementService as any;
     const approvals = service.toolApprovalService as PausedToolService;
@@ -372,6 +396,9 @@ describe('AgentManagementService pending-approval dependency gate', () => {
       expect(state.payload).toBeUndefined();
       expect(send).toHaveBeenCalledTimes(1);
       expect(entry.approvalImage).toBeUndefined();
+      expect(renderPreview).toHaveBeenCalledWith(expect.objectContaining({
+        sensitiveText: true, sourceImageAssetUri: undefined,
+      }));
       expect(resolveImage).not.toHaveBeenCalled();
       expect(latestFrame).not.toHaveBeenCalled();
       expect(send).toHaveBeenCalled();

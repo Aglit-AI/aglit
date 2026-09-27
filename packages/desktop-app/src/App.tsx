@@ -57,6 +57,7 @@ import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
 import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
+import { useUserNotificationAttention } from './hooks/useUserNotificationAttention';
 import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspaceBranding';
@@ -90,10 +91,7 @@ import {
 } from './stores/webChatDockStore';
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
-import {
-  buildRemoteWorkspaceLoginUrl,
-  isRemoteWorkspaceLoginEntry,
-} from './utils/remoteWorkspaceAuthRedirect';
+import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
 import { getUserTierFromPlan, isPaidPlan } from './utils/subscriptionPlans';
 
@@ -288,10 +286,26 @@ export default function App(props: AppProps = {}) {
     !isElectronDesktopContext() &&
     typeof window !== 'undefined' &&
     isBrowserHostedAppHostname(window.location.hostname);
+  // Explicit login links belong to the homepage even with an existing session.
+  // Handle them before bootstrap can choose a default employee and erase redirectTo.
+  if (
+    isHostedBrowser &&
+    window.location.pathname === '/' &&
+    new URLSearchParams(window.location.search).get('login') === '1'
+  ) {
+    return <HostedLoginHandoff />;
+  }
   if (props.remoteScoped || isRemoteScopedRouteLocation() || isHostedBrowser) {
     return <RemoteScopedApp />;
   }
   return <AppShell {...props} />;
+}
+
+function HostedLoginHandoff() {
+  useEffect(() => {
+    window.location.replace(buildRemoteWorkspaceHomepageLoginUrl(window.location.href));
+  }, []);
+  return <div className="aglit-remote-loading-mark" aria-label="Opening login" />;
 }
 
 function RemoteScopedApp() {
@@ -299,13 +313,10 @@ function RemoteScopedApp() {
   const remote = useRemoteAppBootstrap();
   const shouldRenderShellForUnavailableDevice =
     remote.status === 'authenticated' && isSelectedDeviceUnavailableError(remote.error);
-  const isHostedLoginEntry =
-    typeof window !== 'undefined' && isRemoteWorkspaceLoginEntry(window.location.href);
   const shouldRedirectBrowserHostedRemoteLogin =
     !isElectronDesktopContext() &&
     typeof window !== 'undefined' &&
     isBrowserHostedAppHostname(window.location.hostname) &&
-    !isHostedLoginEntry &&
     remote.status === 'needs_email' &&
     remote.showLoginDialog;
 
@@ -313,7 +324,7 @@ function RemoteScopedApp() {
     if (!shouldRedirectBrowserHostedRemoteLogin || typeof window === 'undefined') {
       return;
     }
-    window.location.replace(buildRemoteWorkspaceLoginUrl(window.location.href));
+    window.location.replace(buildRemoteWorkspaceHomepageLoginUrl(window.location.href));
   }, [shouldRedirectBrowserHostedRemoteLogin]);
 
   if (remote.status === 'needs_2fa') {
@@ -707,6 +718,7 @@ function AppShell({
   } = useAuth();
   const isAuthenticated = remoteScoped ? storeRemoteRuntimeAuthReady : storeIsAuthenticated;
   const isAuthResolved = remoteScoped ? storeRemoteAuthResolved : storeIsAuthResolved;
+  useUserNotificationAttention(remoteScoped && isAuthenticated && isAuthResolved && !isElectronDesktopContext());
   const isBootstrapping = !initialSetupChecked || !dependencyInstallChecked;
   const lastAglitSyncIdentityRef = useRef<string | null>(null);
   useWebPushNotifications(!isElectronDesktopContext() && isAuthResolved && isAuthenticated);
@@ -2672,7 +2684,7 @@ function AppShell({
     if (!shouldRedirectBrowserHostedLogin || typeof window === 'undefined') {
       return;
     }
-    window.location.replace(buildRemoteWorkspaceLoginUrl(window.location.href));
+    window.location.replace(buildRemoteWorkspaceHomepageLoginUrl(window.location.href));
   }, [shouldRedirectBrowserHostedLogin]);
 
   // Handle sidebar navigation

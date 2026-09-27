@@ -169,6 +169,39 @@ describe('Public API worker security and CORS', () => {
     expect(payload.error).not.toBe('Unauthorized');
   });
 
+  it('preserves managed-device authentication through the mounted model router', async () => {
+    const artifacts = createInMemoryKV();
+    const env = {
+      ...createEnv(),
+      AGLIT_ARTIFACTS: {
+        ...artifacts,
+        put: jest.fn(async (...args: Parameters<typeof artifacts.put>) => {
+          await artifacts.put(...args);
+          return { etag: 'stored' };
+        }),
+      },
+    };
+    const requestUrl = 'https://console.aglit.ai/api/models/v1/responses';
+    const body = JSON.stringify({ model: 'gpt-5', input: 'test' });
+    const response = await app.request(
+      requestUrl,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...createSignedManagedDeviceHeaders(requestUrl, { method: 'POST', body }),
+        },
+        body,
+      },
+      env
+    );
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: 'device_not_allowed' },
+    });
+  });
+
   it('routes the production app root through authenticated remote bootstrap', async () => {
     const env = {
       ...createEnv(),

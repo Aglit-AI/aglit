@@ -3,7 +3,8 @@ import 'reflect-metadata';
 import path from 'path';
 import fs from 'fs';
 
-import { app, BrowserWindow, desktopCapturer, ipcMain, session } from 'electron';
+import { app, BrowserWindow, desktopCapturer, ipcMain, session, systemPreferences } from 'electron';
+import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 
 import {
   RuntimeGenerationSupervisor,
@@ -13,6 +14,7 @@ import type { PersistentDesktopPublisherOrchestration } from './persistent-deskt
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
 import {
   buildDesktopDisplayMediaSelection,
+  createDisplayMediaReply,
   rejectDesktopDisplayMediaSelection,
   selectEnumeratedDesktopCaptureSource,
 } from './runtime-supervisor-capture-source';
@@ -67,29 +69,19 @@ const normalize = (value: unknown): string =>
     .trim()
     .toLowerCase();
 
+const queryCaptureSources = createDesktopCaptureSourceQuery(
+  (options: Electron.SourcesOptions) => desktopCapturer.getSources(options),
+  () => process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'
+);
+
 const enumerateCaptureSources = async (
   types: Array<'screen' | 'window'>,
   timeoutMs = 30_000
 ): Promise<Electron.DesktopCapturerSource[]> => {
-  let timeout: ReturnType<typeof setTimeout> | null = null;
-  try {
-    return await Promise.race([
-      desktopCapturer.getSources({
-        types,
-        thumbnailSize: { width: 0, height: 0 },
-        fetchWindowIcons: false,
-      }),
-      new Promise<never>((_, reject) => {
-        timeout = setTimeout(
-          () => reject(new Error(`desktopCapturer.getSources timed out after ${timeoutMs}ms`)),
-          timeoutMs
-        );
-        timeout.unref?.();
-      }),
-    ]);
-  } finally {
-    if (timeout) clearTimeout(timeout);
-  }
+  return queryCaptureSources(
+    { types, thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false },
+    timeoutMs
+  );
 };
 
 const selectCaptureSource = async (
@@ -130,12 +122,15 @@ const configureDisplayMedia = (): void => {
   setHandler.call(
     session.defaultSession,
     async (request: any, callback: (selection: any) => void) => {
+      const reply = createDisplayMediaReply(callback, error => {
+        console.warn('[DeploySupervisor] Display media request already rejected or closed:', error);
+      });
       const webContentsId = requestWebContentsId(request);
       const target = findCaptureTarget(webContentsId);
       try {
         const source = await selectCaptureSource(target);
         if (!source) {
-          callback(rejectDesktopDisplayMediaSelection());
+          reply(rejectDesktopDisplayMediaSelection());
           return;
         }
         console.info('[DeploySupervisor] Granting persistent desktop capture', {
@@ -145,10 +140,10 @@ const configureDisplayMedia = (): void => {
           streamType: target?.streamType ?? null,
           webContentsId,
         });
-        callback(buildDesktopDisplayMediaSelection(source));
+        reply(buildDesktopDisplayMediaSelection(source));
       } catch (error) {
         console.error('[DeploySupervisor] Failed to select desktop capture source:', error);
-        callback(rejectDesktopDisplayMediaSelection());
+        reply(rejectDesktopDisplayMediaSelection());
       } finally {
         if (webContentsId !== null) {
           pendingCaptureTargets.delete(webContentsId);

@@ -44,6 +44,7 @@ tags:
       Webhook delivery endpoints for triggering tasks via remote access.
       Routes are exposed via subdomain routing for published agents.
 
+
 # ============================================================================
 # PATHS
 # ============================================================================
@@ -1972,7 +1973,7 @@ paths:
                     type: string
                     description: Version reported by the currently connected extension, without an on-disk fallback
                   liveExtensionId:
-                    type: [string, 'null']
+                    type: [string, "null"]
                     description: Identity reported by the currently connected extension, without an on-disk fallback
                   extensionPath:
                     type: string
@@ -3743,6 +3744,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/RemoteAccessError'
+
 
 components:
   # --------------------------------------------------------------------------

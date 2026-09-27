@@ -1053,7 +1053,7 @@ describe('TaskTool', () => {
     );
   });
 
-  it('honors focus=false for direct task runs instead of opening the task chat', async () => {
+  it('honors focus=false for OS focus without adding a task chat opt-out flag', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
@@ -1074,7 +1074,7 @@ describe('TaskTool', () => {
     });
 
     const taskService = {
-      getTask: jest.fn().mockResolvedValue({
+      getTaskForExecution: jest.fn().mockResolvedValue({
         id: 'task-background-run',
         name: 'Background task',
         sequence: { tool: { config: {} } },
@@ -1092,12 +1092,12 @@ describe('TaskTool', () => {
       { agentId: 'root-agent' } as any
     );
 
-    expect(result.isError).toBe(false);
+    expect(result).toEqual(expect.objectContaining({ isError: false }));
     expect(scheduler.runTaskNow).toHaveBeenCalledWith(
       'task-background-run',
       expect.objectContaining({
         runtime: expect.objectContaining({
-          taskExecution: expect.objectContaining({ openWindowedChat: false }),
+          taskExecution: expect.not.objectContaining({ openWindowedChat: expect.anything() }),
           toolExecutionContext: expect.objectContaining({ suppressDesktopFocus: true }),
           toolArguments: expect.objectContaining({
             message: 'Investigate the newly reported regression.',

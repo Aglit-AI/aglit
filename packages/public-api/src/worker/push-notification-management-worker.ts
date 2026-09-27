@@ -6,6 +6,7 @@ import type {
   PushNotificationAuditAttempt,
   PushNotificationAuditOutcome,
   PushNotificationAuditRecord,
+  PushNotificationAuditAttention,
   PushNotificationPayload,
   RegisteredPushDevice,
 } from '@aglit-ai/types';
@@ -136,6 +137,38 @@ const buildLatestNotificationRecord = (payload: PushNotificationPayload) => ({
   createdAt: new Date().toISOString(),
 });
 
+const readNonEmptyString = (value: unknown): string =>
+  typeof value === 'string' ? value.trim() : '';
+
+const projectNotificationAttention = (
+  payload: PushNotificationPayload
+): PushNotificationAuditAttention | undefined => {
+  const data = payload.data ?? {};
+  const agentId = readNonEmptyString(data.agentId);
+  const sessionId = readNonEmptyString(data.sessionId);
+  const deviceId = readNonEmptyString(data.deviceId);
+  const workspaceId = readNonEmptyString(data.workspaceId);
+  if (!agentId || !sessionId || !deviceId || !workspaceId) return undefined;
+  if (
+    payload.type !== 'task_created' &&
+    payload.type !== 'task_updated' &&
+    payload.type !== 'session_completed' &&
+    payload.type !== 'task_clarification_required' &&
+    payload.type !== 'tool_approval_required'
+  ) return undefined;
+  const attention: PushNotificationAuditAttention = {
+    agentId,
+    sessionId,
+    deviceId,
+    workspaceId,
+  };
+  for (const key of ['eventId', 'taskId', 'taskName', 'ticketId', 'agentName', 'attentionKind'] as const) {
+    const value = readNonEmptyString(data[key]);
+    if (value) attention[key] = value;
+  }
+  return attention;
+};
+
 const resolvePushNotificationAuditOutcome = (
   attempts: PushNotificationAuditAttempt[]
 ): PushNotificationAuditOutcome => {
@@ -156,6 +189,7 @@ const persistPushNotificationAuditRecord = async (
 ) => {
   const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
+  const attention = projectNotificationAttention(payload);
   const record: PushNotificationAuditRecord = {
     id,
     type: payload.type,
@@ -166,6 +200,7 @@ const persistPushNotificationAuditRecord = async (
     outcome: resolvePushNotificationAuditOutcome(attempts),
     deliveredCount: attempts.filter(attempt => attempt.success && !attempt.suppressed).length,
     attempts,
+    ...(attention ? { attention } : {}),
   };
   const prefix = `${PUSH_NOTIFICATION_AUDIT_PREFIX}${recipientUserId}:`;
   const reverseTimestamp = String(Number.MAX_SAFE_INTEGER - Date.parse(createdAt)).padStart(

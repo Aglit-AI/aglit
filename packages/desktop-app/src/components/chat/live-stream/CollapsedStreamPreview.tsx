@@ -473,7 +473,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         {isClosedPreview ? (
           <div
             data-testid="closed-stream-label"
-            className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-200/45"
+            className="pointer-events-none absolute left-2 top-2 z-20 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-200/45"
           >
             Closed
           </div>

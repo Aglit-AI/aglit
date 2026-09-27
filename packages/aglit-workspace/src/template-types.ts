@@ -4,12 +4,19 @@ import type {
   WorkspaceModelConfig,
   AglitWidgetDefinition,
   BrowserProfile,
+  CreateTaskRequest,
   CustomToolRecordDef,
   DesktopAppProfile,
   TerminalProfile,
   WorkspaceToolHint,
   WorkspaceEmployeeTeam,
 } from '@aglit-ai/types';
+
+export interface AglitTaskTemplate {
+  id: string;
+  runMode: 'on_demand' | 'scheduled';
+  task: CreateTaskRequest;
+}
 
 export interface AglitRepoResources {
   /** Team display membership; authorization remains in deviceAssignments. */
@@ -22,7 +29,7 @@ export interface AglitRepoResources {
   /** Code-owned device assignments; primary laptops are mandatory when registering employees. */
   deviceAssignments?: EmployeeDeviceAssignment[];
   agents: AgentConfig[];
-  tasks: [];
+  tasks: AglitTaskTemplate[];
   customTools: CustomToolRecordDef[];
   widgets: AglitWidgetDefinition[];
   browserProfiles: BrowserProfile[];

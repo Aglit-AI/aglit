@@ -2919,6 +2919,34 @@ export async function getManagedWorkspaceDeviceAssignments(
 }
 
 /** Select guidance only from the resolved code resource and its explicit employee assignment. */
+export async function getManagedWorkspaceTeamTicketPrefix(
+  storageManager: FileStorageManager,
+  scope: { workspaceId: string; agentId?: string; deviceId?: string }
+): Promise<string | null> {
+  const aliases = new Set(getWorkspaceReferenceIdAliases(scope.workspaceId));
+  const reference = (await listPackageReferences(storageManager)).find(candidate =>
+    referenceIdMatches(aliases, candidate.id)
+  );
+  if (!reference) return null;
+  const context = await loadPackageContextFromReference(storageManager, reference);
+  if (!context) return null;
+  const resources = context.manifest.resources;
+  const assignment = resources.deviceAssignments?.find(
+    entry =>
+      (scope.agentId && entry.agentId === scope.agentId) ||
+      (scope.deviceId && entry.primaryLaptopDeviceId === scope.deviceId)
+  );
+  if (!assignment || !resources.employeeIds?.includes(assignment.employeeId)) return null;
+  const teams = (resources.employeeTeams ?? []).filter(
+    team =>
+      team.managerDeviceId === assignment.primaryLaptopDeviceId ||
+      team.icDeviceIds.includes(assignment.primaryLaptopDeviceId)
+  );
+  if (teams.length !== 1) return null;
+  return teams[0].taskIdPrefix?.trim() || null;
+}
+
+/** Select guidance only from the resolved code resource and its explicit employee assignment. */
 export async function getManagedWorkspaceToolHints(
   storageManager: FileStorageManager,
   scope: { workspaceId: string; agentId: string; deviceId: string; toolId: string; action: string }

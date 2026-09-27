@@ -47,3 +47,20 @@ export const buildDesktopDisplayMediaSelection = (
 ): { video: Electron.DesktopCapturerSource } => ({ video: source });
 
 export const rejectDesktopDisplayMediaSelection = (): Record<string, never> => ({});
+
+/** Electron consumes the callback even when rejecting the selection throws. */
+export const createDisplayMediaReply = <T>(
+  callback: (selection: T) => void,
+  onError: (error: unknown) => void
+): ((selection: T) => void) => {
+  let replied = false;
+  return selection => {
+    if (replied) return;
+    replied = true;
+    try {
+      callback(selection);
+    } catch (error) {
+      onError(error);
+    }
+  };
+};

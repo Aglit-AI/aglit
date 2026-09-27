@@ -1,7 +1,6 @@
 import {
   buildRemoteBrowserRoutePath,
   getAppOrigin,
-  getLocalAppPublicOrigin,
   isBrowserHostedAppHostname,
   isLocalAppHostname,
   isLocalDevHostname,
@@ -123,46 +122,23 @@ export const resolveRemoteWorkspaceLoginRedirect = (currentUrl: string): string 
   }
 };
 
-export const buildRemoteWorkspaceLoginUrl = (
-  currentUrl: string,
-  options?: {
-    localAppOrigin?: string;
-    productionAppOrigin?: string;
+/** The marketing homepage owns interactive login; console only preserves the return route. */
+export const buildRemoteWorkspaceHomepageLoginUrl = (currentUrl: string): string => {
+  const current = new URL(currentUrl);
+  const consoleOrigin = new URL(getAppOrigin(current.hostname));
+  if (isLocalAppHostname(current.hostname)) {
+    consoleOrigin.host = current.host;
+    consoleOrigin.protocol = current.protocol;
   }
-): string => {
-  const workspaceUrl = new URL(currentUrl);
-  const existingRedirect = readTrimmedSearchParam(workspaceUrl, 'redirectTo');
-  if (workspaceUrl.pathname === '/' && workspaceUrl.searchParams.get('login') === '1') {
-    if (!existingRedirect) {
-      return workspaceUrl.toString();
-    }
-    try {
-      const normalizedRedirect = normalizeUserFacingRemoteRedirectTarget(existingRedirect);
-      const loginOrigin = isLocalDevHostname(workspaceUrl.hostname)
-        ? (options?.localAppOrigin ??
-          (isLocalAppHostname(workspaceUrl.hostname)
-            ? workspaceUrl.origin
-            : getAppOrigin(workspaceUrl.hostname)))
-        : (options?.productionAppOrigin ?? getAppOrigin(workspaceUrl.hostname));
-      const loginUrl = new URL('/', loginOrigin);
-      loginUrl.searchParams.set('redirectTo', normalizedRedirect);
-      loginUrl.searchParams.set('login', '1');
-      return loginUrl.toString();
-    } catch {
-      return workspaceUrl.toString();
-    }
-  }
-  const loginOrigin = isLocalDevHostname(workspaceUrl.hostname)
-    ? (options?.localAppOrigin ??
-      (isLocalAppHostname(workspaceUrl.hostname)
-        ? workspaceUrl.origin
-        : getAppOrigin(workspaceUrl.hostname)) ??
-      getLocalAppPublicOrigin())
-    : (options?.productionAppOrigin ?? getAppOrigin(workspaceUrl.hostname));
-  const loginUrl = new URL('/', loginOrigin);
-  loginUrl.searchParams.set('redirectTo', normalizeUserFacingRemoteRedirectTarget(currentUrl));
-  loginUrl.searchParams.set('login', '1');
-  return loginUrl.toString();
+  const homepage = new URL('/', consoleOrigin);
+  homepage.hostname = homepage.hostname.replace(/^(console|app)\./, '');
+  const isLoginEntry = current.pathname === '/' && current.searchParams.get('login') === '1';
+  const destination = isLoginEntry
+    ? resolveRemoteWorkspaceLoginRedirect(currentUrl) ?? new URL('/', consoleOrigin).toString()
+    : normalizeUserFacingRemoteRedirectTarget(currentUrl);
+  homepage.searchParams.set('login', '1');
+  homepage.searchParams.set('redirectTo', destination);
+  return homepage.toString();
 };
 
 export const shouldRedirectRemoteWorkspaceAuthToApp = (options: {

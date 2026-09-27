@@ -816,6 +816,7 @@ export const useChatInputStream = (
         }, 15000);
 
         await streamProviderInvocation({
+          deviceId,
           agentId: normalizedInvocationAgentId,
           body: {
             query: messageWithSystemPrompt,

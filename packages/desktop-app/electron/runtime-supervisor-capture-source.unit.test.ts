@@ -1,5 +1,6 @@
 import {
   buildDesktopDisplayMediaSelection,
+  createDisplayMediaReply,
   rejectDesktopDisplayMediaSelection,
   selectEnumeratedDesktopCaptureSource,
 } from './runtime-supervisor-capture-source';
@@ -14,6 +15,18 @@ const source = (id: string, displayId: string): Electron.DesktopCapturerSource =
   }) as unknown as Electron.DesktopCapturerSource;
 
 describe('runtime supervisor desktop capture selection', () => {
+  it('does not retry a consumed Electron callback when rejection throws', () => {
+    const error = new TypeError('Video was requested, but no video stream was provided');
+    const callback = jest.fn(() => {
+      throw error;
+    });
+    const onError = jest.fn();
+    const reply = createDisplayMediaReply(callback, onError);
+    expect(() => reply({})).not.toThrow();
+    reply({});
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(error);
+  });
   const first = source('screen:0:0', '69733248');
   const second = source('screen:1:0', '72459011');
 

@@ -6,7 +6,6 @@ import type {
 import { getManagedDeviceAgentName } from './managed-device-registry-types';
 import type { AgentEmailBox } from './remote-access-device-types';
 
-const DEFAULT_FORWARDING_MAILBOX = 'allen@aglit.ai';
 const DEFAULT_EMPLOYEE_EMAIL_DOMAIN = 'aglit.ai';
 
 const generatedWorkspaces = Array.isArray(
@@ -117,6 +116,8 @@ export const buildManagedDeviceAgentEmailBoxes = (
     return undefined;
   }
 
+  const forwardingMailbox = normalizeMailbox(device.emailTaskTriggers.forwardingMailbox);
+
   const explicitBoxes = normalizeExplicitAgentEmailBoxes(
     (device as ManagedDeviceRegistryEntry & { agentEmailBoxes?: unknown }).agentEmailBoxes
   );
@@ -129,6 +130,9 @@ export const buildManagedDeviceAgentEmailBoxes = (
   });
 
   for (const workspace of device.workspaces ?? []) {
+    if (!forwardingMailbox) {
+      continue;
+    }
     const assistantName = resolveWorkspaceAssistantName(device, workspace);
     if (!assistantName) {
       continue;
@@ -138,11 +142,14 @@ export const buildManagedDeviceAgentEmailBoxes = (
       continue;
     }
     const emailAlias = `${localPart}@${DEFAULT_EMPLOYEE_EMAIL_DOMAIN}`;
+    if (boxesByAlias.has(emailAlias)) {
+      continue;
+    }
     boxesByAlias.set(emailAlias, {
       ...(resolveWorkspaceAgentId(workspace)
         ? { agentId: resolveWorkspaceAgentId(workspace) }
         : {}),
-      actualEmail: DEFAULT_FORWARDING_MAILBOX,
+      actualEmail: forwardingMailbox,
       emailAlias,
     });
   }

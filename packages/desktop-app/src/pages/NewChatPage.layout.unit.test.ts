@@ -59,6 +59,15 @@ const readLastRule = (selector: string): string => readBlock(indexCss, selector,
 const narrowLayoutCss = readBlock(indexCss, '@media (max-width: 720px), (max-height: 560px)');
 
 describe('NewChatPage stream and composer layout', () => {
+  it('preloads recent chats and the scoped task week before opening either panel', () => {
+    expect(newChatPageSource).toContain('void preloadRecentConversations(10)');
+    expect(newChatPageSource).toContain('!isRemoteAccessAuthReady()');
+    expect(newChatPageSource).toContain('const taskDirectory = useTaskEmployeeDirectory(');
+    expect(newChatPageSource).toContain('taskDirectory.collectionScope.deviceId');
+    expect(newChatPageSource).toContain('rangeStart: taskWeekRange.start');
+    expect(newChatPageSource).toContain('rangeEnd: taskWeekRange.end');
+  });
+
   it('does not render task update summaries in primary routes', () => {
     expect(newChatPageSource).not.toContain('WorkspaceTaskReviewSummary');
     expect(newChatPageSource).not.toContain('reviewSummary=');

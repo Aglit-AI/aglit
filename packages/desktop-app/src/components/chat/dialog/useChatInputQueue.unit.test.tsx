@@ -118,6 +118,7 @@ describe('useChatInputQueue', () => {
       ({ queueMessageToSession } = useChatInputQueue({
         resolvedAgent: { id: 'agent-1', name: 'Agent One' },
         agentId: 'agent-1',
+        deviceId: 'chat-owned-device',
         currentSession: conversations.get(sessionId),
         resolvedApiAgent: null,
         sessionId,
@@ -154,6 +155,9 @@ describe('useChatInputQueue', () => {
 
     expect(delivered).toBe(false);
     expect(runtimeAPI.executeTool).toHaveBeenCalledTimes(1);
+    expect(runtimeAPI.executeTool).toHaveBeenCalledWith(
+      expect.anything(), 'agent-1', 'chat-owned-device', expect.anything()
+    );
     expect(conversations.get(sessionId)?.messages).toEqual([]);
     expect(removeMessageFromSessionEvents).toHaveBeenCalledTimes(1);
     expect(pendingClientMessagesRef.current[sessionId]).toBeUndefined();

@@ -257,11 +257,9 @@ const NATIVE_BROWSER_OPEN_URL_TOOL_ID = 'native_browser_open_url';
 const MAPPED_EMAIL_FOLLOWUP_RUNTIME_TASK_ID = 'system:mapped-email-followups';
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
 type TaskExecutionMetadata = {
-  openWindowedChat: boolean;
   autoApproveTools: boolean;
 };
 const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
-  openWindowedChat: false,
   autoApproveTools: true,
 };
 
@@ -1243,17 +1241,12 @@ function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
     return { ...DEFAULT_TASK_EXECUTION_METADATA };
   }
 
-  const openWindowedChat =
-    typeof value['openWindowedChat'] === 'boolean'
-      ? value['openWindowedChat']
-      : DEFAULT_TASK_EXECUTION_METADATA.openWindowedChat;
   const autoApproveTools =
     typeof value['autoApproveTools'] === 'boolean'
       ? value['autoApproveTools']
       : DEFAULT_TASK_EXECUTION_METADATA.autoApproveTools;
 
   return {
-    openWindowedChat,
     autoApproveTools,
   };
 }
@@ -1271,10 +1264,6 @@ function mergeTaskExecutionMetadata(
     return base;
   }
   return {
-    openWindowedChat:
-      typeof override.openWindowedChat === 'boolean'
-        ? override.openWindowedChat
-        : base.openWindowedChat,
     autoApproveTools:
       typeof override.autoApproveTools === 'boolean'
         ? override.autoApproveTools
@@ -4236,6 +4225,7 @@ export class TaskSchedulerService {
     }
     if (!activeRun || (!queuedForCapacity && !activeRun.ownerId)) return null;
 
+    const continuationId = randomUUID();
     let result: Awaited<ReturnType<ToolsProviderService['executeTool']>>;
     try {
       result = await this.toolsProviderService.executeTool(
@@ -4251,7 +4241,7 @@ export class TaskSchedulerService {
         },
         withTaskContinuationAuthor(
           {
-            id: `task-continuation:${task.id}:${activeRun.id}:${randomUUID()}`,
+            id: `task-continuation:${task.id}:${activeRun.id}:${continuationId}`,
             agentId,
             sessionId,
             metadata: {
@@ -4275,6 +4265,13 @@ export class TaskSchedulerService {
       throw new Error(`Task ${task.id} continuation chat dispatch failed.`);
     }
 
+    await this.emitTaskChatReady(
+      task,
+      { runId: activeRun.id, sessionId, logs: [] },
+      agentId,
+      sessionId,
+      continuationId
+    );
     void this.tick();
     appendTaskSchedulerDebugLog(
       queuedForCapacity ? 'task.continuation.queued' : 'task.continuation.dispatched',
@@ -6690,6 +6687,17 @@ export class TaskSchedulerService {
     );
   }
 
+  private isPermanentProviderAuthenticationFailure(run: TaskRunDetail | null | undefined): boolean {
+    const text = this.getTaskRunFailureText(run);
+    return (
+      text.includes('device_signature_unrecognized') ||
+      text.includes('invalid_signature') ||
+      text.includes('managed_device_owner_missing') ||
+      (text.includes('401') &&
+        (text.includes('unauthorized') || text.includes('missing authentication')))
+    );
+  }
+
   private isAutomaticRetryFailure(run: TaskRunDetail | null | undefined): boolean {
     const text = this.getTaskRunFailureText(run);
     return (
@@ -6795,6 +6803,12 @@ export class TaskSchedulerService {
     if (currentFailure && this.isProviderLimitFailure(currentFailure)) {
       await this.recordProviderLimitCooldown(currentFailure);
       return { hold: true, reason: 'provider_limit' };
+    }
+
+    // Retrying a durable task cannot repair a rejected model-gateway credential. Hold the task
+    // immediately so an auth outage does not relaunch the same prompt and consume quota forever.
+    if (currentFailure && this.isPermanentProviderAuthenticationFailure(currentFailure)) {
+      return { hold: true, reason: 'provider_authentication' };
     }
 
     // Unresolved todos are durable user/agent work state, not a transient launch failure. Starting
@@ -8455,14 +8469,10 @@ export class TaskSchedulerService {
       isChatSendMessage && !hasExplicitSessionId && context.sessionId.startsWith(`task-${task.id}-`)
         ? context.sessionId
         : null;
-    const suppressDesktopFocus = runtimeExecutionContext.suppressDesktopFocus === true;
-    const requestedWindowedChatFocus =
-      !suppressDesktopFocus && taskExecution.openWindowedChat === true;
     // Scheduled and recovery work is background automation. A task node must never activate
     // Chrome (or any other foreground app) as a side effect of dispatching a chat message.
     // Browser activation is reserved for the explicit p1_browser switch_tab action. Successful
     // launches separately publish task_chat_ready to open the web/mobile in-product dock.
-    const openWindowedChat = false;
 
     if (isChatSendMessage) {
       // Task sessions receive only the durable task objective, run state, and evidence
@@ -8487,7 +8497,7 @@ export class TaskSchedulerService {
       }
       const focusRequest = resolveTaskChatFocusRequest({
         toolFocus: toolArgs.focus,
-        requestedWindowedChatFocus,
+        requestedWindowedChatFocus: false,
       });
       if (focusRequest.requestedBy) {
         appendTaskSchedulerDebugLog('task_chat_focus_suppressed', {
@@ -8657,7 +8667,7 @@ export class TaskSchedulerService {
             agent_id: seedAgentId,
             ...(task.complexity !== undefined ? { reasoning_effort: task.complexity } : {}),
             session_id: ensuredTaskSessionId,
-            focus: openWindowedChat,
+            focus: false,
             message: `[Task automation session] Task "${task.name}" run ${context.runId} started. Use this session id for all related follow-up actions.`,
           },
           {
@@ -9130,9 +9140,10 @@ export class TaskSchedulerService {
 
   private async emitTaskChatReady(
     task: Task,
-    context: WorkflowContext,
+    context: Pick<WorkflowContext, 'runId' | 'sessionId' | 'logs'>,
     agentId: string,
-    sessionId: string
+    sessionId: string,
+    continuationId?: string
   ): Promise<void> {
     try {
       const workspaceId = coerceOptionalString(task.workspaceId);
@@ -9155,7 +9166,7 @@ export class TaskSchedulerService {
         deviceId,
         createdAt: new Date().toISOString(),
       };
-      const idempotencyKey = `task_chat_ready:${context.runId}:${sessionId}`;
+      const idempotencyKey = `task_chat_ready:${context.runId}:${sessionId}${continuationId ? `:${continuationId}` : ''}`;
       await this.durableRuntime.appendEvent({
         runId: context.runId,
         type: 'task_chat_ready',
@@ -9175,7 +9186,7 @@ export class TaskSchedulerService {
       // cannot receive this employee's local event. Reuse the authenticated push
       // relay once a real chat exists; task-created delivery already deduplicates.
       const requester = coerceOptionalString(task.requestedByEmail)?.toLowerCase();
-      if (task.delegatedExecution?.role === 'employee' && requester) {
+      if (requester) {
         const { AgentManagementService } = await import('../agent/agent-management-service');
         await container
           .resolve(AgentManagementService)
@@ -9188,8 +9199,11 @@ export class TaskSchedulerService {
           });
       }
     } catch (error) {
-      this.appendLog(context, 'warn', 'Task chat launched but in-product attention failed.', {
-        error: error instanceof Error ? error.message : String(error),
+      context.logs.push({
+        timestamp: new Date().toISOString(),
+        level: 'warn',
+        message: 'Task chat launched but in-product attention failed.',
+        metadata: { error: error instanceof Error ? error.message : String(error) },
       });
     }
   }

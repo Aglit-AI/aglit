@@ -53,6 +53,13 @@ const millyDevice = managedDeviceRegistry.find(device => device?.deviceName === 
 if (millyDevice?.emailTaskTriggers?.enabled !== true) {
   fail('Milly must retain default email-task triggers.');
 }
+const irisDevice = managedDeviceRegistry.find(device => device?.deviceName === 'Iris');
+if (irisDevice?.workspaces?.[0]?.slug !== 'aglit-workspace') {
+  fail('Iris must use Milly’s general-purpose Aglit Demo Team workspace.');
+}
+if (irisDevice?.workspaces?.[0]?.primaryAssistantAgentId) {
+  fail('Iris must inherit her assigned Aglit agent instead of overriding a workspace assistant.');
+}
 
 const aglitWorkspace = workspaces.find(
   entry =>
@@ -85,15 +92,31 @@ if (!bootstrapResources || typeof bootstrapResources !== 'object') {
 }
 
 const taskEntries = Array.isArray(bootstrapResources.tasks) ? bootstrapResources.tasks : [];
-if (taskEntries.length !== 0) {
-  fail('Aglit workspace must not expose legacy bootstrap task resources.');
+const expectedDemoTaskIds = [
+  'demo-team-audit-revenue-recognition-inputs',
+  'demo-team-prepare-month-end-close-packet',
+  'demo-team-reconcile-monthly-expenses',
+  'demo-team-review-vendor-invoices',
+  'demo-team-smoke-test-tax-certificate-portals',
+  'demo-team-validate-state-tax-certificates',
+];
+if (!expectedDemoTaskIds.every(id => taskEntries.some(task => task?.id === id))) {
+  fail('Aglit workspace must expose the optional Demo Team accounting task templates.');
 }
 
 const agentEntries = Array.isArray(bootstrapResources.agents) ? bootstrapResources.agents : [];
 const agentIds = new Set(agentEntries.map(agent => agent.id));
-if (agentIds.size !== agentEntries.length ||
-    !['aglit-mike-agent', 'aglit-agle-agent', 'aglit-miki-agent', 'aglit-brian-agent', 'aglit-eglit-agent']
-      .every(id => agentIds.has(id))) {
+if (
+  agentIds.size !== agentEntries.length ||
+  ![
+    'aglit-mike-agent',
+    'aglit-agle-agent',
+    'aglit-miki-agent',
+    'aglit-brian-agent',
+    'aglit-eglit-agent',
+    'aglit-iris-agent',
+  ].every(id => agentIds.has(id))
+) {
   fail('Aglit workspace bootstrap must contain Mike and each employee with unique agent IDs.');
 }
 

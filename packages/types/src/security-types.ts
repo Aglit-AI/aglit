@@ -364,6 +364,19 @@ export interface PushNotificationAuditAttempt {
 }
 
 /** Durable, token-free record of one notification dispatch for the authenticated recipient. */
+export interface PushNotificationAuditAttention {
+  eventId?: string;
+  agentId: string;
+  sessionId: string;
+  deviceId: string;
+  workspaceId: string;
+  taskId?: string;
+  taskName?: string;
+  ticketId?: string;
+  agentName?: string;
+  attentionKind?: string;
+}
+
 export interface PushNotificationAuditRecord {
   id: string;
   type: PushNotificationType;
@@ -374,6 +387,8 @@ export interface PushNotificationAuditRecord {
   outcome: PushNotificationAuditOutcome;
   deliveredCount: number;
   attempts: PushNotificationAuditAttempt[];
+  /** Allowlisted chat target; never contains notification action credentials. */
+  attention?: PushNotificationAuditAttention;
 }
 export {
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS,

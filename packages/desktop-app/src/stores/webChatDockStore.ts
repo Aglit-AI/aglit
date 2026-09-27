@@ -425,7 +425,9 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         taskId: normalized.taskId || existing?.taskId || null,
         deviceId: normalized.deviceId || existing?.deviceId || null,
         workspaceId: normalized.workspaceId || existing?.workspaceId || null,
-        minimized: existing?.minimized ?? normalized.minimized,
+        // New attention always reopens a previously minimized chat. The event key
+        // and dismissal timestamp above prevent replay from resurrecting a close.
+        minimized: false,
       };
       const chats = mergeOpenedDockChat(state.chats, next);
       persistChats(chats);

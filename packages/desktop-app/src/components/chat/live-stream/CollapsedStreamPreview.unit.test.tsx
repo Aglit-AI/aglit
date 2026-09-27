@@ -325,6 +325,7 @@ describe('CollapsedStreamPreview', () => {
 
     expect(getByTestId('closed-stream-label').textContent).toBe('Closed');
     expect(getByTestId('closed-stream-label').className).toContain('text-slate-200/45');
+    expect(getByTestId('closed-stream-label').className).toContain('left-2 top-2');
     (container.querySelector('.stream-preview-card') as HTMLElement).click();
     expect(onExpand).toHaveBeenCalledTimes(1);
     await cleanup();

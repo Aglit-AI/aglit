@@ -4,9 +4,18 @@ import path from 'node:path';
 const appSource = fs.readFileSync(path.resolve(__dirname, './App.tsx'), 'utf8');
 
 describe('scoped remote app authentication gate', () => {
-  it('renders the login dialog on the hosted login entry instead of redirecting to itself', () => {
-    expect(appSource).toContain('const isHostedLoginEntry =');
-    expect(appSource).toContain('!isHostedLoginEntry &&');
+  it('sends hosted login entries to the homepage without rendering a competing dialog', () => {
+    expect(appSource).toContain('window.location.replace(buildRemoteWorkspaceHomepageLoginUrl(window.location.href))');
+    expect(appSource).not.toContain('!isHostedLoginEntry &&');
+    expect(appSource).toContain('remote.showLoginDialog && !shouldRedirectBrowserHostedRemoteLogin');
+  });
+
+  it('hands explicit login entries off before employee bootstrap, including signed-in visitors', () => {
+    const appEntry = appSource.slice(appSource.indexOf('export default function App('), appSource.indexOf('function RemoteScopedApp()'));
+    expect(appEntry).toContain("new URLSearchParams(window.location.search).get('login') === '1'");
+    expect(appEntry.indexOf('return <HostedLoginHandoff />')).toBeLessThan(appEntry.indexOf('return <RemoteScopedApp />'));
+    expect(appEntry).not.toContain('useRemoteAppBootstrap');
+    expect(appEntry).toContain('aria-label="Opening login"');
   });
 
   it('does not mount the application shell while remote authentication is unresolved', () => {
@@ -30,7 +39,7 @@ describe('scoped remote app authentication gate', () => {
 
   it('only reaches the normal scoped shell after authentication', () => {
     const unauthenticatedGate = appSource.indexOf("if (remote.status !== 'authenticated') {");
-    const authenticatedShell = appSource.indexOf('return <AppShell remoteScoped={true} />;');
+    const authenticatedShell = appSource.indexOf('<AppShell remoteScoped={true} />');
 
     expect(unauthenticatedGate).toBeGreaterThanOrEqual(0);
     expect(authenticatedShell).toBeGreaterThan(unauthenticatedGate);

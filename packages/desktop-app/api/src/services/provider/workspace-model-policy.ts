@@ -12,8 +12,8 @@ export const resolveWorkspaceModelPolicy = (
   model: string;
   reasoningEffort: 'low' | 'medium' | 'high' | 'xhigh';
 } => ({
-  model: DEFAULT_WORKSPACE_MODEL,
-  reasoningEffort: 'medium',
+  model: orgRole === 'manager' ? 'gpt-6-sol' : DEFAULT_WORKSPACE_MODEL,
+  reasoningEffort: orgRole === 'manager' ? 'high' : 'medium',
   ...config?.defaults,
   ...(orgRole === 'manager' ? config?.roleDefaults?.manager : config?.roleDefaults?.ic),
   ...agentPolicy,

@@ -933,7 +933,7 @@ components:
 
     ChatAttentionData:
       type: object
-      description: Backend notification metadata delivered through the authenticated session stream independently of browser push permission. Consolidated middleware authorizes the authenticated viewer against current session ownership and explicitly shared task recipients, in addition to device/workspace scope. Live and replayed copies also enforce the original internal notification audience, which is never exposed to browser clients. Transport copies retain eventId and createdAt; clients deduplicate by eventId and honor explicit-close watermarks. The open_window attention kind is an explicit transient navigation request for an existing task chat; it is not sent as push or persisted for reconnect replay. Contains no notification action credentials; actions use the authorized chat runtime.
+      description: Backend notification metadata delivered through the authenticated session stream independently of browser push permission. Consolidated middleware authorizes the authenticated viewer against current session ownership and explicitly shared task recipients, in addition to device/workspace scope. Live and replayed copies also enforce the original internal notification audience, which is never exposed to browser clients. Transport copies retain eventId and createdAt; clients deduplicate by eventId and honor explicit-close watermarks. Task-created open_window attention is persisted for cross-device delivery once its chat session exists. Contains no notification action credentials; actions use the authorized chat runtime.
       required:
         [
           eventId,
@@ -956,7 +956,7 @@ components:
         notificationType:
           type: string
           enum:
-            [task_updated, session_completed, task_clarification_required, tool_approval_required]
+            [task_created, task_updated, session_completed, task_clarification_required, tool_approval_required]
         attentionKind:
           type: string
           enum: [speak, reply, clarification, approval, open_window]

@@ -27,7 +27,8 @@ export const replacePersistentDesktopCapture = async (
 };
 
 export const isRetryablePersistentDesktopCaptureError = (error: unknown): boolean =>
-  !(error instanceof DOMException && NON_RETRYABLE_CAPTURE_ERROR_NAMES.has(error.name));
+  !(error && typeof error === 'object' && 'name' in error &&
+    typeof error.name === 'string' && NON_RETRYABLE_CAPTURE_ERROR_NAMES.has(error.name));
 
 export const capturePersistentDesktopWithRetry = async <T>(
   capture: () => Promise<T>,

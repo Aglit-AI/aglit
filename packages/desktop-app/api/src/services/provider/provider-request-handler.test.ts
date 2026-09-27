@@ -31,6 +31,7 @@ import {
   getTransientProviderRetryDelayMs,
   getTransientProviderRetryDirective,
   handleSuccessfulAuditedReplyToolEvent,
+  finalizeDurableTaskProviderFailure,
   isAglitNonRetriableProviderError,
   isMajorProviderOutageStatus,
   isSelectedModelAtCapacityError,
@@ -208,6 +209,101 @@ describe('resolveDurableAttachExpectedProviderPid', () => {
         attachedProviderPidForThisInvocation: null,
       })
     ).toBeNull();
+  });
+});
+
+describe('durable task provider failure finalization', () => {
+  it('marks the owned durable run and persisted task run failed', async () => {
+    const finishedAt = Date.now();
+    const durableRun = {
+      id: 'run-auth-failure',
+      taskId: 'task-auth-failure',
+      sessionId: 'session-auth-failure',
+      ownerId: 'owner-auth-failure',
+      state: 'running',
+      startedAt: finishedAt - 1_000,
+    } as any;
+    const durableRuntime = {
+      get: jest.fn().mockResolvedValue(durableRun),
+      finish: jest.fn().mockResolvedValue({
+        changed: true,
+        run: { ...durableRun, state: 'failed', finishedAt },
+      }),
+    };
+    const taskService = {
+      getTaskRun: jest.fn().mockResolvedValue({
+        id: durableRun.id,
+        taskId: durableRun.taskId,
+        status: 'running',
+        startedAt: new Date(durableRun.startedAt).toISOString(),
+      }),
+      recordTaskRun: jest.fn().mockResolvedValue({}),
+    };
+
+    await expect(
+      finalizeDurableTaskProviderFailure({
+        identity: {
+          taskId: durableRun.taskId,
+          runId: durableRun.id,
+          ownerId: durableRun.ownerId,
+        },
+        sessionId: durableRun.sessionId,
+        failureMessage: '401 Unauthorized: Missing authentication',
+        durableRuntime: durableRuntime as any,
+        taskService: taskService as any,
+      })
+    ).resolves.toBe(true);
+
+    expect(durableRuntime.finish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: durableRun.id,
+        ownerId: durableRun.ownerId,
+        state: 'failed',
+      })
+    );
+    expect(taskService.recordTaskRun).toHaveBeenCalledWith(
+      durableRun.taskId,
+      expect.objectContaining({
+        id: durableRun.id,
+        status: 'failed',
+        chatSessionId: durableRun.sessionId,
+        errorDetails: '401 Unauthorized: Missing authentication',
+      })
+    );
+  });
+
+  it('does not mutate a run owned by another invocation', async () => {
+    const durableRuntime = {
+      get: jest.fn().mockResolvedValue({
+        id: 'run-other-owner',
+        taskId: 'task-other-owner',
+        sessionId: 'session-other-owner',
+        ownerId: 'new-owner',
+        state: 'running',
+      }),
+      finish: jest.fn(),
+    };
+    const taskService = {
+      getTaskRun: jest.fn(),
+      recordTaskRun: jest.fn(),
+    };
+
+    await expect(
+      finalizeDurableTaskProviderFailure({
+        identity: {
+          taskId: 'task-other-owner',
+          runId: 'run-other-owner',
+          ownerId: 'stale-owner',
+        },
+        sessionId: 'session-other-owner',
+        failureMessage: 'provider failed',
+        durableRuntime: durableRuntime as any,
+        taskService: taskService as any,
+      })
+    ).resolves.toBe(false);
+
+    expect(durableRuntime.finish).not.toHaveBeenCalled();
+    expect(taskService.recordTaskRun).not.toHaveBeenCalled();
   });
 });
 

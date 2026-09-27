@@ -269,6 +269,50 @@ describe('createPushNotificationManagementWorker', () => {
     expect(JSON.stringify(body)).not.toContain('secret-device-token');
   });
 
+  it('keeps an allowlisted chat target for its authorized recipient without push devices', async () => {
+    const app = createTestApp();
+    const sent = await app.request(
+      '/me/push/send',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payload: {
+            type: 'task_created',
+            title: 'Brian created task DEMO-10',
+            body: 'Arkansas portal QA',
+            data: {
+              eventId: 'event-1',
+              agentId: 'brian-agent',
+              sessionId: 'brian-session',
+              deviceId: 'brian-device',
+              workspaceId: 'demo-workspace',
+              taskId: 'task-10',
+              actionCredential: 'must-not-leak',
+            },
+          },
+        }),
+      },
+      env
+    );
+    expect(sent.status).toBe(200);
+
+    const response = await app.request('/me/push/notifications', {}, env);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      notifications: Array<{ attention?: Record<string, string> }>;
+    };
+    expect(body.notifications[0].attention).toEqual({
+      eventId: 'event-1',
+      agentId: 'brian-agent',
+      sessionId: 'brian-session',
+      deviceId: 'brian-device',
+      workspaceId: 'demo-workspace',
+      taskId: 'task-10',
+    });
+    expect(JSON.stringify(body.notifications[0])).not.toContain('must-not-leak');
+  });
+
   it('denies unauthenticated notification audit reads before accessing records', async () => {
     const app = createTestApp(undefined, async c => c.json({ success: false }, 401));
     const listSpy = jest.spyOn(env.PUSH_DEVICES, 'list');

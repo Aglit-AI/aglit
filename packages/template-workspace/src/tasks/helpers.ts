@@ -17,7 +17,6 @@ interface CreateOnDemandCreateChatTaskInput {
   agentId: string;
   message: string;
   categories?: string[];
-  openWindowedChat?: boolean;
   autoApproveTools?: boolean;
   chatArguments?: ChatSendMessageOverrides;
 }
@@ -54,7 +53,6 @@ export function createOnDemandCreateChatTask(
             arguments: chatArguments,
             metadata: {
               [TASK_EXECUTION_METADATA_KEY]: {
-                openWindowedChat: input.openWindowedChat ?? true,
                 autoApproveTools: input.autoApproveTools ?? false,
               },
             },

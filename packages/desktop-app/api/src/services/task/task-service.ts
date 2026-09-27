@@ -22,7 +22,11 @@ import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service
 import { resolveSessionPath } from '../chat/session-path-resolver';
 import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
 import { adoptEmployeeTaskSessionTicket } from '../devices/employee-task-session-ticket';
-import { getManagedResourcesSnapshot, isManagedTaskId } from '../workspace/workspace-service';
+import {
+  getManagedResourcesSnapshot,
+  getManagedWorkspaceTeamTicketPrefix,
+  isManagedTaskId,
+} from '../workspace/workspace-service';
 import { isTaskAccessibleForWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import {
   buildDelegatedRepairMonitorSnapshot,
@@ -44,7 +48,6 @@ const TOOL_IDS = {
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
 const TASK_LIFECYCLE_METADATA_KEY = 'taskLifecycle';
 type TaskExecutionMetadata = {
-  openWindowedChat: boolean;
   autoApproveTools: boolean;
 };
 type TaskLifecycleMetadata = {
@@ -52,7 +55,6 @@ type TaskLifecycleMetadata = {
   expiresAt?: string;
 };
 const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
-  openWindowedChat: false,
   autoApproveTools: true,
 };
 const DEFAULT_TASK_LIFECYCLE_METADATA: TaskLifecycleMetadata = {
@@ -954,10 +956,6 @@ function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
 
   const candidate = value as Partial<TaskExecutionMetadata>;
   return {
-    openWindowedChat:
-      typeof candidate['openWindowedChat'] === 'boolean'
-        ? candidate['openWindowedChat']
-        : DEFAULT_TASK_EXECUTION_METADATA.openWindowedChat,
     autoApproveTools:
       typeof candidate['autoApproveTools'] === 'boolean'
         ? candidate['autoApproveTools']
@@ -1383,10 +1381,21 @@ export class TaskService {
   }
 
   private async resolveConfiguredWorkspaceTicketPrefix(
-    workspaceId: string | undefined
+    workspaceId: string | undefined,
+    agentId?: string
   ): Promise<string | null> {
     const workspaceKey = normalizeWorkspaceCounterKey(workspaceId);
     if (workspaceKey !== 'default') {
+      const teamPrefix = normalizeWorkspaceTicketPrefix(
+        (await getManagedWorkspaceTeamTicketPrefix(this.storageManager, {
+          workspaceId: workspaceKey,
+          agentId,
+          ...(!agentId && process.env.AGLIT_MANAGED_DEVICE_ID
+            ? { deviceId: process.env.AGLIT_MANAGED_DEVICE_ID }
+            : {}),
+        })) ?? undefined
+      );
+      if (teamPrefix) return teamPrefix;
       const snapshot = await getManagedResourcesSnapshot(this.storageManager);
       const reference = snapshot.references.find(
         entry => normalizeWorkspaceCounterKey(entry.id) === workspaceKey
@@ -1402,14 +1411,20 @@ export class TaskService {
     return null;
   }
 
-  private async resolveWorkspaceTicketPrefix(workspaceId: string | undefined): Promise<string> {
-    const configuredPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(workspaceId);
+  private async resolveWorkspaceTicketPrefix(
+    workspaceId: string | undefined,
+    agentId?: string
+  ): Promise<string> {
+    const configuredPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(workspaceId, agentId);
     if (configuredPrefix) return configuredPrefix;
 
     return deriveWorkspaceTicketPrefix(workspaceId);
   }
 
-  private async getNextTicketNumber(workspaceId: string | undefined): Promise<number> {
+  private async getNextTicketNumber(
+    workspaceId: string | undefined,
+    agentId?: string
+  ): Promise<number> {
     return this.withTaskCounterLock(workspaceId, async () => {
       const counterKey = this.getTaskCounterKey(workspaceId);
       const counter = await this.storageManager.get<{ nextNumber?: number }>(
@@ -1418,7 +1433,7 @@ export class TaskService {
       );
       const storedNext = toPositiveInteger(counter?.nextNumber);
       const workspaceKey = normalizeWorkspaceCounterKey(workspaceId);
-      const ticketPrefix = await this.resolveWorkspaceTicketPrefix(workspaceId);
+      const ticketPrefix = await this.resolveWorkspaceTicketPrefix(workspaceId, agentId);
       const existingTasks = await this.listLocalTasks();
       const snapshot = await getManagedResourcesSnapshot(this.storageManager);
       const taskPool = [...existingTasks, ...snapshot.tasks.map(entry => entry.task)];
@@ -1455,17 +1470,25 @@ export class TaskService {
     const resolvedExistingTicketNumber = existingTicketNumber ?? derivedExistingTicketNumber;
     const workspaceId =
       toTrimmedString(options?.workspaceId) ?? getTaskWorkspaceId(task) ?? undefined;
+    const taskAgentId = getTaskDefinitionAgentId(task);
 
     if (existingTicketId && resolvedExistingTicketNumber) {
       if (workspaceId) {
-        const expectedPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(workspaceId);
+        const expectedPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(
+          workspaceId,
+          taskAgentId
+        );
         const existingPrefix = getTaskTicketPrefix(existingTicketId);
-        // Public task IDs are immutable once assigned. Workspace metadata can arrive late or
-        // change while a task is alive; changing a valid TASK-/AGLE-/AGLI-style ticket here
-        // makes the same task appear under a different identity across refreshes. Only repair
-        // legacy malformed labels that were never valid public task IDs.
-        if (expectedPrefix && !existingPrefix) {
-          const ticketNumber = await this.getNextTicketNumber(workspaceId);
+        // A team namespace correction preserves the numeric ticket when free and keeps the
+        // previous label as an alias. This is scoped to code-owned employee assignments.
+        if (expectedPrefix && expectedPrefix !== existingPrefix) {
+          const candidateTicketId = `${expectedPrefix}-${resolvedExistingTicketNumber}`;
+          const alreadyClaimed = (await this.listLocalTasks()).some(
+            candidate => candidate.id !== task.id && getTaskTicketId(candidate) === candidateTicketId
+          );
+          const ticketNumber = alreadyClaimed
+            ? await this.getNextTicketNumber(workspaceId, taskAgentId)
+            : resolvedExistingTicketNumber;
           const previousTicketIds = Array.isArray(record.previousTicketIds)
             ? record.previousTicketIds.filter(
                 (value): value is string => typeof value === 'string' && value.trim().length > 0
@@ -1489,8 +1512,8 @@ export class TaskService {
     }
 
     const ticketNumber =
-      resolvedExistingTicketNumber ?? (await this.getNextTicketNumber(workspaceId));
-    const prefix = await this.resolveWorkspaceTicketPrefix(workspaceId);
+      resolvedExistingTicketNumber ?? (await this.getNextTicketNumber(workspaceId, taskAgentId));
+    const prefix = await this.resolveWorkspaceTicketPrefix(workspaceId, taskAgentId);
     const ticketId =
       existingTicketId && resolvedExistingTicketNumber
         ? existingTicketId

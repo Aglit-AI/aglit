@@ -1184,6 +1184,7 @@ set -e
 mkdir -p "$HOME/.aglit-ai"
 env_file="$HOME/.aglit-ai/codex-proxy-managed.env"
 rollback_dir="$(mktemp -d "$HOME/.aglit-ai/codex-proxy-rollback.XXXXXX")"
+signer_restart_allowed=0
 rollback_signer() {
   for name in codex-proxy.env codex-proxy-secrets.env codex-proxy-managed.env; do
     if [ -f "$rollback_dir/$name" ]; then
@@ -1192,7 +1193,9 @@ rollback_signer() {
       rm -f "$HOME/.aglit-ai/$name"
     fi
   done
-  launchctl kickstart -k "gui/$(id -u)/ai.aglit.codex-signed-proxy" >/dev/null 2>&1 || true
+  if [ "$signer_restart_allowed" = 1 ]; then
+    launchctl kickstart -k "gui/$(id -u)/ai.aglit.codex-signed-proxy" >/dev/null 2>&1 || true
+  fi
 }
 finish_install() {
   status=$?
@@ -1213,6 +1216,24 @@ chmod 600 "$env_file"
 MODEL_WORKER_BASE_URL="$(sed -n 's/^MODEL_WORKER_BASE_URL=//p' "$env_file")" AGLIT_CODEX_SIGNED_PROXY_ENV_FILE="$env_file" "$HOME/.aglit-ai/codex-proxy-setup/scripts/install/install-codex-proxy-wrapper.sh"
 headers_file="$(mktemp "$HOME/.aglit-ai/model-gateway-preflight.XXXXXX")"
 model_gateway_preflight() {
+  # An old loaded signer may fabricate a successful local preflight even after
+  # its on-disk executable/config have been replaced. Require the live contract.
+  curl --fail --silent --show-error --max-time 5 --output "$headers_file" \
+    http://127.0.0.1:49281/health || return 1
+  /usr/bin/python3 - "$headers_file" "$HOME/.aglit-ai/bin/aglit-codex-signed-proxy" "$env_file" <<'AGLIT_SIGNER_HEALTH_PY' || return 1
+import hashlib, json, sys
+with open(sys.argv[1]) as handle:
+    health = json.load(handle)
+with open(sys.argv[2], 'rb') as handle:
+    expected_hash = hashlib.sha256(handle.read()).hexdigest()
+with open(sys.argv[3]) as handle:
+    config = dict(line.strip().split('=', 1) for line in handle if '=' in line)
+if (health.get('authenticatedPreflightVersion') != 1
+        or health.get('authMode') != 'managed-device'
+        or health.get('deviceId') != config.get('AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID')
+        or health.get('loadedSourceSha256') != expected_hash):
+    raise SystemExit(1)
+AGLIT_SIGNER_HEALTH_PY
   status="$(curl --silent --show-error --output /dev/null --dump-header "$headers_file" \
     --connect-timeout 5 --max-time 20 --request POST --header 'content-type: application/json' \
     --data '{}' --write-out '%{http_code}' \
@@ -1220,6 +1241,18 @@ model_gateway_preflight() {
   [ "$status" = "204" ] && grep -Eiq '^x-aglit-model-gateway-preflight:[[:space:]]*ready[[:space:]]*$' "$headers_file"
 }
 if ! model_gateway_preflight; then
+  # Never restart active inference just to replace stale bytes. Failure here
+  # restores staged config without restarting the still-serving process.
+  curl --fail --silent --show-error --max-time 5 --output "$headers_file" \
+    http://127.0.0.1:49281/health
+  /usr/bin/python3 - "$headers_file" <<'AGLIT_SIGNER_IDLE_PY'
+import json, sys
+with open(sys.argv[1]) as handle:
+    health = json.load(handle)
+if health.get('upstreamActiveStreams') != 0 or health.get('upstreamQueuedRequests') != 0:
+    raise SystemExit('Signer update requires drained requests; refusing stale deployment success.')
+AGLIT_SIGNER_IDLE_PY
+  signer_restart_allowed=1
   # A loaded signer deliberately does not hot-reload authentication identity.
   # Restart only after the newly installed route fails, then retry once. This
   # preserves live streams on ordinary deploys while fixing worker->device mode

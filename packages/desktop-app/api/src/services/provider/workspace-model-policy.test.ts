@@ -3,6 +3,11 @@
 import { resolveWorkspaceModelPolicy } from './workspace-model-policy';
 
 describe('resolveWorkspaceModelPolicy', () => {
+  it('defaults managers to Sol high without changing individual contributors', () => {
+    expect(resolveWorkspaceModelPolicy(undefined, 'manager-agent', 'manager')).toMatchObject({
+      model: 'gpt-6-sol', reasoningEffort: 'high',
+    });
+  });
   it('never drops an unconfigured employee below medium reasoning', () => {
     expect(resolveWorkspaceModelPolicy(undefined, 'employee-agent')).toEqual({
       model: 'gpt-5.6-sol',

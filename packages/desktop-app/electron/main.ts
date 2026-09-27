@@ -1,4 +1,5 @@
 import { protectConsoleOutput } from '../shared/console-output';
+import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import { exec, execSync, spawn, spawnSync } from 'child_process';
 import { getLocalSdkAuthorizationHeaders } from '../api/src/services/sdk/local-sdk-authorization';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
@@ -1979,7 +1980,7 @@ const resolveDesktopCaptureSourceForStream = async (params: {
       budgetMs: number
     ): Promise<Electron.DesktopCapturerSource[]> =>
       await withTimeout(
-        electronDesktopCapturer.getSources(options),
+        queryDesktopCaptureSources(options, budgetMs),
         'desktopCapturer.getSources',
         budgetMs
       );
@@ -2627,27 +2628,19 @@ const resolveDesktopDisplayMediaSource = async (
   );
 };
 
+const queryDesktopCaptureSources = createDesktopCaptureSourceQuery<
+  Electron.SourcesOptions,
+  Electron.DesktopCapturerSource[]
+>(
+  (options: Electron.SourcesOptions) => electronDesktopCapturer!.getSources(options),
+  () => process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'
+);
+
 const getDesktopCaptureSourcesForDisplayMediaHandler = async (
   options: Electron.SourcesOptions,
   timeoutMs = 12000
 ): Promise<Electron.DesktopCapturerSource[]> => {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    return await Promise.race([
-      electronDesktopCapturer!.getSources(options),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`desktopCapturer.getSources timed out after ${timeoutMs}ms`)),
-          timeoutMs
-        );
-        timer.unref?.();
-      }),
-    ]);
-  } finally {
-    if (timer) {
-      clearTimeout(timer);
-    }
-  }
+  return queryDesktopCaptureSources(options, timeoutMs);
 };
 
 const configureDesktopDisplayMediaRequestHandler = (): void => {

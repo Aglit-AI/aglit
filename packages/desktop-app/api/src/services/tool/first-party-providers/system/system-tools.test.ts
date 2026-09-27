@@ -1654,6 +1654,7 @@ describe('SystemToolsProvider approval gating', () => {
       expect(releaseProviderInvocations).toHaveBeenCalledTimes(1);
       expect(releaseProviderInvocations).toHaveBeenCalledWith(sessionId, {
         reason: 'respond_to_user completed',
+        disposition: 'completed',
       });
     } finally {
       userDataSpy.mockRestore();

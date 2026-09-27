@@ -128,6 +128,7 @@ export const useChatInputQueue = (runtime: any) => {
   const {
     resolvedAgent,
     agentId,
+    deviceId,
     currentSession,
     resolvedApiAgent,
     sessionId,
@@ -399,7 +400,7 @@ export const useChatInputQueue = (runtime: any) => {
           response = await runtimeAPI.executeTool<ToolExecutionResponse<ToolCallResult>>(
             request,
             activeAgentId ?? undefined,
-            null,
+            deviceId ?? null,
             {
               sessionId: activeSessionId,
               remoteTunnelRetryLimit: 0,
@@ -498,6 +499,7 @@ export const useChatInputQueue = (runtime: any) => {
     },
     [
       agentId,
+      deviceId,
       appendMessageToSessionEvents,
       currentSession,
       info,

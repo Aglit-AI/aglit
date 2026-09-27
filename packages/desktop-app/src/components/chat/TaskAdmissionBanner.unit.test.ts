@@ -9,6 +9,18 @@ describe('resolveTaskAdmissionBannerState', () => {
     blockedForResource: false,
   };
 
+  it('hides the legacy completion release reason even when admission still says paused', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        executionStatus: 'paused',
+        taskStatus: 'active',
+        taskPaused: true,
+        pauseReason: 'respond_to_user completed',
+      })
+    ).toEqual({ visible: false, title: '' });
+  });
+
   it('shows interrupted work as paused', () => {
     expect(
       resolveTaskAdmissionBannerState({

@@ -16,6 +16,7 @@ export class ProviderInvocationHttpError extends Error {
 
 interface ProviderInvocationStreamOptions {
   agentId: string;
+  deviceId?: string | null;
   body: {
     query: string;
     agentId?: string;
@@ -58,7 +59,7 @@ function generateStreamId(prefix: string = 'stream'): string {
 export async function streamProviderInvocation(
   options: ProviderInvocationStreamOptions
 ): Promise<void> {
-  const { agentId, body, onEvent, onStart, signal } = options;
+  const { agentId, deviceId, body, onEvent, onStart, signal } = options;
 
   const notifyStart = (id: string) => {
     try {
@@ -161,7 +162,10 @@ export async function streamProviderInvocation(
     let response: Response;
 
     if (isRemoteSessionContext) {
-      response = await runtimeAPI.fetchRaw('POST', '/chats/stream', requestBody, {
+      const streamPath = deviceId?.trim()
+        ? `/chats/stream?deviceId=${encodeURIComponent(deviceId.trim())}`
+        : '/chats/stream';
+      response = await runtimeAPI.fetchRaw('POST', streamPath, requestBody, {
         sessionId: body.sessionId,
         headers: { Accept: 'text/event-stream' },
         signal: controller.signal,

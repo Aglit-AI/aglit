@@ -1422,6 +1422,32 @@ describe('PushNotificationService todo completed notifications', () => {
     expect(restartedSend).not.toHaveBeenCalled();
   });
 
+  it('notifies again when a task-created record gains its chat session', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-task-chat-ready-'));
+    const service = new PushNotificationService(createMockStorageManager(userDataRoot) as any);
+    const sendToUser = jest.fn<SendToUserMock>(async () => [
+      { deviceId: 'device-1', success: true, timestamp: new Date().toISOString() },
+    ]);
+    (service as any).sendToUser = sendToUser;
+    const common = {
+      taskName: 'Verify portal',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      allowedNotificationRecipientEmails: ['owner@aglit.ai'],
+    };
+
+    await service.sendTaskCreatedNotification('access-token', 'employee-agent', 'task-1', common);
+    await service.sendTaskCreatedNotification('access-token', 'employee-agent', 'task-1', {
+      ...common,
+      sessionId: 'session-1',
+    });
+
+    expect(sendToUser).toHaveBeenCalledTimes(2);
+    expect(sendToUser.mock.calls[1]?.[1]).toMatchObject({
+      data: { sessionId: 'session-1' },
+    });
+  });
+
   it('allows a task-created retry after delivery fails', async () => {
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-task-created-retry-'));
     const service = new PushNotificationService(createMockStorageManager(userDataRoot) as any);

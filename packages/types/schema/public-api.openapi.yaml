@@ -1459,6 +1459,31 @@ paths:
                                 type: string
                               error:
                                 type: string
+                        attention:
+                          type: object
+                          description: Allowlisted chat target for authenticated in-app attention; excludes notification action credentials.
+                          required: [agentId, sessionId, deviceId, workspaceId]
+                          properties:
+                            eventId:
+                              type: string
+                            agentId:
+                              type: string
+                            sessionId:
+                              type: string
+                            deviceId:
+                              type: string
+                            workspaceId:
+                              type: string
+                            taskId:
+                              type: string
+                            taskName:
+                              type: string
+                            ticketId:
+                              type: string
+                            agentName:
+                              type: string
+                            attentionKind:
+                              type: string
         '401':
           description: Authentication required
           content:

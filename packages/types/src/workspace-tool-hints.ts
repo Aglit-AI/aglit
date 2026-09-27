@@ -12,4 +12,6 @@ export type WorkspaceEmployeeTeam = {
   name: string;
   managerDeviceId: string;
   icDeviceIds: string[];
+  /** Public task ticket namespace for this team within a shared workspace. */
+  taskIdPrefix?: string;
 };

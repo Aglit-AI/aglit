@@ -7,6 +7,7 @@ import {
   AGLIT_ENGINEER_AGENTS,
   AGLIT_BASE_AGENT_ID,
 } from './agents/aglit-agle-agent';
+import { DEMO_TEAM_ACCOUNTING_TASKS } from './tasks/demo-team-accounting-tasks';
 
 /**
  * Static Aglit workspace identity.
@@ -42,12 +43,14 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       {
         id: 'aglit-squad',
         name: 'Aglit Squad',
+        taskIdPrefix: 'AGLE',
         managerDeviceId: '17c125cde5b5f413',
         icDeviceIds: ['6274c588cc041450', '9ebc83c5d85d7b0e', 'ecc0ab8810cb1ebf'],
       },
       {
         id: 'demo-team',
         name: 'Support & Demo Squad',
+        taskIdPrefix: 'DEMO',
         managerDeviceId: '6ff440cb793a8849',
         icDeviceIds: ['591197d57223499c', '7ff0961a4b103a28'],
       },
@@ -57,6 +60,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       'employee-ecc0ab8810cb1ebf',
       'employee-6ff440cb793a8849',
       'employee-591197d57223499c',
+      'employee-7ff0961a4b103a28',
       'employee-9ebc83c5d85d7b0e',
       'employee-17c125cde5b5f413',
     ],
@@ -95,6 +99,13 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
         additionalDeviceIds: [],
       },
       {
+        employeeId: 'employee-7ff0961a4b103a28',
+        managerEmployeeId: 'employee-6ff440cb793a8849',
+        agentId: 'aglit-iris-agent',
+        primaryLaptopDeviceId: '7ff0961a4b103a28',
+        additionalDeviceIds: [],
+      },
+      {
         employeeId: 'employee-9ebc83c5d85d7b0e',
         managerEmployeeId: 'employee-17c125cde5b5f413',
         agentId: 'aglit-miki-agent',
@@ -103,7 +114,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       },
     ],
     agents: [AGLIT_MIKE_AGENT, AGLIT_MILLY_AGENT, AGLIT_AGLE_AGENT, ...AGLIT_ENGINEER_AGENTS],
-    tasks: [],
+    tasks: DEMO_TEAM_ACCOUNTING_TASKS,
     customTools: [],
     widgets: [],
     browserProfiles: [],

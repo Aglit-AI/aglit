@@ -92,4 +92,8 @@ describe('persistent desktop publisher capture retry', () => {
     ).rejects.toBe(error);
     expect(capture).toHaveBeenCalledTimes(2);
   });
+
+  it('does not retry permission errors serialized across Electron IPC', () => {
+    expect(isRetryablePersistentDesktopCaptureError({ name: 'NotAllowedError', message: 'Screen Recording permission required' })).toBe(false);
+  });
 });

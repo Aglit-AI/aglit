@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 
 import { useWebChatDockStore } from '../stores/webChatDockStore';
+import { usePageStore } from '../stores/pageStore';
+import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 
 const ATTENTION_EVENT_NAME = 'aglit:task-notification';
 const MAX_EVENT_AGE_MS = 10 * 60 * 1000;
@@ -71,6 +73,7 @@ const buildEventKey = (
       readString(data.workspaceId),
       readString(data.taskRunId),
       readString(data.sessionId),
+      String(occurredAt),
     ].join(':');
   }
   return [
@@ -90,8 +93,6 @@ export function useWebChatAttentionNotifications(options: {
 }): void {
   useEffect(() => {
     if (!options.enabled || typeof window === 'undefined') return;
-
-    const expectedWorkspaceId = options.workspaceId?.trim() || '';
 
     const handleAttentionNotification = (event: Event) => {
       const notification = (event as CustomEvent<unknown>).detail as
@@ -118,18 +119,9 @@ export function useWebChatAttentionNotifications(options: {
         });
         return;
       }
-      if (expectedWorkspaceId && workspaceId !== expectedWorkspaceId) {
-        console.info('[WebChatAttention] Ignored notification outside the active scope', {
-          notificationType,
-          sessionId,
-          deviceId,
-          workspaceId,
-        });
-        return;
-      }
       // Authenticated push/SSE delivery determines the audience. The selected
-      // employee is a view filter, not the owner of the user's shared chat dock.
-      // Preserve the event's explicit device scope when opening another employee.
+      // employee and workspace are view filters, not the owner of the user's
+      // shared chat dock. Preserve the event's explicit scope when navigating.
 
       const receivedAt = Date.now();
       const parsedOccurredAt = Date.parse(
@@ -169,13 +161,22 @@ export function useWebChatAttentionNotifications(options: {
           deviceId: deviceId || null,
           hasExplicitTitle: false,
           returnView: taskId ? 'tasks' : 'new-chat',
-          minimized: attentionKind === 'task',
+          minimized: false,
         },
         {
           eventKey: buildEventKey(notification, data, occurredAt),
           occurredAt,
         }
       );
+      if (outcome === 'opened') {
+        navigateToRemoteScopedChatSession(sessionId, {
+          agentId,
+          deviceId,
+          workspaceId,
+          mode: 'text',
+        });
+        usePageStore.getState().setCurrentView('new-chat');
+      }
       console.info('[WebChatAttention] Processed notification for the chat dock', {
         notificationType,
         attentionKind,

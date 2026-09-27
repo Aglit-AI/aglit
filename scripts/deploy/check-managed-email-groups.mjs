@@ -33,7 +33,6 @@ const ENTERPRISE_WORKSPACES_DIR = path.join(
   'workspaces'
 );
 
-const DEFAULT_REQUIRED_MEMBER = 'allen@aglit.ai';
 const DEFAULT_EMAIL_DOMAIN = 'aglit.ai';
 const REQUIRED_SETTINGS_SCOPE = 'https://www.googleapis.com/auth/apps.groups.settings';
 const REQUIRED_DIRECTORY_SCOPES = [
@@ -63,7 +62,7 @@ const strictAuth = hasFlag('--strict-auth') || process.env.AGLIT_MANAGED_EMAIL_G
 const requiredMember = (
   getArgValue('--required-member') ||
   process.env.AGLIT_MANAGED_EMAIL_GROUP_REQUIRED_MEMBER ||
-  DEFAULT_REQUIRED_MEMBER
+  ''
 )
   .trim()
   .toLowerCase();
@@ -266,8 +265,16 @@ function collectExpectedGroups() {
 
   for (const device of devices) {
     for (const workspace of device.workspaces || []) {
-      const manifest =
-        manifests.get(workspace.workspaceId) ||
+      const manifest = device.deviceName && workspace.companyId === 'aglit.ai'
+        ? {
+            workspaceId: workspace.workspaceId,
+            slug: workspace.slug,
+            companyId: workspace.companyId,
+            companyName: workspace.companyName,
+            primaryAssistantName: device.deviceName,
+            source: path.relative(REPO_ROOT, MANAGED_DEVICE_REGISTRY_PATH),
+          }
+        : manifests.get(workspace.workspaceId) ||
         (workspace.primaryAssistantName
           ? {
               workspaceId: workspace.workspaceId,
@@ -288,13 +295,14 @@ function collectExpectedGroups() {
         });
         continue;
       }
-      if (manifest.companyId === 'aglit.ai' && manifest.primaryAssistantName === 'Lucas') {
+      const groupMember = requiredMember || device.emailTaskTriggers.forwardingMailbox?.trim().toLowerCase();
+      if (!groupMember) {
         skippedWorkspaces.push({
           deviceId: device.deviceId,
           deviceName: device.deviceName,
           workspaceId: workspace.workspaceId,
           slug: workspace.slug,
-          reason: 'internal Aglit workspace has no primary assistant email trigger',
+          reason: 'no forwarding mailbox configured',
         });
         continue;
       }
@@ -312,13 +320,16 @@ function collectExpectedGroups() {
       const email = `${localPart}@${emailDomain}`;
       const existing = groups.get(email) || {
         email,
-        requiredMember,
+        requiredMember: groupMember,
         primaryAssistantName: manifest.primaryAssistantName,
         companyId: manifest.companyId,
         companyName: manifest.companyName,
         source: manifest.source,
         devices: [],
       };
+      if (existing.requiredMember !== groupMember) {
+        throw new Error(`Conflicting forwarding mailboxes configured for ${email}`);
+      }
       existing.devices.push({
         deviceId: device.deviceId,
         deviceName: device.deviceName,

@@ -17,6 +17,70 @@ test.after(() => fs.rmSync(responsesCacheDir, { recursive: true, force: true }))
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const close = server => new Promise(resolve => server.close(resolve));
 
+test('preflight forwards signed requests and preserves upstream authentication failures', async () => {
+  let status = 401;
+  const received = [];
+  const upstream = http.createServer((req, res) => {
+    received.push({ path: req.url, signature: req.headers['x-aglit-request-signature'] });
+    req.resume();
+    res.writeHead(status, status === 204 ? { 'x-aglit-model-gateway-preflight': 'ready' } : {});
+    res.end(status === 204 ? undefined : 'Authentication denied');
+  });
+  await listen(upstream);
+  const proxyPort = await getFreePort();
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const keyPath = path.join(responsesCacheDir, 'preflight-test-key.pem');
+  fs.writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      TMPDIR: responsesCacheDir,
+      AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE: 'managed-device',
+      AGLIT_MANAGED_DEVICE_PRIVATE_KEY_PATH: keyPath,
+      AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID: 'preflight-test-device',
+      AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '0',
+      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+      MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const exited = new Promise(resolve => proxy.once('exit', resolve));
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Proxy startup timed out')), 5000);
+      proxy.once('error', error => { clearTimeout(timeout); reject(error); });
+      proxy.once('exit', code => { clearTimeout(timeout); reject(new Error(`Proxy exited: ${code}`)); });
+      proxy.stdout.on('data', data => {
+        if (data.toString().includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+    });
+    const health = await (await fetch(`http://127.0.0.1:${proxyPort}/health`)).json();
+    assert.equal(health.authenticatedPreflightVersion, 1);
+    assert.equal(health.loadedSourceSha256, createHash('sha256')
+      .update(fs.readFileSync('scripts/tools/aglit-codex-signed-proxy.js')).digest('hex'));
+    assert.equal(health.authMode, 'managed-device');
+    assert.equal(health.deviceId, 'preflight-test-device');
+    for (status of [401, 403, 204]) {
+      const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/preflight`, {
+        method: 'POST', body: '{}',
+      });
+      assert.equal(response.status, status);
+      assert.equal(response.headers.get('x-aglit-model-gateway-preflight'), status === 204 ? 'ready' : null);
+      await response.text();
+    }
+    assert.equal(received.length, 3);
+    assert.ok(received.every(request => request.path === '/v1/preflight' && request.signature));
+  } finally {
+    proxy.kill('SIGTERM');
+    await exited;
+    await close(upstream);
+  }
+});
+
 async function getFreePort() {
   const server = http.createServer();
   await listen(server);

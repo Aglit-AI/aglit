@@ -23,16 +23,18 @@ export async function publishChatAttention(
   recipientEmails: readonly string[]
 ): Promise<ChatAttentionData | null> {
   const source = payload.data ?? {};
-  const attentionKind = source.attentionKind;
+  const attentionKind = payload.type === 'task_created' ? 'open_window' : source.attentionKind;
   if (
     attentionKind !== 'speak' &&
     attentionKind !== 'reply' &&
     attentionKind !== 'clarification' &&
-    attentionKind !== 'approval'
+    attentionKind !== 'approval' &&
+    attentionKind !== 'open_window'
   )
     return null;
   const notificationType = payload.type;
   if (
+    notificationType !== 'task_created' &&
     notificationType !== 'task_updated' &&
     notificationType !== 'session_completed' &&
     notificationType !== 'task_clarification_required' &&

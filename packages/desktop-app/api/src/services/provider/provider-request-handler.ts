@@ -273,6 +273,64 @@ import {
 const DEFAULT_PROVIDER_IDLE_TIMEOUT_MS = 90_000;
 const TASK_PROVIDER_IDLE_TIMEOUT_MS = 15 * 60_000;
 
+type DurableTaskProviderFailureIdentity = {
+  taskId: string;
+  runId: string;
+  ownerId: string;
+};
+
+export async function finalizeDurableTaskProviderFailure(options: {
+  identity: DurableTaskProviderFailureIdentity;
+  sessionId: string;
+  failureMessage: string;
+  durableRuntime: Pick<DurableTaskRuntimeStore, 'get' | 'finish'>;
+  taskService: Pick<TaskService, 'getTaskRun' | 'recordTaskRun'>;
+}): Promise<boolean> {
+  const { identity, sessionId, durableRuntime, taskService } = options;
+  const currentRun = await durableRuntime.get(identity.runId);
+  if (
+    currentRun?.id !== identity.runId ||
+    currentRun.taskId !== identity.taskId ||
+    currentRun.sessionId !== sessionId ||
+    currentRun.ownerId !== identity.ownerId ||
+    (currentRun.state !== 'starting' && currentRun.state !== 'running')
+  ) {
+    return false;
+  }
+
+  const failureMessage = options.failureMessage.trim() || 'Provider invocation failed';
+  const finished = await durableRuntime.finish({
+    runId: identity.runId,
+    ownerId: identity.ownerId,
+    state: 'failed',
+    eventType: 'run.failed',
+    eventKey: `${identity.runId}:provider-failed`,
+    payload: {
+      taskId: identity.taskId,
+      sessionId,
+      message: failureMessage,
+    },
+  });
+  if (!finished || finished.run.state !== 'failed') {
+    return false;
+  }
+
+  const existingRun = await taskService.getTaskRun(identity.taskId, identity.runId);
+  await taskService.recordTaskRun(identity.taskId, {
+    ...(existingRun ?? {}),
+    id: identity.runId,
+    status: 'failed',
+    chatSessionId: sessionId,
+    startedAt:
+      existingRun?.startedAt ??
+      (currentRun.startedAt ? new Date(currentRun.startedAt).toISOString() : undefined),
+    finishedAt: new Date(finished.run.finishedAt ?? Date.now()).toISOString(),
+    summary: `Task provider failed: ${failureMessage}`,
+    errorDetails: failureMessage,
+  });
+  return true;
+}
+
 export const shouldAbortQuietProviderInvocation = (options: {
   provider?: string | null;
   assistantOutputObserved?: boolean;
@@ -2506,6 +2564,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     }
 
     let queuedMessageFinalized = false;
+    let durableTaskProviderFailureFinalized = false;
+    let terminalProviderFailureObserved = false;
     let finalizeQueuedMessage: (status: 'completed' | 'failed') => Promise<void> = async () => {};
 
     try {
@@ -4046,6 +4106,47 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // todo-message records loses client identity/agent attribution and replays it as
         // a freshly timestamped message. Native process exit recovery owns this mailbox.
 
+        if (
+          status === 'failed' &&
+          terminalProviderFailureObserved &&
+          !durableTaskProviderFailureFinalized &&
+          sessionConfigTaskId &&
+          sessionConfigTaskRunId &&
+          sessionConfigTaskRunOwnerId &&
+          !wasSessionUserCancelled(actualSessionId)
+        ) {
+          durableTaskProviderFailureFinalized = true;
+          const failureMessage =
+            sanitizeProviderErrorDetail(
+              providerErrorDetailHint ?? 'Provider invocation failed after all configured routes'
+            ) ?? 'Provider invocation failed after all configured routes';
+          try {
+            const finalized = await finalizeDurableTaskProviderFailure({
+              identity: {
+                taskId: sessionConfigTaskId,
+                runId: sessionConfigTaskRunId,
+                ownerId: sessionConfigTaskRunOwnerId,
+              },
+              sessionId: actualSessionId,
+              failureMessage,
+              durableRuntime: container.resolve(DurableTaskRuntimeStore),
+              taskService: container.resolve(TaskService),
+            });
+            appendSessionProviderDebugLog(sessionPath, 'provider_durable_run_failed', {
+              taskId: sessionConfigTaskId,
+              runId: sessionConfigTaskRunId,
+              sessionId: actualSessionId,
+              finalized,
+              error: failureMessage,
+            });
+          } catch (error) {
+            console.warn(
+              '⚠️ [ProviderInvocationRouter] Failed to persist terminal durable provider failure:',
+              error
+            );
+          }
+        }
+
         // Always broadcast queue state and trigger processing of any pending queued messages
         verboseLog(
           `ðŸ”„ [ChatQueue] Broadcasting queue state and triggering queue processing for session ${actualSessionId}`
@@ -4218,6 +4319,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         sessionConfigTaskId = taskId;
         sessionConfigTaskRunId = runId;
         sessionConfigTaskRunOwnerId = ownerId;
+      } else if (isExplicitUserFollowUp && sessionConfigTaskId) {
+        // A composer submission is itself a request to continue this chat. Acquire
+        // the same durable lease as queue_message instead of starting an unowned
+        // provider while leaving the task paused behind a second Resume action.
+        const { TaskSchedulerService } = await import('../task/task-scheduler-service');
+        const identity = await container
+          .resolve(TaskSchedulerService)
+          .resumePausedTaskRunForSession(actualSessionId);
+        if (identity) {
+          sessionConfigTaskId = identity.taskId;
+          sessionConfigTaskRunId = identity.runId;
+          sessionConfigTaskRunOwnerId = identity.ownerId;
+        }
       }
 
       // A task-shaped session ID identifies task context only. Durable run ownership is accepted
@@ -7252,6 +7366,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   return;
                 }
 
+                terminalProviderFailureObserved = !success || Boolean(providerEventPayload);
                 aglitDeferredProviderEvent = null;
 
                 if (providerEventPayload) {
@@ -7561,6 +7676,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   }, 150);
                   return;
                 }
+                terminalProviderFailureObserved = true;
                 safeWrite({
                   type:
                     extractRetryableProviderHttpStatus(error.message) === 429
@@ -7631,6 +7747,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }, 150);
                 return;
               }
+              terminalProviderFailureObserved = true;
               safeWrite({
                 type:
                   extractRetryableProviderHttpStatus(
@@ -7684,6 +7801,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       });
     } catch (error) {
       console.error('âŒ [ProviderInvocationRouter] Handler error:', error);
+      terminalProviderFailureObserved = true;
 
       // Send error as SSE event
       if (!res.headersSent && !res.writableEnded) {

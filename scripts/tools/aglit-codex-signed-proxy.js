@@ -9,6 +9,9 @@ const https = require('https');
 const os = require('os');
 const path = require('path');
 const tls = require('tls');
+// Capture once: hashing the file at health-check time would disguise a stale
+// running process after deployment replaces its on-disk executable.
+const LOADED_SOURCE_SHA256 = createHash('sha256').update(fs.readFileSync(__filename)).digest('hex');
 
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 49281;
@@ -1240,6 +1243,10 @@ async function handleRequest(req, res, config, sharedTransport) {
     res.end(
       JSON.stringify({
         ok: true,
+        authenticatedPreflightVersion: 1,
+        loadedSourceSha256: LOADED_SOURCE_SHA256,
+        authMode: config.authMode,
+        deviceId: config.deviceId,
         targetBaseUrl: config.targetBaseUrl,
         workerId: config.workerId,
         upstreamProtocol: sharedTransport.http2Pools ? 'h2' : 'http/1.1',
@@ -1263,19 +1270,8 @@ async function handleRequest(req, res, config, sharedTransport) {
 
   const requestPath = req.url || '/';
   const method = req.method || 'GET';
-  if (
-    method === 'POST' &&
-    (requestPath === '/backend-api/codex/preflight' ||
-      requestPath.startsWith('/backend-api/codex/preflight?') ||
-      requestPath === '/api/models/v1/preflight' ||
-      requestPath.startsWith('/api/models/v1/preflight?') ||
-      requestPath === '/v1/preflight' ||
-      requestPath.startsWith('/v1/preflight?'))
-  ) {
-    res.writeHead(204, { 'x-aglit-model-gateway-preflight': 'ready' });
-    res.end();
-    return;
-  }
+  // Preflight must follow the same signed upstream path as inference. Only the
+  // authenticated gateway can report readiness; a listening local proxy cannot.
   const originalBody = await readBody(req);
   const body = forceResponsesStoreFalse(originalBody, requestPath, method);
   const upstreamRequestPath = rewriteResponsesRequestPathForUpstream(

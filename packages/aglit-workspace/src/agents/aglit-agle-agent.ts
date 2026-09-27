@@ -94,25 +94,28 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   extendedSystemPrompt: `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
 };
 
+const DEMO_EMPLOYEE_NAMES = new Set(['Brian', 'Iris']);
+
 /** Workers share engineering guidance; each retains an explicit employee agent identity. */
-export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Miki'].map(name => ({
-  ...AGLIT_AGLE_AGENT,
-  id: `aglit-${name.toLowerCase()}-agent`,
-  name,
-  shortDescription: 'Aglit software engineer',
-  description:
-    'Implements delegated product work in development sessions, recovers blockers, and returns pushed commits and verified proof to the manager. Hands deployment to Agle; no production access.',
-  extendedSystemPrompt:
-    name === 'Brian'
+export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Iris', 'Miki'].map(
+  name => ({
+    ...AGLIT_AGLE_AGENT,
+    id: `aglit-${name.toLowerCase()}-agent`,
+    name,
+    shortDescription: 'Aglit software engineer',
+    description:
+      'Implements delegated product work in development sessions, recovers blockers, and returns pushed commits and verified proof to the manager. Hands deployment to Agle; no production access.',
+    extendedSystemPrompt: DEMO_EMPLOYEE_NAMES.has(name)
       ? `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${DEMO_ACCOUNT_GUIDANCE}`
       : `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
-  ...(name === 'Brian'
-    ? { ...DEMO_EMPLOYEE_CONTENT, toolIds: Object.keys(IC_TOOL_ACTIONS) as ToolId[] }
-    : {}),
-}));
+    ...(DEMO_EMPLOYEE_NAMES.has(name)
+      ? { ...DEMO_EMPLOYEE_CONTENT, toolIds: Object.keys(IC_TOOL_ACTIONS) as ToolId[] }
+      : {}),
+  })
+);
 
 export const MANAGER_TASK_GUIDANCE = `- Keep each employee's canonical startDirectory set to its existing project through the supported code-owned configuration and export/adoption path. Reuse documented setup and environment entrypoints; do not add per-task startup wrappers, shadow configuration, or invented tool parameters.
-- Individual contributors default to medium reasoning. Preserve explicit session/task overrides and choose high for unusually difficult work; urgency and task size alone do not determine reasoning. Managers use high reasoning. Do not change the model or silently reduce a deliberate reasoning setting.`;
+- Individual contributors default to medium reasoning. Preserve explicit session/task overrides and choose high for unusually difficult work; urgency and task size alone do not determine reasoning. Managers default to GPT-6 Sol with high reasoning. Do not change the model or silently reduce a deliberate reasoning setting.`;
 
 export const MANAGER_RELIABILITY_GUIDANCE = `Aglit engineering delivery:
 ${MANAGER_TASK_GUIDANCE}

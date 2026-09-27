@@ -5,7 +5,7 @@ import fleet from './registered-device-catalog.json';
 import {
   normalizeRegisteredDeviceCatalog,
   hasRegisteredDeviceWorkspaceConflict,
-} from './registered-device-catalog';
+} from '@aglit-ai/types/device-registration';
 
 test('only the Aglit engineering team is in the canary release ring', () => {
   const canaryNames = managedDevices
@@ -74,10 +74,22 @@ test('registration rejects unknown, duplicate, and cross-workspace hosts before 
   crossScope.runtimeRegistrations.find(
     device => device.deviceId === 'device-agle-iphone'
   )!.connection.hostDeviceId = '7ff0961a4b103a28';
+  crossScope.devices.find(device => device.descriptor.deviceId === '7ff0961a4b103a28')!
+    .workspaceIds = ['another-workspace'];
   assert.throws(() => normalizeRegisteredDeviceCatalog(crossScope), /same workspace/);
   const nonLaptop = structuredClone(fleet);
   nonLaptop.runtimeRegistrations[0].connection.hostDeviceId = 'device-agle-iphone';
   assert.throws(() => normalizeRegisteredDeviceCatalog(nonLaptop), /must be a laptop/);
+});
+
+test('Milly and both demo teammates have laptops in the Aglit workspace', () => {
+  const catalog = normalizeRegisteredDeviceCatalog(fleet);
+  for (const deviceId of ['6ff440cb793a8849', '591197d57223499c', '7ff0961a4b103a28']) {
+    const device = catalog.devices.find(entry => entry.descriptor.deviceId === deviceId);
+    assert.equal(device?.descriptor.kind, 'laptop');
+    assert.deepEqual(device?.workspaceIds, ['5c380cb04542b8c3a1d56ae108cd7c7d']);
+    assert.equal(hasRegisteredDeviceWorkspaceConflict(catalog, deviceId, ['another-workspace']), true);
+  }
 });
 
 test('registration rejects malformed native transports and availability', () => {

@@ -41,6 +41,7 @@ import { assertEmployeeTaskCreationIdentity } from './employee-task-result';
 import { readSessionConfig } from '../chat/chat-history-service';
 import { requireOutboundEmployeeTaskReference } from './employee-task-outbound-receipt';
 import { patchSessionConfigFile } from '../chat/session-config-utils';
+import { isLegacyManagerInboxTask } from '../chat/legacy-manager-inbox';
 import {
   continuationLabel,
   findRecentDuplicateCreation,
@@ -852,7 +853,7 @@ export async function executeEmployeeTaskOperation(
     const callerConfig = readSessionConfig(callerSessionPath);
     const legacyManagerTaskId =
       typeof callerConfig?.taskId === 'string' ? callerConfig.taskId.trim() : '';
-    if (legacyManagerTaskId) {
+    if (isLegacyManagerInboxTask(callerConfig)) {
       const taskService = container.resolve(TaskService);
       const legacyManagerTask = await taskService.resolveTaskBySessionId(context.sessionId);
       if (legacyManagerTask?.id === legacyManagerTaskId) {

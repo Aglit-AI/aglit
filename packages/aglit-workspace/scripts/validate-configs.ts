@@ -23,11 +23,12 @@ function run(): void {
   );
   assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.defaults?.model, 'gpt-6-sol');
   assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.ic?.reasoningEffort, 'medium');
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.model, 'gpt-6-sol');
   assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.reasoningEffort, 'high');
   const employees = resources.agents.filter(
     candidate => !['aglit-mike-agent', 'aglit-milly-agent'].includes(candidate.id)
   );
-  for (const name of ['Agle', 'Brian', 'Eglit', 'Miki']) {
+  for (const name of ['Agle', 'Brian', 'Eglit', 'Iris', 'Miki']) {
     assert.ok(
       employees.some(employee => employee.name === name),
       `${name} must be available.`
@@ -49,7 +50,7 @@ function run(): void {
   assert.equal(AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId, agent.id);
   assert.equal(
     resources.agents.find(candidate => candidate.id === 'aglit-agle-agent')?.version,
-    40,
+    42,
     'Agle must adopt the updated Squad deployment and teammate guidance.'
   );
   const assignments = resources.deviceAssignments ?? [];
@@ -61,7 +62,7 @@ function run(): void {
       manager.employeeId
     );
   }
-  for (const name of ['brian']) {
+  for (const name of ['brian', 'iris']) {
     assert.equal(
       assignments.find(entry => entry.agentId === `aglit-${name}-agent`)?.managerEmployeeId,
       'employee-6ff440cb793a8849'
@@ -79,7 +80,7 @@ function run(): void {
     'aglit-eglit-agent',
     'aglit-miki-agent',
   ];
-  const demoAgentIds = ['aglit-milly-agent', 'aglit-brian-agent'];
+  const demoAgentIds = ['aglit-milly-agent', 'aglit-brian-agent', 'aglit-iris-agent'];
   for (const agentId of squadAgentIds) {
     const squadAgent = resources.agents.find(candidate => candidate.id === agentId);
     const prompt = squadAgent?.extendedSystemPrompt ?? '';
@@ -117,7 +118,50 @@ function run(): void {
       `${managerId} must retain shared continuity, recovery, and delivery standards.`
     );
   }
-  assert.equal(resources.tasks.length, 0);
+  const assignmentsByDeviceId = new Map(
+    assignments.map(assignment => [assignment.primaryLaptopDeviceId, assignment])
+  );
+  for (const team of resources.employeeTeams ?? []) {
+    const managerAssignment = assignmentsByDeviceId.get(team.managerDeviceId);
+    assert.ok(managerAssignment, `${team.name} manager must have a device assignment.`);
+    assert.equal(
+      managerAssignment.managerEmployeeId,
+      undefined,
+      `${team.name} manager must not report to another employee in the same workspace.`
+    );
+    for (const icDeviceId of team.icDeviceIds) {
+      const icAssignment = assignmentsByDeviceId.get(icDeviceId);
+      assert.ok(icAssignment, `${team.name} IC ${icDeviceId} must have a device assignment.`);
+      assert.equal(
+        icAssignment.managerEmployeeId,
+        managerAssignment.employeeId,
+        `${team.name} IC ${icDeviceId} must report to the displayed manager.`
+      );
+    }
+  }
+  assert.deepEqual(resources.tasks.map(task => task.id).sort(), [
+    'demo-team-audit-revenue-recognition-inputs',
+    'demo-team-prepare-month-end-close-packet',
+    'demo-team-reconcile-monthly-expenses',
+    'demo-team-review-vendor-invoices',
+    'demo-team-smoke-test-tax-certificate-portals',
+    'demo-team-validate-state-tax-certificates',
+  ]);
+  for (const task of resources.tasks) {
+    assert.equal(
+      task.task.sequence.tool?.config.agentId,
+      'aglit-milly-agent',
+      `${task.id} must enter through Milly so she owns delegation and review.`
+    );
+  }
+  const portalTask = resources.tasks.find(
+    task => task.id === 'demo-team-smoke-test-tax-certificate-portals'
+  );
+  const portalMessage = portalTask?.task.sequence.tool?.config.arguments?.message;
+  assert.equal(typeof portalMessage, 'string');
+  assert.ok(portalMessage.includes('8-digit CAN or 12-digit Location ID'));
+  assert.ok(portalMessage.includes('authorization gateway'));
+  assert.ok(portalMessage.includes('explicit user confirmation'));
   assert.equal(resources.customTools.length, 0);
   assert.equal(resources.widgets?.length, 0);
   assert.equal(resources.browserProfiles.length, 0);

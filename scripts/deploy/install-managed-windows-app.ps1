@@ -1639,9 +1639,17 @@ requires_openai_auth = false
 "@
     Set-Content -LiteralPath $codexConfigPath -Value $codexConfig -Encoding ASCII
 
+    function Test-CurrentManagedSigner {
+      $health = Invoke-RestMethod -Uri 'http://127.0.0.1:49281/health' -TimeoutSec 5
+      $expectedHash = (Get-FileHash -LiteralPath $codexProxyPath -Algorithm SHA256).Hash.ToLowerInvariant()
+      if ($health.authenticatedPreflightVersion -ne 1 -or $health.authMode -ne 'managed-device' -or
+          $health.deviceId -ne $managedDeviceId -or $health.loadedSourceSha256 -ne $expectedHash) { return $false }
+      $probe = Invoke-WebRequest -UseBasicParsing -Method POST -Uri 'http://127.0.0.1:49281/backend-api/codex/preflight' -ContentType 'application/json' -Body '{}' -TimeoutSec 15
+      return $probe.StatusCode -eq 204 -and $probe.Headers['x-aglit-model-gateway-preflight'] -eq 'ready'
+    }
     # Existing signers keep their authentication mode for in-flight requests.
-    # A managed identity migration requires the explicit maintenance boundary;
-    # ordinary updates preserve a signer whose actual authenticated route works.
+    # Preserve a current signer; replace stale code/identity only after exact
+    # process ownership and drained requests are verified below.
     $signerListener = Get-NetTCPConnection -LocalPort 49281 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $signerListener) {
       # An API/UI-ready desktop cannot continue tasks without its model signer.
@@ -1659,39 +1667,16 @@ requires_openai_auth = false
         $signerListener = Get-NetTCPConnection -LocalPort 49281 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
       } while (-not $signerListener -and (Get-Date) -lt $signerDeadline)
       if (-not $signerListener) { throw 'Managed model signer recovery did not open its listener.' }
-      $recoveredPreflight = Invoke-WebRequest -UseBasicParsing -Method POST -Uri 'http://127.0.0.1:49281/backend-api/codex/preflight' -ContentType 'application/json' -Body '{}' -TimeoutSec 15
-      if ($recoveredPreflight.StatusCode -ne 204 -or $recoveredPreflight.Headers['x-aglit-model-gateway-preflight'] -ne 'ready') {
+      if (-not (Test-CurrentManagedSigner)) {
         throw 'Recovered model signer failed authenticated gateway readiness.'
       }
     }
     if ($signerListener) {
       $signerReady = $false
-      $legacySignerReady = $false
       try {
-        $preflight = Invoke-WebRequest -UseBasicParsing -Method POST -Uri 'http://127.0.0.1:49281/backend-api/codex/preflight' -ContentType 'application/json' -Body '{}' -TimeoutSec 15
-        $signerReady = $preflight.StatusCode -eq 204 -and $preflight.Headers['x-aglit-model-gateway-preflight'] -eq 'ready'
+        $signerReady = Test-CurrentManagedSigner
       } catch {}
       if (-not $signerReady) {
-        try {
-          $legacySignerHealth = Invoke-RestMethod -Uri 'http://127.0.0.1:49281/health' -TimeoutSec 30
-          $legacySignerTarget = [uri]([string]$legacySignerHealth.targetBaseUrl)
-          $legacySignerReady = $legacySignerHealth.ok -eq $true -and
-            $legacySignerTarget.Scheme -eq 'https' -and
-            $legacySignerTarget.Host -eq 'console.aglit.ai' -and
-            $legacySignerTarget.IsDefaultPort -and
-            [string]::IsNullOrWhiteSpace($legacySignerTarget.UserInfo) -and
-            ($legacySignerTarget.AbsolutePath -eq '/' -or [string]::IsNullOrWhiteSpace($legacySignerTarget.AbsolutePath)) -and
-            [string]::IsNullOrWhiteSpace($legacySignerTarget.Query) -and
-            [string]::IsNullOrWhiteSpace($legacySignerTarget.Fragment)
-        } catch {}
-        if ($legacySignerReady) {
-          Write-Warning 'Preserving a healthy legacy signed proxy during this noninterrupting desktop rollout; the new proxy remains staged for a later idle handoff.'
-        }
-      }
-      if (-not $signerReady -and -not $legacySignerReady) {
-        if (-not $allowDisruptiveCutover) {
-          throw 'Managed model gateway preflight failed; preserve the running signer until an authorized maintenance migration.'
-        }
         $signerProcess = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $signerListener.OwningProcess)
         $signerOwner = if ($signerProcess) { Invoke-CimMethod -InputObject $signerProcess -MethodName GetOwner } else { $null }
         $signerScript = [regex]::Match([string]$signerProcess.CommandLine, '(?:^|[\s"])([A-Za-z]:\\[^"\r\n]*?aglit-codex-signed-proxy\.js)(?=[\s"]|$)').Groups[1].Value
@@ -1706,9 +1691,42 @@ requires_openai_auth = false
         if ($signerHealth.ok -ne $true -or $signerHealth.upstreamActiveStreams -ne 0 -or $signerHealth.upstreamQueuedRequests -ne 0) {
           throw 'The signed proxy still has active or queued work; preserve it until requests drain.'
         }
-        Stop-Process -Id $signerListener.OwningProcess -ErrorAction Stop
-        # The existing Codex wrapper starts the signer with the newly installed
-        # configuration on the next authorized task, without a second service.
+        $signerTask = Get-ScheduledTask -TaskName 'AglitCandidateModelProxy' -ErrorAction SilentlyContinue
+        if (-not $signerTask) {
+          # Legacy wrappers started an untracked child without a scheduled task.
+          # Adopt only the verified idle runtime-user signer, using its existing
+          # Node executable and the canonical installed script. Never start a
+          # second listener or borrow the provisioning user's credentials.
+          if (-not (Test-Path -LiteralPath $signerProcess.ExecutablePath -PathType Leaf)) {
+            throw 'Verified signer executable is unavailable for service adoption.'
+          }
+          $action = New-ScheduledTaskAction -Execute $signerProcess.ExecutablePath -Argument ('"' + $codexProxyPath + '"') -WorkingDirectory $codexBinRoot
+          $principal = New-ScheduledTaskPrincipal -UserId ($env:COMPUTERNAME + '\' + $runtimeUserName) -LogonType Interactive -RunLevel Limited
+          $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
+          $signerTask = Register-ScheduledTask -TaskName 'AglitCandidateModelProxy' -Action $action -Principal $principal -Settings $settings
+        }
+        $signerOwnerName = ([string]$signerTask.Principal.UserId -split '\\')[-1]
+        if (-not $signerTask -or $signerOwnerName -ine $runtimeUserName) {
+          throw 'Cannot hand off stale signer without its existing runtime-user service.'
+        }
+        Stop-ScheduledTask -TaskName $signerTask.TaskName -ErrorAction Stop
+        # The task may have already stopped its child; only target the verified PID.
+        $remainingSigner = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $signerListener.OwningProcess)
+        if ($remainingSigner) {
+          if ($remainingSigner.CreationDate -ne $signerProcess.CreationDate -or
+              $remainingSigner.ExecutablePath -ne $signerProcess.ExecutablePath) {
+            throw 'Signer PID ownership changed during handoff; refusing termination.'
+          }
+          $termination = Invoke-CimMethod -InputObject $remainingSigner -MethodName Terminate
+          if ($termination.ReturnValue -ne 0) { throw 'Verified stale signer termination failed.' }
+        }
+        Start-ScheduledTask -TaskName $signerTask.TaskName
+        $signerDeadline = (Get-Date).AddSeconds(30)
+        do {
+          Start-Sleep -Milliseconds 500
+          try { $signerReady = Test-CurrentManagedSigner } catch { $signerReady = $false }
+        } while (-not $signerReady -and (Get-Date) -lt $signerDeadline)
+        if (-not $signerReady) { throw 'Replacement signer failed loaded-version or authenticated gateway readiness.' }
       }
     }
 

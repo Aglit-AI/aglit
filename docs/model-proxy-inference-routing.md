@@ -49,6 +49,18 @@ starts with `grok-`. GLM is used only when the request names
 
 ## Proof that a device is on the proxy
 
+The local signer health endpoint reports its loaded `authMode`, `deviceId`, and
+`authenticatedPreflightVersion: 1`. Managed rollout must check this live contract,
+not merely the installed executable. Earlier signers synthesized a local 204 for
+preflight, hiding gateway authentication failures and stale loaded identities.
+Preflight now traverses the same signing and upstream routing as inference and
+preserves upstream 401/403 responses without spending model quota.
+Health also reports `loadedSourceSha256`, computed once at process startup.
+Mac and Windows managed rollout compare it with the installed signer and require
+the expected managed-device identity. A stale signer is replaced only after its
+active and queued requests drain; failed readiness blocks rollout rather than
+accepting a legacy health-only fallback. An on-disk update is not a running update.
+
 All of the following must be true on that device’s live session. Any one miss
 is a Fail for “using the Aglit provider”:
 

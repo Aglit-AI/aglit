@@ -2442,6 +2442,7 @@ export class SystemToolsProvider {
       // still record its result and exit normally without becoming eligible for recovery.
       const release = await releaseProviderInvocationsForSession(context.sessionId, {
         reason: 'respond_to_user completed',
+        disposition: 'completed',
       });
       if (!release.success) {
         console.warn(

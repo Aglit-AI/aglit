@@ -43,6 +43,7 @@ export type ManagedRegistryDeviceIdentity = {
 
 export type ManagedRegistryEmailTaskTriggers = {
   enabled?: boolean;
+  forwardingMailbox?: string;
 };
 
 export type ManagedRegistryIosDevice = {

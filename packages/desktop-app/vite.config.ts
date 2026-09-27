@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'http';
+import { devChatDocumentRequest } from './src/utils/devChatDocumentRequest';
 import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import react from '@vitejs/plugin-react-swc';
 import * as dotenv from 'dotenv';
@@ -489,6 +490,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           ws: true, // Enable WebSocket proxying
         },
         '/chats': {
+          bypass: devChatDocumentRequest,
           target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,

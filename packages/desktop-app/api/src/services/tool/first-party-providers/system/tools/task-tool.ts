@@ -435,7 +435,6 @@ const buildDefaultChatTaskSequence = (args: TaskToolArgs): CreateTaskRequest['se
         },
         metadata: {
           taskExecution: {
-            openWindowedChat: false,
             autoApproveTools: true,
           },
         },
@@ -1609,7 +1608,6 @@ export class TaskTool extends BaseTool {
                     },
               metadata: {
                 taskExecution: {
-                  openWindowedChat: false,
                   autoApproveTools: true,
                 },
                 taskLifecycle: {
@@ -1788,7 +1786,6 @@ export class TaskTool extends BaseTool {
               arguments: toolArguments,
               metadata: {
                 taskExecution: {
-                  openWindowedChat: false,
                   autoApproveTools: true,
                 },
                 taskLifecycle: {
@@ -2802,7 +2799,6 @@ export class TaskTool extends BaseTool {
       ...(toolArguments ? { toolArguments } : {}),
       taskExecution: {
         autoApproveTools,
-        ...(typeof requestedFocus === 'boolean' ? { openWindowedChat: requestedFocus } : {}),
       },
       toolExecutionContext: {
         // A direct p1_task run has manual/scenario provenance. Email reply context is injected only

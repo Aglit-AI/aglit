@@ -32,7 +32,8 @@ export const normalizeCodexCompatibleModel = (
     return null;
   }
 
-  if (trimmed === 'gpt-5.6') return DEFAULT_CODEX_COMPATIBLE_MODEL;
+  // Retire saved Astra overrides along with the old generic model alias.
+  if (trimmed === 'gpt-5.6' || trimmed === 'gpt-6-astra') return DEFAULT_CODEX_COMPATIBLE_MODEL;
 
   if (CODEX_COMPATIBLE_MODELS.has(trimmed)) {
     return trimmed;

@@ -4763,6 +4763,12 @@ export class AgentManagementService {
         args?.__userInitiated === true &&
         _meta?.source === 'user' &&
         _meta?.hiddenFromConversation === true;
+      // The resume handler owns releasing a manual stop. Let only this explicit
+      // same-session composer control reach it; ordinary tools remain cancelled.
+      const isStoppedSessionResumeControl =
+        isUserComposerQueueTransport &&
+        args?.resume_inactive_session === true &&
+        args?.session_id === requestSessionId;
 
       // Check if tool is in agent's static configuration (bypass for root-agent and respond_to_user tool)
       const hasStaticAccess =
@@ -6387,6 +6393,11 @@ export class AgentManagementService {
         }
       };
 
+      // Reject before allocating a timer: a stopped request never enters the
+      // execution cleanup below.
+      if (!isStoppedSessionResumeControl) {
+        this.throwIfSessionStopped(requestSessionId, 'Tool execution cancelled due to session stop');
+      }
       let timeoutHandle: NodeJS.Timeout | null = null;
       let timeoutPromise: Promise<CallToolResult> | null = null;
       let cancellationController: AbortController | null = null;
@@ -6402,8 +6413,6 @@ export class AgentManagementService {
           }, toolTimeoutMs);
         });
       }
-
-      this.throwIfSessionStopped(requestSessionId, 'Tool execution cancelled due to session stop');
 
       cancellationController = this.registerActiveToolExecution(
         requestSessionId,
@@ -6429,10 +6438,12 @@ export class AgentManagementService {
           : null;
 
       const executeToolPromise = (async (): Promise<CallToolResult> => {
-        this.throwIfSessionStopped(
-          requestSessionId,
-          'Tool execution cancelled due to session stop'
-        );
+        if (!isStoppedSessionResumeControl) {
+          this.throwIfSessionStopped(
+            requestSessionId,
+            'Tool execution cancelled due to session stop'
+          );
+        }
 
         // Use cached session config (already read at start of this request)
         const sessionConfig = cachedSessionConfig;

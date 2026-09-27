@@ -10,6 +10,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import * as teamEnergyService from '../provider/team-energy-service';
 import * as delegatedRepairMonitor from './delegated-repair-monitor';
 import { invalidateManagedResourcesSnapshotCache } from '../workspace/workspace-service';
+import * as workspaceService from '../workspace/workspace-service';
 import type { TaskService as TaskServiceType } from './task-service';
 
 (globalThis as unknown as { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
@@ -656,6 +657,46 @@ describe('TaskService email trigger runtime state', () => {
     expect(tasks.map(task => (task as any).ticketNumber).sort((a, b) => a - b)).toEqual([
       1, 2, 3, 4, 5,
     ]);
+  });
+
+  it('preserves a Demo Team ticket number and resolves its old label as an alias', async () => {
+    const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-demo-ticket-'));
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'aglit-workspace',
+      workspaceId: 'ws_aglit',
+      taskId: 'managed-smoke-task',
+      taskIdPrefix: 'AGLI',
+    });
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'ws_aglit';
+    invalidateManagedResourcesSnapshotCache(storageManager);
+    const teamPrefix = jest
+      .spyOn(workspaceService, 'getManagedWorkspaceTeamTicketPrefix')
+      .mockResolvedValue('DEMO');
+    try {
+      const old = createEmailTask({
+        id: 'brian-arkansas',
+        name: 'Arkansas tax permit portal QA',
+        workspaceId: 'ws_aglit',
+        ticketId: 'AGLI-10',
+        ticketNumber: 10,
+        sequence: {
+          tool: {
+            id: 'node-1',
+            type: 'call-tool',
+            config: { toolId: 'p1_chat', agentId: 'aglit-brian-agent', arguments: { action: 'send_message', message: 'Test Arkansas' } },
+          },
+        },
+      });
+      await storageManager.put('tasks', 'task:brian-arkansas', old);
+      const updated = await taskService.updateTask(old.id, { description: 'Review proof' });
+      expect(updated.ticketId).toBe('DEMO-10');
+      expect((updated as any).previousTicketIds).toContain('AGLI-10');
+      expect((await taskService.resolveTaskByTicketId('AGLI-10'))?.id).toBe(old.id);
+    } finally {
+      teamPrefix.mockRestore();
+    }
   });
 
   it('does not reuse a ticket id already claimed under the same prefix by another counter', async () => {

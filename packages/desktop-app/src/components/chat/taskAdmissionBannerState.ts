@@ -54,6 +54,11 @@ export const resolveTaskAdmissionBannerState = ({
   if (awaitingClarification) {
     return { visible: false, title: '' };
   }
+  // Older runtimes recorded provider completion as a pause before the task's
+  // final response was persisted. That release reason is not a user-facing wait.
+  if (normalizedPauseReason === 'respond_to_user completed') {
+    return { visible: false, title: '' };
+  }
   // The task record is authoritative once the task has reached a terminal
   // state. Session and durable admission state can lag behind completion and
   // must not leave a stale paused card mounted in the finished conversation.
