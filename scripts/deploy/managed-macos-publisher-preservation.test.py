@@ -16,6 +16,21 @@ SOURCE = pathlib.Path(__file__).with_name('deploy-remote-mac-app.sh').read_text(
 SCRIPTS = re.findall(r"def preflight_managed_supervisor_handoff\(.*?script = r'''(.*?)'''\.encode", SOURCE, re.S)
 
 class PublisherPreservationTest(unittest.TestCase):
+    def test_controller_adoption_uses_local_sdk_credential(self):
+        scripts = re.findall(r"def restart_supervisor\(.*?script = r'''(.*?)'''\.encode", SOURCE, re.S)
+        self.assertEqual(len(scripts), 2)
+        for script in scripts:
+            with tempfile.TemporaryDirectory() as directory:
+                config = pathlib.Path(directory) / 'sdk.json'
+                config.write_text(json.dumps({'token':'fixture-only'}))
+                response = io.BytesIO(b'{"success":true}')
+                response.status = 200
+                with patch.dict('os.environ', {'AGLIT_API_SDK_IPC_CONFIG_PATH':str(config)}), patch.object(sys,'argv',['adopt','49118']), patch('urllib.request.urlopen',return_value=response) as request, patch('time.sleep'), contextlib.redirect_stdout(io.StringIO()):
+                    exec(compile(script,'actual-controller-adoption','exec'),{})
+                sent = request.call_args.args[0]
+                self.assertEqual(sent.get_header('X-aglit-sdk-authorization'),'fixture-only')
+                self.assertEqual(sent.full_url,'http://127.0.0.1:49118/__aglit/deploy/restart-supervisor')
+
     def test_changed_publisher_adopts_matching_controller(self):
         blocks = re.findall(
             r"                publisher_fingerprint_changed = \(.*?                    supervisor_bootstrap_verified = True",

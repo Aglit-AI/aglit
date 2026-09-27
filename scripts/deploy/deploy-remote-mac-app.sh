@@ -5096,6 +5096,7 @@ def restart_supervisor(vm_name, remote_port):
         )
     before_pid = (before.get('process') or {}).get('pid')
     script = r'''
+import json
 import sys
 import time
 import urllib.request
@@ -10443,6 +10444,7 @@ def restart_supervisor(vm_name, remote_port):
         )
     before_pid = (before.get('process') or {}).get('pid')
     script = r'''
+import json
 import sys
 import time
 import urllib.request
