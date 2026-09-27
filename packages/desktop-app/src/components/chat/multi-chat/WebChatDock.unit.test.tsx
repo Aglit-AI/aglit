@@ -722,12 +722,12 @@ describe('WebChatDock presentation handoff', () => {
     const view = render(<WebChatDock chats={chats} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     try {
-      expect(observed).toHaveLength(3);
+      expect(observed).toHaveLength(6);
       expect(view.queryAllByTestId('chat-dialog-probe')).toHaveLength(0);
 
       act(() => {
-        observed[1].callback(
-          [{ isIntersecting: true, target: observed[1].target } as IntersectionObserverEntry],
+        observed[2].callback(
+          [{ isIntersecting: true, target: observed[2].target } as IntersectionObserverEntry],
           {} as IntersectionObserver
         );
       });
@@ -853,7 +853,7 @@ describe('WebChatDock presentation handoff', () => {
     }
   });
 
-  it('hydrates only the visible page of a large mini-chat dock', async () => {
+  it('prefetches nearby chats without mounting them or fetching distant chats', async () => {
     mockGetChat.mockResolvedValue({
       success: true,
       conversation: { id: 'session-1', agentId: 'agent-1', agentName: 'Agent', messages: [] },
@@ -862,15 +862,21 @@ describe('WebChatDock presentation handoff', () => {
     const observed: Array<{
       callback: IntersectionObserverCallback;
       target: Element;
+      rootMargin: string;
     }> = [];
     class TestIntersectionObserver implements IntersectionObserver {
       readonly root = null;
-      readonly rootMargin = '0px';
+      readonly rootMargin: string;
       readonly thresholds = [0];
-      constructor(private readonly callback: IntersectionObserverCallback) {}
+      constructor(
+        private readonly callback: IntersectionObserverCallback,
+        options?: IntersectionObserverInit
+      ) {
+        this.rootMargin = options?.rootMargin ?? '0px';
+      }
       disconnect = jest.fn();
       observe = (target: Element) => {
-        observed.push({ callback: this.callback, target });
+        observed.push({ callback: this.callback, target, rootMargin: this.rootMargin });
       };
       takeRecords = () => [];
       unobserve = jest.fn();
@@ -884,19 +890,36 @@ describe('WebChatDock presentation handoff', () => {
     const view = render(<WebChatDock chats={chats} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     try {
-      expect(observed).toHaveLength(13);
+      expect(observed).toHaveLength(26);
       expect(mockGetChat).not.toHaveBeenCalled();
 
+      const nearby = observed.filter(entry => entry.rootMargin === '0px 400px');
+      const runtime = observed.filter(entry => entry.rootMargin === '0px 160px');
+      expect(nearby).toHaveLength(13);
+      expect(runtime).toHaveLength(13);
       act(() => {
-        observed[11].callback(
-          [{ isIntersecting: true, target: observed[11].target } as IntersectionObserverEntry],
+        nearby[11].callback(
+          [{ isIntersecting: true, target: nearby[11].target } as IntersectionObserverEntry],
           {} as IntersectionObserver
         );
       });
 
       await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(1));
       expect(mockGetChat.mock.calls[0]?.[0]).toBe('session-12');
+      expect(view.queryAllByTestId('chat-dialog-probe')).toHaveLength(0);
+
+      act(() => {
+        nearby[11].callback(
+          [{ isIntersecting: false, target: nearby[11].target } as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+        runtime[11].callback(
+          [{ isIntersecting: true, target: runtime[11].target } as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+      });
       await waitFor(() => expect(view.queryAllByTestId('chat-dialog-probe')).toHaveLength(1));
+      expect(mockGetChat).toHaveBeenCalledTimes(1);
     } finally {
       view.unmount();
       window.IntersectionObserver = originalIntersectionObserver;

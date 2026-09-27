@@ -131,6 +131,9 @@ const MiniChat = memo(function MiniChat({
   const [isRuntimeSurfaceVisible, setIsRuntimeSurfaceVisible] = useState(
     () => typeof window === 'undefined' || typeof window.IntersectionObserver === 'undefined'
   );
+  const [hasEnteredHydrationRange, setHasEnteredHydrationRange] = useState(
+    () => typeof window === 'undefined' || typeof window.IntersectionObserver === 'undefined'
+  );
   const [keepRuntimeMountedWhileHidden, setKeepRuntimeMountedWhileHidden] = useState(false);
   const participantInventory = useAssignedStreamDevices({
     enabled: isDocumentVisible && isRuntimeSurfaceVisible && !minimized,
@@ -184,6 +187,7 @@ const MiniChat = memo(function MiniChat({
   useEffect(() => {
     if (typeof window.IntersectionObserver === 'undefined') {
       setIsRuntimeSurfaceVisible(true);
+      setHasEnteredHydrationRange(true);
       return;
     }
     const target = articleRef.current;
@@ -191,7 +195,7 @@ const MiniChat = memo(function MiniChat({
       return;
     }
 
-    const observer = new window.IntersectionObserver(
+    const runtimeObserver = new window.IntersectionObserver(
       entries => {
         // Chromium may report every card as non-intersecting while the whole document is
         // hidden. Preserve the last foreground intersection so the mounted WebRTC viewer can
@@ -210,8 +214,24 @@ const MiniChat = memo(function MiniChat({
         threshold: 0,
       }
     );
-    observer.observe(target);
-    return () => observer.disconnect();
+    const hydrationObserver = new window.IntersectionObserver(
+      entries => {
+        if (entries[0]?.isIntersecting) {
+          setHasEnteredHydrationRange(true);
+        }
+      },
+      {
+        root: viewportRootRef.current,
+        rootMargin: '0px 400px',
+        threshold: 0,
+      }
+    );
+    runtimeObserver.observe(target);
+    hydrationObserver.observe(target);
+    return () => {
+      runtimeObserver.disconnect();
+      hydrationObserver.disconnect();
+    };
   }, [viewportRootRef, chat.sessionId, minimized, isDocumentVisible]);
 
   useEffect(() => {
@@ -257,7 +277,12 @@ const MiniChat = memo(function MiniChat({
     }
     const observerAvailable =
       typeof window !== 'undefined' && typeof window.IntersectionObserver !== 'undefined';
-    if (observerAvailable && !isRuntimeSurfaceVisible && !hasPendingLaunch && !hasPendingApproval) {
+    if (
+      observerAvailable &&
+      !hasEnteredHydrationRange &&
+      !hasPendingLaunch &&
+      !hasPendingApproval
+    ) {
       return;
     }
     // A previously hydrated conversation can predate a newly requested approval. Reconcile the
@@ -269,8 +294,6 @@ const MiniChat = memo(function MiniChat({
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     setHydrationError(null);
-    // Hydrate only the visible page of the dock. Thirteen open mini chats used to each
-    // fetch a full conversation on mount, including offscreen cards, and retry for 10s.
     void hydrationQueue
       .run(hydrationScopeKey, () =>
         getRuntimeAPI().getChat(
@@ -348,7 +371,7 @@ const MiniChat = memo(function MiniChat({
     hydrationAttempt,
     isDocumentVisible,
     minimized,
-    isRuntimeSurfaceVisible,
+    hasEnteredHydrationRange,
     hasPendingLaunch,
     hasPendingApproval,
     hasAuthoritativeConversation,
