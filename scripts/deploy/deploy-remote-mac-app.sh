@@ -5282,12 +5282,6 @@ if not current_build.get('supervisorFingerprint'):
 else:
     current_build['path'] = current_app
 candidate_build = build_identity(candidate_app)
-live_publisher = current_supervisor.get('persistentPublisher') or {}
-if live_publisher.get('alive') is True and live_publisher.get('ready') is True and (
-    not candidate_build.get('publisherFingerprint')
-    or candidate_build['publisherFingerprint'] != live_publisher.get('fingerprint')
-):
-    raise RuntimeError('publisher update requires a preserving media handoff; serving SDK and streams preserved')
 installed_build = build_identity(current_app)
 installed_bundle_matches = installed_build['supervisorFingerprint'] == current_build['supervisorFingerprint']
 if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerprint']:
@@ -10623,12 +10617,6 @@ if not current_build.get('supervisorFingerprint'):
 else:
     current_build['path'] = current_app
 candidate_build = build_identity(candidate_app)
-live_publisher = current_supervisor.get('persistentPublisher') or {}
-if live_publisher.get('alive') is True and live_publisher.get('ready') is True and (
-    not candidate_build.get('publisherFingerprint')
-    or candidate_build['publisherFingerprint'] != live_publisher.get('fingerprint')
-):
-    raise RuntimeError('publisher update requires a preserving media handoff; serving SDK and streams preserved')
 installed_build = build_identity(current_app)
 installed_bundle_matches = installed_build['supervisorFingerprint'] == current_build['supervisorFingerprint']
 if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerprint']:

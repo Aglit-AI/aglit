@@ -21,7 +21,6 @@ const {
   countLiveProviderSessionsOwnedByGeneration,
   shouldRetainGenerationForWebRtcReplacement,
   shouldRetainGenerationForPinnedSessions,
-  shouldBlockPublisherUpdate,
   RuntimeGenerationSupervisor,
 } = require('./runtime-generation-supervisor') as typeof import('./runtime-generation-supervisor');
 
@@ -311,22 +310,7 @@ describe('Windows ownership query availability', () => {
 });
 
 describe('deploy publisher continuity', () => {
-  it('allows a changed publisher to replace an alive renderer that never became ready', () => {
-    expect(
-      shouldBlockPublisherUpdate(
-        { alive: true, ready: false, fingerprint: 'stuck-publisher' },
-        'new-publisher'
-      )
-    ).toBe(false);
-    expect(
-      shouldBlockPublisherUpdate(
-        { alive: true, ready: true, fingerprint: 'live-publisher' },
-        'new-publisher'
-      )
-    ).toBe(true);
-  });
-
-  it('rejects a changed publisher before selecting or starting a generation', async () => {
+  it('allows a changed publisher through to native artifact integrity validation', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'publisher-promote-'));
     const candidate = path.join(directory, 'candidate.app');
     const resources = path.join(candidate, 'Contents', 'Resources', 'app');
@@ -360,7 +344,7 @@ describe('deploy publisher continuity', () => {
       await supervisor.handleControlRequest(request, response);
       expect(response.statusCode).toBe(409);
       expect(JSON.parse(response.end.mock.calls[0][0]).error).toBe(
-        'publisher_update_requires_preserving_handoff'
+        'native_artifact_provenance_invalid'
       );
       expect(supervisor.state.activeGenerationId).toBe('active');
       expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
