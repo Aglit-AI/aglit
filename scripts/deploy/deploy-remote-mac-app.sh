@@ -5282,6 +5282,10 @@ if not current_build.get('supervisorFingerprint'):
 else:
     current_build['path'] = current_app
 candidate_build = build_identity(candidate_app)
+current_build['publisherFingerprint'] = (
+    (current_supervisor.get('persistentPublisher') or {}).get('fingerprint')
+    or current_build.get('publisherFingerprint')
+)
 installed_build = build_identity(current_app)
 installed_bundle_matches = installed_build['supervisorFingerprint'] == current_build['supervisorFingerprint']
 if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerprint']:
@@ -7158,7 +7162,15 @@ done''',
                 # A compatible live controller can promote application generations while its
                 # own update remains deferred. Only a missing safety contract or drift in
                 # its loaded canonical bundle requires adoption before promotion.
-                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch:
+                publisher_fingerprint_changed = (
+                    (pre_promotion_handoff.get('currentBuild') or {}).get('publisherFingerprint')
+                    != (pre_promotion_handoff.get('candidateBuild') or {}).get('publisherFingerprint')
+                )
+                # Publisher protocol updates must adopt the matching controller before promotion;
+                # otherwise a compatible-but-old controller can still reject the new publisher.
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or (
+                    supervisor_fingerprint_changed and publisher_fingerprint_changed
+                ):
                     running_capabilities = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('capabilities') or {}
                     if int(running_capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
                         raise RuntimeError(
@@ -10617,6 +10629,10 @@ if not current_build.get('supervisorFingerprint'):
 else:
     current_build['path'] = current_app
 candidate_build = build_identity(candidate_app)
+current_build['publisherFingerprint'] = (
+    (current_supervisor.get('persistentPublisher') or {}).get('fingerprint')
+    or current_build.get('publisherFingerprint')
+)
 installed_build = build_identity(current_app)
 installed_bundle_matches = installed_build['supervisorFingerprint'] == current_build['supervisorFingerprint']
 if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerprint']:
@@ -12478,7 +12494,15 @@ done''',
                 # A compatible live controller can promote application generations while its
                 # own update remains deferred. Only a missing safety contract or drift in
                 # its loaded canonical bundle requires adoption before promotion.
-                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch:
+                publisher_fingerprint_changed = (
+                    (pre_promotion_handoff.get('currentBuild') or {}).get('publisherFingerprint')
+                    != (pre_promotion_handoff.get('candidateBuild') or {}).get('publisherFingerprint')
+                )
+                # Publisher protocol updates must adopt the matching controller before promotion;
+                # otherwise a compatible-but-old controller can still reject the new publisher.
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or (
+                    supervisor_fingerprint_changed and publisher_fingerprint_changed
+                ):
                     running_capabilities = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('capabilities') or {}
                     if int(running_capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
                         raise RuntimeError(
