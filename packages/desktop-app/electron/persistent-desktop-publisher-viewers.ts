@@ -11,6 +11,7 @@ export const selectPersistentPublisherViewersToKeep = (input: {
   discoveredViewerSessionIds: Iterable<string>;
   openInputViewerSessionIds: Iterable<string>;
   pendingViewerSessionIds?: Iterable<string>;
+  attachedInputViewerSessionIds?: Iterable<string>;
 }): Set<string> => {
   const requested = new Set(
     [...input.requestedViewerSessionIds].filter(viewerSessionId => viewerSessionId.length > 0)
@@ -23,6 +24,12 @@ export const selectPersistentPublisherViewersToKeep = (input: {
     if (viewerSessionId.length > 0) keep.add(viewerSessionId);
   }
   for (const viewerSessionId of input.pendingViewerSessionIds ?? []) {
+    if (requested.has(viewerSessionId)) keep.add(viewerSessionId);
+  }
+  // A negotiated channel can still be connecting, or finish attaching while
+  // discovery is awaiting the network. Keep that exact requested attachment;
+  // the heartbeat pruner still owns its bounded expiry.
+  for (const viewerSessionId of input.attachedInputViewerSessionIds ?? []) {
     if (requested.has(viewerSessionId)) keep.add(viewerSessionId);
   }
   return keep;

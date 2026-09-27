@@ -9,6 +9,8 @@ import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { SessionResourceLink } from './SessionResourceLink';
 import { parseSessionResourceUri } from './sessionResourceUri';
 
+jest.mock('../multi-chat/miniChatNavigation', () => ({ selectMiniChatDesktop: jest.fn() }));
+
 jest.mock('../../../stores/liveStreamStore', () => ({
   useLiveStreamStore: { getState: jest.fn() },
   isTerminalStream: (stream: { appId?: string }) => stream.appId === 'terminal',
@@ -191,4 +193,70 @@ it('selects the authorized employee device before focusing its exact tab', async
     streamId: 'browser:42',
     source: 'session_resource_link',
   });
+});
+
+it('parses an explicit device reference while preserving legacy links', () => {
+  expect(
+    parseSessionResourceUri('/session-resources/employee/session/browser%3A42?deviceId=device-2')
+  ).toEqual({
+    agentId: 'employee',
+    sessionId: 'session',
+    streamId: 'browser:42',
+    deviceId: 'device-2',
+  });
+});
+it.each(['', '%2Fetc', '%ZZ', 'device&deviceId=other', 'device&workspaceId=other'])(
+  'rejects malformed or ambiguous device references %s',
+  deviceId => {
+    expect(
+      parseSessionResourceUri(`/session-resources/agent/session/browser?deviceId=${deviceId}`)
+    ).toBeNull();
+  }
+);
+it('rejects a device mismatch even when agent and session match an authorized participant', async () => {
+  const requestEndpoint = jest.fn().mockResolvedValue({
+    participants: [{ agentId: 'agent', sessionId: 'session', deviceId: 'allowed-device' }],
+  });
+  (getRuntimeAPI as jest.Mock).mockReturnValue({ requestEndpoint, getLiveStreamState });
+  render(
+    <SessionResourceLink
+      scope={{ ...scope, deviceId: 'manager-device' }}
+      href="/session-resources/agent/session/browser%3A42?deviceId=foreign-device"
+    >
+      Open record
+    </SessionResourceLink>
+  );
+  fireEvent.click(screen.getByRole('link'));
+  await waitFor(() =>
+    expect(screen.getByRole('status')).toHaveTextContent('not available to this chat')
+  );
+  expect(getLiveStreamState).not.toHaveBeenCalled();
+  expect(focusLiveStreamPreviewTarget).not.toHaveBeenCalled();
+  expect(select).not.toHaveBeenCalled();
+});
+it('loads an explicitly authorized device instead of using a same-id cached resource', async () => {
+  const employee = { ...scope, deviceId: 'employee-device' };
+  const remoteStream = { ...stream, tabId: 99 };
+  (getRuntimeAPI as jest.Mock).mockReturnValue({
+    requestEndpoint: jest.fn().mockResolvedValue({ participants: [employee] }),
+    getLiveStreamState: getLiveStreamState.mockResolvedValue({ 'browser:42': remoteStream }),
+  });
+  render(
+    <SessionResourceLink
+      scope={{ ...scope, deviceId: 'manager-device' }}
+      href="/session-resources/agent/session/browser%3A42?deviceId=employee-device"
+    >
+      Open record
+    </SessionResourceLink>
+  );
+  fireEvent.click(screen.getByRole('link'));
+  await waitFor(() =>
+    expect(focusLiveStreamPreviewTarget).toHaveBeenCalledWith({ stream: remoteStream, ...employee })
+  );
+  expect(getLiveStreamState).toHaveBeenCalledWith(
+    'session',
+    'agent',
+    'workspace',
+    'employee-device'
+  );
 });

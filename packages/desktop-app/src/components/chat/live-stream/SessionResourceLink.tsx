@@ -10,7 +10,9 @@ import {
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
+import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import { snapshotToLiveStreamEvent } from '../dialog/chatDialogStateLiveStreams';
+import { selectMiniChatDesktop } from '../multi-chat/miniChatNavigation';
 import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { parseSessionResourceUri } from './sessionResourceUri';
 
@@ -42,7 +44,11 @@ export function SessionResourceLink({
     busy.current = true;
     setStatus('Opening resource…');
     let targetScope = scope;
-    if (reference.agentId !== scope.agentId || reference.sessionId !== scope.sessionId) {
+    if (
+      reference.agentId !== scope.agentId ||
+      reference.sessionId !== scope.sessionId ||
+      (reference.deviceId !== undefined && reference.deviceId !== scope.deviceId)
+    ) {
       if (!scope.deviceId || !scope.workspaceId) {
         busy.current = false;
         setStatus('This resource is not available without the chat device scope.');
@@ -62,7 +68,9 @@ export function SessionResourceLink({
         );
         const participant = inventory.participants?.find(
           candidate =>
-            candidate.agentId === reference.agentId && candidate.sessionId === reference.sessionId
+            candidate.agentId === reference.agentId &&
+            candidate.sessionId === reference.sessionId &&
+            (!reference.deviceId || candidate.deviceId === reference.deviceId)
         );
         if (!participant)
           throw new Error('Resource is outside this chat’s authorized participants');
@@ -78,7 +86,12 @@ export function SessionResourceLink({
         return;
       }
     }
-    let stream = useLiveStreamStore.getState().streams[targetScope.sessionId]?.[reference.streamId];
+    // A cross-device resource must be loaded through the target device proxy, even
+    // if an identically named session/stream exists in the local cache.
+    let stream =
+      targetScope.deviceId !== scope.deviceId
+        ? undefined
+        : useLiveStreamStore.getState().streams[targetScope.sessionId]?.[reference.streamId];
     if (!stream) {
       try {
         const snapshots = await getRuntimeAPI().getLiveStreamState(
@@ -130,6 +143,13 @@ export function SessionResourceLink({
           JSON.stringify([scope.sessionId, scope.agentId, scope.workspaceId, scope.deviceId]),
           targetScope.deviceId
         );
+    }
+    if (
+      targetScope.deviceId &&
+      targetScope.workspaceId &&
+      useRemoteRouteStore.getState().sessionId !== scope.sessionId
+    ) {
+      selectMiniChatDesktop(targetScope);
     }
     setStatus('');
     useFocusedLiveStreamStore.getState().focusStream({

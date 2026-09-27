@@ -816,7 +816,16 @@ export class ToolsProviderService {
             enrichedContext.agentId,
             enrichedContext.sessionId
           );
-          finalResult = attachSessionResourceLink(result, enrichedContext, publishedResources);
+          const { getDeviceId } = await import('../remote/remote-access-service');
+          const deviceId =
+            process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+            process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
+            getDeviceId();
+          finalResult = attachSessionResourceLink(
+            result,
+            { ...enrichedContext, deviceId },
+            publishedResources
+          );
         } catch (err) {
           // A missing link must not turn a completed tool action into a failure.
           console.warn('[ToolsProviderService] Resource link publication unavailable:', err);

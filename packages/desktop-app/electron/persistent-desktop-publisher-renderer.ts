@@ -549,7 +549,10 @@ const pollOrchestration = async () => {
     const viewersToKeep = selectPersistentPublisherViewersToKeep({
       requestedViewerSessionIds: requestedViewers.keys(),
       discoveredViewerSessionIds,
-      openInputViewerSessionIds: liveInputViewerSessionIds,
+      // Discovery awaits network I/O. Re-read channel state here so a viewer
+      // attached during that await cannot be pruned using the earlier snapshot.
+      openInputViewerSessionIds: listLivePersistentCloudflareRealtimeViewerInputs(),
+      attachedInputViewerSessionIds: listPersistentCloudflareRealtimeViewerInputs(),
       pendingViewerSessionIds: [...pendingExactViewers.keys(), ...exactViewerWaits.keys()],
     });
     const expiredViewerSessionIds = prunePersistentCloudflareRealtimeViewerInputs(viewersToKeep);

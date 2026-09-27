@@ -4,6 +4,10 @@ import path from 'node:path';
 const chatDialogSource = fs.readFileSync(path.resolve(__dirname, './ChatDialog.tsx'), 'utf8');
 
 describe('ChatDialog collapsed stream order', () => {
+  it('selects the outer stream without requesting chat expansion', () => {
+    expect(chatDialogSource).toContain('onRequestStreamSelect?.();');
+    expect(chatDialogSource).not.toContain('onRequestStreamSelect: _onRequestStreamSelect');
+  });
   it('renders the injected desktop preview after normal stream thumbnails', () => {
     const mappedStreamsIndex = chatDialogSource.indexOf('{visibleCollapsedStreams.map(stream => {');
     const injectedDesktopIndex = chatDialogSource.lastIndexOf('{props.additionalStreamPreview}');

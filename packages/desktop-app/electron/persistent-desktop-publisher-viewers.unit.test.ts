@@ -88,7 +88,6 @@ describe('selectPersistentPublisherViewersToKeep', () => {
       })
     ).toEqual(new Set(remaining));
   });
-
 });
 
 describe('isPersistentPublisherScopeExpired', () => {
@@ -102,4 +101,26 @@ describe('isPersistentPublisherScopeExpired', () => {
   it('keeps the publisher scope warm while a shared-channel viewer is live', () => {
     expect(isPersistentPublisherScopeExpired(8_999, 9_000, 1)).toBe(false);
   });
+});
+
+test('retains a requested channel that attaches while discovery is in flight', () => {
+  expect(
+    selectPersistentPublisherViewersToKeep({
+      requestedViewerSessionIds: ['new-viewer'],
+      discoveredViewerSessionIds: [],
+      openInputViewerSessionIds: [],
+      pendingViewerSessionIds: [],
+      attachedInputViewerSessionIds: ['new-viewer', 'unrequested-history'],
+    })
+  ).toEqual(new Set(['new-viewer']));
+});
+test('does not retain the departed channel after its attachment is removed', () => {
+  expect(
+    selectPersistentPublisherViewersToKeep({
+      requestedViewerSessionIds: ['departed'],
+      discoveredViewerSessionIds: [],
+      openInputViewerSessionIds: [],
+      attachedInputViewerSessionIds: [],
+    })
+  ).toEqual(new Set());
 });

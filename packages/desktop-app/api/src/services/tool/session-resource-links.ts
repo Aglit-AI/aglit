@@ -5,8 +5,8 @@ type PublishedResource = { agentId?: string; sessionId?: string; status?: string
 /** Runs after publication; metadata alone must never invent a usable resource. */
 export function attachSessionResourceLink(
   result: CallToolResult,
-  context?: { agentId?: string; sessionId?: string },
-  publishedResources?: Record<string, PublishedResource>
+  context?: { agentId?: string; sessionId?: string; deviceId?: string },
+  publishedResources?: Record<string, PublishedResource | undefined>
 ): CallToolResult {
   const streamId = result._meta?.streamId;
   const resource = typeof streamId === 'string' ? publishedResources?.[streamId] : undefined;
@@ -25,11 +25,15 @@ export function attachSessionResourceLink(
     resource.status === 'error'
   )
     return result;
-  const uri = `/session-resources/${encodeURIComponent(context.agentId)}/${encodeURIComponent(context.sessionId)}/${encodeURIComponent(streamId)}`;
+  const deviceQuery = context.deviceId?.trim()
+    ? `?deviceId=${encodeURIComponent(context.deviceId.trim())}`
+    : '';
+  const uri = `/session-resources/${encodeURIComponent(context.agentId)}/${encodeURIComponent(context.sessionId)}/${encodeURIComponent(streamId)}${deviceQuery}`;
   const markdown = `[Open resource](${uri})`;
   const content = Array.isArray(result.content) ? result.content : [];
   const alreadyLinked = content.some(
-    item => item?.type === 'text' && typeof item.text === 'string' && item.text.includes(`](${uri})`)
+    item =>
+      item?.type === 'text' && typeof item.text === 'string' && item.text.includes(`](${uri})`)
   );
   return {
     ...result,

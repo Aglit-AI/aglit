@@ -169,10 +169,9 @@ export type ChatDialogProps = {
   /** Preview owned by the surrounding stream stage, sharing the normal thumbnail row. */
   additionalStreamPreview?: ReactNode;
   /**
-   * Expand this chat to the full conversation surface. Mini chats use this when
-   * a live-stream thumbnail is opened so the stream does not launch inside the dock.
+   * Select the outer desktop stage while keeping this conversation in its dock.
    */
-  onRequestExpand?: () => void;
+  onRequestStreamSelect?: () => void;
   /**
    * Keep the selected live-media subtree mounted while a dock-owned chat changes presentation.
    * Route updates can transiently clear public-pane selection during mini/fullscreen handoff.

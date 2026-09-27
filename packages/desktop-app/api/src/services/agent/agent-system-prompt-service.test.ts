@@ -708,3 +708,19 @@ describe('agent system prompt identity and task creation', () => {
     expect(prompt).not.toContain("${knowledge:firstName || 'friend'}");
   });
 });
+
+it('teaches root agents optional device-scoped Markdown resource links', () => {
+  const prompt = buildSystemPromptWithAssets({
+    id: ROOT_AGENT_ID,
+    name: 'Root Agent',
+    systemPrompt: '',
+    toolIds: [],
+  } as any);
+  expect(prompt).toContain(
+    '[California record](/session-resources/<agentId>/<sessionId>/<streamId>?deviceId=<deviceId>)'
+  );
+  expect(prompt).toContain('deviceId query parameter is optional');
+  expect(prompt).toContain('authorized teammate delegation');
+  expect(prompt).toContain('Never substitute the manager’s device');
+  expect(prompt).toContain('Never bypass ownership checks');
+});

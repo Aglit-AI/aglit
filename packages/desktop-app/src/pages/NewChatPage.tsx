@@ -6994,9 +6994,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
     compactDesktopStream?.streamId,
     isCompactStreamViewport,
   ]);
+  React.useEffect(() => {
+    if (!activeChatSessionId) return;
+    const eventName = `aglit-session-event-${activeChatSessionId}`;
+    const revealLinkedDesktop = (event: Event) => {
+      if ((event as CustomEvent<{ type?: string }>).detail?.type !== 'live_stream_expand') return;
+      setParticipantDesktopOpenScope(participantDesktopScope);
+      if (compactDesktopStream) setFocusedLiveStreamId(compactDesktopStream.streamId);
+    };
+    window.addEventListener(eventName, revealLinkedDesktop);
+    return () => window.removeEventListener(eventName, revealLinkedDesktop);
+  }, [activeChatSessionId, participantDesktopScope, compactDesktopStream?.streamId]);
   const participantDesktopOpen =
-    participantDesktopOpenScope === participantDesktopScope &&
-    Boolean(selectedDesktopParticipant && compactDesktopStream);
+    participantDesktopOpenScope === participantDesktopScope && Boolean(compactDesktopStream);
   const participantBaseStream = participantDesktopOpen
     ? compactDesktopStream
     : streamStagePrimaryStream;

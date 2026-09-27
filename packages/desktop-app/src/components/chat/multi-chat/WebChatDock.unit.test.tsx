@@ -5,6 +5,9 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
 import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
 import { WebChatDock } from './WebChatDock';
+import { selectMiniChatDesktop } from './miniChatNavigation';
+
+jest.mock('./miniChatNavigation', () => ({ selectMiniChatDesktop: jest.fn() }));
 
 let mockViewedUpdate: { viewed: boolean; canClose: boolean; closed: boolean } | undefined;
 let mockDialogMountCount = 0;
@@ -179,7 +182,7 @@ describe('WebChatDock presentation handoff', () => {
     useRemoteNewChatLaunchStore.setState({ pendingBySessionId: {} });
   });
 
-  it('shows employee desktop thumbnails in mini chats and expands the selected employee', () => {
+  it('selects the employee desktop without expanding the mini chat', () => {
     mockConversation = { messages: [{}] };
     mockChatParticipants = [
       {
@@ -210,7 +213,14 @@ describe('WebChatDock presentation handoff', () => {
     expect(thumbs).toHaveLength(2);
     fireEvent.click(thumbs[1]);
     expect(mockSelectParticipant).toHaveBeenCalledWith('device-2');
-    expect(onExpand).toHaveBeenCalledWith(expect.objectContaining({ sessionId: chat.sessionId }));
+    expect(onExpand).not.toHaveBeenCalled();
+    expect(selectMiniChatDesktop).toHaveBeenCalledWith(
+      expect.objectContaining({
+        deviceId: 'device-2',
+        agentId: 'agent-2',
+        workspaceId: chat.workspaceId,
+      })
+    );
   });
 
   it.each([undefined, { viewed: false, canClose: false, closed: false }])(

@@ -17,6 +17,7 @@ import { execFile, spawn, spawnSync, type ChildProcess } from 'child_process';
 import { pipeline } from 'stream';
 
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
+import { protectUpgradeSocket } from './upgrade-socket-lifecycle';
 import { isRetiredGenerationProfile } from './generation-profile-retention';
 import { isMcpHttpHealthReady } from '../../standalone/mcp-http-discovery';
 import { waitForManagedChromeExtensionReadiness } from './managed-chrome-extension-readiness';
@@ -6499,6 +6500,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   ): Promise<void> {
     if (this.forwardingController)
       return this.forwardingController.handleUpgrade(req, socket, head);
+    const connection = protectUpgradeSocket(socket);
     const pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
     if (
       requiresLocalSdkAuthorization(pathname) &&
@@ -6509,6 +6511,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return;
     }
     const generation = await this.selectGeneration(req);
+    if (connection.closed) return;
     if (!generation) {
       socket.destroy?.();
       return;
@@ -6526,12 +6529,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       agent: generationProxyAgent,
     });
     upstream.on('upgrade', (upstreamRes, upstreamSocket, upstreamHead) => {
-      const closeBoth = (): void => {
-        upstreamSocket.destroy();
-        socket.destroy?.();
-      };
-      upstreamSocket.on('error', closeBoth);
-      socket.on('error', closeBoth);
+      upstreamSocket.on('error', connection.close);
+      upstreamSocket.once('close', connection.close);
+      connection.add(upstreamSocket);
+      if (connection.closed) return;
       socket.write(
         `HTTP/${upstreamRes.httpVersion} ${upstreamRes.statusCode} ${upstreamRes.statusMessage}\r\n`
       );
@@ -6552,7 +6553,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       upstreamSocket.pipe(socket);
       socket.pipe(upstreamSocket);
     });
-    upstream.on('error', () => socket.destroy?.());
+    upstream.on('error', connection.close);
+    connection.add(upstream);
     upstream.end();
   }
 

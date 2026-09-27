@@ -5,13 +5,17 @@ const published = (streamId: string) => ({ [streamId]: { ...context, status: 'ru
 it.each(['terminal-42', 'display-1', 'window:42', 'browser:42'])(
   'adds a scoped reference to the exact returned resource %s',
   streamId => {
-    const result = attachSessionResourceLink({ content: [], _meta: { streamId } }, context, published(streamId));
+    const result = attachSessionResourceLink(
+      { content: [], _meta: { streamId } },
+      context,
+      published(streamId)
+    );
     expect(result._meta?.sessionResourceUri).toBe(
       `/session-resources/agent/session/${encodeURIComponent(streamId)}`
     );
-    expect(result.structuredContent?.sessionResourceMarkdown).toBe(
-      `[Open resource](${result._meta?.sessionResourceUri})`
-    );
+    expect(result.structuredContent).toMatchObject({
+      sessionResourceMarkdown: `[Open resource](${result._meta?.sessionResourceUri})`,
+    });
     expect(attachSessionResourceLink(result, context, published(streamId)).content).toHaveLength(1);
   }
 );
@@ -26,7 +30,9 @@ it('adds the link after both browser formatting passes', () => {
     'session'
   );
   const result = attachSessionResourceLink(shaped, context, published('42'));
-  expect(result.structuredContent?.sessionResourceUri).toBe('/session-resources/agent/session/42');
+  expect(result.structuredContent).toMatchObject({
+    sessionResourceUri: '/session-resources/agent/session/42',
+  });
   expect(result.content).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
@@ -55,4 +61,18 @@ it('does not invent streams or scope, and never advertises failed calls', () => 
     expect(attachSessionResourceLink(result, context)).toBe(result);
   const result = { content: [], _meta: { streamId: '42' } };
   expect(attachSessionResourceLink(result)).toBe(result);
+});
+
+test('publishes the runtime device in the copyable markdown reference', () => {
+  const result = attachSessionResourceLink(
+    { content: [], _meta: { streamId: 'browser:42' } },
+    { agentId: 'employee', sessionId: 'delegated-session', deviceId: 'device-2' },
+    { 'browser:42': { agentId: 'employee', sessionId: 'delegated-session', status: 'running' } }
+  );
+  expect(result._meta?.sessionResourceUri).toBe(
+    '/session-resources/employee/delegated-session/browser%3A42?deviceId=device-2'
+  );
+  expect(result._meta?.sessionResourceMarkdown).toBe(
+    `[Open resource](${result._meta?.sessionResourceUri})`
+  );
 });

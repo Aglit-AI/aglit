@@ -594,7 +594,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     initialActiveStreamId = null,
     publicStreamSessionId = null,
     suppressPublicStreamPane = false,
-    onRequestExpand: _onRequestExpand,
+    onRequestStreamSelect,
     preserveLiveStreamOnPresentationChange = false,
     voiceInputModeOverride,
     allowAppCapture,
@@ -5777,8 +5777,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         stream_id: streamId,
       });
       handleOpenLiveStream(targetSessionId, streamId);
+      // A dock thumbnail selects the outer stream stage without expanding its chat.
+      onRequestStreamSelect?.();
     },
-    [handleOpenLiveStream, orderedStreams, trackChatInteraction]
+    [handleOpenLiveStream, onRequestStreamSelect, orderedStreams, trackChatInteraction]
   );
   const closeLiveStreamWithTracking = useCallback(() => {
     setHasExplicitPublicStreamExpansion(false);

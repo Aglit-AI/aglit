@@ -1,4 +1,8 @@
-import { expandMiniChat, minimizeMiniChatSession } from './miniChatNavigation';
+import {
+  expandMiniChat,
+  minimizeMiniChatSession,
+  selectMiniChatDesktop,
+} from './miniChatNavigation';
 import { usePageStore } from '../../../stores/pageStore';
 import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import { useWebChatDockStore, type MiniChatDescriptor } from '../../../stores/webChatDockStore';
@@ -89,6 +93,8 @@ test('expansion preserves the selected desktop from the exact device owner', () 
   expect(setPreferredRemoteChatDesktopSnapshot).toHaveBeenCalledWith(chat.sessionId, selected);
   expect(useFocusedLiveStreamStore.getState().selectedStreamIds[chat.sessionId]).toBe('display-2');
   expect(requestCloudflareRealtimeViewerHandoff).toHaveBeenCalledWith({
+    agentId: chat.agentId,
+    workspaceId: chat.workspaceId,
     deviceId: chat.deviceId,
     streamId: 'display-2',
   });
@@ -98,8 +104,62 @@ test('expansion preserves the selected desktop from the exact device owner', () 
   );
 });
 
+test('expansion switches to the chat owner and preserves the selected browser window', () => {
+  const browser = {
+    sessionId: chat.sessionId,
+    agentId: chat.agentId,
+    streamId: 'browser-tab-41',
+    appId: 'com.google.Chrome',
+    appName: 'Browser',
+    windowId: 'window:1973',
+    tabId: '41',
+    status: 'running',
+    frames: [],
+  } as unknown as LiveStream;
+  const desktop = { ...browser, streamId: 'display-1', appId: 'desktop' };
+  useLiveStreamStore.setState({
+    streams: {
+      [chat.sessionId]: { [browser.streamId]: browser, [desktop.streamId]: desktop },
+    },
+  });
+  useFocusedLiveStreamStore.setState({ selectedStreamIds: { [chat.sessionId]: browser.streamId } });
+  expandMiniChat(chat);
+  expect(navigateToRemoteScopedChatSession).toHaveBeenCalledWith(
+    chat.sessionId,
+    expect.objectContaining({
+      deviceId: chat.deviceId,
+      workspaceId: chat.workspaceId,
+      agentId: chat.agentId,
+    })
+  );
+  expect(setPreferredRemoteChatDesktopSnapshot).toHaveBeenCalledWith(chat.sessionId, browser);
+  expect(useFocusedLiveStreamStore.getState().selectedStreamIds[chat.sessionId]).toBe(
+    browser.streamId
+  );
+});
+
 test('expansion opens the device pane before the first desktop frame arrives', () => {
   expandMiniChat(chat);
   expect(setPreferredRemoteChatSurface).toHaveBeenCalledWith(chat.sessionId, 'desktop');
   expect(setPreferredRemoteChatDesktopSnapshot).not.toHaveBeenCalled();
+});
+
+test('thumbnail selection updates the desktop scope and leaves the conversation docked', () => {
+  selectMiniChatDesktop(chat);
+  expect(mockPushRoute).toHaveBeenCalledWith(
+    expect.objectContaining({
+      view: 'new-chat',
+      sessionId: null,
+      deviceId: chat.deviceId,
+      workspaceId: chat.workspaceId,
+      agentId: chat.agentId,
+    })
+  );
+  expect(navigateToRemoteScopedChatSession).not.toHaveBeenCalled();
+  expect(requestCloudflareRealtimeViewerHandoff).toHaveBeenCalledWith(
+    expect.objectContaining({
+      deviceId: chat.deviceId,
+      streamId: 'display-1',
+    })
+  );
 });

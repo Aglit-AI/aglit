@@ -44,6 +44,7 @@ import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevice
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
 import { IdentityBoundedQueue } from './identityBoundedQueue';
+import { selectMiniChatDesktop } from './miniChatNavigation';
 import { WEB_CHAT_DOCK_ROW_CLASS_NAME, WEB_CHAT_DOCK_SCROLL_CLASS_NAME } from './webChatDockLayout';
 
 const isGenericAgentName = (value: string): boolean =>
@@ -506,7 +507,7 @@ const MiniChat = memo(function MiniChat({
             allowLiveWebRtcPreview={false}
             onExpand={() => {
               participantInventory.selectParticipant?.(participant.deviceId);
-              onExpand(renderedChat);
+              selectMiniChatDesktop({ ...participant, workspaceId: chat.workspaceId });
             }}
           />
         ))}
@@ -580,7 +581,7 @@ const MiniChat = memo(function MiniChat({
             suppressHeaderBorder={true}
             suppressPublicStreamPane={true}
             additionalStreamPreview={additionalStreamPreview}
-            onRequestExpand={() => onExpand(renderedChat)}
+            onRequestStreamSelect={() => selectMiniChatDesktop(renderedChat)}
           />
         ) : !minimized ? (
           <div
