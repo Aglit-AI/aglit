@@ -3,6 +3,7 @@ import path from 'node:path';
 
 const CONFIG_FILES = ['wrangler.toml', 'wrangler.public-api.dev.toml'] as const;
 const PROTECTED_NAMESPACE_PATTERNS = [
+  'app.aglit.ai/remote-access/api/*',
   'console.aglit.ai/api/*',
   'console.aglit.ai/auth/*',
   'console.aglit.ai/users/*',

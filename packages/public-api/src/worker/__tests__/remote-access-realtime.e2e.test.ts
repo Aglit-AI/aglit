@@ -312,59 +312,68 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     expect(response.status).toBe(200);
   });
 
-  it('does not accept browser user authentication for publisher session creation', async () => {
-    const env = await createEnv();
-    const response = await createApp().request(
-      `https://console.aglit.ai${basePath}`,
-      viewerRequest({ agentId: 'agent-1', participantRole: 'publisher' }),
-      env
-    );
-    expect(response.status).toBe(401);
-    await expect(response.json()).resolves.toMatchObject({ error: 'missing_device_signature' });
-  });
-
-  it('creates a signed device publisher without any chat or agent probe', async () => {
-    const env = await createEnv();
-    const requestPath = `/remote-access/api/employees/${managedDeviceId}/chats/chat-1/remote-desktop/realtime/sessions`;
-    const requestUrl = `https://console.aglit.ai${requestPath}`;
-    const body = JSON.stringify({
-      agentId: 'agent-1',
-      participantRole: 'publisher',
-      streamId: 'display-1',
-    });
-    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const request = input instanceof Request ? input : new Request(input, init);
-      expect(request.url).toContain('/v1/apps/realtime-app/sessions/new');
-      expect(request.url).not.toContain('/remote-access/api/chats/');
-      return new Response(JSON.stringify({ sessionId: 'publisher-sfu-session' }), {
-        status: 201,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    });
-    try {
-      const app = createApp();
-      const response = await app.request(
-        requestUrl,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...createSignedDeviceHeaders({ method: 'POST', requestUrl, body }),
-          },
-          body,
-        },
+  it.each(['console.aglit.ai', 'app.aglit.ai'])(
+    'does not accept browser user authentication for publisher session creation on %s',
+    async host => {
+      const env = await createEnv();
+      const response = await createApp().request(
+        `https://${host}/remote-access/api/employees/${managedDeviceId}/chats/chat-1/remote-desktop/realtime/sessions`,
+        viewerRequest({ agentId: 'agent-1', participantRole: 'publisher', streamId: 'display-1' }),
         env
       );
-      expect(response.status).toBe(201);
-      await expect(response.json()).resolves.toMatchObject({
-        sessionId: 'publisher-sfu-session',
-        participantRole: 'publisher',
+      expect({ status: response.status, body: await response.json() }).toMatchObject({
+        status: 401,
+        body: { error: 'missing_device_signature' },
       });
-      expect(fetchSpy).toHaveBeenCalledTimes(1);
-    } finally {
-      fetchSpy.mockRestore();
     }
-  }, 15_000);
+  );
+
+  it.each(['console.aglit.ai', 'app.aglit.ai'])(
+    'creates a signed device publisher without any chat or agent probe on %s',
+    async host => {
+      const env = await createEnv();
+      const requestPath = `/remote-access/api/employees/${managedDeviceId}/chats/chat-1/remote-desktop/realtime/sessions`;
+      const requestUrl = `https://${host}${requestPath}`;
+      const body = JSON.stringify({
+        agentId: 'agent-1',
+        participantRole: 'publisher',
+        streamId: 'display-1',
+      });
+      const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        expect(request.url).toContain('/v1/apps/realtime-app/sessions/new');
+        expect(request.url).not.toContain('/remote-access/api/chats/');
+        return new Response(JSON.stringify({ sessionId: 'publisher-sfu-session' }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      });
+      try {
+        const app = createApp();
+        const response = await app.request(
+          requestUrl,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...createSignedDeviceHeaders({ method: 'POST', requestUrl, body }),
+            },
+            body,
+          },
+          env
+        );
+        expect(response.status).toBe(201);
+        await expect(response.json()).resolves.toMatchObject({
+          sessionId: 'publisher-sfu-session',
+          participantRole: 'publisher',
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    },
+    15_000
+  );
 
   it('defaults a signed publisher agentId from the managed employee roster', async () => {
     const env = await createEnv();
