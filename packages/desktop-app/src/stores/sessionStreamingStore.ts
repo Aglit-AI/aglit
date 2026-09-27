@@ -320,15 +320,22 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       const now = Date.now();
       set(state => {
         const existing = state.activeSessions[sessionId];
+        const completed = metadata?.executionStatus === 'completed';
+        const startingNewTurn =
+          metadata?.executionStatus === undefined &&
+          existing?.executionStatus === 'completed' &&
+          metadata?.isStreaming === true;
         const shouldForceActive =
           hasAuthoritativeUnfinishedStatus ||
           metadata?.isStreaming === true ||
           metadata?.hasPendingApproval === true ||
           metadata?.awaitingUserMessage === true ||
           metadata?.pausedAction != null;
-        const nextStatus: ActiveSessionEntry['status'] = shouldForceActive
-          ? 'active'
-          : (existing?.status ?? 'active');
+        const nextStatus: ActiveSessionEntry['status'] = completed
+          ? 'ended'
+          : shouldForceActive
+            ? 'active'
+            : (existing?.status ?? 'active');
         const entry: ActiveSessionEntry = {
           startedAt: metadata?.startedAt ?? existing?.startedAt ?? now,
           agentId: metadata?.agentId ?? existing?.agentId,
@@ -338,18 +345,26 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           lastActivity: metadata?.lastActivity ?? now,
           streamId: metadata?.streamId ?? existing?.streamId ?? null,
           status: nextStatus,
-          executionStatus: metadata?.executionStatus ?? existing?.executionStatus,
+          executionStatus: startingNewTurn
+            ? undefined
+            : (metadata?.executionStatus ?? existing?.executionStatus),
           streamingOutput: existing?.streamingOutput ?? null,
           streamingUpdatedAt: now,
-          isStreaming: metadata?.isStreaming ?? existing?.isStreaming ?? shouldForceActive,
-          hasPendingApproval: metadata?.hasPendingApproval ?? existing?.hasPendingApproval ?? false,
+          isStreaming: completed
+            ? false
+            : (metadata?.isStreaming ?? existing?.isStreaming ?? shouldForceActive),
+          hasPendingApproval: completed
+            ? false
+            : (metadata?.hasPendingApproval ?? existing?.hasPendingApproval ?? false),
           prewarm: metadata?.prewarm ?? existing?.prewarm ?? false,
           showInRecentConversations:
             metadata?.showInRecentConversations ?? existing?.showInRecentConversations ?? false,
-          awaitingUserMessage:
-            metadata?.awaitingUserMessage ?? existing?.awaitingUserMessage ?? false,
-          pausedAction:
-            metadata?.pausedAction !== undefined
+          awaitingUserMessage: completed
+            ? false
+            : (metadata?.awaitingUserMessage ?? existing?.awaitingUserMessage ?? false),
+          pausedAction: completed
+            ? null
+            : metadata?.pausedAction !== undefined
               ? metadata.pausedAction
               : (existing?.pausedAction ?? null),
           recentPreviewFramePath:

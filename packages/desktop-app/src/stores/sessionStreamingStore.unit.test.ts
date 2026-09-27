@@ -203,6 +203,43 @@ describe('sessionStreamingStore', () => {
     expect(current.isStreaming).toBe(false);
   });
 
+  it('reconciles a completed chat without retaining stale streaming activity', () => {
+    const sessionId = 'session-completed-chat';
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      executionStatus: 'running',
+      isStreaming: true,
+      hasPendingApproval: true,
+    });
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      executionStatus: 'completed',
+      lastActivity: Date.now(),
+    });
+
+    const completed = useSessionStreamingStore.getState().activeSessions[sessionId];
+    expect(completed.status).toBe('ended');
+    expect(completed.isStreaming).toBe(false);
+    expect(completed.hasPendingApproval).toBe(false);
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
+  });
+
+  it('shows a follow-up as active immediately after a completed chat', () => {
+    const sessionId = 'session-follow-up';
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      executionStatus: 'completed',
+    });
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      isStreaming: true,
+      lastActivity: Date.now(),
+    });
+
+    expect(
+      useSessionStreamingStore.getState().activeSessions[sessionId].executionStatus
+    ).toBeUndefined();
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
+  });
+
   it('accepts an authoritative stopped snapshot over local optimistic state', () => {
     const sessionId = 'session-stale-stopped';
     const now = Date.now();
