@@ -160,6 +160,48 @@ describe('sessionStreamingStore', () => {
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
   });
 
+  it('retains active run controls across delayed tool snapshots without model text', () => {
+    const sessionId = 'session-tool-gap';
+    const startedAt = Date.now();
+    const snapshot = {
+      startedAt,
+      streamId: 'stream-tool-gap',
+      status: 'active' as const,
+      executionStatus: 'running',
+      isStreaming: false,
+      hasPendingApproval: false,
+    };
+
+    useSessionStreamingStore.getState().applySseSnapshot({
+      [sessionId]: { ...snapshot, lastActivity: startedAt, isStreaming: true },
+    });
+    useSessionStreamingStore.getState().applySseSnapshot({
+      [sessionId]: { ...snapshot, lastActivity: startedAt + 1 },
+    });
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(true);
+
+    useSessionStreamingStore.getState().applySseSnapshot({
+      [sessionId]: { ...snapshot, lastActivity: startedAt + 2 },
+    });
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(true);
+
+    useSessionStreamingStore.getState().applySseSnapshot({
+      [sessionId]: {
+        ...snapshot,
+        lastActivity: startedAt + 3,
+        status: 'ended',
+        executionStatus: 'completed',
+      },
+    });
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(false);
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      lastActivity: startedAt + 4,
+      executionStatus: 'running',
+    });
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(true);
+  });
+
   it('replaces a pending local dispatch when authoritative runtime activity arrives', () => {
     const sessionId = 'session-authoritative-runtime-active';
     const now = Date.now();

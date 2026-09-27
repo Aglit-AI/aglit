@@ -7,6 +7,7 @@ export type SessionRuntimeEntry = SessionActivityEntry;
 
 export type ChatInputRuntimeStateDerivationParams = {
   loading: boolean;
+  hasExecutingToolExecution?: boolean;
   awaitingUserMessage: boolean;
   isChatActive: boolean;
   wasManuallyStoppedSession: boolean;
@@ -80,6 +81,7 @@ export const canSendChatMessage = ({
 
 export const deriveChatInputRuntimeState = ({
   loading,
+  hasExecutingToolExecution = false,
   awaitingUserMessage,
   isChatActive,
   wasManuallyStoppedSession,
@@ -100,7 +102,7 @@ export const deriveChatInputRuntimeState = ({
   );
   const optimisticRunActive =
     isChatActive &&
-    loading &&
+    (loading || (hasExecutingToolExecution && !activity.isEnded && !activity.isStopped)) &&
     !awaitingUserMessage &&
     !wasManuallyStoppedSession &&
     !activity.isAwaitingUserMessage;

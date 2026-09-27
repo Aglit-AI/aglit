@@ -190,6 +190,52 @@ describe('deriveChatInputRuntimeState', () => {
     expect(state.stopAvailable).toBe(true);
     expect(state.showQueuePendingButton).toBe(false);
   });
+
+  it('keeps Stop through delayed tool events and restores Send only after completion', () => {
+    const duringTool = deriveChatInputRuntimeState({
+      ...baseParams,
+      hasExecutingToolExecution: true,
+      isChatActive: true,
+      activeSessionEntry: {
+        status: 'active',
+        executionStatus: 'running',
+        isStreaming: false,
+      },
+    });
+    expect(duringTool.stopAvailable).toBe(true);
+
+    const beforeSnapshot = deriveChatInputRuntimeState({
+      ...baseParams,
+      hasExecutingToolExecution: true,
+      isChatActive: true,
+    });
+    expect(beforeSnapshot.stopAvailable).toBe(true);
+
+    const completed = deriveChatInputRuntimeState({
+      ...baseParams,
+      hasExecutingToolExecution: true,
+      isChatActive: true,
+      activeSessionEntry: {
+        status: 'ended',
+        executionStatus: 'completed',
+        isStreaming: false,
+      },
+    });
+    expect(completed.stopAvailable).toBe(false);
+    expect(completed.sendDisabled).toBe(false);
+
+    const nextMessage = deriveChatInputRuntimeState({
+      ...baseParams,
+      loading: true,
+      isChatActive: true,
+      activeSessionEntry: {
+        status: 'ended',
+        executionStatus: 'completed',
+        isStreaming: false,
+      },
+    });
+    expect(nextMessage.stopAvailable).toBe(true);
+  });
   it('shows Stop immediately while a dispatched follow-up awaits its active-session update', () => {
     const state = deriveChatInputRuntimeState({
       ...baseParams,
