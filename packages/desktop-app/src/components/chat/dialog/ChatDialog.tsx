@@ -2279,6 +2279,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   };
 
   useEffect(() => {
+    if (!isOpen || !isPublicLayout || windowed || typeof window === 'undefined') {
+      return;
+    }
+    // An SSE connection can remain open after losing its final events. Reconcile
+    // only the visible primary chat with durable history, without restarting the
+    // provider or reconnecting every docked chat. Hydration is already single-flight.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') {
+        return;
+      }
+      const targetSessionId = sessionIdRef.current;
+      if (targetSessionId) {
+        hydrateSessionRequestRef.current(targetSessionId);
+      }
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, isPublicLayout, windowed]);
+
+  useEffect(() => {
     if (!normalizedRouteSessionId) {
       return;
     }

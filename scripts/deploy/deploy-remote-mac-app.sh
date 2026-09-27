@@ -567,8 +567,10 @@ if [[ "$HOST_LOCAL_MODE" != "1" && "$RUNNING_INSIDE_TART_GUEST" == "1" ]]; then
     if [[ "$TAILSCALE_HOST" == *@* ]]; then
       host_ssh_user_prefix="${TAILSCALE_HOST%%@*}@"
     fi
-    registry_host_keys="$(ssh-keyscan -T 5 "$host_endpoint" 2>/dev/null | awk '$2 ~ /^(ssh-|ecdsa-)/ {print $2 " " $3}' | sort -u)"
-    gateway_host_keys="$(ssh-keyscan -T 5 "$host_gateway" 2>/dev/null | awk '$2 ~ /^(ssh-|ecdsa-)/ {print $2 " " $3}' | sort -u)"
+    # Discovery is optional: a failed scan must retain the authenticated registry
+    # SSH route, not abort deployment under set -e/pipefail.
+    registry_host_keys="$(ssh-keyscan -T 5 "$host_endpoint" 2>/dev/null | awk '$2 ~ /^(ssh-|ecdsa-)/ {print $2 " " $3}' | sort -u || true)"
+    gateway_host_keys="$(ssh-keyscan -T 5 "$host_gateway" 2>/dev/null | awk '$2 ~ /^(ssh-|ecdsa-)/ {print $2 " " $3}' | sort -u || true)"
     gateway_tailscale_dns="$(
       ssh "${SSH_BASE_ARGS[@]}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
         "${host_ssh_user_prefix}${host_gateway}" \
