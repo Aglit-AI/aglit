@@ -56,3 +56,14 @@ describe('RecentConversationsPanel responsive actions', () => {
     expect(source).toContain('data-testid="open-active-session-mini-chats"');
   });
 });
+
+describe('RecentConversationsPanel approval scope', () => {
+  it('passes the row owner for approval and rejection rather than the selected employee', () => {
+    expect(source).toMatch(
+      /approvePendingToolRequest\(\{\s*toolExecutionId,\s*agentId: row\.agentId,\s*sessionId: row\.sessionId/
+    );
+    expect(source).toMatch(
+      /rejectPendingToolRequest\(\{\s*toolExecutionId,\s*agentId: row\.agentId,\s*reason:.*\s*sessionId: row\.sessionId/
+    );
+  });
+});

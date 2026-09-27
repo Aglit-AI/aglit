@@ -4176,7 +4176,9 @@ export class RuntimeAPI {
       throw new Error('Tool execution ID is required');
     }
 
-    const targetAgentId = normalizeRuntimeAgentId(options?.agentId ?? this.agentId);
+    const targetAgentId = normalizeRuntimeAgentId(
+      options?.agentId ?? (this.context === 'remote' ? undefined : this.agentId)
+    );
     if (this.context === 'remote' && !targetAgentId) {
       throw new Error('Agent ID is required to approve a remote tool');
     }
@@ -4212,7 +4214,9 @@ export class RuntimeAPI {
       throw new Error('Tool execution ID is required');
     }
 
-    const targetAgentId = normalizeRuntimeAgentId(options.agentId ?? this.agentId);
+    const targetAgentId = normalizeRuntimeAgentId(
+      options.agentId ?? (this.context === 'remote' ? undefined : this.agentId)
+    );
     if (this.context === 'remote' && !targetAgentId) {
       throw new Error('Agent ID is required to reject a remote tool');
     }
@@ -4247,7 +4251,9 @@ export class RuntimeAPI {
       throw new Error('Session ID is required');
     }
 
-    const targetAgentId = normalizeRuntimeAgentId(options?.agentId ?? this.agentId);
+    const targetAgentId = normalizeRuntimeAgentId(
+      options?.agentId ?? (this.context === 'remote' ? undefined : this.agentId)
+    );
     if (this.context === 'remote' && !targetAgentId) {
       throw new Error('Agent ID is required to approve remote tools');
     }

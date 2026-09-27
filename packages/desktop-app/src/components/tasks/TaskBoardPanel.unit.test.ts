@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 
 import { getTaskPriority, getTaskTodoProgress, isTaskRunActive } from './taskMetadata';
@@ -126,5 +129,14 @@ describe('getTaskTodoProgress', () => {
         })
       )
     ).toEqual({ completed: 4, total: 4, percent: 100 });
+  });
+});
+
+describe('TaskBoardPanel approval scope', () => {
+  it('passes the task summary owner rather than the selected employee', () => {
+    const source = fs.readFileSync(path.join(__dirname, 'TaskBoardPanel.tsx'), 'utf8');
+    expect(source).toMatch(
+      /approvePendingToolRequest\(\{\s*toolExecutionId,\s*agentId: summary\.agentId,\s*sessionId: summary\.id/
+    );
   });
 });

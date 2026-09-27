@@ -2704,11 +2704,13 @@ function ApprovalDialog({
         if (action === 'approve') {
           await approvePendingToolRequest({
             toolExecutionId,
+            agentId: row.agentId,
             sessionId: row.sessionId,
           });
         } else {
           await rejectPendingToolRequest({
             toolExecutionId,
+            agentId: row.agentId,
             reason: reason?.trim() || 'Rejected from Recent Conversations',
             sessionId: row.sessionId,
           });

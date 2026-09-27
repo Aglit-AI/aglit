@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 const approvePendingTool = jest.fn<() => Promise<unknown>>();
+const rejectPendingTool = jest.fn<() => Promise<unknown>>();
 
 jest.mock('../api/runtime-api', () => ({
   runtimeAPI: {
     getContext: () => 'remote',
     approvePendingTool,
+    rejectPendingTool,
   },
 }));
 
@@ -17,11 +19,12 @@ jest.mock('../hooks/useToolsAPI', () => ({
   executeTool: jest.fn(),
 }));
 
-import { approvePendingToolRequest } from './chatApprovalRequests';
+import { approvePendingToolRequest, rejectPendingToolRequest } from './chatApprovalRequests';
 
 describe('approvePendingToolRequest', () => {
   beforeEach(() => {
     approvePendingTool.mockReset();
+    rejectPendingTool.mockReset();
   });
 
   it('preserves the authoritative remote approval result', async () => {
@@ -77,5 +80,24 @@ describe('approvePendingToolRequest', () => {
     expect(approvePendingTool).toHaveBeenCalledTimes(2);
     expect(result.result?.alreadyResolved).toBe(true);
     expect(result.result?.providerActive).toBe(false);
+  });
+
+  it('forwards the owner rather than the selected employee for rejection', async () => {
+    rejectPendingTool.mockResolvedValue({ success: true });
+
+    await expect(
+      rejectPendingToolRequest({
+        toolExecutionId: 'approval-owner',
+        agentId: 'agent-owner',
+        sessionId: 'session-owner',
+        reason: 'Declined',
+      })
+    ).resolves.toEqual({ success: true });
+
+    expect(rejectPendingTool).toHaveBeenCalledWith('approval-owner', {
+      agentId: 'agent-owner',
+      sessionId: 'session-owner',
+      reason: 'Declined',
+    });
   });
 });

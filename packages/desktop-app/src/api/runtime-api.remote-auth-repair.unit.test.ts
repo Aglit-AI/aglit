@@ -837,7 +837,10 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
     await expect(
-      api.approvePendingTool('approval-test', { sessionId: 'session-test' })
+      api.approvePendingTool('approval-test', {
+        agentId: 'agent-test',
+        sessionId: 'session-test',
+      })
     ).resolves.toMatchObject({ success: true, status: 'approved' });
 
     expect(approvalAttempt).toBe(2);
@@ -846,6 +849,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
 
   it('routes approval and rejection to the saved chat owner after the selected device changes', async () => {
     mockOpenChats[0].deviceId = 'device-owner';
+    mockOpenChats[0].agentId = 'agent-owner';
     mockRemoteScopeDeviceId = 'device-other';
     const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
     Object.defineProperty(globalThis, 'crypto', {
@@ -853,11 +857,15 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       value: { subtle: {} },
     });
     try {
-      const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+      const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-selected' });
 
-      await api.approvePendingTool('approval-test', { sessionId: 'session-test' });
+      await api.approvePendingTool('approval-test', {
+        agentId: 'agent-owner',
+        sessionId: 'session-test',
+      });
       mockRemoteScopeDeviceId = 'device-third';
       await api.rejectPendingTool('approval-test', {
+        agentId: 'agent-owner',
         sessionId: 'session-test',
         reason: 'Not authorized',
       });
@@ -869,7 +877,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
         expect(path).not.toContain('deviceId=device-other');
         expect(path).not.toContain('deviceId=device-third');
         expect(method).toBe('POST');
-        expect(body).toMatchObject({ agentId: 'agent-test', targetSessionId: 'session-test' });
+        expect(body).toMatchObject({ agentId: 'agent-owner', targetSessionId: 'session-test' });
       }
       expect(mockScopedRequest.mock.calls[1][1]).toContain('/reject');
       expect(mockScopedRequest.mock.calls[1][3]).toMatchObject({ reason: 'Not authorized' });
@@ -882,12 +890,33 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     mockOpenChats.length = 0;
     const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
     await expect(
-      api.approvePendingTool('approval-test', { sessionId: 'unknown-session' })
+      api.approvePendingTool('approval-test', {
+        agentId: 'agent-test',
+        sessionId: 'unknown-session',
+      })
     ).rejects.toThrow('saved chat owner');
     await expect(
-      api.rejectPendingTool('approval-test', { sessionId: 'unknown-session', reason: 'No' })
+      api.rejectPendingTool('approval-test', {
+        agentId: 'agent-test',
+        sessionId: 'unknown-session',
+        reason: 'No',
+      })
     ).rejects.toThrow('saved chat owner');
     expect(mockScopedRequest).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('does not substitute the selected employee for an omitted approval owner', async () => {
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-selected' });
+    await expect(
+      api.approvePendingTool('approval-test', { sessionId: 'session-test' })
+    ).rejects.toThrow('Agent ID is required');
+    await expect(
+      api.rejectPendingTool('approval-test', { sessionId: 'session-test', reason: 'No' })
+    ).rejects.toThrow('Agent ID is required');
+    await expect(api.approveAllPendingTools('session-test')).rejects.toThrow(
+      'Agent ID is required'
+    );
     expect(global.fetch).not.toHaveBeenCalled();
   });
 

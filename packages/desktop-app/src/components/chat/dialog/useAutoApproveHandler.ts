@@ -77,6 +77,7 @@ export const useAutoApproveHandler = ({
       try {
         const approveResult = await approvePendingToolRequest({
           toolExecutionId: pendingToolApproval.id,
+          agentId: pendingToolApproval.agentId,
           sessionId: targetSessionId,
         });
 
@@ -114,7 +115,7 @@ export const useAutoApproveHandler = ({
       const targetSessionId =
         pendingToolApproval?.sessionId ?? sessionId ?? fallbackSessionId ?? null;
       const previous = autoApproveTools;
-      const normalizedAgentId = agentId ?? pendingToolApproval?.agentId ?? null;
+      const normalizedAgentId = pendingToolApproval?.agentId ?? agentId ?? null;
 
       if (enabled && requireApproval) {
         const allowed = await requireApproval('Enable autopilot');
@@ -212,12 +213,16 @@ export const useAutoApproveHandler = ({
     if (!targetSessionId) {
       return;
     }
+    const approvalAgentId = pendingToolApproval?.agentId ?? agentId;
+    if (!approvalAgentId) {
+      return;
+    }
 
     try {
       await approveVisiblePendingTool(targetSessionId);
       const result = await approveAllPendingToolsRequest({
         sessionId: targetSessionId,
-        ...(agentId ? { agentId } : {}),
+        agentId: approvalAgentId,
         ...(shouldSkipTouchId ? { skipTouchId: true } : {}),
       });
       if (!result.success) {
@@ -232,6 +237,7 @@ export const useAutoApproveHandler = ({
       console.error('[AutoApprove] Failed to approve all tools:', error);
     }
   }, [
+    agentId,
     autoApproveOverrideRef,
     approveVisiblePendingTool,
     fallbackSessionId,

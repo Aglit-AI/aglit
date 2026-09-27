@@ -8,6 +8,9 @@ import { useAutoApproveHandler } from './useAutoApproveHandler';
 
 const executeToolMock = jest.fn();
 const clearPausedActionMock = jest.fn();
+const mockRemoteApprove = jest.fn();
+const mockRemoteApproveAll = jest.fn();
+let mockRemoteEnabled = false;
 
 jest.mock('react', () => ({
   ...jest.requireActual('react'),
@@ -16,6 +19,18 @@ jest.mock('react', () => ({
 
 jest.mock('../../../hooks/useToolsAPI', () => ({
   executeTool: (...args: unknown[]) => executeToolMock(...args),
+}));
+
+jest.mock('../../../config/remote-runtime', () => ({
+  getRemoteRuntime: () => ({ enabled: mockRemoteEnabled }),
+}));
+
+jest.mock('../../../api/runtime-api', () => ({
+  runtimeAPI: {
+    getContext: () => (mockRemoteEnabled ? 'remote' : 'desktop'),
+    approvePendingTool: (...args: unknown[]) => mockRemoteApprove(...args),
+    approveAllPendingTools: (...args: unknown[]) => mockRemoteApproveAll(...args),
+  },
 }));
 
 jest.mock('../../../stores/sessionStreamingStore', () => ({
@@ -30,6 +45,9 @@ describe('useAutoApproveHandler', () => {
   beforeEach(() => {
     executeToolMock.mockReset();
     clearPausedActionMock.mockReset();
+    mockRemoteApprove.mockReset();
+    mockRemoteApproveAll.mockReset();
+    mockRemoteEnabled = false;
   });
 
   it('requires approval and calls approve_all', async () => {
@@ -167,5 +185,52 @@ describe('useAutoApproveHandler', () => {
     });
     expect(clearPausedActionMock).toHaveBeenCalledWith('session-1');
     expect(executeToolMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses the pending chat owner after another employee is selected', async () => {
+    mockRemoteEnabled = true;
+    mockRemoteApprove.mockResolvedValue({ success: true });
+    mockRemoteApproveAll.mockResolvedValue({ success: true });
+    const setAutoApproveTools = jest.fn();
+    const { handleApproveAllTools } = useAutoApproveHandler({
+      agentId: 'agent-selected',
+      sessionId: 'session-owner',
+      autoApproveTools: false,
+      setAutoApproveTools,
+      autoApproveOverrideRef: { current: null },
+      pendingToolApproval: {
+        id: 'approval-owner',
+        type: 'tool',
+        status: 'pending',
+        createdAt: new Date(),
+        agentId: 'agent-owner',
+        sessionId: 'session-owner',
+        tool: {
+          name: 'p1_system',
+          arguments: { action: 'execute_tools' },
+          metadata: {},
+          presentation: {
+            displayName: 'Execute Tools',
+            resolvedToolId: 'p1_system_execute_tools',
+            actionLabel: 'Execute Tools',
+          },
+        },
+      },
+    });
+
+    await handleApproveAllTools();
+
+    expect(mockRemoteApprove).toHaveBeenCalledWith('approval-owner', {
+      agentId: 'agent-owner',
+      sessionId: 'session-owner',
+      manualActionId: undefined,
+      reason: undefined,
+    });
+    expect(mockRemoteApproveAll).toHaveBeenCalledWith('session-owner', {
+      agentId: 'agent-owner',
+      reason: undefined,
+      skipTouchId: undefined,
+    });
+    expect(setAutoApproveTools).toHaveBeenCalledWith(true);
   });
 });
