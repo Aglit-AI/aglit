@@ -23,6 +23,10 @@ test('canonical adoption updates existing scoped and legacy headers while preser
       path.join(root, 'agents/employee-agent/sessions/original-session/session-config.json'),
       path.join(root, 'sessions/original-session/session-config.json'),
     ];
+    const messagesPath = path.join(root, 'agents/employee-agent/sessions/original-session/conversation.jsonl');
+    const messages = '{"role":"user","content":"Original request"}\n{"role":"assistant","content":"Acknowledged follow-up"}\n';
+    await fs.mkdir(path.dirname(messagesPath), { recursive: true });
+    await fs.writeFile(messagesPath, messages);
     const original = {
       taskId: task.id,
       agentId: 'employee-agent',
@@ -55,6 +59,7 @@ test('canonical adoption updates existing scoped and legacy headers while preser
     const before = await fs.readFile(files[0], 'utf8');
     assert.deepEqual(await adoptEmployeeTaskSessionTicket(root, task, [run]), []);
     assert.equal(await fs.readFile(files[0], 'utf8'), before);
+    assert.equal(await fs.readFile(messagesPath, 'utf8'), messages);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
