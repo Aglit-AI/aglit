@@ -6907,6 +6907,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     currentSessionId: currentSession?.id ?? null,
     sessionId,
     loading,
+    hasExecutingToolExecution,
     awaitingUserMessage,
     isChatActive,
     wasManuallyStoppedSession,
@@ -7304,7 +7305,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           allowVideoCapture={resolvedAllowVideoCapture}
           allowSketchCapture={resolvedAllowSketchCapture}
           isLoadingOverride={
-            effectiveLoading || shouldShowHydrationAsInputLoading || localSendPending
+            effectiveLoading ||
+            shouldShowHydrationAsInputLoading ||
+            localSendPending ||
+            stopAvailable
           }
           suggestions={{
             followUpSuggestions: suppressInputSuggestions

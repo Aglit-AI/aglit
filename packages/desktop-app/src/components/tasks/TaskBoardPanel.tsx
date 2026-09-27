@@ -885,6 +885,7 @@ export function TaskBoardPanel({
       try {
         const result = await approvePendingToolRequest({
           toolExecutionId,
+          agentId: summary.agentId,
           sessionId: summary.id,
         });
         if (!result.success || result.isError) {

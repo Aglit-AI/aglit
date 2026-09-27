@@ -329,8 +329,7 @@ const readEnvCredential = (
     toNonEmptyString(process.env[`AGLIT_E2E_${prefix}_EMAIL`]) ??
     toNonEmptyString(process.env[`${prefix}_EMAIL`]) ??
     toNonEmptyString(process.env.AGLIT_E2E_GOOGLE_EMAIL) ??
-    toNonEmptyString(process.env.GOOGLE_EMAIL) ??
-    requestedUsername;
+    toNonEmptyString(process.env.GOOGLE_EMAIL);
   const password =
     toNonEmptyString(process.env[`AGLIT_E2E_${prefix}_PASSWORD`]) ??
     toNonEmptyString(process.env[`${prefix}_PASSWORD`]) ??
@@ -339,7 +338,7 @@ const readEnvCredential = (
         toNonEmptyString(process.env.GOOGLE_PASSWORD))
       : null);
 
-  if (!password || username.toLowerCase() !== requestedUsername.toLowerCase()) {
+  if (!password || !username || username.toLowerCase() !== requestedUsername.toLowerCase()) {
     return null;
   }
 

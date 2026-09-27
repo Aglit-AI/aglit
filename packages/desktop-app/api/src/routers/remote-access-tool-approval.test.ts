@@ -1,4 +1,18 @@
-import { resolvePendingApprovalIdempotently } from './remote-access-tool-approval';
+import {
+  isApprovalInRequestedScope,
+  resolvePendingApprovalIdempotently,
+} from './remote-access-tool-approval';
+
+describe('isApprovalInRequestedScope', () => {
+  const approval = { agentId: 'agent-owner', sessionId: 'session-owner' };
+
+  it('accepts only the persisted agent and session owner', () => {
+    expect(isApprovalInRequestedScope(approval, 'agent-owner', 'session-owner')).toBe(true);
+    expect(isApprovalInRequestedScope(approval, 'agent-other', 'session-owner')).toBe(false);
+    expect(isApprovalInRequestedScope(approval, 'agent-owner', 'session-other')).toBe(false);
+    expect(isApprovalInRequestedScope(approval, 'agent-owner', '')).toBe(false);
+  });
+});
 
 describe('resolvePendingApprovalIdempotently', () => {
   it('treats concurrent duplicate approval requests as one resolution and one idempotent success', async () => {

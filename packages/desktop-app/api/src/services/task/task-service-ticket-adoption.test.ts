@@ -4,6 +4,11 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 (globalThis as any).ReadableStream ??= ReadableStream;
 (globalThis as any).MessagePort ??= MessagePort;
 (globalThis as any).MessageChannel ??= MessageChannel;
+jest.mock('../workspace/workspace-service', () => ({}));
+jest.mock('./task-definition-contract', () => ({
+  ...jest.requireActual('./task-definition-contract'),
+  validateTaskDefinition: jest.fn((task: unknown) => ({ accepted: true, task })),
+}));
 const { TaskService } = require('./task-service');
 
 test('signed repeated canonical linkage repairs session ticket without rewriting task or runs', async () => {
@@ -18,5 +23,51 @@ test('signed repeated canonical linkage repairs session ticket without rewriting
   const result = await service.linkDelegatedTaskExecution(task.id, execution, { ticketId: 'AGLE-35', ticketNumber: 35 });
   expect(result).toBe(task);
   expect(service.adoptDelegatedSessionTicket).toHaveBeenCalledWith(task);
+  expect(service.storageManager.put).not.toHaveBeenCalled();
+});
+
+test('existing employee ticket migrates once to the authenticated manager ticket', async () => {
+  const execution = { role: 'employee', managerEmployeeId: 'manager', managerDeviceId: 'manager-device',
+    managerAgentId: 'manager-agent', employeeId: 'employee', employeeDeviceId: 'employee-device',
+    employeeAgentId: 'employee-agent', taskId: 'et-original', originSessionId: 'manager-session' };
+  const task = { id: execution.taskId, ticketId: 'AGLI-114', ticketNumber: 114, delegatedExecution: execution };
+  const service = Object.create(TaskService.prototype);
+  service.getTaskForExecution = jest.fn().mockResolvedValue(task);
+  service.adoptDelegatedSessionTicket = jest.fn().mockResolvedValue(undefined);
+  service.clearTaskListCache = jest.fn();
+  service.storageManager = { put: jest.fn() };
+
+  const migrated = await service.linkDelegatedTaskExecution(task.id, execution, {
+    ticketId: 'AGLE-114', ticketNumber: 114,
+  });
+  expect(migrated.ticketId).toBe('AGLE-114');
+  expect(migrated.delegatedExecution).toEqual({ ...execution, legacyTicketId: 'AGLI-114' });
+  expect(service.storageManager.put).toHaveBeenCalledWith('tasks', 'task:et-original', migrated);
+  expect(service.adoptDelegatedSessionTicket).toHaveBeenCalledWith(migrated);
+
+  service.getTaskForExecution.mockResolvedValue(migrated);
+  await expect(service.linkDelegatedTaskExecution(task.id, execution, {
+    ticketId: 'OTHER-114', ticketNumber: 114,
+  })).rejects.toThrow('Canonical manager ticket cannot change');
+  await expect(service.linkDelegatedTaskExecution(task.id, { ...execution, taskId: 'et-other' }, {
+    ticketId: 'AGLE-114', ticketNumber: 114,
+  })).rejects.toThrow('Delegated task linkage is missing');
+  await expect(service.linkDelegatedTaskExecution(task.id, { ...execution, employeeId: 'other' }, {
+    ticketId: 'AGLE-114', ticketNumber: 114,
+  })).rejects.toThrow('Delegated task ownership cannot change');
+  expect(service.storageManager.put).toHaveBeenCalledTimes(1);
+  expect(service.adoptDelegatedSessionTicket).toHaveBeenCalledTimes(1);
+});
+
+test('a different number in the existing ticket namespace cannot be adopted', async () => {
+  const execution = { role: 'employee', taskId: 'et-original' };
+  const service = Object.create(TaskService.prototype);
+  service.getTaskForExecution = jest.fn().mockResolvedValue({
+    id: execution.taskId, ticketId: 'AGLE-113', ticketNumber: 113, delegatedExecution: execution,
+  });
+  service.storageManager = { put: jest.fn() };
+  await expect(service.linkDelegatedTaskExecution(execution.taskId, execution, {
+    ticketId: 'AGLE-114', ticketNumber: 114,
+  })).rejects.toThrow('Canonical manager ticket cannot change');
   expect(service.storageManager.put).not.toHaveBeenCalled();
 });

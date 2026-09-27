@@ -75,6 +75,69 @@ describe('PasswordsTool', () => {
     });
   });
 
+  it('does not infer account ownership from a password-only environment setting', async () => {
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'missing-device';
+    process.env.AGLIT_MANAGED_DEVICE_ACCOUNT_ROOT = path.join(os.tmpdir(), 'missing-root');
+    delete process.env.AGLIT_E2E_GOOGLE_EMAIL;
+    delete process.env.GOOGLE_EMAIL;
+    delete process.env.GOOGLE_PASSWORD;
+    process.env.AGLIT_E2E_GOOGLE_PASSWORD = 'synthetic-password';
+
+    const result = await new PasswordsTool().execute({
+      website: 'google',
+      username: 'unassigned@example.test',
+    });
+
+    expect((result._meta as any).result).toMatchObject({
+      success: false,
+      reason: 'credential_not_configured',
+    });
+  });
+
+  it('only reads the requested account on the current managed device', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-passwords-scope-'));
+    for (const [deviceId, username] of [
+      ['assigned-device', 'assigned@example.test'],
+      ['other-device', 'other@example.test'],
+    ]) {
+      const accountsDir = path.join(root, deviceId);
+      fs.mkdirSync(accountsDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(accountsDir, 'accounts.json'),
+        JSON.stringify({
+          deviceId,
+          accounts: {
+            [username]: {
+              email: username,
+              providers: { google: { password: 'synthetic-password' } },
+            },
+          },
+        })
+      );
+    }
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'assigned-device';
+    process.env.AGLIT_MANAGED_DEVICE_ACCOUNT_ROOT = root;
+    delete process.env.AGLIT_E2E_GOOGLE_EMAIL;
+    delete process.env.GOOGLE_EMAIL;
+    delete process.env.AGLIT_E2E_GOOGLE_PASSWORD;
+    delete process.env.GOOGLE_PASSWORD;
+
+    const assigned = await new PasswordsTool().execute({
+      website: 'google',
+      username: 'assigned@example.test',
+    });
+    const other = await new PasswordsTool().execute({
+      website: 'google',
+      username: 'other@example.test',
+    });
+
+    expect((assigned._meta as any).result).toMatchObject({ success: true });
+    expect((other._meta as any).result).toMatchObject({
+      success: false,
+      reason: 'credential_not_configured',
+    });
+  });
+
   it('returns credentials from an explicit managed accounts file', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-passwords-tool-file-'));
     const accountsPath = path.join(root, 'accounts.json');
@@ -183,7 +246,7 @@ describe('PasswordsTool', () => {
     const result = await new PasswordsTool().execute({});
 
     expect(result.isError).toBe(false);
-    expect((result._meta as any)).toMatchObject({ sensitive: true });
+    expect(result._meta as any).toMatchObject({ sensitive: true });
     expect((result._meta as any).result).toMatchObject({
       success: true,
       website: 'iphone',

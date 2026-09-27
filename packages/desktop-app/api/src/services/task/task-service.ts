@@ -3505,7 +3505,17 @@ export class TaskService {
     )
       throw new Error('Invalid manager ticket linkage');
     if (existing?.role === 'employee' && ticket && task.ticketId !== ticket.ticketId) {
-      throw new Error('Canonical manager ticket cannot change');
+      const legacyPrefix = task.ticketId?.replace(/-[1-9][0-9]*$/, '');
+      const managerPrefix = ticket.ticketId.replace(/-[1-9][0-9]*$/, '');
+      if (
+        existing.legacyTicketId ||
+        !task.ticketId ||
+        !task.ticketNumber ||
+        legacyPrefix === managerPrefix ||
+        task.ticketId !== `${legacyPrefix}-${task.ticketNumber}`
+      ) {
+        throw new Error('Canonical manager ticket cannot change');
+      }
     }
     const linked: Task = {
       ...task,

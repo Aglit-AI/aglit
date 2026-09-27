@@ -76,7 +76,7 @@ import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { ApiAgent } from '../types/api';
 import { isElectronDesktopContext } from '../config/app-execution-context';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { bindSessionRequestDevice } from './sessionRequestScope';
+import { bindSessionRequestDevice, readSessionRequestBinding } from './sessionRequestScope';
 import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { extractSessionIdFromSessionAssetPath } from '../utils/sessionAssetPath';
 
@@ -2959,11 +2959,14 @@ export class RuntimeAPI {
     return this.context === 'remote' ? rewriteRemotePathForRuntime(path) : path;
   }
 
-  private withRemoteApprovalScope(path: string): string {
-    // Approval IDs are resolved against authoritative pending state on the selected device.
-    // Keep remote routing device/workspace scoped; an agent ID is not tunnel identity and can
-    // point the public proxy at stale agent-scoped transport metadata.
-    return withRemoteDeviceContext(path);
+  private withRemoteApprovalScope(path: string, sessionId: string | undefined): string {
+    if (this.context !== 'remote') return path;
+    const targetSessionId = sessionId?.trim();
+    const binding = targetSessionId ? readSessionRequestBinding(targetSessionId) : null;
+    if (!binding?.deviceId?.trim()) {
+      throw new Error('A saved chat owner is required for a remote tool approval decision');
+    }
+    return bindSessionRequestDevice(path, targetSessionId, () => binding);
   }
 
   // ---------------------------------------------------------------------------
@@ -4173,7 +4176,9 @@ export class RuntimeAPI {
       throw new Error('Tool execution ID is required');
     }
 
-    const targetAgentId = normalizeRuntimeAgentId(options?.agentId ?? this.agentId);
+    const targetAgentId = normalizeRuntimeAgentId(
+      options?.agentId ?? (this.context === 'remote' ? undefined : this.agentId)
+    );
     if (this.context === 'remote' && !targetAgentId) {
       throw new Error('Agent ID is required to approve a remote tool');
     }
@@ -4181,7 +4186,8 @@ export class RuntimeAPI {
     const path = this.withRemoteApprovalScope(
       this.getRoutePath(RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC, {
         toolExecutionId: normalizedToolExecutionId,
-      })
+      }),
+      options?.sessionId
     );
     return makeRequest<PendingToolApprovalResponse>(
       this.context,
@@ -4208,7 +4214,9 @@ export class RuntimeAPI {
       throw new Error('Tool execution ID is required');
     }
 
-    const targetAgentId = normalizeRuntimeAgentId(options.agentId ?? this.agentId);
+    const targetAgentId = normalizeRuntimeAgentId(
+      options.agentId ?? (this.context === 'remote' ? undefined : this.agentId)
+    );
     if (this.context === 'remote' && !targetAgentId) {
       throw new Error('Agent ID is required to reject a remote tool');
     }
@@ -4216,7 +4224,8 @@ export class RuntimeAPI {
     const path = this.withRemoteApprovalScope(
       this.getRoutePath(RuntimeApiEndpoint.REJECT_TOOL_PUBLIC, {
         toolExecutionId: normalizedToolExecutionId,
-      })
+      }),
+      options.sessionId
     );
     return makeRequest<{ success: boolean }>(
       this.context,
@@ -4242,13 +4251,16 @@ export class RuntimeAPI {
       throw new Error('Session ID is required');
     }
 
-    const targetAgentId = normalizeRuntimeAgentId(options?.agentId ?? this.agentId);
+    const targetAgentId = normalizeRuntimeAgentId(
+      options?.agentId ?? (this.context === 'remote' ? undefined : this.agentId)
+    );
     if (this.context === 'remote' && !targetAgentId) {
       throw new Error('Agent ID is required to approve remote tools');
     }
 
     const path = this.withRemoteApprovalScope(
-      this.getRoutePath(RuntimeApiEndpoint.APPROVE_ALL_TOOLS_PUBLIC)
+      this.getRoutePath(RuntimeApiEndpoint.APPROVE_ALL_TOOLS_PUBLIC),
+      normalizedSessionId
     );
     return makeRequest<{ success: boolean }>(
       this.context,
