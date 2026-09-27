@@ -1,0 +1,19 @@
+# Cross-device tool approval routing
+
+Approval decisions belong to the chat that produced the pending tool request, not the employee currently selected in the web UI. The saved open-chat descriptor (or persisted conversation context) supplies the owner device, while the pending request supplies its agent, session, and execution identifiers. Identifiers select a route; they do not grant access.
+
+```mermaid
+sequenceDiagram
+    participant UI as Web or mobile chat
+    participant Client as Runtime API client
+    participant Proxy as Remote-access proxy
+    participant Owner as Owner device runtime
+    UI->>Client: Approve or reject(request ID, agent ID, session ID)
+    Client->>Client: Require saved session-to-device binding
+    Client->>Proxy: Decision with owner device/workspace scope
+    Proxy->>Owner: Authenticated device-scoped request
+    Owner->>Owner: Match pending request agent and session
+    Owner-->>UI: Decision or denial
+```
+
+The client rejects a remote approval with no saved owner rather than defaulting to the selected device. The remote transport authenticates separately for the bound device and cannot borrow the selected device's encryption session. The runtime requires the requested agent and session to match the pending entry before resolving it; approve-all only iterates entries in that scope. Both approval and rejection use the same path, including after a device-selection change. Existing OpenAPI query `deviceId` and decision-body session/agent fields remain unchanged.

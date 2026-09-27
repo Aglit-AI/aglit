@@ -8,6 +8,10 @@ let mockAesKeyBase64: string | null = 'aes-initial';
 let mockAuthBootstrapCount = 0;
 let mockRemoteRuntimeEnabled = true;
 let mockRemoteScopeDeviceId: string | null = 'device-test';
+const mockOpenChats: Array<{ sessionId: string; deviceId: string; agentId: string }> = [];
+const mockScopedRequest = jest.fn<
+  (scope: { deviceId: string }, path: string, method: string, body: unknown) => Promise<unknown>
+>(async () => ({ success: true, result: { success: true } }));
 
 const mockSecurity = {
   authenticateAndCommitBootstrap: jest.fn(async (options: any) => {
@@ -111,7 +115,7 @@ jest.mock('../config/api', () => ({
   getApiBaseUrl: () => 'https://aglit.test',
   getApiUrl: (path: string) => `https://aglit.test${path}`,
   getPublicChatSessionOwnerToken: jest.fn(() => null),
-  getRemoteDeviceId: jest.fn(() => 'device-test'),
+  getRemoteDeviceId: jest.fn(() => mockRemoteScopeDeviceId),
   getRemotePublicApiAuthHeaders: jest.fn(() => ({ 'X-Aglit-User-Email': 'qa@example.com' })),
   getRemoteSessionBinding: jest.fn(() => {
     const raw = window.localStorage.getItem('aglit.remoteSession.binding.v1');
@@ -173,6 +177,15 @@ jest.mock('../stores/remoteScopeStore', () => ({
 jest.mock('../stores/remoteResolvedContextStore', () => ({
   applyRemoteResolvedContextPayload: jest.fn(),
 }));
+jest.mock('../stores/webChatDockStore', () => ({
+  useWebChatDockStore: { getState: () => ({ chats: mockOpenChats }) },
+}));
+jest.mock('../stores/sessionConversationStore', () => ({
+  useSessionConversationStore: { getState: () => ({ getConversation: () => null }) },
+}));
+jest.mock('./scoped-remote-request', () => ({
+  requestScopedRemoteJson: mockScopedRequest,
+}));
 
 jest.mock('../stores/workspaceAccessStore', () => ({
   applyWorkspaceAccessPayload: jest.fn(),
@@ -221,6 +234,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       })
     );
     jest.clearAllMocks();
+    global.fetch = jest.fn() as unknown as typeof fetch;
     resetDesktopStreamStartRequestCoalescingForTests();
     window.localStorage.clear();
     window.sessionStorage.clear();
@@ -230,6 +244,8 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     mockAuthBootstrapCount = 0;
     mockRemoteRuntimeEnabled = true;
     mockRemoteScopeDeviceId = 'device-test';
+    mockOpenChats.length = 0;
+    mockOpenChats.push({ sessionId: 'session-test', deviceId: 'device-test', agentId: 'agent-test' });
     (detectMobileEmbed as jest.Mock).mockReturnValue(false);
     (hasMobileRemoteAuthMaterial as jest.Mock).mockReturnValue(false);
     delete (window as Window & { ReactNativeWebView?: unknown }).ReactNativeWebView;
@@ -826,6 +842,53 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
 
     expect(approvalAttempt).toBe(2);
     expect(mockSecurity.authenticateAndCommitBootstrap).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes approval and rejection to the saved chat owner after the selected device changes', async () => {
+    mockOpenChats[0].deviceId = 'device-owner';
+    mockRemoteScopeDeviceId = 'device-other';
+    const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      value: { subtle: {} },
+    });
+    try {
+      const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+
+      await api.approvePendingTool('approval-test', { sessionId: 'session-test' });
+      mockRemoteScopeDeviceId = 'device-third';
+      await api.rejectPendingTool('approval-test', {
+        sessionId: 'session-test',
+        reason: 'Not authorized',
+      });
+
+      expect(mockScopedRequest).toHaveBeenCalledTimes(2);
+      for (const [scope, path, method, body] of mockScopedRequest.mock.calls) {
+        expect(scope).toEqual({ deviceId: 'device-owner' });
+        expect(path).toContain('deviceId=device-owner');
+        expect(path).not.toContain('deviceId=device-other');
+        expect(path).not.toContain('deviceId=device-third');
+        expect(method).toBe('POST');
+        expect(body).toMatchObject({ agentId: 'agent-test', targetSessionId: 'session-test' });
+      }
+      expect(mockScopedRequest.mock.calls[1][1]).toContain('/reject');
+      expect(mockScopedRequest.mock.calls[1][3]).toMatchObject({ reason: 'Not authorized' });
+    } finally {
+      if (originalCrypto) Object.defineProperty(globalThis, 'crypto', originalCrypto);
+    }
+  });
+
+  it('refuses unbound or mismatched cross-device approval before requesting a device', async () => {
+    mockOpenChats.length = 0;
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    await expect(
+      api.approvePendingTool('approval-test', { sessionId: 'unknown-session' })
+    ).rejects.toThrow('saved chat owner');
+    await expect(
+      api.rejectPendingTool('approval-test', { sessionId: 'unknown-session', reason: 'No' })
+    ).rejects.toThrow('saved chat owner');
+    expect(mockScopedRequest).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 
   it('repairs and retries desktop stream start after web remote invalid_session', async () => {

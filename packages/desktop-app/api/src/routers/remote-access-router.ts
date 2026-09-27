@@ -49,7 +49,10 @@ import {
 } from './remote-access-public-auth';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 import { buildDesktopLiveStreamStartTimeoutResult } from './remote-access-timeouts';
-import { resolvePendingApprovalIdempotently } from './remote-access-tool-approval';
+import {
+  isApprovalInRequestedScope,
+  resolvePendingApprovalIdempotently,
+} from './remote-access-tool-approval';
 
 /**
  * remoteAccessSecurity (from remote-api-access-security-middleware) is the
@@ -609,6 +612,12 @@ const handleToolApproval = async (
       error: 'Agent ID is required for tool approval decisions',
     });
   }
+  if (!targetSessionId) {
+    return res.status(400).json({
+      success: false,
+      error: 'Session ID is required for tool approval decisions',
+    });
+  }
 
   try {
     // Remote router instances can outlive a service HMR graph. Resolve stable bootstrap tokens
@@ -652,7 +661,12 @@ const handleToolApproval = async (
       for (let pass = 0; pass < maxApproveAllPasses; pass += 1) {
         const pendingBatch = pausedToolService
           .listPendingApprovalsForSession(targetSessionId)
-          .filter(entry => entry.status === 'pending' && !attemptedApprovalIds.has(entry.id));
+          .filter(
+            entry =>
+              entry.status === 'pending' &&
+              isApprovalInRequestedScope(entry, targetAgentId, targetSessionId) &&
+              !attemptedApprovalIds.has(entry.id)
+          );
         if (pendingBatch.length === 0) {
           break;
         }
@@ -676,7 +690,10 @@ const handleToolApproval = async (
       }
 
       const remainingPendingCount =
-        pausedToolService.listPendingApprovalsForSession(targetSessionId).length;
+        pausedToolService
+          .listPendingApprovalsForSession(targetSessionId)
+          .filter(entry => isApprovalInRequestedScope(entry, targetAgentId, targetSessionId))
+          .length;
       return res.json({
         success: true,
         result: {
@@ -712,10 +729,10 @@ const handleToolApproval = async (
       });
     }
 
-    if (pendingEntry.agentId !== targetAgentId) {
+    if (!isApprovalInRequestedScope(pendingEntry, targetAgentId, targetSessionId)) {
       return res.status(403).json({
         success: false,
-        error: 'Pending approval does not belong to the requested agent scope',
+        error: 'Pending approval does not belong to the requested chat scope',
       });
     }
 
