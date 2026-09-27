@@ -7,13 +7,50 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
+import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 SOURCE = pathlib.Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
 SCRIPTS = re.findall(r"def preflight_managed_supervisor_handoff\(.*?script = r'''(.*?)'''\.encode", SOURCE, re.S)
 
 class PublisherPreservationTest(unittest.TestCase):
+    def test_changed_publisher_adopts_matching_controller(self):
+        blocks = re.findall(
+            r"                publisher_fingerprint_changed = \(.*?                    supervisor_bootstrap_verified = True",
+            SOURCE, re.S,
+        )
+        self.assertEqual(len(blocks), 2)
+        for block in blocks:
+            for publisher in ['old-publisher', 'new-publisher']:
+                with self.subTest(publisher=publisher):
+                    install, restart, verify = Mock(), Mock(), Mock(return_value={})
+                    namespace = dict(
+                        os=os, sys=sys, supervisor_lacks_safe_promotion=False,
+                        supervisor_bundle_mismatch=False, supervisor_fingerprint_changed=True,
+                        pre_promotion_handoff={
+                            'currentAppPath':'canonical',
+                            'currentBuild':{'publisherFingerprint':'old-publisher','supervisorFingerprint':'old-controller'},
+                            'candidateBuild':{'publisherFingerprint':publisher,'supervisorFingerprint':'new-controller'},
+                        },
+                        candidate_app_path='stage',target_app='canonical',backup_app='backup',
+                        vm_name='existing-vm',supervisor_port=49118,active_before_handoff='active',
+                        supervisor_status=Mock(return_value={'supervisor':{'capabilities':{'controllerServiceAdoptionVersion':1}}}),
+                        install_staged_app_for_supervised_promotion=install,
+                        set_managed_supervisor_app_path=Mock(),restart_supervisor=restart,
+                        verify_managed_supervisor_handoff=verify,
+                        supervisor_supports_safe_promotion=Mock(return_value=True),
+                    )
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        exec(textwrap.dedent(block),namespace)
+                    if publisher == 'new-publisher':
+                        restart.assert_called_once_with('existing-vm',49118)
+                        verify.assert_called_once_with('existing-vm',49118,'active','new-controller')
+                    else:
+                        install.assert_not_called()
+                        restart.assert_not_called()
+
     def test_both_adapters_allow_publisher_changes_through_preflight(self):
         self.assertEqual(len(SCRIPTS), 2)
         for script in SCRIPTS:
