@@ -180,6 +180,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [voiceState.recordingState]);
   const isVoiceMode = voiceModeActiveOverride ?? voiceState.isVoiceMode;
   const composerRef = useRef<HTMLDivElement>(null);
+  const [submissionVersion, setSubmissionVersion] = useState(0);
   const audioLevel = voiceState.micAudioLevel;
   const isVoiceActive = isVoiceMode || recordingState !== 'idle';
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
@@ -422,6 +423,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             key: 'enter',
             message_length: latestMessage.trim().length,
           });
+          setSubmissionVersion(version => version + 1);
           onSendClick(latestMessage);
         }
       }
@@ -609,6 +611,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       has_attachment: pendingAttachment ? 1 : 0,
       attachment_count: attachmentCount,
     });
+    setSubmissionVersion(version => version + 1);
     onSendClick(composerRef.current?.textContent ?? followUpMessage);
   }, [
     attachmentCount,
@@ -744,6 +747,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             <PastedContentInput
               inputRef={composerRef}
               value={followUpMessage}
+              submissionVersion={submissionVersion}
               onChange={onMessageChange}
               onInputLatencySample={handleInputLatencySample}
               onPasteFiles={handleDroppedFiles}

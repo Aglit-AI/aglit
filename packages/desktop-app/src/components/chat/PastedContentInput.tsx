@@ -26,6 +26,7 @@ const isTouchDevice = (): boolean => {
 interface PastedContentInputProps {
   value: string;
   onChange: (value: string) => void;
+  submissionVersion?: number;
   ariaLabel?: string;
   onPasteFiles?: (files: File[]) => boolean | void;
   onDropFiles?: (files: File[]) => boolean | void;
@@ -200,6 +201,7 @@ function getClipboardFiles(event: ClipboardEvent<HTMLDivElement>): File[] {
 export const PastedContentInput = memo(function PastedContentInput({
   value,
   onChange,
+  submissionVersion = 0,
   ariaLabel,
   onPasteFiles,
   onDropFiles,
@@ -217,19 +219,27 @@ export const PastedContentInput = memo(function PastedContentInput({
   const containerRef = inputRef || internalRef;
   const lastValueRef = useRef(value);
   const lastPropValueRef = useRef(value);
+  const lastSubmissionVersionRef = useRef(submissionVersion);
+  const submissionPendingRef = useRef(false);
   const isDev = typeof process !== 'undefined' ? process.env.NODE_ENV !== 'production' : false;
 
   // Sync external value into the contenteditable
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+    if (submissionVersion !== lastSubmissionVersionRef.current) {
+      lastSubmissionVersionRef.current = submissionVersion;
+      submissionPendingRef.current = true;
+    }
     const domValue = container.textContent ?? '';
     if (value === lastValueRef.current && value === domValue) {
       lastPropValueRef.current = value;
+      if (value === '') submissionPendingRef.current = false;
       return;
     }
     if (
       document.activeElement === container &&
+      !submissionPendingRef.current &&
       isStaleParentEchoOfActiveEdit(domValue, value, lastValueRef.current, lastPropValueRef.current)
     ) {
       // React may render several intermediate state echoes while native input events continue.
@@ -239,6 +249,7 @@ export const PastedContentInput = memo(function PastedContentInput({
       return;
     }
     lastPropValueRef.current = value;
+    if (value === '') submissionPendingRef.current = false;
     if (isDev) {
       console.log('[PastedContentInput] sync external value', {
         nextValueLength: value.length,
@@ -257,7 +268,7 @@ export const PastedContentInput = memo(function PastedContentInput({
         placeCaretAtEnd(container);
       }
     }
-  }, [containerRef, isDev, value]);
+  }, [containerRef, isDev, submissionVersion, value]);
 
   const emitChange = useCallback(() => {
     const container = containerRef.current;

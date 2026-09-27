@@ -311,6 +311,25 @@ describe('PastedContentInput', () => {
     await cleanup();
   });
 
+  it('clears an active local edit when a submitted message resets the draft', async () => {
+    const onChange = jest.fn();
+    const { host, render, cleanup } = await renderInput(
+      <PastedContentInput value="" onChange={onChange} submissionVersion={0} />
+    );
+
+    const editable = host.querySelector('.pasted-content-input') as HTMLDivElement;
+    editable.focus();
+    editable.textContent = 'Sent message';
+    await act(async () => {
+      editable.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    });
+
+    await render(<PastedContentInput value="" onChange={onChange} submissionVersion={1} />);
+    expect(editable.textContent).toBe('');
+
+    await cleanup();
+  });
+
   it('places caret at the end when focused input hydrates from an empty value', async () => {
     const onChange = jest.fn();
     const { host, render, cleanup } = await renderInput(
