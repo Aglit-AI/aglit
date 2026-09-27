@@ -16,6 +16,16 @@ SOURCE = pathlib.Path(__file__).with_name('deploy-remote-mac-app.sh').read_text(
 SCRIPTS = re.findall(r"def preflight_managed_supervisor_handoff\(.*?script = r'''(.*?)'''\.encode", SOURCE, re.S)
 
 class PublisherPreservationTest(unittest.TestCase):
+    def test_maintenance_keeps_normal_generation_promotion_contract(self):
+        functions = re.findall(r"def generation_promotion_payload\(.*?(?=\ndef promote_supervised_generation)", SOURCE, re.S)
+        self.assertEqual(len(functions), 2)
+        for function in functions:
+            for maintenance in [False, True]:
+                namespace = dict(json=json, allow_active_webrtc_promotion=maintenance)
+                exec(function, namespace)
+                payload = json.loads(namespace['generation_promotion_payload']('candidate.app', 'candidate'))
+                self.assertEqual(payload, {'appPath':'candidate.app', 'generationId':'candidate'})
+
     def test_controller_adoption_uses_local_sdk_credential(self):
         scripts = re.findall(r"def restart_supervisor\(.*?script = r'''(.*?)'''\.encode", SOURCE, re.S)
         self.assertEqual(len(scripts), 2)

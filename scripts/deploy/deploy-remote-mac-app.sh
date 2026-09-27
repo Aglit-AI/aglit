@@ -4719,8 +4719,8 @@ def promotion_requires_recovery(vm_name, remote_port, generation_id):
 
 
 def generation_promotion_payload(app_path, generation_id):
-    if allow_active_webrtc_promotion:
-        raise RuntimeError('managed lifecycle does not support interrupting promotion')
+    # Maintenance permits the explicit controller reload above. Generation promotion
+    # still uses the normal health-gated contract; do not reject the maintenance flag.
     return json.dumps({'appPath': app_path, 'generationId': generation_id})
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
@@ -10088,8 +10088,8 @@ def promotion_requires_recovery(vm_name, remote_port, generation_id):
 
 
 def generation_promotion_payload(app_path, generation_id):
-    if allow_active_webrtc_promotion:
-        raise RuntimeError('managed lifecycle does not support interrupting promotion')
+    # Maintenance permits the explicit controller reload above. Generation promotion
+    # still uses the normal health-gated contract; do not reject the maintenance flag.
     return json.dumps({'appPath': app_path, 'generationId': generation_id})
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
