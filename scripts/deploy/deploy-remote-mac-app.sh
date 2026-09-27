@@ -7166,7 +7166,8 @@ done''',
                 # Publisher protocol updates must adopt the matching controller before promotion;
                 # otherwise a compatible-but-old controller can still reject the new publisher.
                 if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or (
-                    supervisor_fingerprint_changed and publisher_fingerprint_changed
+                    not supervisor_bootstrap_verified
+                    and supervisor_fingerprint_changed and publisher_fingerprint_changed
                 ):
                     running_capabilities = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('capabilities') or {}
                     if int(running_capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
@@ -12518,7 +12519,8 @@ done''',
                 # Publisher protocol updates must adopt the matching controller before promotion;
                 # otherwise a compatible-but-old controller can still reject the new publisher.
                 if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or (
-                    supervisor_fingerprint_changed and publisher_fingerprint_changed
+                    not supervisor_bootstrap_verified
+                    and supervisor_fingerprint_changed and publisher_fingerprint_changed
                 ):
                     running_capabilities = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('capabilities') or {}
                     if int(running_capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:

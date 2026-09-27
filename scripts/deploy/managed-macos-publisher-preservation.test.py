@@ -38,13 +38,14 @@ class PublisherPreservationTest(unittest.TestCase):
         )
         self.assertEqual(len(blocks), 2)
         for block in blocks:
-            for publisher, maintenance in [('old-publisher', False), ('new-publisher', False), ('new-publisher', True)]:
+            for publisher, maintenance, bootstrapped in [('old-publisher', False, False), ('new-publisher', False, False), ('new-publisher', True, False), ('new-publisher', True, True)]:
                 with self.subTest(publisher=publisher):
                     install, restart, reload = Mock(), Mock(), Mock()
                     verify = Mock(return_value={'supervisor':{'activeGenerationId':'active'}})
                     namespace = dict(
                         os=os, sys=sys, supervisor_lacks_safe_promotion=False,
                         allow_active_webrtc_promotion=maintenance,
+                        supervisor_bootstrap_verified=bootstrapped,
                         reload_managed_supervisor_launch_agent=reload,
                         supervisor_bundle_mismatch=False, supervisor_fingerprint_changed=True,
                         pre_promotion_handoff={
@@ -62,7 +63,7 @@ class PublisherPreservationTest(unittest.TestCase):
                     )
                     with contextlib.redirect_stdout(io.StringIO()):
                         exec(textwrap.dedent(block),namespace)
-                    if publisher == 'new-publisher':
+                    if publisher == 'new-publisher' and not bootstrapped:
                         if maintenance:
                             reload.assert_called_once_with('existing-vm')
                             restart.assert_not_called()
@@ -73,6 +74,7 @@ class PublisherPreservationTest(unittest.TestCase):
                     else:
                         install.assert_not_called()
                         restart.assert_not_called()
+                        reload.assert_not_called()
 
     def test_maintenance_recovery_still_requires_health_capture_and_identity(self):
         functions = re.findall(r"def verify_managed_supervisor_handoff\(.*?(?=\ndef supervisor_supports_safe_promotion)", SOURCE, re.S)
