@@ -15,7 +15,8 @@ import {
 
 export const AGLIT_BASE_AGENT_ID = 'aglit-agle-agent';
 export const AGLIT_BASE_AGENT_NAME = 'Agle';
-const AGLIT_SQUAD_TOOL_IDS = [...Object.keys(IC_TOOL_ACTIONS), 'p1_passwords'] as ToolId[];
+const EMPLOYEE_TOOL_IDS = [...Object.keys(IC_TOOL_ACTIONS), 'p1_passwords'] as ToolId[];
+const MANAGER_TOOL_IDS = [...Object.keys(MANAGER_TOOL_ACTIONS), 'p1_passwords'] as ToolId[];
 
 const MODEL_PROXY_GUIDANCE =
   '- Route all model inference through the configured Aglit model proxy and its authenticated durable gateway. Never use direct provider APIs, personal provider OAuth, or native-provider fallback to recover a task. If proxy access fails, pause affected retries, repair the existing proxy through authorized recovery, and verify a real proxied response before resuming.';
@@ -76,7 +77,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   ],
   description:
     'Implements delegated product work, recovers blockers, and returns verified results and proof to the manager. Owns physical iPhone and Android testing through assigned host bridges; consult current hardware inventory because registration does not prove a connected or controllable phone. Sole deployment owner for Aglit Squad; reserves capacity for authorized, verified releases.',
-  toolIds: AGLIT_SQUAD_TOOL_IDS,
+  toolIds: EMPLOYEE_TOOL_IDS,
   orgRole: 'ic',
   startDirectory: '~/Projects/aglit-ai',
   securityConfig: {
@@ -108,9 +109,7 @@ export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Iris', '
     extendedSystemPrompt: DEMO_EMPLOYEE_NAMES.has(name)
       ? `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${DEMO_ACCOUNT_GUIDANCE}`
       : `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
-    ...(DEMO_EMPLOYEE_NAMES.has(name)
-      ? { ...DEMO_EMPLOYEE_CONTENT, toolIds: Object.keys(IC_TOOL_ACTIONS) as ToolId[] }
-      : {}),
+    ...(DEMO_EMPLOYEE_NAMES.has(name) ? { ...DEMO_EMPLOYEE_CONTENT } : {}),
   })
 );
 
@@ -127,7 +126,7 @@ ${MANAGER_TASK_GUIDANCE}
 export const AGLIT_MIKE_AGENT = {
   ...AGLIT_AGLE_AGENT,
   orgRole: 'manager',
-  toolIds: [...Object.keys(MANAGER_TOOL_ACTIONS), 'p1_passwords'] as ToolId[],
+  toolIds: MANAGER_TOOL_IDS,
   providerSettings: {
     ...AGLIT_AGLE_AGENT.providerSettings,
     chatModel:
@@ -157,6 +156,6 @@ export const AGLIT_MILLY_AGENT = {
   id: 'aglit-milly-agent',
   name: 'Milly',
   ...MILLY_DEMO_CONTENT,
-  toolIds: Object.keys(MANAGER_TOOL_ACTIONS) as ToolId[],
+  toolIds: MANAGER_TOOL_IDS,
   extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MILLY_DEMO_GUIDANCE}\n\n${DEMO_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
 } satisfies AgentConfig;

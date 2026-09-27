@@ -105,10 +105,7 @@ function run(): void {
       !prompt.includes(SQUAD_ACCOUNT_GUIDANCE),
       `${agentId} must not receive Squad development-account guidance.`
     );
-    assert.ok(
-      !demoAgent?.toolIds?.includes('p1_passwords'),
-      `${agentId} must not access passwords.`
-    );
+    assert.ok(demoAgent?.toolIds?.includes('p1_passwords'), `${agentId} must access credentials.`);
   }
   for (const managerId of ['aglit-mike-agent', 'aglit-milly-agent']) {
     assert.ok(
