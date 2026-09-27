@@ -57,8 +57,8 @@ const irisDevice = managedDeviceRegistry.find(device => device?.deviceName === '
 if (irisDevice?.workspaces?.[0]?.slug !== 'aglit-workspace') {
   fail('Iris must use Milly’s general-purpose Aglit Demo Team workspace.');
 }
-if (irisDevice?.workspaces?.[0]?.primaryAssistantAgentId) {
-  fail('Iris must inherit her assigned Aglit agent instead of overriding a workspace assistant.');
+if (irisDevice?.workspaces?.[0]?.primaryAssistantAgentId !== 'aglit-iris-agent') {
+  fail('Iris must retain her canonical Demo Team agent identity.');
 }
 
 const aglitWorkspace = workspaces.find(
