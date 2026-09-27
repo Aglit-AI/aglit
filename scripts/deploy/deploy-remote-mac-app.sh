@@ -428,10 +428,6 @@ if [[ "$HOST_TARGET_COUNT" != "0" && "$ALLOW_ACTIVE_WEBRTC_PROMOTION" != "1" ]];
   echo "Use --allow-active-work-promotion only for explicitly authorized maintenance." >&2
   exit 1
 fi
-if [[ "$GUEST_TARGET_COUNT" != "0" && "$ALLOW_ACTIVE_WEBRTC_PROMOTION" != "0" ]]; then
-  echo "Managed guest lifecycle does not support interrupting promotion; refusing before guest mutations." >&2
-  exit 1
-fi
 if [[ "$GUEST_TARGET_COUNT" != "0" ]]; then
   # Model transport is a runtime prerequisite, including on demo guests. Repair it
   # before promotion using each guest's own identity and preserve loaded signers.
@@ -5514,7 +5510,7 @@ raise RuntimeError(f'build-info.json is missing or invalid under {app_path}')
     result = supervisor_python(vm_name, [], script, timeout=10)
     return json.loads(result.stdout.decode('utf-8'))
 
-def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, expected_fingerprint, allow_kickstart=False):
+def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, expected_fingerprint, allow_kickstart=False, allow_generation_recovery=False):
     # A cold Electron supervisor must hydrate the preserved generation, tunnel, and publisher.
     # Keep the identity/continuity gates strict while allowing realistic managed-VM startup time.
     deadline = time.time() + 180
@@ -5535,7 +5531,7 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
             active = (supervisor.get('generations') or {}).get(active_generation_id) or {}
             health = active.get('lastHealth') or {}
             if (
-                active_generation_id == expected_active_id
+                (active_generation_id == expected_active_id or (allow_generation_recovery and bool(active_generation_id)))
                 and reported_fingerprint == expected_fingerprint
                 and process_status.get('standby') is not True
                 and health.get('mainOk') is True
@@ -7201,17 +7197,31 @@ done''',
                         # The preflight requires retaining the existing listener owner.
                         # The endpoint verifies replacement bytes and adopts compatible
                         # service methods before acknowledging; launchd is not reloaded.
-                        restart_supervisor(vm_name, supervisor_port)
+                        if allow_active_webrtc_promotion:
+                            # Explicit maintenance may reconnect viewers and recover a stopped
+                            # generation. Normal rollouts continue to preserve the listener.
+                            reload_managed_supervisor_launch_agent(vm_name)
+                        else:
+                            restart_supervisor(vm_name, supervisor_port)
                         handoff_status = verify_managed_supervisor_handoff(
                             vm_name,
                             supervisor_port,
                             active_before_handoff,
                             candidate_fingerprint,
+                            allow_generation_recovery=allow_active_webrtc_promotion,
                         )
+                        if allow_active_webrtc_promotion:
+                            active_before_handoff = (handoff_status.get('supervisor') or {}).get('activeGenerationId')
+
                     except Exception as handoff_error:
-                        observed = supervisor_status(vm_name, supervisor_port).get('supervisor') or {}
+                        try:
+                            observed = supervisor_status(vm_name, supervisor_port).get('supervisor') or {}
+                        except Exception:
+                            if not allow_active_webrtc_promotion:
+                                raise
+                            observed = {}
                         observed_fingerprint = ((observed.get('process') or {}).get('buildInfo') or {}).get('supervisorFingerprint')
-                        if observed_fingerprint != previous_fingerprint:
+                        if not allow_active_webrtc_promotion and observed_fingerprint != previous_fingerprint:
                             raise RuntimeError(
                                 f'controller adoption outcome is not the original service; '
                                 f'retaining canonical bytes and listener for inspection: {handoff_error}'
@@ -7219,12 +7229,15 @@ done''',
                         print(f'controller adoption failed before switching service: {handoff_error}', file=sys.stderr)
                         restore_supervised_canonical_app(vm_name, target_app, backup_app)
                         set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
-                        # Failed preflight leaves the original service/listener alive.
+                        if allow_active_webrtc_promotion:
+                            reload_managed_supervisor_launch_agent(vm_name)
+                        # Failed normal preflight leaves the original listener alive.
                         verify_managed_supervisor_handoff(
                             vm_name,
                             supervisor_port,
                             active_before_handoff,
                             previous_fingerprint,
+                            allow_generation_recovery=allow_active_webrtc_promotion,
                         )
                         raise RuntimeError(
                             f'safe-promotion supervisor bootstrap failed and was rolled back: {handoff_error}'
@@ -7240,8 +7253,10 @@ done''',
                     current_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
                     print(
-                        'supervisor code changed; preserving the stable supervisor process during '
-                        f'promotion ({current_fingerprint} -> {candidate_fingerprint})'
+                        ('supervisor code changed; explicitly reloaded controller for maintenance '
+                         if allow_active_webrtc_promotion else
+                         'supervisor code changed; preserving the stable supervisor process during ')
+                        + f'promotion ({current_fingerprint} -> {candidate_fingerprint})'
                     )
                 else:
                     # Keep the stable supervisor and active generation untouched. The supervisor
@@ -10862,7 +10877,7 @@ raise RuntimeError(f'build-info.json is missing or invalid under {app_path}')
     result = supervisor_python(vm_name, [], script, timeout=10)
     return json.loads(result.stdout.decode('utf-8'))
 
-def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, expected_fingerprint, allow_kickstart=False):
+def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, expected_fingerprint, allow_kickstart=False, allow_generation_recovery=False):
     # A cold Electron supervisor must hydrate the preserved generation, tunnel, and publisher.
     # Keep the identity/continuity gates strict while allowing realistic managed-VM startup time.
     deadline = time.time() + 180
@@ -10883,7 +10898,7 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
             active = (supervisor.get('generations') or {}).get(active_generation_id) or {}
             health = active.get('lastHealth') or {}
             if (
-                active_generation_id == expected_active_id
+                (active_generation_id == expected_active_id or (allow_generation_recovery and bool(active_generation_id)))
                 and reported_fingerprint == expected_fingerprint
                 and process_status.get('standby') is not True
                 and health.get('mainOk') is True
@@ -12534,17 +12549,31 @@ done''',
                         # The preflight requires retaining the existing listener owner.
                         # The endpoint verifies replacement bytes and adopts compatible
                         # service methods before acknowledging; launchd is not reloaded.
-                        restart_supervisor(vm_name, supervisor_port)
+                        if allow_active_webrtc_promotion:
+                            # Explicit maintenance may reconnect viewers and recover a stopped
+                            # generation. Normal rollouts continue to preserve the listener.
+                            reload_managed_supervisor_launch_agent(vm_name)
+                        else:
+                            restart_supervisor(vm_name, supervisor_port)
                         handoff_status = verify_managed_supervisor_handoff(
                             vm_name,
                             supervisor_port,
                             active_before_handoff,
                             candidate_fingerprint,
+                            allow_generation_recovery=allow_active_webrtc_promotion,
                         )
+                        if allow_active_webrtc_promotion:
+                            active_before_handoff = (handoff_status.get('supervisor') or {}).get('activeGenerationId')
+
                     except Exception as handoff_error:
-                        observed = supervisor_status(vm_name, supervisor_port).get('supervisor') or {}
+                        try:
+                            observed = supervisor_status(vm_name, supervisor_port).get('supervisor') or {}
+                        except Exception:
+                            if not allow_active_webrtc_promotion:
+                                raise
+                            observed = {}
                         observed_fingerprint = ((observed.get('process') or {}).get('buildInfo') or {}).get('supervisorFingerprint')
-                        if observed_fingerprint != previous_fingerprint:
+                        if not allow_active_webrtc_promotion and observed_fingerprint != previous_fingerprint:
                             raise RuntimeError(
                                 f'controller adoption outcome is not the original service; '
                                 f'retaining canonical bytes and listener for inspection: {handoff_error}'
@@ -12552,12 +12581,15 @@ done''',
                         print(f'controller adoption failed before switching service: {handoff_error}', file=sys.stderr)
                         restore_supervised_canonical_app(vm_name, target_app, backup_app)
                         set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
-                        # Failed preflight leaves the original service/listener alive.
+                        if allow_active_webrtc_promotion:
+                            reload_managed_supervisor_launch_agent(vm_name)
+                        # Failed normal preflight leaves the original listener alive.
                         verify_managed_supervisor_handoff(
                             vm_name,
                             supervisor_port,
                             active_before_handoff,
                             previous_fingerprint,
+                            allow_generation_recovery=allow_active_webrtc_promotion,
                         )
                         raise RuntimeError(
                             f'safe-promotion supervisor bootstrap failed and was rolled back: {handoff_error}'
@@ -12573,8 +12605,10 @@ done''',
                     current_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
                     print(
-                        'supervisor code changed; preserving the stable supervisor process during '
-                        f'promotion ({current_fingerprint} -> {candidate_fingerprint})'
+                        ('supervisor code changed; explicitly reloaded controller for maintenance '
+                         if allow_active_webrtc_promotion else
+                         'supervisor code changed; preserving the stable supervisor process during ')
+                        + f'promotion ({current_fingerprint} -> {candidate_fingerprint})'
                     )
                 else:
                     # Keep the stable supervisor and active generation untouched. The supervisor

@@ -38,11 +38,14 @@ class PublisherPreservationTest(unittest.TestCase):
         )
         self.assertEqual(len(blocks), 2)
         for block in blocks:
-            for publisher in ['old-publisher', 'new-publisher']:
+            for publisher, maintenance in [('old-publisher', False), ('new-publisher', False), ('new-publisher', True)]:
                 with self.subTest(publisher=publisher):
-                    install, restart, verify = Mock(), Mock(), Mock(return_value={})
+                    install, restart, reload = Mock(), Mock(), Mock()
+                    verify = Mock(return_value={'supervisor':{'activeGenerationId':'active'}})
                     namespace = dict(
                         os=os, sys=sys, supervisor_lacks_safe_promotion=False,
+                        allow_active_webrtc_promotion=maintenance,
+                        reload_managed_supervisor_launch_agent=reload,
                         supervisor_bundle_mismatch=False, supervisor_fingerprint_changed=True,
                         pre_promotion_handoff={
                             'currentAppPath':'canonical',
@@ -60,11 +63,33 @@ class PublisherPreservationTest(unittest.TestCase):
                     with contextlib.redirect_stdout(io.StringIO()):
                         exec(textwrap.dedent(block),namespace)
                     if publisher == 'new-publisher':
-                        restart.assert_called_once_with('existing-vm',49118)
-                        verify.assert_called_once_with('existing-vm',49118,'active','new-controller')
+                        if maintenance:
+                            reload.assert_called_once_with('existing-vm')
+                            restart.assert_not_called()
+                        else:
+                            restart.assert_called_once_with('existing-vm',49118)
+                            reload.assert_not_called()
+                        verify.assert_called_once_with('existing-vm',49118,'active','new-controller',allow_generation_recovery=maintenance)
                     else:
                         install.assert_not_called()
                         restart.assert_not_called()
+
+    def test_maintenance_recovery_still_requires_health_capture_and_identity(self):
+        functions = re.findall(r"def verify_managed_supervisor_handoff\(.*?(?=\ndef supervisor_supports_safe_promotion)", SOURCE, re.S)
+        self.assertEqual(len(functions), 2)
+        for function in functions:
+            for capture, identity, health in [(True, True, True), (False, True, True), (True, False, True), (True, True, False)]:
+                clock = Mock()
+                clock.time.side_effect = [0, 0, 181]
+                status = {'supervisor':{'activeGenerationId':'recovered','process':{'buildInfo':{'supervisorFingerprint':'new' if identity else 'old'}},'generations':{'recovered':{'desktopCaptureReady':capture,'lastHealth':{'mainOk':health,'remoteOk':health}}}}}
+                namespace = dict(time=clock,supervisor_status=Mock(return_value=status),skip_desktop_capture_ready_gate=False)
+                exec(function,namespace)
+                call = namespace['verify_managed_supervisor_handoff']
+                if capture and identity and health:
+                    self.assertEqual(call('vm',49118,'previous','new',allow_generation_recovery=True),status)
+                else:
+                    with self.assertRaisesRegex(RuntimeError,'verification failed'):
+                        call('vm',49118,'previous','new',allow_generation_recovery=True)
 
     def test_both_adapters_allow_publisher_changes_through_preflight(self):
         self.assertEqual(len(SCRIPTS), 2)
