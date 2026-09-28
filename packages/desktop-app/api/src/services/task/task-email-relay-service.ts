@@ -2103,7 +2103,7 @@ export class TaskEmailRelayService {
 
           for (const message of messages) {
             const messageId = toNonEmptyString(message.id);
-            if (!messageId) {
+            if (!messageId || seenProcessed.has(messageId)) {
               continue;
             }
             const details = await this.fetchGmailJson<GmailMessageResponse>(
