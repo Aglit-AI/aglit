@@ -3477,21 +3477,10 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 return ssh_result
             raise RuntimeError('guest SSH transport unavailable')
         except Exception as exc:
-            guest_shell_ssh_unavailable.add(vm_name)
-            print(
-                f'direct guest shell failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
-                file=sys.stderr,
-            )
-    tart_exec_args = [tart, 'exec']
-    if input_bytes is not None:
-        tart_exec_args.append('-i')
-    tart_exec_args.extend([vm_name, '/bin/sh', '-lc', shell_command])
-    return run(
-        tart_exec_args,
-        input_bytes=input_bytes,
-        timeout=timeout,
-        check=check,
-    )
+            raise RuntimeError(
+                f'guest SSH command failed for {vm_name} via {ssh_target}: {exc}'
+            ) from exc
+    raise RuntimeError(f'guest SSH address unavailable for {vm_name}')
 
 def guest_path_exists(vm_name, path):
     return tart_shell(vm_name, f'test -e {q(path)}', timeout=20, check=False).returncode == 0
@@ -5947,7 +5936,7 @@ def prune_guest_demo_source_bundles(vm_name, guest):
         tart_python(vm_name, [
             '--deploy-root', deploy_root, '--apply', '--keep', '1', '--min-age-seconds', '60',
             '--demo-source-audit-base64', guest['demoIsolationScriptBase64'],
-        ], base64.b64decode(managed_macos_retention_script_b64), timeout=180)
+        ], base64.b64decode(managed_macos_retention_script_b64), timeout=600)
         verify_guest_demo_isolation(vm_name, guest, target_app)
     except Exception as exc:
         # Keep the newly verified runtime serving. Source cleanup may not delete
@@ -8540,21 +8529,10 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 return ssh_result
             raise RuntimeError('guest SSH transport unavailable')
         except Exception as exc:
-            guest_shell_ssh_unavailable.add(vm_name)
-            print(
-                f'direct guest shell failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
-                file=sys.stderr,
-            )
-    tart_exec_args = [tart, 'exec']
-    if input_bytes is not None:
-        tart_exec_args.append('-i')
-    tart_exec_args.extend([vm_name, '/bin/sh', '-lc', shell_command])
-    return run(
-        tart_exec_args,
-        input_bytes=input_bytes,
-        timeout=timeout,
-        check=check,
-    )
+            raise RuntimeError(
+                f'guest SSH command failed for {vm_name} via {ssh_target}: {exc}'
+            ) from exc
+    raise RuntimeError(f'guest SSH address unavailable for {vm_name}')
 
 def guest_path_exists(vm_name, path):
     return tart_shell(vm_name, f'test -e {q(path)}', timeout=20, check=False).returncode == 0
@@ -11072,7 +11050,7 @@ def prune_guest_demo_source_bundles(vm_name, guest):
         tart_python(vm_name, [
             '--deploy-root', deploy_root, '--apply', '--keep', '1', '--min-age-seconds', '60',
             '--demo-source-audit-base64', guest['demoIsolationScriptBase64'],
-        ], base64.b64decode(managed_macos_retention_script_b64), timeout=180)
+        ], base64.b64decode(managed_macos_retention_script_b64), timeout=600)
         verify_guest_demo_isolation(vm_name, guest, target_app)
     except Exception as exc:
         # Keep the newly verified runtime serving. Source cleanup may not delete
