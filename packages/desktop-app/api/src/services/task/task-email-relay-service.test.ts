@@ -2311,19 +2311,117 @@ describe('TaskEmailRelayService', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('uses Gmail history to skip unchanged inbox searches and rebuilds an expired cursor', async () => {
+    const service = new TaskEmailRelayService({} as any);
+    jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokensForScopes').mockResolvedValue({
+      ok: true,
+      tokens: [
+        {
+          accessToken: 'ya29.history',
+          scopes: [
+            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.send',
+          ],
+          email: 'allen@aglit.ai',
+          sessionId: 'google-history',
+        },
+      ],
+    });
+    let now = Date.parse('2026-04-24T12:00:00.000Z');
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    let historyCalls = 0;
+    let listCalls = 0;
+    let detailCalls = 0;
+    let profileCalls = 0;
+    const fetchMock = jest.fn(async (url: string) => {
+      if (url.includes('/history?')) {
+        historyCalls += 1;
+        if (historyCalls === 3) {
+          return { ok: false, status: 404, text: async () => 'History not found' };
+        }
+        return {
+          ok: true,
+          json: async () =>
+            historyCalls === 1
+              ? { historyId: '100', history: [] }
+              : { historyId: '102', history: [{ id: '102' }] },
+        };
+      }
+      if (url.endsWith('/profile')) {
+        profileCalls += 1;
+        return { ok: true, json: async () => ({ historyId: '200' }) };
+      }
+      if (url.includes('/messages?q=')) {
+        listCalls += 1;
+        return {
+          ok: true,
+          json: async () => ({ messages: [{ id: 'msg-history-1', threadId: 'thread-history-1' }] }),
+        };
+      }
+      if (url.includes('/messages/msg-history-1?format=full')) {
+        detailCalls += 1;
+        return {
+          ok: true,
+          json: async () => ({
+            id: 'msg-history-1',
+            threadId: 'thread-history-1',
+            historyId: '100',
+            internalDate: String(now),
+            payload: {
+              headers: [
+                { name: 'Subject', value: 'History test' },
+                { name: 'From', value: 'allen@aglit.ai' },
+                { name: 'To', value: 'allen@aglit.ai' },
+              ],
+              mimeType: 'text/plain',
+              body: { data: Buffer.from('Hello').toString('base64') },
+            },
+          }),
+        };
+      }
+      throw new Error(`Unexpected Gmail request: ${url}`);
+    }) as unknown as typeof fetch;
+    global.fetch = fetchMock;
+    const trigger = {
+      type: 'email',
+      provider: 'gmail',
+      mailbox: 'allen@aglit.ai',
+      allowedFromEmailPatterns: ['*@aglit.ai'],
+      allowedToEmailPatterns: ['allen@aglit.ai'],
+    } as any;
+
+    expect(await service.listInboundMessages(trigger, [])).toHaveLength(1);
+    expect([listCalls, detailCalls, historyCalls, profileCalls]).toEqual([1, 1, 0, 0]);
+
+    now += 61_000;
+    expect(await service.listInboundMessages(trigger, [])).toHaveLength(1);
+    expect([listCalls, detailCalls, historyCalls, profileCalls]).toEqual([1, 1, 1, 0]);
+
+    now += 61_000;
+    expect(await service.listInboundMessages(trigger, [])).toHaveLength(1);
+    expect([listCalls, detailCalls, historyCalls, profileCalls]).toEqual([2, 1, 2, 0]);
+
+    now += 61_000;
+    expect(await service.listInboundMessages(trigger, [])).toHaveLength(1);
+    expect([listCalls, detailCalls, historyCalls, profileCalls]).toEqual([3, 1, 3, 1]);
+    expect((service as any).gmailPollQueryCache.values().next().value?.historyId).toBe('200');
+  });
+
   it('spreads uncached Gmail message details across polls', async () => {
     const service = new TaskEmailRelayService({} as any);
     jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokensForScopes').mockResolvedValue({
       ok: true,
-      tokens: [{
-        accessToken: 'ya29.bounded-poll',
-        scopes: [
-          'https://www.googleapis.com/auth/gmail.modify',
-          'https://www.googleapis.com/auth/gmail.send',
-        ],
-        email: 'allen@aglit.ai',
-        sessionId: 'google-bounded-poll',
-      }],
+      tokens: [
+        {
+          accessToken: 'ya29.bounded-poll',
+          scopes: [
+            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.send',
+          ],
+          email: 'allen@aglit.ai',
+          sessionId: 'google-bounded-poll',
+        },
+      ],
     });
     let now = Date.parse('2026-04-24T12:00:00.000Z');
     jest.spyOn(Date, 'now').mockImplementation(() => now);
@@ -2338,6 +2436,7 @@ describe('TaskEmailRelayService', () => {
         json: async () => ({
           id,
           threadId: `thread-${id}`,
+          historyId: '100',
           internalDate: String(now),
           payload: {
             headers: [
