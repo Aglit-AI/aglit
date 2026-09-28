@@ -8,6 +8,8 @@ export MODEL_PROXY_BACKEND="${MODEL_PROXY_BACKEND:-codex}"
 export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-49280}"
 export MODEL_PROXY_HOST="${MODEL_PROXY_HOST:-127.0.0.1}"
 export NX_DAEMON="${NX_DAEMON:-false}"
+# Keep Wrangler esbuild workers from using every VM core during local development.
+export GOMAXPROCS="${AGLIT_PUBLIC_API_DEV_GO_MAX_PROCS:-${GOMAXPROCS:-1}}"
 export VITE_CJS_IGNORE_WARNING="${VITE_CJS_IGNORE_WARNING:-true}"
 export AGLIT_DEV_NODE_OLD_SPACE_MB="${AGLIT_DEV_NODE_OLD_SPACE_MB:-1536}"
 # The canonical `pnpm run dev` stack owns the shared localhost Public API ports. Ad-hoc
