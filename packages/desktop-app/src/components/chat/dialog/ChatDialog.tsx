@@ -158,13 +158,16 @@ import {
   hasActiveToolExecution,
 } from './chatInputRuntimeState';
 import { useChatSettingsStore } from './chatSettingsStore';
-import { resolveChatDialogDeviceId } from './resolveSessionActionDeviceId';
 import {
   type ChatStreamEventEnvelope,
   publishChatStreamEvent,
   useChatStreamEventSubscription,
 } from './chatStreamEventBusStore';
 import { resolveDesktopStreamPanePercent } from './publicStreamLayout';
+import {
+  resolveChatDialogDeviceId,
+  resolveSessionActionDeviceId,
+} from './resolveSessionActionDeviceId';
 import type {
   AttachmentPayload,
   ChatAgentSummary,
@@ -6630,6 +6633,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
 
+      const existingSessionId = sessionIdForStreams ?? currentSession?.id ?? sessionId;
+      if (
+        existingSessionId &&
+        (runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) &&
+        !resolveSessionActionDeviceId(
+          useSessionConversationStore.getState().getConversation(existingSessionId),
+          currentSession?.id === existingSessionId ? currentSession : null,
+          effectiveRemoteDeviceId
+        )
+      ) {
+        showError('Unable to send message because the session device could not be resolved.');
+        return;
+      }
+
       if (canSubmitPendingApprovalMessage && pendingApproval) {
         if (hasPendingAttachments) {
           showError('Attachments are not supported while a tool approval is pending.');
@@ -6824,6 +6841,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       sendTextMessage,
       voiceServerLoopEnabled,
       currentSession?.id,
+      currentSession,
+      effectiveRemoteDeviceId,
       sessionForTimeline.id,
       sessionId,
       sessionIdForStreams,

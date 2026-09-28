@@ -6366,6 +6366,15 @@ export function RemoteChatPage({
             }}
             agentId={chatShellAgentId ?? ''}
             sessionId={sessionIdParam ?? null}
+            deviceId={
+              sessionIdParam
+                ? hydratedConversationIdentity?.sessionId === sessionIdParam &&
+                  hydratedConversationIdentity.deviceId === remoteRouteDeviceId &&
+                  hydratedConversationIdentity.workspaceId === authenticatedConversationWorkspaceId
+                  ? hydratedConversationIdentity.deviceId
+                  : null
+                : remoteRouteDeviceId
+            }
             workspaceId={effectiveWorkspaceId}
             mode={chatModeParam}
             initialMessage={mobilePendingInitialLaunch?.message ?? ''}

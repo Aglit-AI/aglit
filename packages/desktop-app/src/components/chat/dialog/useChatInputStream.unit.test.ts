@@ -1,3 +1,6 @@
+import type { SessionConversation } from '@aglit-ai/types';
+
+import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
 import {
   buildRecordedUserMessage,
   resolveTurnId,
@@ -5,6 +8,44 @@ import {
   shouldQueueCompletedSessionFollowUp,
 } from './chatInputSessionActivity';
 import { resolveInvocationAgentId } from './resolveInvocationAgentId';
+import { streamSessionProviderInvocation } from './streamSessionProviderInvocation';
+
+jest.mock('../../../hooks/useProviderInvocationStream', () => ({
+  streamProviderInvocation: jest.fn(),
+}));
+
+describe('streamed follow-up device routing', () => {
+  const invocation = {
+    deviceId: 'selected-device-b',
+    agentId: 'agent-a',
+    body: { query: 'follow up', sessionId: 'session-a' },
+  } as Parameters<typeof streamProviderInvocation>[0];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.mocked(streamProviderInvocation).mockResolvedValue(undefined as never);
+  });
+
+  it('dispatches the existing session to persisted owner A while B is selected', async () => {
+    const ownerConversation = {
+      id: 'session-a',
+      sessionContext: { deviceId: 'owner-device-a' },
+    } as unknown as SessionConversation;
+    await streamSessionProviderInvocation(invocation, ownerConversation, null, true);
+
+    expect(streamProviderInvocation).toHaveBeenCalledWith({
+      ...invocation,
+      deviceId: 'owner-device-a',
+    });
+  });
+
+  it('rejects an unbound existing session before dispatch', () => {
+    expect(() =>
+      streamSessionProviderInvocation({ ...invocation, deviceId: null }, null, null, true)
+    ).toThrow('session device could not be resolved');
+    expect(streamProviderInvocation).not.toHaveBeenCalled();
+  });
+});
 
 describe('resolveTurnId', () => {
   it('dispatches the identity generated for an attachment message', () => {
