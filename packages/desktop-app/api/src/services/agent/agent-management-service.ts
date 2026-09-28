@@ -5015,7 +5015,7 @@ export class AgentManagementService {
           ? !neverRequiresApproval &&
             (intelligentPolicyRequiresApproval ??
               (normalizedToolRiskScore !== null && normalizedToolRiskScore > 75))
-          : staticRequiresApproval || dynamicRequiresApproval;
+          : !neverRequiresApproval && (staticRequiresApproval || dynamicRequiresApproval);
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
       // as it contains the correct path for dev/prod environments.
