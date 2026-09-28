@@ -3511,6 +3511,7 @@ export class TaskService {
         existing.legacyTicketId ||
         !task.ticketId ||
         !task.ticketNumber ||
+        ticket.ticketNumber !== task.ticketNumber ||
         legacyPrefix === managerPrefix ||
         task.ticketId !== `${legacyPrefix}-${task.ticketNumber}`
       ) {
