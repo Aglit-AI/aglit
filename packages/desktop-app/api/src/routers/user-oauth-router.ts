@@ -742,12 +742,24 @@ export class UserOAuthRouter {
     const normalizedRequiredScopes = normalizeScopeList(requiredScopes);
     const requiredScopeKey = getRequiredGoogleScopeKey(normalizedRequiredScopes);
     const normalizedPreferredEmail = normalizeGoogleSessionEmail(preferredEmail);
-    return (
+    const activeGoogleEmails = new Set(
       Object.values(storage.userSessions)
         .filter(
           session =>
             session.session.isActive &&
+            normalizePublicApiRefreshProvider(session.user.provider) === 'google'
+        )
+        .map(session => normalizeGoogleSessionEmail(session.user.email))
+        .filter(Boolean)
+    );
+    return (
+      Object.values(storage.userSessions)
+        .filter(
+          session =>
             normalizePublicApiRefreshProvider(session.user.provider) === 'google' &&
+            (session.session.isActive ||
+              (activeGoogleEmails.has(normalizeGoogleSessionEmail(session.user.email)) &&
+                Boolean(session.tokens.refreshToken))) &&
             (normalizedRequiredScopes.length === 0 ||
               hasAllScopes(session.tokens.scopes, normalizedRequiredScopes))
         )
@@ -760,6 +772,9 @@ export class UserOAuthRouter {
             normalizedPreferredEmail.length > 0 && rightEmail === normalizedPreferredEmail;
           if (leftEmailMatch !== rightEmailMatch) {
             return leftEmailMatch ? -1 : 1;
+          }
+          if (a.session.isActive !== b.session.isActive) {
+            return a.session.isActive ? -1 : 1;
           }
           const leftExact =
             (a.tokens.scopeKey ?? buildGoogleScopeKey(a.tokens.scopes ?? [])) === requiredScopeKey;
