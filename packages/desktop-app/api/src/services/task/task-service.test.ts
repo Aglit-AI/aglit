@@ -1191,6 +1191,38 @@ describe('TaskService email trigger runtime state', () => {
     );
   });
 
+  it('keeps an email-triggered task active after the agent replies', async () => {
+    const sourceTask = await taskService.createTask({
+      name: 'Handle Milly email',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+      trigger: [
+        {
+          type: 'email',
+          provider: 'gmail',
+          mailbox: 'allen@aglit.ai',
+          to: 'milly@aglit.ai',
+        },
+      ],
+    } as any);
+    await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'email-response-session',
+      agentId: 'aglit-milly-agent',
+      workspaceId: 'ws_aglit',
+      title: sourceTask.name,
+    });
+
+    const updated = await taskService.applyChatSessionTaskLifecycleEvent(
+      'email-response-session',
+      'respond_to_user',
+      'Received and acknowledged — Milly'
+    );
+
+    expect(updated?.status).toBe('active');
+    expect(updated?.resolution).toBeUndefined();
+  });
+
   it('does not reopen a completed task for an ordinary chat follow-up', async () => {
     const sourceTask = await taskService.createTask({
       name: 'Keep terminal chat task closed',
