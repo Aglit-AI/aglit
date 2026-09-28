@@ -21,7 +21,10 @@ import { useChatViewedUpdate } from '../../../hooks/useChatViewedUpdate';
 import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useAgentStore } from '../../../stores/agentStore';
-import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
+import {
+  getRetryableLaunchDraft,
+  useRemoteNewChatLaunchStore,
+} from '../../../stores/remoteNewChatLaunchStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import {
   deriveSessionActivityState,
@@ -51,6 +54,27 @@ const isGenericAgentName = (value: string): boolean =>
   value.toLowerCase() === 'agent' || value.toLowerCase() === 'assistant';
 
 const MAX_UNVIRTUALIZED_CHATS = 20;
+const DOCK_SCROLL_LEFT_STORAGE_KEY = 'aglit:web-chat-dock-scroll-left:v1';
+
+const readPersistedDockScrollLeft = (): number | null => {
+  try {
+    const stored = window.sessionStorage.getItem(DOCK_SCROLL_LEFT_STORAGE_KEY);
+    if (stored === null) return null;
+    const scrollLeft = Number(stored);
+    return Number.isFinite(scrollLeft) && scrollLeft >= 0 ? scrollLeft : null;
+  } catch {
+    return null;
+  }
+};
+
+const persistDockScrollLeft = (scrollLeft: number): void => {
+  try {
+    window.sessionStorage.setItem(DOCK_SCROLL_LEFT_STORAGE_KEY, String(scrollLeft));
+  } catch {
+    // The dock remains scrollable when browser storage is unavailable.
+  }
+};
+
 const RUNTIME_OVERSCAN_PX = 1200;
 const HYDRATION_OVERSCAN_PX = 1600;
 
@@ -593,7 +617,7 @@ const MiniChat = memo(function MiniChat({
             autoLaunch={
               pendingLaunch?.dispatchState === 'retryable' && Boolean(pendingLaunch.message.trim())
             }
-            initialMessage={pendingLaunch?.message ?? ''}
+            initialMessage={getRetryableLaunchDraft(pendingLaunch)}
             initialClientMessageId={pendingLaunch?.clientMessageId ?? null}
             initialAttachments={pendingLaunch?.attachments ?? null}
             onAutoLaunchComplete={() => {
@@ -644,6 +668,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
     () => typeof window !== 'undefined' && isFloatingChatViewport(window)
   );
   const scrollContainerRef = useRef<HTMLElement | null>(null);
+  const hasPresentedChatsRef = useRef(false);
   const previousChatIdsRef = useRef(new Set(chats.map(chat => chat.sessionId)));
   const previousLastChatIdRef = useRef(chats.at(-1)?.sessionId ?? null);
   const previousMinimizedRef = useRef(
@@ -690,11 +715,21 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
       chats.map(chat => [chat.sessionId, chat.minimized === true])
     );
 
+    const scrollContainer = scrollContainerRef.current;
+    if (!floatingChatViewport || !scrollContainer || chats.length === 0) {
+      hasPresentedChatsRef.current = false;
+      return;
+    }
+    if (!hasPresentedChatsRef.current) {
+      hasPresentedChatsRef.current = true;
+      const savedScrollLeft = readPersistedDockScrollLeft();
+      if (savedScrollLeft !== null) scrollContainer.scrollLeft = savedScrollLeft;
+      return;
+    }
     if (!hasNewChat && !hasReorderedRightmostChat && !restoredChat) {
       return;
     }
 
-    const scrollContainer = scrollContainerRef.current;
     if (hasNewChat || hasReorderedRightmostChat) {
       scrollContainer?.scrollTo({ left: scrollContainer.scrollWidth, behavior: 'smooth' });
       return;
@@ -715,7 +750,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
       if (delta)
         scrollContainer.scrollTo({ left: scrollContainer.scrollLeft + delta, behavior: 'smooth' });
     }
-  }, [chats]);
+  }, [chats, floatingChatViewport]);
 
   if (chats.length === 0 || !floatingChatViewport) {
     return null;
@@ -726,6 +761,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
       ref={scrollContainerRef}
       className={WEB_CHAT_DOCK_SCROLL_CLASS_NAME}
       aria-label="Open chats"
+      onScroll={event => persistDockScrollLeft(event.currentTarget.scrollLeft)}
     >
       <div className={WEB_CHAT_DOCK_ROW_CLASS_NAME}>
         {chats.map(chat => (

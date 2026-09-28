@@ -128,6 +128,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(webChatDockSource).toContain(
       "pendingLaunch?.dispatchState === 'retryable' && Boolean(pendingLaunch.message.trim())"
     );
+    expect(webChatDockSource).toContain('initialMessage={getRetryableLaunchDraft(pendingLaunch)}');
   });
 
   it('labels a launched mini chat from the canonical session agent id', () => {

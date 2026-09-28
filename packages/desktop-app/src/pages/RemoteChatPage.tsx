@@ -1507,6 +1507,7 @@ export function RemoteChatPage({
       !hasCompletedInitialAuthValidation ||
       !compactDockChat ||
       hydratedConversationIdentity?.sessionId !== compactDockChat.sessionId ||
+      hydratedConversationIdentity.agentId !== compactDockChat.agentId ||
       hydratedConversationIdentity.deviceId !== compactDockChat.deviceId ||
       hydratedConversationIdentity.workspaceId !== compactDockChat.workspaceId
     ) {
@@ -1519,7 +1520,7 @@ export function RemoteChatPage({
         compactDockChat,
         sessionIdParam,
         nextDeviceId,
-        useWebChatDockStore.getState().openChat
+        chat => useWebChatDockStore.getState().openChat(chat, { authenticatedOwner: true })
       );
     };
     window.addEventListener(REMOTE_ROUTE_CHANGED_EVENT, onRouteChange);

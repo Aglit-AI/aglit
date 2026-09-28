@@ -1082,6 +1082,25 @@ describe('WebChatDock presentation handoff', () => {
     }
   });
 
+  it('restores the horizontal dock scroll after a refresh remount', () => {
+    const first = render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    const dock = first.getByRole('region', { name: 'Open chats' });
+    dock.scrollLeft = 420;
+    fireEvent.scroll(dock);
+    expect(window.sessionStorage.getItem('aglit:web-chat-dock-scroll-left:v1')).toBe('420');
+
+    first.unmount();
+    const restored = render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    expect(restored.getByRole('region', { name: 'Open chats' }).scrollLeft).toBe(420);
+  });
+
+  it('restores saved scroll when chats appear after the dock mounts', () => {
+    window.sessionStorage.setItem('aglit:web-chat-dock-scroll-left:v1', '320');
+    const view = render(<WebChatDock chats={[]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    view.rerender(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    expect(view.getByRole('region', { name: 'Open chats' }).scrollLeft).toBe(320);
+  });
+
   it('reveals a newly appended chat at the right edge of the dock', () => {
     const { getByRole, rerender } = render(
       <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />

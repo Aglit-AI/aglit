@@ -105,7 +105,7 @@ type WebChatDockState = {
   refreshViewedUpdate: (chat: MiniChatDescriptor) => Promise<RuntimeApi.ChatViewedUpdateState>;
   viewChatUpdate: (chat: MiniChatDescriptor) => Promise<boolean>;
 
-  openChat: (chat: MiniChatDescriptor) => void;
+  openChat: (chat: MiniChatDescriptor, options?: { authenticatedOwner?: boolean }) => void;
   openChats: (chats: MiniChatDescriptor[]) => void;
   openAttentionChat: (
     chat: MiniChatDescriptor,
@@ -160,15 +160,16 @@ export const filterUniversalDockChats = (
 
 const mergeOpenedDockChat = (
   chats: MiniChatDescriptor[],
-  next: MiniChatDescriptor
+  next: MiniChatDescriptor,
+  authenticatedOwner = false
 ): MiniChatDescriptor[] =>
   chats.some(chat => chat.sessionId === next.sessionId)
     ? chats.map(chat =>
         chat.sessionId === next.sessionId
           ? {
               ...next,
-              deviceId: chat.deviceId || next.deviceId,
-              workspaceId: chat.workspaceId || next.workspaceId,
+              deviceId: authenticatedOwner ? next.deviceId : chat.deviceId || next.deviceId,
+              workspaceId: authenticatedOwner ? next.workspaceId : chat.workspaceId || next.workspaceId,
             }
           : chat
       )
@@ -338,13 +339,16 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       return false;
     }
   },
-  openChat: chat => {
+  openChat: (chat, options) => {
     if (get().viewedUpdates[viewedUpdateScopeKey(chat)]?.closed) {
       void get().viewChatUpdate(chat);
     }
     set(state => {
       const normalized = normalizeChat(chat);
-      if (!normalized) {
+      if (
+        !normalized ||
+        (options?.authenticatedOwner && (!normalized.deviceId || !normalized.workspaceId))
+      ) {
         return state;
       }
       const existing = state.chats.find(item => item.sessionId === normalized.sessionId);
@@ -365,7 +369,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         workspaceId: normalized.workspaceId || existing?.workspaceId || null,
         minimized: false,
       };
-      const chats = mergeOpenedDockChat(state.chats, next);
+      const chats = mergeOpenedDockChat(state.chats, next, options?.authenticatedOwner === true);
       persistChats(chats);
       return { chats };
     });
