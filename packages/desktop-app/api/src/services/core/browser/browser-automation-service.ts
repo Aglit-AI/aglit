@@ -4635,6 +4635,63 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return super.clickAtCoordinates(sessionId, x, y, options);
   }
 
+  async pressBrowserKey(
+    sessionId: string,
+    key: 'Tab' | 'Enter' | 'Escape',
+    options: { tabId?: number; abortSignal?: AbortSignal } = {}
+  ): Promise<{ success: boolean; error?: string; tabId?: number }> {
+    if (!this.isExtensionAutomationSession(sessionId)) {
+      return await super.typeWithSpecialKeys(sessionId, '', {
+        specialKeys: [key],
+        abortSignal: options.abortSignal,
+      });
+    }
+
+    const extensionSession = this.getExtensionSession(sessionId);
+    const tabId = options.tabId ?? extensionSession?.tabId;
+    if (typeof tabId !== 'number') {
+      return { success: false, error: 'Browser key press requires a tracked tabId' };
+    }
+    if (extensionSession?.browserType === 'safari') {
+      return { success: false, error: 'Safari extension key press is unsupported', tabId };
+    }
+
+    return await this.withExtensionTabTypingLock(tabId, async () => {
+      let resolvedTabId = tabId;
+      const controllerMetadata =
+        await this.buildExtensionControllerMetadataForSession(extensionSession);
+      try {
+        await CdpBrowserAutomationService.pressKeyViaCdp(key, async params => {
+          if (options.abortSignal?.aborted) {
+            throw options.abortSignal.reason instanceof Error
+              ? options.abortSignal.reason
+              : new Error('Browser key press cancelled');
+          }
+          const result = await this.chromeExtensionService.dispatchKeyEvent({
+            ...controllerMetadata,
+            tabId: resolvedTabId,
+            skipAvailabilityCheck: true,
+            ...params,
+          });
+          if (!result.success) {
+            throw new Error(result.error || `Failed to dispatch ${key}`);
+          }
+          if (typeof result.tabId === 'number') {
+            resolvedTabId = result.tabId;
+            if (extensionSession) this.updateExtensionSessionTab(sessionId, resolvedTabId);
+          }
+        });
+        return { success: true, tabId: resolvedTabId };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+          tabId: resolvedTabId,
+        };
+      }
+    });
+  }
+
   async typeWithSpecialKeys(
     sessionId: string,
     text: string,

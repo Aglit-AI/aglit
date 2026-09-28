@@ -504,7 +504,7 @@ export class CdpBrowserAutomationService {
     return mask;
   }
 
-  private static async pressKeyViaCdp(
+  static async pressKeyViaCdp(
     keyOrChord: string,
     dispatchKeyEvent: (params: CdpDispatchKeyEventParams) => Promise<void>
   ): Promise<void> {

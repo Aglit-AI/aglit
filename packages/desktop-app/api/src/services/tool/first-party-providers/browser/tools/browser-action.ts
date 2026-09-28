@@ -8,6 +8,8 @@ import { BrowserDownloadTool } from './browser-download-tool';
 import { AddScriptTool } from './add-script';
 import { UpdateScriptTool } from './update-script';
 import { BrowserClickTool } from './click';
+import { BrowserPressKeyTool } from './press-key';
+import { BrowserSelectOptionTool } from './select-option';
 import { CloseTabTool } from './close-tab';
 import { ExecuteJavaScriptTool } from './execute-javascript';
 import { ListTabsTool } from './list-tabs';
@@ -36,6 +38,8 @@ type BrowserActionOperation =
   | 'close_tab'
   | 'switch_tab'
   | 'click'
+  | 'press_key'
+  | 'select_option'
   | 'scroll'
   | 'type_text'
   | 'view'
@@ -58,6 +62,8 @@ export class BrowserActionTool extends BaseTool {
   private readonly addScriptTool: AddScriptTool;
   private readonly updateScriptTool: UpdateScriptTool;
   private readonly clickTool: BrowserClickTool;
+  private readonly pressKeyTool: BrowserPressKeyTool;
+  private readonly selectOptionTool: BrowserSelectOptionTool;
   private readonly listWindowsTool: ListWindowsTool;
   private readonly listTabsTool: ListTabsTool;
   private readonly listHistoryTool: ListHistoryTool;
@@ -81,6 +87,8 @@ export class BrowserActionTool extends BaseTool {
     this.addScriptTool = container.resolve(AddScriptTool);
     this.updateScriptTool = container.resolve(UpdateScriptTool);
     this.clickTool = container.resolve(BrowserClickTool);
+    this.pressKeyTool = container.resolve(BrowserPressKeyTool);
+    this.selectOptionTool = container.resolve(BrowserSelectOptionTool);
     this.listWindowsTool = container.resolve(ListWindowsTool);
     this.listTabsTool = container.resolve(ListTabsTool);
     this.listHistoryTool = container.resolve(ListHistoryTool);
@@ -153,6 +161,10 @@ export class BrowserActionTool extends BaseTool {
         return await this.runTool(this.switchTabTool, args, context);
       case 'click':
         return await this.runTool(this.clickTool, args, context);
+      case 'press_key':
+        return await this.runTool(this.pressKeyTool, args, context);
+      case 'select_option':
+        return await this.runTool(this.selectOptionTool, args, context);
       case 'scroll':
         return await this.runTool(this.scrollTool, args, context);
       case 'type_text':

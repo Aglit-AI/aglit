@@ -48,6 +48,8 @@ export class BrowserProvider {
     'switch_tab',
     'close_tab',
     'click',
+    'press_key',
+    'select_option',
     'type',
     'type_text',
     'scroll',
