@@ -231,7 +231,10 @@ const readPersistedChats = (): MiniChatDescriptor[] => {
     if (!Array.isArray(value)) {
       return [];
     }
-    return value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat));
+    return value
+      .map(normalizeChat)
+      .filter((chat): chat is MiniChatDescriptor => Boolean(chat))
+      .map(chat => ({ ...chat, minimized: true }));
   } catch {
     return [];
   }
@@ -425,9 +428,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         taskId: normalized.taskId || existing?.taskId || null,
         deviceId: normalized.deviceId || existing?.deviceId || null,
         workspaceId: normalized.workspaceId || existing?.workspaceId || null,
-        // New attention always reopens a previously minimized chat. The event key
-        // and dismissal timestamp above prevent replay from resurrecting a close.
-        minimized: false,
+        minimized: normalized.minimized === true,
       };
       const chats = mergeOpenedDockChat(state.chats, next);
       persistChats(chats);

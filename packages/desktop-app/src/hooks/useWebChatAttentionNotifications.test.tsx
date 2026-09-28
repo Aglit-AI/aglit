@@ -15,7 +15,7 @@ jest.mock('../utils/remoteScopedNavigation', () => ({
     navigateToRemoteScopedChatSession(...args),
 }));
 
-test('opens an employee chat while viewing another workspace, retaining the event scope', () => {
+test('keeps another employee chat minimized without navigating away', () => {
   openAttentionChat.mockClear();
   openAttentionChat.mockReturnValue('opened');
   navigateToRemoteScopedChatSession.mockClear();
@@ -30,12 +30,10 @@ test('opens an employee chat while viewing another workspace, retaining the even
   })));
   dispatch('other-team');
   expect(openAttentionChat).toHaveBeenCalledWith(expect.objectContaining({
-    deviceId: 'employee', workspaceId: 'other-team', sessionId: 'employee-chat', agentId: 'employee-agent', minimized: false,
+    deviceId: 'employee', workspaceId: 'other-team', sessionId: 'employee-chat', agentId: 'employee-agent', minimized: true,
   }), expect.anything());
-  expect(navigateToRemoteScopedChatSession).toHaveBeenCalledWith('employee-chat', {
-    agentId: 'employee-agent', deviceId: 'employee', workspaceId: 'other-team', mode: 'text',
-  });
-  expect(setCurrentView).toHaveBeenCalledWith('new-chat');
+  expect(navigateToRemoteScopedChatSession).not.toHaveBeenCalled();
+  expect(setCurrentView).not.toHaveBeenCalled();
   unmount();
 });
 
@@ -61,5 +59,7 @@ test('expands resumed task chats with a new event key while keeping replay keys 
   expect(initial[1].eventKey).toBe(replay[1].eventKey);
   expect(resumed[1].eventKey).not.toBe(initial[1].eventKey);
   expect(resumed[0]).toEqual(expect.objectContaining({ sessionId: 'existing-chat', minimized: false }));
+  expect(navigateToRemoteScopedChatSession).not.toHaveBeenCalled();
+  expect(setCurrentView).not.toHaveBeenCalled();
   unmount();
 });
