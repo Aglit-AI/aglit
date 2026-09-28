@@ -390,6 +390,8 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           // otherwise trigger Vite file work while the backend is being replaced.
           '**/dist-electron/**',
           '**/dist-dev-electron/**',
+          // Local Electron packaging writes large caches unrelated to renderer HMR.
+          '**/packages/desktop-app/.cache/**',
           '**/packages/desktop-app/api/dist/**',
           '**/packages/desktop-app/cli/dist/**',
           '**/.deploy-state/**',
