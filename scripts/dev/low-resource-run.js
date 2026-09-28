@@ -66,26 +66,33 @@ async function acquireFiniteWorkLease() {
   // agent run a full test/build at once even though they used the same machine.
   const lockRoot = process.env.AGLIT_LOW_RESOURCE_LOCK_ROOT || os.tmpdir();
   const lockPrefix = `aglit-low-resource-${os.userInfo().uid}`;
-  const timeoutMs = Math.max(
+  const waitNoticeMs = Math.max(
     1_000,
-    Number.parseInt(process.env.AGLIT_LOW_RESOURCE_LOCK_TIMEOUT_MS || '30000', 10)
+    Number.parseInt(
+      process.env.AGLIT_LOW_RESOURCE_WAIT_NOTICE_MS ||
+        process.env.AGLIT_LOW_RESOURCE_LOCK_TIMEOUT_MS ||
+        '30000',
+      10
+    )
   );
   const reserveWaitMs = Math.max(
     0,
     Number.parseInt(process.env.AGLIT_LOW_RESOURCE_CPU_RESERVE_WAIT_MS || '15000', 10)
   );
-  const deadline = Date.now() + timeoutMs;
-  const reserveDeadline = Date.now() + Math.min(timeoutMs, reserveWaitMs);
+  const reserveDeadline = Date.now() + reserveWaitMs;
+  const admissionIdlePercent = 20 + 100 / Math.max(1, os.cpus().length);
+  let nextWaitNoticeAt = Date.now() + waitNoticeMs;
   let announcedWait = false;
   let announcedReserve = false;
 
   fs.mkdirSync(lockRoot, { recursive: true });
-  while (Date.now() < deadline) {
+  for (;;) {
     const capacity = await getCpuWorkCapacity();
-    if (capacity.idlePercent < 20 && Date.now() < reserveDeadline) {
+    if (capacity.idlePercent < admissionIdlePercent && Date.now() < reserveDeadline) {
       if (!announcedReserve) {
         console.error(
-          `[low-resource-run] CPU idle ${capacity.idlePercent.toFixed(0)}% below 20% reserve; ` +
+          `[low-resource-run] CPU idle ${capacity.idlePercent.toFixed(0)}% below ` +
+            `${admissionIdlePercent.toFixed(0)}% admission headroom (20% reserve plus one worker); ` +
             'waiting briefly before starting finite work.'
         );
         announcedReserve = true;
@@ -146,12 +153,14 @@ async function acquireFiniteWorkLease() {
       );
       announcedWait = true;
     }
+    if (Date.now() >= nextWaitNoticeAt) {
+      console.error(
+        '[low-resource-run] Still queued for the shared CPU budget; the current job remains active.'
+      );
+      nextWaitNoticeAt = Date.now() + waitNoticeMs;
+    }
     await new Promise(resolve => setTimeout(resolve, 500));
   }
-  // A stalled or long-running check cannot hold every other task indefinitely.
-  // Continue at background priority and a single Go worker after a bounded wait.
-  console.error(`[low-resource-run] CPU queue exceeded ${timeoutMs}ms; continuing at low priority.`);
-  return null;
 }
 
 function releaseFiniteWorkLease(lease) {

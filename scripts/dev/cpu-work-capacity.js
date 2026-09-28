@@ -12,8 +12,8 @@ function capacityFromIdlePercent(idlePercent, coreCount = os.cpus().length) {
     freeCores,
     // Keep at least 20% idle as the target. On an eight-core VM, one active
     // finite job with one worker is about 12.5% of total CPU capacity.
-    finiteWorkSlots: idle >= 40 && freeCores >= 3 ? 2 : 1,
-    buildMaxProcs: idle >= 40 && freeCores >= 3 ? 2 : 1,
+    finiteWorkSlots: freeCores >= 2 + cores * 0.2 ? 2 : 1,
+    buildMaxProcs: freeCores >= 2 + cores * 0.2 ? 2 : 1,
   };
 }
 
