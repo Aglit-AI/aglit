@@ -16,9 +16,9 @@ export type ToolPreviewCaptureInput = {
 let captureBrowser: Promise<import('playwright').Browser> | null = null;
 let captureIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
-// Cold Chromium startup on a busy managed VM can exceed three seconds.
-// Keep notification delivery bounded while allowing the real preview to finish.
-export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 8_000;
+// Cold Chromium startup, page load, and screenshot capture on a managed VM can
+// exceed eight seconds. Give the real tool preview time to finish before sending.
+export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 25_000;
 
 export async function captureApprovalNotificationWithDeadline<T>(
   capture: () => Promise<T | null>,
@@ -31,7 +31,10 @@ export async function captureApprovalNotificationWithDeadline<T>(
         .then(capture)
         .catch(() => null),
       new Promise<null>(resolve => {
-        timer = setTimeout(() => resolve(null), timeoutMs);
+        timer = setTimeout(() => {
+          console.warn(`[tool-preview-capture] Timed out after ${timeoutMs}ms`);
+          resolve(null);
+        }, timeoutMs);
       }),
     ]);
   } finally {
