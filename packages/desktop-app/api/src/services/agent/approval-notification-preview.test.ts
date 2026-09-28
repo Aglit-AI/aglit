@@ -245,6 +245,28 @@ describe('production tool preview capture', () => {
     }
   }, 25000);
 
+  it('uses a focused preview image for approval context while retaining the full preview', async () => {
+    const source = path.join(directory, 'approval-proof.png');
+    await sharp({ create: { width: 120, height: 200, channels: 3, background: '#202020' } })
+      .png()
+      .toFile(source);
+    const uri = await createApprovalNotificationPreview({
+      agentId: 'agent',
+      sessionId: 'session',
+      sessionPath: directory,
+      toolExecutionId: 'visual',
+      execution: execution('p1_browser', { action: 'view' }),
+      approvalRequest: 'Review this action?',
+      sourceImageAssetUri: '/session-assets/agent/session/approval-proof.png',
+    });
+    expect(uri).toBe(
+      '/session-assets/agent/session/approval-notifications/approval-visual-notification.png'
+    );
+    expect(fs.existsSync(path.join(directory, 'approval-notifications/approval-visual.png'))).toBe(
+      true
+    );
+  }, 20000);
+
   it('omits sensitive screenshot data and nested execution secrets', async () => {
     const source = path.join(directory, 'private.png');
     await sharp({ create: { width: 100, height: 100, channels: 3, background: '#ff00ff' } })
@@ -278,7 +300,18 @@ describe('production tool preview capture', () => {
 
   it('captures todo completion and its scoped image proof as one preview image', async () => {
     const source = path.join(directory, 'todo-proof.png');
-    await sharp({ create: { width: 160, height: 100, channels: 3, background: '#ff00ff' } })
+    await sharp({ create: { width: 160, height: 320, channels: 3, background: '#ffffff' } })
+      .composite([
+        {
+          input: await sharp({
+            create: { width: 70, height: 240, channels: 3, background: '#ff00ff' },
+          })
+            .png()
+            .toBuffer(),
+          left: 45,
+          top: 40,
+        },
+      ])
       .png()
       .toFile(source);
     const uri = await createTodoNotificationPreview({
@@ -290,14 +323,21 @@ describe('production tool preview capture', () => {
       completionSummary: 'Result page loaded',
       sourceImageAssetUri: '/session-assets/agent/session/todo-proof.png',
     });
-    expect(uri).toBe('/session-assets/agent/session/todo-notifications/todo-todo-1.png');
-    const { data, info } = await sharp(path.join(directory, 'todo-notifications/todo-todo-1.png'))
+    expect(uri).toBe(
+      '/session-assets/agent/session/todo-notifications/todo-todo-1-notification.png'
+    );
+    expect(fs.existsSync(path.join(directory, 'todo-notifications/todo-todo-1.png'))).toBe(true);
+    const { data, info } = await sharp(
+      path.join(directory, 'todo-notifications/todo-todo-1-notification.png')
+    )
       .raw()
       .toBuffer({ resolveWithObject: true });
+    expect(info.width).toBe(780);
+    expect(info.height).toBe(780);
     let magenta = 0;
     for (let i = 0; i < data.length; i += info.channels)
       if (data[i] > 220 && data[i + 1] < 60 && data[i + 2] > 180) magenta++;
-    expect(magenta).toBeGreaterThan(1000);
+    expect(magenta / (info.width * info.height)).toBeGreaterThan(0.5);
   }, 20000);
 
   it('falls back promptly when capture stalls or fails', async () => {

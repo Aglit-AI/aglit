@@ -156,7 +156,8 @@ export async function createToolPreviewCapturePage(
 /** Render the actual timeline component and production CSS; never reimplement tool markup. */
 export async function captureToolPreviewImage(
   input: ToolPreviewCaptureInput,
-  outputPath: string
+  outputPath: string,
+  notificationImagePath?: string
 ): Promise<boolean> {
   let browser: import('playwright').Browser | null = null;
   let page: import('playwright').Page | null = null;
@@ -167,6 +168,26 @@ export async function captureToolPreviewImage(
     await page
       .locator('#tool-preview-capture')
       .screenshot({ path: outputPath, animations: 'disabled', timeout: 5000 });
+    if (notificationImagePath && input.sourceImage) {
+      try {
+        // The full preview remains available in the session. iOS displays its
+        // attachment at roughly icon size, so use the visual proof area of that
+        // same rendered preview for the push attachment.
+        const visualProof = await page
+          .locator('#tool-preview-capture > img')
+          .screenshot({ animations: 'disabled', timeout: 5000 });
+        await sharp(visualProof)
+          .trim({ background: '#ffffff', threshold: 12 })
+          .resize(780, 780, { fit: 'cover', position: 'attention' })
+          .png()
+          .toFile(notificationImagePath);
+      } catch (error) {
+        console.warn(
+          '[tool-preview-capture] Notification crop failed:',
+          error instanceof Error ? error.message : error
+        );
+      }
+    }
     return true;
   } catch (error) {
     console.warn('[tool-preview-capture] Failed:', error instanceof Error ? error.message : error);
@@ -289,12 +310,19 @@ export async function createApprovalNotificationPreview(input: {
         } as ToolExecutionRecord)
       : input.execution;
     const name = `approval-${input.toolExecutionId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
+    const notificationName = name.replace(/\.png$/, '-notification.png');
+    const notificationPath = path.join(
+      input.sessionPath,
+      'approval-notifications',
+      notificationName
+    );
     const ok = await captureToolPreviewImage(
       { execution, phase: 'request', approvalRequest: input.approvalRequest, sourceImage },
-      path.join(input.sessionPath, 'approval-notifications', name)
+      path.join(input.sessionPath, 'approval-notifications', name),
+      sourceImage ? notificationPath : undefined
     );
     return ok
-      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/approval-notifications/${encodeURIComponent(name)}`
+      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/approval-notifications/${encodeURIComponent(sourceImage && fs.existsSync(notificationPath) ? notificationName : name)}`
       : null;
   } catch (error) {
     console.warn(
@@ -326,6 +354,8 @@ export async function createTodoNotificationPreview(input: {
       : undefined;
     const name = `todo-${input.todoId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
     const outputPath = path.join(input.sessionPath, 'todo-notifications', name);
+    const notificationName = name.replace(/\.png$/, '-notification.png');
+    const notificationPath = path.join(input.sessionPath, 'todo-notifications', notificationName);
     const execution = {
       id: input.todoId,
       toolName: 'p1_todo',
@@ -347,10 +377,11 @@ export async function createTodoNotificationPreview(input: {
     } as ToolExecutionRecord;
     const captured = await captureToolPreviewImage(
       { execution, phase: 'response', sourceImage },
-      outputPath
+      outputPath,
+      sourceImage ? notificationPath : undefined
     );
     return captured
-      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/todo-notifications/${encodeURIComponent(name)}`
+      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/todo-notifications/${encodeURIComponent(sourceImage && fs.existsSync(notificationPath) ? notificationName : name)}`
       : null;
   } catch (error) {
     console.warn(
