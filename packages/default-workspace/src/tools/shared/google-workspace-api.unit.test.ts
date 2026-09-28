@@ -65,6 +65,82 @@ describe('google-workspace-api', () => {
     });
   });
 
+  it('treats Discovery method scopes as alternatives for a Sheets read', async () => {
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          ok: true,
+          accessToken: 'sheet-token',
+          scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+          accountEmail: 'demo@example.com',
+        }),
+      })
+      .mockResolvedValueOnce(
+        asResponse(200, {
+          range: 'Results!A1:B2',
+          values: [
+            ['State', 'ID'],
+            ['AZ', '21502941'],
+          ],
+        })
+      ) as typeof fetch;
+
+    const catalog: GoogleWorkspaceMethodCatalog = {
+      toolId: 'custom_web_google_sheets',
+      appId: 'google_sheets',
+      serviceName: 'sheets',
+      serviceVersion: 'v4',
+      discoveryUrl: '',
+      rootUrl: 'https://sheets.googleapis.com/',
+      servicePath: 'v4/',
+      generatedAt: '',
+      methods: {
+        'sheets.spreadsheets.values.get': {
+          action: 'sheets.spreadsheets.values.get',
+          httpMethod: 'GET',
+          pathTemplate: 'spreadsheets/{spreadsheetId}/values/{range}',
+          scopes: [
+            'https://www.googleapis.com/auth/drive',
+            'https://www.googleapis.com/auth/drive.file',
+            'https://www.googleapis.com/auth/spreadsheets',
+            'https://www.googleapis.com/auth/spreadsheets.readonly',
+          ],
+          parameters: { path: { required: ['spreadsheetId', 'range'] } },
+        },
+      },
+    };
+    const result = await executeGoogleWorkspaceApiAction({
+      context: {
+        toolId: 'custom_web_google_sheets',
+        action: 'sheets.spreadsheets.values.get',
+        input: {
+          userEmail: 'demo@example.com',
+          pathParams: { spreadsheetId: 'sheet123', range: 'Results!A1:B2' },
+        },
+      },
+      appId: 'google_sheets',
+      methodCatalog: catalog,
+    });
+
+    expect(result).toMatchObject({
+      success: true,
+      data: {
+        response: {
+          values: [
+            ['State', 'ID'],
+            ['AZ', '21502941'],
+          ],
+        },
+      },
+    });
+    const tokenUrl = (global.fetch as jest.Mock).mock.calls[0][0] as URL;
+    expect(tokenUrl.searchParams.get('scopes')).toBe(
+      'https://www.googleapis.com/auth/spreadsheets'
+    );
+  });
+
   it('returns status=400 for unsupported actions', async () => {
     const catalog: GoogleWorkspaceMethodCatalog = {
       toolId: 'custom_web_google_docs',

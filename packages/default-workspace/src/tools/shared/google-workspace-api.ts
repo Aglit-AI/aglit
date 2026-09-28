@@ -338,6 +338,19 @@ const hasAllScopes = (actualScopes: string[], requiredScopes: string[]): boolean
   return requiredScopes.every(scope => hasScope(scope));
 };
 
+// Google Discovery lists OAuth scopes as alternatives for a method, not a set
+// that must all be granted together. Prefer the native service scope so a
+// normal Sheets/Docs/Slides connection can use every action in that service.
+const selectRequiredScopes = (toolId: string, scopes: string[]): string[] => {
+  if (scopes.length === 0) return [];
+  const serviceScope = {
+    custom_web_google_sheets: 'https://www.googleapis.com/auth/spreadsheets',
+    custom_web_google_docs: 'https://www.googleapis.com/auth/documents',
+    custom_web_google_slides: 'https://www.googleapis.com/auth/presentations',
+  }[toolId];
+  return [serviceScope && scopes.includes(serviceScope) ? serviceScope : scopes[0]];
+};
+
 export const resolveGoogleAccessToken = async (options: {
   input: Record<string, unknown>;
   requiredScopes: string[];
@@ -419,7 +432,11 @@ export const resolveGoogleAccessToken = async (options: {
         details: {
           tokenScopes: normalizeScopes(payload.tokenScopes),
           ...(Array.isArray(payload.accounts)
-            ? { accounts: payload.accounts.filter((value): value is string => typeof value === 'string') }
+            ? {
+                accounts: payload.accounts.filter(
+                  (value): value is string => typeof value === 'string'
+                ),
+              }
             : {}),
         },
       };
@@ -654,9 +671,12 @@ export const executeGoogleWorkspaceApiAction = async (params: {
     };
   }
 
-  const requiredScopes = Array.isArray(methodSpec.scopes)
-    ? dedupe(methodSpec.scopes.map(scope => toNonEmptyString(scope)))
-    : [];
+  const requiredScopes = selectRequiredScopes(
+    context.toolId,
+    Array.isArray(methodSpec.scopes)
+      ? dedupe(methodSpec.scopes.map(scope => toNonEmptyString(scope)))
+      : []
+  );
 
   const token = await resolveGoogleAccessToken({
     input: context.input,

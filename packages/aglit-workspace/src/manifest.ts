@@ -8,6 +8,7 @@ import {
   AGLIT_BASE_AGENT_ID,
 } from './agents/aglit-agle-agent';
 import { DEMO_TEAM_ACCOUNTING_TASKS } from './tasks/demo-team-accounting-tasks';
+import { SPREADSHEET_REPORT_SKILL } from './skills/spreadsheet-report';
 
 /**
  * Static Aglit workspace identity.
@@ -115,6 +116,17 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     agents: [AGLIT_MIKE_AGENT, AGLIT_MILLY_AGENT, AGLIT_AGLE_AGENT, ...AGLIT_ENGINEER_AGENTS],
     tasks: DEMO_TEAM_ACCOUNTING_TASKS,
     customTools: [],
+    skills: [
+      {
+        ...SPREADSHEET_REPORT_SKILL,
+        agentIds: [
+          AGLIT_MIKE_AGENT.id,
+          AGLIT_MILLY_AGENT.id,
+          AGLIT_AGLE_AGENT.id,
+          ...AGLIT_ENGINEER_AGENTS.map(agent => agent.id),
+        ],
+      },
+    ],
     widgets: [],
     browserProfiles: [],
     containerProfiles: [],

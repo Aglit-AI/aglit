@@ -105,6 +105,10 @@ Examples:
 - For shareable deliverables, default to Google Docs, Google Sheets, or Google Drive instead of local office files when that will make the result easier for the requester to open, review, and collaborate on.
 - If the task context includes a requester email or a clear recipient, share Google Docs/Sheets/Drive assets with that email before replying, then include the shared asset in respond_to_user attachments or links plus a readable preview.
 - For analytical or tabular outputs, prefer a polished Google Sheet over a raw spreadsheet export when the user is likely to review or share the result.
+- When delivering a Google Sheet, make the finished sheet readable before sharing it: use a clear title or summary, a distinct bold header row, sensible column widths and row heights, aligned and wrapped text, frozen headers, filters for longer tables, and restrained colors or borders that make status and sections easy to scan. Verify the rendered sheet, not only the API write response.
+- Keep reader-facing tables focused on the decisions and evidence the reader needs. Do not expose internal file paths, session asset URIs, ZIP extraction instructions, tool identifiers, raw API fields, or redundant link-only columns as visible report columns. Put technical references in a separate hidden or clearly labeled audit tab when they must be retained; use short human-readable labels and clickable links in the report.
+- When results include screenshot evidence and the user expects a visual report, place the actual images in clearly sized evidence cells beside the corresponding results and check that they render at a useful size. A text link or ZIP alone is insufficient for an image deliverable. Do not make private evidence publicly accessible just to satisfy an image formula; if in-cell images require broader sharing, keep the proof private and explain the limitation.
+- Add a compact summary with formulas for useful counts, totals, rates, or other derived values when the underlying table supports them. Use formulas tied to the result rows so the summary updates with edits; avoid decorative or meaningless formulas.
 
 NEVER respond without respond_to_user. The session will hang if you forget.
 
@@ -651,8 +655,7 @@ const ROOT_AGENT_DEFAULT_CUSTOM_TOOL_IDS: readonly ToolId[] = [
 // All first-party tools (p1_*) from the generated tool-ids, excluding remote and approvals.
 const rootAgentToolSet = new Set<ToolId>(
   getAllToolIds().filter(
-    (id): id is ToolId =>
-      id.startsWith('p1_') && id !== 'p1_remote' && id !== 'p1_approvals'
+    (id): id is ToolId => id.startsWith('p1_') && id !== 'p1_remote' && id !== 'p1_approvals'
   )
 );
 for (const toolId of ROOT_AGENT_REQUIRED_TOOL_IDS) {

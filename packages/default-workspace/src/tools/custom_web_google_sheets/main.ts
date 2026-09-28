@@ -36,7 +36,7 @@ const ACTION_ALIASES: Record<string, string> = {
   append_values: 'sheets.spreadsheets.values.append',
   clear_values: 'sheets.spreadsheets.values.batchClear',
   clear_values_by_data_filter: 'sheets.spreadsheets.values.batchClearByDataFilter',
-  get_values: 'sheets.spreadsheets.values.batchGet',
+  get_values: 'sheets.spreadsheets.values.get',
   get_values_by_data_filter: 'sheets.spreadsheets.values.batchGetByDataFilter',
   batch_update_values: 'sheets.spreadsheets.values.batchUpdate',
   batch_update_values_by_data_filter: 'sheets.spreadsheets.values.batchUpdateByDataFilter',

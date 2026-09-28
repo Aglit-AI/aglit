@@ -125,7 +125,7 @@ async function run(): Promise<void> {
       desktopAppProfiles: resources.desktopAppProfiles.length,
       customTools: resources.customTools.length,
       tasks: resources.tasks.length,
-      skills: 0,
+      skills: resources.skills.length,
       widgets: Array.isArray(resources.widgets) ? resources.widgets.length : 0,
       agentOverrides: 0,
     },
@@ -145,7 +145,7 @@ async function run(): Promise<void> {
     resources.desktopAppProfiles
   );
   await writeJson(path.join(outputRoot, 'tools/custom-tools.json'), resources.customTools);
-  await writeJson(path.join(outputRoot, 'skills/skills.json'), []);
+  await writeJson(path.join(outputRoot, 'skills/skills.json'), resources.skills);
   await writeJson(path.join(outputRoot, 'widgets/widgets.json'), resources.widgets || []);
   await writeJson(path.join(outputRoot, 'tasks/tasks.json'), resources.tasks);
   await copyDirectoryIfExists(

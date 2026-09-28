@@ -23,6 +23,8 @@ describe('custom_web_google_sheets spec', () => {
     expect(spec).toContain('"share_sheet"');
     expect(spec).toContain('"create_sheet": "sheets.spreadsheets.create"');
     expect(spec).toContain('"update_values": "sheets.spreadsheets.values.update"');
+    expect(spec).toContain('"get_values": "sheets.spreadsheets.values.get"');
+    expect(spec).toContain('Search Developer Metadata in a Spreadsheet');
     expect(spec).toContain('"insert_image": "custom_web_google_sheets.insert_image"');
     expect(spec).toContain('"share_sheet": "custom_web_google_sheets.share_sheet"');
     expect(spec).toContain('"x_aglit_ai_approval_policy": "reversible"');
