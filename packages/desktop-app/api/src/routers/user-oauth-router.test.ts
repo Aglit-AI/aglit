@@ -336,10 +336,34 @@ describe('UserOAuthRouter.getGoogleAccessTokenForScopes', () => {
 });
 
 describe('UserOAuthRouter Google auth defaults', () => {
+  const originalServerPort = process.env.SERVER_PORT;
+  const originalSupervisorMainPort = process.env.AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT;
+
   afterEach(() => {
     jest.restoreAllMocks();
     global.fetch = originalFetch;
     delete process.env.GOOGLE_GMAIL_SEND_CLIENT_ID;
+    if (originalServerPort === undefined) delete process.env.SERVER_PORT;
+    else process.env.SERVER_PORT = originalServerPort;
+    if (originalSupervisorMainPort === undefined)
+      delete process.env.AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT;
+    else process.env.AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT = originalSupervisorMainPort;
+  });
+
+  it('uses the stable supervised port for Google OAuth redirects', () => {
+    process.env.SERVER_PORT = '49257';
+    process.env.AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT = '49117';
+    expect(UserOAuthRouter.DEFAULT_REDIRECT_URI).toBe(
+      'http://localhost:49117/oauth/google/callback'
+    );
+  });
+
+  it('uses the local server port without a supervisor', () => {
+    process.env.SERVER_PORT = '55257';
+    delete process.env.AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT;
+    expect(UserOAuthRouter.DEFAULT_REDIRECT_URI).toBe(
+      'http://localhost:55257/oauth/google/callback'
+    );
   });
 
   it('requests workspace scopes by default when no explicit Google scopes are provided', () => {

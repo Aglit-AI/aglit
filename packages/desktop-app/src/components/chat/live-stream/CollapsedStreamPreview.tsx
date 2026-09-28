@@ -359,11 +359,19 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     allowLiveWebRtcPreview && displayEntry
       ? shouldUseCollapsedWebRtcPreview(displayEntry, selected)
       : false;
+  // Browser cards are navigation thumbnails. The persistent viewer can be connected without
+  // having decoded a video frame, and its black surface otherwise covers a valid audit image.
+  // Keep the browser viewer mounted for the expanded pane, but paint its collapsed card from
+  // the saved frame (or the explicit loading state until one arrives).
+  const useLivePreviewSurface =
+    displayEntry && !isBrowserPreviewStream(displayEntry)
+      ? shouldRenderLiveWebRtcPreview || Boolean(liveSurfaceTargetRef)
+      : false;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const frameStyle = { width: previewWidth, height: COLLAPSED_PREVIEW_HEIGHT };
 
-  if ((shouldRenderLiveWebRtcPreview || liveSurfaceTargetRef) && displayEntry) {
+  if (useLivePreviewSurface && displayEntry) {
     return (
       <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
         <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
@@ -499,25 +507,22 @@ function shouldUseCollapsedWebRtcPreview(
   if (entry.status !== 'running') {
     return false;
   }
-  const type = typeof entry.type === 'string' ? entry.type.trim().toLowerCase() : '';
-  const appId = typeof entry.appId === 'string' ? entry.appId.trim().toLowerCase() : '';
-  const isBrowserPreview =
-    type === 'browser' ||
-    appId === 'browser' ||
-    /(?:chrome|safari|firefox|edge|brave|opera)/.test(appId);
-
-  // Browser and desktop thumbnails are often present in several restored chat tabs. Only the
-  // selected card should own a WebRTC peer; unselected cards retain their stable persisted frame.
-  // This also prevents a disconnected thumbnail peer from replacing a usable frame with a blank
-  // surface after the stream has been open for a while.
-  if (entry.appId === WELL_KNOWN_APP_IDS.DESKTOP || isBrowserPreview) {
-    // A collapsed card is navigation, not the canonical viewer. Prefer the persisted
-    // audit frame whenever one exists: mounting a second WebRTC peer can connect before
-    // it has decoded a frame and replace a valid browser thumbnail with a black surface.
-    // The selected stream remains live in the persistent stream stage.
+  // Only the selected desktop card should own a preview peer, and only before an audit frame
+  // arrives. Browser cards always use the saved frame or a loading state.
+  if (entry.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
     return selected && getRenderableVisualFrames(entry).length === 0;
   }
   return false;
+}
+
+function isBrowserPreviewStream(entry: NonNullable<SessionStreamMap[string]>): boolean {
+  const type = typeof entry.type === 'string' ? entry.type.trim().toLowerCase() : '';
+  const appId = typeof entry.appId === 'string' ? entry.appId.trim().toLowerCase() : '';
+  return (
+    type === 'browser' ||
+    appId === 'browser' ||
+    /(?:chrome|safari|firefox|edge|brave|opera)/.test(appId)
+  );
 }
 
 function getCachedStablePreviewFrame(

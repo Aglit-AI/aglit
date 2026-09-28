@@ -161,7 +161,7 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
 
     if (raw.startsWith(`ERROR${TAB_VALUE_DELIMITER}`)) {
       const errorMessage = raw.slice(`ERROR${TAB_VALUE_DELIMITER}`.length).trim();
-      throw new Error(errorMessage || 'Unexpected AppleScript error while enumerating tabs.');
+      throw new Error(errorMessage || 'Unexpected browser scripting error while enumerating tabs.');
     }
 
     const headerSplitIndex = raw.indexOf(TAB_HEADER_DELIMITER);
@@ -494,7 +494,7 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
         { timeout: timeoutMs }
       );
       if (stderr && stderr.trim().length > 0) {
-        console.warn(`⚠️ [DesktopAutomationBrowserProvider] AppleScript stderr: ${stderr}`);
+        console.warn(`⚠️ [DesktopAutomationBrowserProvider] Browser scripting stderr: ${stderr}`);
       }
       return stdout.trim();
     };
@@ -559,8 +559,10 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       const errorMessage =
         details.length > 0 ? `${baseMessage} (${details.join(', ')})` : baseMessage;
 
-      console.error(`❌ [DesktopAutomationBrowserProvider] AppleScript error: ${errorMessage}`);
-      throw new Error(`AppleScript execution failed: ${errorMessage}`);
+      console.error(
+        `❌ [DesktopAutomationBrowserProvider] Browser scripting error: ${errorMessage}`
+      );
+      throw new Error(`Browser scripting execution failed: ${errorMessage}`);
     }
   }
 
@@ -1802,11 +1804,19 @@ for _ in 1...${clickCount} {
     let osaWindowId = session?.osaWindowId;
     if (options?.tabId !== undefined) {
       if (
-        !Number.isSafeInteger(options.tabId) || options.tabId <= 0 ||
-        !/^\d+$/.test(windowId.trim()) || !Number.isSafeInteger(targetNumericId) || targetNumericId! <= 0 ||
-        (browserType !== 'chrome' && browserType !== 'edge') || options.frameUrlIncludes
+        !Number.isSafeInteger(options.tabId) ||
+        options.tabId <= 0 ||
+        !/^\d+$/.test(windowId.trim()) ||
+        !Number.isSafeInteger(targetNumericId) ||
+        targetNumericId! <= 0 ||
+        (browserType !== 'chrome' && browserType !== 'edge') ||
+        options.frameUrlIncludes
       ) {
-        return { success: false, error: 'Native JavaScript requires an exact Chrome/Edge window and tab target; frame targeting is unsupported.' };
+        return {
+          success: false,
+          error:
+            'Native JavaScript requires an exact Chrome/Edge window and tab target; frame targeting is unsupported.',
+        };
       }
       // Extension window/tab IDs are native Chrome IDs, not CGWindowNumbers.
       osaWindowId = targetNumericId!;
@@ -1853,7 +1863,9 @@ for _ in 1...${clickCount} {
         }
       })()`;
 
-      const rawResult = await this.runAppleScript(commands.executeJs(wrappedCode, osaWindowId, options?.tabId));
+      const rawResult = await this.runAppleScript(
+        commands.executeJs(wrappedCode, osaWindowId, options?.tabId)
+      );
 
       // Parse the JSON result
       let parsedResult: unknown = rawResult;

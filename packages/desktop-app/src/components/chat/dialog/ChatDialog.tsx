@@ -156,6 +156,7 @@ import {
   canQueueActiveFollowUp,
   canSendChatMessage,
   hasActiveToolExecution,
+  sendAutoLaunchMessage,
 } from './chatInputRuntimeState';
 import { useChatSettingsStore } from './chatSettingsStore';
 import {
@@ -164,6 +165,10 @@ import {
   useChatStreamEventSubscription,
 } from './chatStreamEventBusStore';
 import { resolveDesktopStreamPanePercent } from './publicStreamLayout';
+import {
+  resolveChatDialogDeviceId,
+  resolveSessionActionDeviceId,
+} from './resolveSessionActionDeviceId';
 import type {
   AttachmentPayload,
   ChatAgentSummary,
@@ -696,7 +701,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [thumbnailTerminalSession, setThumbnailTerminalSession] =
     useState<TerminalSessionDescriptor | null>(null);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
-  const effectiveRemoteDeviceId = deviceId?.trim() || remoteRouteDeviceId;
+  const effectiveRemoteDeviceId = resolveChatDialogDeviceId(
+    deviceId,
+    remoteRouteDeviceId,
+    isMiniChatDialog || isExistingRouteChatSession
+  );
   const effectiveRemoteDevice = useRemoteBootstrapStore(state =>
     state.remoteHeaderDevices.find(device => device.deviceId === effectiveRemoteDeviceId)
   );
@@ -3214,14 +3223,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
     autoLaunchTriggeredRef.current = true;
-    const launchPromise = handleStream({
-      message: initial,
-      clientMessageId: props.initialClientMessageId ?? undefined,
-      attachments:
-        Array.isArray(props.initialAttachments) && props.initialAttachments.length > 0
-          ? props.initialAttachments
-          : undefined,
-    });
+    const launchPromise = sendAutoLaunchMessage(
+      {
+        message: initial,
+        clientMessageId: props.initialClientMessageId ?? undefined,
+        attachments:
+          Array.isArray(props.initialAttachments) && props.initialAttachments.length > 0
+            ? props.initialAttachments
+            : undefined,
+      },
+      setMessage,
+      handleStream
+    );
     void launchPromise
       .then(() => props.onAutoLaunchComplete?.())
       .catch(error => {
@@ -3241,6 +3254,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     props.initialClientMessageId,
     props.initialMessage,
     props.onAutoLaunchComplete,
+    setMessage,
   ]);
   const {
     handleSendMessage,
@@ -3436,8 +3450,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     []
   );
-  const [waveSignal, setWaveSignal] = useState(0);
-  const [isWaveActive, setIsWaveActive] = useState(false);
 
   const sessionTitleSource = currentSession ?? initialSession;
   const linkedTaskId = resolveSessionTaskId(sessionTitleSource);
@@ -3537,15 +3549,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : '',
     [displaySessionTitle]
   );
-
-  useEffect(() => {
-    if (waveSignal === 0) {
-      return;
-    }
-    setIsWaveActive(true);
-    const timeoutId = window.setTimeout(() => setIsWaveActive(false), 3800);
-    return () => window.clearTimeout(timeoutId);
-  }, [waveSignal]);
 
   const resolvedWakeWords = wakeWordsProp ?? agent?.wakeWords;
   const overlayOpenStreamRef = useRef<(targetSessionId: string, streamId: string) => void>(
@@ -6625,6 +6628,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
 
+      const existingSessionId = sessionIdForStreams ?? currentSession?.id ?? sessionId;
+      if (
+        existingSessionId &&
+        (runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) &&
+        !resolveSessionActionDeviceId(
+          useSessionConversationStore.getState().getConversation(existingSessionId),
+          currentSession?.id === existingSessionId ? currentSession : null,
+          effectiveRemoteDeviceId
+        )
+      ) {
+        showError('Unable to send message because the session device could not be resolved.');
+        return;
+      }
+
       if (canSubmitPendingApprovalMessage && pendingApproval) {
         if (hasPendingAttachments) {
           showError('Attachments are not supported while a tool approval is pending.');
@@ -6696,10 +6713,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showError(t('chat.dialogErrors.failedPrepareAttachment'));
           return;
         }
-      }
-
-      if (trimmedMessage.includes('67')) {
-        setWaveSignal(prev => prev + 1);
       }
 
       const attachmentTypes = Array.from(
@@ -6819,6 +6832,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       sendTextMessage,
       voiceServerLoopEnabled,
       currentSession?.id,
+      currentSession,
+      effectiveRemoteDeviceId,
       sessionForTimeline.id,
       sessionId,
       sessionIdForStreams,
@@ -6976,7 +6991,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     chromeClasses,
     overlayChromeClass,
     mainPanelMaxHeightClass,
-    isWaveActive ? 'chat-dialog-wave' : '',
     containerClassName || '',
     shouldRenderMobileFullscreenStreamLayout
       ? 'fixed inset-0 z-[80] h-[100dvh] max-h-none w-screen rounded-none bg-black'

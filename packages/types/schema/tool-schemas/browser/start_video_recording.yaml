@@ -1,0 +1,38 @@
+$defs:
+  P1BrowserStartVideoRecordingInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: start_video_recording
+      tabId:
+        oneOf:
+          - type: integer
+          - type: string
+            pattern: '^\\d+$'
+        description: Exact browser tab identifier returned by open_tab or list_tabs.
+    required:
+      - action
+      - tabId
+    additionalProperties: true
+  P1BrowserStartVideoRecordingOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: start_video_recording
+      success:
+        type: boolean
+      tabId:
+        type: integer
+      startedAt:
+        type: string
+        format: date-time
+      maxDurationMs:
+        type: integer
+      error:
+        type: string
+    required:
+      - action
+      - success
+    additionalProperties: true

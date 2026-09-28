@@ -1,0 +1,31 @@
+$defs:
+  P1BrowserSelectOptionInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: select_option
+      selector:
+        type: string
+        description: CSS selector matching exactly one visible native select control.
+      value:
+        type: string
+        description: Exact value of the option to select.
+      tabId:
+        oneOf:
+          - type: integer
+          - type: string
+            pattern: '^\\d+$'
+        description: Exact browser tab identifier returned by open_tab or list_tabs.
+    required: [action, selector, value, tabId]
+    additionalProperties: true
+  P1BrowserSelectOptionOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: select_option
+      success:
+        type: boolean
+    required: [success, action]
+    additionalProperties: true

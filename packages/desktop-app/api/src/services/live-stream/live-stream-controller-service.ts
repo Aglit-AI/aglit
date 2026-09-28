@@ -32,6 +32,7 @@ import {
 } from '../chat/session-timeline-log';
 import { readSessionAgentIdFromPath } from '../chat/session-path-resolver';
 import type { BrowserService } from '../core/browser/browser-automation-service';
+import { isBrowserAppIcon } from '../core/browser/browser-app-icons';
 import type { WindowRecordingService } from '../core/window/window-recording-service';
 import { DesktopService } from '../core/desktop-automation-service';
 import { WindowManagementService } from '../core/window';
@@ -1538,7 +1539,17 @@ export class LiveStreamControllerService implements LiveStreamController {
     if (shouldPersistDisplayName) {
       updatePayload.displayName = derivedDisplayName;
     }
-    if (derivedAppIcon) {
+    // Tool actions carry the browser app icon; captured page frames carry the site favicon.
+    // Keep the site identity until another page capture replaces it.
+    if (
+      derivedAppIcon &&
+      !(
+        fallbackStreamType === 'browser' &&
+        isBrowserAppIcon(derivedAppIcon) &&
+        pickFirstNonEmptyString(currentStream.appIcon) &&
+        !isBrowserAppIcon(currentStream.appIcon)
+      )
+    ) {
       updatePayload.appIcon = derivedAppIcon;
     }
     if (derivedAppName) {

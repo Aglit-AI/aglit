@@ -150,6 +150,87 @@ describe('Chrome extension manifest', () => {
     expect(sendHandler).toContain('clearTimeout(timer)');
   });
 
+  it('shows the control indicator only for page mutations', () => {
+    const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
+    const start = background.indexOf('function shouldShowBrowserActionIndicator');
+    const end = background.indexOf('function normalizeTabId', start);
+    const shouldShow = Function(
+      `${background.slice(start, end)}; return shouldShowBrowserActionIndicator;`
+    )();
+
+    for (const type of ['dispatchMouseClick', 'dispatchMouseWheel', 'insertText', 'navigateTab']) {
+      expect(shouldShow({ type, tabId: 12 })).toBe(true);
+    }
+    expect(shouldShow({ type: 'executeScript', tabId: 12 })).toBe(false);
+    expect(shouldShow({ type: 'executeScript', tabId: 12, controlIndicatorMutation: true })).toBe(
+      true
+    );
+    expect(shouldShow({ type: 'structuredDomAction', action: 'query', tabId: 12 })).toBe(false);
+    expect(shouldShow({ type: 'structuredDomAction', action: 'type', tabId: 12 })).toBe(true);
+    expect(shouldShow({ type: 'sendDebuggerCommand', method: 'DOM.getDocument', tabId: 12 })).toBe(
+      false
+    );
+    expect(
+      shouldShow({ type: 'sendDebuggerCommand', method: 'Input.dispatchMouseEvent', tabId: 12 })
+    ).toBe(true);
+    expect(shouldShow({ type: 'switchTab', tabId: 12 })).toBe(false);
+  });
+
+  it('keeps mutation and suppression metadata across both native host bridges', () => {
+    const hostPaths = [
+      path.join(extensionRoot, 'chrome-native-host.js'),
+      path.join(
+        extensionRoot,
+        '..',
+        'desktop-app',
+        'api',
+        'src',
+        'services',
+        'core',
+        'browser',
+        'chrome-native-host.js'
+      ),
+    ];
+    for (const hostPath of hostPaths) {
+      const host = fs.readFileSync(hostPath, 'utf8');
+      expect(host).toContain('controlIndicatorMutation: message.controlIndicatorMutation === true');
+      expect(host).toContain('suppressControlIndicator: true');
+      expect(host).toContain('...indicatorMetadata,');
+    }
+  });
+
+  it('clears only the previous tab indicator when a mutation moves to another tab', async () => {
+    const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
+    const content = fs.readFileSync(path.join(extensionRoot, 'content-script.js'), 'utf8');
+    const resetSource = background.slice(
+      background.indexOf('async function resetBrowserActionIndicators'),
+      background.indexOf('async function withBrowserActionIndicator')
+    );
+    const state = {
+      indicatorTabIds: new Set([11, 12]),
+      recordingIndicatorTabIds: new Set(),
+    };
+    const messages = [];
+    const reset = Function(
+      'state',
+      'sendBrowserActionIndicator',
+      `${resetSource}; return resetBrowserActionIndicators;`
+    )(state, async (tabId, command) => messages.push({ tabId, command }));
+    await reset(12);
+    expect(messages).toEqual([{ tabId: 11, command: 'reset' }]);
+    expect([...state.indicatorTabIds]).toEqual([12]);
+
+    const indicator = background.slice(
+      background.indexOf('async function withBrowserActionIndicator'),
+      background.indexOf('async function ensureRecorderScriptReady')
+    );
+    expect(indicator).toContain('state.indicatorTabIds.add(tabId)');
+    expect(indicator).not.toContain(
+      "await sendBrowserActionIndicator(tabId, 'stop').catch(() => undefined);\n    state.indicatorTabIds.delete(tabId)"
+    );
+    expect(content).toContain("syncActionIndicatorVisibility(normalized === 'reset')");
+  });
+
   it('bounds debugger attach and detach so per-tab locks are always released', () => {
     const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
     const attachStart = background.indexOf('function runDebuggerConnection');
@@ -169,7 +250,10 @@ describe('Chrome extension manifest', () => {
   it('keeps repeated retained-tab query and typing off the debugger after navigation recovery', () => {
     const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
     const content = fs.readFileSync(path.join(extensionRoot, 'content-script.js'), 'utf8');
-    const actionStart = background.indexOf("case 'structuredDomAction'");
+    const actionStart = background.indexOf(
+      "case 'structuredDomAction'",
+      background.indexOf('chrome.runtime.onMessage.addListener')
+    );
     const actionEnd = background.indexOf("case 'setFileInputFiles'", actionStart);
     const actionHandler = background.slice(actionStart, actionEnd);
 

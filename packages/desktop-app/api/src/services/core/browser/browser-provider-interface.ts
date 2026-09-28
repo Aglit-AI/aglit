@@ -78,6 +78,7 @@ export interface BrowserProviderJavaScriptOptions {
   tabId?: number;
   frameUrlIncludes?: string;
   timeoutMs?: number;
+  controlIndicatorMutation?: boolean;
 }
 
 /**

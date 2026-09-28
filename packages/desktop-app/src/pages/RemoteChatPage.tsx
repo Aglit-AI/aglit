@@ -123,7 +123,10 @@ import {
   readPreferredRemoteChatSurface,
 } from '../utils/remoteScopedNavigation';
 import { buildRemoteDeviceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
-import { retainChatOnEmployeeSwitch } from '../utils/retainChatOnEmployeeSwitch';
+import {
+  resolveAuthenticatedSwitchChat,
+  retainChatOnEmployeeSwitch,
+} from '../utils/retainChatOnEmployeeSwitch';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
 import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
@@ -1502,33 +1505,44 @@ export function RemoteChatPage({
   ]);
   const compactViewedUpdate = useChatViewedUpdate(compactDockChat);
   useEffect(() => {
-    if (
-      !isAuthenticated ||
-      !hasCompletedInitialAuthValidation ||
-      !compactDockChat ||
-      hydratedConversationIdentity?.sessionId !== compactDockChat.sessionId ||
-      hydratedConversationIdentity.deviceId !== compactDockChat.deviceId ||
-      hydratedConversationIdentity.workspaceId !== compactDockChat.workspaceId
-    ) {
-      return;
-    }
+    const retained = resolveAuthenticatedSwitchChat({
+      chat: compactDockChat,
+      activeSessionId: sessionIdParam,
+      routeDeviceId: remoteRouteDeviceId,
+      workspaceId: authenticatedConversationWorkspaceId,
+      authenticatedAgentId: authenticatedScopeAgentId,
+      isAuthenticated,
+      hasCompletedInitialAuthValidation,
+      savedChat:
+        dockChats.find(
+          chat =>
+            chat.sessionId === sessionIdParam &&
+            chat.deviceId === remoteRouteDeviceId &&
+            chat.workspaceId === authenticatedConversationWorkspaceId
+        ) ?? null,
+      hydratedIdentity: hydratedConversationIdentity,
+    });
+    if (!retained) return;
     const onRouteChange = (event: Event) => {
       const nextDeviceId = (event as CustomEvent<RemoteRouteChangedEventDetail>).detail?.route
         ?.deviceId;
-      retainChatOnEmployeeSwitch(
-        compactDockChat,
-        sessionIdParam,
-        nextDeviceId,
-        useWebChatDockStore.getState().openChat
+      retainChatOnEmployeeSwitch(retained.chat, sessionIdParam, nextDeviceId, chat =>
+        useWebChatDockStore
+          .getState()
+          .openChat(chat, { authenticatedOwner: retained.authenticatedOwner })
       );
     };
     window.addEventListener(REMOTE_ROUTE_CHANGED_EVENT, onRouteChange);
     return () => window.removeEventListener(REMOTE_ROUTE_CHANGED_EVENT, onRouteChange);
   }, [
     compactDockChat,
+    authenticatedConversationWorkspaceId,
+    authenticatedScopeAgentId,
+    dockChats,
     hasCompletedInitialAuthValidation,
     hydratedConversationIdentity,
     isAuthenticated,
+    remoteRouteDeviceId,
     sessionIdParam,
   ]);
   const handleMinimizeCompactChat = useCallback((chat: MiniChatDescriptor) => {
@@ -6404,6 +6418,15 @@ export function RemoteChatPage({
             }}
             agentId={chatShellAgentId ?? ''}
             sessionId={sessionIdParam ?? null}
+            deviceId={
+              sessionIdParam
+                ? hydratedConversationIdentity?.sessionId === sessionIdParam &&
+                  hydratedConversationIdentity.deviceId === remoteRouteDeviceId &&
+                  hydratedConversationIdentity.workspaceId === authenticatedConversationWorkspaceId
+                  ? hydratedConversationIdentity.deviceId
+                  : null
+                : remoteRouteDeviceId
+            }
             workspaceId={effectiveWorkspaceId}
             mode={chatModeParam}
             initialMessage={mobilePendingInitialLaunch?.message ?? ''}

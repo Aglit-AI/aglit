@@ -7713,10 +7713,11 @@ export class TaskSchedulerService {
       });
       const timeTrigger = getTimeTrigger(task.trigger);
       const recurring = timeTrigger && timeTrigger.frequency !== 'once';
+      const retainsEmailTrigger = getEmailTriggers(task.trigger).length > 0;
       const next = recurring ? computeNextRunAt(timeTrigger, now) : null;
       await this.taskService.updateTask(task.id, {
         nextRunAt: next?.toISOString() ?? null,
-        status: recurring ? 'active' : 'completed',
+        status: recurring || retainsEmailTrigger ? 'active' : 'completed',
       });
       return 'completed';
     } finally {
@@ -8281,7 +8282,8 @@ export class TaskSchedulerService {
         ...(runStatus === 'succeeded' && !isAsyncChatLaunchTask
           ? {
               status:
-                timeTrigger && timeTrigger.frequency !== 'once'
+                getEmailTriggers(task.trigger).length > 0 ||
+                (timeTrigger && timeTrigger.frequency !== 'once')
                   ? ('active' as const)
                   : ('completed' as const),
             }

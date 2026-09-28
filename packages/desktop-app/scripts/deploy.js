@@ -6481,6 +6481,7 @@ function copyManagedWindowsWorkspaceRuntimePackages(
             ...process.env,
             NODE_PATH: [
               path.join(DESKTOP_APP_DIR, 'node_modules'),
+              path.join(REPO_ROOT, 'node_modules'),
               normalizeOptionalString(process.env.NODE_PATH),
             ]
               .filter(Boolean)

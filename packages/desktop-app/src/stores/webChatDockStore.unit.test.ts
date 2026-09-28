@@ -5,6 +5,7 @@ import {
   type MiniChatDescriptor,
   filterDockChatsForEmployee,
   filterUniversalDockChats,
+  readPersistedChats,
   resolveMiniChatTitle,
   useWebChatDockStore,
   viewedUpdateScopeKey,
@@ -233,6 +234,36 @@ describe('web chat dock persistence', () => {
     ).toEqual(['first', 'second']);
   });
 
+  it('repairs a stale dock scope only after an authenticated owner handoff', () => {
+    const owner = chat('session-a', 'device-a', 'workspace-a');
+    const stale = { ...owner, deviceId: 'device-mike' };
+    const store = useWebChatDockStore.getState();
+    store.openChat(stale);
+    store.openChat(owner);
+    expect(useWebChatDockStore.getState().chats[0].deviceId).toBe('device-mike');
+
+    retainChatOnEmployeeSwitch(owner, owner.sessionId, 'device-agle', verified =>
+      store.openChat(verified, { authenticatedOwner: true })
+    );
+    expect(useWebChatDockStore.getState().chats[0]).toMatchObject({
+      deviceId: 'device-a',
+      workspaceId: 'workspace-a',
+      agentId: owner.agentId,
+    });
+    expect(JSON.parse(readDockStorage())[0].deviceId).toBe('device-a');
+
+    store.openChat(stale);
+    expect(useWebChatDockStore.getState().chats[0].deviceId).toBe('device-a');
+  });
+
+  it('rejects an incomplete authenticated owner handoff without changing the saved scope', () => {
+    const owner = chat('session-a', 'device-a', 'workspace-a');
+    const store = useWebChatDockStore.getState();
+    store.openChat(owner);
+    store.openChat({ ...owner, deviceId: null }, { authenticatedOwner: true });
+    expect(useWebChatDockStore.getState().chats[0].deviceId).toBe('device-a');
+  });
+
   it('keeps employee participants when an attention event only identifies the manager', () => {
     const descriptor = chat('manager-chat', 'device-mike', 'workspace-1');
     const participants = [
@@ -280,6 +311,18 @@ describe('web chat dock persistence', () => {
     expect(
       useWebChatDockStore.getState().chats.find(item => item.sessionId === 'delegated')?.minimized
     ).toBe(true);
+  });
+
+  it('restores saved open or minimized state after refresh', () => {
+    const open = chat('session-open-on-refresh', 'device-agle', 'workspace-1');
+    const minimized = chat('session-min-on-refresh', 'device-agle', 'workspace-1');
+    useWebChatDockStore.getState().openChats([open, minimized]);
+    useWebChatDockStore.getState().updateChat(minimized.sessionId, { minimized: true });
+
+    expect(readPersistedChats()).toEqual([
+      expect.objectContaining({ sessionId: open.sessionId, minimized: false }),
+      expect.objectContaining({ sessionId: minimized.sessionId, minimized: true }),
+    ]);
   });
 
   it('persists minimized mini chats so a refresh restores the bar state', () => {

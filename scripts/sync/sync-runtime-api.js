@@ -16,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const yaml = require('yaml');
+const { writeFileIfChanged } = require('./write-file-if-changed');
 
 const rootDir = path.resolve(__dirname, '..', '..');
 const schemaDir = path.join(rootDir, 'packages/types/schema');
@@ -1201,7 +1202,7 @@ const main = () => {
     fs.mkdirSync(outputDir, { recursive: true });
   }
 
-  fs.writeFileSync(typeOutputPath, output.join('\n') + '\n');
+  writeFileIfChanged(typeOutputPath, output.join('\n') + '\n');
   console.log(`[sync-runtime-api] Generated types at: ${typeOutputPath}`);
   console.log(`[sync-runtime-api] Schemas: ${Object.keys(schemas).length}`);
   console.log(`[sync-runtime-api] Base operations: ${baseOps.length}`);

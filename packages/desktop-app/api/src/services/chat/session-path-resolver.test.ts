@@ -150,6 +150,28 @@ describe('session-path-resolver', () => {
     );
   });
 
+  it('prefers the owned transcript over an ownerless global session shell', () => {
+    const storageManager = createStorageManager();
+    const sessionId = 'owned-transcript-with-global-assets';
+    const globalSessionPath = path.join(tmpRoot, 'sessions', sessionId);
+    const agentSessionPath = path.join(tmpRoot, 'agents', 'agent-one', 'sessions', sessionId);
+    fs.mkdirSync(globalSessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(globalSessionPath, 'session-config.json'),
+      JSON.stringify({ deviceId: 'device-one' }),
+      'utf-8'
+    );
+    fs.mkdirSync(agentSessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(agentSessionPath, 'session-config.json'),
+      JSON.stringify({ agentId: 'agent-one' }),
+      'utf-8'
+    );
+
+    expect(resolveSessionPath(storageManager, { sessionId })).toBe(agentSessionPath);
+    expect(resolveSessionPath(storageManager, { sessionId })).toBe(agentSessionPath);
+  });
+
   it('keeps agent-scoped storage canonical when a matching legacy global session exists', () => {
     const storageManager = createStorageManager();
     const sessionId = 'split-session';

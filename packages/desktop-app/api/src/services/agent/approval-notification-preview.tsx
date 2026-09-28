@@ -20,10 +20,10 @@ let captureIdleTimer: ReturnType<typeof setTimeout> | null = null;
 // Keep notification delivery bounded while allowing the real preview to finish.
 export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 8_000;
 
-export async function captureApprovalNotificationWithDeadline(
-  capture: () => Promise<string | null>,
+export async function captureApprovalNotificationWithDeadline<T>(
+  capture: () => Promise<T | null>,
   timeoutMs = APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS
-): Promise<string | null> {
+): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -299,6 +299,62 @@ export async function createApprovalNotificationPreview(input: {
   } catch (error) {
     console.warn(
       '[tool-preview-capture] Approval failed:',
+      error instanceof Error ? error.message : error
+    );
+    return null;
+  }
+}
+
+export async function createTodoNotificationPreview(input: {
+  agentId: string;
+  sessionId: string;
+  sessionPath: string;
+  todoId: string;
+  todoContent: string;
+  completionSummary: string;
+  sourceImageAssetUri?: string | null;
+}): Promise<string | null> {
+  try {
+    const sourcePath = resolveScopedAssetPath({
+      imageAssetUri: input.sourceImageAssetUri,
+      agentId: input.agentId,
+      sessionId: input.sessionId,
+      sessionPath: input.sessionPath,
+    });
+    const sourceImage = sourcePath
+      ? `data:image/png;base64,${(await sharp(sourcePath).resize(780, 512, { fit: 'inside', withoutEnlargement: true }).png().toBuffer()).toString('base64')}`
+      : undefined;
+    const name = `todo-${input.todoId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
+    const outputPath = path.join(input.sessionPath, 'todo-notifications', name);
+    const execution = {
+      id: input.todoId,
+      toolName: 'p1_todo',
+      isError: false,
+      timestamp: new Date(),
+      filePath: '',
+      presentation: createToolPresentation({
+        toolName: 'p1_todo',
+        displayName: 'Todo completed',
+        actionLabel: input.todoContent,
+      }),
+      arguments: { action: 'mark_done', todoId: input.todoId },
+      result: { todo: input.todoContent, completionSummary: input.completionSummary },
+      metadata: {
+        displayName: 'Todo completed',
+        actionLabel: input.todoContent,
+        result: { completionSummary: input.completionSummary },
+      },
+    } as ToolExecutionRecord;
+    const captured = await captureToolPreviewImage(
+      { execution, phase: 'response', sourceImage },
+      outputPath
+    );
+    return captured
+      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/todo-notifications/${encodeURIComponent(name)}`
+      : null;
+  } catch (error) {
+    console.warn(
+      '[tool-preview-capture] Todo failed:',
       error instanceof Error ? error.message : error
     );
     return null;

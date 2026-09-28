@@ -61,7 +61,7 @@ describe('BrowserClickTool', () => {
     );
   });
 
-  it('atomically activates an unobstructed left-click selector', async () => {
+  it('uses a native pointer click for an unobstructed left-click selector', async () => {
     const { tool, browserService } = buildTool();
     browserService.executeJavaScript.mockResolvedValue({
       success: true,
@@ -76,7 +76,6 @@ describe('BrowserClickTool', () => {
         candidateCount: 1,
         tagName: 'button',
         obstructed: false,
-        activated: true,
       },
     });
 
@@ -100,10 +99,10 @@ describe('BrowserClickTool', () => {
     expect(selectorScript).toContain("scrollIntoView({ block: 'nearest', inline: 'nearest' })");
     expect(selectorScript).toContain('if (isOutsideViewport)');
     expect(selectorScript).not.toContain("scrollIntoView({ block: 'center'");
-    expect(selectorScript).toContain('target.click()');
-    expect(browserService.clickAtCoordinates).not.toHaveBeenCalled();
-    expect(runResult.result._meta).toMatchObject({
-      deliveryMethod: 'selector-dom-activation',
+    expect(selectorScript).not.toContain('target.click()');
+    expect(browserService.clickAtCoordinates).toHaveBeenCalledWith('session-1', 111, 223, {
+      tabId: 644920543,
+      clickType: 'left',
     });
     expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
       'Clicked selector'
@@ -125,7 +124,6 @@ describe('BrowserClickTool', () => {
         candidateCount: 1,
         tagName: 'button',
         obstructed: false,
-        activated: false,
       },
     });
 
@@ -146,7 +144,7 @@ describe('BrowserClickTool', () => {
       clickType: 'right',
     });
     const selectorScript = browserService.executeJavaScript.mock.calls[0]?.[1] as string;
-    expect(selectorScript).toContain('"activate":false');
+    expect(selectorScript).not.toContain('target.click()');
   });
 
   it('rejects an obstructed selector before dispatching any click', async () => {
@@ -208,6 +206,66 @@ describe('BrowserClickTool', () => {
     expect(browserService.clickAtCoordinates).not.toHaveBeenCalled();
     expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
       'No matching element found for selector'
+    );
+  });
+
+  it('distinguishes hidden matches from missing selectors', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: {
+        ok: false,
+        error: 'No matching element found for selector',
+        totalMatched: 1,
+        candidateCount: 0,
+        sampleMatches: [{ tagName: 'option', visible: false, disabled: false, withinSelect: true }],
+      },
+    });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        selector: '#hidden-option',
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(true);
+    expect(browserService.clickAtCoordinates).not.toHaveBeenCalled();
+    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
+      'Selector matched 1 element(s), but none are visible; first matches: <option> (hidden, inside <select>)'
+    );
+  });
+
+  it('reports when matchIndex exceeds the available visible candidates', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: {
+        ok: false,
+        error: 'No matching element found for selector',
+        totalMatched: 1,
+        candidateCount: 1,
+        sampleMatches: [{ tagName: 'button', visible: true, disabled: false, withinSelect: false }],
+      },
+    });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        selector: 'button.save',
+        matchIndex: 2,
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(true);
+    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
+      'Selector has 1 candidate(s), but matchIndex 2 is out of range; first matches: <button> (visible)'
     );
   });
 

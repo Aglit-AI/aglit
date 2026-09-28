@@ -329,6 +329,46 @@ describe('LiveStreamControllerService action metadata persistence', () => {
     expect(state['aglit-query-session-1'].displayName).toBe('Inspect the terminal query output');
   });
 
+  it('keeps a site favicon when a browser action supplies only its generic icon', async () => {
+    const favicon = 'https://console.aglit.app/favicon.png';
+    const state: Record<string, any> = {
+      'browser-tab-7': {
+        streamId: 'browser-tab-7',
+        streamType: 'browser',
+        appId: 'com.google.Chrome',
+        appName: 'Google Chrome',
+        appIcon: favicon,
+        windowId: 'browser-window-1',
+        tabId: '7',
+        windowName: 'Aglit',
+        createdAt: 1,
+        updatedAt: 1,
+        annotations: [],
+      },
+    };
+    const { service, updateStream } = createService(state);
+
+    await service.annotateLiveStreamWithAction(
+      'root-agent',
+      'session-1',
+      'browser-tab-7',
+      {
+        _meta: {
+          action: 'view',
+          appId: 'com.google.Chrome',
+          appIcon: 'https://www.google.com/chrome/static/images/chrome-logo-m100.svg',
+          toolId: 'p1_browser',
+          windowId: 'browser-window-1',
+          tabId: '7',
+        },
+      },
+      'browser'
+    );
+
+    expect(updateStream).toHaveBeenCalled();
+    expect(state['browser-tab-7'].appIcon).toBe(favicon);
+  });
+
   it('does not use a browser action reason as a generated stream title', async () => {
     const state: Record<string, any> = {
       'browser-stream-session-1': {

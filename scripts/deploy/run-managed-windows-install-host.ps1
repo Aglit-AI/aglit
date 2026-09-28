@@ -11,6 +11,7 @@ param(
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
   [string]$ManagedWorkspaceIds = '',
+  [string]$EmailTaskTriggersEnabled = '0',
   [string]$ManagedDevicePrivateKeyBase64 = '',
   [string]$ManagedDeviceAccountsBase64 = '',
   [string]$CodexProxyWrapperPs1Base64 = '',
@@ -41,6 +42,7 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $ManagedDeviceId = [string]$config.managedDeviceId
   $ManagedDeviceName = [string]$config.managedDeviceName
   $ManagedWorkspaceIds = [string]$config.managedWorkspaceIds
+  $EmailTaskTriggersEnabled = [string]$config.emailTaskTriggersEnabled
   $ManagedDevicePrivateKeyBase64 = [string]$config.managedDevicePrivateKeyBase64
   $ManagedDeviceAccountsBase64 = [string]$config.managedDeviceAccountsBase64
   $CodexProxyWrapperPs1Base64 = [string]$config.codexProxyWrapperPs1Base64
@@ -256,6 +258,7 @@ if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceName)) {
 if (-not [string]::IsNullOrWhiteSpace($ManagedWorkspaceIds)) {
   $argList += @('-ManagedWorkspaceIds', $ManagedWorkspaceIds)
 }
+$argList += @('-EmailTaskTriggersEnabled', $EmailTaskTriggersEnabled)
 if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
   $argList += @('-ManagedDevicePrivateKeyBase64', $ManagedDevicePrivateKeyBase64)
 }

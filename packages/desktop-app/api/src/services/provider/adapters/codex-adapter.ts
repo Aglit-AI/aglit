@@ -66,6 +66,7 @@ export function redactCodexDiagnostic(value: string): string {
     .replace(/(AGLIT_PUBLIC_API_ACCESS_TOKEN=)[^\s]+/gi, '$1[REDACTED]')
     .replace(/(OPENAI_API_KEY=)[^\s]+/gi, '$1[REDACTED]')
     .replace(/\b(sk-[A-Za-z0-9_-]{12,})/g, '[REDACTED_OPENAI_KEY]')
+    .replace(/(\\"(?:password|token|secret)\\"\s*:\s*\\")[^"\\]*(\\")/gi, '$1[REDACTED]$2')
     .replace(/("password"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2')
     .replace(/("token"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2')
     .replace(/("secret"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2')

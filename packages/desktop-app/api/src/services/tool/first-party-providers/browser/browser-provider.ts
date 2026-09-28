@@ -48,6 +48,8 @@ export class BrowserProvider {
     'switch_tab',
     'close_tab',
     'click',
+    'press_key',
+    'select_option',
     'type',
     'type_text',
     'scroll',
@@ -58,6 +60,8 @@ export class BrowserProvider {
     'view_assets',
     'select_file',
     'download_file',
+    'start_video_recording',
+    'stop_video_recording',
   ]);
   private backgroundManager: BackgroundExecutionManager;
   private tools: Map<string, any> = new Map();

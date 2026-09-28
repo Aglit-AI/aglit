@@ -40,6 +40,36 @@ describe('generated tool input validation', () => {
     ).toEqual({ ok: true });
   });
 
+  it('accepts a complete email task action node and rejects unknown node fields', () => {
+    const sequence = {
+      tool: {
+        id: 'email-entry',
+        type: 'call-tool',
+        label: 'Create chat',
+        description: 'Start the assigned employee',
+        config: {
+          toolId: 'p1_chat',
+          agentId: 'aglit-milly-agent',
+          arguments: { action: 'send_message', message: 'Handle inbound email' },
+        },
+      },
+    };
+    expect(
+      validateGeneratedToolInput('p1_task', {
+        action: 'create',
+        name: 'Handle Milly email',
+        sequence,
+      })
+    ).toEqual({ ok: true });
+    expect(
+      validateGeneratedToolInput('p1_task', {
+        action: 'create',
+        name: 'Handle Milly email',
+        sequence: { tool: { ...sequence.tool, bogus: true } },
+      })
+    ).toMatchObject({ ok: false, unknownFields: ['sequence.tool.bogus'] });
+  });
+
   it('accepts strict authenticated workspace task lists without a caller-supplied workspace', () => {
     expect(
       validateGeneratedToolInput('p1_task', {

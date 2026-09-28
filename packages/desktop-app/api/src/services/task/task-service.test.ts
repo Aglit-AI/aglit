@@ -410,7 +410,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(executionTask?.latestRun).toBeUndefined();
     const detail = await taskService.getTask(task.id);
     expect(detail?.latestRun).toMatchObject({ id: run.id, status: 'running' });
-    expect(detail?.latestRun?.finishedAt).toBeUndefined();
+    expect((detail?.latestRun as { finishedAt?: string } | undefined)?.finishedAt).toBeUndefined();
 
     // Existing installations can still contain the old hydrated projection.
     await storageManager.put('tasks', `task:${task.id}`, {
@@ -1189,6 +1189,38 @@ describe('TaskService email trigger runtime state', () => {
         description: 'USB authorization is still required.',
       })
     );
+  });
+
+  it('keeps an email-triggered task active after the agent replies', async () => {
+    const sourceTask = await taskService.createTask({
+      name: 'Handle Milly email',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+      trigger: [
+        {
+          type: 'email',
+          provider: 'gmail',
+          mailbox: 'allen@aglit.ai',
+          to: 'milly@aglit.ai',
+        },
+      ],
+    } as any);
+    await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'email-response-session',
+      agentId: 'aglit-milly-agent',
+      workspaceId: 'ws_aglit',
+      title: sourceTask.name,
+    });
+
+    const updated = await taskService.applyChatSessionTaskLifecycleEvent(
+      'email-response-session',
+      'respond_to_user',
+      'Received and acknowledged — Milly'
+    );
+
+    expect(updated?.status).toBe('active');
+    expect(updated?.resolution).toBeUndefined();
   });
 
   it('does not reopen a completed task for an ordinary chat follow-up', async () => {

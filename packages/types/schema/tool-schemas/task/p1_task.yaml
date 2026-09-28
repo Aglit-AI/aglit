@@ -179,55 +179,63 @@ p1_task:
             type: string
             description: Description.
       ToolActionNode:
-        allOf:
-          - $ref: '#/$defs/TaskActionNodeBase'
-          - type: object
-            required:
-              - type
-              - config
-            properties:
-              type:
-                type: string
-                enum:
-                  - call-tool
-                description: Type.
-              config:
-                type: object
-                additionalProperties: false
-                required:
-                  - toolId
-                  - agentId
-                properties:
-                  toolId:
-                    type: string
-                    description: Tool ID.
-                  agentId:
-                    type: string
-                    description: Agent ID that owns and runs this task sequence.
-                  arguments:
-                    type: object
-                    description: |
-                      Arguments for the selected entry point. For lambda entry points, author automation logic with the Aglit SDK helper (`aglit.executeTool(...)`) and propagate `workflow.sessionId` (from `AGLIT_WORKFLOW_CONTEXT`) through child calls for auditing.
-                  resultKey:
-                    type: string
-                    description: Result key.
-                  injectWorkflowContext:
-                    type: boolean
-                    description: Inject workflow context.
-                  contextEnvironmentVariable:
-                    type: string
-                    description: Context environment variable.
-                  stopOnError:
-                    type: boolean
-                    description: Stop on error.
-                  timeoutMs:
-                    type: number
-                    description: Timeout ms.
-                  metadata:
-                    type: object
-                    description: Metadata.
-                description: Config.
+        type: object
+        additionalProperties: false
+        required:
+          - id
+          - type
+          - config
+        properties:
+          id:
+            type: string
+            description: ID.
+          type:
+            type: string
+            enum:
+              - call-tool
+            description: Type.
+          label:
+            type: string
+            description: Label.
+          description:
+            type: string
+            description: Description.
+          config:
+            type: object
             additionalProperties: false
+            required:
+              - toolId
+              - agentId
+            properties:
+              toolId:
+                type: string
+                description: Tool ID.
+              agentId:
+                type: string
+                description: Agent ID that owns and runs this task sequence.
+              arguments:
+                type: object
+                description: |
+                  Arguments for the selected entry point. For lambda entry points, author automation logic with the Aglit SDK helper (`aglit.executeTool(...)`) and propagate `workflow.sessionId` (from `AGLIT_WORKFLOW_CONTEXT`) through child calls for auditing.
+              resultKey:
+                type: string
+                description: Result key.
+              injectWorkflowContext:
+                type: boolean
+                description: Inject workflow context.
+              contextEnvironmentVariable:
+                type: string
+                description: Context environment variable.
+              stopOnError:
+                type: boolean
+                description: Stop on error.
+              timeoutMs:
+                type: number
+                description: Timeout ms.
+              metadata:
+                type: object
+                description: Metadata.
+            description: Config.
     oneOf:
       - $ref: ./create.yaml#/$defs/P1TaskCreateInput
       - $ref: ./update.yaml#/$defs/P1TaskUpdateInput

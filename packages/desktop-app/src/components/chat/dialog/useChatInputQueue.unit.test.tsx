@@ -10,6 +10,8 @@ import { isQueueSubmissionLatchStale, useChatInputQueue } from './useChatInputQu
 jest.mock('../../../api/runtime-api', () => ({
   runtimeAPI: {
     executeTool: jest.fn(),
+    hasScopedRemoteContext: jest.fn(() => false),
+    isSharedRemoteContext: jest.fn(() => false),
     isTransientRemoteTunnelError: jest.fn(() => false),
   },
 }));
@@ -62,6 +64,7 @@ describe('useChatInputQueue', () => {
     conversations.set(sessionId, {
       id: sessionId,
       agentId: 'agent-1',
+      sessionContext: { deviceId: 'chat-owned-device' },
       messages: [],
       toolExecutions: [],
       lastActivity: new Date(),
@@ -118,7 +121,7 @@ describe('useChatInputQueue', () => {
       ({ queueMessageToSession } = useChatInputQueue({
         resolvedAgent: { id: 'agent-2', name: 'Agent Two' },
         agentId: 'agent-2',
-        deviceId: 'chat-owned-device',
+        deviceId: 'other-selected-device',
         currentSession: { ...conversations.get(sessionId), agentId: 'agent-2' },
         resolvedApiAgent: null,
         sessionId,

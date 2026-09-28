@@ -2028,11 +2028,13 @@ export class TaskService {
         const currentTask = await this.resolveTaskBySessionId(sessionId);
         if (
           currentTask?.trigger?.some(
-            trigger => trigger.type === 'time' && trigger.frequency !== 'once'
+            trigger =>
+              trigger.type === 'email' ||
+              (trigger.type === 'time' && trigger.frequency !== 'once')
           )
         ) {
-          // The scheduler finishes this run and computes the next occurrence. A chat reply
-          // must not terminate the recurring task or undo an explicit pause.
+          // The scheduler owns repeat delivery for time and email triggers. A chat reply
+          // finishes this run without terminating the task or undoing an explicit pause.
           return this.syncChatSessionTaskMetadata(sessionId, { latestUpdate });
         }
         return this.syncChatSessionTaskMetadata(sessionId, {
@@ -3511,6 +3513,7 @@ export class TaskService {
         existing.legacyTicketId ||
         !task.ticketId ||
         !task.ticketNumber ||
+        ticket.ticketNumber !== task.ticketNumber ||
         legacyPrefix === managerPrefix ||
         task.ticketId !== `${legacyPrefix}-${task.ticketNumber}`
       ) {

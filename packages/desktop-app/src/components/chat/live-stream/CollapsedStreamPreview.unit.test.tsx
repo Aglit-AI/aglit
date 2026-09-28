@@ -968,7 +968,7 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
-  it('renders a live WebRTC preview for selected running browser streams without thumbnail frames', async () => {
+  it('shows a loading thumbnail for a running browser stream until its first frame arrives', async () => {
     mockLiveStreamState = {
       streams: {
         'session-1': {
@@ -996,12 +996,8 @@ describe('CollapsedStreamPreview', () => {
     });
 
     expect(queryByTestId('collapsed-preview-frame')).toBeNull();
-    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
-      'web-stream'
-    );
-    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-allow-preview-webrtc')).toBe(
-      'true'
-    );
+    expect(queryByTestId('collapsed-webrtc-preview')).toBeNull();
+    expect(getByTestId('collapsed-preview-loading')).toBeTruthy();
     await cleanup();
   });
 
@@ -1035,6 +1031,37 @@ describe('CollapsedStreamPreview', () => {
 
     expect(queryByTestId('collapsed-webrtc-preview')).toBeNull();
     expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(remoteFramePath);
+    await cleanup();
+  });
+
+  it('keeps the selected browser thumbnail on its saved frame even with a live surface target', async () => {
+    const framePath = '/frames/browser-leftmost.png';
+    const browserSessionId = 'session-leftmost-browser';
+    mockLiveStreamState = {
+      streams: {
+        [browserSessionId]: {
+          'web-stream': {
+            ...buildMeridianStream(framePath, 600),
+            sessionId: browserSessionId,
+            streamId: 'web-stream',
+            appId: 'browser',
+            type: 'browser',
+            status: 'running',
+          } as LiveStream,
+        },
+      },
+    };
+    const liveSurfaceTargetRef = jest.fn();
+    const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: browserSessionId,
+      streamId: 'web-stream',
+      selected: true,
+      liveSurfaceTargetRef,
+    });
+
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(framePath);
+    expect(queryByTestId('collapsed-webrtc-preview')).toBeNull();
+    expect(liveSurfaceTargetRef).not.toHaveBeenCalled();
     await cleanup();
   });
 

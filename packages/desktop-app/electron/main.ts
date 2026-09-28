@@ -2633,7 +2633,8 @@ const queryDesktopCaptureSources = createDesktopCaptureSourceQuery<
   Electron.DesktopCapturerSource[]
 >(
   (options: Electron.SourcesOptions) => electronDesktopCapturer!.getSources(options),
-  () => process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'
+  () =>
+    process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'
 );
 
 const getDesktopCaptureSourcesForDisplayMediaHandler = async (
@@ -11067,9 +11068,7 @@ if (shouldRunRuntimeSupervisor) {
         });
       }
       const supervisor = await startRuntimeGenerationSupervisor({
-        ...(process.platform === 'win32'
-          ? { stableMainPort: Number(process.env.SERVER_PORT || 49117) }
-          : {}),
+        stableMainPort: Number(process.env.SERVER_PORT || 49117),
         ...(persistentPublisherLifecycle ? { persistentPublisherLifecycle } : {}),
       });
       app.on('activate', () => {

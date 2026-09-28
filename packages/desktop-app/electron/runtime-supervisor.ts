@@ -71,7 +71,8 @@ const normalize = (value: unknown): string =>
 
 const queryCaptureSources = createDesktopCaptureSourceQuery(
   (options: Electron.SourcesOptions) => desktopCapturer.getSources(options),
-  () => process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'
+  () =>
+    process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'
 );
 
 const enumerateCaptureSources = async (
@@ -209,9 +210,7 @@ app
         ? path.join(__dirname, 'main.js')
         : undefined;
     supervisor = new RuntimeGenerationSupervisor({
-      ...(process.platform === 'win32'
-        ? { stableMainPort: Number(process.env.SERVER_PORT || 49117) }
-        : {}),
+      stableMainPort: Number(process.env.SERVER_PORT || 49117),
       ...(developmentEntryPath
         ? {
             developmentEntryPath,

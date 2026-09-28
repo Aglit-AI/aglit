@@ -8,6 +8,7 @@ import { ReadableStream, TransformStream, WritableStream } from 'node:stream/web
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import sharp from 'sharp';
 import { closeApprovalNotificationCaptureBrowser } from '../../../../agent/approval-notification-preview';
+import * as approvalPreview from '../../../../agent/approval-notification-preview';
 
 jest.mock('../../../../chat/assistant-message-delivery', () => ({
   deliverAssistantTimelineMessage: jest.fn(() => ({ id: 'todo-completion-card' })),
@@ -53,6 +54,208 @@ describe('TodoTool', () => {
   afterAll(async () => {
     await closeApprovalNotificationCaptureBrowser();
   });
+
+  it('uses media from a completed tool execution as todo proof and notification image', async () => {
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-todo-execution-'));
+    const imagePath = path.join(sessionPath, 'browser', 'result.png');
+    fs.mkdirSync(path.dirname(imagePath), { recursive: true });
+    await sharp({ create: { width: 80, height: 60, channels: 3, background: '#33aa77' } })
+      .png()
+      .toFile(imagePath);
+    const imageUri = '/session-assets/agent-test/session-test/browser/result.png';
+    const item = {
+      id: 'todo-execution',
+      content: 'Verify the browser result',
+      status: 'pending',
+      type: 'todo',
+      createdAt: new Date(Date.now() - 10_000),
+    };
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(sessionPath),
+      getItem: jest.fn().mockResolvedValue(item),
+      list: jest.fn().mockResolvedValue([]),
+      getSummary: jest.fn().mockResolvedValue({ total: 1, pending: 0, completed: 1 }),
+      markTodoDone: jest.fn().mockImplementation(async (_a, _s, _id, proof) => ({
+        ...item,
+        status: 'completed',
+        proof,
+      })),
+    };
+    const history = {
+      getConversationById: jest.fn().mockResolvedValue({
+        toolExecutions: [
+          {
+            id: 'browser-proof-execution',
+            toolName: 'p1_browser',
+            timestamp: new Date(),
+            isError: false,
+            result: { screenshotPath: imageUri },
+            toolExecutionContext: { status: 'completed' },
+          },
+        ],
+      }),
+    };
+    const notify = jest.fn();
+    const reviewer = jest.fn().mockResolvedValue({
+      verdict: 'pass',
+      reason: 'Visible result',
+      missingEvidence: [],
+    });
+    try {
+      const tool = new TodoTool(todoService as any, history as any, reviewer, undefined, notify);
+      const result = await tool.execute(
+        {
+          action: 'mark_done',
+          todoId: item.id,
+          completionSummary: 'Inspected the finished browser result.',
+          proof: { toolExecutionId: 'browser-proof-execution' },
+        } as any,
+        { agentId: 'agent-test', sessionId: 'session-test', id: 'mark-done' } as any
+      );
+      expect(result.isError).not.toBe(true);
+      const proof = todoService.markTodoDone.mock.calls[0][3];
+      expect(proof).toMatchObject({
+        id: 'browser-proof-execution',
+        toolName: 'p1_browser',
+        assetUri: imageUri,
+        thumbnailAssetUri: imageUri,
+      });
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ imageUrl: imageUri }));
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a tool execution without visual media for a visual todo', async () => {
+    const item = {
+      id: 'todo-visual',
+      content: 'Verify the mobile layout',
+      status: 'pending',
+      type: 'todo',
+      createdAt: new Date(Date.now() - 10_000),
+    };
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(os.tmpdir()),
+      getItem: jest.fn().mockResolvedValue(item),
+      markTodoDone: jest.fn(),
+    };
+    const history = {
+      getConversationById: jest.fn().mockResolvedValue({
+        toolExecutions: [
+          {
+            id: 'text-only-execution',
+            toolName: 'p1_terminal',
+            timestamp: new Date(),
+            isError: false,
+            result: { output: 'Tests passed' },
+            toolExecutionContext: { status: 'completed' },
+          },
+        ],
+      }),
+    };
+    const tool = new TodoTool(todoService as any, history as any);
+    const result = await tool.execute(
+      {
+        action: 'mark_done',
+        todoId: item.id,
+        completionSummary: 'Tests passed.',
+        proof: { toolExecutionId: 'text-only-execution' },
+      } as any,
+      { agentId: 'agent-test', sessionId: 'session-test', id: 'mark-done' } as any
+    );
+    expect(result.isError).toBe(true);
+    expect(todoService.markTodoDone).not.toHaveBeenCalled();
+  });
+
+  it('renders a nonvisual tool execution as the todo notification image', async () => {
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-todo-preview-proof-'));
+    const capture = jest
+      .spyOn(approvalPreview, 'captureToolPreviewImage')
+      .mockImplementation(async (_input, outputPath) => {
+        fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+        await sharp({ create: { width: 390, height: 120, channels: 3, background: '#ffffff' } })
+          .png()
+          .toFile(outputPath);
+        return true;
+      });
+    const item = {
+      id: 'todo-test-result',
+      content: 'Run focused checks',
+      status: 'pending',
+      type: 'todo',
+      createdAt: new Date(Date.now() - 10_000),
+    };
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(sessionPath),
+      getItem: jest.fn().mockResolvedValue(item),
+      list: jest.fn().mockResolvedValue([]),
+      getSummary: jest.fn().mockResolvedValue({ total: 1, pending: 0, completed: 1 }),
+      markTodoDone: jest.fn().mockImplementation(async (_a, _s, _id, proof) => ({
+        ...item,
+        status: 'completed',
+        proof,
+      })),
+    };
+    const history = {
+      getConversationById: jest.fn().mockResolvedValue({
+        toolExecutions: [
+          {
+            id: 'test-execution',
+            toolName: 'p1_terminal',
+            timestamp: new Date(),
+            isError: false,
+            arguments: { action: 'type', text: 'pnpm test' },
+            result: { output: 'PASS focused checks' },
+            toolExecutionContext: { status: 'completed' },
+          },
+        ],
+      }),
+    };
+    const notify = jest.fn();
+    const reviewer = jest.fn().mockResolvedValue({
+      verdict: 'pass',
+      reason: 'Successful command result',
+      missingEvidence: [],
+    });
+    try {
+      const tool = new TodoTool(todoService as any, history as any, reviewer, undefined, notify);
+      const result = await tool.execute(
+        {
+          action: 'mark_done',
+          todoId: item.id,
+          completionSummary: 'Focused checks passed.',
+          proof: { toolExecutionId: 'test-execution' },
+        } as any,
+        { agentId: 'agent-test', sessionId: 'session-test', id: 'mark-done' } as any
+      );
+      expect(result.isError).not.toBe(true);
+      const proof = todoService.markTodoDone.mock.calls[0][3];
+      expect(proof.id).toBe('test-execution');
+      expect(proof.assetUri).toContain(
+        '/proofs/tool-executions/todo-todo-test-result-test-execution.png'
+      );
+      const imagePath = path.join(
+        sessionPath,
+        'proofs/tool-executions/todo-todo-test-result-test-execution.png'
+      );
+      expect((await sharp(imagePath).metadata()).width).toBe(390);
+      expect(capture).toHaveBeenCalledWith(
+        expect.objectContaining({
+          phase: 'response',
+          execution: expect.objectContaining({ id: 'test-execution' }),
+        }),
+        imagePath
+      );
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          imageUrl: proof.thumbnailAssetUri,
+        })
+      );
+    } finally {
+      capture.mockRestore();
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   it.each(['completed', 'pending', 'cancelled'])(
     'always returns available proof for %s todos',

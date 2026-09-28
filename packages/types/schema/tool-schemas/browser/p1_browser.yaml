@@ -24,6 +24,8 @@ p1_browser:
       - $ref: ./update_script.yaml#/$defs/P1BrowserUpdateScriptInput
       - $ref: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsInput
       - $ref: ./stop_recording_actions.yaml#/$defs/P1BrowserStopRecordingActionsInput
+      - $ref: ./start_video_recording.yaml#/$defs/P1BrowserStartVideoRecordingInput
+      - $ref: ./stop_video_recording.yaml#/$defs/P1BrowserStopVideoRecordingInput
       - $ref: ./list_windows.yaml#/$defs/P1BrowserListWindowsInput
       - $ref: ./list_tabs.yaml#/$defs/P1BrowserListTabsInput
       - $ref: ./list_history.yaml#/$defs/P1BrowserListHistoryInput
@@ -31,6 +33,8 @@ p1_browser:
       - $ref: ./close_tab.yaml#/$defs/P1BrowserCloseTabInput
       - $ref: ./switch_tab.yaml#/$defs/P1BrowserSwitchTabInput
       - $ref: ./click.yaml#/$defs/P1BrowserClickInput
+      - $ref: ./press_key.yaml#/$defs/P1BrowserPressKeyInput
+      - $ref: ./select_option.yaml#/$defs/P1BrowserSelectOptionInput
       - $ref: ./scroll.yaml#/$defs/P1BrowserScrollInput
       - $ref: ./type_text.yaml#/$defs/P1BrowserTypeTextInput
       - $ref: ./attach_debugger.yaml#/$defs/P1BrowserAttachDebuggerInput
@@ -51,6 +55,8 @@ p1_browser:
         update_script: ./update_script.yaml#/$defs/P1BrowserUpdateScriptInput
         start_recording_actions: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsInput
         stop_recording_actions: ./stop_recording_actions.yaml#/$defs/P1BrowserStopRecordingActionsInput
+        start_video_recording: ./start_video_recording.yaml#/$defs/P1BrowserStartVideoRecordingInput
+        stop_video_recording: ./stop_video_recording.yaml#/$defs/P1BrowserStopVideoRecordingInput
         list_windows: ./list_windows.yaml#/$defs/P1BrowserListWindowsInput
         list_tabs: ./list_tabs.yaml#/$defs/P1BrowserListTabsInput
         list_history: ./list_history.yaml#/$defs/P1BrowserListHistoryInput
@@ -58,6 +64,8 @@ p1_browser:
         close_tab: ./close_tab.yaml#/$defs/P1BrowserCloseTabInput
         switch_tab: ./switch_tab.yaml#/$defs/P1BrowserSwitchTabInput
         click: ./click.yaml#/$defs/P1BrowserClickInput
+        press_key: ./press_key.yaml#/$defs/P1BrowserPressKeyInput
+        select_option: ./select_option.yaml#/$defs/P1BrowserSelectOptionInput
         scroll: ./scroll.yaml#/$defs/P1BrowserScrollInput
         type_text: ./type_text.yaml#/$defs/P1BrowserTypeTextInput
         attach_debugger: ./attach_debugger.yaml#/$defs/P1BrowserAttachDebuggerInput
@@ -77,6 +85,8 @@ p1_browser:
       - $ref: ./update_script.yaml#/$defs/P1BrowserUpdateScriptOutput
       - $ref: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsOutput
       - $ref: ./stop_recording_actions.yaml#/$defs/P1BrowserStopRecordingActionsOutput
+      - $ref: ./start_video_recording.yaml#/$defs/P1BrowserStartVideoRecordingOutput
+      - $ref: ./stop_video_recording.yaml#/$defs/P1BrowserStopVideoRecordingOutput
       - $ref: ./list_windows.yaml#/$defs/P1BrowserListWindowsOutput
       - $ref: ./list_tabs.yaml#/$defs/P1BrowserListTabsOutput
       - $ref: ./list_history.yaml#/$defs/P1BrowserListHistoryOutput
@@ -84,6 +94,8 @@ p1_browser:
       - $ref: ./close_tab.yaml#/$defs/P1BrowserCloseTabOutput
       - $ref: ./switch_tab.yaml#/$defs/P1BrowserSwitchTabOutput
       - $ref: ./click.yaml#/$defs/P1BrowserClickOutput
+      - $ref: ./press_key.yaml#/$defs/P1BrowserPressKeyOutput
+      - $ref: ./select_option.yaml#/$defs/P1BrowserSelectOptionOutput
       - $ref: ./scroll.yaml#/$defs/P1BrowserScrollOutput
       - $ref: ./type_text.yaml#/$defs/P1BrowserTypeTextOutput
       - $ref: ./attach_debugger.yaml#/$defs/P1BrowserAttachDebuggerOutput

@@ -14,6 +14,8 @@ param(
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
   [string]$ManagedWorkspaceIds = '',
+  [ValidateSet('0', '1')]
+  [string]$EmailTaskTriggersEnabled = '0',
   [string]$ManagedDevicePrivateKeyBase64 = '',
   [string]$ManagedDeviceAccountsBase64 = '',
   [string]$CodexProxyWrapperPs1Base64 = '',
@@ -890,6 +892,7 @@ $guestInstallPayloadJson = [ordered]@{
   managedDeviceId = $ManagedDeviceId
   managedDeviceName = $ManagedDeviceName
   managedWorkspaceIds = $ManagedWorkspaceIds
+  emailTaskTriggersEnabled = $EmailTaskTriggersEnabled
   managedDevicePrivateKeyBase64 = $ManagedDevicePrivateKeyBase64
   managedDeviceAccountsBase64 = $ManagedDeviceAccountsBase64
   codexProxyWrapperPs1Base64 = $CodexProxyWrapperPs1Base64
@@ -954,6 +957,7 @@ try {
   $managedDeviceId = [string]$payload.managedDeviceId
   $managedDeviceName = [string]$payload.managedDeviceName
   $managedWorkspaceIds = [string]$payload.managedWorkspaceIds
+  $emailTaskTriggersEnabled = [string]$payload.emailTaskTriggersEnabled
   $managedDevicePrivateKeyBase64 = [string]$payload.managedDevicePrivateKeyBase64
   $managedDeviceAccountsBase64 = [string]$payload.managedDeviceAccountsBase64
   $codexProxyWrapperPs1Base64 = [string]$payload.codexProxyWrapperPs1Base64
@@ -3508,6 +3512,7 @@ $stderr = "__STDERR__"
 $managedDeviceId = "__MANAGED_DEVICE_ID__"
 $managedDeviceName = "__MANAGED_DEVICE_NAME__"
 $managedWorkspaceIds = "__MANAGED_WORKSPACE_IDS__"
+$emailTaskTriggersEnabled = "__EMAIL_TASK_TRIGGERS_ENABLED__"
 function Get-AglitManagedAffinityMask {
   $rawMask = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_AFFINITY_MASK', 'Machine')
   if ([string]::IsNullOrWhiteSpace($rawMask)) {
@@ -3649,7 +3654,7 @@ try {
           [Environment]::SetEnvironmentVariable($pauseSetting, '0', 'Process')
         }
       }
-      $cmdLine = "set `"NODE_ENV=production`" && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set `"ELECTRON_ENABLE_LOGGING=1`" && set `"ELECTRON_ENABLE_STACK_DUMPING=1`" && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}${webRtcFanoutCmd}`"$exe`" --aglit-runtime-supervisor --enable-logging --v=1 1>`"$launchStdout`" 2>`"$launchStderr`""
+      $cmdLine = "set `"NODE_ENV=production`" && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_EMAIL_TASK_TRIGGERS_ENABLED=$emailTaskTriggersEnabled`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set `"ELECTRON_ENABLE_LOGGING=1`" && set `"ELECTRON_ENABLE_STACK_DUMPING=1`" && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}${webRtcFanoutCmd}`"$exe`" --aglit-runtime-supervisor --enable-logging --v=1 1>`"$launchStdout`" 2>`"$launchStderr`""
       $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
       Add-Content -Path $log -Value ("pid=" + $p.Id)
       Set-AglitManagedProcessPolicy -Process $p -Label 'cmd'
@@ -3730,6 +3735,7 @@ try {
   $startupPowerShell = $startupPowerShell.Replace('__MANAGED_DEVICE_ID__', $managedDeviceIdForStartup.Replace("'", "''"))
   $startupPowerShell = $startupPowerShell.Replace('__MANAGED_DEVICE_NAME__', $managedDeviceNameForStartup.Replace("'", "''"))
   $startupPowerShell = $startupPowerShell.Replace('__MANAGED_WORKSPACE_IDS__', $managedWorkspaceIdsForStartup.Replace("'", "''"))
+  $startupPowerShell = $startupPowerShell.Replace('__EMAIL_TASK_TRIGGERS_ENABLED__', $emailTaskTriggersEnabled)
   Set-Content -LiteralPath $startupRunnerPath -Value $startupPowerShell -Encoding UTF8
   $startupScript = @"
 @echo off
