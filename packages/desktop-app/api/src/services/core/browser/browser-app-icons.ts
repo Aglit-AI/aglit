@@ -9,3 +9,5 @@ export const BROWSER_APP_ICONS: Record<SupportedBrowserType, string> = {
 
 export const getBrowserAppIcon = (browserType: SupportedBrowserType): string =>
   BROWSER_APP_ICONS[browserType];
+export const isBrowserAppIcon = (icon: unknown): boolean =>
+  typeof icon === 'string' && Object.values(BROWSER_APP_ICONS).includes(icon.trim());

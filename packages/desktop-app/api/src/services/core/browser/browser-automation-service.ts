@@ -4989,10 +4989,17 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const { sessionId, agentId, windowId, tabId, screenshotPath, pageUrl, pageTitle } = options;
     const extensionSession = this.getExtensionSession(sessionId);
     const streamId = extensionSession ? this.getExtensionStreamId(tabId ?? windowId) : windowId;
+    const browserType = extensionSession?.browserType ?? 'chrome';
+    const standardSiteMetadata =
+      browserType === 'chrome' && typeof tabId === 'number'
+        ? await this.probeExtensionPagePresentation(tabId)
+        : await this.resolveStandardBrowserSiteMetadata(sessionId);
     const presentation = await this.resolveBrowserStreamPresentation({
-      browserType: extensionSession?.browserType ?? 'chrome',
+      browserType,
       pageUrl,
       pageTitle,
+      standardSiteName: standardSiteMetadata?.siteName,
+      standardFaviconUrl: standardSiteMetadata?.faviconUrl,
     });
     const timestamp = Date.now();
     const frames: VisualFrame[] = [
