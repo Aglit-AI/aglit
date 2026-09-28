@@ -410,7 +410,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(executionTask?.latestRun).toBeUndefined();
     const detail = await taskService.getTask(task.id);
     expect(detail?.latestRun).toMatchObject({ id: run.id, status: 'running' });
-    expect(detail?.latestRun?.finishedAt).toBeUndefined();
+    expect((detail?.latestRun as { finishedAt?: string } | undefined)?.finishedAt).toBeUndefined();
 
     // Existing installations can still contain the old hydrated projection.
     await storageManager.put('tasks', `task:${task.id}`, {
