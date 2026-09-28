@@ -112,6 +112,7 @@ SKIP_DESKTOP_CAPTURE_READY_GATE="${AGLIT_DEPLOY_SKIP_DESKTOP_CAPTURE_READY_GATE:
 GUEST_METADATA_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_GUEST_METADATA_TIMEOUT_SECONDS:-60}"
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
+SKIP_MODEL_PROXY_BOOTSTRAP="${AGLIT_SKIP_MODEL_PROXY_BOOTSTRAP:-0}"
 CAPTURE_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1440x900px}"
 MANAGED_MACOS_TCC_SCRIPT_PATH="$ROOT_DIR/scripts/deploy/managed-macos-tcc.py"
 if [[ ! -f "$MANAGED_MACOS_TCC_SCRIPT_PATH" ]]; then
@@ -428,7 +429,7 @@ if [[ "$HOST_TARGET_COUNT" != "0" && "$ALLOW_ACTIVE_WEBRTC_PROMOTION" != "1" ]];
   echo "Use --allow-active-work-promotion only for explicitly authorized maintenance." >&2
   exit 1
 fi
-if [[ "$GUEST_TARGET_COUNT" != "0" ]]; then
+if [[ "$GUEST_TARGET_COUNT" != "0" && "$SKIP_MODEL_PROXY_BOOTSTRAP" != "1" ]]; then
   # Model transport is a runtime prerequisite, including on demo guests. Repair it
   # before promotion using each guest's own identity and preserve loaded signers.
   model_proxy_args=(--codex-proxy-only)
