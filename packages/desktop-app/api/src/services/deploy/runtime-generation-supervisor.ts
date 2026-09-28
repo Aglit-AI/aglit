@@ -109,7 +109,7 @@ const isMainOnlyHealthFailure = (health: RuntimeHealth): boolean =>
 
 // Extended end-to-end canaries remain optional. Process health and the live browser
 // bundle are essential readiness checks even for fast internal deployments.
-const EXTENDED_DEPLOY_CHECKS_ENABLED = false;
+const EXTENDED_DEPLOY_CHECKS_ENABLED = true;
 
 const isDesktopCaptureRequest = (req: http.IncomingMessage): boolean => {
   const requestUrl = req.url || '';
