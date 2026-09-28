@@ -209,10 +209,16 @@ async function main() {
   } catch (error) {
     console.warn(`[HeavyDeployLease] Could not lower build priority: ${error.code || error.message}`);
   }
+  // Cap Go (esbuild), Rayon (SWC), and Node's background thread pool only
+  // for the build process tree. The serving runtime keeps its own CPU budget.
+  const buildMaxProcs = String(Math.max(1, Number.parseInt(process.env.AGLIT_BUILD_MAX_PROCS || '2', 10) || 2));
   child = spawn(command, commandArgs, {
     cwd: process.cwd(),
     env: {
       ...process.env,
+      GOMAXPROCS: process.env.GOMAXPROCS || buildMaxProcs,
+      RAYON_NUM_THREADS: process.env.RAYON_NUM_THREADS || buildMaxProcs,
+      UV_THREADPOOL_SIZE: process.env.UV_THREADPOOL_SIZE || buildMaxProcs,
       AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID:
         process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID || String(process.pid),
       ...(ownsLease && releaseSignalPath

@@ -33,6 +33,9 @@ test('runs build descendants below interactive process priority', async () => {
   fs.writeFileSync(probe, `
     const os = require('node:os');
     if (os.getPriority() < os.constants.priority.PRIORITY_BELOW_NORMAL) process.exit(9);
+    if (process.env.GOMAXPROCS !== '2') process.exit(10);
+    if (process.env.RAYON_NUM_THREADS !== '2') process.exit(11);
+    if (process.env.UV_THREADPOOL_SIZE !== '2') process.exit(12);
     console.log('build-priority-verified');
   `);
   try {
