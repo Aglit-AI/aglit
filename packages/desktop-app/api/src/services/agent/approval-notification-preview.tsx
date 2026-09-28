@@ -168,19 +168,43 @@ export async function captureToolPreviewImage(
     await page
       .locator('#tool-preview-capture')
       .screenshot({ path: outputPath, animations: 'disabled', timeout: 5000 });
-    if (notificationImagePath && input.sourceImage) {
+    if (notificationImagePath) {
       try {
         // The full preview remains available in the session. iOS displays its
         // attachment at roughly icon size, so use the visual proof area of that
-        // same rendered preview for the push attachment.
-        const visualProof = await page
-          .locator('#tool-preview-capture > img')
-          .screenshot({ animations: 'disabled', timeout: 5000 });
-        await sharp(visualProof)
-          .trim({ background: '#ffffff', threshold: 12 })
-          .resize(780, 780, { fit: 'cover', position: 'attention' })
-          .png()
-          .toFile(notificationImagePath);
+        // same rendered preview for the push attachment. Text-only previews
+        // need a dark square so the thumbnail does not disappear on the lock screen.
+        if (input.sourceImage) {
+          const visualProof = await page
+            .locator('#tool-preview-capture > img')
+            .screenshot({ animations: 'disabled', timeout: 5000 });
+          await sharp(visualProof)
+            .trim({ background: '#ffffff', threshold: 12 })
+            .resize(780, 780, { fit: 'cover', position: 'attention' })
+            .png()
+            .toFile(notificationImagePath);
+        } else {
+          const textPreview = await sharp(outputPath)
+            .flatten({ background: '#ffffff' })
+            .trim({ background: '#ffffff', threshold: 12 })
+            .negate()
+            .resize(740, 740, { fit: 'inside' })
+            .png()
+            .toBuffer();
+          const { width = 740, height = 740 } = await sharp(textPreview).metadata();
+          await sharp({
+            create: { width: 780, height: 780, channels: 3, background: '#101d2c' },
+          })
+            .composite([
+              {
+                input: textPreview,
+                left: Math.floor((780 - width) / 2),
+                top: Math.floor((780 - height) / 2),
+              },
+            ])
+            .png()
+            .toFile(notificationImagePath);
+        }
       } catch (error) {
         console.warn(
           '[tool-preview-capture] Notification crop failed:',
@@ -319,10 +343,10 @@ export async function createApprovalNotificationPreview(input: {
     const ok = await captureToolPreviewImage(
       { execution, phase: 'request', approvalRequest: input.approvalRequest, sourceImage },
       path.join(input.sessionPath, 'approval-notifications', name),
-      sourceImage ? notificationPath : undefined
+      notificationPath
     );
     return ok
-      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/approval-notifications/${encodeURIComponent(sourceImage && fs.existsSync(notificationPath) ? notificationName : name)}`
+      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/approval-notifications/${encodeURIComponent(fs.existsSync(notificationPath) ? notificationName : name)}`
       : null;
   } catch (error) {
     console.warn(
@@ -378,10 +402,10 @@ export async function createTodoNotificationPreview(input: {
     const captured = await captureToolPreviewImage(
       { execution, phase: 'response', sourceImage },
       outputPath,
-      sourceImage ? notificationPath : undefined
+      notificationPath
     );
     return captured
-      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/todo-notifications/${encodeURIComponent(sourceImage && fs.existsSync(notificationPath) ? notificationName : name)}`
+      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/todo-notifications/${encodeURIComponent(fs.existsSync(notificationPath) ? notificationName : name)}`
       : null;
   } catch (error) {
     console.warn(

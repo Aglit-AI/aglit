@@ -240,7 +240,7 @@ describe('production tool preview capture', () => {
         })
       );
       expect(image).toBe(
-        `/session-assets/agent/session/approval-notifications/approval-${state}.png`
+        `/session-assets/agent/session/approval-notifications/approval-${state}-notification.png`
       );
     }
   }, 25000);
@@ -286,9 +286,9 @@ describe('production tool preview capture', () => {
       sensitiveText: true,
       sourceImageAssetUri: '/session-assets/agent/session/private.png',
     });
-    expect(uri).toContain('approval-redacted.png');
+    expect(uri).toContain('approval-redacted-notification.png');
     const { data, info } = await sharp(
-      path.join(directory, 'approval-notifications/approval-redacted.png')
+      path.join(directory, 'approval-notifications/approval-redacted-notification.png')
     )
       .raw()
       .toBuffer({ resolveWithObject: true });
@@ -338,6 +338,32 @@ describe('production tool preview capture', () => {
     for (let i = 0; i < data.length; i += info.channels)
       if (data[i] > 220 && data[i + 1] < 60 && data[i + 2] > 180) magenta++;
     expect(magenta / (info.width * info.height)).toBeGreaterThan(0.5);
+  }, 20000);
+
+  it('makes text-only todo previews visible as square notification thumbnails', async () => {
+    const uri = await createTodoNotificationPreview({
+      agentId: 'agent',
+      sessionId: 'session',
+      sessionPath: directory,
+      todoId: 'text-only',
+      todoContent: 'Verify the result',
+      completionSummary: 'The result was verified',
+    });
+    expect(uri).toBe(
+      '/session-assets/agent/session/todo-notifications/todo-text-only-notification.png'
+    );
+    expect(fs.existsSync(path.join(directory, 'todo-notifications/todo-text-only.png'))).toBe(true);
+    const { data, info } = await sharp(
+      path.join(directory, 'todo-notifications/todo-text-only-notification.png')
+    )
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    expect(info.width).toBe(780);
+    expect(info.height).toBe(780);
+    let darkPixels = 0;
+    for (let i = 0; i < data.length; i += info.channels)
+      if (data[i] < 100 && data[i + 1] < 150 && data[i + 2] < 200) darkPixels++;
+    expect(darkPixels / (info.width * info.height)).toBeGreaterThan(0.5);
   }, 20000);
 
   it('falls back promptly when capture stalls or fails', async () => {
