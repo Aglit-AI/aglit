@@ -16,6 +16,22 @@ export type GeneratedToolInputValidation =
       unknownFields: string[];
     };
 
+/** Normalize legacy browser child-call fields from restored custom action tools. */
+export function normalizeCustomBrowserToolInput(args: Record<string, unknown>): void {
+  if (args.openInBackground === undefined) {
+    if (args.background === true || args.active === false) {
+      args.openInBackground = true;
+    } else if (args.background === false || args.active === true) {
+      args.openInBackground = false;
+    }
+  }
+  delete args.background;
+  delete args.active;
+  delete args.openInNewTab;
+  delete args.assetAgentId;
+  delete args.assetSessionId;
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
