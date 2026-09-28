@@ -211,6 +211,35 @@ describe('BrowserClickTool', () => {
     );
   });
 
+  it('distinguishes hidden matches from missing selectors', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: {
+        ok: false,
+        error: 'No matching element found for selector',
+        totalMatched: 1,
+        candidateCount: 0,
+      },
+    });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        selector: '#hidden-option',
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(true);
+    expect(browserService.clickAtCoordinates).not.toHaveBeenCalled();
+    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
+      'Selector matched 1 element(s), but none are visible'
+    );
+  });
+
   it('still supports direct coordinate clicks without selector lookup', async () => {
     const { tool, browserService } = buildTool();
 

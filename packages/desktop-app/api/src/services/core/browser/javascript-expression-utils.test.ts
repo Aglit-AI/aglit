@@ -5,7 +5,7 @@
  * Unit tests for JavaScript expression utilities.
  */
 
-import { ensureFinalExpressionReturns } from './javascript-expression-utils';
+import { ensureFinalExpressionReturns, wrapBrowserScript } from './javascript-expression-utils';
 
 describe('ensureFinalExpressionReturns', () => {
   it('adds a return for trailing expression statements', () => {
@@ -60,5 +60,18 @@ describe('ensureFinalExpressionReturns', () => {
 
     expect(result.addedImplicitReturn).toBe(false);
     expect(result.code).toBe(original);
+  });
+});
+
+describe('wrapBrowserScript', () => {
+  it('keeps synchronous click scripts synchronous', () => {
+    const script = wrapBrowserScript('return document.querySelector("button")?.click();');
+    expect(script).toMatch(/^\(\(\) =>/);
+    expect(script).not.toContain('async () =>');
+  });
+
+  it('allows scripts with await to remain asynchronous', () => {
+    const script = wrapBrowserScript('return await Promise.resolve(42);');
+    expect(script).toMatch(/^\(async \(\) =>/);
   });
 });

@@ -269,10 +269,24 @@ export class BrowserClickTool extends BaseBrowserTool {
 
     const payload = (jsResult.returnValue || {}) as Record<string, unknown>;
     if (payload.ok !== true) {
+      const totalMatched =
+        typeof payload.totalMatched === 'number' && Number.isFinite(payload.totalMatched)
+          ? payload.totalMatched
+          : undefined;
+      const candidateCount =
+        typeof payload.candidateCount === 'number' && Number.isFinite(payload.candidateCount)
+          ? payload.candidateCount
+          : undefined;
+      const noVisibleMatch =
+        options.visibleOnly &&
+        totalMatched !== undefined &&
+        totalMatched > 0 &&
+        candidateCount === 0;
       return {
         ok: false,
-        error:
-          typeof payload.error === 'string' && payload.error.trim().length > 0
+        error: noVisibleMatch
+          ? `Selector matched ${totalMatched} element(s), but none are visible`
+          : typeof payload.error === 'string' && payload.error.trim().length > 0
             ? payload.error
             : 'No matching element found for selector',
       };

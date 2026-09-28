@@ -38,7 +38,7 @@ import {
   CdpBrowserAutomationService,
   type CdpDispatchKeyEventParams,
 } from './cdp-browser-automation-service';
-import { ensureFinalExpressionReturns } from './javascript-expression-utils';
+import { ensureFinalExpressionReturns, wrapBrowserScript } from './javascript-expression-utils';
 
 interface DesktopSessionRecord {
   agentId: string;
@@ -1470,9 +1470,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     const normalized = ensureFinalExpressionReturns(code);
-    // Run inside an async IIFE so callers can safely use `await` inside injected scripts.
-    // (The extension side awaits returned Promises.)
-    const executableCode = `(async () => {\n${normalized.code}\n})()`;
+    const executableCode = wrapBrowserScript(normalized.code);
     if (normalized.addedImplicitReturn) {
       console.log(
         '[BrowserAutomationService] Auto-added return statement to capture script result.'
