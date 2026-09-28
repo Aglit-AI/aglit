@@ -121,6 +121,7 @@ if [[ ! -f "$MANAGED_MACOS_TCC_SCRIPT_PATH" ]]; then
 fi
 MANAGED_MACOS_TCC_SCRIPT_B64="$(base64 < "$MANAGED_MACOS_TCC_SCRIPT_PATH" | tr -d '\n')"
 MANAGED_MACOS_RETENTION_SCRIPT_B64="$(base64 < "$ROOT_DIR/scripts/deploy/managed-macos-deploy-retention.py" | tr -d '\n')"
+MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64="$(base64 < "$ROOT_DIR/scripts/deploy/managed-macos-replayd-watchdog.py" | tr -d '\n')"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -2184,7 +2185,7 @@ elif [[ ! -x "$host_fanout_python" ]]; then
   host_fanout_python="$(command -v python3)"
 fi
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_HTTP_GATEWAY=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_HTTP_GATEWAY=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -2209,6 +2210,7 @@ remote_env_cmd="$(
     "$GUEST_METADATA_TIMEOUT_SECONDS" \
     "$MANAGED_MACOS_TCC_SCRIPT_B64" \
     "$MANAGED_MACOS_RETENTION_SCRIPT_B64" \
+    "$MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64" \
     "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
     "${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
     "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
@@ -2246,6 +2248,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS="$GUEST_METADATA_TIMEOUT_SECONDS" \
     HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64="$MANAGED_MACOS_TCC_SCRIPT_B64" \
     HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64="$MANAGED_MACOS_RETENTION_SCRIPT_B64" \
+    HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64="$MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64" \
     AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
     AGLIT_WEBRTC_MEDIA_FANOUT="${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
     AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
@@ -2304,6 +2307,7 @@ skip_desktop_capture_ready_gate = (
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
 managed_macos_tcc_script_b64 = os.environ.get('HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64', '')
 managed_macos_retention_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64']
+managed_macos_replayd_watchdog_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64']
 managed_macos_tcc_script_bytes = base64.b64decode(managed_macos_tcc_script_b64) if managed_macos_tcc_script_b64 else b''
 tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
@@ -6111,6 +6115,9 @@ rm -f "$audio_plist" "$HOME/Library/Application Support/Aglit AI/managed-audio-o
 watchdog_label="ai.aglit.desktop.managed-supervisor-watchdog"
 watchdog_script="$HOME/Library/Application Support/Aglit AI/managed-supervisor-watchdog.sh"
 watchdog_plist="$HOME/Library/LaunchAgents/$watchdog_label.plist"
+replayd_watchdog_script="$HOME/Library/Application Support/Aglit AI/managed-replayd-watchdog.py"
+printf %s {q(managed_macos_replayd_watchdog_script_b64)} | /usr/bin/base64 -D > "$replayd_watchdog_script"
+chmod 755 "$replayd_watchdog_script"
 cat > "$watchdog_script" <<'WATCHDOG'
 #!/bin/zsh
 set +e
@@ -6143,6 +6150,10 @@ fi
 # Launchd owns process lifecycle through KeepAlive. Once the managed service is
 # loaded, the watchdog must not infer application health or restart a running
 # desktop from HTTP latency; doing so tears down healthy tunnels and streams.
+replayd_script="$HOME/Library/Application Support/Aglit AI/managed-replayd-watchdog.py"
+if [ -f "$replayd_script" ]; then
+  /usr/bin/python3 "$replayd_script" >> "$log_file" 2>&1
+fi
 WATCHDOG
 chmod 755 "$watchdog_script"
 cat > "$watchdog_plist" <<PLIST
@@ -7365,6 +7376,7 @@ skip_desktop_capture_ready_gate = (
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
 managed_macos_tcc_script_b64 = os.environ.get('HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64', '')
 managed_macos_retention_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64']
+managed_macos_replayd_watchdog_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64']
 managed_macos_tcc_script_bytes = base64.b64decode(managed_macos_tcc_script_b64) if managed_macos_tcc_script_b64 else b''
 tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
@@ -11228,6 +11240,9 @@ rm -f "$audio_plist" "$HOME/Library/Application Support/Aglit AI/managed-audio-o
 watchdog_label="ai.aglit.desktop.managed-supervisor-watchdog"
 watchdog_script="$HOME/Library/Application Support/Aglit AI/managed-supervisor-watchdog.sh"
 watchdog_plist="$HOME/Library/LaunchAgents/$watchdog_label.plist"
+replayd_watchdog_script="$HOME/Library/Application Support/Aglit AI/managed-replayd-watchdog.py"
+printf %s {q(managed_macos_replayd_watchdog_script_b64)} | /usr/bin/base64 -D > "$replayd_watchdog_script"
+chmod 755 "$replayd_watchdog_script"
 cat > "$watchdog_script" <<'WATCHDOG'
 #!/bin/zsh
 set +e
@@ -11260,6 +11275,10 @@ fi
 # Launchd owns process lifecycle through KeepAlive. Once the managed service is
 # loaded, the watchdog must not infer application health or restart a running
 # desktop from HTTP latency; doing so tears down healthy tunnels and streams.
+replayd_script="$HOME/Library/Application Support/Aglit AI/managed-replayd-watchdog.py"
+if [ -f "$replayd_script" ]; then
+  /usr/bin/python3 "$replayd_script" >> "$log_file" 2>&1
+fi
 WATCHDOG
 chmod 755 "$watchdog_script"
 cat > "$watchdog_plist" <<PLIST
