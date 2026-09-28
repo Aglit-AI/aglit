@@ -2233,14 +2233,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
       service.chromeExtensionService.dispatchKeyEvent.mock.calls.map(
         ([event]: any[]) => `${event.type}:${event.key}`
       )
-    ).toEqual([
-      'rawKeyDown:a',
-      'char:a',
-      'keyUp:a',
-      'rawKeyDown:b',
-      'char:b',
-      'keyUp:b',
-    ]);
+    ).toEqual(['rawKeyDown:a', 'char:a', 'keyUp:a', 'rawKeyDown:b', 'char:b', 'keyUp:b']);
     expect(service.chromeExtensionService.sendDebuggerCommand).not.toHaveBeenCalled();
   });
 
@@ -2457,6 +2450,22 @@ describe('BrowserAutomationService browser profile session modes', () => {
 describe('BrowserAutomationService extension-only input guards', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('reports a failed targeted wheel instead of scrolling the page root', async () => {
+    const service = createService();
+    service.trackExtensionSession('session-1', 'agent-1', '17', 'chrome', undefined, 42, 17);
+    service.buildExtensionControllerMetadataForSession = jest.fn().mockResolvedValue({});
+    const executeJavaScript = jest.fn();
+    service.chromeExtensionService = {
+      dispatchMouseWheel: jest.fn().mockResolvedValue({ success: false, error: 'Unknown method' }),
+      executeJavaScript,
+    };
+
+    await expect(
+      service.scrollBy('session-1', { deltaX: 150 }, { tabId: 42, x: 789, y: 209 })
+    ).rejects.toThrow('Unknown method');
+    expect(executeJavaScript).not.toHaveBeenCalled();
   });
 
   it('refuses click, type, and scroll when only a desktop fallback session is addressable', async () => {

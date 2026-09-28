@@ -4956,6 +4956,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       });
       let resolvedTabId: number | undefined = tabId ?? cdpResult.tabId;
       if (!cdpResult.success) {
+        if (options?.x !== undefined || options?.y !== undefined) {
+          throw new Error(cdpResult.error || 'Targeted mouse wheel dispatch failed');
+        }
         const code = `window.scrollBy(${deltaX}, ${deltaY});`;
         const jsResult = await this.chromeExtensionService.executeJavaScript(
           code,
