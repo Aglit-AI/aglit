@@ -116,10 +116,10 @@ describe('useChatInputQueue', () => {
 
     const Harness = () => {
       ({ queueMessageToSession } = useChatInputQueue({
-        resolvedAgent: { id: 'agent-1', name: 'Agent One' },
-        agentId: 'agent-1',
+        resolvedAgent: { id: 'agent-2', name: 'Agent Two' },
+        agentId: 'agent-2',
         deviceId: 'chat-owned-device',
-        currentSession: conversations.get(sessionId),
+        currentSession: { ...conversations.get(sessionId), agentId: 'agent-2' },
         resolvedApiAgent: null,
         sessionId,
         sessionIdRef: { current: sessionId },
@@ -147,6 +147,7 @@ describe('useChatInputQueue', () => {
     await act(async () => {
       delivered = await queueMessageToSession('follow up', {
         sessionId,
+        agentId: 'agent-2',
         clearInput: true,
         toolReason: 'test pre-request rollback',
         onDeliveryFailure,
@@ -156,7 +157,10 @@ describe('useChatInputQueue', () => {
     expect(delivered).toBe(false);
     expect(runtimeAPI.executeTool).toHaveBeenCalledTimes(1);
     expect(runtimeAPI.executeTool).toHaveBeenCalledWith(
-      expect.anything(), 'agent-1', 'chat-owned-device', expect.anything()
+      expect.anything(),
+      'agent-1',
+      'chat-owned-device',
+      expect.anything()
     );
     expect(conversations.get(sessionId)?.messages).toEqual([]);
     expect(removeMessageFromSessionEvents).toHaveBeenCalledTimes(1);

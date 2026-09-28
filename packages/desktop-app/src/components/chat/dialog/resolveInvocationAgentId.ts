@@ -12,3 +12,15 @@ export const resolveInvocationAgentId = (
   }
   return null;
 };
+
+export const resolveSessionActionAgentId = (
+  sessionId: string,
+  conversation: { id: string; agentId?: string | null } | null | undefined,
+  currentSession: { id: string; agentId?: string | null } | null | undefined,
+  fallbackAgentId: string | null | undefined
+): string | null =>
+  resolveInvocationAgentId(
+    conversation?.id === sessionId ? conversation.agentId : null,
+    currentSession?.id === sessionId ? currentSession.agentId : null,
+    fallbackAgentId
+  );

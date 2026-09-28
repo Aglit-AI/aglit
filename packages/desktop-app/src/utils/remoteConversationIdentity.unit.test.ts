@@ -109,7 +109,7 @@ describe('authenticated employee selection for a deep-linked chat', () => {
     primaryAgentId: 'aglit-agle-agent',
   };
 
-  it('supplies the selected employee only inside the exact authenticated device workspace', () => {
+  it('never substitutes the selected employee for an existing chat owner', () => {
     expect(
       resolveAuthenticatedConversationAgentId(
         null,
@@ -118,7 +118,7 @@ describe('authenticated employee selection for a deep-linked chat', () => {
         { sessionId: 'deep-link' },
         selection
       )
-    ).toBe('aglit-agle-agent');
+    ).toBeNull();
     expect(
       resolveAuthenticatedConversationAgentId(
         null,
@@ -128,5 +128,22 @@ describe('authenticated employee selection for a deep-linked chat', () => {
         selection
       )
     ).toBeNull();
+    expect(
+      resolveAuthenticatedConversationAgentId(
+        null,
+        'agle-device',
+        'workspace',
+        {
+          sessionId: 'deep-link',
+          descriptor: {
+            sessionId: 'deep-link',
+            agentId: 'aglit-eglit-agent',
+            deviceId: 'agle-device',
+            workspaceId: 'workspace',
+          },
+        },
+        selection
+      )
+    ).toBe('aglit-eglit-agent');
   });
 });

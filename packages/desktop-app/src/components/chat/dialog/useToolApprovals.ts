@@ -2,11 +2,13 @@ import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction 
 
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { isNativeApprovalPausedAction } from '@aglit-ai/types';
-import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import {
   approvePendingToolRequest,
   rejectPendingToolRequest,
 } from '../../../utils/chatApprovalRequests';
+import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
+import { resolveSessionActionAgentId } from './resolveInvocationAgentId';
 
 type ExecuteToolResult = {
   success: boolean;
@@ -24,6 +26,7 @@ type UseToolApprovalsParams = {
   setApprovingToolId: Dispatch<SetStateAction<string | null>>;
   setRejectingToolId: Dispatch<SetStateAction<string | null>>;
   currentSessionId: string | null;
+  currentSessionAgentId?: string | null;
   storeSessionKey: string | null;
   sessionId: string | null;
   clearPausedAction: (sessionId: string) => void;
@@ -63,6 +66,7 @@ export const useToolApprovals = ({
   setApprovingToolId,
   setRejectingToolId,
   currentSessionId,
+  currentSessionAgentId,
   storeSessionKey,
   sessionId,
   clearPausedAction,
@@ -93,6 +97,19 @@ export const useToolApprovals = ({
       return null;
     },
     [currentSessionId, sessionId, storeSessionKey]
+  );
+
+  const resolveApprovalAgentId = useCallback(
+    (approval: SessionPausedAction, approvalSessionId: string | null) =>
+      approvalSessionId
+        ? resolveSessionActionAgentId(
+            approvalSessionId,
+            useSessionConversationStore.getState().getConversation(approvalSessionId),
+            currentSessionId ? { id: currentSessionId, agentId: currentSessionAgentId } : null,
+            approval.agentId
+          )
+        : approval.agentId,
+    [currentSessionAgentId, currentSessionId]
   );
 
   const updateLocalApprovalExecution = useCallback(
@@ -227,7 +244,7 @@ export const useToolApprovals = ({
 
         const approveResult = (await approvePendingToolRequest({
           toolExecutionId,
-          agentId: approval.agentId,
+          agentId: resolveApprovalAgentId(approval, approvalSessionId) ?? approval.agentId,
           sessionId: approvalSessionId ?? undefined,
           ...(options?.manualActionId ? { manualActionId: options.manualActionId } : {}),
         })) as ExecuteToolResult;
@@ -305,6 +322,7 @@ export const useToolApprovals = ({
       showError,
       info,
       onApproveSuccess,
+      resolveApprovalAgentId,
       updateLocalApprovalExecution,
     ]
   );
@@ -345,7 +363,7 @@ export const useToolApprovals = ({
       try {
         const rejectResult = (await rejectPendingToolRequest({
           toolExecutionId,
-          agentId: approval.agentId,
+          agentId: resolveApprovalAgentId(approval, approvalSessionId) ?? approval.agentId,
           sessionId: approvalSessionId ?? undefined,
           reason: reason?.trim() || 'Rejected by user',
         })) as ExecuteToolResult;
@@ -389,6 +407,7 @@ export const useToolApprovals = ({
     },
     [
       pendingToolApproval,
+      resolveApprovalAgentId,
       handleApproveTool,
       biometricToolApprovalEnabled,
       setPendingToolApproval,

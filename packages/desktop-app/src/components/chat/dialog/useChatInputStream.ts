@@ -392,7 +392,9 @@ export const useChatInputStream = (
             }
             init = await typedApi.call({
               method: 'POST',
-              path: deviceId ? `${initPath}${initPath.includes('?') ? '&' : '?'}deviceId=${encodeURIComponent(deviceId)}` : initPath,
+              path: deviceId
+                ? `${initPath}${initPath.includes('?') ? '&' : '?'}deviceId=${encodeURIComponent(deviceId)}`
+                : initPath,
               body: {
                 agentId,
                 provider: invocationProvider,
@@ -458,8 +460,8 @@ export const useChatInputStream = (
             messages: [],
             toolExecutions: [],
             sessionContext: {
-              ...(deviceId ? {deviceId} : {}),
-              ...(workspaceId ? {workspaceId} : {}),
+              ...(deviceId ? { deviceId } : {}),
+              ...(workspaceId ? { workspaceId } : {}),
               providerSettings: {
                 chatProvider: sessionProvider,
                 chatModel: sessionModel,
@@ -534,11 +536,11 @@ export const useChatInputStream = (
         sourceSession?.agentId,
         storedConversation?.agentId,
         sessionContextAgentId,
-        currentSession?.agentId,
-        initialSession?.agentId,
+        currentSession?.id === resolvedSessionId ? currentSession.agentId : null,
+        initialSession?.id === resolvedSessionId ? initialSession.agentId : null,
+        streamingSession?.agentId,
         resolvedAgent?.id,
-        agentId,
-        streamingSession?.agentId
+        agentId
       );
       if (!normalizedInvocationAgentId) {
         setLoading(false);
@@ -649,8 +651,8 @@ export const useChatInputStream = (
             toolExecutions: [],
             pausedAction: null,
             sessionContext: {
-              ...(deviceId ? {deviceId} : {}),
-              ...(workspaceId ? {workspaceId} : {}),
+              ...(deviceId ? { deviceId } : {}),
+              ...(workspaceId ? { workspaceId } : {}),
               providerSettings: {
                 chatProvider: invocationProvider,
                 chatModel: effectiveModel ?? undefined,
