@@ -43,8 +43,9 @@ const GMAIL_POLL_RESULT_CACHE_TTL_MS = 60_000;
 const GMAIL_MESSAGE_CACHE_TTL_MS = 24 * 60 * 60_000;
 const GMAIL_MESSAGE_CACHE_MAX_ENTRIES = 1_000;
 const GMAIL_POLL_MAX_NEW_MESSAGE_DETAILS = 20;
-const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 60_000;
-const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 10 * 60_000;
+const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 30 * 60_000;
+const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 4 * 60 * 60_000;
+const GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS = 60_000;
 const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
 const DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX = 560;
 const EMAIL_RELAY_TARGET_FILENAME = 'email-relay-target.json';
@@ -2236,8 +2237,12 @@ export class TaskEmailRelayService {
               GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS * 2 ** (consecutive429Count - 1),
               GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS
             );
+            // Google's mailbox bandwidth limit can last for hours. Honor the server's
+            // retry time and our increasing cooldown, whichever is later, with a small
+            // cushion so multiple employees sharing one mailbox do not retry at the edge.
             const retryAfterMs =
-              error.retryAfterMs && error.retryAfterMs > now ? error.retryAfterMs : now + backoffMs;
+              Math.max(now + backoffMs, error.retryAfterMs ?? 0) +
+              GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS;
             this.gmailPollQueryCache.set(cacheKey, {
               expiresAt: Date.now() + GMAIL_POLL_RESULT_CACHE_TTL_MS,
               backoffUntil: retryAfterMs,
