@@ -2196,7 +2196,9 @@ describe('TaskEmailRelayService', () => {
       })
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => messageResponse,
+        json: async () => ({
+          messages: [{ id: 'msg-list-cache-1', threadId: 'thread-list-cache-1' }],
+        }),
       }) as unknown as typeof fetch;
     global.fetch = fetchMock;
 
@@ -2223,9 +2225,15 @@ describe('TaskEmailRelayService', () => {
     expect(firstFetchOptions?.signal).toBeInstanceOf(AbortSignal);
 
     now += 61_000;
-    const afterExpiry = await service.listInboundMessages(trigger, ['msg-list-cache-1']);
-    expect(afterExpiry).toHaveLength(0);
+    const afterExpiry = await service.listInboundMessages(trigger, []);
+    expect(afterExpiry).toEqual([expect.objectContaining({ messageId: 'msg-list-cache-1' })]);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect((fetchMock as unknown as jest.Mock).mock.calls[2]?.[0]).toContain('/messages?q=');
+
+    now += 61_000;
+    const afterProcessed = await service.listInboundMessages(trigger, ['msg-list-cache-1']);
+    expect(afterProcessed).toHaveLength(0);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it('keeps the Gmail poll result warm after a slow Gmail read completes', async () => {

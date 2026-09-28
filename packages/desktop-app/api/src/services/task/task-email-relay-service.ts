@@ -40,6 +40,8 @@ const DEFAULT_GMAIL_MAX_RESULTS = 250;
 const GMAIL_API_TIMEOUT_MS = 10_000;
 const GMAIL_POLL_ACCESS_TOKEN_CACHE_TTL_MS = 60_000;
 const GMAIL_POLL_RESULT_CACHE_TTL_MS = 60_000;
+const GMAIL_MESSAGE_CACHE_TTL_MS = 24 * 60 * 60_000;
+const GMAIL_MESSAGE_CACHE_MAX_ENTRIES = 1_000;
 const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 60_000;
 const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 10 * 60_000;
 const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
@@ -1928,6 +1930,10 @@ export class TaskEmailRelayService {
       inbound: EmailInboundMessage[];
     }
   >();
+  private readonly gmailMessageCache = new Map<
+    string,
+    { expiresAt: number; message: EmailInboundMessage }
+  >();
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
@@ -2097,18 +2103,40 @@ export class TaskEmailRelayService {
             if (!messageId || seenProcessed.has(messageId)) {
               continue;
             }
-            const details = await this.fetchGmailJson<GmailMessageResponse>(
-              `/messages/${encodeURIComponent(messageId)}?format=full`,
-              target.accessToken
-            );
-            const normalized = this.normalizeGmailMessage(details);
+            const messageCacheKey = `${mailbox}::${messageId}`;
+            const cachedMessage = this.gmailMessageCache.get(messageCacheKey);
+            let normalized = cachedMessage?.expiresAt && cachedMessage.expiresAt > Date.now()
+              ? cachedMessage.message
+              : null;
+            if (normalized) {
+              // Refresh insertion order so active unread messages survive the size bound.
+              this.gmailMessageCache.delete(messageCacheKey);
+              this.gmailMessageCache.set(messageCacheKey, cachedMessage!);
+            } else {
+              const details = await this.fetchGmailJson<GmailMessageResponse>(
+                `/messages/${encodeURIComponent(messageId)}?format=full`,
+                target.accessToken
+              );
+              normalized = this.normalizeGmailMessage(details);
+              if (normalized) {
+                this.gmailMessageCache.delete(messageCacheKey);
+                this.gmailMessageCache.set(messageCacheKey, {
+                  expiresAt: Date.now() + GMAIL_MESSAGE_CACHE_TTL_MS,
+                  message: normalized,
+                });
+                if (this.gmailMessageCache.size > GMAIL_MESSAGE_CACHE_MAX_ENTRIES) {
+                  const oldestKey = this.gmailMessageCache.keys().next().value;
+                  if (oldestKey) this.gmailMessageCache.delete(oldestKey);
+                }
+              }
+            }
             if (
               normalized &&
               target.email &&
               !normalizeEmailAddress(trigger.to) &&
               !normalized.toEmails.some(email => normalizeEmailAddress(email) === target.email)
             ) {
-              normalized.toEmails = [...normalized.toEmails, target.email];
+              normalized = { ...normalized, toEmails: [...normalized.toEmails, target.email] };
             }
             if (normalized) {
               mailboxInbound.push(normalized);
