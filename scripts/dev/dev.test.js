@@ -5,6 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { selectDevCommands } = require('./dev');
+const { isolateWindowsDevEnvironment } = require('./dev-windows-terminal');
 const { configureLocalDevNodeCa } = require('./local-dev-node-ca');
 const { resolveManagedDeviceDevPolicy } = require('./resolve-managed-device-dev-policy');
 const { scripts } = require('../../package.json');
@@ -59,6 +60,31 @@ test('development commands select services without implicit machine cleanup', ()
   assert.match(scripts['dev:web-mobile'], /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0/);
   assert.match(desktopScripts.dev, /AGLIT_DEV_WITH_PUBLIC_API=1/);
   assert.match(desktopScripts['dev:lean'], /AGLIT_DEV_WITH_PUBLIC_API=0/);
+});
+
+test('Windows dev separates inherited packaged identity and storage', () => {
+  const appData = path.join('C:', 'Users', 'User', 'AppData', 'Roaming');
+  const env = {
+    AGLIT_USER_DATA_PATH: path.join(appData, 'Aglit AI'),
+    AGLIT_DEPLOY_GENERATION_ID: 'packaged-generation',
+    AGLIT_REMOTE_ACCESS_DEVICE_ID: 'packaged-device',
+    AGLIT_MANAGED_DEVICE_ID: 'packaged-device',
+    AGLIT_IS_PACKAGED: '1',
+    AGLIT_MANAGED_DEVICE: '1',
+    AGLIT_RUNTIME_MODE: 'production',
+  };
+  isolateWindowsDevEnvironment(env, appData);
+  assert.equal(env.AGLIT_USER_DATA_PATH, path.join(appData, 'Aglit AI (Dev)'));
+  assert.equal(env.AGLIT_DEPLOY_GENERATION_ID, undefined);
+  assert.equal(env.AGLIT_REMOTE_ACCESS_DEVICE_ID, undefined);
+  assert.equal(env.AGLIT_MANAGED_DEVICE_ID, undefined);
+  assert.equal(env.AGLIT_IS_PACKAGED, '0');
+  assert.equal(env.AGLIT_MANAGED_DEVICE, '0');
+  assert.equal(env.AGLIT_RUNTIME_MODE, 'development');
+
+  const customEnv = { AGLIT_USER_DATA_PATH: path.join(appData, 'my-isolated-dev') };
+  isolateWindowsDevEnvironment(customEnv, appData);
+  assert.equal(customEnv.AGLIT_USER_DATA_PATH, path.join(appData, 'my-isolated-dev'));
 });
 
 test('dev commands never trigger an implicit workspace dependency relink', () => {
