@@ -54,4 +54,16 @@ describe('new chat compact stream viewport', () => {
       })
     ).toBe(true);
   });
+
+  it('opens an audit conversation across the full chat canvas even with a live stream', () => {
+    expect(
+      shouldShowConversationTextOnly({
+        hasActiveChat: true,
+        participantDesktopOpen: true,
+        hasStreamStageSurface: true,
+        isRemoteLaunchedDesktopView: false,
+        isAuditChatRoute: true,
+      })
+    ).toBe(true);
+  });
 });

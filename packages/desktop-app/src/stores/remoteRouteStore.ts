@@ -343,6 +343,19 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     url.searchParams.set('view', 'board');
   }
 
+  const sourceSessionId =
+    matchRemoteRoute(sourceUrl.pathname).sessionId ??
+    trimString(sourceUrl.searchParams.get('sessionId'));
+  const auditMode = sourceUrl.searchParams.get('audit')?.trim();
+  if (
+    nextState.view === 'chat' &&
+    nextState.sessionId &&
+    nextState.sessionId === sourceSessionId &&
+    (auditMode === '1' || auditMode === 'full')
+  ) {
+    url.searchParams.set('audit', auditMode);
+  }
+
   if (
     nextState.sessionId &&
     nextState.deviceId &&

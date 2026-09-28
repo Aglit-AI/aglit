@@ -34,8 +34,10 @@ export const RequestHeader = memo(({ icon, title, reason }: RequestHeaderProps) 
 
   return (
     <div className="space-y-0.5">
-      {title ? <ToolPreviewHeader icon={icon} title={title} /> : null}
-      {reason && <div className="text-[10px] text-muted-foreground italic">{reason}</div>}
+      {title ? <ToolPreviewHeader icon={icon} title={title} reason={reason} /> : null}
+      {!title && reason ? (
+        <div className="text-[10px] text-muted-foreground italic">{reason}</div>
+      ) : null}
     </div>
   );
 });

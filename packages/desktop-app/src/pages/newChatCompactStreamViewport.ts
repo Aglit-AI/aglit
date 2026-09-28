@@ -19,13 +19,14 @@ export const shouldShowConversationTextOnly = ({
   participantDesktopOpen,
   hasStreamStageSurface,
   isRemoteLaunchedDesktopView,
+  isAuditChatRoute = false,
 }: {
   hasActiveChat: boolean;
   participantDesktopOpen: boolean;
   hasStreamStageSurface: boolean;
   isRemoteLaunchedDesktopView: boolean;
+  isAuditChatRoute?: boolean;
 }): boolean =>
   hasActiveChat &&
-  !participantDesktopOpen &&
-  !hasStreamStageSurface &&
-  !isRemoteLaunchedDesktopView;
+  (isAuditChatRoute ||
+    (!participantDesktopOpen && !hasStreamStageSurface && !isRemoteLaunchedDesktopView));

@@ -6972,6 +6972,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
   const canSend = draft.trim().length > 0 || pendingAttachments.length > 0;
   const activeChatSessionId = concreteRouteSessionId;
+  const auditMode =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('audit')?.trim()
+      : null;
+  const isAuditChatRoute = Boolean(
+    activeChatSessionId && (auditMode === '1' || auditMode === 'full')
+  );
   const activeChatAgentId = activeChatSessionId
     ? (activeChatSessionId === activeRouteSessionId
         ? normalizeSessionAgentId(activeConversationAgentId)
@@ -7066,6 +7073,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     participantDesktopOpen,
     hasStreamStageSurface: Boolean(participantBaseStream || streamStagePrimaryConfiguredStream),
     isRemoteLaunchedDesktopView,
+    isAuditChatRoute,
   });
   const selectedEmployeeDesktop =
     selectedDesktopParticipant &&

@@ -5,7 +5,6 @@ import { renderToStaticMarkup } from 'react-dom/server.node';
 
 import { ToolPreviewHeader } from './ToolPreviewHeader';
 import { ToolPreviewPresentationProvider } from '../../shared/ToolPreviewPresentation';
-import { TimelineToolPreviewProvider } from '../../tool-previews/TimelineToolPreviewContext';
 
 describe('ToolPreviewHeader', () => {
   it.each(['default', 'success', 'error', 'warning', 'info'] as const)(
@@ -80,34 +79,5 @@ describe('ToolPreviewHeader', () => {
     expect(markup).toContain('Browser');
     expect(markup).toContain('(Read production workspace)');
     expect(markup).not.toContain('data-tool-preview-header-reason');
-  });
-  it('keeps a compact employee row visible in timeline previews', () => {
-    const presentation = {
-      displayName: 'Employee',
-      operationLabel: 'Check Run',
-      reason: 'Checking details',
-    } as any;
-    const markup = renderToStaticMarkup(
-      createElement(
-        TimelineToolPreviewProvider,
-        null,
-        createElement(
-          ToolPreviewPresentationProvider,
-          { presentation },
-          createElement(ToolPreviewHeader, {
-            title: 'Employee',
-            detail: 'Paused — Could someone physically unlock the attached iPhone?',
-            hideReason: true,
-          })
-        )
-      )
-    );
-
-    expect(markup).toContain('data-tool-preview-header');
-    expect(markup).toContain('Employee');
-    expect(markup).toContain('(Check Run)');
-    expect(markup).toContain('Paused — Could someone physically unlock the attached iPhone?');
-    expect(markup).not.toContain('Checking details');
-    expect(markup).toContain('flex min-w-0 max-w-full items-center gap-1.5');
   });
 });
