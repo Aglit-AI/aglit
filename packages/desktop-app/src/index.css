@@ -2813,7 +2813,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     min-height: 84px !important;
-    border-radius: 22px !important;
+    border-radius: 12px !important;
     padding: 8px !important;
   }
 
@@ -3137,7 +3137,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   body.aglit-mobile-webview-embed .aglit-new-chat-composer {
     display: block;
     min-height: 56px !important;
-    border-radius: 18px !important;
+    border-radius: 12px !important;
     padding: 6px !important;
   }
 

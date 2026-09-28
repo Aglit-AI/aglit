@@ -477,6 +477,12 @@ describe('NewChatPage stream and composer layout', () => {
     );
   });
 
+  it('keeps fullscreen stream rotation on the explicit web control', () => {
+    expect(mobileAppSource).not.toContain('OrientationLockModule?.lockLandscape?.()');
+    expect(mobileAppSource).toContain('OrientationLockModule?.unlockAll()');
+    expect(webRtcPlayerSource).toContain('!manualLandscapeRotation || isPhysicalLandscapeViewport');
+  });
+
   it('keeps the empty narrow composer compact', () => {
     const placeholderRule = readLastRule(
       '.aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before'
@@ -516,7 +522,7 @@ describe('NewChatPage stream and composer layout', () => {
     const composerDockRule = readBlock(narrowLayoutCss, '.aglit-new-chat-composer-dock {');
 
     expect(composerChromeRule).toContain('min-height: 84px !important');
-    expect(composerChromeRule).toContain('border-radius: 22px !important');
+    expect(composerChromeRule).toContain('border-radius: 12px !important');
     expect(composerChromeRule).toContain('grid-template-columns: minmax(0, 1fr)');
     expect(composerActionsRule).toContain('position: static !important');
     expect(composerActionsRule).toContain('justify-self: end');

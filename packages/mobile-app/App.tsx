@@ -751,22 +751,20 @@ function AppContent(): React.JSX.Element {
   const shouldShowNativeLogin = shouldShowNativeLoginScreen(hasSession, isPublicLoginRequired);
 
   useEffect(() => {
+    // Fullscreen desktop viewing must not turn the phone. The WebView offers an
+    // explicit Rotate control for the stream when the viewer wants it sideways.
     const orientationUpdate = shouldShowNativeLogin
       ? OrientationLockModule?.lockPortrait?.()
-      : mobileDesktopStreamFullscreen
-        ? OrientationLockModule?.lockLandscape?.()
-        : OrientationLockModule?.unlockAll();
+      : OrientationLockModule?.unlockAll();
     void orientationUpdate?.catch(error => {
       console.warn(
         shouldShowNativeLogin
           ? '[mobile orientation] Failed to reset portrait for login'
-          : mobileDesktopStreamFullscreen
-            ? '[mobile orientation] Failed to lock landscape for desktop stream fullscreen'
-            : '[mobile orientation] Failed to unlock authenticated app rotation',
+          : '[mobile orientation] Failed to unlock authenticated app rotation',
         error
       );
     });
-  }, [mobileDesktopStreamFullscreen, shouldShowNativeLogin]);
+  }, [shouldShowNativeLogin]);
 
   const mobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
     if (!hasSession || !initialLinkHydrationReady || !mobileWebChatDeviceId) {
