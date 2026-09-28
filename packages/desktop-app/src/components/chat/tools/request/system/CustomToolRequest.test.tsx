@@ -3,12 +3,13 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 
 import { describe, expect, it, jest } from '@jest/globals';
-import path from 'node:path';
 
 import { CustomToolRequest, hasRenderableCustomToolRequest } from './CustomToolRequest';
 
 jest.mock('react', () =>
-  jest.requireActual(path.resolve(__dirname, '../../../../../../../../node_modules/react'))
+  jest.requireActual(
+    require('node:path').resolve(__dirname, '../../../../../../../../node_modules/react')
+  )
 );
 
 jest.mock('@/components/shared/SecureMedia', () => ({
