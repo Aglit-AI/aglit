@@ -81,6 +81,8 @@ describe('BrowserTypeTextTool', () => {
       success: true,
       returnValue: {
         ok: true,
+        x: 120,
+        y: 640,
         selector: '#composer',
         matchIndex: 0,
         visibleOnly: true,
@@ -105,6 +107,9 @@ describe('BrowserTypeTextTool', () => {
 
     expect(runResult.result.isError).toBe(false);
     expect(browserService.executeJavaScript).toHaveBeenCalledTimes(1);
+    expect(browserService.clickAtCoordinates).toHaveBeenCalledWith('session-1', 120, 640, {
+      tabId: 644920543,
+    });
     expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(1);
     expect(browserService.typeWithSpecialKeys).toHaveBeenCalledWith('session-1', exactText, {
       clearBehavior: 'none',
@@ -121,6 +126,8 @@ describe('BrowserTypeTextTool', () => {
       success: true,
       returnValue: {
         ok: true,
+        x: 120,
+        y: 640,
         selector: '#composer',
         matchIndex: 0,
         visibleOnly: true,
@@ -181,6 +188,8 @@ describe('BrowserTypeTextTool', () => {
       success: true,
       returnValue: {
         ok: true,
+        x: 120,
+        y: 640,
         selector: '#composer',
         matchIndex: 0,
         visibleOnly: true,
