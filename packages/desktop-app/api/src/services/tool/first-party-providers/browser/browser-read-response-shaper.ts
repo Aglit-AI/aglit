@@ -259,7 +259,14 @@ const selectActionResult = (
         'activeOnly',
       ]);
     case 'view':
-      return copyDefined(meta, ['url', 'currentUrl', 'title', 'tabTitle', 'imageAssetUri']);
+      return copyDefined(meta, [
+        'url',
+        'currentUrl',
+        'title',
+        'tabTitle',
+        'imageAssetUri',
+        'localScreenshotPath',
+      ]);
     case 'query_dom':
       return meta.queryDom;
     case 'execute_javascript':
@@ -285,7 +292,11 @@ const summarize = (action: BrowserReadAction, value: unknown): string => {
     case 'list_history':
       return `Returned ${typeof result.returnedResults === 'number' ? result.returnedResults : 0} browser history item(s).`;
     case 'view':
-      return `Captured the browser view${formatRoutingSuffix(result)}.`;
+      return `Captured the browser view${formatRoutingSuffix(result)}.${
+        typeof result.localScreenshotPath === 'string'
+          ? ` Use localScreenshotPath with p1_file view; imageAssetUri is for proof links.`
+          : ''
+      }`;
     case 'query_dom':
       return `DOM query returned ${typeof result.returnedCount === 'number' ? result.returnedCount : 0} match(es)${formatRoutingSuffix(result)}.`;
     case 'execute_javascript':

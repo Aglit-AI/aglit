@@ -115,6 +115,24 @@ describe('navigation commit verification', () => {
     ).rejects.toThrow('not ready for a browser capture');
   });
 
+  it('accepts a stable interactive document with visible content while resources keep loading', async () => {
+    const readDocument = jest.fn().mockResolvedValue({
+      success: true,
+      returnValue: {
+        url: 'https://www.kdor.ks.gov/Apps/Misc/Miscellaneous/CertDefaultCheckRegNum',
+        readyState: 'interactive',
+        hasContent: true,
+      },
+    });
+
+    await awaitNavigationPaint(
+      'https://www.kdor.ks.gov/Apps/Misc/Miscellaneous/CertDefaultCheckRegNum',
+      readDocument,
+      1000
+    );
+    expect(readDocument).toHaveBeenCalledTimes(2);
+  });
+
   it('waits for content after a new tab redirects within the authenticated app', async () => {
     const readDocument = jest
       .fn()

@@ -127,6 +127,22 @@ describe('shapeBrowserReadResponse', () => {
     expect(structured.imageAssetUri).toBe(proofUri);
   });
 
+  it('exposes the local screenshot path needed by p1_file view', () => {
+    const localScreenshotPath = '/Users/admin/Library/Application Support/Aglit AI/agents/agent/sessions/session/browsers/tab/frame-123.png';
+    const shaped = shapeBrowserReadResponse(
+      baseResult('view', { url: 'https://example.com/', localScreenshotPath }),
+      { action: 'view' }
+    );
+
+    expect(shaped.structuredContent).toMatchObject({
+      result: { imageAssetUri: proofUri, localScreenshotPath },
+    });
+    expect(shaped.content?.[0]).toEqual({
+      type: 'text',
+      text: 'Captured the browser view (tabId=42, windowId=window-1). Use localScreenshotPath with p1_file view; imageAssetUri is for proof links.',
+    });
+  });
+
   it('preserves errors exactly so diagnostic context is never lost', () => {
     const error: CallToolResult = {
       content: [{ type: 'text', text: 'Navigation failed: denied' }],

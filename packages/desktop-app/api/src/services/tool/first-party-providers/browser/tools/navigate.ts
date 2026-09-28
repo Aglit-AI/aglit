@@ -83,7 +83,7 @@ export const awaitNavigationPaint = async (
       documentState &&
       typeof documentState.url === 'string' &&
       (allowRedirect || canonicalUrl(documentState.url) === canonicalUrl(destinationUrl)) &&
-      documentState.readyState === 'complete' &&
+      (documentState.readyState === 'interactive' || documentState.readyState === 'complete') &&
       documentState.hasContent === true
     ) {
       if (readyUrl === documentState.url) {
