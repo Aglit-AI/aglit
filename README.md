@@ -56,6 +56,10 @@ node simple-mcp-server.js
 pnpm run dev
 ```
 
+### Native Windows hosted development
+
+From an elevated PowerShell, run `pnpm run dev:setup-aglit-dev` once to install the local CA, certificate, hosts records, and HTTPS forwarding. Configure Windows-specific overrides in `.env.development.windows` (for example `AGLIT_LOCAL_APP_HOSTNAME=console.aglit.app` and `AGLIT_LOCAL_DEV_DOMAIN_ROOT=aglit.app`), then run `pnpm run dev` and open `https://console.aglit.app/`. The Windows launcher keeps the dev profile and device identity separate from the packaged app even when started from an Aglit terminal. If packaged or another dev runtime owns the default ports, set `AGLIT_LOCAL_DESKTOP_RUNTIME_PORT`, `AGLIT_LOCAL_REMOTE_ACCESS_PORT`, `VITE_DESKTOP_APP_PORT`, and `AGLIT_LOCAL_APP_VITE_PORT` to free ports in the Windows override file; the launcher reuses healthy owned services and does not stop unrelated owners.
+
 ### Windows prerequisites (WSL)
 
 Windows builds need to run inside WSL so native Node modules can compile:
