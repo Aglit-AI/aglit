@@ -182,6 +182,11 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
           .ModelManagementProvider,
     },
     {
+      key: 'custom',
+      matchPaths: ['custom'],
+      loader: async () => require('./first-party-providers/custom/custom-provider').CustomProvider,
+    },
+    {
       key: 'tv',
       matchPaths: ['tv'],
       loader: async () => require('./first-party-providers/tv/tv-provider').TvProvider,

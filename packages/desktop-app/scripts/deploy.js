@@ -5243,8 +5243,16 @@ function syncManagedWorkspaceResources(
   }
 }
 
+let managedActionToolsBuilt = false;
 function syncManagedActionToolsDist() {
-  log('Skipping bundled action-tools dist sync; managed action tools update independently.');
+  if (managedActionToolsBuilt) return;
+  run('pnpm run build', {
+    cwd: path.join(REPO_ROOT, 'packages', 'default-workspace'),
+  });
+  run('node --experimental-strip-types scripts/sync/sync-action-tools.ts', {
+    cwd: REPO_ROOT,
+  });
+  managedActionToolsBuilt = true;
 }
 
 function validateManagedActionToolsDist() {
@@ -5309,7 +5317,12 @@ function syncManagedActionToolsResources(resourcesDir) {
   syncManagedActionToolsDist();
 
   const actionToolsResourcesDir = path.join(resourcesDir, 'action-tools');
-  const actionToolSources = [];
+  const toolsDist = path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools');
+  const actionToolSources = [
+    { source: toolsDist, target: path.join(actionToolsResourcesDir, 'tools') },
+    { source: path.join(toolsDist, 'app-tools', 'tools'), target: path.join(actionToolsResourcesDir, 'app-tools') },
+    { source: path.join(toolsDist, 'device-tools', 'tools'), target: path.join(actionToolsResourcesDir, 'device-tools') },
+  ];
 
   fs.rmSync(actionToolsResourcesDir, { recursive: true, force: true });
   for (const { source, target } of actionToolSources) {
@@ -7900,8 +7913,8 @@ async function packageManagedMacBundle({
   log('Packaging managed macOS bundle (dir target only, legacy release flow disabled)...');
   const packageStartMs = Date.now();
   buildManagedMacBundleArtifacts({ env, changedFiles, reuseManagedFastPathArtifacts });
+  syncManagedActionToolsDist();
   withWorkspaceDistLock('managed mac package action-tools read', () => {
-    syncManagedActionToolsDist();
     const desktopDistSnapshot = path.join(DESKTOP_APP_DIR, '.desktop-dist-snapshot');
     fs.rmSync(desktopDistSnapshot, { recursive: true, force: true });
     try {

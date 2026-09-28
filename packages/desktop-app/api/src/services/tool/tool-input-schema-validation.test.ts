@@ -1,6 +1,24 @@
-import { validateGeneratedToolInput } from './tool-input-schema-validation';
+import { normalizeCustomBrowserToolInput, validateGeneratedToolInput } from './tool-input-schema-validation';
 
 describe('generated tool input validation', () => {
+  it('accepts restored custom browser navigation after normalizing legacy fields', () => {
+    const args: Record<string, unknown> = {
+      action: 'navigate',
+      url: 'https://accounts.google.com/',
+      openInBackground: false,
+      background: false,
+      active: true,
+      openInNewTab: true,
+      assetAgentId: 'aglit-milly-agent',
+      assetSessionId: 'test-session',
+      x_aglit_ai_tool_reason: 'Open Google OAuth',
+    };
+    expect(validateGeneratedToolInput('p1_browser', args).ok).toBe(false);
+    normalizeCustomBrowserToolInput(args);
+    expect(args.openInBackground).toBe(false);
+    expect(validateGeneratedToolInput('p1_browser', args)).toEqual({ ok: true });
+  });
+
   it('admits signed employee-only task handoff fields only in delegation scope', () => {
     const args = {
       action: 'create',

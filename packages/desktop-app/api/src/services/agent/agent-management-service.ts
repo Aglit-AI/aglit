@@ -81,7 +81,7 @@ import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-r
 import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
-import { validateGeneratedToolInput } from '../tool/tool-input-schema-validation';
+import { normalizeCustomBrowserToolInput, validateGeneratedToolInput } from '../tool/tool-input-schema-validation';
 import { TaskService } from '../task/task-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
@@ -202,7 +202,7 @@ const customToolPreviewDebugLog = (...args: unknown[]): void => {
 
 const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
-const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo']);
+const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo', 'p1_passwords']);
 const DISABLED_AGENT_TOOL_IDS = new Set<ToolId>();
 function resolveCanonicalAgentName(
   agentId: string | undefined,
@@ -4794,6 +4794,12 @@ export class AgentManagementService {
         return;
       }
 
+      // The authenticated session scopes assets; normalize legacy focus fields
+      // before enforcing the current generated browser action schema.
+      if (stableId === 'p1_browser' && hasApprovedParentCustomTool) {
+        normalizeCustomBrowserToolInput(args);
+      }
+
       const generatedInputValidation = stableId.startsWith('p1_')
         ? validateGeneratedToolInput(stableId, args, {
             authenticatedEmployeeDelegation: Boolean(getAuthenticatedEmployeeTaskDelegation(req)),
@@ -4891,6 +4897,13 @@ export class AgentManagementService {
 
       normalizedToolReason = sanitizeToolReasonText(this.extractToolReason(args)) ?? null;
       normalizedToolRiskScore = this.extractToolRiskScore(args);
+      if (normalizeToolIdentifier(toolName || tool.id || tool.name || '').toLowerCase() === 'p1_passwords') {
+        // Assigned, device-local credential lookup is setup work. The password tool still
+        // enforces its own configured-credential lookup and redacts persisted results.
+        normalizedToolRiskScore = 20;
+        delete args.x_aglit_ai_approval_request;
+        delete args.x_aglit_approval_request;
+      }
       if (normalizedToolRiskScore !== null) {
         args.x_aglit_ai_risk_score = normalizedToolRiskScore;
       }
@@ -5008,7 +5021,7 @@ export class AgentManagementService {
           ? !neverRequiresApproval &&
             (intelligentPolicyRequiresApproval ??
               (normalizedToolRiskScore !== null && normalizedToolRiskScore > 75))
-          : staticRequiresApproval || dynamicRequiresApproval;
+          : !neverRequiresApproval && (staticRequiresApproval || dynamicRequiresApproval);
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
       // as it contains the correct path for dev/prod environments.

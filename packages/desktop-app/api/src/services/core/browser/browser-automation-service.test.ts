@@ -2150,7 +2150,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     service.extensionSessionsByTabId.set('42', 'session-1');
 
     const order: string[] = [];
-    let releaseFirst: (() => void) | null = null;
+    let releaseFirst: () => void = () => undefined;
     const firstSequenceGate = new Promise<void>(resolve => {
       releaseFirst = resolve;
     });
@@ -2187,7 +2187,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(order).toEqual(['first:start', 'first:end', 'second:start', 'second:end']);
   });
 
-  it('uses one native text insertion for editable extension typing', async () => {
+  it('dispatches full key events for editable extension typing', async () => {
     const service = createService();
     service.chromeExtensionService = {
       executeJavaScript: jest.fn().mockResolvedValue({
@@ -2227,12 +2227,20 @@ describe('BrowserAutomationService browser profile session modes', () => {
     const result = await service.typeWithSpecialKeys('session-1', 'ab', { tabId: 42 });
 
     expect(result.success).toBe(true);
-    expect(result.typingMethod).toBe('cdp-insert-text');
-    expect(service.chromeExtensionService.insertText).toHaveBeenCalledTimes(1);
-    expect(service.chromeExtensionService.insertText).toHaveBeenCalledWith(
-      expect.objectContaining({ tabId: 42, text: 'ab', skipAvailabilityCheck: true })
-    );
-    expect(service.chromeExtensionService.dispatchKeyEvent).not.toHaveBeenCalled();
+    expect(result.typingMethod).toBe('cdp-dispatch');
+    expect(service.chromeExtensionService.insertText).not.toHaveBeenCalled();
+    expect(
+      service.chromeExtensionService.dispatchKeyEvent.mock.calls.map(
+        ([event]: any[]) => `${event.type}:${event.key}`
+      )
+    ).toEqual([
+      'rawKeyDown:a',
+      'char:a',
+      'keyUp:a',
+      'rawKeyDown:b',
+      'char:b',
+      'keyUp:b',
+    ]);
     expect(service.chromeExtensionService.sendDebuggerCommand).not.toHaveBeenCalled();
   });
 
@@ -2313,7 +2321,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     service.extensionSessionsByTabId.set('43', 'session-b');
 
     const order: string[] = [];
-    let releaseFirst: (() => void) | null = null;
+    let releaseFirst: () => void = () => undefined;
     const firstSequenceGate = new Promise<void>(resolve => {
       releaseFirst = resolve;
     });
@@ -2392,7 +2400,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
       url: 'https://chatgpt.com/c/example',
     });
 
-    let releaseForeground: (() => void) | null = null;
+    let releaseForeground: () => void = () => undefined;
     const foregroundGate = new Promise<void>(resolve => {
       releaseForeground = resolve;
     });
