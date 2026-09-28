@@ -52,7 +52,7 @@ const EMAIL_AUDIT_SECRET_FILENAME = 'email-audit-secret.bin';
 const INBOUND_SESSION_RESOLUTION_CACHE_TTL_MS = 30_000;
 const DEFAULT_DEMO_GMAIL_EMAIL = 'allen@aglit.ai';
 const GMAIL_MONITORED_MAILBOX_REQUIRED_SCOPES = [
-  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/gmail.send',
 ];
 const GMAIL_SEND_REQUIRED_SCOPES = ['https://www.googleapis.com/auth/gmail.send'];
