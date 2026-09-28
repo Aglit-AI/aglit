@@ -30,14 +30,23 @@ describe('scoped remote chat dock', () => {
     );
   });
 
+  it('retains the same authorized dock while an employee workspace bootstraps', () => {
+    expect(appSource).toContain("remote.status === 'authenticated' || remote.status === 'booting'");
+    expect(appSource).toContain('remote.remoteAuthenticated &&');
+    expect(appSource).toContain('{retainedChatDock}');
+    expect(appSource).toContain('{!remoteScoped ? <UniversalChatDock /> : null}');
+    expect(appSource).toContain("if (remote.status === 'needs_2fa')");
+    expect(appSource).toContain("if (remote.status === 'error')");
+    expect(appSource).toContain("if (remote.status !== 'authenticated')");
+  });
   it('retains the authenticated active chat before the employee route changes', () => {
-    expect(chatPageSource).toContain(
-      'hydratedConversationIdentity?.sessionId !== compactDockChat.sessionId'
-    );
+    expect(chatPageSource).toContain('resolveAuthenticatedSwitchChat({');
     expect(chatPageSource).toContain(
       'window.addEventListener(REMOTE_ROUTE_CHANGED_EVENT, onRouteChange)'
     );
     expect(chatPageSource).toContain('retainChatOnEmployeeSwitch(');
-    expect(chatPageSource).toContain('useWebChatDockStore.getState().openChat');
+    expect(chatPageSource).toContain(
+      'openChat(chat, { authenticatedOwner: retained.authenticatedOwner })'
+    );
   });
 });
