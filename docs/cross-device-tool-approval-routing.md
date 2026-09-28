@@ -20,6 +20,8 @@ The client rejects a remote approval with no saved owner or explicit owner agent
 
 On an existing chat route, the selected employee is never a provisional chat owner. The authenticated, device/workspace-scoped chat read resolves the session owner before the dialog mounts. Approvals and follow-up sends prefer the matching session's persisted conversation owner over a stale selected employee or paused-request fallback. After a terminal session status, an old executing-tool record cannot keep the composer in Stop mode; the next message remains sendable. A new chat may still use the selected employee to create its initial session.
 
+When an employee switch retains an open chat in the dock, the exact-session authenticated chat read also binds its agent, workspace, and device. The route-change handoff replaces a stale saved dock device only when all four identifiers match that authenticated binding. Ordinary chat reopens and attention events cannot overwrite the bound device; a missing binding does not trigger a request against the selected employee. The remote proxy and owner runtime still enforce authorization independently of the locally saved descriptor.
+
 ```mermaid
 sequenceDiagram
     participant UI as Open chat composer

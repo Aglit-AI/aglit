@@ -234,6 +234,36 @@ describe('web chat dock persistence', () => {
     ).toEqual(['first', 'second']);
   });
 
+  it('repairs a stale dock scope only after an authenticated owner handoff', () => {
+    const owner = chat('session-a', 'device-a', 'workspace-a');
+    const stale = { ...owner, deviceId: 'device-mike' };
+    const store = useWebChatDockStore.getState();
+    store.openChat(stale);
+    store.openChat(owner);
+    expect(useWebChatDockStore.getState().chats[0].deviceId).toBe('device-mike');
+
+    retainChatOnEmployeeSwitch(owner, owner.sessionId, 'device-agle', verified =>
+      store.openChat(verified, { authenticatedOwner: true })
+    );
+    expect(useWebChatDockStore.getState().chats[0]).toMatchObject({
+      deviceId: 'device-a',
+      workspaceId: 'workspace-a',
+      agentId: owner.agentId,
+    });
+    expect(JSON.parse(readDockStorage())[0].deviceId).toBe('device-a');
+
+    store.openChat(stale);
+    expect(useWebChatDockStore.getState().chats[0].deviceId).toBe('device-a');
+  });
+
+  it('rejects an incomplete authenticated owner handoff without changing the saved scope', () => {
+    const owner = chat('session-a', 'device-a', 'workspace-a');
+    const store = useWebChatDockStore.getState();
+    store.openChat(owner);
+    store.openChat({ ...owner, deviceId: null }, { authenticatedOwner: true });
+    expect(useWebChatDockStore.getState().chats[0].deviceId).toBe('device-a');
+  });
+
   it('keeps employee participants when an attention event only identifies the manager', () => {
     const descriptor = chat('manager-chat', 'device-mike', 'workspace-1');
     const participants = [
