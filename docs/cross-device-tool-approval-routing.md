@@ -20,7 +20,21 @@ The client rejects a remote approval with no saved owner or explicit owner agent
 
 On an existing chat route, the selected employee is never a provisional chat owner. The authenticated, device/workspace-scoped chat read resolves the session owner before the dialog mounts. Approvals and follow-up sends prefer the matching session's persisted conversation owner over a stale selected employee or paused-request fallback. After a terminal session status, an old executing-tool record cannot keep the composer in Stop mode; the next message remains sendable. A new chat may still use the selected employee to create its initial session.
 
-When an employee switch retains an open chat in the dock, the exact-session authenticated chat read also binds its agent, workspace, and device. The route-change handoff replaces a stale saved dock device only when all four identifiers match that authenticated binding. Ordinary chat reopens and attention events cannot overwrite the bound device; a missing binding does not trigger a request against the selected employee. The remote proxy and owner runtime still enforce authorization independently of the locally saved descriptor.
+When an employee switch retains an open chat in the dock, it can preserve an existing saved session/agent/device/workspace descriptor before the exact-session chat read finishes, but only after authentication of that route's device/workspace and initial auth validation. This early handoff does not promote the saved descriptor to an authenticated owner or replace its device. Once the authenticated chat response arrives, all four identifiers must match before promoting the owner; a conflicting response fails closed. Ordinary chat reopens and attention events cannot overwrite the bound device; a missing saved or hydrated binding does not trigger a request against the selected employee. The remote proxy and owner runtime still enforce authorization independently of the locally saved descriptor.
+
+```mermaid
+sequenceDiagram
+    participant UI as Open owner chat
+    participant Dock as Saved chat descriptor
+    participant Auth as Authenticated route scope
+    UI->>Auth: Validate current owner device/workspace
+    alt Matching saved session and owner before chat hydration
+        UI->>Dock: Retain same descriptor when selector changes
+        Note over Dock: Keep owner unpromoted until exact chat read
+    else No matching saved or hydrated owner
+        UI-->>UI: Do not hand off or retarget to selected device
+    end
+```
 
 ```mermaid
 sequenceDiagram
