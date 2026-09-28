@@ -2207,7 +2207,10 @@ describe('TaskEmailRelayService', () => {
       allowedToEmailPatterns: ['allen@aglit.ai'],
     } as any;
 
+    let now = Date.parse('2026-04-24T12:00:00.000Z');
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
     const firstInbound = await service.listInboundMessages(trigger, []);
+    now += 15_000;
     const secondInbound = await service.listInboundMessages(trigger, []);
 
     expect(firstInbound).toHaveLength(1);
