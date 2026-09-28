@@ -24,6 +24,11 @@ if (testFiles.length === 0) {
 
 const projects = [
   {
+    name: 'desktop-api',
+    prefix: path.join(repoRoot, 'packages', 'desktop-app', 'api') + path.sep,
+    config: path.join(repoRoot, 'packages', 'desktop-app', 'api', 'jest.config.js'),
+  },
+  {
     name: 'desktop-app',
     prefix: path.join(repoRoot, 'packages', 'desktop-app') + path.sep,
     config: path.join(repoRoot, 'packages', 'desktop-app', 'jest.config.js'),
