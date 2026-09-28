@@ -124,25 +124,23 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           };
         }
 
-        try {
-          if (target instanceof HTMLElement) {
-            target.scrollIntoView({ block: 'center', inline: 'center' });
-            target.focus({ preventScroll: true });
-            target.click();
-            target.focus({ preventScroll: true });
-          }
-        } catch {
-          // Ignore focus/click failures and validate via activeElement below.
-        }
-
-        const active = document.activeElement;
-        const focused =
-          !!active &&
-          (active === target || (target instanceof HTMLElement && target.contains(active)));
-        if (!focused) {
+        target.scrollIntoView({ block: 'center', inline: 'center' });
+        const rect = target.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
           return {
             ok: false,
-            error: 'Failed to focus editable element for selector',
+            error: 'Editable element has no clickable bounds',
+            totalMatched: allMatches.length,
+            candidateCount: candidates.length,
+          };
+        }
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        const topElement = document.elementFromPoint(x, y);
+        if (topElement !== target && !target.contains(topElement)) {
+          return {
+            ok: false,
+            error: 'Editable element is obstructed at its center',
             totalMatched: allMatches.length,
             candidateCount: candidates.length,
           };
@@ -150,6 +148,8 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
 
         return {
           ok: true,
+          x,
+          y,
           selector: params.selector,
           matchIndex: index,
           visibleOnly: params.visibleOnly,
@@ -182,6 +182,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
   }
 
   private async focusEditableFromSelector(options: {
+    sessionId: string;
     windowId: string;
     tabId?: number;
     selector: string;
@@ -195,7 +196,6 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
     });
     const jsResult = await this.browserService.executeJavaScript(options.windowId, script, {
       tabId: options.tabId,
-      controlIndicatorMutation: true,
     });
     if (!jsResult.success) {
       return {
@@ -213,6 +213,21 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
             ? payload.error
             : 'No editable element found for selector',
       };
+    }
+
+    const x = Number(payload.x);
+    const y = Number(payload.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      return { ok: false, error: 'Editable element has no usable click coordinates' };
+    }
+    const clickResult = await this.browserService.clickAtCoordinates(
+      options.sessionId,
+      Math.round(x),
+      Math.round(y),
+      { tabId: options.tabId }
+    );
+    if (clickResult?.success !== true) {
+      return { ok: false, error: clickResult?.error || 'Failed to focus editable element' };
     }
 
     return {
@@ -331,48 +346,9 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         : 'none';
     let focusedBySelector: SelectorFocusResolution | undefined;
     let focusedAtCoordinates: { x: number; y: number } | undefined;
-    let directTypeResult: any;
-
-    if (selector && ensured.runtime === 'extension') {
-      const structured = await this.browserService.executeStructuredDomAction(sessionId, {
-        action: 'type',
-        tabId: resolvedTabId,
-        selector,
-        matchIndex,
-        visibleOnly,
-        text,
-        clearBeforeType: clearBehavior === 'selectAllDelete',
-        pressEnter,
-      });
-      const payload = structured?.result as Record<string, unknown> | undefined;
-      if (!structured?.success || payload?.ok !== true) {
-        const error = structured?.error || String(payload?.error || 'DOM typing failed');
-        return {
-          result: {
-            content: [{ type: 'text', text: `Browser type failed: ${error}` }],
-            isError: true,
-            _meta: { action: 'type_text', agentId, tabId: resolvedTabId, selector, matchIndex },
-          },
-          sessionId,
-          skipAutomaticCapture: true,
-        };
-      }
-      focusedBySelector = {
-        selector,
-        matchIndex,
-        visibleOnly,
-        totalMatched: Number(payload.totalMatched) || 0,
-        candidateCount: Number(payload.candidateCount) || 0,
-        tagName: typeof payload.tagName === 'string' ? payload.tagName : undefined,
-        inputType: typeof payload.inputType === 'string' ? payload.inputType : undefined,
-      };
-      directTypeResult = {
-        success: true,
-        typingMethod: 'dom-input',
-        tabId: structured.tabId ?? resolvedTabId,
-      };
-    } else if (selector) {
+    if (selector) {
       const focusResult = await this.focusEditableFromSelector({
+        sessionId,
         windowId: resolvedWindowId,
         tabId: resolvedTabId,
         selector,
@@ -433,14 +409,12 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         ? candidate.tabId
         : resolvedTabId;
     try {
-      typeResult =
-        directTypeResult ??
-        (await this.browserService.typeWithSpecialKeys(sessionId, text, {
-          pressEnter,
-          clearBehavior,
-          tabId: resolvedTabId,
-          abortSignal: context?.abortSignal,
-        }));
+      typeResult = await this.browserService.typeWithSpecialKeys(sessionId, text, {
+        pressEnter,
+        clearBehavior,
+        tabId: resolvedTabId,
+        abortSignal: context?.abortSignal,
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const result: CallToolResult = {

@@ -61,7 +61,7 @@ describe('BrowserClickTool', () => {
     );
   });
 
-  it('atomically activates an unobstructed left-click selector', async () => {
+  it('uses a native pointer click for an unobstructed left-click selector', async () => {
     const { tool, browserService } = buildTool();
     browserService.executeJavaScript.mockResolvedValue({
       success: true,
@@ -76,7 +76,6 @@ describe('BrowserClickTool', () => {
         candidateCount: 1,
         tagName: 'button',
         obstructed: false,
-        activated: true,
       },
     });
 
@@ -100,10 +99,10 @@ describe('BrowserClickTool', () => {
     expect(selectorScript).toContain("scrollIntoView({ block: 'nearest', inline: 'nearest' })");
     expect(selectorScript).toContain('if (isOutsideViewport)');
     expect(selectorScript).not.toContain("scrollIntoView({ block: 'center'");
-    expect(selectorScript).toContain('target.click()');
-    expect(browserService.clickAtCoordinates).not.toHaveBeenCalled();
-    expect(runResult.result._meta).toMatchObject({
-      deliveryMethod: 'selector-dom-activation',
+    expect(selectorScript).not.toContain('target.click()');
+    expect(browserService.clickAtCoordinates).toHaveBeenCalledWith('session-1', 111, 223, {
+      tabId: 644920543,
+      clickType: 'left',
     });
     expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
       'Clicked selector'
@@ -125,7 +124,6 @@ describe('BrowserClickTool', () => {
         candidateCount: 1,
         tagName: 'button',
         obstructed: false,
-        activated: false,
       },
     });
 
@@ -146,7 +144,7 @@ describe('BrowserClickTool', () => {
       clickType: 'right',
     });
     const selectorScript = browserService.executeJavaScript.mock.calls[0]?.[1] as string;
-    expect(selectorScript).toContain('"activate":false');
+    expect(selectorScript).not.toContain('target.click()');
   });
 
   it('rejects an obstructed selector before dispatching any click', async () => {
