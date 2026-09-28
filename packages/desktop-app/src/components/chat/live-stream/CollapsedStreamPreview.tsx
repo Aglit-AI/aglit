@@ -12,7 +12,7 @@ import {
 } from 'react';
 
 import { type TerminalFrame, type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { Files, Loader2, MonitorSmartphone, Pause, Search } from 'lucide-react';
+import { Files, Loader2, MonitorSmartphone, Search } from 'lucide-react';
 
 import {
   type SessionStreamMap,
@@ -109,32 +109,20 @@ function StreamPreviewInteractiveCard({
       className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
     >
       {children}
-      {closed ? (
-        <div className="absolute left-1 top-1.5 z-20 flex items-center gap-1">
-          {showAuditAction ? (
-            <button
-              type="button"
-              data-testid="open-stream-audit"
-              className="pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-200/45 transition-colors hover:bg-slate-950/70 hover:text-slate-100 focus-visible:bg-slate-950/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
-              title="Open stream audit"
-              aria-label="Open stream audit"
-              onClick={event => {
-                event.stopPropagation();
-                (onOpenAudit ?? onExpand)();
-              }}
-            >
-              <Search className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          ) : null}
-          <span
-            data-testid="terminated-stream-icon"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-200/40 transition-colors hover:bg-slate-950/70 hover:text-slate-100"
-            title="Live stream has been terminated"
-            aria-label="Live stream has been terminated"
-          >
-            <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-          </span>
-        </div>
+      {closed && showAuditAction ? (
+        <button
+          type="button"
+          data-testid="open-stream-audit"
+          className="pointer-events-none absolute left-1 top-1.5 z-20 inline-flex h-6 w-6 items-center justify-center rounded-md bg-slate-950/70 text-slate-100/80 opacity-0 transition-opacity hover:bg-slate-900/85 hover:text-slate-100 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+          title="Open stream audit"
+          aria-label="Open stream audit"
+          onClick={event => {
+            event.stopPropagation();
+            (onOpenAudit ?? onExpand)();
+          }}
+        >
+          <Search className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
       ) : null}
     </div>
   );
