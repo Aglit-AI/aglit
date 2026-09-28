@@ -17,6 +17,7 @@ const COMPACT_BROWSER_READ_ACTIONS = new Set([
   'list_history',
   'view',
   'query_dom',
+  'get_state',
   'execute_javascript',
   'view_logs',
   'view_assets',

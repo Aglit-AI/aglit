@@ -8,6 +8,9 @@ $defs:
       selector:
         type: string
         description: CSS selector matching exactly one visible native select control.
+      elementId:
+        type: string
+        description: Select control ID from get_state. Use instead of selector; tabId is optional.
       value:
         type: string
         description: Exact value of the option to select.
@@ -17,7 +20,7 @@ $defs:
           - type: string
             pattern: '^\\d+$'
         description: Exact browser tab identifier returned by open_tab or list_tabs.
-    required: [action, selector, value, tabId]
+    required: [action, value]
     additionalProperties: true
   P1BrowserSelectOptionOutput:
     type: object

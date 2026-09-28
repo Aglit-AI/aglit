@@ -5,6 +5,10 @@ $defs:
       action:
         type: string
         const: list_tabs
+      includePreviews:
+        type: boolean
+        default: false
+        description: Capture browser window thumbnails when visual identification is needed.
     required:
       - action
     additionalProperties: true

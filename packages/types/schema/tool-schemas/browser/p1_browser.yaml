@@ -10,6 +10,7 @@ p1_browser:
     - view_logs
     - view_assets
     - query_dom
+    - get_state
     - attach_debugger
     - scroll
     - check_download_progress
@@ -20,6 +21,7 @@ p1_browser:
       - $ref: ./view.yaml#/$defs/P1BrowserViewInput
       - $ref: ./execute_javascript.yaml#/$defs/P1BrowserExecuteJavascriptInput
       - $ref: ./query_dom.yaml#/$defs/P1BrowserQueryDomInput
+      - $ref: ./get_state.yaml#/$defs/P1BrowserGetStateInput
       - $ref: ./add_script.yaml#/$defs/P1BrowserAddScriptInput
       - $ref: ./update_script.yaml#/$defs/P1BrowserUpdateScriptInput
       - $ref: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsInput
@@ -51,6 +53,7 @@ p1_browser:
         view: ./view.yaml#/$defs/P1BrowserViewInput
         execute_javascript: ./execute_javascript.yaml#/$defs/P1BrowserExecuteJavascriptInput
         query_dom: ./query_dom.yaml#/$defs/P1BrowserQueryDomInput
+        get_state: ./get_state.yaml#/$defs/P1BrowserGetStateInput
         add_script: ./add_script.yaml#/$defs/P1BrowserAddScriptInput
         update_script: ./update_script.yaml#/$defs/P1BrowserUpdateScriptInput
         start_recording_actions: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsInput
@@ -81,6 +84,7 @@ p1_browser:
       - $ref: ./view.yaml#/$defs/P1BrowserViewOutput
       - $ref: ./execute_javascript.yaml#/$defs/P1BrowserExecuteJavascriptOutput
       - $ref: ./query_dom.yaml#/$defs/P1BrowserQueryDomOutput
+      - $ref: ./get_state.yaml#/$defs/P1BrowserGetStateOutput
       - $ref: ./add_script.yaml#/$defs/P1BrowserAddScriptOutput
       - $ref: ./update_script.yaml#/$defs/P1BrowserUpdateScriptOutput
       - $ref: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsOutput
