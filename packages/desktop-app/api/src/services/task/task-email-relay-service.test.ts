@@ -2221,6 +2221,11 @@ describe('TaskEmailRelayService', () => {
       | RequestInit
       | undefined;
     expect(firstFetchOptions?.signal).toBeInstanceOf(AbortSignal);
+
+    now += 61_000;
+    const afterExpiry = await service.listInboundMessages(trigger, ['msg-list-cache-1']);
+    expect(afterExpiry).toHaveLength(0);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('keeps the Gmail poll result warm after a slow Gmail read completes', async () => {
