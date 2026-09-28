@@ -3038,7 +3038,8 @@ async function dispatchMouseWheel(tabId, params) {
         type: 'mouseMoved',
         ...coords,
       });
-      await sendDebuggerCommand(tabId, 'Input.dispatchMouseWheel', {
+      await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
+        type: 'mouseWheel',
         deltaX,
         deltaY,
         ...coords,

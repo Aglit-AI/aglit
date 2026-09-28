@@ -176,6 +176,41 @@ describe('Chrome extension manifest', () => {
     expect(shouldShow({ type: 'switchTab', tabId: 12 })).toBe(false);
   });
 
+  it('dispatches a targeted wheel through the CDP mouse event method', async () => {
+    const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
+    const start = background.indexOf('async function dispatchMouseWheel');
+    const end = background.indexOf('async function dispatchKeyEvent', start);
+    const wheelSource = background.slice(start, end);
+    const commands = [];
+    const dispatchMouseWheel = Function(
+      'withTabDebuggerActionLock',
+      'withDebugger',
+      'sendDebuggerCommand',
+      'resolveViewportCenter',
+      `${wheelSource}; return dispatchMouseWheel;`
+    )(
+      async (_tabId, action) => action(),
+      async (_tabId, action) => action(),
+      async (tabId, method, params) => commands.push({ tabId, method, params }),
+      async () => ({ x: 0, y: 0 })
+    );
+
+    await dispatchMouseWheel(42, { x: 320, y: 540, deltaX: 600, deltaY: 0 });
+
+    expect(commands).toEqual([
+      {
+        tabId: 42,
+        method: 'Input.dispatchMouseEvent',
+        params: { type: 'mouseMoved', x: 320, y: 540 },
+      },
+      {
+        tabId: 42,
+        method: 'Input.dispatchMouseEvent',
+        params: { type: 'mouseWheel', deltaX: 600, deltaY: 0, x: 320, y: 540 },
+      },
+    ]);
+  });
+
   it('keeps mutation and suppression metadata across both native host bridges', () => {
     const hostPaths = [
       path.join(extensionRoot, 'chrome-native-host.js'),
