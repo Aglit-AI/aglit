@@ -46,6 +46,31 @@ describe('TaskAdmissionBanner', () => {
     expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
   });
 
+  it('shows a retry wait when an earlier run failed', () => {
+    const { useQuery } = jest.requireMock('@tanstack/react-query');
+    useQuery.mockReturnValueOnce({
+      isLoading: false,
+      data: {
+        task: { status: 'active' },
+        durableState: { status: 'waiting' },
+        retryingAfterFailure: true,
+        activeTasks: [],
+      },
+    });
+
+    render(
+      <TaskAdmissionBanner
+        taskId="retry-task"
+        sessionId="session-id"
+        agentId="employee-agent"
+        executionStatus="queued"
+      />
+    );
+
+    expect(screen.getByText('Waiting to retry task')).toBeInTheDocument();
+    expect(screen.queryByText('This task has not started yet.')).not.toBeInTheDocument();
+  });
+
   it('keeps admission details behind the Review action', () => {
     render(
       <TaskAdmissionBanner
@@ -57,13 +82,13 @@ describe('TaskAdmissionBanner', () => {
     );
 
     expect(screen.getByText('Waiting for an employee task slot')).toBeInTheDocument();
-    expect(screen.queryByText('This task has not started yet.')).not.toBeInTheDocument();
+    expect(screen.getByText('This task has not started yet.')).toBeInTheDocument();
     expect(screen.queryByText('Currently working on')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
 
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('This task has not started yet.')).toBeInTheDocument();
+    expect(screen.getAllByText('This task has not started yet.')).toHaveLength(2);
     expect(screen.getByText('Currently working on')).toBeInTheDocument();
     expect(screen.getByText('Existing employee work')).toBeInTheDocument();
   });

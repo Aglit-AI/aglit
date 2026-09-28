@@ -99,8 +99,42 @@ describe('resolveTaskAdmissionBannerState', () => {
     ).toBe('Waiting for an employee task slot');
   });
 
+  it('shows a retry wait after a previous run failed', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        executionStatus: 'queued',
+        queued: true,
+        retryingAfterFailure: true,
+      })
+    ).toEqual({
+      visible: true,
+      title: 'Waiting to retry task',
+      description: 'We ran into an issue while running this task. It is waiting to resume.',
+      kind: 'retrying',
+    });
+  });
+
+  it('does not call a later run an unstarted task', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        executionStatus: 'queued',
+        queued: true,
+        hasPreviousRun: true,
+      })
+    ).toEqual({
+      visible: true,
+      title: 'Waiting to start next run',
+      description: 'This run is waiting for an employee runtime.',
+      kind: 'queued',
+    });
+  });
+
   it('shows admission for an AI-initiated queued task', () => {
-    expect(resolveTaskAdmissionBannerState({ ...defaults, executionStatus: 'queued', queued: true })).toEqual({
+    expect(
+      resolveTaskAdmissionBannerState({ ...defaults, executionStatus: 'queued', queued: true })
+    ).toEqual({
       visible: true,
       title: 'Queued for employee runtime admission',
       description: 'This task has not started yet.',

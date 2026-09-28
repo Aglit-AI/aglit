@@ -2,7 +2,7 @@ export type TaskAdmissionBannerState = {
   visible: boolean;
   title: string;
   description?: string;
-  kind?: 'queued' | 'paused';
+  kind?: 'queued' | 'paused' | 'retrying';
 };
 
 const TERMINAL_TASK_STATUSES = new Set([
@@ -27,6 +27,8 @@ export const resolveTaskAdmissionBannerState = ({
   awaitingClarification,
   blockedForCapacity,
   blockedForResource,
+  retryingAfterFailure,
+  hasPreviousRun,
   pauseReason,
   pausedBy,
 }: {
@@ -38,6 +40,8 @@ export const resolveTaskAdmissionBannerState = ({
   awaitingClarification: boolean;
   blockedForCapacity: boolean;
   blockedForResource: boolean;
+  retryingAfterFailure?: boolean;
+  hasPreviousRun?: boolean;
   pauseReason?: string | null;
   pausedBy?: string | null;
 }): TaskAdmissionBannerState => {
@@ -84,6 +88,22 @@ export const resolveTaskAdmissionBannerState = ({
   if (paused || normalizedStatus === 'paused') return { visible: false, title: '' };
   if (!queued) {
     return { visible: false, title: '' };
+  }
+  if (retryingAfterFailure) {
+    return {
+      visible: true,
+      title: 'Waiting to retry task',
+      description: 'We ran into an issue while running this task. It is waiting to resume.',
+      kind: 'retrying',
+    };
+  }
+  if (hasPreviousRun && !blockedForCapacity && !blockedForResource) {
+    return {
+      visible: true,
+      title: 'Waiting to start next run',
+      description: 'This run is waiting for an employee runtime.',
+      kind: 'queued',
+    };
   }
   return {
     visible: true,
