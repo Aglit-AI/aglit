@@ -14,7 +14,7 @@ export const getRoleToolActions = (role: OrgRole, toolId: string): string[] | nu
   const pack = role === 'manager' ? MANAGER_TOOL_ACTIONS : IC_TOOL_ACTIONS;
   const normalized = toolId.trim().toLowerCase();
   if (normalized === 'p1_custom' || normalized.startsWith('custom_')) {
-    return [];
+    return null;
   }
   if (pack[normalized] || pack[toolId]) {
     return pack[normalized] ?? pack[toolId] ?? null;

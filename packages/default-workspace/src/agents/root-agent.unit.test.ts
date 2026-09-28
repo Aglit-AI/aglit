@@ -17,8 +17,10 @@ test('Root agent prompt does not introduce itself as Lucas', () => {
 
 test('Root agent prompt creates tasks for research and debug work', () => {
   assert.match(systemPrompt, /Keep `createTask` false only for super-simple chats/i);
-  assert.match(systemPrompt, /Set it true for genuinely new trackable work/i);
+  assert.match(systemPrompt, /Set it true for genuinely new manager-owned work/i);
   assert.match(systemPrompt, /including research, debugging, investigation, diagnosis/i);
+  assert.match(systemPrompt, /reviewing and consolidating delegated results/i);
+  assert.match(systemPrompt, /only delegates the entire request/i);
   assert.doesNotMatch(systemPrompt, /Keep `createTask` false for ordinary chats, questions/i);
 });
 
@@ -217,9 +219,10 @@ test('Background agents request clarification instead of pretending a blocker is
   assert.match(systemPrompt, /keep the todo unresolved, add diagnosis\/recovery todos/i);
 });
 
-test('Root configuration prefers native image tools and excludes retired custom tools', () => {
+test('Root configuration retains native image guidance and Google custom tools', () => {
   assert.match(systemPrompt, /supported provider-native image tools/i);
-  assert.doesNotMatch(systemPrompt, /custom_web_|p1_custom/);
+  assert.ok(ROOT_AGENT_TOOLS.includes('custom_web_google_sheets'));
+  assert.ok(ROOT_AGENT_TOOLS.includes('custom_web_google_docs'));
 });
 
 test('Root agent prompt scores reversible Google workspace edits below approval threshold', () => {

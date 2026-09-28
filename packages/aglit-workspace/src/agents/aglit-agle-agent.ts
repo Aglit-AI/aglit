@@ -15,8 +15,26 @@ import {
 
 export const AGLIT_BASE_AGENT_ID = 'aglit-agle-agent';
 export const AGLIT_BASE_AGENT_NAME = 'Agle';
-const EMPLOYEE_TOOL_IDS = [...Object.keys(IC_TOOL_ACTIONS), 'p1_passwords'] as ToolId[];
-const MANAGER_TOOL_IDS = [...Object.keys(MANAGER_TOOL_ACTIONS), 'p1_passwords'] as ToolId[];
+const GOOGLE_WORKSPACE_TOOL_IDS: ToolId[] = [
+  'custom_web_gmail',
+  'custom_web_google',
+  'custom_web_google_analytics',
+  'custom_web_google_calendar',
+  'custom_web_google_docs',
+  'custom_web_google_search_console',
+  'custom_web_google_sheets',
+  'custom_web_google_slides',
+];
+const EMPLOYEE_TOOL_IDS = [
+  ...Object.keys(IC_TOOL_ACTIONS),
+  'p1_passwords',
+  ...GOOGLE_WORKSPACE_TOOL_IDS,
+] as ToolId[];
+const MANAGER_TOOL_IDS = [
+  ...Object.keys(MANAGER_TOOL_ACTIONS),
+  'p1_passwords',
+  ...GOOGLE_WORKSPACE_TOOL_IDS,
+] as ToolId[];
 
 const MODEL_PROXY_GUIDANCE =
   '- Route all model inference through the configured Aglit model proxy and its authenticated durable gateway. Never use direct provider APIs, personal provider OAuth, or native-provider fallback to recover a task. If proxy access fails, pause affected retries, repair the existing proxy through authorized recovery, and verify a real proxied response before resuming.';
