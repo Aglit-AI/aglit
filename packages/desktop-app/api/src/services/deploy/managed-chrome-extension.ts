@@ -331,8 +331,9 @@ export const retireManagedChromeExtensionMacPolicy = async (options: {
   policyPath?: string;
 }): Promise<void> => {
   if (process.platform !== 'darwin') return;
-  const policyPath = options.policyPath || getManagedChromeExtensionMacPolicyPath();
-  if (!fs.existsSync(policyPath)) return;
+  const policyPaths = options.policyPath
+    ? [options.policyPath]
+    : [getManagedChromeExtensionMacPolicyPath(), '/Library/Preferences/com.google.Chrome.plist'];
   const script = `
 import plistlib, os, sys, tempfile
 from urllib.parse import urlparse
@@ -354,19 +355,22 @@ try:
 finally:
     if os.path.exists(temporary): os.unlink(temporary)
 `;
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(
-      '/usr/bin/sudo',
-      ['-n', '/usr/bin/python3', '-c', script, policyPath, options.extensionId],
-      { stdio: 'ignore', windowsHide: true }
-    );
-    child.once('error', reject);
-    child.once('exit', code =>
-      code === 0
-        ? resolve()
-        : reject(new Error(`Could not retire legacy Aglit Chrome policy (exit ${code})`))
-    );
-  });
+  for (const policyPath of policyPaths) {
+    if (!fs.existsSync(policyPath)) continue;
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        '/usr/bin/sudo',
+        ['-n', '/usr/bin/python3', '-c', script, policyPath, options.extensionId],
+        { stdio: 'ignore', windowsHide: true }
+      );
+      child.once('error', reject);
+      child.once('exit', code =>
+        code === 0
+          ? resolve()
+          : reject(new Error(`Could not retire legacy Aglit Chrome policy (exit ${code})`))
+      );
+    });
+  }
 };
 
 export const addManagedExtensionOriginToNativeHosts = async (
