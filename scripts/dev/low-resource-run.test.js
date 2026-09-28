@@ -90,3 +90,40 @@ for (const active of ['0', '1']) {
     }
   );
 }
+
+test('does not admit a new job when CPU pressure shrinks capacity below an active second slot', { timeout: 20000 }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-cpu-slots-'));
+  const secondSlot = path.join(dir, `aglit-low-resource-${os.userInfo().uid}-1.lock`);
+  fs.mkdirSync(secondSlot);
+  fs.writeFileSync(path.join(secondSlot, 'owner.json'), JSON.stringify({ pid: process.pid }));
+  const child = spawn(
+    process.execPath,
+    [runner, '--', process.execPath, '-e', "console.log('started')"],
+    {
+      env: {
+        ...process.env,
+        AGLIT_LOW_RESOURCE_SERIALIZE: '1',
+        AGLIT_LOW_RESOURCE_LOCK_ROOT: dir,
+        AGLIT_CPU_IDLE_PERCENT_OVERRIDE: '0',
+        AGLIT_LOW_RESOURCE_CPU_RESERVE_WAIT_MS: '0',
+      },
+    }
+  );
+  t.after(() => {
+    if (child.exitCode === null) child.kill('SIGTERM');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  await new Promise((resolve, reject) => {
+    child.stderr.on('data', chunk => {
+      if (String(chunk).includes('Waiting for finite-work lease')) resolve();
+    });
+    child.once('error', reject);
+    child.once('exit', code => reject(new Error(`Job exited before waiting: ${code}`)));
+  });
+  assert.equal(output, '');
+  fs.rmSync(secondSlot, { recursive: true, force: true });
+  assert.equal((await once(child, 'exit'))[0], 0);
+  assert.match(output, /started/);
+});

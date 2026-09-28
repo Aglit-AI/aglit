@@ -94,25 +94,14 @@ async function acquireFiniteWorkLease() {
       continue;
     }
     let ownerPid = null;
-    for (let slot = 0; slot < capacity.finiteWorkSlots; slot += 1) {
+    let activeSlots = 0;
+    for (let slot = 0; slot < 2; slot += 1) {
       const lockPath = path.join(lockRoot, `${lockPrefix}-${slot}.lock`);
       const ownerPath = path.join(lockPath, 'owner.json');
+      if (!fs.existsSync(lockPath)) continue;
+      let slotOwnerPid = null;
       try {
-        fs.mkdirSync(lockPath);
-        fs.writeFileSync(
-          ownerPath,
-          JSON.stringify({
-            pid: process.pid,
-            startedAt: new Date().toISOString(),
-            command: commandArgs,
-          })
-        );
-        return { lockPath, ownerPath };
-      } catch (error) {
-        if (error?.code !== 'EEXIST') throw error;
-      }
-      try {
-        ownerPid = Number.parseInt(JSON.parse(fs.readFileSync(ownerPath, 'utf8')).pid, 10);
+        slotOwnerPid = Number.parseInt(JSON.parse(fs.readFileSync(ownerPath, 'utf8')).pid, 10);
       } catch {
         // A fresh incomplete lock belongs to the process still writing its metadata.
       }
@@ -122,8 +111,31 @@ async function acquireFiniteWorkLease() {
       } catch {
         continue;
       }
-      if ((!ownerPid && lockAgeMs > 5_000) || (ownerPid && !pidIsAlive(ownerPid))) {
+      if ((!slotOwnerPid && lockAgeMs > 5_000) || (slotOwnerPid && !pidIsAlive(slotOwnerPid))) {
         fs.rmSync(lockPath, { recursive: true, force: true });
+      } else {
+        activeSlots += 1;
+        ownerPid = slotOwnerPid || ownerPid;
+      }
+    }
+    if (activeSlots < capacity.finiteWorkSlots) {
+      for (let slot = 0; slot < capacity.finiteWorkSlots; slot += 1) {
+        const lockPath = path.join(lockRoot, `${lockPrefix}-${slot}.lock`);
+        const ownerPath = path.join(lockPath, 'owner.json');
+        try {
+          fs.mkdirSync(lockPath);
+          fs.writeFileSync(
+            ownerPath,
+            JSON.stringify({
+              pid: process.pid,
+              startedAt: new Date().toISOString(),
+              command: commandArgs,
+            })
+          );
+          return { lockPath, ownerPath };
+        } catch (error) {
+          if (error?.code !== 'EEXIST') throw error;
+        }
       }
     }
     if (!announcedWait) {
