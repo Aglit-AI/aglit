@@ -45,20 +45,17 @@ describe('TasksPage responsive controls', () => {
     expect(tasksPageSource).not.toContain('aria-label="List view"');
   });
 
-  it('keeps user settings inline and uses the header employee filter', () => {
-    expect(tasksPageSource).toContain('aria-label="Task display settings"');
-    expect(tasksPageSource).toContain('<Settings2 className="h-4 w-4"');
-    expect(tasksPageSource).toContain(
-      'const [showOnlyCurrentUserTasks, setShowOnlyCurrentUserTasks]'
-    );
+  it('shows all employee tasks and their system tasks', () => {
+    expect(tasksPageSource).toContain('scopes: taskEmployeeScopes');
+    expect(tasksPageSource).toContain('if (task.isSystemTask) return true');
+    expect(tasksPageSource).not.toContain('matchesTaskEmployee(');
+    expect(tasksPageSource).not.toContain('showOnlyCurrentUserTasks');
     expect(tasksPageSource).toContain('selectTaskEmployeeDevice(deviceId)');
-    expect(tasksPageSource).not.toContain('showOnlySelectedAgentTasks');
-    expect(tasksPageSource).toContain("if (typeof window === 'undefined') return false;");
-    expect(tasksPageSource).toContain('Show only your tasks');
     expect(tasksPageSource).toContain('selectedTaskEmployee?.deviceId');
     expect(tasksPageSource).not.toContain('Show chats without tasks');
-    expect(tasksPageSource).toContain('checked={showOnlyCurrentUserTasks}');
-    expect(tasksPageSource).not.toContain('scopes: universalTaskScopes');
+    expect(tasksPageSource).toContain('<NewTaskFieldLabel>Triggers</NewTaskFieldLabel>');
+    expect(tasksPageSource).toContain("add('Allowed senders', 'allowedFromEmailPatterns')");
+    expect(tasksPageSource).toContain("add('Event type', 'eventType')");
   });
 
   it('keeps Recent Chats available from the Tasks header', () => {
