@@ -86,6 +86,9 @@ for (let index = 0; index < rawPassthroughOptions.length; index += 1) {
 }
 const require = createRequire(import.meta.url);
 const jestBin = require.resolve('jest/bin/jest');
+const hasExplicitWorkerChoice = passthroughOptions.some(
+  value => value === '--runInBand' || value.startsWith('--maxWorkers')
+);
 
 console.log(
   `[focused-jest] project=${selectedName} files=${absoluteTestFiles.length} runnerLimits=config`
@@ -100,6 +103,8 @@ const result = spawnSync(
     jestBin,
     '--config',
     config,
+    ...(hasExplicitWorkerChoice ? [] : ['--runInBand']),
+    '--no-watchman',
     ...passthroughOptions,
     '--runTestsByPath',
     ...absoluteTestFiles,
