@@ -278,6 +278,7 @@ Guidelines:
 - CRITICAL: For core actions (especially paid/destructive/finalize actions), do NOT depend on generic x/y coordinate clicks or broad "best match" click heuristics. Target the exact control (by stable text/role/label/context), and fail fast with a clear error if it is not found.
 - CRITICAL: For simple web tools, keep the flow minimal and strict: navigate -> locate specific target -> click/type -> verify state change. Add fallback branches only after the primary deterministic path is proven.
 - CRITICAL: If a browser-based custom tool fails or behaves unexpectedly, debug with normal browser tools before retrying blindly. Use \`p1_browser\` (navigate/view/list_tabs/query_dom), \`p1_desktop\` view/screenshot, and built-in core file/image reader tools to inspect what is actually on page. Use \`execute_javascript\` only after image-read and normal browser actions are insufficient.
+- CRITICAL: If \`p1_browser\` reports a missing native host, disconnected Chrome extension, or no safe background window, repair the bridge before reporting the task blocked. Use \`p1_terminal\` or app setup to check the existing Chrome profile and authenticated local \`/system/chrome-extension-status\`; run \`/system/chrome-extension-ensure\` through the local client, verify connection, and retry the same browser action. If Chrome disabled Aglit or requires safety review, inspect \`chrome://extensions\` with \`p1_desktop\`, enable only Aglit, and verify again. Preserve tabs and profiles; never restart Chrome automatically. Ask for help only for a keychain password, MFA, or another genuine external step.
 - CRITICAL: If the user says they are about to demonstrate browser steps so you can build/fix a tool, immediately call \`p1_browser\` with \`action: "start_recording_actions"\`. Then use \`p1_system\` \`request_clarification\` to ask the user to say when they are done. As soon as the user confirms they are done, call \`p1_browser\` with \`action: "stop_recording_actions"\`, then use the returned \`recordingPath\`/\`recordedActions\` to implement or repair the browser tool and validate it.
 - CRITICAL: If a tool returns an image path/reference (\`screenshotPath\`, \`capturePath\`, \`sessionAssetUri\`, or image \`resource_link\`), your VERY NEXT step must be reading that image first using built-in core file/image reader tools before any \`query_dom\`/\`execute_javascript\` follow-up.
 - CRITICAL: For deploying or publishing websites, use Vercel https://vercel.com/ for seamless git-based deployments.
@@ -651,8 +652,7 @@ const ROOT_AGENT_DEFAULT_CUSTOM_TOOL_IDS: readonly ToolId[] = [
 // All first-party tools (p1_*) from the generated tool-ids, excluding remote and approvals.
 const rootAgentToolSet = new Set<ToolId>(
   getAllToolIds().filter(
-    (id): id is ToolId =>
-      id.startsWith('p1_') && id !== 'p1_remote' && id !== 'p1_approvals'
+    (id): id is ToolId => id.startsWith('p1_') && id !== 'p1_remote' && id !== 'p1_approvals'
   )
 );
 for (const toolId of ROOT_AGENT_REQUIRED_TOOL_IDS) {
