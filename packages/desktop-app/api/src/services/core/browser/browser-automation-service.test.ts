@@ -144,7 +144,7 @@ describe('BrowserAutomationService live stream presentation', () => {
         format: 'png',
       });
       expect(service.chromeExtensionService.captureScreenshot).toHaveBeenCalledWith(
-        expect.objectContaining({ tabId: 42, allowFocus: false })
+        expect.objectContaining({ tabId: 42, allowFocus: false, format: 'png' })
       );
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
