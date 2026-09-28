@@ -14,6 +14,9 @@ $defs:
       selector:
         type: string
         description: CSS selector for the target editable element. Required for sensitive_text.
+      elementId:
+        type: string
+        description: Editable control ID from get_state. Use instead of selector; tabId is optional.
       tabId:
         oneOf:
           - type: integer
@@ -26,7 +29,6 @@ $defs:
     required:
       - action
       - text
-      - tabId
     additionalProperties: true
   P1BrowserTypeTextOutput:
     type: object

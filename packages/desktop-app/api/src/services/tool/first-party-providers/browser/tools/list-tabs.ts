@@ -124,6 +124,9 @@ export class ListTabsTool extends BaseBrowserTool {
     if (_args?.includeAllWindows !== undefined && typeof _args.includeAllWindows !== 'boolean') {
       throw new Error('includeAllWindows must be a boolean when provided');
     }
+    if (_args?.includePreviews !== undefined && typeof _args.includePreviews !== 'boolean') {
+      throw new Error('includePreviews must be a boolean when provided');
+    }
   }
 
   protected async executeWithBrowser(
@@ -316,13 +319,13 @@ export class ListTabsTool extends BaseBrowserTool {
           },
         };
         return {
-          result: await withTabListingSnapshots(
+          result: args?.includePreviews === true ? await withTabListingSnapshots(
             result,
             filteredExtensionTabs,
             context,
             agentId,
             parsedBrowserWindowId
-          ),
+          ) : result,
           sessionId,
           skipAutomaticCapture: true,
         };
@@ -500,13 +503,13 @@ export class ListTabsTool extends BaseBrowserTool {
         },
       };
       return {
-        result: await withTabListingSnapshots(
+        result: args?.includePreviews === true ? await withTabListingSnapshots(
           result,
           tabs,
           context,
           agentId,
           parsedBrowserWindowId
-        ),
+        ) : result,
         sessionId,
         skipAutomaticCapture: true,
       };

@@ -474,6 +474,54 @@ describe('UserOAuthRouter Google mailbox status', () => {
     global.fetch = originalFetch;
   });
 
+  it('finds a Gmail-scoped session after a same-account narrower sign-in', () => {
+    const router = new UserOAuthRouter({} as any);
+    const storage = OAuthStorageHelper.createEmptyStorage();
+    const googleUser = {
+      id: 'google_demo',
+      email: 'allen@aglit.ai',
+      provider: 'google',
+    };
+    storage.userSessions = {
+      gmail: {
+        user: googleUser,
+        tokens: {
+          accessToken: 'gmail-token',
+          refreshToken: 'gmail-refresh-token',
+          scopes: [
+            'https://www.googleapis.com/auth/gmail.readonly',
+            'https://www.googleapis.com/auth/gmail.send',
+          ],
+        },
+        session: { isActive: false, lastActivity: '2026-04-18T00:00:00.000Z' },
+      },
+      drive: {
+        user: { ...googleUser },
+        tokens: {
+          accessToken: 'drive-token',
+          refreshToken: 'drive-refresh-token',
+          scopes: ['https://www.googleapis.com/auth/drive'],
+        },
+        session: { isActive: true, lastActivity: '2026-04-19T00:00:00.000Z' },
+      },
+    } as any;
+
+    const session = (router as any).getMostRecentGoogleSession(storage, [
+      'https://www.googleapis.com/auth/gmail.readonly',
+      'https://www.googleapis.com/auth/gmail.send',
+    ]);
+
+    expect(session?.tokens.accessToken).toBe('gmail-token');
+
+    storage.userSessions.drive.user.email = 'other@example.com';
+    expect(
+      (router as any).getMostRecentGoogleSession(storage, [
+        'https://www.googleapis.com/auth/gmail.readonly',
+        'https://www.googleapis.com/auth/gmail.send',
+      ])
+    ).toBeNull();
+  });
+
   it('returns disconnected status when no active Google session exists', async () => {
     const router = new UserOAuthRouter({} as any);
     (router as any).unifiedStorage = OAuthStorageHelper.createEmptyStorage();
