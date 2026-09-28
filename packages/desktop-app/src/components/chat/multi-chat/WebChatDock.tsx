@@ -50,6 +50,10 @@ import { WEB_CHAT_DOCK_ROW_CLASS_NAME, WEB_CHAT_DOCK_SCROLL_CLASS_NAME } from '.
 const isGenericAgentName = (value: string): boolean =>
   value.toLowerCase() === 'agent' || value.toLowerCase() === 'assistant';
 
+const MAX_UNVIRTUALIZED_CHATS = 20;
+const RUNTIME_OVERSCAN_PX = 1200;
+const HYDRATION_OVERSCAN_PX = 1600;
+
 export const isMissingMiniChatConversationError = (error: unknown): boolean => {
   const status =
     error && typeof error === 'object' && 'status' in error
@@ -89,6 +93,7 @@ const MiniChat = memo(function MiniChat({
   chat,
   hydrationQueue,
   viewportRootRef,
+  virtualizeRuntime,
   minimized,
   onClose,
   onExpand,
@@ -98,6 +103,7 @@ const MiniChat = memo(function MiniChat({
   chat: MiniChatDescriptor;
   hydrationQueue: IdentityBoundedQueue;
   viewportRootRef: RefObject<HTMLElement | null>;
+  virtualizeRuntime: boolean;
   minimized: boolean;
   onClose: (chat: MiniChatDescriptor) => void;
   onExpand: (chat: MiniChatDescriptor) => void;
@@ -135,8 +141,10 @@ const MiniChat = memo(function MiniChat({
     () => typeof window === 'undefined' || typeof window.IntersectionObserver === 'undefined'
   );
   const [keepRuntimeMountedWhileHidden, setKeepRuntimeMountedWhileHidden] = useState(false);
+  const isRuntimeInRange = !virtualizeRuntime || isRuntimeSurfaceVisible;
+  const isHydrationInRange = !virtualizeRuntime || hasEnteredHydrationRange;
   const participantInventory = useAssignedStreamDevices({
-    enabled: isDocumentVisible && isRuntimeSurfaceVisible && !minimized,
+    enabled: isDocumentVisible && isRuntimeInRange && !minimized,
     sessionId: chat.sessionId,
     agentId: chat.agentId,
     workspaceId: chat.workspaceId,
@@ -185,6 +193,9 @@ const MiniChat = memo(function MiniChat({
     hasCachedTranscript;
 
   useEffect(() => {
+    if (!virtualizeRuntime) {
+      return;
+    }
     if (typeof window.IntersectionObserver === 'undefined') {
       setIsRuntimeSurfaceVisible(true);
       setHasEnteredHydrationRange(true);
@@ -208,9 +219,8 @@ const MiniChat = memo(function MiniChat({
       },
       {
         root: viewportRootRef.current,
-        // Pre-mount only the immediately adjacent card so horizontal scrolling feels instant
-        // without activating every persisted mini chat in the dock.
-        rootMargin: '0px 160px',
+        // Mount several cards ahead so fast horizontal scrolling does not expose an empty shell.
+        rootMargin: `0px ${RUNTIME_OVERSCAN_PX}px`,
         threshold: 0,
       }
     );
@@ -222,7 +232,7 @@ const MiniChat = memo(function MiniChat({
       },
       {
         root: viewportRootRef.current,
-        rootMargin: '0px 400px',
+        rootMargin: `0px ${HYDRATION_OVERSCAN_PX}px`,
         threshold: 0,
       }
     );
@@ -232,7 +242,7 @@ const MiniChat = memo(function MiniChat({
       runtimeObserver.disconnect();
       hydrationObserver.disconnect();
     };
-  }, [viewportRootRef, chat.sessionId, minimized, isDocumentVisible]);
+  }, [viewportRootRef, chat.sessionId, minimized, isDocumentVisible, virtualizeRuntime]);
 
   useEffect(() => {
     if (minimized) {
@@ -240,9 +250,9 @@ const MiniChat = memo(function MiniChat({
       return;
     }
     if (isDocumentVisible) {
-      setKeepRuntimeMountedWhileHidden(isRuntimeSurfaceVisible);
+      setKeepRuntimeMountedWhileHidden(isRuntimeInRange);
     }
-  }, [isDocumentVisible, isRuntimeSurfaceVisible, minimized]);
+  }, [isDocumentVisible, isRuntimeInRange, minimized]);
 
   const attention = useMemo<MiniChatAttention>(() => {
     if (activeSession?.hasPendingApproval === true) {
@@ -277,12 +287,7 @@ const MiniChat = memo(function MiniChat({
     }
     const observerAvailable =
       typeof window !== 'undefined' && typeof window.IntersectionObserver !== 'undefined';
-    if (
-      observerAvailable &&
-      !hasEnteredHydrationRange &&
-      !hasPendingLaunch &&
-      !hasPendingApproval
-    ) {
+    if (observerAvailable && !isHydrationInRange && !hasPendingLaunch && !hasPendingApproval) {
       return;
     }
     // A previously hydrated conversation can predate a newly requested approval. Reconcile the
@@ -371,7 +376,7 @@ const MiniChat = memo(function MiniChat({
     hydrationAttempt,
     isDocumentVisible,
     minimized,
-    hasEnteredHydrationRange,
+    isHydrationInRange,
     hasPendingLaunch,
     hasPendingApproval,
     hasAuthoritativeConversation,
@@ -486,7 +491,7 @@ const MiniChat = memo(function MiniChat({
   const shouldMountRuntimeSurface =
     !minimized &&
     (isDocumentVisible
-      ? isRuntimeSurfaceVisible || hasPendingApproval || isSessionActive
+      ? isRuntimeInRange || hasPendingApproval || isSessionActive
       : keepRuntimeMountedWhileHidden);
   const desktopPreviewParticipants =
     participantInventory.participants.length > 0
@@ -644,6 +649,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
   const previousMinimizedRef = useRef(
     new Map(chats.map(chat => [chat.sessionId, chat.minimized === true]))
   );
+  const virtualizeRuntime = chats.length > MAX_UNVIRTUALIZED_CHATS;
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -728,6 +734,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
             chat={chat}
             hydrationQueue={hydrationQueue}
             viewportRootRef={scrollContainerRef}
+            virtualizeRuntime={virtualizeRuntime}
             minimized={chat.minimized === true}
             onClose={onClose}
             onExpand={onExpand}
