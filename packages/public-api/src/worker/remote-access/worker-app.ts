@@ -7872,7 +7872,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       hasScopedAccessContext && !user
         ? orderDevicesByHealthAndRecency(enabledDevices)
         : orderDevicesForFallback(enabledDevices);
-    let devicesToTry = orderedDevices;
+    // Keep an unscoped auth request on its initially selected desktop. A failed
+    // desktop must not silently move the session to another employee's device.
+    let devicesToTry = orderedDevices.slice(0, 1);
     const isDevCookie = hasDevOrigins(parseAllowedOrigins(env));
     if (!requestedDeviceId && isVerifyRequest && challengeDeviceId && user?.id) {
       const mappedDeviceId = await loadChallengeDeviceMapping(
