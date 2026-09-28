@@ -1544,20 +1544,26 @@ function sendTabMessage(tabId, message) {
   });
 }
 
-function shouldShowBrowserActionIndicator(messageType) {
+function shouldShowBrowserActionIndicator(message) {
+  const messageType = message?.type;
   if (typeof messageType !== 'string' || messageType.trim().length === 0) {
     return false;
   }
   switch (messageType) {
     case 'executeScript':
+      return message?.controlIndicatorMutation === true;
+    case 'structuredDomAction':
+      return message?.action === 'type' || message?.action === 'click';
+    case 'sendDebuggerCommand':
+      return /^(Input\.dispatch|Input\.insertText|Page\.navigate$|DOM\.(set|remove|focus|scrollIntoViewIfNeeded))/.test(
+        message?.method || ''
+      );
     case 'setFileInputFiles':
     case 'navigateTab':
-    case 'switchTab':
     case 'dispatchMouseClick':
     case 'dispatchMouseWheel':
     case 'insertText':
     case 'dispatchKeyEvent':
-    case 'sendDebuggerCommand':
       return true;
     default:
       return false;
@@ -1678,8 +1684,7 @@ async function resetBrowserActionIndicators(exceptTabId = null) {
 }
 
 async function withBrowserActionIndicator(message, handler) {
-  const type = typeof message?.type === 'string' ? message.type : '';
-  if (!shouldShowBrowserActionIndicator(type)) {
+  if (!shouldShowBrowserActionIndicator(message)) {
     return await handler();
   }
   if (shouldSuppressBrowserActionIndicator(message)) {
@@ -1699,7 +1704,6 @@ async function withBrowserActionIndicator(message, handler) {
     return await handler();
   } finally {
     await sendBrowserActionIndicator(tabId, 'stop').catch(() => undefined);
-    state.indicatorTabIds.delete(tabId);
   }
 }
 

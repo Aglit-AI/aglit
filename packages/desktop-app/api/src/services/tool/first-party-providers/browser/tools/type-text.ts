@@ -195,6 +195,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
     });
     const jsResult = await this.browserService.executeJavaScript(options.windowId, script, {
       tabId: options.tabId,
+      controlIndicatorMutation: true,
     });
     if (!jsResult.success) {
       return {

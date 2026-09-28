@@ -110,6 +110,7 @@ export class BrowserSelectOptionTool extends BaseBrowserTool {
     })()`;
     const executed = await this.browserService.executeJavaScript(resolvedWindowId, script, {
       tabId,
+      controlIndicatorMutation: true,
     });
     const payload = executed.returnValue as
       | { ok?: boolean; error?: string; value?: string; selectedLabel?: string }

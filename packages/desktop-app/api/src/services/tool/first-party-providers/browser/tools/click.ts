@@ -266,6 +266,7 @@ export class BrowserClickTool extends BaseBrowserTool {
     });
     const jsResult = await this.browserService.executeJavaScript(options.windowId, script, {
       tabId: options.tabId,
+      controlIndicatorMutation: options.activate,
     });
     if (!jsResult.success) {
       return {

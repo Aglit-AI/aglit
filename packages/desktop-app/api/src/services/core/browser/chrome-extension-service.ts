@@ -1824,6 +1824,7 @@ export class ChromeExtensionService {
     options?: {
       tabId?: number;
       timeoutMs?: number;
+      controlIndicatorMutation?: boolean;
     } & ExtensionAvailabilityOptions &
       ExtensionControllerMetadataOptions
   ): Promise<ExtensionExecuteResult> {
@@ -1851,6 +1852,7 @@ export class ChromeExtensionService {
         type: 'executeScript',
         code,
         ...controllerMetadata,
+        ...(options?.controlIndicatorMutation === true ? { controlIndicatorMutation: true } : {}),
         ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
         timeoutMs,
       };

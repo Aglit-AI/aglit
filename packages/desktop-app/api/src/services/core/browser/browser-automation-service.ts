@@ -1463,7 +1463,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     windowId: string,
     code: string,
     tabId?: number,
-    timeoutMs?: number
+    timeoutMs?: number,
+    controlIndicatorMutation = false
   ): Promise<BrowserProviderJavaScriptResult | null> {
     if (!(await this.shouldUseChromeExtension(windowId))) {
       return null;
@@ -1569,6 +1570,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           this.withExtensionAvailability({
             tabId: targetTabId,
             ...(typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) ? { timeoutMs } : {}),
+            ...(controlIndicatorMutation ? { controlIndicatorMutation: true } : {}),
             ...controllerMetadata,
           })
         )
@@ -1627,13 +1629,20 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     windowId: string,
     code: string,
     tabId?: number,
-    timeoutMs?: number
+    timeoutMs?: number,
+    controlIndicatorMutation = false
   ): Promise<BrowserProviderJavaScriptResult | null> {
     const extensionBrowserType = this.getExtensionBrowserTypeForTarget(windowId);
     if (extensionBrowserType === 'safari') {
       return this.executeJavaScriptViaSafariExtension(windowId, code, tabId);
     }
-    return this.tryExecuteViaChromeExtension(windowId, code, tabId, timeoutMs);
+    return this.tryExecuteViaChromeExtension(
+      windowId,
+      code,
+      tabId,
+      timeoutMs,
+      controlIndicatorMutation
+    );
   }
 
   private trackDesktopSession(
@@ -4170,7 +4179,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       trimmedWindowId,
       code,
       options?.tabId,
-      options?.timeoutMs
+      options?.timeoutMs,
+      options?.controlIndicatorMutation === true
     );
     if (extensionResult) {
       if (extensionResult.success) {
@@ -4969,6 +4979,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           this.withExtensionAvailability({
             ...controllerMetadata,
             tabId,
+            controlIndicatorMutation: true,
           })
         );
         if (typeof resolvedTabId !== 'number') {
