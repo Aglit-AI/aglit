@@ -7701,7 +7701,13 @@ describe('TaskSchedulerService chat task session routing', () => {
     const service = createService() as any;
     service.leaseOwnerId = 'test-owner';
     const task = { id: 'task-user-resume', name: 'User follow-up', status: 'paused' };
-    const run = { id: 'run-user-resume', taskId: task.id, sessionId: 'chat-user-resume', state: 'paused', updatedAt: Date.now() };
+    const run = {
+      id: 'run-user-resume',
+      taskId: task.id,
+      sessionId: 'chat-user-resume',
+      state: 'paused',
+      updatedAt: Date.now(),
+    };
     service.durableRuntime = {
       getActiveBySessionId: jest.fn(async () => null),
       list: jest.fn(async () => [run]),
@@ -7710,10 +7716,16 @@ describe('TaskSchedulerService chat task session routing', () => {
     service.taskService.getTask.mockResolvedValue(task);
     service.resumeTaskRun = jest.fn(async () => ({ ...run, state: 'queued' }));
     await expect(service.resumePausedTaskRunForSession(run.sessionId)).resolves.toEqual({
-      taskId: task.id, runId: run.id, ownerId: 'test-owner',
+      taskId: task.id,
+      runId: run.id,
+      ownerId: 'test-owner',
     });
     expect(service.resumeTaskRun).toHaveBeenCalledWith(task, run.id, { deferTick: true });
-    expect(service.durableRuntime.claim).toHaveBeenCalledWith(run.id, 'test-owner', expect.any(Number));
+    expect(service.durableRuntime.claim).toHaveBeenCalledWith(
+      run.id,
+      'test-owner',
+      expect.any(Number)
+    );
   });
 
   it('retains the same scheduler lease when a direct reply races its queued launch', async () => {
@@ -8442,6 +8454,37 @@ describe('TaskSchedulerService chat task session routing', () => {
       { type: 'handoff', action: 'respond_to_user' },
       new Date()
     );
+  });
+
+  it('keeps an email-triggered task active after a successful reply handoff', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-email-handoff',
+      name: 'Handle Miki email',
+      trigger: [{ type: 'email', provider: 'gmail', mailbox: 'allen@aglit.ai' }],
+    } as any;
+    const run = {
+      id: 'run-email-handoff',
+      taskId: task.id,
+      status: 'running',
+      startedAt: new Date().toISOString(),
+    } as any;
+
+    await (service as any).recordUserHandoffRunningTaskRun(
+      task,
+      run,
+      { type: 'handoff', action: 'respond_to_user' },
+      new Date()
+    );
+
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ status: 'succeeded' })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: null,
+      status: 'active',
+    });
   });
 
   it('reconciles a timed-out chat node when its live provider later hands off canonically', async () => {
