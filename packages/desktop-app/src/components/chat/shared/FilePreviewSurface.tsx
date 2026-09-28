@@ -10,10 +10,10 @@ import { memo, useEffect, useState } from 'react';
 
 import { FileTextContent } from './FileTextPreview';
 import {
+  type SpreadsheetPreview,
   parseArchivePreview,
   parseDelimitedPreview,
   parseXlsxPreview,
-  type SpreadsheetPreview,
 } from './spreadsheetPreview';
 
 export type FilePreviewKind =
@@ -54,7 +54,12 @@ export function inferPreviewKind(filePath?: string, mimeType?: string): FilePrev
     return 'pdf';
   }
 
-  if (/\.(xlsx|xlsm|csv|tsv)$/i.test(lowerPath) || lowerMime.includes('spreadsheet') || lowerMime.includes('excel') || lowerMime.includes('text/csv')) {
+  if (
+    /\.(xlsx|xlsm|csv|tsv)$/i.test(lowerPath) ||
+    lowerMime.includes('spreadsheet') ||
+    lowerMime.includes('excel') ||
+    lowerMime.includes('text/csv')
+  ) {
     return 'spreadsheet';
   }
 
@@ -115,7 +120,9 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
   const [textPreviewState, setTextPreviewState] = useState<'idle' | 'loading' | 'ready' | 'error'>(
     'idle'
   );
-  const [filePreviewState, setFilePreviewState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [filePreviewState, setFilePreviewState] = useState<'idle' | 'loading' | 'ready' | 'error'>(
+    'idle'
+  );
   const [filePreviewError, setFilePreviewError] = useState('');
   const [spreadsheet, setSpreadsheet] = useState<SpreadsheetPreview | null>(null);
   const [archiveEntries, setArchiveEntries] = useState<string[]>([]);
@@ -169,7 +176,9 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
       setFilePreviewState('idle');
       setSpreadsheet(null);
       setArchiveEntries([]);
-      return () => { active = false; };
+      return () => {
+        active = false;
+      };
     }
     setFilePreviewState('loading');
     setFilePreviewError('');
@@ -181,7 +190,8 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
       try {
         if (/\.(csv|tsv)$/.test(extension)) {
           const source = await fetchTextWithSignedHeaders(sourceUrl);
-          if (active) setSpreadsheet(parseDelimitedPreview(source, extension.endsWith('.tsv') ? '\t' : ','));
+          if (active)
+            setSpreadsheet(parseDelimitedPreview(source, extension.endsWith('.tsv') ? '\t' : ','));
         } else {
           const buffer = await fetchArrayBufferWithSignedHeaders(sourceUrl);
           if (!active) return;
@@ -191,18 +201,24 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
         if (active) setFilePreviewState('ready');
       } catch (error) {
         if (!active) return;
-        setFilePreviewError(error instanceof Error ? error.message : 'This file could not be previewed.');
+        setFilePreviewError(
+          error instanceof Error ? error.message : 'This file could not be previewed.'
+        );
         setFilePreviewState('error');
       }
     })();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [filePath, kind, sourceUrl]);
 
   const downloadFile = async () => {
     if (!sourceUrl) return;
     try {
       const bytes = await fetchArrayBufferWithSignedHeaders(sourceUrl);
-      const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType || 'application/octet-stream' }));
+      const blobUrl = URL.createObjectURL(
+        new Blob([bytes], { type: mimeType || 'application/octet-stream' })
+      );
       const link = document.createElement('a');
       link.href = blobUrl;
       link.download = filePath?.split('/').at(-1) || 'download';
@@ -258,8 +274,12 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
   }
 
   if (kind === 'markdown' || kind === 'text') {
-    if (textPreviewState === 'loading') return <div className={`${containerClass} p-4 text-sm`}>Loading preview…</div>;
-    if (textPreviewState !== 'ready' || textContent === null) return <div className={`${containerClass} p-4 text-sm`}>This file could not be previewed.</div>;
+    if (textPreviewState === 'loading')
+      return <div className={`${containerClass} p-4 text-sm`}>Loading preview…</div>;
+    if (textPreviewState !== 'ready' || textContent === null)
+      return (
+        <div className={`${containerClass} p-4 text-sm`}>This file could not be previewed.</div>
+      );
     return (
       <div className={className}>
         <FileTextContent content={textContent} heightClassName={maxHeightClassName} />
@@ -273,15 +293,33 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
     return (
       <div className={`${containerClass} flex h-full min-h-0 flex-col`}>
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 px-3 py-2 text-sm">
-          <span className="truncate font-medium">{filePath?.split('/').at(-1) || (kind === 'archive' ? 'Archive' : 'Spreadsheet')}</span>
-          <button type="button" onClick={() => void downloadFile()} className="shrink-0 rounded border border-border px-2 py-1 hover:bg-accent">Download</button>
+          <span className="truncate font-medium">
+            {filePath?.split('/').at(-1) || (kind === 'archive' ? 'Archive' : 'Spreadsheet')}
+          </span>
+          <button
+            type="button"
+            onClick={() => void downloadFile()}
+            className="shrink-0 rounded border border-border px-2 py-1 hover:bg-accent"
+          >
+            Download
+          </button>
         </div>
-        {filePreviewState === 'loading' ? <div className="p-4 text-sm">Loading preview…</div> : null}
-        {filePreviewError ? <div className="p-4 text-sm text-destructive">{filePreviewError}</div> : null}
+        {filePreviewState === 'loading' ? (
+          <div className="p-4 text-sm">Loading preview…</div>
+        ) : null}
+        {filePreviewError ? (
+          <div className="p-4 text-sm text-destructive">{filePreviewError}</div>
+        ) : null}
         {kind === 'archive' && filePreviewState === 'ready' ? (
           <div className="min-h-0 overflow-auto p-3 text-sm">
             <p className="mb-2 text-muted-foreground">{archiveEntries.length} files shown</p>
-            <ul className="space-y-1 font-mono text-xs">{archiveEntries.map(entry => <li key={entry} className="break-all">{entry}</li>)}</ul>
+            <ul className="space-y-1 font-mono text-xs">
+              {archiveEntries.map(entry => (
+                <li key={entry} className="break-all">
+                  {entry}
+                </li>
+              ))}
+            </ul>
           </div>
         ) : null}
         {kind === 'spreadsheet' && filePreviewState === 'ready' && spreadsheet ? (
@@ -289,26 +327,66 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
             {spreadsheet.sheets.length > 1 ? (
               <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-border/70 p-2">
                 {spreadsheet.sheets.map((item, index) => (
-                  <button key={`${item.name}-${index}`} type="button" onClick={() => setActiveSheet(index)} className={`rounded px-2 py-1 text-xs ${index === activeSheet ? 'bg-accent font-semibold' : 'hover:bg-accent/60'}`}>{item.name}</button>
+                  <button
+                    key={`${item.name}-${index}`}
+                    type="button"
+                    onClick={() => setActiveSheet(index)}
+                    className={`rounded px-2 py-1 text-xs ${index === activeSheet ? 'bg-accent font-semibold' : 'hover:bg-accent/60'}`}
+                  >
+                    {item.name}
+                  </button>
                 ))}
               </div>
             ) : null}
             <div className="min-h-0 overflow-auto">
               <table className="min-w-full border-collapse text-left text-xs">
-                <tbody>{sheet?.rows.map((row, rowIndex) => (
-                  <tr key={rowIndex}>
-                    <th scope="row" className="sticky left-0 z-10 border border-border/70 bg-muted px-2 py-1 font-normal text-muted-foreground">{rowIndex + 1}</th>
-                    {Array.from({ length: width }, (_, columnIndex) => <td key={columnIndex} className="min-w-24 max-w-72 truncate border border-border/70 px-2 py-1" title={row[columnIndex] || ''}>{row[columnIndex] || ''}</td>)}
-                  </tr>
-                ))}</tbody>
+                <tbody>
+                  {sheet?.rows.map((row, rowIndex) => (
+                    <tr key={rowIndex}>
+                      <th
+                        scope="row"
+                        className="sticky left-0 z-10 border border-border/70 bg-muted px-2 py-1 font-normal text-muted-foreground"
+                      >
+                        {rowIndex + 1}
+                      </th>
+                      {Array.from({ length: width }, (_, columnIndex) => (
+                        <td
+                          key={columnIndex}
+                          className="min-w-24 max-w-72 truncate border border-border/70 px-2 py-1"
+                          title={row[columnIndex] || ''}
+                        >
+                          {row[columnIndex] || ''}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
               </table>
             </div>
-            {spreadsheet.truncated ? <p className="shrink-0 border-t border-border/70 px-3 py-2 text-xs text-muted-foreground">Showing the first 100 rows, 30 columns, and 3 sheets. Download for the full file.</p> : null}
+            {spreadsheet.truncated ? (
+              <p className="shrink-0 border-t border-border/70 px-3 py-2 text-xs text-muted-foreground">
+                Showing the first 100 rows, 30 columns, and 3 sheets. Download for the full file.
+              </p>
+            ) : null}
           </>
         ) : null}
       </div>
     );
   }
 
-  return <div className={`${containerClass} flex h-full flex-col items-start justify-center gap-3 p-4 text-sm`}><p>Preview is not available for this file type.</p><button type="button" onClick={() => void downloadFile()} className="rounded border border-border px-3 py-1.5 hover:bg-accent">Download file</button>{filePreviewError ? <p className="text-destructive">{filePreviewError}</p> : null}</div>;
+  return (
+    <div
+      className={`${containerClass} flex h-full flex-col items-start justify-center gap-3 p-4 text-sm`}
+    >
+      <p>Preview is not available for this file type.</p>
+      <button
+        type="button"
+        onClick={() => void downloadFile()}
+        className="rounded border border-border px-3 py-1.5 hover:bg-accent"
+      >
+        Download file
+      </button>
+      {filePreviewError ? <p className="text-destructive">{filePreviewError}</p> : null}
+    </div>
+  );
 });
