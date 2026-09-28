@@ -222,7 +222,7 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
   };
 };
 
-const readPersistedChats = (): MiniChatDescriptor[] => {
+export const readPersistedChats = (): MiniChatDescriptor[] => {
   if (typeof window === 'undefined') {
     return [];
   }
@@ -231,10 +231,7 @@ const readPersistedChats = (): MiniChatDescriptor[] => {
     if (!Array.isArray(value)) {
       return [];
     }
-    return value
-      .map(normalizeChat)
-      .filter((chat): chat is MiniChatDescriptor => Boolean(chat))
-      .map(chat => ({ ...chat, minimized: true }));
+    return value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat));
   } catch {
     return [];
   }
