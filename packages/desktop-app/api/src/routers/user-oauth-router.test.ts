@@ -202,7 +202,7 @@ describe('UserOAuthRouter.getGoogleAccessTokenForScopes', () => {
 
   it('falls back to a same-account inactive Gmail-scoped refresh session', async () => {
     const requiredScopes = [
-      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.readonly',
       'https://www.googleapis.com/auth/gmail.send',
     ];
     let unifiedStorage: UnifiedOAuthStorage = OAuthStorageHelper.createEmptyStorage();
@@ -281,7 +281,7 @@ describe('UserOAuthRouter.getGoogleAccessTokenForScopes', () => {
 
   it('does not use inactive scoped Google sessions from another account', async () => {
     const requiredScopes = [
-      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.readonly',
       'https://www.googleapis.com/auth/gmail.send',
     ];
     let unifiedStorage: UnifiedOAuthStorage = OAuthStorageHelper.createEmptyStorage();
@@ -366,19 +366,32 @@ describe('UserOAuthRouter Google auth defaults', () => {
     );
   });
 
-  it('requests workspace scopes by default when no explicit Google scopes are provided', () => {
+  it('requests only identity scopes by default for Google sign-in', () => {
     const router = new UserOAuthRouter({} as any);
 
     const requestedScopes = (router as any).resolveRequestedGoogleScopes(undefined);
     const authUrl = (router as any).buildGoogleOAuthUrl('state-123', requestedScopes);
     const parsed = new URL(authUrl);
-    const scopeParam = parsed.searchParams.get('scope') || '';
-    const scopes = scopeParam.split(/\s+/).filter(Boolean);
+    const scopes = (parsed.searchParams.get('scope') || '').split(/\s+/).filter(Boolean);
 
-    expect(scopes).toContain('openid');
-    expect(scopes).toContain('https://www.googleapis.com/auth/gmail.modify');
-    expect(scopes).toContain('https://www.googleapis.com/auth/gmail.send');
-    expect(scopes).toContain('https://www.googleapis.com/auth/drive');
+    expect(scopes).toEqual([
+      'openid',
+      'https://www.googleapis.com/auth/userinfo.profile',
+      'https://www.googleapis.com/auth/userinfo.email',
+    ]);
+  });
+
+  it('retains feature scopes when a Workspace action requests them', () => {
+    const router = new UserOAuthRouter({} as any);
+    const requestedScopes = (router as any).withGoogleIdentityScopesForOAuth(
+      (router as any).resolveRequestedGoogleScopes('https://www.googleapis.com/auth/spreadsheets')
+    );
+    const authUrl = (router as any).buildGoogleOAuthUrl('state-123', requestedScopes);
+    const scopes = (new URL(authUrl).searchParams.get('scope') || '').split(/\s+/).filter(Boolean);
+
+    expect(scopes).toContain('https://www.googleapis.com/auth/spreadsheets');
+    expect(scopes).not.toContain('https://www.googleapis.com/auth/drive');
+    expect(scopes).not.toContain('https://www.googleapis.com/auth/gmail.readonly');
   });
 
   it('marks monitored mailbox OAuth as using the Gmail server credential source', () => {
@@ -388,7 +401,7 @@ describe('UserOAuthRouter Google auth defaults', () => {
       'openid',
       'https://www.googleapis.com/auth/userinfo.profile',
       'https://www.googleapis.com/auth/userinfo.email',
-      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.readonly',
       'https://www.googleapis.com/auth/gmail.send',
     ]);
 
@@ -406,7 +419,7 @@ describe('UserOAuthRouter Google auth defaults', () => {
 
     const scopes = (router as any).withGoogleIdentityScopesForOAuth(
       (router as any).resolveRequestedGoogleScopes(
-        'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send'
+        'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send'
       )
     );
 
@@ -415,7 +428,7 @@ describe('UserOAuthRouter Google auth defaults', () => {
         'openid',
         'https://www.googleapis.com/auth/userinfo.profile',
         'https://www.googleapis.com/auth/userinfo.email',
-        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.readonly',
         'https://www.googleapis.com/auth/gmail.send',
       ])
     );
@@ -462,12 +475,12 @@ describe('UserOAuthRouter Google mailbox status', () => {
       connected: false,
       ready: false,
       requiredScopes: expect.arrayContaining([
-        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.readonly',
         'https://www.googleapis.com/auth/gmail.send',
       ]),
       grantedScopes: [],
       missingScopes: expect.arrayContaining([
-        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.readonly',
         'https://www.googleapis.com/auth/gmail.send',
       ]),
     });
@@ -494,7 +507,7 @@ describe('UserOAuthRouter Google mailbox status', () => {
           tokenType: 'Bearer',
           expiresAt: '2099-04-19T00:00:00.000Z',
           scopes: [
-            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.readonly',
             'https://www.googleapis.com/auth/gmail.send',
           ],
         },
@@ -510,7 +523,7 @@ describe('UserOAuthRouter Google mailbox status', () => {
       ok: true,
       json: async () => ({
         scope:
-          'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send',
+          'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send',
       }),
     }) as any;
 
@@ -526,11 +539,11 @@ describe('UserOAuthRouter Google mailbox status', () => {
         ready: true,
         email: 'allen@aglit.ai',
         grantedScopes: [
-          'https://www.googleapis.com/auth/gmail.modify',
+          'https://www.googleapis.com/auth/gmail.readonly',
           'https://www.googleapis.com/auth/gmail.send',
         ],
         requiredScopes: [
-          'https://www.googleapis.com/auth/gmail.modify',
+          'https://www.googleapis.com/auth/gmail.readonly',
           'https://www.googleapis.com/auth/gmail.send',
         ],
         missingScopes: [],
@@ -548,7 +561,7 @@ describe('UserOAuthRouter.getGoogleAccessTokensForScopes', () => {
 
   it('returns every registered Gmail OAuth mailbox that satisfies the requested scopes', async () => {
     const requiredScopes = [
-      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.readonly',
       'https://www.googleapis.com/auth/gmail.send',
     ];
     const unifiedStorage: UnifiedOAuthStorage = {

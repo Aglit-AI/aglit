@@ -1565,7 +1565,7 @@ describe('TaskEmailRelayService', () => {
         ok: true,
         accessToken: 'ya29.poll',
         scopes: [
-          'https://www.googleapis.com/auth/gmail.modify',
+          'https://www.googleapis.com/auth/gmail.readonly',
           'https://www.googleapis.com/auth/gmail.send',
         ],
       });
@@ -1610,7 +1610,7 @@ describe('TaskEmailRelayService', () => {
     );
 
     expect(scopedTokenSpy).toHaveBeenCalledWith(expect.anything(), [
-      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.readonly',
       'https://www.googleapis.com/auth/gmail.send',
     ]);
     expect(inbound).toEqual([
@@ -1633,8 +1633,8 @@ describe('TaskEmailRelayService', () => {
         ok: false,
         reason: 'google_scope_missing',
         message:
-          'Google token is missing required scopes: https://www.googleapis.com/auth/gmail.modify, https://www.googleapis.com/auth/gmail.send',
-        tokenScopes: ['https://www.googleapis.com/auth/gmail.modify'],
+          'Google token is missing required scopes: https://www.googleapis.com/auth/gmail.readonly, https://www.googleapis.com/auth/gmail.send',
+        tokenScopes: ['https://www.googleapis.com/auth/gmail.readonly'],
       });
     global.fetch = jest.fn() as unknown as typeof fetch;
 
@@ -1647,11 +1647,11 @@ describe('TaskEmailRelayService', () => {
         []
       )
     ).rejects.toThrow(
-      'Google token is missing required scopes: https://www.googleapis.com/auth/gmail.modify, https://www.googleapis.com/auth/gmail.send'
+      'Google token is missing required scopes: https://www.googleapis.com/auth/gmail.readonly, https://www.googleapis.com/auth/gmail.send'
     );
 
     expect(scopedTokenSpy).toHaveBeenCalledWith(expect.anything(), [
-      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.readonly',
       'https://www.googleapis.com/auth/gmail.send',
     ]);
     expect(global.fetch).not.toHaveBeenCalled();
@@ -1663,7 +1663,7 @@ describe('TaskEmailRelayService', () => {
       ok: true,
       accessToken: 'ya29.poll',
       scopes: [
-        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.readonly',
         'https://www.googleapis.com/auth/gmail.send',
       ],
     });
@@ -1753,7 +1753,7 @@ describe('TaskEmailRelayService', () => {
       ok: true,
       accessToken: 'ya29.test',
       scopes: [
-        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.readonly',
         'https://www.googleapis.com/auth/gmail.send',
       ],
     });
@@ -1831,7 +1831,7 @@ describe('TaskEmailRelayService', () => {
       ok: true,
       accessToken: 'ya29.poll',
       scopes: [
-        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.readonly',
         'https://www.googleapis.com/auth/gmail.send',
       ],
     });
@@ -1913,7 +1913,7 @@ describe('TaskEmailRelayService', () => {
         {
           accessToken: 'ya29.miki',
           scopes: [
-            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.readonly',
             'https://www.googleapis.com/auth/gmail.send',
           ],
           email: 'miki@aglit.ai',
@@ -1984,7 +1984,7 @@ describe('TaskEmailRelayService', () => {
         {
           accessToken: 'ya29.miki',
           scopes: [
-            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.readonly',
             'https://www.googleapis.com/auth/gmail.send',
           ],
           email: 'miki@aglit.ai',
@@ -2055,7 +2055,7 @@ describe('TaskEmailRelayService', () => {
       ok: true,
       accessToken: 'ya29.poll',
       scopes: [
-        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.readonly',
         'https://www.googleapis.com/auth/gmail.send',
       ],
     });
@@ -2145,7 +2145,7 @@ describe('TaskEmailRelayService', () => {
         {
           accessToken: 'ya29.cached',
           scopes: [
-            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.readonly',
             'https://www.googleapis.com/auth/gmail.send',
           ],
           email: 'allen@aglit.ai',
@@ -2244,7 +2244,7 @@ describe('TaskEmailRelayService', () => {
         {
           accessToken: 'ya29.slow-cache',
           scopes: [
-            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.readonly',
             'https://www.googleapis.com/auth/gmail.send',
           ],
           email: 'allen@aglit.ai',
@@ -2319,7 +2319,7 @@ describe('TaskEmailRelayService', () => {
         {
           accessToken: 'ya29.history',
           scopes: [
-            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.readonly',
             'https://www.googleapis.com/auth/gmail.send',
           ],
           email: 'allen@aglit.ai',
@@ -2415,7 +2415,7 @@ describe('TaskEmailRelayService', () => {
         {
           accessToken: 'ya29.bounded-poll',
           scopes: [
-            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.readonly',
             'https://www.googleapis.com/auth/gmail.send',
           ],
           email: 'allen@aglit.ai',
@@ -2476,7 +2476,7 @@ describe('TaskEmailRelayService', () => {
         {
           accessToken: 'ya29.mailbox-a',
           scopes: [
-            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.readonly',
             'https://www.googleapis.com/auth/gmail.send',
           ],
           email: 'allen@aglit.ai',
@@ -2485,7 +2485,7 @@ describe('TaskEmailRelayService', () => {
         {
           accessToken: 'ya29.mailbox-b',
           scopes: [
-            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.readonly',
             'https://www.googleapis.com/auth/gmail.send',
           ],
           email: 'allen@aglit.ai',
@@ -2649,7 +2649,7 @@ describe('TaskEmailRelayService', () => {
       ok: true,
       accessToken: 'ya29.cached',
       scopes: [
-        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.readonly',
         'https://www.googleapis.com/auth/gmail.send',
       ],
     });
@@ -2659,7 +2659,7 @@ describe('TaskEmailRelayService', () => {
         {
           accessToken: 'ya29.cached',
           scopes: [
-            'https://www.googleapis.com/auth/gmail.modify',
+            'https://www.googleapis.com/auth/gmail.readonly',
             'https://www.googleapis.com/auth/gmail.send',
           ],
           email: 'allen@aglit.ai',
