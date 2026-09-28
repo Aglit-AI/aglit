@@ -619,6 +619,57 @@ describe('UserOAuthRouter.getGoogleAccessTokensForScopes', () => {
     global.fetch = originalFetch;
   });
 
+  it('accepts gmail.modify for a readonly mailbox poll', async () => {
+    const grantedScopes = [
+      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.send',
+    ];
+    const storage = OAuthStorageHelper.addSession(OAuthStorageHelper.createEmptyStorage(), {
+      sessionId: 'managed-mailbox',
+      user: {
+        id: 'managed-mailbox',
+        userId: 'managed-mailbox',
+        email: 'allen@aglit.ai',
+        firstName: 'Demo',
+        lastName: 'Aglit',
+        provider: 'google',
+        providerId: 'managed-mailbox',
+      },
+      tokens: {
+        accessToken: 'managed-token',
+        refreshToken: 'managed-refresh',
+        tokenType: 'Bearer',
+        expiresAt: '2099-04-19T00:00:00.000Z',
+        scopes: grantedScopes,
+        scopeKey: 'gsuite',
+      },
+      session: {
+        createdAt: '2026-04-19T00:00:00.000Z',
+        lastActivity: '2026-04-19T08:00:00.000Z',
+        expiresAt: '2099-04-20T00:00:00.000Z',
+        isActive: true,
+      },
+    });
+    const storageManager = {
+      get: jest.fn().mockResolvedValue(storage),
+      put: jest.fn().mockResolvedValue(undefined),
+    } as any;
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ scope: grantedScopes.join(' ') }),
+    }) as any;
+
+    const result = await UserOAuthRouter.getGoogleAccessTokensForScopes(storageManager, [
+      'https://www.googleapis.com/auth/gmail.readonly',
+      'https://www.googleapis.com/auth/gmail.send',
+    ]);
+
+    expect(result).toEqual({
+      ok: true,
+      tokens: [expect.objectContaining({ email: 'allen@aglit.ai' })],
+    });
+  });
+
   it('returns both connected accounts after signing into the second one', async () => {
     const requiredScopes = [
       'https://www.googleapis.com/auth/gmail.readonly',
