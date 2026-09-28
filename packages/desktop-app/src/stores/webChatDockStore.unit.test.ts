@@ -234,7 +234,7 @@ describe('web chat dock persistence', () => {
     expect(useWebChatDockStore.getState().chats[0].participants).toEqual(participants);
   });
 
-  it('opens delegated tasks on attention and reopens them after later events', () => {
+  it('keeps minimized attention in the dock until explicitly opened', () => {
     const store = useWebChatDockStore.getState();
     store.openChat(chat('already-open', 'device-a', 'workspace-a'));
     store.openAttentionChat(
@@ -250,7 +250,7 @@ describe('web chat dock persistence', () => {
     ).toBe(false);
     expect(
       useWebChatDockStore.getState().chats.find(item => item.sessionId === 'delegated')?.minimized
-    ).toBe(false);
+    ).toBe(true);
     store.updateChat('delegated', { minimized: true });
     store.openChat(chat('delegated', 'device-b', 'workspace-a'));
     store.openAttentionChat(
@@ -260,7 +260,9 @@ describe('web chat dock persistence', () => {
         occurredAt: Date.now() + 1,
       }
     );
-    expect(useWebChatDockStore.getState().chats.every(item => item.minimized === false)).toBe(true);
+    expect(
+      useWebChatDockStore.getState().chats.find(item => item.sessionId === 'delegated')?.minimized
+    ).toBe(true);
   });
 
   it('persists minimized mini chats so a refresh restores the bar state', () => {
