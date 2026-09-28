@@ -307,7 +307,7 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
-  it('marks ended stream thumbnails as closed while keeping the card clickable', async () => {
+  it('shows shared audit and termination controls on ended non-desktop thumbnails', async () => {
     const endedStream = { ...buildMeridianStream(), status: 'ended' as const };
     mockLiveStreamState = {
       streams: {
@@ -317,22 +317,34 @@ describe('CollapsedStreamPreview', () => {
       },
     };
     const onExpand = jest.fn();
+    const onOpenAudit = jest.fn();
     const { container, getByTestId, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
       streamId: 'meridian-stream',
       onExpand,
+      onOpenAudit,
     });
 
-    expect(getByTestId('closed-stream-label').textContent).toBe('Closed');
-    expect(getByTestId('closed-stream-label').className).toContain('text-slate-200/45');
-    expect(getByTestId('closed-stream-label').className).toContain('left-2 top-2');
+    const auditButton = getByTestId('open-stream-audit');
+    const terminatedIcon = getByTestId('terminated-stream-icon');
+    expect(auditButton.tagName).toBe('BUTTON');
+    expect(auditButton.getAttribute('aria-label')).toBe('Open stream audit');
+    expect(auditButton.querySelector('svg')).not.toBeNull();
+    expect(terminatedIcon.getAttribute('title')).toBe('Live stream has been terminated');
+    expect(terminatedIcon.querySelector('svg')).not.toBeNull();
+    expect(auditButton.parentElement?.children[1]).toBe(terminatedIcon);
+    expect(container.textContent).not.toContain('Closed');
+
+    auditButton.click();
+    expect(onOpenAudit).toHaveBeenCalledTimes(1);
+    expect(onExpand).not.toHaveBeenCalled();
     (container.querySelector('.stream-preview-card') as HTMLElement).click();
     expect(onExpand).toHaveBeenCalledTimes(1);
     await cleanup();
   });
 
-  it('shows a pause badge with a termination tooltip for ended desktop thumbnails', async () => {
-    const endedStream = { ...buildMeridianStream(), status: 'ended' as const };
+  it('shows the same controls on ended desktop thumbnails', async () => {
+    const endedStream = { ...buildDesktopStream(), status: 'ended' as const };
     mockLiveStreamState = {
       streams: { 'session-1': { 'desktop-stream': endedStream } },
     };
@@ -344,15 +356,12 @@ describe('CollapsedStreamPreview', () => {
       onExpand,
     });
 
-    const badge = getByTestId('terminated-desktop-stream-icon');
-    expect(badge.getAttribute('title')).toBe('Live stream has been terminated');
-    expect(badge.getAttribute('aria-label')).toBe('Live stream has been terminated');
-    expect(badge.className).toContain('stream-preview-label');
-    expect(badge.className).toContain('left-1 top-1.5');
-    expect(badge.querySelector('svg')).not.toBeNull();
-    expect(container.querySelector('[data-testid="closed-stream-label"]')).toBeNull();
-    (container.querySelector('.stream-preview-card') as HTMLElement).click();
+    expect(getByTestId('terminated-stream-icon').getAttribute('aria-label')).toBe(
+      'Live stream has been terminated'
+    );
+    getByTestId('open-stream-audit').click();
     expect(onExpand).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="closed-stream-label"]')).toBeNull();
     await cleanup();
   });
 

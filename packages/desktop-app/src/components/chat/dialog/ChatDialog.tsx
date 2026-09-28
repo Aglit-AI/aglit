@@ -7265,6 +7265,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                           : undefined
                       }
                       onExpand={() => handleCollapsedPreviewExpand(previewSessionId, stream)}
+                      onOpenAudit={() => setActivityDialogStream(stream)}
                     />
                   );
                 })}
@@ -7848,9 +7849,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [clearStickyApproval, dismissApproval, setShowAvatarApprovalDialog]);
 
   const shouldRenderTerminalDialog = Boolean(terminalDialogOpen && !isTerminalVisibleInPublicPane);
-  const expandedDialogStream = canRenderInLiveStreamSurface(activityDialogStream)
-    ? activityDialogStream
-    : null;
+  const expandedDialogStream =
+    activityDialogStream &&
+    (activityDialogStream.status === 'ended' ||
+      activityDialogStream.status === 'error' ||
+      canRenderInLiveStreamSurface(activityDialogStream))
+      ? activityDialogStream
+      : null;
   const shouldRenderExpandedStreamDialog = expandedDialogStream !== null;
   const expandedStreamParticipant = sharedParticipants.find(
     participant => participant.sessionId === expandedDialogStream?.sessionId

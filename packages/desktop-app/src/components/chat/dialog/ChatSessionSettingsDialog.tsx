@@ -526,6 +526,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                     deviceId={deviceId}
                     allowLiveWebRtcPreview={false}
                     onExpand={() => onOpenAuditStream?.(stream)}
+                    onOpenAudit={() => onOpenAuditStream?.(stream)}
                   />
                 ))}
               </div>

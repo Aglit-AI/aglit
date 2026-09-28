@@ -12,7 +12,7 @@ import {
 } from 'react';
 
 import { type TerminalFrame, type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { Files, Loader2, MonitorSmartphone, Pause } from 'lucide-react';
+import { Files, Loader2, MonitorSmartphone, Pause, Search } from 'lucide-react';
 
 import {
   type SessionStreamMap,
@@ -50,6 +50,7 @@ interface CollapsedStreamPreviewProps {
   streamId: string;
   stream?: NonNullable<SessionStreamMap[string]> | null;
   onExpand: () => void;
+  onOpenAudit?: () => void;
   displayName?: string | null;
   emphasized?: boolean;
   selected?: boolean;
@@ -66,10 +67,14 @@ interface CollapsedStreamPreviewProps {
 function StreamPreviewInteractiveCard({
   children,
   onExpand,
+  onOpenAudit,
+  closed,
   selected,
 }: {
   children: ReactNode;
   onExpand: () => void;
+  onOpenAudit?: () => void;
+  closed?: boolean;
   selected: boolean;
 }) {
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -101,6 +106,31 @@ function StreamPreviewInteractiveCard({
       className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
     >
       {children}
+      {closed ? (
+        <div className="absolute left-1 top-1.5 z-20 flex items-center gap-1">
+          <button
+            type="button"
+            data-testid="open-stream-audit"
+            className="stream-preview-label pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-md shadow-sm transition-colors hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+            title="Open stream audit"
+            aria-label="Open stream audit"
+            onClick={event => {
+              event.stopPropagation();
+              (onOpenAudit ?? onExpand)();
+            }}
+          >
+            <Search className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <span
+            data-testid="terminated-stream-icon"
+            className="pointer-events-none stream-preview-label inline-flex h-6 items-center rounded-md shadow-sm"
+            title="Live stream has been terminated"
+            aria-label="Live stream has been terminated"
+          >
+            <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -135,6 +165,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   streamId,
   stream,
   onExpand,
+  onOpenAudit,
   displayName,
   emphasized = false,
   selected = false,
@@ -373,7 +404,12 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   if (useLivePreviewSurface && displayEntry) {
     return (
-      <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
+      <StreamPreviewInteractiveCard
+        onExpand={onExpand}
+        onOpenAudit={onOpenAudit}
+        closed={isClosedPreview}
+        selected={selected}
+      >
         <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           {isDesktopPreviewStream ? (
             <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
@@ -425,7 +461,12 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }
 
   return (
-    <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
+    <StreamPreviewInteractiveCard
+      onExpand={onExpand}
+      onOpenAudit={onOpenAudit}
+      closed={isClosedPreview}
+      selected={selected}
+    >
       <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
         {isDesktopPreviewStream ? (
           <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
@@ -478,23 +519,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         ) : (
           <CollapsedFrameLoadingState />
         )}
-        {isClosedPreview && isDesktopPreviewStream ? (
-          <span
-            data-testid="terminated-desktop-stream-icon"
-            className="stream-preview-label pointer-events-auto absolute left-1 top-1.5 z-20 inline-flex h-6 items-center rounded-md shadow-sm"
-            title="Live stream has been terminated"
-            aria-label="Live stream has been terminated"
-          >
-            <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-          </span>
-        ) : isClosedPreview ? (
-          <div
-            data-testid="closed-stream-label"
-            className="pointer-events-none absolute left-2 top-2 z-20 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-200/45"
-          >
-            Closed
-          </div>
-        ) : null}
       </div>
     </StreamPreviewInteractiveCard>
   );
