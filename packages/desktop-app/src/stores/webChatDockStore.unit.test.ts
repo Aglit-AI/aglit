@@ -5,6 +5,7 @@ import {
   type MiniChatDescriptor,
   filterDockChatsForEmployee,
   filterUniversalDockChats,
+  readPersistedChats,
   resolveMiniChatTitle,
   useWebChatDockStore,
   viewedUpdateScopeKey,
@@ -280,6 +281,18 @@ describe('web chat dock persistence', () => {
     expect(
       useWebChatDockStore.getState().chats.find(item => item.sessionId === 'delegated')?.minimized
     ).toBe(true);
+  });
+
+  it('restores saved open or minimized state after refresh', () => {
+    const open = chat('session-open-on-refresh', 'device-agle', 'workspace-1');
+    const minimized = chat('session-min-on-refresh', 'device-agle', 'workspace-1');
+    useWebChatDockStore.getState().openChats([open, minimized]);
+    useWebChatDockStore.getState().updateChat(minimized.sessionId, { minimized: true });
+
+    expect(readPersistedChats()).toEqual([
+      expect.objectContaining({ sessionId: open.sessionId, minimized: false }),
+      expect.objectContaining({ sessionId: minimized.sessionId, minimized: true }),
+    ]);
   });
 
   it('persists minimized mini chats so a refresh restores the bar state', () => {
