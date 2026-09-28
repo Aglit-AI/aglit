@@ -217,6 +217,7 @@ const PUBLIC_API_PACKAGE_ROOT = path.resolve(__dirname, '..', '..');
 // `--var` arguments exposes them through the OS process table.
 const SECRET_VARS = [
   'AGLIT_EMAIL_LOGIN_SIGNING_KEY',
+  'SESSION_HMAC_SECRET',
   'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY',
   'GOOGLE_CLIENT_SECRET',
   'GOOGLE_LOGIN_CLIENT_SECRET',
