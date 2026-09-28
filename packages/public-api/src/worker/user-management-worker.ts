@@ -6,6 +6,7 @@
  */
 
 import { buildFcmData } from './fcm-notification-data';
+import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 import { isManagedDeviceViewerAuthorized } from './remote-access/managed-device-viewer-access';
 
@@ -1191,7 +1192,7 @@ async function sendAPNsNotification(
   const url = `https://${host}/3/device/${deviceToken}`;
 
   try {
-    const jwt = await generateAPNsJWT(env);
+    const jwt = await getCachedAPNsProviderToken(env, () => generateAPNsJWT(env));
 
     const response = await fetch(url, {
       method: 'POST',
