@@ -21,6 +21,7 @@ import {
   selectBrowserProvider,
 } from './browser-provider-interface';
 import { ChromeExtensionService } from './chrome-extension-service';
+import { getBrowserAppIcon } from './browser-app-icons';
 import { DesktopAutomationBrowserProvider } from './desktop-automation-browser-provider';
 import { SafariExtensionBridgeService } from './safari-extension-bridge-service';
 import {
@@ -637,7 +638,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         this.extensionAppIconCache = null;
       }
     }
-    const fallbackAppIcon = this.extensionAppIconCache ?? undefined;
+    const fallbackAppIcon = this.extensionAppIconCache || getBrowserAppIcon(browserType);
 
     return {
       appId,

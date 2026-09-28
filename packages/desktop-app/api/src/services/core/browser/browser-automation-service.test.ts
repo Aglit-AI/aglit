@@ -339,7 +339,7 @@ describe('BrowserAutomationService live stream presentation', () => {
     service.toSessionAssetUri = jest
       .fn()
       .mockImplementation((hostPath: string) => `/session-assets/${path.basename(hostPath)}`);
-    service.resolveStandardBrowserSiteMetadata = jest.fn().mockResolvedValue({
+    service.probeExtensionPagePresentation = jest.fn().mockResolvedValue({
       siteName: 'ChatGPT',
       faviconUrl: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fchatgpt.com',
     });
@@ -353,7 +353,7 @@ describe('BrowserAutomationService live stream presentation', () => {
 
     await service.captureExtensionLiveFrameNow('session-1', 'agent-1', '17', 'click');
 
-    expect(service.chromeExtensionService.executeJavaScript).not.toHaveBeenCalled();
+    expect(service.probeExtensionPagePresentation).toHaveBeenCalledWith(2001);
     expect(service.chromeExtensionService.getPageInfo).toHaveBeenCalledTimes(1);
     expect(service.getPageInfo).not.toHaveBeenCalled();
     expect(publishEvent).toHaveBeenCalledWith(
