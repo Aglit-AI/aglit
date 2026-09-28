@@ -381,6 +381,18 @@ describe('UserOAuthRouter Google auth defaults', () => {
     expect(scopes).toContain('https://www.googleapis.com/auth/drive');
   });
 
+  it('opens the account chooser when connecting another Google account', () => {
+    const router = new UserOAuthRouter({} as any);
+    const chooser = new URL((router as any).buildGoogleOAuthUrl('state-123'));
+    const selected = new URL(
+      (router as any).buildGoogleOAuthUrl('state-123', undefined, 'team@example.com')
+    );
+
+    expect(chooser.searchParams.get('prompt')).toBe('select_account consent');
+    expect(selected.searchParams.get('login_hint')).toBe('team@example.com');
+    expect(selected.searchParams.get('prompt')).toBe('consent');
+  });
+
   it('marks monitored mailbox OAuth as using the Gmail server credential source', () => {
     process.env.GOOGLE_GMAIL_SEND_CLIENT_ID = 'gmail-client';
 
@@ -616,8 +628,19 @@ describe('UserOAuthRouter.getGoogleAccessTokensForScopes', () => {
         activeSessionCount: 1,
       },
     };
+    const firstAccount = unifiedStorage.userSessions['google-demo'];
+    const secondAccount = unifiedStorage.userSessions['google-team'];
+    const connectedStorage = OAuthStorageHelper.addSession(
+      OAuthStorageHelper.addSession(OAuthStorageHelper.createEmptyStorage(), {
+        ...firstAccount,
+        session: { ...firstAccount.session, isActive: true },
+      }),
+      secondAccount
+    );
+    expect(connectedStorage.userSessions['google-demo'].tokens.refreshToken).toBe('refresh-demo');
+    expect(connectedStorage.userSessions['google-demo'].session.isActive).toBe(false);
     const storageManager = {
-      get: jest.fn().mockResolvedValue(unifiedStorage),
+      get: jest.fn().mockResolvedValue(connectedStorage),
       put: jest.fn().mockResolvedValue(undefined),
     } as any;
     global.fetch = jest.fn().mockResolvedValue({

@@ -637,7 +637,7 @@ export class UserOAuthRouter {
       scope: normalizedScopes.join(' '),
       state,
       access_type: 'offline',
-      prompt: 'consent',
+      prompt: preferredEmail ? 'consent' : 'select_account consent',
       include_granted_scopes: googleClientConfig.includeGrantedScopes ? 'true' : 'false',
     });
 
