@@ -13,6 +13,10 @@ export type PendingRemoteNewChatLaunch = {
   createdAt: number;
 };
 
+export const getRetryableLaunchDraft = (
+  launch: Pick<PendingRemoteNewChatLaunch, 'dispatchState' | 'message'> | null
+): string => (launch?.dispatchState === 'retryable' ? launch.message : '');
+
 type RemoteNewChatLaunchState = {
   pendingBySessionId: Record<string, PendingRemoteNewChatLaunch>;
   setPendingLaunch: (launch: PendingRemoteNewChatLaunch) => void;

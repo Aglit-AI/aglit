@@ -21,7 +21,10 @@ import { useChatViewedUpdate } from '../../../hooks/useChatViewedUpdate';
 import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useAgentStore } from '../../../stores/agentStore';
-import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
+import {
+  getRetryableLaunchDraft,
+  useRemoteNewChatLaunchStore,
+} from '../../../stores/remoteNewChatLaunchStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import {
   deriveSessionActivityState,
@@ -588,7 +591,7 @@ const MiniChat = memo(function MiniChat({
             autoLaunch={
               pendingLaunch?.dispatchState === 'retryable' && Boolean(pendingLaunch.message.trim())
             }
-            initialMessage={pendingLaunch?.message ?? ''}
+            initialMessage={getRetryableLaunchDraft(pendingLaunch)}
             initialClientMessageId={pendingLaunch?.clientMessageId ?? null}
             initialAttachments={pendingLaunch?.attachments ?? null}
             onAutoLaunchComplete={() => {
