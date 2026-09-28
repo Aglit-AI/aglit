@@ -19,6 +19,30 @@ import 'reflect-metadata';
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 
 describe('AgentManagementService custom-tool fallback hints', () => {
+  it('rejects a private Sheets image insertion before approval', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const result = await service.validateCustomToolInvocationBeforeApproval(
+      {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_google_sheets',
+        payload: { action: 'insert_image_in_cell', body: { imagePath: '/tmp/proof.png' } },
+      },
+      {
+        findTool: jest.fn().mockResolvedValue({
+          id: 'custom_web_google_sheets',
+          providerType: 'local',
+          inputSchema: {},
+        }),
+      }
+    );
+    expect(result?.isError).toBe(true);
+    const content = result?.content?.[0];
+    const error = JSON.parse(content?.type === 'text' ? content.text : '{}');
+    expect(error.error).toContain('import_workbook');
+    expect(error.invalidParameter).toBe('body.allowAnyoneWithLink');
+  });
+
   it('returns p1_browser fallback metadata when custom tool reference is invalid', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;

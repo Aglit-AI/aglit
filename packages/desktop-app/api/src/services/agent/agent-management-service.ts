@@ -7790,6 +7790,23 @@ export class AgentManagementService {
         : {};
     const payloadAction =
       typeof payload.action === 'string' ? payload.action.trim().toLowerCase() : undefined;
+    if (
+      customToolName === 'custom_web_google_sheets' &&
+      (payloadAction === 'insert_image' || payloadAction === 'insert_image_in_cell') &&
+      (!payload.body ||
+        typeof payload.body !== 'object' ||
+        Array.isArray(payload.body) ||
+        (payload.body as Record<string, unknown>).allowAnyoneWithLink !== true)
+    ) {
+      return this.buildToolValidationErrorResult({
+        code: 'SCHEMA_VALIDATION_FAILED',
+        error:
+          'This action makes the image anyone-readable. For private proof, embed images in an .xlsx and call import_workbook. Set allowAnyoneWithLink=true only if public access is authorized.',
+        invalidParameter: 'body.allowAnyoneWithLink',
+        providedParameters: Object.keys(payload),
+        toolId: resolvedCustomToolReference.id,
+      });
+    }
     const customInvokeReadOnly = this.resolveAutoExecuteSetting(
       resolvedCustomToolReference.isReadOnly,
       payloadAction
