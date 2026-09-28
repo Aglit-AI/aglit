@@ -106,7 +106,9 @@ function resolveNativeMessageTimeoutMs(message) {
     case 'status':
       return 2000;
     case 'captureScreenshot':
-      return 4500;
+      return requestedTimeoutMs !== null
+        ? clampNativeMessageTimeout(requestedTimeoutMs + 1000)
+        : 8000;
     case 'executeScript':
     case 'evalRuntime':
       if (requestedTimeoutMs !== null) {

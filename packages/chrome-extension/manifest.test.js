@@ -22,6 +22,22 @@ describe('Chrome extension manifest', () => {
     expect(manifest.version.length).toBeGreaterThan(0);
   });
 
+  it('keeps screenshot forwarding alive for the requested capture budget', () => {
+    const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
+    const start = background.indexOf('function clampNativeMessageTimeout');
+    const end = background.indexOf('function postNativeMessage', start);
+    const resolveNativeMessageTimeoutMs = Function(
+      'NATIVE_MESSAGE_TIMEOUT_DEFAULT_MS',
+      'NATIVE_MESSAGE_TIMEOUT_MAX_MS',
+      `${background.slice(start, end)}; return resolveNativeMessageTimeoutMs;`
+    )(8000, 120000);
+
+    expect(resolveNativeMessageTimeoutMs({ type: 'captureScreenshot', timeoutMs: 10000 })).toBe(
+      11000
+    );
+    expect(resolveNativeMessageTimeoutMs({ type: 'captureScreenshot' })).toBe(8000);
+  });
+
   it('confirms native host readiness before treating a port as connected', () => {
     const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
     const nativeHost = fs.readFileSync(path.join(extensionRoot, 'chrome-native-host.js'), 'utf8');
