@@ -70,12 +70,14 @@ function StreamPreviewInteractiveCard({
   onExpand,
   onOpenAudit,
   closed,
+  showAuditAction = true,
   selected,
 }: {
   children: ReactNode;
   onExpand: () => void;
   onOpenAudit?: () => void;
   closed?: boolean;
+  showAuditAction?: boolean;
   selected: boolean;
 }) {
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -109,22 +111,24 @@ function StreamPreviewInteractiveCard({
       {children}
       {closed ? (
         <div className="absolute left-1 top-1.5 z-20 flex items-center gap-1">
-          <button
-            type="button"
-            data-testid="open-stream-audit"
-            className="stream-preview-label pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-md shadow-sm transition-colors hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
-            title="Open stream audit"
-            aria-label="Open stream audit"
-            onClick={event => {
-              event.stopPropagation();
-              (onOpenAudit ?? onExpand)();
-            }}
-          >
-            <Search className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          {showAuditAction ? (
+            <button
+              type="button"
+              data-testid="open-stream-audit"
+              className="pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-200/45 transition-colors hover:bg-slate-950/70 hover:text-slate-100 focus-visible:bg-slate-950/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+              title="Open stream audit"
+              aria-label="Open stream audit"
+              onClick={event => {
+                event.stopPropagation();
+                (onOpenAudit ?? onExpand)();
+              }}
+            >
+              <Search className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
           <span
             data-testid="terminated-stream-icon"
-            className="pointer-events-none stream-preview-label inline-flex h-6 items-center rounded-md shadow-sm"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-200/40 transition-colors hover:bg-slate-950/70 hover:text-slate-100"
             title="Live stream has been terminated"
             aria-label="Live stream has been terminated"
           >
@@ -336,7 +340,26 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }, [displayTerminalFramePath, remoteScopeAuthReady]);
 
   const displayEntry = liveEntry ?? previewEntry;
-  const isClosedPreview = displayEntry?.status === 'ended' || displayEntry?.status === 'error';
+  const rawClosedPreview = displayEntry?.status === 'ended' || displayEntry?.status === 'error';
+  // Brief status reversals during hydration should not flash the controls on and off.
+  const [closedPreviewKey, setClosedPreviewKey] = useState<string | null>(
+    rawClosedPreview ? stableCacheKey : null
+  );
+  useEffect(() => {
+    if (rawClosedPreview) {
+      setClosedPreviewKey(stableCacheKey);
+      return;
+    }
+    if (closedPreviewKey !== stableCacheKey) {
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      setClosedPreviewKey(current => (current === stableCacheKey ? null : current));
+    }, 3000);
+    return () => window.clearTimeout(timeout);
+  }, [closedPreviewKey, rawClosedPreview, stableCacheKey]);
+  const isClosedPreview = rawClosedPreview || closedPreviewKey === stableCacheKey;
+  const showAuditAction = Boolean(displayEntry && !isTerminalStream(displayEntry));
   const previewDisplayName = previewImageSrc
     ? normalizeCollapsedPreviewDisplayName(displayName)
     : getCollapsedPreviewDisplayName(displayEntry, displayName);
@@ -424,6 +447,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           onExpand={onExpand}
           onOpenAudit={openAudit}
           closed={isClosedPreview}
+          showAuditAction={showAuditAction}
           selected={selected}
         >
           <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
@@ -484,6 +508,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         onExpand={onExpand}
         onOpenAudit={openAudit}
         closed={isClosedPreview}
+        showAuditAction={showAuditAction}
         selected={selected}
       >
         <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
