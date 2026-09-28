@@ -3283,6 +3283,9 @@ export class RuntimeGenerationSupervisor {
         AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT: bundledPackageResourcesRoot,
         AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
         AGLIT_RUNTIME_SUPERVISOR_PORT: String(this.stableRemotePort),
+        AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT: String(
+          this.options.stableMainPort || this.stableRemotePort
+        ),
         AGLIT_SDK_TRANSPORT: 'http',
         AGLIT_SDK_HTTP_BASE_URL: `http://127.0.0.1:${this.stableRemotePort}`,
         PYTHONDONTWRITEBYTECODE: process.env.PYTHONDONTWRITEBYTECODE || '1',
