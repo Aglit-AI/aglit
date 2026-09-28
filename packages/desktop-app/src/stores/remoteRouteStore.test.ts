@@ -72,6 +72,31 @@ describe('parseRemoteRouteFromWindow', () => {
 });
 
 describe('useRemoteRouteStore', () => {
+  it('keeps audit mode on the same chat and clears it when navigating away', () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/employees/device-1/chats/session-1?agentId=agent-1&audit=1&loginToken=secret'
+    );
+    useRemoteRouteStore.setState({
+      deviceId: 'device-1',
+      workspaceId: null,
+      view: 'chat',
+      sessionId: 'session-1',
+      mode: 'text',
+      agentId: 'agent-1',
+      sessionInitAgentId: null,
+      remoteSurfaceChatOpen: false,
+    });
+
+    useRemoteRouteStore.getState().replaceRoute({ view: 'chat', sessionId: 'session-1' });
+    expect(window.location.pathname).toBe('/employees/device-1/chats/session-1');
+    expect(window.location.search).toBe('?audit=1');
+
+    useRemoteRouteStore.getState().pushRoute({ view: 'new-chat', sessionId: null });
+    expect(window.location.search).not.toContain('audit=');
+  });
+
   it('keeps global Tasks navigation on the canonical /tasks route', () => {
     window.history.replaceState(null, '', '/home');
     useRemoteRouteStore.setState({
