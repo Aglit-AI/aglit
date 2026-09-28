@@ -67,7 +67,7 @@ describe('TaskAdmissionBanner', () => {
       />
     );
 
-    expect(screen.getByText('Waiting to retry task')).toBeInTheDocument();
+    expect(screen.getByText('Task waiting to continue')).toBeInTheDocument();
     expect(screen.queryByText('This task has not started yet.')).not.toBeInTheDocument();
   });
 

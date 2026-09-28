@@ -30,7 +30,22 @@ describe('resolveTaskAdmissionBannerState', () => {
     ).toEqual({
       visible: true,
       title: 'Task paused',
-      description: 'This task is paused and can continue when an employee runtime is available.',
+      description: 'This task was interrupted. Send a message here to continue.',
+      kind: 'paused',
+    });
+  });
+
+  it('makes an interrupted task with a service reason actionable', () => {
+    expect(
+      resolveTaskAdmissionBannerState({
+        ...defaults,
+        executionStatus: 'interrupted',
+        pauseReason: 'Service error',
+      })
+    ).toEqual({
+      visible: true,
+      title: 'Task paused',
+      description: 'Service error. Send a message here to continue.',
       kind: 'paused',
     });
   });
@@ -109,8 +124,8 @@ describe('resolveTaskAdmissionBannerState', () => {
       })
     ).toEqual({
       visible: true,
-      title: 'Waiting to retry task',
-      description: 'We ran into an issue while running this task. It is waiting to resume.',
+      title: 'Task waiting to continue',
+      description: 'A previous attempt ran into an issue. Send a message here to continue.',
       kind: 'retrying',
     });
   });
@@ -125,10 +140,22 @@ describe('resolveTaskAdmissionBannerState', () => {
       })
     ).toEqual({
       visible: true,
-      title: 'Waiting to start next run',
-      description: 'This run is waiting for an employee runtime.',
-      kind: 'queued',
+      title: 'Task waiting to continue',
+      description: 'This task has already started. Send a message here to continue.',
+      kind: 'continuing',
     });
+  });
+
+  it('never calls an earlier run unstarted when capacity is blocked', () => {
+    const state = resolveTaskAdmissionBannerState({
+      ...defaults,
+      executionStatus: 'queued',
+      queued: true,
+      hasPreviousRun: true,
+      blockedForCapacity: true,
+    });
+    expect(state.title).toBe('Task waiting to continue');
+    expect(state.description).not.toBe('This task has not started yet.');
   });
 
   it('shows admission for an AI-initiated queued task', () => {

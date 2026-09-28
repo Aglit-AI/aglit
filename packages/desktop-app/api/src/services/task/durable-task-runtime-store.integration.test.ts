@@ -123,6 +123,39 @@ afterEach(async () => {
 });
 
 describe('durable task runtime SQLite worker integration', () => {
+  it('finds an older waiting run by session even when a bounded run list omits it', async () => {
+    const backend = await createBackend();
+    await backend.taskRuntime('run.enqueue', {
+      id: 'older-run',
+      taskId: 'older-task',
+      sessionId: 'older-session',
+      triggerKind: 'scenario',
+      triggerKey: 'older-trigger',
+      priority: 1,
+      now: 1_000,
+      availableAt: 1_000,
+    });
+    await backend.taskRuntime('run.enqueue', {
+      id: 'newer-run',
+      taskId: 'newer-task',
+      sessionId: 'newer-session',
+      triggerKind: 'scenario',
+      triggerKey: 'newer-trigger',
+      priority: 1,
+      now: 2_000,
+      availableAt: 2_000,
+    });
+
+    expect(await backend.taskRuntime<RunRow[]>('run.list', { limit: 1 })).toEqual([
+      expect.objectContaining({ id: 'newer-run' }),
+    ]);
+    expect(
+      await backend.taskRuntime<RunRow | null>('run.get-resumable-session', {
+        sessionId: 'older-session',
+      })
+    ).toMatchObject({ id: 'older-run', state: 'waiting' });
+  });
+
   it('pauses only the requested task across queued and owned runs without rewriting completed history', async () => {
     const backend = await createBackend();
     for (const id of ['queued', 'owned', 'finished', 'unrelated']) {

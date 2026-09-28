@@ -4452,22 +4452,15 @@ export class TaskSchedulerService {
         'The task continuation is already owned by another provider or expired lease.'
       );
     }
-    const run = (await this.durableRuntime.list(500))
-      .filter(
-        candidate =>
-          candidate.sessionId === normalizedSessionId &&
-          (candidate.state === 'waiting' ||
-            candidate.state === 'paused' ||
-            candidate.state === 'succeeded' ||
-            candidate.state === 'failed')
-      )
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    // A chat can outlive hundreds of newer task runs. Resolve its durable row
+    // directly instead of scanning a bounded global run list.
+    const run = await this.durableRuntime.getResumableBySessionId(normalizedSessionId);
     if (!run) return null;
     // A completed task may still receive ordinary conversation in its existing chat.
     // Reopening it here makes a clean assistant reply without a task handoff look like
     // a dead task provider, causing recovery to relaunch it on every scheduler tick.
     // Explicit task run/resume continues through resumeTaskRun instead.
-    if (run.state === 'succeeded') return null;
+    if (run.state === 'succeeded' || run.state === 'cancelled') return null;
     const task = await this.taskService.getTask(run.taskId);
     if (!task) return null;
     const resumedRun =
@@ -4477,6 +4470,17 @@ export class TaskSchedulerService {
             deferTick: true,
           });
     if (!resumedRun) return null;
+    if (run.state === 'waiting' && task.status === 'paused') {
+      // A user reply is an explicit continuation. Repair a lagging paused task
+      // projection before maintenance can put its waiting run back on hold.
+      await this.taskService.updateTask(task.id, {
+        status: 'active',
+        nextRunAt: null,
+        waitingReason: null,
+        waitingResourceKey: null,
+        waitingCondition: null,
+      });
+    }
     const admission = reserveAutomaticProviderStart({
       source: 'task-scheduler',
       reservationId: `task-scheduler:${resumedRun.id}:direct-continuation:${randomUUID()}`,

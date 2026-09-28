@@ -276,6 +276,8 @@ if (taskRuntimeRunsSchema && !taskRuntimeRunsSchema.includes("'starting'")) {
 runSqliteStartup(`
   CREATE INDEX IF NOT EXISTS task_runtime_run_active_task
     ON task_runtime_runs(task_id, state, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS task_runtime_run_session
+    ON task_runtime_runs(session_id, enqueued_at DESC, updated_at DESC);
 `);
 
 const taskRuntimeRunColumns = new Set(
@@ -1155,6 +1157,15 @@ function executeTaskRuntime(action, payload) {
         `SELECT * FROM task_runtime_runs
          WHERE session_id = ? AND state IN ('starting', 'running')
          ORDER BY started_at DESC, updated_at DESC LIMIT 1`
+      )
+      .get(String(payload.sessionId));
+  }
+  if (action === 'run.get-resumable-session') {
+    return database
+      .prepare(
+        `SELECT * FROM task_runtime_runs
+         WHERE session_id = ? AND state IN ('waiting', 'paused', 'succeeded', 'failed', 'cancelled')
+         ORDER BY enqueued_at DESC, updated_at DESC LIMIT 1`
       )
       .get(String(payload.sessionId));
   }

@@ -2,7 +2,7 @@ export type TaskAdmissionBannerState = {
   visible: boolean;
   title: string;
   description?: string;
-  kind?: 'queued' | 'paused' | 'retrying';
+  kind?: 'queued' | 'paused' | 'retrying' | 'continuing';
 };
 
 const TERMINAL_TASK_STATUSES = new Set([
@@ -49,12 +49,12 @@ export const resolveTaskAdmissionBannerState = ({
   const normalizedTaskStatus = taskStatus?.trim().toLowerCase();
   const normalizedPauseReason = pauseReason?.trim();
   const normalizedPausedBy = pausedBy?.trim();
-  const basePausedDescription =
-    normalizedPauseReason ||
-    'This task is paused and can continue when an employee runtime is available.';
-  const pausedDescription = normalizedPausedBy
-    ? `Paused by ${normalizedPausedBy}. ${basePausedDescription}`
-    : basePausedDescription;
+  const basePausedDescription = normalizedPauseReason
+    ? /[.!?]$/.test(normalizedPauseReason)
+      ? normalizedPauseReason
+      : `${normalizedPauseReason}.`
+    : 'This task was interrupted.';
+  const pausedDescription = `${normalizedPausedBy ? `Paused by ${normalizedPausedBy}. ` : ''}${basePausedDescription} Send a message here to continue.`;
   if (awaitingClarification) {
     return { visible: false, title: '' };
   }
@@ -92,17 +92,17 @@ export const resolveTaskAdmissionBannerState = ({
   if (retryingAfterFailure) {
     return {
       visible: true,
-      title: 'Waiting to retry task',
-      description: 'We ran into an issue while running this task. It is waiting to resume.',
+      title: 'Task waiting to continue',
+      description: 'A previous attempt ran into an issue. Send a message here to continue.',
       kind: 'retrying',
     };
   }
-  if (hasPreviousRun && !blockedForCapacity && !blockedForResource) {
+  if (hasPreviousRun) {
     return {
       visible: true,
-      title: 'Waiting to start next run',
-      description: 'This run is waiting for an employee runtime.',
-      kind: 'queued',
+      title: 'Task waiting to continue',
+      description: 'This task has already started. Send a message here to continue.',
+      kind: 'continuing',
     };
   }
   return {

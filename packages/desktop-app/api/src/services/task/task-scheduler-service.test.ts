@@ -7685,7 +7685,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     };
     service.durableRuntime = {
       getActiveBySessionId: jest.fn(async () => null),
-      list: jest.fn(async () => [completedRun]),
+      getResumableBySessionId: jest.fn(async () => completedRun),
       claim: jest.fn(async () => resumedRun),
     };
     service.taskService.getTask.mockResolvedValue(task);
@@ -7695,6 +7695,9 @@ describe('TaskSchedulerService chat task session routing', () => {
     await expect(service.resumePausedTaskRunForSession(completedRun.sessionId)).resolves.toBeNull();
     expect(service.resumeTaskRun).not.toHaveBeenCalled();
     expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+    expect(service.durableRuntime.getResumableBySessionId).toHaveBeenCalledWith(
+      completedRun.sessionId
+    );
   });
 
   it('resumes a paused run and claims its lease for a composer follow-up without a banner action', async () => {
@@ -7710,7 +7713,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     };
     service.durableRuntime = {
       getActiveBySessionId: jest.fn(async () => null),
-      list: jest.fn(async () => [run]),
+      getResumableBySessionId: jest.fn(async () => run),
       claim: jest.fn(async () => ({ ...run, state: 'running', ownerId: 'test-owner' })),
     };
     service.taskService.getTask.mockResolvedValue(task);
@@ -7721,11 +7724,47 @@ describe('TaskSchedulerService chat task session routing', () => {
       ownerId: 'test-owner',
     });
     expect(service.resumeTaskRun).toHaveBeenCalledWith(task, run.id, { deferTick: true });
+    expect(service.durableRuntime.getResumableBySessionId).toHaveBeenCalledWith(run.sessionId);
     expect(service.durableRuntime.claim).toHaveBeenCalledWith(
       run.id,
       'test-owner',
       expect.any(Number)
     );
+  });
+
+  it('reactivates a paused task projection when a user replies to its waiting run', async () => {
+    const service = createService() as any;
+    service.leaseOwnerId = 'test-owner';
+    const task = { id: 'task-waiting-reply', name: 'Waiting task', status: 'paused' };
+    const run = {
+      id: 'run-waiting-reply',
+      taskId: task.id,
+      sessionId: 'chat-waiting-reply',
+      state: 'waiting',
+      updatedAt: Date.now(),
+    };
+    service.durableRuntime = {
+      getActiveBySessionId: jest.fn(async () => null),
+      getResumableBySessionId: jest.fn(async () => run),
+      claim: jest.fn(async () => ({ ...run, state: 'starting', ownerId: 'test-owner' })),
+    };
+    service.taskService.getTask.mockResolvedValue(task);
+    service.taskService.updateTask = jest.fn(async () => ({ ...task, status: 'active' }));
+    service.resumeTaskRun = jest.fn();
+
+    await expect(service.resumePausedTaskRunForSession(run.sessionId)).resolves.toEqual({
+      taskId: task.id,
+      runId: run.id,
+      ownerId: 'test-owner',
+    });
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      status: 'active',
+      nextRunAt: null,
+      waitingReason: null,
+      waitingResourceKey: null,
+      waitingCondition: null,
+    });
+    expect(service.resumeTaskRun).not.toHaveBeenCalled();
   });
 
   it('retains the same scheduler lease when a direct reply races its queued launch', async () => {

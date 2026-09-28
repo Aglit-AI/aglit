@@ -451,6 +451,13 @@ export class DurableTaskRuntimeStore {
     return mapRun(row);
   }
 
+  async getResumableBySessionId(sessionId: string): Promise<DurableTaskRun | null> {
+    const row = await this.storage.taskRuntime<RuntimeRunRow | null>('run.get-resumable-session', {
+      sessionId,
+    });
+    return mapRun(row);
+  }
+
   async getActiveByTaskId(taskId: string): Promise<DurableTaskRun | null> {
     const row = await this.storage.taskRuntime<RuntimeRunRow | null>('run.get-active-task', {
       taskId,
