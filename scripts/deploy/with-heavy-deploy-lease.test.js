@@ -41,6 +41,7 @@ test('runs build descendants below interactive process priority', async () => {
   try {
     const result = await run(['--label', 'desktop-managed', '--', process.execPath, probe], {
       AGLIT_DEPLOY_WORK_DIR: root,
+      AGLIT_CPU_IDLE_PERCENT_OVERRIDE: '50',
     });
     assert.equal(result.code, 0, result.output);
     assert.match(result.output, /build-priority-verified/);
@@ -48,6 +49,24 @@ test('runs build descendants below interactive process priority', async () => {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('limits a managed build to one worker when the VM has no idle CPU', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-heavy-cpu-'));
+  const result = await run(
+    [
+      '--label',
+      'desktop-managed',
+      '--',
+      process.execPath,
+      '-e',
+      'if(process.env.GOMAXPROCS!=="1"||process.env.RAYON_NUM_THREADS!=="1")process.exit(9)',
+    ],
+    { AGLIT_DEPLOY_WORK_DIR: root, AGLIT_CPU_IDLE_PERCENT_OVERRIDE: '0' }
+  );
+  assert.equal(result.code, 0, result.output);
+  assert.match(result.output, /CPU idle 0%; build worker cap 1/);
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 test('queues a second heavy deployment until the first releases its lease', async () => {

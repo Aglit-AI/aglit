@@ -1,0 +1,34 @@
+'use strict';
+
+const os = require('node:os');
+const si = require('systeminformation');
+
+function capacityFromIdlePercent(idlePercent, coreCount = os.cpus().length) {
+  const idle = Math.max(0, Math.min(100, Number(idlePercent) || 0));
+  const cores = Math.max(1, Number(coreCount) || 1);
+  const freeCores = (idle / 100) * cores;
+  return {
+    idlePercent: idle,
+    freeCores,
+    // Keep at least 20% idle as the target. On an eight-core VM, one active
+    // finite job with one worker is about 12.5% of total CPU capacity.
+    finiteWorkSlots: idle >= 40 && freeCores >= 3 ? 2 : 1,
+    buildMaxProcs: idle >= 40 && freeCores >= 3 ? 2 : 1,
+  };
+}
+
+async function getCpuWorkCapacity() {
+  const override = process.env.AGLIT_CPU_IDLE_PERCENT_OVERRIDE;
+  if (override !== undefined && override !== '') {
+    return capacityFromIdlePercent(override);
+  }
+  try {
+    const load = await si.currentLoad();
+    return capacityFromIdlePercent(load.currentLoadIdle, load.cpus?.length);
+  } catch {
+    // A failed metric must not block finite work forever.
+    return capacityFromIdlePercent(0);
+  }
+}
+
+module.exports = { capacityFromIdlePercent, getCpuWorkCapacity };

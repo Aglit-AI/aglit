@@ -3,12 +3,12 @@
 const { spawn } = require('child_process');
 const { execFile } = require('child_process');
 const fs = require('fs');
-const crypto = require('crypto');
 const http = require('http');
 const https = require('https');
 const os = require('os');
 const path = require('path');
 const { evaluateMemoryPressure, sampleMemoryPressure } = require('./resource-pressure');
+const { getCpuWorkCapacity } = require('./cpu-work-capacity');
 
 const separatorIndex = process.argv.indexOf('--');
 const commandArgs =
@@ -29,21 +29,6 @@ const alreadyActive = process.env.AGLIT_LOW_RESOURCE_ACTIVE === '1';
 // Lowered priority does not imply a parent owns the finite-work queue.
 const inheritedFiniteWorkLease = process.env.AGLIT_LOW_RESOURCE_LEASE_HELD === '1';
 
-function findWorkspaceRoot(startPath) {
-  let current = path.resolve(startPath);
-  while (true) {
-    if (
-      fs.existsSync(path.join(current, 'pnpm-workspace.yaml')) ||
-      fs.existsSync(path.join(current, '.git'))
-    ) {
-      return current;
-    }
-    const parent = path.dirname(current);
-    if (parent === current) return path.resolve(startPath);
-    current = parent;
-  }
-}
-
 function shouldSerializeCommand(args) {
   if (process.env.AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT === '1') return false;
   if (process.env.AGLIT_LOW_RESOURCE_SERIALIZE === '0') return false;
@@ -58,6 +43,7 @@ function shouldSerializeCommand(args) {
     return false;
   }
   if (/(?:^|[/\\])run-commit-typecheck\.js(?:\s|$)/.test(command)) return true;
+  if (/(?:^|[/\\])git(?:\s+-c\s+\S+|\s+-C\s+\S+)*\s+(?:worktree\s+add|reset\s+--hard|add\s+(?:-u|--all|\.)|gc|repack|clone)(?:\s|$)/.test(command)) return true;
   return /(^|[\s:/])(jest|vitest|mocha|tsc|prettier|eslint|xcodebuild|gradle)(?=[\s:]|$)|(^|[\s:])(build|test|type-check|typecheck|lint|format|deploy)(?=[:\s]|$)/.test(
     command
   );
@@ -73,73 +59,87 @@ function pidIsAlive(pid) {
   }
 }
 
-function sleepSync(delayMs) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
-}
-
-function acquireFiniteWorkLease() {
+async function acquireFiniteWorkLease() {
   if (inheritedFiniteWorkLease || !shouldSerializeCommand(commandArgs)) return null;
 
-  const workspaceRoot = findWorkspaceRoot(process.cwd());
-  const workspaceHash = crypto
-    .createHash('sha256')
-    .update(workspaceRoot)
-    .digest('hex')
-    .slice(0, 16);
+  // The VM's worktrees share one CPU budget. A checkout-relative lock let every
+  // agent run a full test/build at once even though they used the same machine.
   const lockRoot = process.env.AGLIT_LOW_RESOURCE_LOCK_ROOT || os.tmpdir();
-  const lockPath = path.join(lockRoot, `aglit-low-resource-${workspaceHash}.lock`);
-  const ownerPath = path.join(lockPath, 'owner.json');
+  const lockPrefix = `aglit-low-resource-${os.userInfo().uid}`;
   const timeoutMs = Math.max(
     1_000,
-    Number.parseInt(process.env.AGLIT_LOW_RESOURCE_LOCK_TIMEOUT_MS || '1800000', 10)
+    Number.parseInt(process.env.AGLIT_LOW_RESOURCE_LOCK_TIMEOUT_MS || '30000', 10)
+  );
+  const reserveWaitMs = Math.max(
+    0,
+    Number.parseInt(process.env.AGLIT_LOW_RESOURCE_CPU_RESERVE_WAIT_MS || '15000', 10)
   );
   const deadline = Date.now() + timeoutMs;
+  const reserveDeadline = Date.now() + Math.min(timeoutMs, reserveWaitMs);
   let announcedWait = false;
+  let announcedReserve = false;
 
   fs.mkdirSync(lockRoot, { recursive: true });
   while (Date.now() < deadline) {
-    try {
-      fs.mkdirSync(lockPath);
-      fs.writeFileSync(
-        ownerPath,
-        JSON.stringify({
-          pid: process.pid,
-          startedAt: new Date().toISOString(),
-          command: commandArgs,
-        })
-      );
-      return { lockPath, ownerPath };
-    } catch (error) {
-      if (error?.code !== 'EEXIST') throw error;
+    const capacity = await getCpuWorkCapacity();
+    if (capacity.idlePercent < 20 && Date.now() < reserveDeadline) {
+      if (!announcedReserve) {
+        console.error(
+          `[low-resource-run] CPU idle ${capacity.idlePercent.toFixed(0)}% below 20% reserve; ` +
+            'waiting briefly before starting finite work.'
+        );
+        announcedReserve = true;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      continue;
     }
-
     let ownerPid = null;
-    try {
-      ownerPid = Number.parseInt(JSON.parse(fs.readFileSync(ownerPath, 'utf8')).pid, 10);
-    } catch {
-      // The owner may still be writing its metadata. A fresh incomplete lock is not stale.
-    }
-    let lockAgeMs = 0;
-    try {
-      lockAgeMs = Date.now() - fs.statSync(lockPath).mtimeMs;
-    } catch {
-      continue;
-    }
-    if ((!ownerPid && lockAgeMs > 5_000) || (ownerPid && !pidIsAlive(ownerPid))) {
-      fs.rmSync(lockPath, { recursive: true, force: true });
-      continue;
+    for (let slot = 0; slot < capacity.finiteWorkSlots; slot += 1) {
+      const lockPath = path.join(lockRoot, `${lockPrefix}-${slot}.lock`);
+      const ownerPath = path.join(lockPath, 'owner.json');
+      try {
+        fs.mkdirSync(lockPath);
+        fs.writeFileSync(
+          ownerPath,
+          JSON.stringify({
+            pid: process.pid,
+            startedAt: new Date().toISOString(),
+            command: commandArgs,
+          })
+        );
+        return { lockPath, ownerPath };
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error;
+      }
+      try {
+        ownerPid = Number.parseInt(JSON.parse(fs.readFileSync(ownerPath, 'utf8')).pid, 10);
+      } catch {
+        // A fresh incomplete lock belongs to the process still writing its metadata.
+      }
+      let lockAgeMs = 0;
+      try {
+        lockAgeMs = Date.now() - fs.statSync(lockPath).mtimeMs;
+      } catch {
+        continue;
+      }
+      if ((!ownerPid && lockAgeMs > 5_000) || (ownerPid && !pidIsAlive(ownerPid))) {
+        fs.rmSync(lockPath, { recursive: true, force: true });
+      }
     }
     if (!announcedWait) {
       console.error(
-        `[low-resource-run] Waiting for finite-work lease held by pid ${ownerPid || 'starting'}; ` +
-          'set AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT=1 only for intentional overlap.'
+        `[low-resource-run] Waiting for finite-work lease held by pid ${ownerPid || 'starting'} ` +
+          `(CPU idle ${capacity.idlePercent.toFixed(0)}%, slots ${capacity.finiteWorkSlots}); ` +
+          'ordinary work can continue.'
       );
       announcedWait = true;
     }
-    sleepSync(250);
+    await new Promise(resolve => setTimeout(resolve, 500));
   }
-  console.error(`[low-resource-run] Timed out waiting for finite-work lease: ${lockPath}`);
-  process.exit(76);
+  // A stalled or long-running check cannot hold every other task indefinitely.
+  // Continue at background priority and a single Go worker after a bounded wait.
+  console.error(`[low-resource-run] CPU queue exceeded ${timeoutMs}ms; continuing at low priority.`);
+  return null;
 }
 
 function releaseFiniteWorkLease(lease) {
@@ -153,7 +153,8 @@ function releaseFiniteWorkLease(lease) {
   fs.rmSync(lease.lockPath, { recursive: true, force: true });
 }
 
-const finiteWorkLease = acquireFiniteWorkLease();
+async function start() {
+const finiteWorkLease = await acquireFiniteWorkLease();
 process.on('exit', () => releaseFiniteWorkLease(finiteWorkLease));
 // This wrapper only lowers scheduling priority. Process-group suspension made unrelated runtime
 // work appear frozen and could deadlock builds holding shared leases, so legacy throttle flags are
@@ -287,6 +288,8 @@ const child = spawn(childCommand, childArgs, {
     // VM core. This preserves minification while leaving interactive runtime
     // processes responsive. Callers can explicitly raise the build-only cap.
     GOMAXPROCS: process.env.AGLIT_LOW_RESOURCE_GO_MAX_PROCS || process.env.GOMAXPROCS || '1',
+    RAYON_NUM_THREADS: process.env.RAYON_NUM_THREADS || '1',
+    UV_THREADPOOL_SIZE: process.env.UV_THREADPOOL_SIZE || '1',
   },
 });
 
@@ -511,5 +514,11 @@ child.on('exit', (code, signal) => {
 
 child.on('error', error => {
   console.error(`[low-resource-run] Failed to start child: ${error.message}`);
+  process.exit(1);
+});
+}
+
+start().catch(error => {
+  console.error(`[low-resource-run] Failed to start: ${error.message}`);
   process.exit(1);
 });

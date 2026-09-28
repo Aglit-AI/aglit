@@ -94,6 +94,9 @@ console.log(
 const result = spawnSync(
   process.execPath,
   [
+    path.join(repoRoot, 'scripts', 'dev', 'low-resource-run.js'),
+    '--',
+    process.execPath,
     jestBin,
     '--config',
     config,

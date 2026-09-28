@@ -14,6 +14,8 @@ for (const active of ['0', '1']) {
     { timeout: 15000 },
     async t => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-queue-test-'));
+      fs.mkdirSync(path.join(dir, 'checkout-one'));
+      fs.mkdirSync(path.join(dir, 'checkout-two'));
       const command = path.join(dir, 'run-commit-typecheck.js');
       fs.writeFileSync(
         command,
@@ -42,11 +44,14 @@ for (const active of ['0', '1']) {
         AGLIT_LOW_RESOURCE_SERIALIZE: '',
         AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT: '0',
         AGLIT_LOW_RESOURCE_LOCK_ROOT: dir,
+        AGLIT_CPU_IDLE_PERCENT_OVERRIDE: '0',
+        AGLIT_LOW_RESOURCE_CPU_RESERVE_WAIT_MS: '0',
         AGLIT_LOW_RESOURCE_MEMORY_GUARD: '0',
       };
       const start = label => {
         const child = spawn(process.execPath, [runner, '--', process.execPath, command, label], {
           env,
+          cwd: path.join(dir, label === 'first' ? 'checkout-one' : 'checkout-two'),
         });
         children.push(child);
         return child;
