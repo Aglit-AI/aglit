@@ -43,7 +43,10 @@ export const useWebRtcViewerState = ({
     if (typeof mobileState === 'string') {
       return true;
     }
-    return true;
+    // A viewer first mounted in a background tab or concealed layout slot has
+    // no established peer to keep warm. Avoid creating one just to tear it
+    // down after the hidden-viewer grace period.
+    return surfaceVisible && readDocumentVisibility();
   });
   const [restartNonce, setRestartNonce] = useState(0);
 

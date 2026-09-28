@@ -108,6 +108,19 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     );
   };
 
+  it('does not start WebRTC for a viewer first mounted in a hidden tab', () => {
+    visibilityState = 'hidden';
+    renderHarness();
+
+    expect(controls?.webRtcClientActive).toBe(false);
+
+    act(() => {
+      visibilityState = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(controls?.webRtcClientActive).toBe(true);
+  });
+
   it('suspends a long-hidden browser viewer after the warm grace period', () => {
     renderHarness();
 
