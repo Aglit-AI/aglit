@@ -51,13 +51,13 @@ const resolveProofFields = (
     readTrimmedString(proof.sourceFramePath);
   const proofMimeType = readTrimmedString(proof.mimeType);
   const proofImagePath =
-    readTrimmedString(proof.thumbnailAssetUri) ??
+    (isImageProofAsset(proofAssetUri, proofMimeType) ? proofAssetUri : undefined) ??
     readTrimmedString(proof.imageAssetUri) ??
+    readTrimmedString(proof.thumbnailAssetUri) ??
     readTrimmedString(proof.framePath) ??
     readTrimmedString(proof.sourceFramePath) ??
     readTrimmedString(proof.sessionAssetUri) ??
-    readTrimmedString(proof.screenshotPath) ??
-    (isImageProofAsset(proofAssetUri, proofMimeType) ? proofAssetUri : undefined);
+    readTrimmedString(proof.screenshotPath);
   const proofAssetPath = proofAssetUri ?? proofImagePath;
   return {
     ...(proofLabel ? { proofLabel } : {}),

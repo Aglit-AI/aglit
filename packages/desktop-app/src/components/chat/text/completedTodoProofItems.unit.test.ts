@@ -238,6 +238,26 @@ describe('completedTodoProofItems', () => {
     });
   });
 
+  it('renders the original image when a smaller thumbnail is available', () => {
+    const imageAsset = '/session-assets/my-agent/my-session/proofs/full.png';
+    expect(resolveCompletedTodoProofItem({
+      id: 'todo-full-proof',
+      toolName: 'p1_todo',
+      toolId: 'p1_todo',
+      arguments: { action: 'mark_done', todoId: 'todo-full' },
+      result: {
+        todoId: 'todo-full',
+        content: 'Review proof',
+        status: 'completed',
+        proof: {
+          assetUri: imageAsset,
+          thumbnailAssetUri: '/session-assets/my-agent/my-session/proofs/small.png',
+          mimeType: 'image/png',
+        },
+      },
+    } as any)?.proofImagePath).toBe(imageAsset);
+  });
+
   it('restores an image-only persisted asset into the renderable image field', () => {
     const imageAsset = '/session-assets/my-agent/my-session/proofs/persisted.webp';
     expect(

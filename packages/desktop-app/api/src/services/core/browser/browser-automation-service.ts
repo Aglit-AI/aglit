@@ -5586,6 +5586,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         this.chromeExtensionService.captureScreenshot({
           ...controllerMetadata,
           tabId: extensionTabId,
+          format: options?.format === 'png' || /\.png$/i.test(savePath) ? 'png' : 'jpeg',
           skipAvailabilityCheck: true,
           allowFocus: options?.allowFocus === true,
         });
@@ -5623,6 +5624,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           result = await this.chromeExtensionService.captureScreenshot({
             ...controllerMetadata,
             tabId: recoveredTabId,
+            format: options?.format === 'png' || /\.png$/i.test(savePath) ? 'png' : 'jpeg',
             skipAvailabilityCheck: true,
             allowFocus: options?.allowFocus === true,
           });
