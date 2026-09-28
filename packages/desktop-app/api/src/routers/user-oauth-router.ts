@@ -103,7 +103,14 @@ const hasAllScopes = (grantedScopes: string[], requiredScopes: string[]): boolea
     return true;
   }
   const granted = new Set(normalizeScopeList(grantedScopes));
-  return requiredScopes.every(scope => granted.has(scope));
+  // Gmail accepts gmail.modify for read operations. Treating scope strings as unrelated
+  // rejects the managed mailboxes, which are provisioned with modify + send.
+  return requiredScopes.every(
+    scope =>
+      granted.has(scope) ||
+      (scope === 'https://www.googleapis.com/auth/gmail.readonly' &&
+        granted.has('https://www.googleapis.com/auth/gmail.modify'))
+  );
 };
 
 const scopesMatchExactly = (left: string[], right: string[]): boolean => {

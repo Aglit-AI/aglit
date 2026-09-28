@@ -8128,9 +8128,9 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
 
-  it('disables email trigger polling on managed devices unless explicitly enabled', async () => {
+  it('never polls unrelated email tasks on managed devices even with the launcher flag', async () => {
     process.env.AGLIT_MANAGED_DEVICE = '1';
-    delete process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED;
+    process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED = '1';
 
     const service = createService();
     service.taskService.listTasks.mockResolvedValue([
