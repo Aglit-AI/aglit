@@ -42,6 +42,7 @@ const GMAIL_POLL_ACCESS_TOKEN_CACHE_TTL_MS = 60_000;
 const GMAIL_POLL_RESULT_CACHE_TTL_MS = 60_000;
 const GMAIL_MESSAGE_CACHE_TTL_MS = 24 * 60 * 60_000;
 const GMAIL_MESSAGE_CACHE_MAX_ENTRIES = 1_000;
+const GMAIL_POLL_MAX_NEW_MESSAGE_DETAILS = 20;
 const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 60_000;
 const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 10 * 60_000;
 const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
@@ -2097,6 +2098,7 @@ export class TaskEmailRelayService {
           );
           const messages = listResponse.messages ?? [];
           mailboxInbound = [];
+          let newMessageDetailCount = 0;
 
           for (const message of messages) {
             const messageId = toNonEmptyString(message.id);
@@ -2113,6 +2115,10 @@ export class TaskEmailRelayService {
               this.gmailMessageCache.delete(messageCacheKey);
               this.gmailMessageCache.set(messageCacheKey, cachedMessage!);
             } else {
+              if (newMessageDetailCount >= GMAIL_POLL_MAX_NEW_MESSAGE_DETAILS) {
+                continue;
+              }
+              newMessageDetailCount += 1;
               const details = await this.fetchGmailJson<GmailMessageResponse>(
                 `/messages/${encodeURIComponent(messageId)}?format=full`,
                 target.accessToken
@@ -2155,6 +2161,7 @@ export class TaskEmailRelayService {
             query,
             gmailListMessageCount: messages.length,
             fetchedMessages: mailboxInbound.length,
+            newMessageDetailCount,
             processedIds: processedMessageIds.length,
             durationMs: Date.now() - startedAt,
           });

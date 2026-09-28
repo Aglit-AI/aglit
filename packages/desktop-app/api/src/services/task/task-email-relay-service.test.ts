@@ -2311,6 +2311,64 @@ describe('TaskEmailRelayService', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('spreads uncached Gmail message details across polls', async () => {
+    const service = new TaskEmailRelayService({} as any);
+    jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokensForScopes').mockResolvedValue({
+      ok: true,
+      tokens: [{
+        accessToken: 'ya29.bounded-poll',
+        scopes: [
+          'https://www.googleapis.com/auth/gmail.modify',
+          'https://www.googleapis.com/auth/gmail.send',
+        ],
+        email: 'allen@aglit.ai',
+        sessionId: 'google-bounded-poll',
+      }],
+    });
+    let now = Date.parse('2026-04-24T12:00:00.000Z');
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const messageIds = Array.from({ length: 21 }, (_, index) => `bounded-${index}`);
+    const fetchMock = jest.fn(async (url: string) => {
+      if (url.includes('/messages?q=')) {
+        return { ok: true, json: async () => ({ messages: messageIds.map(id => ({ id })) }) };
+      }
+      const id = url.match(/\/messages\/([^?]+)/)?.[1];
+      return {
+        ok: true,
+        json: async () => ({
+          id,
+          threadId: `thread-${id}`,
+          internalDate: String(now),
+          payload: {
+            headers: [
+              { name: 'Subject', value: 'Bounded poll' },
+              { name: 'From', value: 'allen@aglit.ai' },
+              { name: 'To', value: 'allen@aglit.ai' },
+            ],
+            mimeType: 'text/plain',
+            body: { data: Buffer.from('Body').toString('base64') },
+          },
+        }),
+      };
+    }) as unknown as typeof fetch;
+    global.fetch = fetchMock;
+    const trigger = {
+      type: 'email',
+      provider: 'gmail',
+      allowedFromEmailPatterns: ['*@aglit.ai'],
+      allowedToEmailPatterns: ['allen@aglit.ai'],
+    } as any;
+
+    const first = await service.listInboundMessages(trigger, []);
+    expect(first).toHaveLength(20);
+    expect(fetchMock).toHaveBeenCalledTimes(21);
+
+    now += 61_000;
+    const second = await service.listInboundMessages(trigger, []);
+    expect(second).toHaveLength(21);
+    expect(fetchMock).toHaveBeenCalledTimes(23);
+  });
+
   it('polls every registered Gmail OAuth mailbox once and filters trigger matches locally', async () => {
     const service = new TaskEmailRelayService({} as any);
     jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokensForScopes').mockResolvedValue({
