@@ -7237,10 +7237,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       emphasized={useUniversalWindowedSizing && !isMiniChatDialog}
                       selected={stream.streamId === livePublicPaneStream?.streamId}
                       allowLiveWebRtcPreview={
-                        !isPersistentLiveStreamExpanded && !isDesktopStream(stream)
+                        !suppressPublicStreamPaneResolved &&
+                        !isPersistentLiveStreamExpanded &&
+                        !isDesktopStream(stream)
                       }
                       liveSurfaceTargetRef={
                         stream.streamId === livePublicPaneStream?.streamId &&
+                        !suppressPublicStreamPaneResolved &&
                         !isPersistentLiveStreamExpanded &&
                         !isDesktopStream(stream)
                           ? setCollapsedLiveStreamTarget

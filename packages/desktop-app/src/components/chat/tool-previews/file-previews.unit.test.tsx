@@ -54,6 +54,9 @@ describe('FileTextPreview', () => {
     expect(markup).toContain('review.txt');
     expect(markup).toContain('Review summary');
     expect(markup).toContain('Status: Ready');
+    expect(markup).toContain('bg-neutral-50');
+    expect(markup).toContain('text-neutral-900');
+    expect(markup).not.toContain('text-slate-100');
   });
 
   it('uses the same Files component for logs and code files', () => {

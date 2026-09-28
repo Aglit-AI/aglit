@@ -1072,9 +1072,7 @@ function rememberResponsesTransportBody(cache, entry, cacheDir) {
 function isAglitPublicModelOrigin(targetBaseUrl) {
   try {
     const host = new URL(targetBaseUrl).hostname;
-    return (
-      host === 'console.aglit.ai' || host === 'console.aglit.app' || host === 'models.aglit.ai'
-    );
+    return host === 'console.aglit.ai' || host === 'console.aglit.app';
   } catch {
     return false;
   }

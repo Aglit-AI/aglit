@@ -1,5 +1,8 @@
 import { fetchEmployeeCapacity } from './employee-capacity';
-import { resolveEmployeeDeviceInventory } from './registered-device-service';
+import {
+  resolveEmployeeDeviceInventory,
+  selectEmployeeDirectoryAssignments,
+} from './registered-device-service';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolveEmployeeHandoffState } from './employee-task-handoff-state';
 import {
@@ -439,6 +442,17 @@ export async function listManagedEmployees(
     return { success: true, action: 'list', self: null, employees: [], teammates: [] };
   const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');
+  const reports = assignments.filter(entry => entry.managerEmployeeId === self.employeeId);
+  const teammates = assignments.filter(
+    entry =>
+      Boolean(self.managerEmployeeId) &&
+      entry.managerEmployeeId === self.managerEmployeeId &&
+      entry.employeeId !== self.employeeId
+  );
+  const directoryAssignments = selectEmployeeDirectoryAssignments(
+    assignments,
+    [self, ...reports, ...teammates].map(entry => entry.employeeId)
+  );
   const describe = async (employee: typeof self) => {
     const profile = await getManagedWorkspaceAgent(
       storage,
@@ -452,7 +466,7 @@ export async function listManagedEmployees(
       description: profile.description ?? profile.shortDescription ?? '',
       agent_id: employee.agentId,
       device_id: employee.primaryLaptopDeviceId,
-      registered_devices: resolveEmployeeDeviceInventory(registeredDevices, assignments, {
+      registered_devices: resolveEmployeeDeviceInventory(registeredDevices, directoryAssignments, {
         workspaceId: workspace.workspaceId!,
         agentId: employee.agentId,
         primaryLaptopDeviceId: employee.primaryLaptopDeviceId,
@@ -460,13 +474,6 @@ export async function listManagedEmployees(
       ...(employee.managerEmployeeId ? { manager_employee_id: employee.managerEmployeeId } : {}),
     };
   };
-  const reports = assignments.filter(entry => entry.managerEmployeeId === self.employeeId);
-  const teammates = assignments.filter(
-    entry =>
-      Boolean(self.managerEmployeeId) &&
-      entry.managerEmployeeId === self.managerEmployeeId &&
-      entry.employeeId !== self.employeeId
-  );
   const references: EmployeeTaskReference[] = [];
   const directory = path.dirname(referencePath(storage, self.agentId, 'et-' + '0'.repeat(40)));
   let filenames: string[] = [];

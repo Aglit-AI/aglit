@@ -43,6 +43,7 @@ import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { extractSessionIdFromSessionAssetPath } from '../../utils/sessionAssetPath';
+import { isDeviceLatestFrameRequest } from './deviceLatestFrame';
 import { shouldRetrySecureMediaStatus } from './secureMediaRetryPolicy';
 import {
   appendSessionAssetDeviceScope,
@@ -799,8 +800,6 @@ const getRuntimeMediaRequestPath = (url: string): string | null => {
   }
 };
 
-const isDeviceLatestFrameRequest = (targetUrl: string): boolean =>
-  targetUrl.includes('/session-assets/sessions/device-latest-frame/desktop/latest.png');
 
 const getRuntimeMediaRequestHeaders = (
   headers: Record<string, string>,

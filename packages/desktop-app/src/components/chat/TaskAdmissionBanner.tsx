@@ -49,9 +49,6 @@ export function TaskAdmissionBanner({
   workspaceId,
 }: Props) {
   const [reviewOpen, setReviewOpen] = useState(false);
-  const normalizedExecutionStatus = executionStatus?.trim().toLowerCase();
-  const hasAuthoritativeRecoveryStatus =
-    normalizedExecutionStatus === 'interrupted' || normalizedExecutionStatus === 'resuming';
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: taskId ? taskAdmissionKey(taskId, deviceId) : ['task-admission', 'disabled'],
@@ -228,7 +225,7 @@ export function TaskAdmissionBanner({
     pauseReason: paused ? waitReason : null,
     pausedBy: paused ? pausedBy : null,
   });
-  if (!bannerState.visible || (query.isLoading && !hasAuthoritativeRecoveryStatus)) return null;
+  if (!bannerState.visible || query.isLoading) return null;
   const canPrioritize =
     queued &&
     task.priority !== 'p0' &&

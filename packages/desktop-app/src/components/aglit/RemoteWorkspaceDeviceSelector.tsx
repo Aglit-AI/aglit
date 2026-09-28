@@ -1,6 +1,7 @@
 /* eslint-disable max-lines */
 import { type AglitWorkspace, isDefaultWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { SecureImage } from '@/components/shared/SecureMedia';
+import { isDeviceLatestFrameRequest } from '@/components/shared/deviceLatestFrame';
 import { buildRemoteAccessViewPath, resolveWorkspaceIconUrl } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
@@ -253,8 +254,7 @@ const appendDevicePreviewVersionParam = (
 };
 
 const isDeviceLatestFramePreviewSrc = (src: string | null | undefined): boolean =>
-  typeof src === 'string' &&
-  src.includes('/session-assets/sessions/device-latest-frame/desktop/latest.png');
+  typeof src === 'string' && isDeviceLatestFrameRequest(src);
 
 const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
   const scopeParts: string[] = [];

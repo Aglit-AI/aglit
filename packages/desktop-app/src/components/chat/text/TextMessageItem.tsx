@@ -615,7 +615,8 @@ const AttachmentList = ({
                     src={href}
                     alt={displayName}
                     dialogTitle={displayName}
-                    className="max-h-[360px] min-h-[160px] w-full rounded-b-xl object-contain bg-slate-950"
+                    containerClassName="w-full"
+                    className="aspect-video max-h-[360px] min-h-[160px] w-full rounded-b-xl object-contain bg-slate-950"
                     loading="lazy"
                     decoding="async"
                   />
@@ -1342,7 +1343,8 @@ export const MessageItem = memo(function MessageItem({
                                   src={item.proofImagePath}
                                   alt={item.content}
                                   dialogTitle={item.content}
-                                  className="max-h-40 w-full object-contain"
+                                  containerClassName="w-full"
+                                  className="aspect-video max-h-40 w-full object-contain"
                                   loading="lazy"
                                 />
                               ) : null}
@@ -1363,7 +1365,8 @@ export const MessageItem = memo(function MessageItem({
                               src={item.proofImagePath}
                               alt={item.content}
                               dialogTitle={item.content}
-                              className="max-h-48 w-full object-contain"
+                              containerClassName="w-full"
+                              className="aspect-video max-h-48 w-full object-contain"
                               loading="lazy"
                             />
                           ) : (
@@ -1372,7 +1375,9 @@ export const MessageItem = memo(function MessageItem({
                               className="flex items-center gap-2 p-2 text-[11px] text-neutral-700 hover:bg-neutral-50"
                             >
                               <FileText size={12} className="shrink-0" />
-                              <span className="truncate">{item.proofLabel || 'Open proof file'}</span>
+                              <span className="truncate">
+                                {item.proofLabel || 'Open proof file'}
+                              </span>
                             </a>
                           )}
                         </div>

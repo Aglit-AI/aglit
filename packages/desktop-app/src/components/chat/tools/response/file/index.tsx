@@ -171,11 +171,7 @@ export const FileViewResponse = memo(
             maxHeightClassName="max-h-[240px]"
           />
         ) : content && !show3dPreview ? (
-          <FileTextPreview
-            filePath={displayFilePath || 'File'}
-            content={content}
-            readLabel={t('toolResponse.fileView')}
-          />
+          <FileTextPreview filePath={displayFilePath || 'File'} content={content} />
         ) : null}
         {show3dPreview && filePath && (
           <Model3DPreview filePath={filePath} mimeType={mimeType} height={280} />

@@ -508,7 +508,7 @@ const isLocalDesktopApiPath = (pathname: string): boolean => {
   );
 };
 
-const buildDevelopmentProxyUrl = (url: URL, env: Env): URL => {
+const buildDevelopmentProxyUrl = (url: URL, env: Env, isChatPageNavigation = false): URL => {
   const isLocalAppRequest = isLocalAppHost(url.hostname, env);
   const isRemoteSurfacePageRequest =
     url.pathname === '/remote-access' ||
@@ -522,7 +522,7 @@ const buildDevelopmentProxyUrl = (url: URL, env: Env): URL => {
       : getLocalDesktopViteOrigin(LOCAL_WORKER_LOOPBACK_HOST);
   const proxyOrigin = isLocalPublicApiPath(url.pathname)
     ? getLocalPublicApiOrigin(LOCAL_WORKER_LOOPBACK_HOST)
-    : isLocalDesktopApiPath(url.pathname)
+    : isLocalDesktopApiPath(url.pathname) && !isChatPageNavigation
       ? getLocalDesktopRuntimeOrigin(LOCAL_WORKER_LOOPBACK_HOST)
       : isLocalViteAssetPath(url.pathname)
         ? defaultViteOrigin
@@ -844,7 +844,11 @@ app.all('*', async c => {
       const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort);
       return fetch(proxiedRequest);
     }
-    const proxyUrl = buildDevelopmentProxyUrl(url, c.env as Env);
+    const isChatPageNavigation =
+      c.req.method === 'GET' &&
+      /^\/chats(?:\/[^/]+)?\/?$/u.test(url.pathname) &&
+      (c.req.header('accept') ?? '').includes('text/html');
+    const proxyUrl = buildDevelopmentProxyUrl(url, c.env as Env, isChatPageNavigation);
     logEvent(c, 'LOCAL_APP_HOST_PROXY', {
       hostname,
       proxyUrl: proxyUrl.toString(),

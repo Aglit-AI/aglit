@@ -1309,7 +1309,13 @@ test('signed Codex proxy keeps concurrent HTTP/2 streams alive when one downstre
 });
 
 test('native Codex catalog routing preserves its protocol and client version', () => {
+  const directOrigin = 'https://models.aglit.ai/';
   const { rewriteResponsesRequestPathForUpstream: route } = require('./aglit-codex-signed-proxy');
+  assert.equal(
+    route('/backend-api/codex/models?client_version=0.155.1', 'GET', directOrigin),
+    '/backend-api/codex/models?client_version=0.155.1'
+  );
+  assert.equal(route('/v1/responses', 'POST', directOrigin), '/backend-api/codex/responses');
   assert.equal(
     route('/backend-api/codex/models?client_version=0.155.1', 'GET', 'https://console.aglit.ai'),
     '/api/models/backend-api/codex/models?client_version=0.155.1'

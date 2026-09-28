@@ -59,6 +59,37 @@ describe('BrowserAutomationService live stream presentation', () => {
     jest.restoreAllMocks();
   });
 
+  it('uses the browser icon when a page has no declared favicon', async () => {
+    const service = createService();
+    service.windowManagementServiceRef = {
+      getAppIconBase64: jest.fn().mockResolvedValue('data:image/png;base64,chrome-icon'),
+    };
+
+    const presentation = await service.resolveBrowserStreamPresentation({
+      browserType: 'chrome',
+      pageUrl: 'https://app.aglit.dev/',
+      pageTitle: 'Aglit',
+    });
+
+    expect(presentation.appIcon).toBe('data:image/png;base64,chrome-icon');
+    expect(presentation.appName).toBe('Google Chrome');
+  });
+
+  it('uses the page favicon when one is declared', async () => {
+    const service = createService();
+    service.windowManagementServiceRef = {
+      getAppIconBase64: jest.fn().mockResolvedValue('data:image/png;base64,chrome-icon'),
+    };
+
+    const presentation = await service.resolveBrowserStreamPresentation({
+      browserType: 'chrome',
+      pageUrl: 'https://console.aglit.app/',
+      standardFaviconUrl: 'https://console.aglit.app/favicon.png',
+    });
+
+    expect(presentation.appIcon).toBe('https://console.aglit.app/favicon.png');
+  });
+
   it.each(['screenshot', 'live frame'])(
     'refuses a missing explicit tab for %s even when its window has an active tab',
     async mode => {

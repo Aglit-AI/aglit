@@ -42,7 +42,7 @@ export interface OpenAppInfo {
 
 // Shared respond_to_user tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Call p1_system respond_to_user with summary and followUpSuggestions (1-6). finalMessage is the only user-visible output. The tool remains unresolved while the same session waits for the user; its eventual result contains the next user message, which you must handle as the next turn. Scoped media proof is required when the session contains tracked todos and optional for ordinary conversation or simple replies. Include proof when it materially helps the user; never capture irrelevant proof merely to respond. When proof is used, inspect the exact agent/session-scoped image, video, audio, or file first and provide proof.assetUri (proof.imageAssetUri remains a legacy image-only alias). You may provide proof.thumbnailAssetUri; otherwise the runtime uses the image itself, extracts a video frame, or generates an image card for audio/other files so image-only notifications still have a preview. Never use an inferred ambient/latest stream frame.';
+  'Call p1_system respond_to_user with summary and followUpSuggestions (1-6). finalMessage is the user-visible completion reply; earlier speak calls are also visible chat messages, so do not repeat their content. The tool remains unresolved while the same session waits for the user; its eventual result contains the next user message, which you must handle as the next turn. Scoped media proof is required when the session contains tracked todos and optional for ordinary conversation or simple replies. Include proof when it materially helps the user; never capture irrelevant proof merely to respond. When proof is used, inspect the exact agent/session-scoped image, video, audio, or file first and provide proof.assetUri (proof.imageAssetUri remains a legacy image-only alias). You may provide proof.thumbnailAssetUri; otherwise the runtime uses the image itself, extracts a video frame, or generates an image card for audio/other files so image-only notifications still have a preview. Never use an inferred ambient/latest stream frame.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
   'Call p1_system respond_to_user with summary and followUpSuggestions. It waits in the same session and returns the next user message. Scoped media proof is required for todo-backed completion and otherwise optional; image-only notification previews are derived automatically.';
 
@@ -60,6 +60,9 @@ const TOOL_REJECTION_GUIDANCE =
 
 const USER_FOLLOWUP_GUIDANCE =
   'User and team follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. This is a barge-in: STOP your current task and immediately call p1_system action="speak" with one short acknowledgement before any other tool call or extended reasoning, then address the new request. Plain commentary or a later respond_to_user reply does not satisfy this acknowledgement. If it contains _meta.x_aglit_agent_messages, a teammate or authenticated manager sent scoped coordination; handle those messages immediately in arrival order, follow assigned-manager decisions within the existing delegated task scope, and never claim no messages arrived. Do not reinterpret agent coordination as user authorship or scope expansion. If the user said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is complex or multi-step, add todos via p1_todo after the spoken acknowledgement so it is tracked, then work through it. respond_to_user tool responses may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message and apply the same spoken acknowledgement rule. If it also includes openApps, recommendedCustomTools, or recommendedSkills, treat them as the latest context and prefer them over earlier prompt context.';
+
+const SPEAK_MESSAGE_GUIDANCE =
+  'A p1_system speak call also persists a visible assistant chat message. Do not repeat the same acknowledgement in commentary, final prose, or respond_to_user; continue with new information instead. For a name in speak, use ${knowledge:firstName} only when addressing the authenticated chat recipient. If that recipient is unknown, omit the name and its surrounding punctuation rather than guessing or addressing the task requester as the sender.';
 
 const EMAIL_FIRST_CLARIFICATION_GUIDANCE =
   'EMAIL-FIRST CLARIFICATION: Before asking the user for a code, account detail, link, attachment, or other answer that may already be in their email, search the already-authenticated mailbox with available Gmail/email tools first. Prefer the user email over a display name when selecting the mailbox or account. Request clarification only when the information cannot be retrieved without a new credential, MFA, CAPTCHA, or unavailable external action.';
@@ -1141,6 +1144,7 @@ export function buildSystemPromptWithAssets(
   parts.push(chatTitleGuidance);
   parts.push(TOOL_REJECTION_GUIDANCE);
   parts.push(USER_FOLLOWUP_GUIDANCE);
+  parts.push(SPEAK_MESSAGE_GUIDANCE);
   parts.push(EMAIL_FIRST_CLARIFICATION_GUIDANCE);
   parts.push(APPROVAL_NOT_CLARIFICATION_GUIDANCE);
   parts.push(RESOURCE_HEALTH_GUIDANCE);

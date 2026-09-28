@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,7 +6,16 @@ import path from 'node:path';
 import sharp from 'sharp';
 
 import type { FileStorageManager } from '../../../../core/file-storage-manager';
+import { substituteVariables } from './avatar-tool';
 import { resolveAvatarSpeakProofForSession } from './avatar-speak-proof';
+
+describe('authenticated speak recipient substitution', () => {
+  it('resolves the recipient from the authenticated email rather than the local account', async () => {
+    await expect(
+      substituteVariables('Understood, ${knowledge:firstName}.', 'sam.lee@example.com')
+    ).resolves.toBe('Understood, Sam.');
+  });
+});
 
 describe('resolveAvatarSpeakProofForSession', () => {
   it('accepts only proof from the exact agent/session scope', async () => {

@@ -156,6 +156,7 @@ import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import {
   isCompactStreamWindow,
+  shouldShowConversationTextOnly,
   shouldUseCompactStreamThumbnails,
 } from './newChatCompactStreamViewport';
 
@@ -7060,13 +7061,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const participantBaseStream = participantDesktopOpen
     ? compactDesktopStream
     : streamStagePrimaryStream;
-  const showConversationTextOnly = Boolean(
-    activeChatSessionId &&
-    !participantDesktopOpen &&
-    (shouldUseCompactStreamStage || !focusedLiveStreamId) &&
-    !fullscreenLiveStreamId &&
-    !isRemoteLaunchedDesktopView
-  );
+  const showConversationTextOnly = shouldShowConversationTextOnly({
+    hasActiveChat: Boolean(activeChatSessionId),
+    participantDesktopOpen,
+    hasStreamStageSurface: Boolean(participantBaseStream || streamStagePrimaryConfiguredStream),
+    isRemoteLaunchedDesktopView,
+  });
   const selectedEmployeeDesktop =
     selectedDesktopParticipant &&
     selectedDesktopParticipant.deviceId !== headerSelectorSelectedDeviceId

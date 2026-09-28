@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveEmployeeDeviceInventory, resolveAssignedDeviceConnection } from './registered-device-service';
+import { resolveEmployeeDeviceInventory, resolveAssignedDeviceConnection, selectEmployeeDirectoryAssignments } from './registered-device-service';
 const workspace = { slug: 'example', workspaceId: 'workspace', remoteAccessAllowedEmailPatterns: ['allen@aglit.ai'] };
 const legacyRegistry = [{
   employeeId: 'employee', deviceId: 'laptop', deviceName: 'Employee', platform: 'mac',
@@ -43,6 +43,32 @@ test('inventory rejects duplicate identities and cross-workspace device assignme
     ...assignments, { ...assignments[0], employeeId: 'second' },
   ], scope), /multiple employees/);
   assert.throws(() => resolveEmployeeDeviceInventory(registry, [], scope), /no matching/);
+});
+
+test('directory validates visible employees and their manager chain without unrelated teams', () => {
+  const organizationAssignments = [
+    { employeeId: 'owner', agentId: 'owner-agent', primaryLaptopDeviceId: 'owner-laptop', additionalDeviceIds: [] },
+    { ...assignments[0], managerEmployeeId: 'owner' },
+    { employeeId: 'other-team', agentId: 'other-agent', primaryLaptopDeviceId: 'unregistered-laptop', additionalDeviceIds: [] },
+  ];
+  const organizationRegistry = {
+    ...registry,
+    devices: [
+      ...registry.devices,
+      { descriptor: { deviceId: 'owner-laptop', displayName: 'Owner', kind: 'laptop', capabilities: ['screen_view'] }, workspaceIds: ['workspace'] },
+    ],
+  };
+  const directoryAssignments = selectEmployeeDirectoryAssignments(organizationAssignments, ['employee']);
+  assert.deepEqual(directoryAssignments.map(entry => entry.employeeId), ['owner', 'employee']);
+  assert.deepEqual(
+    selectEmployeeDirectoryAssignments(organizationAssignments, ['owner', 'employee']).map(entry => entry.employeeId),
+    ['owner', 'employee']
+  );
+  assert.deepEqual(
+    resolveEmployeeDeviceInventory(organizationRegistry, directoryAssignments, scope).devices.map(device => device.deviceId),
+    ['laptop', 'phone']
+  );
+  assert.throws(() => resolveEmployeeDeviceInventory(organizationRegistry, organizationAssignments, scope), /registered primary laptop/);
 });
 
 test('workspace assignment can change employee identity without changing device identity', () => {

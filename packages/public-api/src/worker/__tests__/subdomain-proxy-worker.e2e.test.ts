@@ -1,4 +1,5 @@
 import type { SubdomainRegistration } from '@aglit-ai/types';
+import { getLocalDesktopRuntimeOrigin } from '@aglit-ai/types';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import app from '../subdomain-proxy-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
@@ -562,6 +563,45 @@ describe('subdomain proxy worker', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
     expect((request as Request).url).toBe('http://127.0.0.1:6173/');
+  });
+
+  it('routes local chat pages to Vite while keeping chat API requests on the desktop runtime', async () => {
+    const env = createEnv();
+    env.ENVIRONMENT = 'development';
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('ok', { status: 200 }));
+
+    await app.request(
+      'https://console.aglit.app/chats',
+      {
+        method: 'GET',
+        headers: { accept: 'text/html,application/xhtml+xml' },
+      },
+      env
+    );
+    await app.request(
+      'https://console.aglit.app/chats/session-1',
+      {
+        method: 'GET',
+        headers: { accept: 'text/html' },
+      },
+      env
+    );
+    await app.request(
+      'https://console.aglit.app/chats',
+      {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+      },
+      env
+    );
+
+    expect(fetchSpy.mock.calls.map(([request]) => (request as Request).url)).toEqual([
+      'http://127.0.0.1:6173/chats',
+      'http://127.0.0.1:6173/chats/session-1',
+      `${getLocalDesktopRuntimeOrigin('127.0.0.1')}/chats`,
+    ]);
   });
 
   it('routes app.localhost root requests to the local app vite server in development', async () => {

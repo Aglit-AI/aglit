@@ -59,24 +59,16 @@ export const resolveTaskAdmissionBannerState = ({
   if (normalizedPauseReason === 'respond_to_user completed') {
     return { visible: false, title: '' };
   }
-  // The task record is authoritative once the task has reached a terminal
-  // state. Session and durable admission state can lag behind completion and
-  // must not leave a stale paused card mounted in the finished conversation.
-  if (normalizedTaskStatus && TERMINAL_TASK_STATUSES.has(normalizedTaskStatus)) {
+  // The task record is authoritative for explicit pauses and terminal states.
+  // Session and durable admission state can lag behind those transitions.
+  if (
+    taskPaused ||
+    normalizedTaskStatus === 'paused' ||
+    (normalizedTaskStatus && TERMINAL_TASK_STATUSES.has(normalizedTaskStatus))
+  ) {
     return { visible: false, title: '' };
   }
-  if (normalizedStatus === 'paused' || normalizedStatus === 'interrupted') {
-    return {
-      visible: true,
-      title: 'Task paused',
-      description: pausedDescription,
-      kind: 'paused',
-    };
-  }
-  // Pausing a task intentionally stops/cancels its provider run. The task record
-  // remains authoritative for that transition so the paused banner survives the
-  // terminal execution status.
-  if (taskPaused && (normalizedStatus === 'stopped' || normalizedStatus === 'cancelled')) {
+  if (normalizedStatus === 'interrupted') {
     return {
       visible: true,
       title: 'Task paused',
@@ -89,14 +81,7 @@ export const resolveTaskAdmissionBannerState = ({
   if (normalizedStatus && normalizedStatus !== 'queued') {
     return { visible: false, title: '' };
   }
-  if (paused) {
-    return {
-      visible: true,
-      title: 'Task paused',
-      description: pausedDescription,
-      kind: 'paused',
-    };
-  }
+  if (paused || normalizedStatus === 'paused') return { visible: false, title: '' };
   if (!queued) {
     return { visible: false, title: '' };
   }

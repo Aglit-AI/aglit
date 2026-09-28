@@ -75,12 +75,18 @@ jest.mock('../MarkdownRenderer', () => ({
 jest.mock('../shared/ExpandableSecureMedia', () => {
   const React = require('react') as typeof import('react');
   return {
-    ExpandableSecureImage: (props: { alt?: string; dialogTitle?: string }) => (
+    ExpandableSecureImage: (props: {
+      alt?: string;
+      dialogTitle?: string;
+      className?: string;
+      containerClassName?: string;
+    }) => (
       <button
         type="button"
         aria-label={`Open ${props.dialogTitle || props.alt || 'Image'} in full screen`}
+        className={props.containerClassName}
       >
-        <img alt={props.alt ?? ''} />
+        <img alt={props.alt ?? ''} className={props.className} />
       </button>
     ),
     ExpandableSecureVideo: (props: { dialogTitle?: string; src?: string }) => {
@@ -2102,6 +2108,12 @@ describe('ChatTimeline', () => {
     expect(onlyCard).not.toBeNull();
     expect(onlyCard?.querySelector('.whitespace-pre-wrap')).toBeNull();
     expect(host.querySelector('[data-completed-todo-proof-card]')).not.toBeNull();
+    expect(host.querySelector('[data-completed-todo-proof-card] img')?.className).toContain(
+      'aspect-video'
+    );
+    expect(host.querySelector('[data-completed-todo-proof-card] button')?.className).toContain(
+      'w-full'
+    );
     expect(host.textContent).toContain('Validate final checklist rendering');
     expect(
       host.querySelector('[data-chat-card-kind="todo-completion"]')?.textContent

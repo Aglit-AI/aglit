@@ -71,7 +71,6 @@ interface ExtensionControllerMetadata {
 interface WebsiteStreamIdentity {
   displayName: string;
   host: string;
-  faviconUrl: string;
 }
 
 interface StandardBrowserSiteMetadata {
@@ -164,9 +163,6 @@ const resolveWebsiteIdentityFromUrl = (value: string): WebsiteStreamIdentity | n
   return {
     host,
     displayName: formatWebsiteDisplayName(resolveWebsiteTokenFromHost(host)),
-    faviconUrl: `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(
-      `https://${host}`
-    )}`,
   };
 };
 
@@ -646,7 +642,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return {
       appId,
       appName: this.getExtensionAppName(browserType),
-      appIcon: normalizedStandardFaviconUrl || websiteIdentity?.faviconUrl || fallbackAppIcon,
+      appIcon: normalizedStandardFaviconUrl || fallbackAppIcon,
       tabName: normalizedPageTitle || undefined,
       windowName:
         normalizedPageTitle ||
@@ -5245,11 +5241,17 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         }
 
         const browserType = extensionSession?.browserType ?? 'chrome';
+        const standardSiteMetadata =
+          browserType === 'chrome' && typeof extensionTabId === 'number'
+            ? await this.probeExtensionPagePresentation(extensionTabId)
+            : null;
         const { appId, appName, appIcon, tabName, windowName } =
           await this.resolveBrowserStreamPresentation({
             browserType,
             pageUrl,
             pageTitle,
+            standardSiteName: standardSiteMetadata?.siteName,
+            standardFaviconUrl: standardSiteMetadata?.faviconUrl,
           });
 
         const liveStreamController = container.resolve<LiveStreamControllerService>(

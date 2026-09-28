@@ -5,7 +5,7 @@ import { Eye } from 'lucide-react';
 export type FileTextPreviewProps = {
   filePath: string;
   content: string;
-  readLabel: string;
+  readLabel?: string;
 };
 
 export const FileTextPreview = React.memo(function FileTextPreview({
@@ -20,12 +20,14 @@ export const FileTextPreview = React.memo(function FileTextPreview({
   return (
     <div data-file-text-preview className="space-y-1 text-foreground">
       <div className="flex min-w-0 items-center gap-1.5">
-        <div className="flex min-w-0 items-center gap-1">
-          <Eye size={12} />
-          <span>{readLabel}</span>
-        </div>
+        {readLabel ? (
+          <div className="flex shrink-0 items-center gap-1 text-[11px]">
+            <Eye size={12} />
+            <span>{readLabel}</span>
+          </div>
+        ) : null}
         <span
-          className="flex min-w-0 items-center rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground/75"
+          className="flex min-w-0 max-w-full items-center rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground/75"
           title={filePath}
         >
           <span className="min-w-0 truncate">{suffixMatch?.[1] ?? displayPath}</span>
@@ -48,9 +50,9 @@ export const FileTextContent = React.memo(function FileTextContent({
   return (
     <div
       data-code-preview
-      className={`${heightClassName} w-full overflow-auto rounded border-0 bg-slate-950/70 shadow-none`}
+      className={`${heightClassName} w-full overflow-auto rounded border border-neutral-200 bg-neutral-50 shadow-none`}
     >
-      <pre className="m-0 whitespace-pre-wrap break-words p-3 font-mono text-xs leading-relaxed text-slate-100 text-left">
+      <pre className="m-0 whitespace-pre-wrap break-words p-2 font-mono text-[10px] leading-relaxed text-neutral-900 text-left">
         {content}
       </pre>
     </div>

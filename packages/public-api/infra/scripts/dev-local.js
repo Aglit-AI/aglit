@@ -945,6 +945,14 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
   }
 
   if (
+    String(method || 'GET').toUpperCase() === 'GET' &&
+    isDocumentNavigation &&
+    /^\/chats(?:\/[^/]+)?\/?$/.test(normalizedPathname)
+  ) {
+    return appViteTarget();
+  }
+
+  if (
     LOCAL_DESKTOP_RUNTIME_EXACT_PATHS.has(normalizedPathname) ||
     pathMatchesPrefix(normalizedPathname, LOCAL_DESKTOP_RUNTIME_PREFIXES)
   ) {

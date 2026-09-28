@@ -5,7 +5,7 @@ import { TaskAdmissionBanner } from './TaskAdmissionBanner';
 jest.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries: jest.fn() }),
   useMutation: () => ({ mutate: jest.fn(), isPending: false, error: null }),
-  useQuery: () => ({
+  useQuery: jest.fn(() => ({
     isLoading: false,
     data: {
       task: {},
@@ -14,7 +14,7 @@ jest.mock('@tanstack/react-query', () => ({
       activeProviderCount: 1,
       maxConcurrentProviders: 1,
     },
-  }),
+  })),
 }));
 
 jest.mock('../../hooks/useToolsAPI', () => ({
@@ -22,6 +22,30 @@ jest.mock('../../hooks/useToolsAPI', () => ({
 }));
 
 describe('TaskAdmissionBanner', () => {
+  it('hides paused tasks in the chat even when the execution is interrupted', () => {
+    const { useQuery } = jest.requireMock('@tanstack/react-query');
+    useQuery.mockReturnValueOnce({
+      isLoading: false,
+      data: {
+        task: { status: 'paused' },
+        durableState: { status: 'paused', wait_reason: 'user_stop' },
+        activeTasks: [],
+      },
+    });
+
+    render(
+      <TaskAdmissionBanner
+        taskId="paused-task"
+        sessionId="session-id"
+        agentId="employee-agent"
+        executionStatus="interrupted"
+      />
+    );
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
+  });
+
   it('keeps admission details behind the Review action', () => {
     render(
       <TaskAdmissionBanner

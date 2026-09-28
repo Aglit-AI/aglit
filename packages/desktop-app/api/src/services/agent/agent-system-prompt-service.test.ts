@@ -704,6 +704,11 @@ describe('agent system prompt identity and task creation', () => {
     expect(prompt).toContain(
       'firstName comes from the user name or email local-part; never hardcode a person name.'
     );
+    expect(prompt).toContain(
+      'A p1_system speak call also persists a visible assistant chat message.'
+    );
+    expect(prompt).toContain('Do not repeat the same acknowledgement in commentary');
+    expect(prompt).toContain('addressing the authenticated chat recipient');
     expect(prompt).not.toContain("${knowledge:firstName || 'Allen'}");
     expect(prompt).not.toContain("${knowledge:firstName || 'friend'}");
   });

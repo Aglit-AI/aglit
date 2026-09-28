@@ -22,6 +22,24 @@ export interface EmployeeDeviceInventory {
   devices: RegisteredDeviceDescriptor[];
 }
 
+export function selectEmployeeDirectoryAssignments(
+  assignments: readonly EmployeeDeviceAssignment[],
+  visibleEmployeeIds: readonly string[]
+): EmployeeDeviceAssignment[] {
+  const byId = new Map(assignments.map(assignment => [assignment.employeeId, assignment]));
+  const selected = new Set(visibleEmployeeIds);
+  for (const employeeId of visibleEmployeeIds) {
+    const visited = new Set<string>();
+    let managerId = byId.get(employeeId)?.managerEmployeeId;
+    while (managerId && !visited.has(managerId)) {
+      visited.add(managerId);
+      selected.add(managerId);
+      managerId = byId.get(managerId)?.managerEmployeeId;
+    }
+  }
+  return assignments.filter(assignment => selected.has(assignment.employeeId));
+}
+
 /** Resolve native routing only after consolidated authorization and explicit assignment checks.
  * The result is private runtime data, never a public API response.
  */
