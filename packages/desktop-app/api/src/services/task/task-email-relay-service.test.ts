@@ -2762,6 +2762,53 @@ describe('TaskEmailRelayService', () => {
     expect(fetchMock).toHaveBeenCalledTimes(7);
   });
 
+  it('preserves a Gmail retry deadline when a deployment recreates the relay service', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-gmail-backoff-'));
+    let now = Date.parse('2026-04-24T12:00:00.000Z');
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokensForScopes').mockResolvedValue({
+      ok: true,
+      tokens: [{
+        accessToken: 'ya29.test',
+        scopes: ['https://www.googleapis.com/auth/gmail.modify',
+          'https://www.googleapis.com/auth/gmail.send'],
+        email: 'allen@aglit.ai',
+        sessionId: 'google-persisted-backoff-test',
+      }],
+    });
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        text: async () => 'Too Many Requests. Retry after 2026-04-24T12:15:00.000Z',
+      })
+      .mockResolvedValue({ok: true, json: async () => ({messages: []})});
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const trigger = {
+      type: 'email', provider: 'gmail', mailbox: 'allen@aglit.ai',
+    } as any;
+
+    try {
+      const firstService = new TaskEmailRelayService({userDataPath: tempRoot} as any);
+      await firstService.listInboundMessages(trigger, []);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const restartedService = new TaskEmailRelayService({userDataPath: tempRoot} as any);
+      now = Date.parse('2026-04-24T12:10:00.000Z');
+      await restartedService.listInboundMessages(trigger, []);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      now = Date.parse('2026-04-24T12:16:00.000Z');
+      await restartedService.listInboundMessages(trigger, []);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const anotherService = new TaskEmailRelayService({userDataPath: tempRoot} as any);
+      await anotherService.listInboundMessages(trigger, []);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      fs.rmSync(tempRoot, {recursive: true, force: true});
+    }
+  });
+
   it('matches configured sender and recipient email patterns without hardcoded company routing', () => {
     const allowedInbound = {
       eventType: 'gmail.message_received',
