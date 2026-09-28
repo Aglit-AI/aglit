@@ -2073,26 +2073,10 @@ export class TaskEmailRelayService {
       const cachedPoll = this.gmailPollQueryCache.get(cacheKey);
       let mailboxInbound = cachedPoll?.inbound ?? [];
 
-      if (cachedPoll && cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) {
-        this.appendDebugLog('gmailPollBackoffCache', {
-          mailbox,
-          query,
-          cachedMessages: cachedPoll.inbound.length,
-          remainingBackoffMs: cachedPoll.backoffUntil - now,
-        });
-        console.log(
-          `📬 [TaskEmailRelay] Using backoff cache mailbox=${mailbox} query=${JSON.stringify(query)} cachedMessages=${cachedPoll.inbound.length} remainingBackoffMs=${cachedPoll.backoffUntil - now}`
-        );
-      } else if (cachedPoll && cachedPoll.expiresAt > now) {
-        this.appendDebugLog('gmailPollWarmCache', {
-          mailbox,
-          query,
-          cachedMessages: cachedPoll.inbound.length,
-        });
-        console.log(
-          `📬 [TaskEmailRelay] Using warm poll cache mailbox=${mailbox} query=${JSON.stringify(query)} cachedMessages=${cachedPoll.inbound.length}`
-        );
-      } else {
+      const reuseCachedPoll =
+        cachedPoll &&
+        ((cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) || cachedPoll.expiresAt > now);
+      if (!reuseCachedPoll) {
         try {
           const listResponse = await this.fetchGmailJson<GmailListResponse>(
             `/messages?q=${encodeURIComponent(query)}&maxResults=${DEFAULT_GMAIL_MAX_RESULTS}`,
