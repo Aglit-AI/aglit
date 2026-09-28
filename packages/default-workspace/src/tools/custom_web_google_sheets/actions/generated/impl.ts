@@ -1,3 +1,4 @@
+import { parseGoogleBrowserNavigateResponse, type GoogleBrowserNavigateRequest } from '../../../shared/google-browser-navigation';
 import {
   browserCall,
   buildFailureResult,
@@ -161,24 +162,23 @@ const openSpreadsheetView = async (params: {
   target: { tabId?: string | number; appId?: string };
   result: GeneratedActionResult;
 }> => {
-  const navigationResult = await browserCall(
+  const navigateRequest = {
+    action: 'navigate',
+    ...(params.target.tabId !== undefined ? { tabId: params.target.tabId } : {}),
+    ...(params.navOverrides.browserType ? { browserType: params.navOverrides.browserType } : {}),
+    ...(params.navOverrides.displayNumber !== undefined
+      ? { displayNumber: params.navOverrides.displayNumber }
+      : {}),
+    url: params.url,
+    openInBackground: params.openInBackground,
+  } satisfies GoogleBrowserNavigateRequest;
+  const navigationResult = parseGoogleBrowserNavigateResponse(await browserCall(
     params.runtime,
-    'navigate',
-    {
-      ...(params.target.tabId !== undefined ? { tabId: params.target.tabId } : {}),
-      ...(params.navOverrides.browserType ? { browserType: params.navOverrides.browserType } : {}),
-      ...(params.navOverrides.displayNumber !== undefined
-        ? { displayNumber: params.navOverrides.displayNumber }
-        : {}),
-      url: params.url,
-      openInBackground: params.openInBackground,
-      background: params.openInBackground,
-      active: !params.openInBackground,
-      ...(params.target.tabId === undefined ? { openInNewTab: true } : {}),
-    },
+    navigateRequest.action,
+    navigateRequest,
     `${params.reasonPrefix}: open sheet`,
     45_000
-  );
+  ));
 
   let nextTarget = {
     tabId: toTabId(navigationResult?.tabId) ?? params.target.tabId,

@@ -1,3 +1,4 @@
+import { parseGoogleBrowserNavigateResponse, type GoogleBrowserNavigateRequest } from '../../../shared/google-browser-navigation';
 export type GoogleWorkspaceActionContext = {
   toolId: string;
   action: string;
@@ -266,21 +267,20 @@ export const navigateInBackground = async (
   reasonPrefix: string,
   overrides: NavigationOverrides
 ): Promise<NavigationResult> => {
-  const result = await browserCall(
+  const request = {
+    action: 'navigate',
+    ...(target.tabId !== undefined ? { tabId: target.tabId } : {}),
+    ...(overrides.browserType ? { browserType: overrides.browserType } : {}),
+    ...(overrides.displayNumber !== undefined ? { displayNumber: overrides.displayNumber } : {}),
+    url,
+    openInBackground: true,
+  } satisfies GoogleBrowserNavigateRequest;
+  const result = parseGoogleBrowserNavigateResponse(await browserCall(
     runtime,
-    'navigate',
-    {
-      ...toTargetArgs(target),
-      ...(overrides.browserType ? { browserType: overrides.browserType } : {}),
-      ...(overrides.displayNumber !== undefined ? { displayNumber: overrides.displayNumber } : {}),
-      url,
-      openInBackground: true,
-      background: true,
-      active: false,
-      ...(target.tabId === undefined ? { openInNewTab: true } : {}),
-    },
+    request.action,
+    request,
     `${reasonPrefix}: navigate`
-  );
+  ));
 
   const nextTarget = extractTarget(result, target);
   return {

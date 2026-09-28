@@ -1,4 +1,5 @@
 #!/usr/bin/env -S npx ts-node
+import { type GoogleBrowserNavigateRequest } from '../shared/google-browser-navigation';
 import * as fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -928,16 +929,16 @@ const handleInsertImageAction = async (
         pickString(browserResult.url, initialBrowserResult.url)
       );
       if (resolvedTabId !== undefined) {
+        const navigateRequest = {
+          action: 'navigate',
+          tabId: resolvedTabId,
+          url: liveSheetUrl,
+          openInBackground: true,
+        } satisfies GoogleBrowserNavigateRequest;
         await browserCall(
           { runTool, sleep, unwrapToolResult },
-          'navigate',
-          {
-            tabId: resolvedTabId,
-            url: liveSheetUrl,
-            openInBackground: true,
-            background: true,
-            active: false,
-          },
+          navigateRequest.action,
+          navigateRequest,
           'custom_web_google_sheets: focus target range before verifying image',
           45_000
         ).catch(() => ({}));

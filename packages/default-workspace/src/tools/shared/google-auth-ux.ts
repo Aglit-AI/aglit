@@ -1,3 +1,4 @@
+import { parseGoogleBrowserNavigateResponse, type GoogleBrowserNavigateRequest, type GoogleBrowserNavigateResponse } from './google-browser-navigation';
 type RuntimeFns = {
   runTool: (request: {
     toolName: string;
@@ -219,30 +220,27 @@ const openOauthTab = async (
   if (!oauthUrl) {
     return { opened: false, tabId: '', windowId: '', error: 'missing_oauth_url' };
   }
-  const response = await browserCall(
-    runtime,
-    'navigate',
-    {
-      url: oauthUrl,
-      openInNewTab: true,
-      openInBackground: false,
-      background: false,
-      active: true,
-    },
-    `${reasonPrefix}: open oauth`,
-    35_000
-  ).catch((error: unknown) => ({ __error: String(error) }));
-
-  if (response?.__error) {
-    return {
-      opened: false,
-      tabId: '',
-      windowId: '',
-      error: String(response.__error),
-    };
+  const request = {
+    action: 'navigate',
+    url: oauthUrl,
+    openInBackground: false,
+  } satisfies GoogleBrowserNavigateRequest;
+  let parsed: GoogleBrowserNavigateResponse;
+  try {
+    const response = await browserCall(
+      runtime,
+      request.action,
+      request,
+      `${reasonPrefix}: open oauth`,
+      35_000
+    );
+    parsed = parseGoogleBrowserNavigateResponse(response);
+  } catch (error) {
+    return { opened: false, tabId: '', windowId: '', error: String(error) };
   }
-
-  const parsed = parsePayload(response);
+  if (!parsed.success) {
+    return { opened: false, tabId: '', windowId: '', error: parsed.error ?? 'navigation_failed' };
+  }
   return {
     opened: true,
     tabId: toTabId(parsed?.tabId || parsed?.targetTabId),

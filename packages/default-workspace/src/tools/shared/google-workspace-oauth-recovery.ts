@@ -1,3 +1,4 @@
+import { parseGoogleBrowserNavigateResponse, type GoogleBrowserNavigateRequest } from './google-browser-navigation';
 import {
   autoCompleteGoogleSignIn,
   resolveGooglePassword,
@@ -237,26 +238,25 @@ export const recoverGoogleWorkspaceOauth = async (params: {
 
   let oauthTabId: string | number | undefined = params.target.tabId;
   const oauthBrowserType = resolveGoogleOauthBrowserType(params.navOverrides.browserType);
+  const navigateRequest = {
+    action: 'navigate',
+    ...(params.target.tabId !== undefined ? { tabId: params.target.tabId } : {}),
+    browserType: oauthBrowserType,
+    browserProfileId: LUCAS_REAL_BROWSER_PROFILE_ID,
+    ...(params.navOverrides.displayNumber !== undefined
+      ? { displayNumber: params.navOverrides.displayNumber }
+      : {}),
+    url: oauthUrl,
+    openInBackground: false,
+  } satisfies GoogleBrowserNavigateRequest;
   const navigateResult = await browserCall(
     params.runtime,
-    'navigate',
-    {
-      ...(params.target.tabId !== undefined ? { tabId: params.target.tabId } : {}),
-      browserType: oauthBrowserType,
-      browserProfileId: LUCAS_REAL_BROWSER_PROFILE_ID,
-      ...(params.navOverrides.displayNumber !== undefined
-        ? { displayNumber: params.navOverrides.displayNumber }
-        : {}),
-      url: oauthUrl,
-      openInBackground: false,
-      background: false,
-      active: true,
-      ...(params.target.tabId === undefined ? { openInNewTab: true } : {}),
-    },
+    navigateRequest.action,
+    navigateRequest,
     `${params.reasonPrefix}: open oauth consent`,
     45_000
-  ).catch(() => null);
-  if (isObjectRecord(navigateResult)) {
+  ).then(parseGoogleBrowserNavigateResponse).catch(() => null);
+  if (navigateResult?.success) {
     const navigatedTabId = toTabId(navigateResult.tabId);
     if (navigatedTabId !== undefined) {
       oauthTabId = navigatedTabId;
