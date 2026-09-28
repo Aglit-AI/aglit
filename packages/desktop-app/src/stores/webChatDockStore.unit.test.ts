@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach } from '@jest/globals';
+import { retainChatOnEmployeeSwitch } from '../utils/retainChatOnEmployeeSwitch';
 
 import {
   type MiniChatDescriptor,
@@ -126,6 +127,22 @@ describe('filterUniversalDockChats', () => {
     );
 
     expect(filterUniversalDockChats(chats)).toEqual(chats);
+  });
+
+  it('restores the active chat after switching employees without losing other open chats', () => {
+    const opened = [myraChat];
+    retainChatOnEmployeeSwitch(agleChat, 'agle-1', 'device-myra', retained => {
+      opened.push(retained);
+    });
+
+    expect(filterUniversalDockChats(opened).map(item => item.sessionId)).toEqual([
+      'myra-1',
+      'agle-1',
+    ]);
+    expect(
+      filterUniversalDockChats(opened, { excludeSessionId: 'agle-1' }).map(item => item.sessionId)
+    ).toEqual(['myra-1']);
+    expect(opened[1]).toMatchObject({ deviceId: 'device-agle', workspaceId: 'workspace-1' });
   });
 });
 
