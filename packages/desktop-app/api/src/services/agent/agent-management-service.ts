@@ -4794,6 +4794,24 @@ export class AgentManagementService {
         return;
       }
 
+      // Restored action tools still send browser focus and asset fields from the older
+      // child-call contract. Preserve their focus intent while validating against the
+      // current p1_browser schema. The authenticated session already scopes assets.
+      if (stableId === 'p1_browser' && hasApprovedParentCustomTool) {
+        if (args.openInBackground === undefined) {
+          if (args.background === true || args.active === false) {
+            args.openInBackground = true;
+          } else if (args.background === false || args.active === true) {
+            args.openInBackground = false;
+          }
+        }
+        delete args.background;
+        delete args.active;
+        delete args.openInNewTab;
+        delete args.assetAgentId;
+        delete args.assetSessionId;
+      }
+
       const generatedInputValidation = stableId.startsWith('p1_')
         ? validateGeneratedToolInput(stableId, args, {
             authenticatedEmployeeDelegation: Boolean(getAuthenticatedEmployeeTaskDelegation(req)),
