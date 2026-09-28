@@ -43,8 +43,8 @@ const GMAIL_POLL_RESULT_CACHE_TTL_MS = 60_000;
 const GMAIL_MESSAGE_CACHE_TTL_MS = 24 * 60 * 60_000;
 const GMAIL_MESSAGE_CACHE_MAX_ENTRIES = 1_000;
 const GMAIL_POLL_MAX_NEW_MESSAGE_DETAILS = 20;
-const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 30 * 60_000;
-const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 4 * 60 * 60_000;
+const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 5 * 60_000;
+const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 30 * 60_000;
 const GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS = 60_000;
 const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
 const DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX = 560;
@@ -1945,6 +1945,10 @@ export class TaskEmailRelayService {
       hasPendingDetails?: boolean;
     }
   >();
+  private readonly gmailMailboxRateLimit = new Map<
+    string,
+    { backoffUntil: number; consecutive429Count: number }
+  >();
   private readonly gmailMessageCache = new Map<
     string,
     { expiresAt: number; message: EmailInboundMessage }
@@ -2099,11 +2103,13 @@ export class TaskEmailRelayService {
       const query = buildGmailSearchQuery(trigger, target.email);
       const cacheKey = `${target.sessionId}:${mailbox}::${query}`;
       const cachedPoll = this.gmailPollQueryCache.get(cacheKey);
+      const mailboxRateLimit = this.gmailMailboxRateLimit.get(mailbox);
       let mailboxInbound = cachedPoll?.inbound ?? [];
 
       const reuseCachedPoll =
-        cachedPoll &&
-        ((cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) || cachedPoll.expiresAt > now);
+        (mailboxRateLimit && mailboxRateLimit.backoffUntil > now) ||
+        (cachedPoll &&
+          ((cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) || cachedPoll.expiresAt > now));
       if (!reuseCachedPoll) {
         try {
           let baselineHistoryId = cachedPoll?.historyId ?? null;
@@ -2230,19 +2236,26 @@ export class TaskEmailRelayService {
               `📬 [TaskEmailRelay] Gmail poll mailbox=${mailbox} query=${JSON.stringify(query)} fetchedMessages=${mailboxInbound.length} processedIds=${processedMessageIds.length} durationMs=${Date.now() - startedAt}`
             );
           }
+          this.gmailMailboxRateLimit.delete(mailbox);
         } catch (error) {
           if (error instanceof GmailApiError && error.status === 429) {
-            const consecutive429Count = (cachedPoll?.consecutive429Count ?? 0) + 1;
+            const consecutive429Count =
+              (mailboxRateLimit?.consecutive429Count ?? cachedPoll?.consecutive429Count ?? 0) + 1;
             const backoffMs = Math.min(
               GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS * 2 ** (consecutive429Count - 1),
               GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS
             );
-            // Google's mailbox bandwidth limit can last for hours. Honor the server's
-            // retry time and our increasing cooldown, whichever is later, with a small
-            // cushion so multiple employees sharing one mailbox do not retry at the edge.
+            // Use Google's stated retry time when available. Otherwise use a short
+            // escalating cooldown across all queries for this mailbox in this process.
+            const serverRetryAfterMs = error.retryAfterMs && error.retryAfterMs > now
+              ? error.retryAfterMs
+              : null;
             const retryAfterMs =
-              Math.max(now + backoffMs, error.retryAfterMs ?? 0) +
-              GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS;
+              (serverRetryAfterMs ?? now + backoffMs) + GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS;
+            this.gmailMailboxRateLimit.set(mailbox, {
+              backoffUntil: retryAfterMs,
+              consecutive429Count,
+            });
             this.gmailPollQueryCache.set(cacheKey, {
               expiresAt: Date.now() + GMAIL_POLL_RESULT_CACHE_TTL_MS,
               backoffUntil: retryAfterMs,
@@ -2256,6 +2269,10 @@ export class TaskEmailRelayService {
               query,
               consecutive429Count,
               cachedMessages: cachedPoll?.inbound.length ?? 0,
+              serverRetryAfter: serverRetryAfterMs
+                ? new Date(serverRetryAfterMs).toISOString()
+                : null,
+              fallbackBackoffMs: serverRetryAfterMs ? null : backoffMs,
               backoffUntil: new Date(retryAfterMs).toISOString(),
             });
             console.warn(
