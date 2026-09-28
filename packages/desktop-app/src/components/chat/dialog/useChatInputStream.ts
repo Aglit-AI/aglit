@@ -21,6 +21,7 @@ import {
   shouldQueueCompletedSessionFollowUp,
 } from './chatInputSessionActivity';
 import { resolveInvocationAgentId } from './resolveInvocationAgentId';
+import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
 
 export const useChatInputStream = (
   runtime: any,
@@ -137,7 +138,19 @@ export const useChatInputStream = (
       const activeSessionId =
         sessionIdRef.current ?? sessionId ?? currentSession?.id ?? initialSession?.id ?? null;
       const isScopedRemoteContext = runtimeAPI.hasScopedRemoteContext();
+      const invocationDeviceId = resolveSessionActionDeviceId(
+        activeSessionId
+          ? useSessionConversationStore.getState().getConversation(activeSessionId)
+          : null,
+        currentSession?.id === activeSessionId ? currentSession : null,
+        deviceId
+      );
       const isPublicRemoteContext = runtimeAPI.isSharedRemoteContext() || isScopedRemoteContext;
+      if (isPublicRemoteContext && activeSessionId && !invocationDeviceId) {
+        showError('Unable to send message because the session device could not be resolved.');
+        reportDeliveryFailure();
+        return;
+      }
       const isKnownEndedSession = Boolean(activeSessionId && endedSessionsMap[activeSessionId]);
       const isKnownStoppedSession = Boolean(
         activeSessionId && storeActiveSession?.status === 'stopped'
@@ -818,7 +831,7 @@ export const useChatInputStream = (
         }, 15000);
 
         await streamProviderInvocation({
-          deviceId,
+          deviceId: invocationDeviceId,
           agentId: normalizedInvocationAgentId,
           body: {
             query: messageWithSystemPrompt,

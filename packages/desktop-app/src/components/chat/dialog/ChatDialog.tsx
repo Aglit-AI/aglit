@@ -158,6 +158,7 @@ import {
   hasActiveToolExecution,
 } from './chatInputRuntimeState';
 import { useChatSettingsStore } from './chatSettingsStore';
+import { resolveChatDialogDeviceId } from './resolveSessionActionDeviceId';
 import {
   type ChatStreamEventEnvelope,
   publishChatStreamEvent,
@@ -696,7 +697,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [thumbnailTerminalSession, setThumbnailTerminalSession] =
     useState<TerminalSessionDescriptor | null>(null);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
-  const effectiveRemoteDeviceId = deviceId?.trim() || remoteRouteDeviceId;
+  const effectiveRemoteDeviceId = resolveChatDialogDeviceId(
+    deviceId,
+    remoteRouteDeviceId,
+    isMiniChatDialog || isExistingRouteChatSession
+  );
   const effectiveRemoteDevice = useRemoteBootstrapStore(state =>
     state.remoteHeaderDevices.find(device => device.deviceId === effectiveRemoteDeviceId)
   );
