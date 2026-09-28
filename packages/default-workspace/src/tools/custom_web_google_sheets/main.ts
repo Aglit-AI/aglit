@@ -18,7 +18,7 @@ import {
   toTabId,
 } from './actions/generated/runtime';
 import { resolveGoogleAccessToken } from '../shared/google-workspace-api';
-import { resolveSheetShareType } from './sharing';
+import { resolveSheetShareType, resolveSignedInRequesterEmail } from './sharing';
 
 const TOOL_ID = 'custom_web_google_sheets';
 const APP_ID = 'google_sheets';
@@ -1117,6 +1117,67 @@ const parseAction = (input: Record<string, unknown>): string => {
   return typeof value === 'string' ? value.trim() : '';
 };
 
+const shareNewSheetWithRequester = async (
+  result: Record<string, unknown>,
+  rawInput: Record<string, unknown>
+): Promise<Record<string, unknown>> => {
+  if (result.success !== true) return result;
+  const requesterEmail = resolveSignedInRequesterEmail();
+  if (!requesterEmail) return result;
+
+  const data = isObjectRecord(result.data) ? result.data : {};
+  const api = isObjectRecord(data.api) ? data.api : {};
+  const response = isObjectRecord(api.response) ? api.response : {};
+  const meta = isObjectRecord(api.meta) ? api.meta : {};
+  const spreadsheetId = pickString(data.spreadsheetId, response.spreadsheetId);
+  const creatorEmail = pickString(meta.accountEmail).toLowerCase();
+  let requesterSharing: Record<string, unknown>;
+
+  if (!spreadsheetId || !creatorEmail) {
+    requesterSharing = {
+      status: 'needs_attention',
+      requesterEmail,
+      message: 'The new sheet was created, but its owner or ID was unavailable for sharing.',
+    };
+  } else if (creatorEmail === requesterEmail) {
+    requesterSharing = { status: 'owner', requesterEmail };
+  } else {
+    try {
+      const token = await resolveGoogleAccessToken({
+        input: { ...rawInput, userEmail: creatorEmail },
+        requiredScopes: DRIVE_PERMISSION_SCOPES,
+      });
+      if (!token.ok) throw new Error(token.message);
+      if (token.accountEmail.toLowerCase() !== creatorEmail) {
+        throw new Error('Google Drive authorization belongs to a different account.');
+      }
+      const permission = await createSpreadsheetPermission({
+        accessToken: token.accessToken,
+        spreadsheetId,
+        role: 'reader',
+        type: 'user',
+        allowFileDiscovery: false,
+        emailAddress: requesterEmail,
+        sendNotificationEmail: false,
+      });
+      requesterSharing = {
+        status: 'shared',
+        requesterEmail,
+        permissionId: pickString(permission.id),
+      };
+    } catch (error) {
+      requesterSharing = {
+        status: 'needs_attention',
+        requesterEmail,
+        message:
+          error instanceof Error ? error.message : 'Google Drive sharing could not be completed.',
+      };
+    }
+  }
+
+  return { ...result, data: { ...data, requesterSharing } };
+};
+
 const emitAndExit = (payload: object) => {
   const serialized = JSON.stringify(finalizeWebToolOutput(payload));
   process.stdout.write(`${serialized}\n`, () => process.exit(0));
@@ -1162,8 +1223,12 @@ const main = async () => {
       },
     });
 
+    const result =
+      canonicalAction === 'sheets.spreadsheets.create'
+        ? await shareNewSheetWithRequester(data as Record<string, unknown>, rawInput)
+        : (data as Record<string, unknown>);
     const output = {
-      ...(data as Record<string, unknown>),
+      ...result,
       action,
       canonicalAction,
     };

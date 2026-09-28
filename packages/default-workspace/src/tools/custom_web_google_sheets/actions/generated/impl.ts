@@ -6,14 +6,12 @@ import {
   browserCall,
   buildFailureResult,
   buildSuccessResult,
-  maybeSleep,
   parseWaitMs,
   resolveNavigationOverrides,
   resolveTargetFromInput,
   runSimpleNavigation,
   toNonEmptyString,
   toTabId,
-  waitForPageReady,
 } from './runtime';
 import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
 import {
@@ -185,27 +183,12 @@ const openSpreadsheetView = async (params: {
     )
   );
 
-  let nextTarget = {
+  const nextTarget = {
     tabId: toTabId(navigationResult?.tabId) ?? params.target.tabId,
     appId: toNonEmptyString(navigationResult?.appId) || params.target.appId || params.appId,
   };
-  await maybeSleep(params.runtime, params.waitMs);
-  const ready = await waitForPageReady(
-    params.runtime,
-    nextTarget,
-    params.reasonPrefix,
-    params.url,
-    20_000
-  );
-  nextTarget = {
-    tabId: ready.target.tabId,
-    appId: ready.target.appId || nextTarget.appId,
-  };
-  const parsedPage = ready.page;
-  const pageUrl =
-    toNonEmptyString(parsedPage?.url) || toNonEmptyString(navigationResult?.url) || params.url;
-  const pageTitle =
-    toNonEmptyString(parsedPage?.title) || toNonEmptyString(navigationResult?.title);
+  const pageUrl = toNonEmptyString(navigationResult?.url) || params.url;
+  const pageTitle = toNonEmptyString(navigationResult?.title);
   const screenshotPath =
     toNonEmptyString(navigationResult?.capturePath) ||
     toNonEmptyString(navigationResult?.screenshotPath);
@@ -356,7 +339,11 @@ export const runToolAction = async (
     target = step.target;
 
     const navData = isObjectRecord(step.result.data) ? step.result.data : {};
-    const resultTitle = toNonEmptyString(step.result.title);
+    const apiResponse = extractApiResponse(apiResult.data);
+    const resultTitle =
+      toNonEmptyString(apiResponse?.properties && isObjectRecord(apiResponse.properties)
+        ? apiResponse.properties.title
+        : undefined) || toNonEmptyString(step.result.title);
     const resultUrl = toNonEmptyString(step.result.url) || viewUrl;
     const resultScreenshotPath =
       toNonEmptyString(step.result.screenshotPath) || toNonEmptyString(step.result.capturePath);
