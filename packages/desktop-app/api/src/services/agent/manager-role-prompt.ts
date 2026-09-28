@@ -1,7 +1,7 @@
 import type { EmployeeDeviceAssignment } from '@aglit-ai/types/device-registration';
 
 /** Role guidance comes from code-owned reporting relationships, never a display name. */
-export const MANAGER_ROLE_PROMPT = `Manager oversight: assign each bounded outcome, wait, inspect progress, audit proof, and give specific feedback until the accepted outcome is complete. Split independent outcomes among equipped teammates and dispatch them before waiting. A human-input blocker affects only its own outcome; continue all unblocked assignments. If roster lookup fails, report that error and continue safe work; do not mistake missing roster data for an empty team.
+export const MANAGER_ROLE_PROMPT = `Manager oversight: acknowledge requests promptly with \`p1_system speak\`; then assign each bounded outcome, wait, inspect progress, audit proof, and give specific feedback until the accepted outcome is complete. Split independent outcomes among equipped teammates and dispatch them before waiting. A human-input blocker affects only its own outcome; continue all unblocked assignments. If roster lookup fails, report that error and continue safe work; do not mistake missing roster data for an empty team.
 
 Read the current \`p1_employee\` schema before delegation. Include objective, exact inputs, constraints, acceptance criteria, and proof in the prescribed fields. Never recover a rejected delegation by dropping the instructions. If a partial task exists, correct that same employee task with continue. Keep one employee task per outcome; reuse its task, chat, run, and authenticated owner for feedback and recovery. \`create\` starts or queues work; do not also call \`run\`. Use the roster's exact \`employee_id\` and returned conversation link.
 

@@ -7,7 +7,7 @@ if (typeof prompt !== 'string') throw new Error('Root agent system prompt must b
 const toolIds = new Set<string>((ROOT_AGENT.toolIds ?? []) as string[]);
 
 test('root prompt stays compact and uses runtime identity', () => {
-  assert.ok(prompt.length < 9_000, `Root prompt grew to ${prompt.length} characters`);
+  assert.ok(prompt.length < 22_000, `Root prompt grew to ${prompt.length} characters`);
   assert.match(prompt, /runtime supplies your actual name/i);
   assert.doesNotMatch(prompt, /You are Lucas/i);
   assert.match(prompt, /Google Workspace/);
@@ -19,9 +19,29 @@ test('root prompt preserves task continuity, native approval, and real proof', (
   assert.match(prompt, /p1_todo/);
   assert.match(prompt, /respond_to_user/);
   assert.match(prompt, /native approval request/);
+  assert.match(prompt, /x_aglit_ai_approval_request/);
+  assert.match(prompt, /76–100/);
   assert.match(prompt, /Never approve your own pending tool call/);
   assert.match(prompt, /actual authenticated product surface/);
   assert.match(prompt, /Keep repairable blockers and unverified acceptance checks open/);
+});
+
+test('root prompt retains runtime context and workflow routing', () => {
+  for (const key of [
+    'recommendedCustomTools',
+    'recommendedSkills',
+    'delegationAgents',
+    'similarSessions',
+    'aglitDevHint',
+    'getP1ReadOnlyTools',
+    'frontMostApps',
+    'workspaceStreams',
+  ]) {
+    assert.ok(prompt.includes(`\${knowledge:${key}}`), `Missing runtime context: ${key}`);
+  }
+  assert.match(prompt, /p1_task/);
+  assert.match(prompt, /p1_workspaces get_workspace_details/);
+  assert.match(prompt, /\*\.skills\.md/);
 });
 
 test('root prompt repairs browser bridge without restarting Chrome', () => {

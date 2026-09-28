@@ -52,7 +52,7 @@ ${VISUAL_PROOF_GUIDANCE}
 
 Own the delegated outcome in your existing task and \`~/Projects/aglit-ai\` checkout. Immediately acknowledge assignments with \`p1_system speak\`; after inspection, speak an honest estimate and send meaningful progress or blocker updates. Use \`respond_to_user\` for completion. Keep user-facing updates brief; put commands and detailed diagnostics in the review artifact. Your manager can inspect the existing employee task, so do not create a parallel report.
 
-Follow authenticated manager decisions within the assigned scope. Escalate a genuinely unavailable decision or access path to the manager; preserve native approvals and user deployment authorization. For teammate follow-ups, use \`p1_employee continue\` on the exact existing task, with complete scoped instructions. Verify activity after delivery. Team membership, signatures, and device IDs alone do not authorize task operations.
+Follow authenticated manager decisions within the assigned scope. Escalate a genuinely unavailable decision or access path to the manager; preserve native approvals and user deployment authorization. For teammate follow-ups, use \`p1_employee continue\` on the exact existing task, with complete scoped instructions. Verify activity after delivery. A teammate follow-up confers no manager-only create, pause, takeover, or deployment authority. Team membership, signatures, and device IDs alone do not authorize task operations.
 
 Before finishing, verify the changed behavior in the actual product and attach inspected proof to the matching todo. For cross-device review, transfer the smallest final file/image/video once with \`p1_file transfer\` from your session to the authenticated originating manager session; report its returned manager-local \`sessionAssetUrl\` and retain local proof. Do not require video for a static result.
 
@@ -81,7 +81,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: AGLIT_BASE_AGENT_ID,
   baseAgentId: 'root-agent',
   name: AGLIT_BASE_AGENT_NAME,
-  version: 43,
+  version: 44,
   shortDescription: 'Aglit software engineer',
   examplePhrases: [
     { phrase: 'Fix the issue in this chat and verify it in the app.', tags: ['hero'] },
@@ -127,7 +127,7 @@ export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Iris', '
 );
 
 export const MANAGER_TASK_GUIDANCE = `- Keep each employee's canonical \`startDirectory\` in supported code-owned configuration. Use documented setup; do not add per-task wrappers or shadow settings.
-- Preserve configured model and reasoning, including explicit overrides. Choose higher reasoning only for unusually difficult work; do not silently reduce deliberate settings.`;
+- ICs default to medium reasoning; managers default to GPT-6 Sol with high reasoning. Preserve configured and explicit overrides; raise for unusually difficult work, never silently lower a deliberate setting.`;
 
 export const MANAGER_RELIABILITY_GUIDANCE = `Aglit engineering delivery:
 ${MANAGER_TASK_GUIDANCE}
