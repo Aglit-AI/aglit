@@ -130,7 +130,6 @@ import {
   type SessionEvent,
   type StreamEvent,
   TEXT_CHAT_SLOW_FILLER_VARIATIONS,
-  asRecord,
   buildPausedActionFromPendingExecution,
   createChatStreamEventOwnerId,
   ensureClientMessageId,
@@ -153,7 +152,11 @@ import {
   toAgentSummary,
 } from './chatDialogStateHelpers';
 import { stripSystemPromptPrefix } from './chatDialogStateText';
-import { canQueueActiveFollowUp, canSendChatMessage } from './chatInputRuntimeState';
+import {
+  canQueueActiveFollowUp,
+  canSendChatMessage,
+  hasActiveToolExecution,
+} from './chatInputRuntimeState';
 import { useChatSettingsStore } from './chatSettingsStore';
 import {
   type ChatStreamEventEnvelope,
@@ -1921,28 +1924,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
 
   const hasExecutingToolExecution = useMemo(() => {
-    if (awaitingUserMessage) {
-      return false;
-    }
     const executions = currentSession?.toolExecutions ?? [];
-    if (executions.length === 0) {
-      return false;
-    }
     const normalized = normalizeConversationToolExecutions({
       toolExecutions: executions,
       messages: currentSession?.messages ?? [],
       awaitingUserMessage: currentSession?.sessionContext?.awaitingUserMessage === true,
     });
-    return normalized.some(execution => {
-      const executionStatus = execution.toolExecutionContext?.status;
-      const metadata = asRecord(execution.metadata);
-      return executionStatus === 'executing' || metadata?.isExecuting === true;
+    return hasActiveToolExecution({
+      awaitingUserMessage,
+      sessionEnded: storeSessionEnded,
+      sessionStopped: storeSessionStopped,
+      executions: normalized,
     });
   }, [
     awaitingUserMessage,
     currentSession?.messages,
     currentSession?.sessionContext?.awaitingUserMessage,
     currentSession?.toolExecutions,
+    storeSessionEnded,
+    storeSessionStopped,
   ]);
 
   const effectiveLoading =
@@ -3163,6 +3163,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setApprovingToolId,
     setRejectingToolId,
     currentSessionId: currentSession?.id ?? null,
+    currentSessionAgentId: currentSession?.agentId ?? null,
     storeSessionKey,
     sessionId,
     clearPausedAction,

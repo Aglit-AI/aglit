@@ -79,6 +79,31 @@ export const canSendChatMessage = ({
   wasManuallyStoppedSession: boolean;
 }): boolean => !queueing && (!loading || awaitingUserMessage || wasManuallyStoppedSession);
 
+export const hasActiveToolExecution = ({
+  awaitingUserMessage,
+  sessionEnded,
+  sessionStopped,
+  executions,
+}: {
+  awaitingUserMessage: boolean;
+  sessionEnded: boolean;
+  sessionStopped: boolean;
+  executions: Array<{ toolExecutionContext?: { status?: string }; metadata?: unknown }>;
+}): boolean =>
+  !awaitingUserMessage &&
+  !sessionEnded &&
+  !sessionStopped &&
+  executions.some(execution => {
+    const metadata = execution.metadata;
+    return (
+      execution.toolExecutionContext?.status === 'executing' ||
+      (typeof metadata === 'object' &&
+        metadata !== null &&
+        'isExecuting' in metadata &&
+        metadata.isExecuting === true)
+    );
+  });
+
 export const deriveChatInputRuntimeState = ({
   loading,
   hasExecutingToolExecution = false,

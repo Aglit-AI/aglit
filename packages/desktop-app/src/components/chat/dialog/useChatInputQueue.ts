@@ -13,6 +13,7 @@ import {
   persistQueuedMessage,
   removePersistedQueuedMessage,
 } from './durableQueuedMessages';
+import { resolveSessionActionAgentId } from './resolveInvocationAgentId';
 
 const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
 const QUEUED_MESSAGE_DELIVERY_TIMEOUT_MS = 15000;
@@ -127,7 +128,6 @@ export const useChatInputQueue = (runtime: any) => {
   const replayedPersistedMessageIdsRef = useRef(new Set<string>());
   const {
     resolvedAgent,
-    agentId,
     deviceId,
     currentSession,
     resolvedApiAgent,
@@ -158,8 +158,6 @@ export const useChatInputQueue = (runtime: any) => {
 
       const activeSessionId =
         options.sessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
-      const activeAgentId =
-        options.agentId ?? currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
       if (!activeSessionId) {
         console.warn('[ChatDialogController] Queue message aborted: missing session id', {
           toolReason: options.toolReason,
@@ -190,6 +188,16 @@ export const useChatInputQueue = (runtime: any) => {
       const now = Date.now();
       const storeState = useSessionConversationStore.getState();
       const storeConversation = storeState.getConversation(activeSessionId);
+      const activeAgentId = resolveSessionActionAgentId(
+        activeSessionId,
+        storeConversation,
+        currentSession,
+        null
+      );
+      if (!activeAgentId) {
+        showError('Unable to send message because the session agent could not be resolved.');
+        return false;
+      }
       // The submission latch above protects one in-flight draft. A new submission gets
       // its own client ID even when its text matches an earlier queued or sent input.
 
@@ -498,7 +506,6 @@ export const useChatInputQueue = (runtime: any) => {
       }
     },
     [
-      agentId,
       deviceId,
       appendMessageToSessionEvents,
       currentSession,
@@ -509,7 +516,6 @@ export const useChatInputQueue = (runtime: any) => {
       queueSubmittingRef,
       queuedMessageStartRef,
       removeMessageFromSessionEvents,
-      resolvedAgent?.id,
       resolvedApiAgent,
       sessionId,
       sessionIdRef,
@@ -530,7 +536,7 @@ export const useChatInputQueue = (runtime: any) => {
       for (const queued of persisted) {
         if (replayedPersistedMessageIdsRef.current.has(queued.clientMessageId)) continue;
         replayedPersistedMessageIdsRef.current.add(queued.clientMessageId);
-        await queueMessageToSession(queued.message, {
+        const delivered = await queueMessageToSession(queued.message, {
           sessionId: queued.sessionId,
           agentId: queued.agentId,
           clearInput: false,
@@ -538,6 +544,9 @@ export const useChatInputQueue = (runtime: any) => {
           clientMessageId: queued.clientMessageId,
           replayingPersistedMessage: true,
         });
+        if (!delivered) {
+          replayedPersistedMessageIdsRef.current.delete(queued.clientMessageId);
+        }
       }
     })();
   }, [currentSession?.id, queueMessageToSession, sessionId, sessionIdRef]);
@@ -561,6 +570,15 @@ export const useChatInputQueue = (runtime: any) => {
 
       const storeState = useSessionConversationStore.getState();
       const conversation = storeState.getConversation(targetSessionId);
+      const targetAgentId = resolveSessionActionAgentId(
+        targetSessionId,
+        conversation,
+        currentSession,
+        null
+      );
+      if (!targetAgentId) {
+        return;
+      }
       if (hasQueuedUserMessage(conversation, trimmed, now, { includeRecentSent: true })) {
         return;
       }
@@ -597,8 +615,6 @@ export const useChatInputQueue = (runtime: any) => {
         message: trimmed,
         timestamp: now,
       };
-      const targetAgentId =
-        conversation?.agentId ?? currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
       useSessionStreamingStore.getState().clearLocalStoppedSession(targetSessionId);
       markSessionActive(targetSessionId, {
         agentId: targetAgentId ?? undefined,
@@ -616,14 +632,12 @@ export const useChatInputQueue = (runtime: any) => {
     },
     [
       appendMessageToSessionEvents,
-      agentId,
-      currentSession?.agentId,
+      currentSession,
       currentSession?.agentName,
       lastQueuedMessageRef,
       markSessionActive,
       pendingClientMessagesRef,
       queuedMessageStartRef,
-      resolvedAgent?.id,
       resolvedAgent?.name,
     ]
   );

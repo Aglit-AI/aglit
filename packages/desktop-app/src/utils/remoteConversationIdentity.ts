@@ -52,7 +52,7 @@ export const resolveAuthenticatedConversationAgentId = (
     return descriptor.agentId.trim();
   }
   if (existingChat?.sessionId) {
-    return selection?.primaryAgentId?.trim() || null;
+    return null;
   }
   return context?.resolvedAgentId?.trim() || selection?.primaryAgentId?.trim() || null;
 };

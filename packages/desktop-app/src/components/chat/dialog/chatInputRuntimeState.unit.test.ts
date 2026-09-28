@@ -1,4 +1,50 @@
-import { canSendChatMessage, deriveChatInputRuntimeState } from './chatInputRuntimeState';
+import {
+  canSendChatMessage,
+  deriveChatInputRuntimeState,
+  hasActiveToolExecution,
+} from './chatInputRuntimeState';
+
+describe('post-tool composer state', () => {
+  const executions = [{ metadata: { isExecuting: true } }];
+
+  it('does not keep Stop active after a tool-bearing session completes', () => {
+    expect(
+      hasActiveToolExecution({
+        awaitingUserMessage: false,
+        sessionEnded: true,
+        sessionStopped: false,
+        executions,
+      })
+    ).toBe(false);
+    expect(
+      deriveChatInputRuntimeState({
+        loading: false,
+        hasExecutingToolExecution: false,
+        awaitingUserMessage: false,
+        isChatActive: false,
+        wasManuallyStoppedSession: false,
+        effectivePendingApprovalPending: false,
+        isVoiceMode: false,
+        message: 'Follow up',
+        isVisiblePendingApprovalPending: false,
+        canSend: true,
+        hasPendingApprovalForMessage: false,
+        activeSessionEntry: { status: 'ended', executionStatus: 'completed' },
+      })
+    ).toMatchObject({ stopAvailable: false, sendDisabled: false });
+  });
+
+  it('still keeps Stop available while a tool is actually executing', () => {
+    expect(
+      hasActiveToolExecution({
+        awaitingUserMessage: false,
+        sessionEnded: false,
+        sessionStopped: false,
+        executions,
+      })
+    ).toBe(true);
+  });
+});
 
 describe('canSendChatMessage', () => {
   it('keeps an interrupted session resumable while a stale loading flag clears', () => {
