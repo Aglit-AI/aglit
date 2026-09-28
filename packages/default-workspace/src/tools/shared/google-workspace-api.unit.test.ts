@@ -1,5 +1,6 @@
 import {
   executeGoogleWorkspaceApiAction,
+  resolveGoogleAccessToken,
   type GoogleWorkspaceMethodCatalog,
 } from './google-workspace-api';
 
@@ -15,6 +16,53 @@ describe('google-workspace-api', () => {
 
   afterEach(() => {
     global.fetch = originalFetch;
+  });
+
+  it('selects the requested account from the live OAuth service', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        accessToken: 'account-b-token',
+        scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+        accountEmail: 'b@example.com',
+      }),
+    }) as typeof fetch;
+
+    const result = await resolveGoogleAccessToken({
+      input: { userEmail: 'b@example.com' },
+      requiredScopes: ['https://www.googleapis.com/auth/spreadsheets'],
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      accessToken: 'account-b-token',
+      source: 'desktop_oauth_service',
+      accountEmail: 'b@example.com',
+    });
+    const requestUrl = (global.fetch as jest.Mock).mock.calls[0][0] as URL;
+    expect(requestUrl.pathname).toBe('/oauth/google/workspace-token');
+    expect(requestUrl.searchParams.get('email')).toBe('b@example.com');
+  });
+
+  it('requires an account choice when multiple connected accounts match', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ok: false,
+        reason: 'google_account_selection_required',
+        message: 'Select a Google account with userEmail.',
+        accounts: ['a@example.com', 'b@example.com'],
+      }),
+    }) as typeof fetch;
+
+    const result = await resolveGoogleAccessToken({ input: {}, requiredScopes: [] });
+    expect(result).toMatchObject({
+      ok: false,
+      reason: 'google_account_selection_required',
+      needsUserAction: false,
+      details: { accounts: ['a@example.com', 'b@example.com'] },
+    });
   });
 
   it('returns status=400 for unsupported actions', async () => {

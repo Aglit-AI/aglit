@@ -103,6 +103,25 @@ class PublisherPreservationTest(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError,'verification failed'):
                         call('vm',49118,'previous','new',allow_generation_recovery=True)
 
+    def test_runtime_recovery_accepts_the_preserved_controller_with_exact_healthy_generation(self):
+        functions = re.findall(r"def verify_managed_supervisor_handoff\(.*?(?=\ndef supervisor_supports_safe_promotion)", SOURCE, re.S)
+        self.assertEqual(len(functions), 2)
+        for function in functions:
+            status = {'supervisor': {'activeGenerationId': 'requested',
+                'process': {'buildInfo': {'supervisorFingerprint': 'preserved'}},
+                'generations': {'requested': {'desktopCaptureReady': True,
+                    'lastHealth': {'mainOk': True, 'remoteOk': True}}}}}
+            clock = Mock()
+            clock.time.side_effect = [0, 0, 181]
+            namespace = dict(time=clock, supervisor_status=Mock(return_value=status),
+                skip_desktop_capture_ready_gate=False)
+            exec(function, namespace)
+            call = namespace['verify_managed_supervisor_handoff']
+            self.assertEqual(call('vm', 49118, 'requested', ['candidate', 'preserved']), status)
+            clock.time.side_effect = [0, 0, 181]
+            with self.assertRaisesRegex(RuntimeError, 'verification failed'):
+                call('vm', 49118, 'requested', ['candidate', 'unrelated'])
+
     def test_both_adapters_allow_publisher_changes_through_preflight(self):
         self.assertEqual(len(SCRIPTS), 2)
         for script in SCRIPTS:

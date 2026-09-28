@@ -3778,6 +3778,7 @@ async function handleCaptureScreenshot(message) {
   // Agent tabs run in the background. CDP `fromSurface: true` reads the GPU
   // compositor, which is empty for non-visible tabs and yields a black image.
   const fromSurface = typeof message?.fromSurface === 'boolean' ? message.fromSurface : false;
+  const captureFormat = message?.format === 'png' ? 'png' : 'jpeg';
   let captureError = 'CDP screenshot returned no image';
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -3793,8 +3794,8 @@ async function handleCaptureScreenshot(message) {
               return await captureDebuggerScreenshot(
                 tab.id,
                 {
-                  format: 'jpeg',
-                  quality: 82,
+                  format: captureFormat,
+                  ...(captureFormat === 'jpeg' ? { quality: 82 } : {}),
                   fromSurface,
                   captureBeyondViewport: false,
                 },
@@ -3807,7 +3808,7 @@ async function handleCaptureScreenshot(message) {
         remainingBudget()
       );
       if (result && result.data) {
-        return { ok: true, dataUrl: `data:image/jpeg;base64,${result.data}` };
+        return { ok: true, dataUrl: `data:image/${captureFormat};base64,${result.data}` };
       }
       captureError = 'CDP screenshot returned no image';
     } catch (error) {

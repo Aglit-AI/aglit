@@ -57,6 +57,17 @@ describe('resolvePreviewFramePathFromToolExecutions', () => {
 });
 
 describe('resolveTaskRecordProofPath', () => {
+  it('uses the original proof image when a smaller thumbnail is also stored', () => {
+    expect(
+      resolveTaskRecordProofPath({
+        proof: {
+          assetUri: '/session-assets/agent/session/proofs/original.png',
+          thumbnailAssetUri: '/session-assets/agent/session/proofs/thumbnail.png',
+        },
+      })
+    ).toBe('/session-assets/agent/session/proofs/original.png');
+  });
+
   it('uses the final explicit task proof image instead of an ambient preview frame', () => {
     expect(
       resolveTaskRecordProofPath({

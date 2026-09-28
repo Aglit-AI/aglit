@@ -5393,12 +5393,17 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
                 reported_fingerprint = read_loaded_managed_supervisor_identity(vm_name).get(
                     'supervisorFingerprint'
                 )
+            allowed_fingerprints = (
+                expected_fingerprint
+                if isinstance(expected_fingerprint, (list, tuple, set))
+                else [expected_fingerprint]
+            )
             active_generation_id = supervisor.get('activeGenerationId')
             active = (supervisor.get('generations') or {}).get(active_generation_id) or {}
             health = active.get('lastHealth') or {}
             if (
                 (active_generation_id == expected_active_id or (allow_generation_recovery and bool(active_generation_id)))
-                and reported_fingerprint == expected_fingerprint
+                and reported_fingerprint in allowed_fingerprints
                 and process_status.get('standby') is not True
                 and health.get('mainOk') is True
                 and health.get('remoteOk') is True
@@ -7117,7 +7122,10 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         vm_name,
                         supervisor_port,
                         requested_generation_id,
-                        expected_promoted_supervisor_fingerprint,
+                        [
+                            expected_promoted_supervisor_fingerprint,
+                            (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint'),
+                        ],
                     )
                     if not supervisor_supports_safe_promotion(
                         vm_name, supervisor_port, status=recovered_status,
@@ -10516,12 +10524,17 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
                 reported_fingerprint = read_loaded_managed_supervisor_identity(vm_name).get(
                     'supervisorFingerprint'
                 )
+            allowed_fingerprints = (
+                expected_fingerprint
+                if isinstance(expected_fingerprint, (list, tuple, set))
+                else [expected_fingerprint]
+            )
             active_generation_id = supervisor.get('activeGenerationId')
             active = (supervisor.get('generations') or {}).get(active_generation_id) or {}
             health = active.get('lastHealth') or {}
             if (
                 (active_generation_id == expected_active_id or (allow_generation_recovery and bool(active_generation_id)))
-                and reported_fingerprint == expected_fingerprint
+                and reported_fingerprint in allowed_fingerprints
                 and process_status.get('standby') is not True
                 and health.get('mainOk') is True
                 and health.get('remoteOk') is True
@@ -12228,7 +12241,10 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         vm_name,
                         supervisor_port,
                         requested_generation_id,
-                        expected_promoted_supervisor_fingerprint,
+                        [
+                            expected_promoted_supervisor_fingerprint,
+                            (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint'),
+                        ],
                     )
                     if not supervisor_supports_safe_promotion(
                         vm_name, supervisor_port, status=recovered_status,
