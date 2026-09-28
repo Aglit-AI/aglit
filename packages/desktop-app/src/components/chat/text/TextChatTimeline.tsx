@@ -84,6 +84,7 @@ import { getMessageAuthor } from './messageAuthor';
 import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
 import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
+import { isTimelineAtBottom } from './timelineScrollPosition';
 import { fingerprintToolRecord } from './toolTimelineFingerprint';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
 
@@ -3738,9 +3739,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         const currentScrollTop = node.scrollTop;
         const isScrollingTowardStart = currentScrollTop < previousScrollTop;
         previousScrollTop = currentScrollTop;
-        const threshold = 200;
-        const distanceFromBottom = node.scrollHeight - currentScrollTop - node.clientHeight;
-        const nextIsAtBottom = distanceFromBottom <= threshold;
+        const nextIsAtBottom = isTimelineAtBottom(
+          node.scrollHeight,
+          currentScrollTop,
+          node.clientHeight
+        );
         if (isAtBottomRef.current !== nextIsAtBottom) {
           isAtBottomRef.current = nextIsAtBottom;
           setIsAtBottom(nextIsAtBottom);
