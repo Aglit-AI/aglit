@@ -173,7 +173,7 @@ export async function captureToolPreviewImage(
         // The full preview remains available in the session. iOS displays its
         // attachment at roughly icon size, so use the visual proof area of that
         // same rendered preview for the push attachment. Text-only previews
-        // need a dark square so the thumbnail does not disappear on the lock screen.
+        // need a saturated square so the thumbnail stays visible on the lock screen.
         if (input.sourceImage) {
           const visualProof = await page
             .locator('#tool-preview-capture > img')
@@ -193,7 +193,7 @@ export async function captureToolPreviewImage(
             .toBuffer();
           const { width = 740, height = 740 } = await sharp(textPreview).metadata();
           await sharp({
-            create: { width: 780, height: 780, channels: 3, background: '#101d2c' },
+            create: { width: 780, height: 780, channels: 3, background: '#3477b8' },
           })
             .composite([
               {
