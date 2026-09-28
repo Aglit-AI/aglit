@@ -81,7 +81,7 @@
     "build:asar:delta": "node scripts/update-packaged-asar-from-dist.js",
     "sync:managed:runtime": "node scripts/sync-managed-unpacked-runtime.js",
     "bundle:node": "node scripts/bundle-node.js",
-    "build": "pnpm run build:ui && pnpm run build:api && pnpm run build:electron && pnpm run prepare:runtime",
+    "build": "pnpm run build:ui && pnpm run build:api && pnpm run build:electron && pnpm run prepare:runtime && node scripts/write-build-info.js",
     "build:skip": "echo \"Reusing existing dist artifacts (pnpm run build if out of date)\"",
     "rebuild": "node scripts/rebuild-native.js",
     "rebuild:dev": "node scripts/rebuild-native.js",

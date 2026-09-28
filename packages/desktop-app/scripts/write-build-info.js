@@ -151,9 +151,11 @@ const nativeArtifactFiles = trackedNativeArtifactFiles
   .filter(Boolean)
   .sort((a, b) => a.path.localeCompare(b.path));
 
-const collectedBuildFiles = [...runtimeFiles, ...nativeArtifactFiles].sort((a, b) =>
-  a.path.localeCompare(b.path)
-);
+// Build identities and the managed installer compare these paths with forward slashes.
+// path.join emits backslashes on Windows; normalize before fingerprinting or lookup.
+const collectedBuildFiles = [...runtimeFiles, ...nativeArtifactFiles]
+  .map(file => ({ ...file, path: file.path.replace(/\\/g, '/') }))
+  .sort((a, b) => a.path.localeCompare(b.path));
 
 // A preserving controller revision changes one bundled service in an existing
 // release payload. Keep the baseline manifest for all byte-for-byte retained
@@ -217,7 +219,7 @@ const uiFiles = collectUiBuildFiles()
     }
     const bytes = fs.readFileSync(absolutePath);
     return {
-      path: entry.buildInfoPath,
+      path: entry.buildInfoPath.replace(/\\/g, '/'),
       sha256: sha256(bytes),
       bytes: bytes.length,
     };

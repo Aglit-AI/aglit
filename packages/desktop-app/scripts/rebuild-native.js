@@ -101,10 +101,14 @@ function main() {
   // node-pty 1.1+ and better-sqlite3 13+ ship N-API prebuilds. Rebuilding every
   // package named node-pty also finds Gemini CLI's optional legacy 1.0 copy,
   // which cannot compile against Electron 43's V8 headers. Keep supported
-  // prebuilds and rebuild only ABI-bound addons. Gemini's keytar and
-  // OpenSheetMusicDisplay's optional headless-gl binding are transitive native
-  // packages, but both must still target the Electron ABI used by the app.
-  const whichModules = '@github/keytar,@hurdlegroup/robotjs,gl';
+  // prebuilds and rebuild only ABI-bound addons. Gemini's keytar must target
+  // Electron's ABI. OpenSheetMusicDisplay's optional headless-gl binding is
+  // absent from the Windows release and does not link against Electron 43 there.
+  // Keep the Windows rebuild focused on addons that ship in that release.
+  const whichModules =
+    process.platform === 'win32'
+      ? '@github/keytar,@hurdlegroup/robotjs'
+      : '@github/keytar,@hurdlegroup/robotjs,gl';
 
   console.log(`[rebuild-native] Electron version: ${electronVersion}`);
   console.log(`[rebuild-native] Module dir: ${moduleDir}`);
@@ -116,9 +120,11 @@ function main() {
 
     const res = runCapture({
       cwd: PROJECT_ROOT,
-      command: process.execPath,
+      // On Windows, electron-rebuild is a .cmd launcher. Passing it as an
+      // argument to node with shell=true splits "C:\Program Files\nodejs" and
+      // fails before the rebuild starts.
+      command: electronRebuildBin(),
       args: [
-        electronRebuildBin(),
         '--force',
         '--sequential',
         '--version',
