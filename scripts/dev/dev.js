@@ -25,7 +25,7 @@ function main() {
         AGLIT_DEV_WITH_PUBLIC_API: '1',
         AGLIT_DEV_WITH_WEB: '1',
         AGLIT_DEV_WITH_ELECTRON: '1',
-        AGLIT_DEV_WITH_MOBILE: '1',
+        AGLIT_DEV_WITH_MOBILE: '0',
         AGLIT_DEV_BOOT_MOBILE_SIMULATOR: '0',
       },
       all: { AGLIT_DEV_WITH_PUBLIC_API: '1', AGLIT_DEV_WITH_MOBILE: '1' },
