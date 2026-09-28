@@ -185,6 +185,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# A runtime-only desktop patch does not change the model signer. Reinstalling it
+# here can stall or reject a healthy app rollout while model streams are active.
+# Full provisioning still bootstraps the signer unless explicitly overridden.
+if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" && -z "${AGLIT_SKIP_MODEL_PROXY_BOOTSTRAP+x}" ]]; then
+  SKIP_MODEL_PROXY_BOOTSTRAP=1
+fi
+
 if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" && "$SIGN_STAGED_APP" != "1" ]]; then
   echo "Managed macOS runtime-only deploy will apply a deployer-sealed signature; guests will not re-sign."
 fi
