@@ -3421,11 +3421,13 @@ def ensure_guest_display_capture_ready(vm_name):
             f'during deploy. Fix the VM display out-of-band, then rerun deploy: {exc}'
         ) from exc
 
+guest_shell_ssh_unavailable = set()
+
 def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=True):
-    ssh_target = guest_supervisor_ssh_targets.get(vm_name) if 'guest_supervisor_ssh_targets' in globals() else None
+    ssh_target = guest_supervisor_ssh_targets.get(vm_name) if 'guest_supervisor_ssh_targets' in globals() and vm_name not in guest_shell_ssh_unavailable else None
     if ssh_target and '@' not in str(ssh_target):
         ssh_target = f'admin@{ssh_target}'
-    if not ssh_target:
+    if not ssh_target and vm_name not in guest_shell_ssh_unavailable:
         # tart exec uses a vsock gRPC socket that can die while the guest stays up.
         # tart ip still works in that state; SSH to the vmnet address is the durable shell.
         try:
@@ -3464,6 +3466,7 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 return ssh_result
             raise RuntimeError('guest SSH transport unavailable')
         except Exception as exc:
+            guest_shell_ssh_unavailable.add(vm_name)
             print(
                 f'direct guest shell failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
                 file=sys.stderr,
@@ -3513,6 +3516,7 @@ guest_supervisor_ssh_targets = {
     if target.get('vmName') and target.get('dns')
 }
 prefer_direct_supervisor_ssh = os.environ.get('HOST_FANOUT_DIRECT_SUPERVISOR_SSH', '1') != '0'
+direct_supervisor_ssh_unavailable = set()
 
 def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_fallback=True, preflight_transport=False):
     encoded_script = base64.b64encode(script_bytes).decode('ascii')
@@ -3529,7 +3533,7 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
             if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
                 raise RuntimeError('Tart Python transport preflight did not verify')
         return run(tart_command, timeout=timeout)
-    if prefer_direct_supervisor_ssh:
+    if prefer_direct_supervisor_ssh and vm_name not in direct_supervisor_ssh_unavailable:
         ssh_target = guest_supervisor_ssh_targets.get(vm_name)
         if ssh_target:
             if '@' not in ssh_target:
@@ -3549,6 +3553,7 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
                     if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
                         raise RuntimeError('direct Python transport preflight did not verify')
                 except Exception:
+                    direct_supervisor_ssh_unavailable.add(vm_name)
                     return run_tart_once()
             remote_command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
             try:
@@ -3556,6 +3561,7 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
             except Exception as exc:
                 if not allow_tart_fallback:
                     raise
+                direct_supervisor_ssh_unavailable.add(vm_name)
                 probe_detail = str(exc).strip().splitlines()[-1] if str(exc).strip() else type(exc).__name__
                 print(
                     f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: '
@@ -8794,11 +8800,13 @@ def ensure_guest_display_capture_ready(vm_name):
             f'during deploy. Fix the VM display out-of-band, then rerun deploy: {exc}'
         ) from exc
 
+guest_shell_ssh_unavailable = set()
+
 def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=True):
-    ssh_target = guest_supervisor_ssh_targets.get(vm_name) if 'guest_supervisor_ssh_targets' in globals() else None
+    ssh_target = guest_supervisor_ssh_targets.get(vm_name) if 'guest_supervisor_ssh_targets' in globals() and vm_name not in guest_shell_ssh_unavailable else None
     if ssh_target and '@' not in str(ssh_target):
         ssh_target = f'admin@{ssh_target}'
-    if not ssh_target:
+    if not ssh_target and vm_name not in guest_shell_ssh_unavailable:
         # tart exec uses a vsock gRPC socket that can die while the guest stays up.
         # tart ip still works in that state; SSH to the vmnet address is the durable shell.
         try:
@@ -8837,6 +8845,7 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 return ssh_result
             raise RuntimeError('guest SSH transport unavailable')
         except Exception as exc:
+            guest_shell_ssh_unavailable.add(vm_name)
             print(
                 f'direct guest shell failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
                 file=sys.stderr,
@@ -8886,6 +8895,7 @@ guest_supervisor_ssh_targets = {
     if target.get('vmName') and target.get('dns')
 }
 prefer_direct_supervisor_ssh = os.environ.get('HOST_FANOUT_DIRECT_SUPERVISOR_SSH', '1') != '0'
+direct_supervisor_ssh_unavailable = set()
 
 def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_fallback=True, preflight_transport=False):
     encoded_script = base64.b64encode(script_bytes).decode('ascii')
@@ -8902,7 +8912,7 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
             if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
                 raise RuntimeError('Tart Python transport preflight did not verify')
         return run(tart_command, timeout=timeout)
-    if prefer_direct_supervisor_ssh:
+    if prefer_direct_supervisor_ssh and vm_name not in direct_supervisor_ssh_unavailable:
         ssh_target = guest_supervisor_ssh_targets.get(vm_name)
         if ssh_target:
             if '@' not in ssh_target:
@@ -8922,6 +8932,7 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
                     if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
                         raise RuntimeError('direct Python transport preflight did not verify')
                 except Exception:
+                    direct_supervisor_ssh_unavailable.add(vm_name)
                     return run_tart_once()
             remote_command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
             try:
@@ -8929,6 +8940,7 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
             except Exception as exc:
                 if not allow_tart_fallback:
                     raise
+                direct_supervisor_ssh_unavailable.add(vm_name)
                 probe_detail = str(exc).strip().splitlines()[-1] if str(exc).strip() else type(exc).__name__
                 print(
                     f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: '
