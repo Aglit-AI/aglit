@@ -161,7 +161,7 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
 
     if (raw.startsWith(`ERROR${TAB_VALUE_DELIMITER}`)) {
       const errorMessage = raw.slice(`ERROR${TAB_VALUE_DELIMITER}`.length).trim();
-      throw new Error(errorMessage || 'Unexpected AppleScript error while enumerating tabs.');
+      throw new Error(errorMessage || 'Unexpected browser scripting error while enumerating tabs.');
     }
 
     const headerSplitIndex = raw.indexOf(TAB_HEADER_DELIMITER);
@@ -494,7 +494,7 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
         { timeout: timeoutMs }
       );
       if (stderr && stderr.trim().length > 0) {
-        console.warn(`⚠️ [DesktopAutomationBrowserProvider] AppleScript stderr: ${stderr}`);
+        console.warn(`⚠️ [DesktopAutomationBrowserProvider] Browser scripting stderr: ${stderr}`);
       }
       return stdout.trim();
     };
@@ -559,8 +559,8 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       const errorMessage =
         details.length > 0 ? `${baseMessage} (${details.join(', ')})` : baseMessage;
 
-      console.error(`❌ [DesktopAutomationBrowserProvider] AppleScript error: ${errorMessage}`);
-      throw new Error(`AppleScript execution failed: ${errorMessage}`);
+      console.error(`❌ [DesktopAutomationBrowserProvider] Browser scripting error: ${errorMessage}`);
+      throw new Error(`Browser scripting execution failed: ${errorMessage}`);
     }
   }
 

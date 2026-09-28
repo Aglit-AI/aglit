@@ -2,7 +2,7 @@
  * ChromeExtensionService
  *
  * Service for detecting and communicating with the Aglit AI Chrome extension.
- * Provides methods to execute JavaScript via the extension with fallback to AppleScript.
+ * Provides methods to execute JavaScript through the Chrome extension.
  */
 
 import { exec, execFile, execFileSync, spawn } from 'child_process';

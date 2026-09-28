@@ -1899,17 +1899,33 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(service.desktopProvider.executeJavaScript).not.toHaveBeenCalled();
   });
 
-  it('ignores the legacy AppleScript fallback setting for Chrome', async () => {
+  it('returns the Chrome extension timeout without adding fallback text', async () => {
     const service = createService();
-    service.storageManagerRef.get.mockResolvedValue({
-      browserControlSettings: {
-        appleScriptFallbackEnabled: true,
-      },
+    service.buildExtensionControllerMetadataForSession = jest.fn().mockResolvedValue({});
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: 'window-42',
+      browserType: 'chrome',
+      tabId: 42,
+      browserWindowId: 7,
     });
-    const result = await service.executeJavaScript('window-42', 'return 1 + 1');
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([
+        { id: 42, url: 'https://example.com', active: true, windowId: 7 },
+      ]),
+      executeJavaScript: jest.fn().mockResolvedValue({
+        success: false,
+        error: 'Native message "executeScript" timed out after 8000ms',
+      }),
+    };
 
-    expect(result.success).toBe(false);
-    expect(result.error).toContain('No owned Chrome extension/CDP target');
+    const result = await service.executeJavaScript('window-42', 'location.pathname');
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Native message "executeScript" timed out after 8000ms',
+    });
     expect(service.desktopProvider.executeJavaScript).not.toHaveBeenCalled();
   });
 
