@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const appSource = fs.readFileSync(path.resolve(__dirname, './App.tsx'), 'utf8');
+const chatPageSource = fs.readFileSync(
+  path.resolve(__dirname, './pages/RemoteChatPage.tsx'),
+  'utf8'
+);
 
 describe('scoped remote chat dock', () => {
   it('keeps the remote product tree mounted while a browser tab is hidden', () => {
@@ -24,5 +28,16 @@ describe('scoped remote chat dock', () => {
     expect(appSource).toContain(
       '() => filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId })'
     );
+  });
+
+  it('retains the authenticated active chat before the employee route changes', () => {
+    expect(chatPageSource).toContain(
+      'hydratedConversationIdentity?.sessionId !== compactDockChat.sessionId'
+    );
+    expect(chatPageSource).toContain(
+      'window.addEventListener(REMOTE_ROUTE_CHANGED_EVENT, onRouteChange)'
+    );
+    expect(chatPageSource).toContain('retainChatOnEmployeeSwitch(');
+    expect(chatPageSource).toContain('useWebChatDockStore.getState().openChat');
   });
 });
