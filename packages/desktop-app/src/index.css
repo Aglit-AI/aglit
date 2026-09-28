@@ -879,21 +879,10 @@ body,
 }
 
 .stream-preview-label {
-  border: 1px solid transparent;
-  background: transparent;
-  color: rgb(226 232 240 / 0.55);
+  border: 1px solid rgb(255 255 255 / 0.68);
+  background: rgb(248 250 252 / 0.9);
+  color: rgb(51 65 85 / 0.94);
   padding: 0 6px;
-  transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease;
-}
-
-.stream-preview-card:hover .stream-preview-label,
-.stream-preview-card:focus-within .stream-preview-label {
-  border-color: rgb(255 255 255 / 0.15);
-  background: rgb(2 6 23 / 0.72);
-  color: rgb(241 245 249 / 0.94);
   backdrop-filter: blur(12px);
 }
 
@@ -902,7 +891,7 @@ body,
 }
 
 .stream-preview-label svg {
-  color: inherit;
+  color: rgb(51 65 85 / 0.86);
 }
 
 .stream-preview-title {
