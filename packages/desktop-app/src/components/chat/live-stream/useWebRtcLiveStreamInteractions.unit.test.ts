@@ -166,7 +166,13 @@ const InteractionHarness = ({
   onDeliveryFailureSubscription?: (handler: (payload: Record<string, unknown>) => void) => void;
 }) => {
   const reliableChannelRef = useRef<RTCDataChannel | null>(
-    directInputReady ? makeDataChannel(payloads, undefined, onDeliveryFailureSubscription) : null
+    directInputReady
+      ? makeDataChannel(
+          payloads,
+          volatileInputMode === 'aliased' ? volatileBackpressure : undefined,
+          onDeliveryFailureSubscription
+        )
+      : null
   );
   const volatileChannelRef = useRef<RTCDataChannel | null>(
     !directInputReady || volatileInputMode === 'unavailable'
@@ -2338,6 +2344,24 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
+  it('sends one hover move when Chrome emits pointermove and mousemove together', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    const pointerMove = new MouseEvent('pointermove', {
+      bubbles: true,
+      buttons: 0,
+      clientX: 30,
+      clientY: 35,
+    });
+    Object.defineProperty(pointerMove, 'pointerType', { value: 'mouse' });
+    fireEvent(stream, pointerMove);
+    fireEvent.mouseMove(stream, { buttons: 0, clientX: 30, clientY: 35 });
+
+    expect(payloads.filter(payload => payload.type === 'move')).toHaveLength(1);
+  });
+
   it('flushes the latest hover move after volatile backpressure drains', async () => {
     const payloads: SentInputPayload[] = [];
     const volatileBackpressure = { bufferedAmount: 65 * 1024 };
@@ -2391,6 +2415,39 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         }),
       ])
     );
+    expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalled();
+  });
+
+  it('keeps only the latest hover when the shared input channel has a small backlog', async () => {
+    const payloads: SentInputPayload[] = [];
+    const volatileBackpressure = { bufferedAmount: 2 * 1024 };
+    render(
+      createElement(InteractionHarness, {
+        payloads,
+        volatileInputMode: 'aliased',
+        volatileBackpressure,
+      })
+    );
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.mouseMove(stream, { buttons: 0, clientX: 30, clientY: 35 });
+    fireEvent.mouseMove(stream, { buttons: 0, clientX: 70, clientY: 80 });
+    expect(payloads.filter(payload => payload.type === 'move')).toEqual([]);
+
+    volatileBackpressure.bufferedAmount = 0;
+    await act(async () => {
+      await new Promise<void>(resolve => {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => resolve());
+          return;
+        }
+        setTimeout(() => resolve(), 20);
+      });
+    });
+
+    expect(payloads.filter(payload => payload.type === 'move')).toEqual([
+      expect.objectContaining({ type: 'move', x: 70, y: 80 }),
+    ]);
     expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalled();
   });
 
