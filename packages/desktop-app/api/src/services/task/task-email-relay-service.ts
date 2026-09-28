@@ -1949,11 +1949,15 @@ export class TaskEmailRelayService {
       throw new Error(tokenResult.message);
     }
 
-    const targets = tokenResult.tokens.map(token => ({
-      accessToken: token.accessToken,
-      email: normalizeEmailAddress(token.email),
-      sessionId: token.sessionId,
-    }));
+    const seenMailboxes = new Set<string>();
+    const targets = tokenResult.tokens.flatMap(token => {
+      const email = normalizeEmailAddress(token.email);
+      if (!email || seenMailboxes.has(email)) {
+        return [];
+      }
+      seenMailboxes.add(email);
+      return [{ accessToken: token.accessToken, email, sessionId: token.sessionId }];
+    });
 
     this.cachedGooglePollTargets = {
       targets,
@@ -2060,7 +2064,10 @@ export class TaskEmailRelayService {
     processedMessageIds: string[]
   ): Promise<EmailInboundMessage[]> {
     const startedAt = Date.now();
-    const pollTargets = await this.getGooglePollTargets();
+    const configuredMailbox = normalizeEmailAddress(trigger.mailbox);
+    const pollTargets = (await this.getGooglePollTargets()).filter(
+      target => !configuredMailbox || target.email === configuredMailbox
+    );
     const seenProcessed = new Set(processedMessageIds);
     const now = Date.now();
 

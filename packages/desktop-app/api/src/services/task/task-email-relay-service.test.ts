@@ -2418,6 +2418,51 @@ describe('TaskEmailRelayService', () => {
     ]);
   });
 
+  it('polls only the assigned mailbox once when OAuth has duplicate sessions', async () => {
+    const service = new TaskEmailRelayService({} as any);
+    jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokensForScopes').mockResolvedValue({
+      ok: true,
+      tokens: [
+        {
+          accessToken: 'squad-1',
+          scopes: [],
+          email: 'allen@aglit.ai',
+          sessionId: 'squad-1',
+        },
+        {
+          accessToken: 'squad-2',
+          scopes: [],
+          email: 'allen@aglit.ai',
+          sessionId: 'squad-2',
+        },
+        { accessToken: 'demo-1', scopes: [], email: 'allen@aglit.ai', sessionId: 'demo-1' },
+      ],
+    });
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => ({ messages: [] }) });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const inbound = await service.listInboundMessages(
+      {
+        type: 'email',
+        provider: 'gmail',
+        mailbox: 'allen@aglit.ai',
+        to: 'agle@aglit.ai',
+        query: 'to:agle@aglit.ai',
+      } as any,
+      []
+    );
+
+    expect(inbound).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const request = (fetchMock as unknown as jest.Mock).mock.calls[0];
+    expect(request[1].headers.Authorization).toBe('Bearer squad-1');
+    expect(decodeURIComponent(new URL(String(request[0])).searchParams.get('q') ?? '')).toContain(
+      'to:agle@aglit.ai'
+    );
+  });
+
   it('backs off on Gmail 429s with an increasing delay capped at 10 minutes', async () => {
     const service = new TaskEmailRelayService({
       get: jest.fn().mockResolvedValue({
