@@ -8114,6 +8114,27 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
 
+  it('polls an explicit managed employee email task without a launcher flag', async () => {
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    delete process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED;
+
+    const service = createService();
+    service.taskService.listTasks.mockResolvedValue([
+      {
+        id: 'task-managed-email',
+        name: 'Employee email',
+        status: 'active',
+        systemTaskKey: 'managed-employee-email:aglit-iris-agent',
+        trigger: [{ type: 'email', mailbox: 'allen@aglit.ai', to: 'iris@aglit.ai' }],
+      } as any,
+    ]);
+    service.emailRelayService.listInboundMessages.mockResolvedValue([]);
+
+    await (service as any).processEmailTriggers(await service.taskService.listTasks());
+
+    expect(service.emailRelayService.listInboundMessages).toHaveBeenCalledTimes(1);
+  });
+
   it('does not rerun an already processed email after restart', async () => {
     const service = createService();
     service.taskService.listTasks.mockResolvedValue([
