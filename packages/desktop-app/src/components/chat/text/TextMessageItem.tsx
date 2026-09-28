@@ -1491,7 +1491,7 @@ export const MessageItem = memo(function MessageItem({
                   <div
                     data-prevent-assistant-dialog
                     data-timeline-tool-preview-card
-                    className={`relative mt-3 w-full max-w-[56rem] overflow-hidden rounded-[14px] text-neutral-900 ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
+                    className={`relative mt-3 w-full max-w-[56rem] overflow-hidden text-neutral-900 ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
                   >
                     <TimelineToolPreviewProvider>
                       <FormattedToolRequestAndResponse
