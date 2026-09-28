@@ -3675,22 +3675,32 @@ export class RuntimeGenerationSupervisor {
     if (this.state.activeGenerationId !== failedGeneration.id) {
       return;
     }
-    // Health probes run on the same pressured scheduler as the runtime. A timeout proves neither
-    // process death nor corruption and must never multiply Electron generations. Keep the single
-    // promoted pointer while the process is alive; the child-exit handler is the only automatic
-    // recovery path allowed to spawn a replacement generation.
-    if (isPidAlive(failedGeneration.pid)) {
-      failedGeneration.lastHealth = health;
-      this.persistState();
-      console.warn(
-        `[DeploySupervisor] Active generation ${failedGeneration.id} missed health probes but its process is alive; keeping the single promoted runtime.`
-      );
-      return;
-    }
+    // A live PID can have a blocked event loop and leave every route unusable. Wait for
+    // sustained failed probes, then stop that process before starting a replacement so
+    // recovery does not multiply Electron runtimes under temporary CPU pressure.
     if (!this.shouldRecoverActiveGenerationAfterHealthFailure(failedGeneration, health)) {
       return;
     }
     failedGeneration.lastHealth = health;
+    this.persistState();
+    if (isPidAlive(failedGeneration.pid)) {
+      const child = this.children.get(failedGeneration.id);
+      console.warn(
+        `[DeploySupervisor] Active generation ${failedGeneration.id} failed sustained health probes; terminating its unresponsive process.`
+      );
+      await terminateProcessTree(child?.pid || failedGeneration.pid);
+      if (isPidAlive(failedGeneration.pid)) {
+        try {
+          process.kill(failedGeneration.pid as number, 'SIGKILL');
+        } catch {
+          // The process may have exited after the last probe.
+        }
+      }
+      if (child) {
+        // The child-exit handler starts one replacement from the same immutable bundle.
+        return;
+      }
+    }
     return this.recoverActiveGeneration(
       failedGeneration,
       `health check failed: ${health.error || 'main or remote health check failed'}`
