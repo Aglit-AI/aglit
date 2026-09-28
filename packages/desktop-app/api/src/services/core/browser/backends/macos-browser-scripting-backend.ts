@@ -1,15 +1,9 @@
 /**
  * BrowserScriptingBackend (macOS Implementation)
  *
- * Implements IBrowserScriptingBackend using Chrome Extension (preferred) or
- * AppleScript fallback to control Chrome, Safari, Firefox, and Edge.
- *
- * Execution order:
- * 1. Chrome extension (if available and browserType is Chrome) - Cross-platform
- * 2. AppleScript (fallback for macOS only)
- *
- * On Windows: Extension only, no fallback
- * On macOS: Extension → AppleScript fallback
+ * Implements IBrowserScriptingBackend with the Chrome extension for Chrome
+ * and native browser scripting for Safari, Firefox, and Edge on macOS.
+ * Chrome execution fails when its extension target is unavailable.
  *
  * Extracted from DesktopAutomationBrowserProvider to allow platform-specific
  * browser scripting backends.
@@ -74,8 +68,15 @@ const BROWSER_COMMANDS: Record<SupportedBrowserType, BrowserAppleScriptCommands>
       const base64 = Buffer.from(code).toString('base64');
       const evalCode = `eval(atob('${base64}'))`;
       if (tabId !== undefined) {
-        if (!Number.isSafeInteger(tabId) || tabId <= 0 || !Number.isSafeInteger(windowId) || windowId! <= 0) {
-          throw new Error('Explicit browser tab execution requires positive integer window and tab IDs.');
+        if (
+          !Number.isSafeInteger(tabId) ||
+          tabId <= 0 ||
+          !Number.isSafeInteger(windowId) ||
+          windowId! <= 0
+        ) {
+          throw new Error(
+            'Explicit browser tab execution requires positive integer window and tab IDs.'
+          );
         }
         return `tell application "Google Chrome"
           set theWindow to first window whose id is ${windowId}
@@ -275,7 +276,7 @@ const BROWSER_COMMANDS: Record<SupportedBrowserType, BrowserAppleScriptCommands>
     getTitle: (_windowId?: number) =>
       `tell application "System Events" to tell process "Firefox" to get value of attribute "AXTitle" of front window`,
     executeJs: (_code: string, _windowId?: number) =>
-      `return "Firefox does not support JavaScript execution via AppleScript"`,
+      `return "Firefox native scripting cannot execute JavaScript"`,
     activate: () => `tell application "Firefox" to activate`,
     isLoading: (_windowId?: number) => `return false`,
     closeWindow: (_windowId: number) => `tell application "Firefox" to close front window`,
@@ -323,8 +324,15 @@ const BROWSER_COMMANDS: Record<SupportedBrowserType, BrowserAppleScriptCommands>
       const base64 = Buffer.from(code).toString('base64');
       const evalCode = `eval(atob('${base64}'))`;
       if (tabId !== undefined) {
-        if (!Number.isSafeInteger(tabId) || tabId <= 0 || !Number.isSafeInteger(windowId) || windowId! <= 0) {
-          throw new Error('Explicit browser tab execution requires positive integer window and tab IDs.');
+        if (
+          !Number.isSafeInteger(tabId) ||
+          tabId <= 0 ||
+          !Number.isSafeInteger(windowId) ||
+          windowId! <= 0
+        ) {
+          throw new Error(
+            'Explicit browser tab execution requires positive integer window and tab IDs.'
+          );
         }
         return `tell application "Microsoft Edge"
           set theWindow to first window whose id is ${windowId}
@@ -487,57 +495,35 @@ export class BrowserScriptingBackend implements IBrowserScriptingBackend {
     code: string,
     windowId?: number | string
   ): Promise<string> {
-    // Try Chrome extension first if this is Chrome (cross-platform)
-    if (browserType === 'chrome' && this.chromeExtensionService) {
-      try {
-        const parsedTabId =
-          typeof windowId === 'number' && Number.isFinite(windowId)
-            ? Math.trunc(windowId)
-            : typeof windowId === 'string' && /^\d+$/.test(windowId.trim())
-              ? Math.trunc(Number(windowId.trim()))
-              : undefined;
-        const extensionResult = await this.chromeExtensionService.executeJavaScript(
-          code,
-          typeof parsedTabId === 'number' ? { tabId: parsedTabId } : undefined
-        );
-        if (extensionResult.success) {
-          console.log('✅ [BrowserScriptingBackend] JavaScript executed via Chrome extension');
-          // Return result as JSON string to match AppleScript behavior
-          return typeof extensionResult.result === 'string'
-            ? extensionResult.result
-            : JSON.stringify(extensionResult.result);
-        } else {
-          console.log(
-            `⚠️ [BrowserScriptingBackend] Chrome extension execution failed: ${extensionResult.error}`
-          );
-        }
-      } catch (error) {
-        console.log(
-          `⚠️ [BrowserScriptingBackend] Chrome extension error: ${error instanceof Error ? error.message : String(error)}`
-        );
-      }
-    }
-
-    // Chrome automation must remain attached to the extension/CDP-owned tab. Falling back to
-    // AppleScript can silently target the frontmost tab from another employee session.
     if (browserType === 'chrome') {
-      throw new Error(
-        'Chrome extension/CDP execution failed; refusing AppleScript browser fallback'
+      if (!this.chromeExtensionService) {
+        throw new Error('Chrome extension is unavailable for the selected tab.');
+      }
+      const parsedTabId =
+        typeof windowId === 'number' && Number.isFinite(windowId)
+          ? Math.trunc(windowId)
+          : typeof windowId === 'string' && /^\d+$/.test(windowId.trim())
+            ? Math.trunc(Number(windowId.trim()))
+            : undefined;
+      const extensionResult = await this.chromeExtensionService.executeJavaScript(
+        code,
+        typeof parsedTabId === 'number' ? { tabId: parsedTabId } : undefined
       );
+      if (!extensionResult.success) {
+        throw new Error(extensionResult.error || 'Chrome extension execution failed.');
+      }
+      return typeof extensionResult.result === 'string'
+        ? extensionResult.result
+        : JSON.stringify(extensionResult.result);
     }
 
-    // Non-Chrome browsers retain their explicit macOS scripting backend.
-    if (process.platform === 'darwin') {
-      console.log(`🍎 [BrowserScriptingBackend] Using AppleScript fallback for ${browserType}`);
-      const commands = BROWSER_COMMANDS[browserType];
-      const numId = typeof windowId === 'string' ? parseInt(windowId, 10) : windowId;
-      return await this.runAppleScript(commands.executeJs(code, numId));
+    if (process.platform !== 'darwin') {
+      throw new Error(`Native browser scripting is unavailable on ${process.platform}.`);
     }
 
-    // No fallback on non-macOS platforms
-    throw new Error(
-      `Chrome extension not available and no fallback exists for ${process.platform}`
-    );
+    const commands = BROWSER_COMMANDS[browserType];
+    const numId = typeof windowId === 'string' ? parseInt(windowId, 10) : windowId;
+    return await this.runAppleScript(commands.executeJs(code, numId));
   }
 
   async activate(browserType: SupportedBrowserType): Promise<void> {
@@ -608,7 +594,7 @@ export class BrowserScriptingBackend implements IBrowserScriptingBackend {
     options?: { retryOnPermissionError?: boolean }
   ): Promise<string> {
     if (process.platform !== 'darwin') {
-      throw new Error('AppleScript browser scripting is only available on macOS');
+      throw new Error('Native browser scripting is only available on macOS');
     }
 
     const retryOnPermissionError = options?.retryOnPermissionError ?? true;
@@ -619,7 +605,7 @@ export class BrowserScriptingBackend implements IBrowserScriptingBackend {
         { timeout: timeoutMs }
       );
       if (stderr && stderr.trim().length > 0) {
-        console.warn(`\u26a0\ufe0f [MacOSBrowserScripting] AppleScript stderr: ${stderr}`);
+        console.warn(`\u26a0\ufe0f [MacOSBrowserScripting] Browser scripting stderr: ${stderr}`);
       }
       return stdout.trim();
     };
@@ -675,8 +661,8 @@ export class BrowserScriptingBackend implements IBrowserScriptingBackend {
       const errorMessage =
         details.length > 0 ? `${baseMessage} (${details.join(', ')})` : baseMessage;
 
-      console.error(`\u274c [MacOSBrowserScripting] AppleScript error: ${errorMessage}`);
-      throw new Error(`AppleScript execution failed: ${errorMessage}`);
+      console.error(`\u274c [MacOSBrowserScripting] Browser scripting error: ${errorMessage}`);
+      throw new Error(`Browser scripting execution failed: ${errorMessage}`);
     }
   }
 }

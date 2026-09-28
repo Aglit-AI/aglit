@@ -1616,14 +1616,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     console.warn(
-      '⚠️ [BrowserAutomationService] Chrome extension execution failed; AppleScript fallback disabled:',
+      '⚠️ [BrowserAutomationService] Chrome extension execution failed:',
       extensionResult.error || 'unknown error'
     );
     return {
       success: false,
-      error:
-        (extensionResult.error || 'Chrome extension execution failed.') +
-        ' Skipped AppleScript fallback because Chrome extension automation is active for this target.',
+      error: extensionResult.error || 'Chrome extension execution failed.',
     };
   }
 

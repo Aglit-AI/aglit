@@ -32,8 +32,5 @@ export interface UpdateUserSettingsRequest {
   biometricToolApprovalEnabled?: boolean;
   speakReasoningEnabled?: boolean;
   voiceBasedApprovalsEnabled?: boolean;
-  browserControlSettings?: {
-    appleScriptFallbackEnabled?: boolean;
-  };
   providerSettings?: NullableProviderModelSettings;
 }
