@@ -877,9 +877,8 @@ function normalizeWorkspaceTicketPrefix(value: string | null | undefined): strin
   return normalized.length > 0 ? normalized.slice(0, 8) : null;
 }
 
-function deriveWorkspaceTicketPrefix(workspaceId: string | undefined): string {
-  const source = (workspaceId ?? 'TASK').trim();
-  const normalized = source.replace(/[^a-z0-9]/gi, '').toUpperCase();
+function deriveAgentTicketPrefix(agentName: string | undefined): string {
+  const normalized = (agentName ?? '').replace(/[^a-z0-9]/gi, '').toUpperCase();
   return (normalized || 'TASK').slice(0, 4);
 }
 
@@ -1396,16 +1395,6 @@ export class TaskService {
         })) ?? undefined
       );
       if (teamPrefix) return teamPrefix;
-      const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-      const reference = snapshot.references.find(
-        entry => normalizeWorkspaceCounterKey(entry.id) === workspaceKey
-      );
-      const configuredPrefix = normalizeWorkspaceTicketPrefix(
-        (reference as Record<string, unknown> | undefined)?.taskIdPrefix as string | undefined
-      );
-      if (configuredPrefix) {
-        return configuredPrefix;
-      }
     }
 
     return null;
@@ -1418,7 +1407,13 @@ export class TaskService {
     const configuredPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(workspaceId, agentId);
     if (configuredPrefix) return configuredPrefix;
 
-    return deriveWorkspaceTicketPrefix(workspaceId);
+    if (!agentId) return 'TASK';
+    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const managedName = snapshot.agents.find(entry => entry.id === agentId)?.agent.name;
+    if (managedName?.trim()) return deriveAgentTicketPrefix(managedName);
+    const localAgents =
+      (await this.storageManager.get<Array<{ id: string; name: string }>>('agents', 'list')) ?? [];
+    return deriveAgentTicketPrefix(localAgents.find(agent => agent.id === agentId)?.name);
   }
 
   private async getNextTicketNumber(

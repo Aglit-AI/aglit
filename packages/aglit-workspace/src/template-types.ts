@@ -41,7 +41,7 @@ export interface AglitRepoPackageManifest {
   workspaceId: string;
   slug: string;
   displayName: string;
-  taskIdPrefix: string;
+  taskIdPrefix?: string;
   companyId: string;
   companyName: string;
   companyLogoUrl: string;
