@@ -113,11 +113,18 @@ export class BrowserClickTool extends BaseBrowserTool {
         const index = Number.isInteger(params.matchIndex) ? params.matchIndex : 0;
         const target = candidates[index];
         if (!target) {
+          const sampleMatches = allMatches.slice(0, 5).map((element) => ({
+            tagName: (element.tagName || '').toLowerCase(),
+            visible: isVisible(element),
+            disabled: 'disabled' in element && Boolean(element.disabled),
+            withinSelect: element.tagName === 'OPTION' && Boolean(element.closest('select')),
+          }));
           return {
             ok: false,
             error: 'No matching element found for selector',
             totalMatched: allMatches.length,
             candidateCount: candidates.length,
+            sampleMatches,
           };
         }
 
@@ -282,13 +289,32 @@ export class BrowserClickTool extends BaseBrowserTool {
         totalMatched !== undefined &&
         totalMatched > 0 &&
         candidateCount === 0;
+      const sampleMatches = Array.isArray(payload.sampleMatches)
+        ? payload.sampleMatches.slice(0, 5).flatMap(sample => {
+            if (!sample || typeof sample !== 'object') return [];
+            const match = sample as Record<string, unknown>;
+            if (typeof match.tagName !== 'string' || !/^[a-z][a-z0-9-]*$/.test(match.tagName)) {
+              return [];
+            }
+            return [
+              `<${match.tagName}> (${match.visible === true ? 'visible' : 'hidden'}${
+                match.disabled === true ? ', disabled' : ''
+              }${match.withinSelect === true ? ', inside <select>' : ''})`,
+            ];
+          })
+        : [];
+      const detail = sampleMatches.length > 0 ? `; first matches: ${sampleMatches.join(', ')}` : '';
       return {
         ok: false,
         error: noVisibleMatch
-          ? `Selector matched ${totalMatched} element(s), but none are visible`
-          : typeof payload.error === 'string' && payload.error.trim().length > 0
-            ? payload.error
-            : 'No matching element found for selector',
+          ? `Selector matched ${totalMatched} element(s), but none are visible${detail}`
+          : candidateCount !== undefined &&
+              candidateCount > 0 &&
+              options.matchIndex >= candidateCount
+            ? `Selector has ${candidateCount} candidate(s), but matchIndex ${options.matchIndex} is out of range${detail}`
+            : typeof payload.error === 'string' && payload.error.trim().length > 0
+              ? payload.error
+              : 'No matching element found for selector',
       };
     }
 

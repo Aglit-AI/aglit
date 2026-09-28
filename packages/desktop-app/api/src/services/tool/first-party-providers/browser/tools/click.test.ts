@@ -220,6 +220,7 @@ describe('BrowserClickTool', () => {
         error: 'No matching element found for selector',
         totalMatched: 1,
         candidateCount: 0,
+        sampleMatches: [{ tagName: 'option', visible: false, disabled: false, withinSelect: true }],
       },
     });
 
@@ -236,7 +237,37 @@ describe('BrowserClickTool', () => {
     expect(runResult.result.isError).toBe(true);
     expect(browserService.clickAtCoordinates).not.toHaveBeenCalled();
     expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
-      'Selector matched 1 element(s), but none are visible'
+      'Selector matched 1 element(s), but none are visible; first matches: <option> (hidden, inside <select>)'
+    );
+  });
+
+  it('reports when matchIndex exceeds the available visible candidates', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: {
+        ok: false,
+        error: 'No matching element found for selector',
+        totalMatched: 1,
+        candidateCount: 1,
+        sampleMatches: [{ tagName: 'button', visible: true, disabled: false, withinSelect: false }],
+      },
+    });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        selector: 'button.save',
+        matchIndex: 2,
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(true);
+    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
+      'Selector has 1 candidate(s), but matchIndex 2 is out of range; first matches: <button> (visible)'
     );
   });
 
