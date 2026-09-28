@@ -97,6 +97,7 @@ publicHoistPattern:
   - hermes-*
   - jsc-*
 patchedDependencies:
+  app-builder-lib@26.15.3: patches/app-builder-lib@26.15.3.patch
   expo-dev-launcher@6.0.21: patches/expo-dev-launcher@6.0.21.patch
   expo-modules-core: patches/expo-modules-core.patch
   nan@2.26.2: patches/nan@2.26.2.patch

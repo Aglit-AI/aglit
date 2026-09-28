@@ -1,0 +1,22 @@
+diff --git a/out/node-module-collector/pnpmNodeModulesCollector.js b/out/node-module-collector/pnpmNodeModulesCollector.js
+--- a/out/node-module-collector/pnpmNodeModulesCollector.js
++++ b/out/node-module-collector/pnpmNodeModulesCollector.js
+@@ -2,6 +2,7 @@
+ Object.defineProperty(exports, "__esModule", { value: true });
+ exports.PnpmNodeModulesCollector = void 0;
+ const lazy_val_1 = require("lazy-val");
++const path = require("path");
+ const moduleManager_1 = require("./moduleManager");
+ const nodeModulesCollector_1 = require("./nodeModulesCollector");
+ const packageManager_1 = require("./packageManager");
+@@ -49,7 +50,9 @@
+         return this._allWorkspacePackages.slice(0, 1);
+     }
+     getArgs() {
+-        return ["list", "--prod", "--json", "--depth", "Infinity", "--silent", "--loglevel=error"];
++        // pnpm 11 otherwise lists the entire workspace and can exhaust Windows file handles.
++        const packageName = require(path.join(this.rootDir, "package.json")).name;
++        return ["--filter", packageName, "list", "--prod", "--json", "--depth", "Infinity", "--silent", "--loglevel=error"];
+     }
+     /**
+      * Locate a package version, preferring the dep's own reported path before falling back to rootDir.
