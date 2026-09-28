@@ -19,6 +19,26 @@ import 'reflect-metadata';
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 
 describe('AgentManagementService custom-tool fallback hints', () => {
+  it('rejects a direct private Sheets image request before approval', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const result = service.validateSheetsImageRequestBeforeApproval('custom_web_google_sheets', {
+      action: 'insert_image_in_cell',
+      body: { imagePath: '/tmp/proof.png' },
+    });
+    expect(result?.isError).toBe(true);
+    const content = result?.content?.[0];
+    const error = JSON.parse(content?.type === 'text' ? content.text : '{}');
+    expect(error.error).toContain('import_workbook');
+    expect(error.invalidParameter).toBe('body.allowAnyoneWithLink');
+    expect(
+      service.validateSheetsImageRequestBeforeApproval('custom_web_google_sheets', {
+        action: 'insert_image_in_cell',
+        body: { imagePath: '/tmp/proof.png', allowAnyoneWithLink: true },
+      })
+    ).toBeNull();
+  });
+
   it('rejects a private Sheets image insertion before approval', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;

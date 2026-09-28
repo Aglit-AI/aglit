@@ -4879,6 +4879,19 @@ export class AgentManagementService {
         }
       }
 
+      const directSheetsValidationFailure = this.validateSheetsImageRequestBeforeApproval(
+        toolName || tool.id || tool.name || '',
+        args
+      );
+      if (directSheetsValidationFailure) {
+        res.status(200).json({
+          jsonrpc: '2.0',
+          id: req.body.id || null,
+          result: directSheetsValidationFailure,
+        });
+        return;
+      }
+
       if (toolName === 'p1_custom') {
         const validationFailure = await this.validateCustomToolInvocationBeforeApproval(
           args,
@@ -7710,6 +7723,32 @@ export class AgentManagementService {
       .join(' ');
   }
 
+  private validateSheetsImageRequestBeforeApproval(
+    toolName: string,
+    args: Record<string, unknown>
+  ): CallToolResult | null {
+    if (normalizeToolIdentifier(toolName).toLowerCase() !== 'custom_web_google_sheets') {
+      return null;
+    }
+    const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
+    if (action !== 'insert_image' && action !== 'insert_image_in_cell') {
+      return null;
+    }
+    const body = args.body;
+    if (body && typeof body === 'object' && !Array.isArray(body) &&
+        (body as Record<string, unknown>).allowAnyoneWithLink === true) {
+      return null;
+    }
+    return this.buildToolValidationErrorResult({
+      code: 'SCHEMA_VALIDATION_FAILED',
+      error:
+        'This action makes the image anyone-readable. For private proof, embed images in an .xlsx and call import_workbook. Set allowAnyoneWithLink=true only if public access is authorized.',
+      invalidParameter: 'body.allowAnyoneWithLink',
+      providedParameters: Object.keys(args),
+      toolId: 'custom_web_google_sheets',
+    });
+  }
+
   private async validateCustomToolInvocationBeforeApproval(
     args: Record<string, any>,
     toolsProviderService: ToolsProviderService
@@ -7790,22 +7829,12 @@ export class AgentManagementService {
         : {};
     const payloadAction =
       typeof payload.action === 'string' ? payload.action.trim().toLowerCase() : undefined;
-    if (
-      customToolName === 'custom_web_google_sheets' &&
-      (payloadAction === 'insert_image' || payloadAction === 'insert_image_in_cell') &&
-      (!payload.body ||
-        typeof payload.body !== 'object' ||
-        Array.isArray(payload.body) ||
-        (payload.body as Record<string, unknown>).allowAnyoneWithLink !== true)
-    ) {
-      return this.buildToolValidationErrorResult({
-        code: 'SCHEMA_VALIDATION_FAILED',
-        error:
-          'This action makes the image anyone-readable. For private proof, embed images in an .xlsx and call import_workbook. Set allowAnyoneWithLink=true only if public access is authorized.',
-        invalidParameter: 'body.allowAnyoneWithLink',
-        providedParameters: Object.keys(payload),
-        toolId: resolvedCustomToolReference.id,
-      });
+    const sheetsValidationFailure = this.validateSheetsImageRequestBeforeApproval(
+      resolvedCustomToolReference.id,
+      payload
+    );
+    if (sheetsValidationFailure) {
+      return sheetsValidationFailure;
     }
     const customInvokeReadOnly = this.resolveAutoExecuteSetting(
       resolvedCustomToolReference.isReadOnly,
