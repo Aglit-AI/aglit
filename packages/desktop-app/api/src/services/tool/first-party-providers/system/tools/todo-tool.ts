@@ -394,6 +394,15 @@ export class TodoTool extends BaseTool {
         );
       }
 
+      if (!hasCancellation && !hasMediaProof && requiresRenderedProductProof(existingTodo.content)) {
+        return this.createErrorResult(
+          requiresTimeVaryingVideoProof(existingTodo.content)
+            ? 'This visual todo needs a fresh screen recording attached as proof before completion.'
+            : 'This visual todo needs a fresh rendered screenshot or video attached as proof before completion.',
+          { windowId: 'system' }
+        );
+      }
+
       if (
         hasCancellation &&
         trimmedCancellationReason &&
