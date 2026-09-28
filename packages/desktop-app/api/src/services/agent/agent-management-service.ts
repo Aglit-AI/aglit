@@ -137,6 +137,7 @@ import {
 import {
   captureApprovalNotificationWithDeadline,
   createApprovalNotificationPreview,
+  createTodoNotificationPreview,
 } from './approval-notification-preview';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
@@ -6401,7 +6402,10 @@ export class AgentManagementService {
       // Reject before allocating a timer: a stopped request never enters the
       // execution cleanup below.
       if (!isStoppedSessionResumeControl) {
-        this.throwIfSessionStopped(requestSessionId, 'Tool execution cancelled due to session stop');
+        this.throwIfSessionStopped(
+          requestSessionId,
+          'Tool execution cancelled due to session stop'
+        );
       }
       let timeoutHandle: NodeJS.Timeout | null = null;
       let timeoutPromise: Promise<CallToolResult> | null = null;
@@ -10275,6 +10279,21 @@ export class AgentManagementService {
         notificationAgentId,
         sessionId
       );
+      const sessionPath = resolveSessionPath(this.storageManager, {
+        agentId,
+        sessionId,
+      });
+      const notificationPreview = await captureApprovalNotificationWithDeadline(() =>
+        createTodoNotificationPreview({
+          agentId,
+          sessionId,
+          sessionPath,
+          todoId,
+          todoContent,
+          completionSummary,
+          sourceImageAssetUri: imageUrl,
+        })
+      );
       const results = await this.pushNotificationService.sendTodoCompletedNotification(
         accessToken,
         notificationAgentId,
@@ -10284,7 +10303,7 @@ export class AgentManagementService {
           todoId,
           todoContent,
           completionSummary,
-          imageUrl,
+          imageUrl: notificationPreview || imageUrl,
           taskTicketId: taskContext.taskTicketId,
           taskName: taskContext.taskName,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
