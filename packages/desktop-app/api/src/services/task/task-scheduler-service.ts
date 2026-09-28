@@ -961,13 +961,16 @@ function getEmailReplyMailboxForInbound(
   return null;
 }
 
-function shouldProcessEmailTaskTriggers(): boolean {
+function shouldProcessEmailTaskTriggers(task: Task): boolean {
   const configured = process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED?.trim().toLowerCase();
   if (configured) {
     return ['1', 'true', 'yes', 'on'].includes(configured);
   }
 
-  return process.env.AGLIT_MANAGED_DEVICE !== '1';
+  return (
+    process.env.AGLIT_MANAGED_DEVICE !== '1' ||
+    task.systemTaskKey?.startsWith('managed-employee-email:') === true
+  );
 }
 
 function getEmailTriggerDeniedAction(
@@ -5354,12 +5357,9 @@ export class TaskSchedulerService {
   }
 
   private async processEmailTriggers(tasks: Task[]): Promise<void> {
-    if (!shouldProcessEmailTaskTriggers()) {
-      return;
-    }
-
     const eligibleTasks = tasks.filter(
       task =>
+        shouldProcessEmailTaskTriggers(task) &&
         !isTaskSchedulingDisabled(task) &&
         task.systemTaskKey !== 'default-email-router' &&
         getEmailTriggers(task.trigger).length > 0
