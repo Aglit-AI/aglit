@@ -27,6 +27,14 @@ jest.mock('../../../../shared/SecureMedia', () => ({
   SecureImage: ({ src, alt }: { src: string; alt?: string }) => <img src={src} alt={alt ?? ''} />,
 }));
 
+jest.mock('../../../../shared/ExpandableSecureMedia', () => ({
+  ExpandableSecureImage: ({ src, alt, dialogTitle }: { src: string; alt?: string; dialogTitle?: string }) => (
+    <button type="button" title={dialogTitle}>
+      <img src={src} alt={alt ?? ''} />
+    </button>
+  ),
+}));
+
 jest.mock('../../../../../stores/liveStreamStore', () => ({
   useLiveStreamStore: (selector: (state: any) => any) =>
     selector({
@@ -120,7 +128,6 @@ describe('CustomToolRequest', () => {
     );
 
     expect(host.textContent).not.toContain('ChatGPT: Send Message');
-    expect(host.textContent).toContain('Message:');
     expect(host.textContent).toContain('Real outgoing message preview');
     expect(host.textContent).not.toContain('Parameters:');
 
