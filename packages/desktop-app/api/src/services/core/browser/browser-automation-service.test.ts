@@ -5,6 +5,7 @@ import 'reflect-metadata';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import sharp from 'sharp';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import { container } from 'tsyringe';
@@ -145,6 +146,36 @@ describe('BrowserAutomationService live stream presentation', () => {
       });
       expect(service.chromeExtensionService.captureScreenshot).toHaveBeenCalledWith(
         expect.objectContaining({ tabId: 42, allowFocus: false, format: 'png' })
+      );
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('saves PNG bytes when an older native host returns JPEG for a PNG capture', async () => {
+    const service = createService();
+    service.trackExtensionSession('session-1', 'agent-1', '17', 'chrome', undefined, 42, 17);
+    service.buildExtensionControllerMetadataForSession = jest.fn().mockResolvedValue({});
+    const jpeg = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: '#ffffff' },
+    })
+      .jpeg()
+      .toBuffer();
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([{ id: 42, windowId: 17, active: false }]),
+      captureScreenshot: jest.fn().mockResolvedValue({
+        success: true,
+        dataUrl: `data:image/jpeg;base64,${jpeg.toString('base64')}`,
+      }),
+    };
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-png-capture-'));
+    const screenshotPath = path.join(tempDir, 'owned.png');
+    try {
+      await expect(
+        service.screenshot('session-1', screenshotPath, { format: 'png', tabId: 42 })
+      ).resolves.toEqual({ success: true, screenshotPath, format: 'png' });
+      expect(fs.readFileSync(screenshotPath).subarray(0, 8)).toEqual(
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
       );
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });

@@ -13,7 +13,7 @@ test('native bridge preserves screenshot budget, target, and focus restrictions'
     createMessageAuth: type => ({ type }),
   });
   vm.runInContext(source.slice(start, end), context);
-  const message = {type: 'captureScreenshot', tabId: 42, timeoutMs: 10000,
+  const message = {type: 'captureScreenshot', tabId: 42, format: 'png', timeoutMs: 10000,
     allowFocus: false, fromSurface: false, requestId: 'request', clientRequestId: 'client'};
   assert.equal(context.handleMessage(message), true);
   for (const [key, value] of Object.entries(message)) assert.equal(forwarded[0][key], value, key);
