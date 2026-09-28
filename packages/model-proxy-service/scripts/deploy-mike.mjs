@@ -171,6 +171,14 @@ if (args.includes('--promote-existing')) {
   const health = await fetch(`${candidate}/health`, { signal: AbortSignal.timeout(10_000) }).then(
     r => r.json()
   );
+  const expectedPoolSizeValue = process.env.MODEL_PROXY_EXPECTED_CODEX_HOME_POOL_SIZE;
+  const expectedPoolSize = expectedPoolSizeValue ? Number(expectedPoolSizeValue) : null;
+  if (
+    expectedPoolSize !== null &&
+    (!Number.isInteger(expectedPoolSize) || expectedPoolSize < 1)
+  ) {
+    throw new Error('MODEL_PROXY_EXPECTED_CODEX_HOME_POOL_SIZE must be a positive integer.');
+  }
   if (
     !health.ok ||
     health.trustedWorkerPublicKeyFingerprint !== fingerprint ||
@@ -178,6 +186,11 @@ if (args.includes('--promote-existing')) {
     health.codexForceReasoningEffort !== null
   ) {
     throw new Error('Candidate health, signer, or normal-speed/task-reasoning policy failed.');
+  }
+  if (expectedPoolSize !== null && health.codexHomePoolSize !== expectedPoolSize) {
+    throw new Error(
+      `Candidate Codex home pool has ${health.codexHomePoolSize} homes; promotion expected ${expectedPoolSize}.`
+    );
   }
   const verifyResponse = async baseUrl => {
     const requestPath = '/v1/responses';
@@ -283,6 +296,7 @@ if (args.includes('--promote-existing')) {
       const status = response.ok ? await response.json() : null;
       if (
         status?.ok &&
+        (expectedPoolSize === null || status.codexHomePoolSize === expectedPoolSize) &&
         status.codexDisableFastPriorityServiceTier === true &&
         status.codexForceReasoningEffort === null &&
         status.trustedWorkerPublicKeyFingerprint === fingerprint
