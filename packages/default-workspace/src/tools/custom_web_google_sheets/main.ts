@@ -781,7 +781,7 @@ const handleInsertImageAction = async (
   const imageBody = resolveNestedBody(rawInput);
   if (imageBody.allowAnyoneWithLink !== true) {
     throw new Error(
-      'This action makes the image anyone-readable. Use the signed-in Sheets UI for private images; set allowAnyoneWithLink=true only if authorized.'
+      'This action makes the image anyone-readable. For private proof, embed images in an .xlsx and call import_workbook. Set allowAnyoneWithLink=true only if public access is authorized.'
     );
   }
 

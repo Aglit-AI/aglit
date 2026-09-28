@@ -59,6 +59,7 @@ describe('custom_web_google_sheets spec', () => {
     expect(imageSchema.properties.body.properties.allowAnyoneWithLink.const).toBe(true);
     expect(presentation.insert_image.x_aglit_ai_approval_policy).toBe('sensitive');
     expect(loadMainSource()).toContain('imageBody.allowAnyoneWithLink !== true');
+    expect(loadMainSource()).toContain('For private proof, embed images in an .xlsx and call import_workbook.');
   });
 
   it('uses API-first implementation with live-view navigation output', () => {
