@@ -624,7 +624,36 @@ describe('TaskService email trigger runtime state', () => {
     expect(activeProjection.latestRunStatus).toBe('running');
   });
 
-  it('allocates workspace task tickets atomically from the configured workspace prefix', async () => {
+  it('uses the agent name when no team ticket prefix is configured', async () => {
+    const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-agent-ticket-'));
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'maya-agent',
+      workspaceId: 'ws_aglit',
+      taskId: 'managed-smoke-task',
+      taskIdPrefix: 'WRNG',
+    });
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'ws_aglit';
+    invalidateManagedResourcesSnapshotCache(storageManager);
+
+    const task = await taskService.createTask({
+      name: 'Agent fallback ticket',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+      sequence: {
+        tool: {
+          id: 'node-1',
+          type: 'call-tool',
+          config: { toolId: 'p1_chat', agentId: 'assistant', arguments: { action: 'send_message', message: 'Test' } },
+        },
+      },
+    } as any);
+
+    expect((task as any).ticketId).toBe('MAYA-1');
+  });
+
+  it('allocates fallback task tickets atomically when no agent is assigned', async () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ticket-workspaces-'));
     writeBundledWorkspace(bundleRoot, {
       directory: 'aglit-workspace',
@@ -648,11 +677,11 @@ describe('TaskService email trigger runtime state', () => {
     );
 
     expect(tasks.map(task => (task as any).ticketId).sort()).toEqual([
-      'AGLE-1',
-      'AGLE-2',
-      'AGLE-3',
-      'AGLE-4',
-      'AGLE-5',
+      'TASK-1',
+      'TASK-2',
+      'TASK-3',
+      'TASK-4',
+      'TASK-5',
     ]);
     expect(tasks.map(task => (task as any).ticketNumber).sort((a, b) => a - b)).toEqual([
       1, 2, 3, 4, 5,
@@ -718,7 +747,7 @@ describe('TaskService email trigger runtime state', () => {
       description: '',
       status: 'active',
       workspaceId: 'ws_other',
-      ticketId: 'AGLE-41',
+      ticketId: 'TASK-41',
       ticketNumber: 41,
       trigger: [],
       sequence: { tool: {} },
@@ -732,7 +761,7 @@ describe('TaskService email trigger runtime state', () => {
       workspaceId: 'ws_aglit',
     } as any);
 
-    expect((task as any).ticketId).toBe('AGLE-42');
+    expect((task as any).ticketId).toBe('TASK-42');
     expect((task as any).ticketNumber).toBe(42);
   });
 
@@ -755,7 +784,7 @@ describe('TaskService email trigger runtime state', () => {
       description: '',
       status: 'active',
       workspaceId: 'ws_other',
-      ticketId: 'AGLE-41',
+      ticketId: 'TASK-41',
       trigger: [],
       sequence: { tool: {} },
       createdAt: new Date().toISOString(),
@@ -768,7 +797,7 @@ describe('TaskService email trigger runtime state', () => {
       workspaceId: 'ws_aglit',
     } as any);
 
-    expect((task as any).ticketId).toBe('AGLE-42');
+    expect((task as any).ticketId).toBe('TASK-42');
     expect((task as any).ticketNumber).toBe(42);
   });
 

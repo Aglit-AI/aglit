@@ -20,7 +20,6 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
   slug: 'aglit-workspace',
   displayName: 'Aglit',
-  taskIdPrefix: 'AGLI',
   companyId: 'aglit.ai',
   companyName: 'Aglit AI',
   companyLogoUrl: 'assets/company-logo.png',
@@ -43,7 +42,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       {
         id: 'aglit-squad',
         name: 'Aglit Squad',
-        taskIdPrefix: 'AGLE',
+        taskIdPrefix: 'AGLI',
         managerDeviceId: '17c125cde5b5f413',
         icDeviceIds: ['6274c588cc041450', '9ebc83c5d85d7b0e', 'ecc0ab8810cb1ebf'],
       },
