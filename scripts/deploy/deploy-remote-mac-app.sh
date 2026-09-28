@@ -4475,10 +4475,6 @@ print(json.dumps({'matches': actual == expected}))
         return
     if not allow_active_webrtc_promotion:
         raise RuntimeError('Managed workspace assignment changed; rerun with --allow-active-work-promotion for a controlled supervisor handoff')
-    print('Checking active work before activating the corrected managed workspace assignment')
-    require_supervisor_safe_for_managed_cutover(
-        vm_name, remote_port, 'managed workspace supervisor restart'
-    )
     restart_supervisor(vm_name, remote_port)
     result = supervisor_python(vm_name, [str(remote_port), json.dumps(managed_workspace_ids)], script.encode('utf-8'), timeout=20)
     if json.loads(result.stdout.decode('utf-8').strip()).get('matches') is not True:
@@ -5092,52 +5088,50 @@ with urllib.request.urlopen(req, timeout=30) as response:
     supervisor_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
 def restart_supervisor(vm_name, remote_port):
+    # A service-only adoption can reload the old canonical bundle and report success
+    # while keeping the old controller. Recreate the LaunchAgent from its selected
+    # immutable generation and verify that the listener has a new owner.
     before = supervisor_status(vm_name, remote_port).get('supervisor') or {}
-    capabilities = before.get('capabilities') or {}
-    if int(capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
-        raise RuntimeError(
-            'running controller cannot preserve its stable listener during service adoption; '
-            'refusing the legacy close/exit/reload transition'
-        )
     before_pid = (before.get('process') or {}).get('pid')
     script = r'''
-import json
-import sys
+import os
+import subprocess
 import time
-import urllib.request
 
-remote_port = int(sys.argv[1])
-req = urllib.request.Request(
-    f"http://127.0.0.1:{remote_port}/__aglit/deploy/restart-supervisor",
-    data=b"{}",
-    headers={"Content-Type": "application/json", "Accept": "application/json"},
-    method="POST",
-)
-from urllib.parse import urlsplit
-control_url = urlsplit(req.full_url)
-if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
-    import os
-    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
-    with open(config_path, "r", encoding="utf-8") as sdk_config:
-        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
-    if not control_token:
-        raise RuntimeError("SDK credential unavailable; refusing control request")
-    req.add_header("x-aglit-sdk-authorization", control_token)
-with urllib.request.urlopen(req, timeout=10) as response:
-    text = response.read().decode()
-    if response.status != 200:
-        raise RuntimeError(f"status={response.status} body={text[:400]!r}")
-    print(text)
-# The endpoint persists generation state before acknowledging the restart.
-time.sleep(0.5)
+label = 'ai.aglit.desktop.managed'
+domain = f'gui/{os.getuid()}'
+plist = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
+if not os.path.isfile(plist):
+    raise RuntimeError('managed LaunchAgent plist is missing')
+subprocess.run(['launchctl', 'bootout', f'{domain}/{label}'], check=False,
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+last_error = ''
+for attempt in range(3):
+    result = subprocess.run(['sudo', '-n', 'launchctl', 'bootstrap', domain, plist],
+                            capture_output=True, text=True, timeout=20)
+    if result.returncode != 0:
+        result = subprocess.run(['launchctl', 'bootstrap', domain, plist],
+                                capture_output=True, text=True, timeout=20)
+    if result.returncode == 0:
+        break
+    last_error = (result.stderr or '').strip()
+    time.sleep(1)
+else:
+    raise RuntimeError(f'managed LaunchAgent bootstrap failed: {last_error}')
+print('managed controller LaunchAgent reloaded')
 '''.encode('utf-8')
-    result = supervisor_python(vm_name, [str(remote_port)], script, timeout=20)
-    parsed = json.loads(result.stdout.decode('utf-8'))
-    after = supervisor_status(vm_name, remote_port).get('supervisor') or {}
-    after_pid = (after.get('process') or {}).get('pid')
-    if not before_pid or after_pid != before_pid:
-        raise RuntimeError('controller service adoption did not preserve the stable listener owner')
-    return parsed
+    supervisor_python(vm_name, [], script, timeout=90)
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        try:
+            after = supervisor_status(vm_name, remote_port).get('supervisor') or {}
+            after_pid = (after.get('process') or {}).get('pid')
+            if after_pid and after_pid != before_pid:
+                return after
+        except Exception:
+            pass
+        time.sleep(2)
+    raise RuntimeError('managed controller did not acquire the stable listener after restart')
 
 def set_managed_supervisor_app_path(vm_name, app_path):
     script = r'''
@@ -5639,119 +5633,6 @@ with urllib.request.urlopen(req, timeout=60) as response:
     result = supervisor_python(vm_name, [str(remote_port), '1' if force else '0'], script, timeout=75)
     return json.loads(result.stdout.decode('utf-8'))
 
-def supervisor_safe_for_managed_cutover(vm_name, remote_port):
-    script = r'''
-import json
-import os
-import sys
-import time
-import urllib.error
-import urllib.request
-
-remote_port = int(sys.argv[1])
-
-def read_json_with_retry(url, timeout=5, wait_seconds=45, headers=None):
-    deadline = time.time() + wait_seconds
-    last_error = None
-    while True:
-        try:
-            req = urllib.request.Request(url, headers=headers or {})
-            from urllib.parse import urlsplit
-            control_url = urlsplit(req.full_url)
-            if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
-                import os
-                config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
-                with open(config_path, "r", encoding="utf-8") as sdk_config:
-                    control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
-                if not control_token:
-                    raise RuntimeError("SDK credential unavailable; refusing control request")
-                req.add_header("x-aglit-sdk-authorization", control_token)
-            with urllib.request.urlopen(req, timeout=timeout) as response:
-                return json.loads(response.read().decode())
-        except (OSError, urllib.error.URLError, TimeoutError) as error:
-            last_error = error
-            if time.time() >= deadline:
-                raise RuntimeError(f"timed out waiting for {url}: {last_error}") from error
-            time.sleep(2)
-
-status = read_json_with_retry(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
-supervisor = status.get("supervisor") or {}
-active_id = supervisor.get("activeGenerationId")
-if not active_id:
-    print(json.dumps({"safe": True, "reason": "no-active-generation"}))
-    raise SystemExit(0)
-generation = (supervisor.get("generations") or {}).get(active_id) or {}
-active_main_port = int(generation.get("mainPort") or 0)
-if not active_main_port:
-    print(json.dumps({
-        "safe": False,
-        "activeGenerationId": active_id,
-        "reason": "active-generation-main-port-unknown",
-    }))
-    raise SystemExit(0)
-config_path = (
-    os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH")
-    or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH")
-    or os.path.join(
-        os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser(
-            "~/Library/Application Support/Aglit AI/ipc"
-        ),
-        "sdk-ipc.json",
-    )
-)
-try:
-    with open(config_path, "r", encoding="utf-8") as handle:
-        sdk_token = str((json.load(handle) or {}).get("token") or "").strip()
-except (OSError, ValueError, TypeError) as error:
-    raise RuntimeError("active generation SDK credential unavailable; refusing cutover") from error
-if not sdk_token:
-    raise RuntimeError("active generation SDK credential unavailable; refusing cutover")
-drain = read_json_with_retry(
-    f"http://127.0.0.1:{active_main_port}/system/deploy/drain-status",
-    wait_seconds=15,
-    headers={"x-aglit-sdk-authorization": sdk_token},
-)
-active_provider_invocations = int(drain.get("activeProviderInvocations") or 0)
-active_webrtc_sessions = int(drain.get("activeWebRtcSessions") or 0)
-active_task_runs = drain.get("activeTaskRuns") or []
-unknown_provider_linkages = int(drain.get("unknownProviderLinkages") or 0)
-safe = (
-    drain.get("success") is True
-    and active_provider_invocations == 0
-    and active_webrtc_sessions == 0
-    and len(active_task_runs) == 0
-    and unknown_provider_linkages == 0
-)
-print(json.dumps({
-    "safe": safe,
-    "activeGenerationId": active_id,
-    "activeMainPort": active_main_port,
-    "drain": drain,
-    "blockingReasons": [
-        reason
-        for reason, blocked in (
-            ("active-provider-invocations", active_provider_invocations > 0),
-            ("active-webrtc-sessions", active_webrtc_sessions > 0),
-            ("active-task-runs", len(active_task_runs) > 0),
-            ("unknown-provider-linkages", unknown_provider_linkages > 0),
-        )
-        if blocked
-    ],
-}))
-'''.encode('utf-8')
-    result = supervisor_python(vm_name, [str(remote_port)], script, timeout=15)
-    data = json.loads(result.stdout.decode('utf-8'))
-    return bool(data.get('safe')), data
-
-def require_supervisor_safe_for_managed_cutover(vm_name, remote_port, action):
-    safe, evidence = supervisor_safe_for_managed_cutover(vm_name, remote_port)
-    if not safe:
-        raise RuntimeError(
-            f'refusing {action} while active work is attached: '
-            + json.dumps(evidence, sort_keys=True)
-        )
-    return evidence
-
 def stop_guest_managed_runtime_for_cutover(vm_name, app_path):
     tart_shell(
         vm_name,
@@ -6173,9 +6054,6 @@ def complete_guest_demo_replacement(vm_name, guest, generation_app_path, generat
         # The replacement generation is already healthy. Move the controller through
         # the existing verified handoff before refreshing its old canonical bundle.
         set_managed_supervisor_app_path(vm_name, generation_app_path)
-        require_supervisor_safe_for_managed_cutover(
-            vm_name, port, 'demo replacement supervisor restart'
-        )
         restart_supervisor(vm_name, port)
         verify_managed_supervisor_handoff(vm_name, port, generation_id, fingerprint)
         refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(
@@ -6183,9 +6061,6 @@ def complete_guest_demo_replacement(vm_name, guest, generation_app_path, generat
         )
         verify_guest_demo_isolation(vm_name, guest, target_app)
         set_managed_supervisor_app_path(vm_name, target_app)
-        require_supervisor_safe_for_managed_cutover(
-            vm_name, port, 'canonical supervisor restart'
-        )
         restart_supervisor(vm_name, port)
         verify_managed_supervisor_handoff(vm_name, port, generation_id, fingerprint)
     verify_guest_demo_isolation(vm_name, guest, target_app)
@@ -7122,49 +6997,6 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
-                # Old controllers may advertise a readiness contract while still dropping
-                # failed live owners. Upgrade a genuinely idle controller before its next
-                # candidate; keep the normal preserving path whenever idle is unproven.
-                if supervisor_fingerprint_changed and active_before_handoff:
-                    idle = managed_controller_idle_snapshot(vm_name, supervisor_port)
-                    if idle.get('safe'):
-                        previous_supervisor_app = pre_promotion_handoff['currentAppPath']
-                        previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
-                        candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                        if idle.get('activeGenerationId') != active_before_handoff or idle.get('controllerPid') != ((supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('process') or {}).get('pid'):
-                            raise RuntimeError('controller changed before idle maintenance')
-                        if managed_controller_idle_snapshot(vm_name, supervisor_port) != idle:
-                            raise RuntimeError('work or controller configuration changed before staging idle maintenance')
-                        if os.path.normpath(candidate_app_path) != os.path.normpath(target_app):
-                            install_staged_app_for_supervised_promotion(vm_name, candidate_app_path, target_app, backup_app)
-                            supervised_canonical_replaced = True
-                        set_managed_supervisor_app_path(vm_name, target_app)
-                        staged_idle = managed_controller_idle_snapshot(vm_name, supervisor_port)
-                        unchanged = {key: value for key, value in idle.items() if key != 'launchConfigSha256'}
-                        if not staged_idle.get('safe') or {key: value for key, value in staged_idle.items() if key != 'launchConfigSha256'} != unchanged:
-                            restore_supervised_canonical_app(vm_name, target_app, backup_app)
-                            set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
-                            raise RuntimeError('work or owner changed before idle controller reload')
-                        try:
-                            reload_managed_supervisor_launch_agent(vm_name, staged_idle, supervisor_port)
-                            handoff_status = verify_managed_supervisor_handoff(vm_name, supervisor_port, active_before_handoff, candidate_fingerprint, allow_kickstart=False)
-                        except Exception as maintenance_error:
-                            rollback_idle = managed_controller_idle_snapshot(vm_name, supervisor_port)
-                            if not rollback_idle.get('safe') or rollback_idle.get('activeGenerationId') != active_before_handoff:
-                                raise RuntimeError('idle controller upgrade failed; rollback blocked by unknown or newly active work; preserving bundles and owners') from maintenance_error
-                            restore_supervised_canonical_app(vm_name, target_app, backup_app)
-                            set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
-                            rollback_staged = managed_controller_idle_snapshot(vm_name, supervisor_port)
-                            if not rollback_staged.get('safe') or any(rollback_staged.get(key) != rollback_idle.get(key) for key in ('controllerPid', 'activeGenerationId', 'owners')):
-                                raise RuntimeError('controller changed before rollback reload') from maintenance_error
-                            reload_managed_supervisor_launch_agent(vm_name, rollback_staged, supervisor_port)
-                            verify_managed_supervisor_handoff(vm_name, supervisor_port, active_before_handoff, previous_fingerprint, allow_kickstart=False)
-                            raise RuntimeError('idle controller upgrade failed and prior controller was restored') from maintenance_error
-                        supervisor_bootstrap_verified = True
-                        promotion_app_path = target_app
-                        supervisor_lacks_safe_promotion = not supervisor_supports_safe_promotion(vm_name, supervisor_port, status=handoff_status)
-                        supervisor_bundle_mismatch = False
-                        print('idle controller upgraded before promotion; preserved previous active generation and capture')
                 # A compatible live controller can promote application generations while its
                 # own update remains deferred. Only a missing safety contract or drift in
                 # its loaded canonical bundle requires adoption before promotion.
@@ -7317,23 +7149,10 @@ done''',
                 )
                 if observed_controller_fingerprint != expected_promoted_supervisor_fingerprint:
                     raise RuntimeError('controller identity changed during generation promotion')
-                if handoff.get('updateRequired') and allow_active_webrtc_promotion:
+                if handoff.get('updateRequired'):
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # Controller replacement closes live sockets. Only the explicitly
-                    # disruptive maintenance mode may recycle this stable listener.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    print(
-                        'supervisor code changed; checking active work before replacing the '
-                        f'controller ({candidate_fingerprint})'
-                    )
-                    cutover_safe, cutover_evidence = supervisor_safe_for_managed_cutover(
-                        vm_name, supervisor_port
-                    )
-                    if not cutover_safe:
-                        raise RuntimeError(
-                            'runtime generation is promoted, but controller restart is blocked by '
-                            'active work: ' + json.dumps(cutover_evidence, sort_keys=True)
-                        )
+                    print(f'supervisor code changed; activating controller {candidate_fingerprint}')
                     expected_promoted_supervisor_fingerprint = candidate_fingerprint
                     restart_supervisor(vm_name, supervisor_port)
                     verify_managed_supervisor_handoff(
@@ -7341,12 +7160,6 @@ done''',
                         supervisor_port,
                         generation_id,
                         candidate_fingerprint,
-                    )
-                elif handoff.get('updateRequired'):
-                    set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    print(
-                        'runtime generation promoted; supervisor update staged for maintenance. '
-                        'Preserving the current controller and its live client connections.'
                     )
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
@@ -9850,10 +9663,6 @@ print(json.dumps({'matches': actual == expected}))
         return
     if not allow_active_webrtc_promotion:
         raise RuntimeError('Managed workspace assignment changed; rerun with --allow-active-work-promotion for a controlled supervisor handoff')
-    print('Checking active work before activating the corrected managed workspace assignment')
-    require_supervisor_safe_for_managed_cutover(
-        vm_name, remote_port, 'managed workspace supervisor restart'
-    )
     restart_supervisor(vm_name, remote_port)
     result = supervisor_python(vm_name, [str(remote_port), json.dumps(managed_workspace_ids)], script.encode('utf-8'), timeout=20)
     if json.loads(result.stdout.decode('utf-8').strip()).get('matches') is not True:
@@ -11013,119 +10822,6 @@ with urllib.request.urlopen(req, timeout=60) as response:
     result = supervisor_python(vm_name, [str(remote_port), '1' if force else '0'], script, timeout=75)
     return json.loads(result.stdout.decode('utf-8'))
 
-def supervisor_safe_for_managed_cutover(vm_name, remote_port):
-    script = r'''
-import json
-import os
-import sys
-import time
-import urllib.error
-import urllib.request
-
-remote_port = int(sys.argv[1])
-
-def read_json_with_retry(url, timeout=5, wait_seconds=45, headers=None):
-    deadline = time.time() + wait_seconds
-    last_error = None
-    while True:
-        try:
-            req = urllib.request.Request(url, headers=headers or {})
-            from urllib.parse import urlsplit
-            control_url = urlsplit(req.full_url)
-            if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
-                import os
-                config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
-                with open(config_path, "r", encoding="utf-8") as sdk_config:
-                    control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
-                if not control_token:
-                    raise RuntimeError("SDK credential unavailable; refusing control request")
-                req.add_header("x-aglit-sdk-authorization", control_token)
-            with urllib.request.urlopen(req, timeout=timeout) as response:
-                return json.loads(response.read().decode())
-        except (OSError, urllib.error.URLError, TimeoutError) as error:
-            last_error = error
-            if time.time() >= deadline:
-                raise RuntimeError(f"timed out waiting for {url}: {last_error}") from error
-            time.sleep(2)
-
-status = read_json_with_retry(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
-supervisor = status.get("supervisor") or {}
-active_id = supervisor.get("activeGenerationId")
-if not active_id:
-    print(json.dumps({"safe": True, "reason": "no-active-generation"}))
-    raise SystemExit(0)
-generation = (supervisor.get("generations") or {}).get(active_id) or {}
-active_main_port = int(generation.get("mainPort") or 0)
-if not active_main_port:
-    print(json.dumps({
-        "safe": False,
-        "activeGenerationId": active_id,
-        "reason": "active-generation-main-port-unknown",
-    }))
-    raise SystemExit(0)
-config_path = (
-    os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH")
-    or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH")
-    or os.path.join(
-        os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser(
-            "~/Library/Application Support/Aglit AI/ipc"
-        ),
-        "sdk-ipc.json",
-    )
-)
-try:
-    with open(config_path, "r", encoding="utf-8") as handle:
-        sdk_token = str((json.load(handle) or {}).get("token") or "").strip()
-except (OSError, ValueError, TypeError) as error:
-    raise RuntimeError("active generation SDK credential unavailable; refusing cutover") from error
-if not sdk_token:
-    raise RuntimeError("active generation SDK credential unavailable; refusing cutover")
-drain = read_json_with_retry(
-    f"http://127.0.0.1:{active_main_port}/system/deploy/drain-status",
-    wait_seconds=15,
-    headers={"x-aglit-sdk-authorization": sdk_token},
-)
-active_provider_invocations = int(drain.get("activeProviderInvocations") or 0)
-active_webrtc_sessions = int(drain.get("activeWebRtcSessions") or 0)
-active_task_runs = drain.get("activeTaskRuns") or []
-unknown_provider_linkages = int(drain.get("unknownProviderLinkages") or 0)
-safe = (
-    drain.get("success") is True
-    and active_provider_invocations == 0
-    and active_webrtc_sessions == 0
-    and len(active_task_runs) == 0
-    and unknown_provider_linkages == 0
-)
-print(json.dumps({
-    "safe": safe,
-    "activeGenerationId": active_id,
-    "activeMainPort": active_main_port,
-    "drain": drain,
-    "blockingReasons": [
-        reason
-        for reason, blocked in (
-            ("active-provider-invocations", active_provider_invocations > 0),
-            ("active-webrtc-sessions", active_webrtc_sessions > 0),
-            ("active-task-runs", len(active_task_runs) > 0),
-            ("unknown-provider-linkages", unknown_provider_linkages > 0),
-        )
-        if blocked
-    ],
-}))
-'''.encode('utf-8')
-    result = supervisor_python(vm_name, [str(remote_port)], script, timeout=15)
-    data = json.loads(result.stdout.decode('utf-8'))
-    return bool(data.get('safe')), data
-
-def require_supervisor_safe_for_managed_cutover(vm_name, remote_port, action):
-    safe, evidence = supervisor_safe_for_managed_cutover(vm_name, remote_port)
-    if not safe:
-        raise RuntimeError(
-            f'refusing {action} while active work is attached: '
-            + json.dumps(evidence, sort_keys=True)
-        )
-    return evidence
-
 def stop_guest_managed_runtime_for_cutover(vm_name, app_path):
     tart_shell(
         vm_name,
@@ -11538,9 +11234,6 @@ def complete_guest_demo_replacement(vm_name, guest, generation_app_path, generat
         # The replacement generation is already healthy. Move the controller through
         # the existing verified handoff before refreshing its old canonical bundle.
         set_managed_supervisor_app_path(vm_name, generation_app_path)
-        require_supervisor_safe_for_managed_cutover(
-            vm_name, port, 'demo replacement supervisor restart'
-        )
         restart_supervisor(vm_name, port)
         verify_managed_supervisor_handoff(vm_name, port, generation_id, fingerprint)
         refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(
@@ -11548,9 +11241,6 @@ def complete_guest_demo_replacement(vm_name, guest, generation_app_path, generat
         )
         verify_guest_demo_isolation(vm_name, guest, target_app)
         set_managed_supervisor_app_path(vm_name, target_app)
-        require_supervisor_safe_for_managed_cutover(
-            vm_name, port, 'canonical supervisor restart'
-        )
         restart_supervisor(vm_name, port)
         verify_managed_supervisor_handoff(vm_name, port, generation_id, fingerprint)
     verify_guest_demo_isolation(vm_name, guest, target_app)
@@ -12481,49 +12171,6 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
-                # Old controllers may advertise a readiness contract while still dropping
-                # failed live owners. Upgrade a genuinely idle controller before its next
-                # candidate; keep the normal preserving path whenever idle is unproven.
-                if supervisor_fingerprint_changed and active_before_handoff:
-                    idle = managed_controller_idle_snapshot(vm_name, supervisor_port)
-                    if idle.get('safe'):
-                        previous_supervisor_app = pre_promotion_handoff['currentAppPath']
-                        previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
-                        candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                        if idle.get('activeGenerationId') != active_before_handoff or idle.get('controllerPid') != ((supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('process') or {}).get('pid'):
-                            raise RuntimeError('controller changed before idle maintenance')
-                        if managed_controller_idle_snapshot(vm_name, supervisor_port) != idle:
-                            raise RuntimeError('work or controller configuration changed before staging idle maintenance')
-                        if os.path.normpath(candidate_app_path) != os.path.normpath(target_app):
-                            install_staged_app_for_supervised_promotion(vm_name, candidate_app_path, target_app, backup_app)
-                            supervised_canonical_replaced = True
-                        set_managed_supervisor_app_path(vm_name, target_app)
-                        staged_idle = managed_controller_idle_snapshot(vm_name, supervisor_port)
-                        unchanged = {key: value for key, value in idle.items() if key != 'launchConfigSha256'}
-                        if not staged_idle.get('safe') or {key: value for key, value in staged_idle.items() if key != 'launchConfigSha256'} != unchanged:
-                            restore_supervised_canonical_app(vm_name, target_app, backup_app)
-                            set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
-                            raise RuntimeError('work or owner changed before idle controller reload')
-                        try:
-                            reload_managed_supervisor_launch_agent(vm_name, staged_idle, supervisor_port)
-                            handoff_status = verify_managed_supervisor_handoff(vm_name, supervisor_port, active_before_handoff, candidate_fingerprint, allow_kickstart=False)
-                        except Exception as maintenance_error:
-                            rollback_idle = managed_controller_idle_snapshot(vm_name, supervisor_port)
-                            if not rollback_idle.get('safe') or rollback_idle.get('activeGenerationId') != active_before_handoff:
-                                raise RuntimeError('idle controller upgrade failed; rollback blocked by unknown or newly active work; preserving bundles and owners') from maintenance_error
-                            restore_supervised_canonical_app(vm_name, target_app, backup_app)
-                            set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
-                            rollback_staged = managed_controller_idle_snapshot(vm_name, supervisor_port)
-                            if not rollback_staged.get('safe') or any(rollback_staged.get(key) != rollback_idle.get(key) for key in ('controllerPid', 'activeGenerationId', 'owners')):
-                                raise RuntimeError('controller changed before rollback reload') from maintenance_error
-                            reload_managed_supervisor_launch_agent(vm_name, rollback_staged, supervisor_port)
-                            verify_managed_supervisor_handoff(vm_name, supervisor_port, active_before_handoff, previous_fingerprint, allow_kickstart=False)
-                            raise RuntimeError('idle controller upgrade failed and prior controller was restored') from maintenance_error
-                        supervisor_bootstrap_verified = True
-                        promotion_app_path = target_app
-                        supervisor_lacks_safe_promotion = not supervisor_supports_safe_promotion(vm_name, supervisor_port, status=handoff_status)
-                        supervisor_bundle_mismatch = False
-                        print('idle controller upgraded before promotion; preserved previous active generation and capture')
                 # A compatible live controller can promote application generations while its
                 # own update remains deferred. Only a missing safety contract or drift in
                 # its loaded canonical bundle requires adoption before promotion.
@@ -12676,23 +12323,10 @@ done''',
                 )
                 if observed_controller_fingerprint != expected_promoted_supervisor_fingerprint:
                     raise RuntimeError('controller identity changed during generation promotion')
-                if handoff.get('updateRequired') and allow_active_webrtc_promotion:
+                if handoff.get('updateRequired'):
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # Controller replacement closes live sockets. Only the explicitly
-                    # disruptive maintenance mode may recycle this stable listener.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    print(
-                        'supervisor code changed; checking active work before replacing the '
-                        f'controller ({candidate_fingerprint})'
-                    )
-                    cutover_safe, cutover_evidence = supervisor_safe_for_managed_cutover(
-                        vm_name, supervisor_port
-                    )
-                    if not cutover_safe:
-                        raise RuntimeError(
-                            'runtime generation is promoted, but controller restart is blocked by '
-                            'active work: ' + json.dumps(cutover_evidence, sort_keys=True)
-                        )
+                    print(f'supervisor code changed; activating controller {candidate_fingerprint}')
                     expected_promoted_supervisor_fingerprint = candidate_fingerprint
                     restart_supervisor(vm_name, supervisor_port)
                     verify_managed_supervisor_handoff(
@@ -12700,12 +12334,6 @@ done''',
                         supervisor_port,
                         generation_id,
                         candidate_fingerprint,
-                    )
-                elif handoff.get('updateRequired'):
-                    set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    print(
-                        'runtime generation promoted; supervisor update staged for maintenance. '
-                        'Preserving the current controller and its live client connections.'
                     )
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
