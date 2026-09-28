@@ -435,10 +435,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       if (!nativeBridgeTimedOut) {
         await this.captureFrameAfterAction(windowId, agentId, sessionId, tabId);
       }
-      const timeoutHint =
-        nativeBridgeTimedOut
-          ? ' The browser bridge did not respond. The script may have run; inspect the tab before retrying. args.timeout does not change the native bridge timeout.'
-          : typeof errorText === 'string' && /timed out/i.test(errorText)
+      const timeoutHint = nativeBridgeTimedOut
+        ? ' The browser bridge did not respond. The script may have run; inspect the tab before retrying. args.timeout does not change the native bridge timeout.'
+        : typeof errorText === 'string' && /timed out/i.test(errorText)
           ? ' Tip: For long-running scripts, pass args.timeout (ms, max 60000) or split the work into smaller steps. If you generate a data: URL for a file, use p1_browser action=download_file with that URL to avoid user-gesture download blocks.'
           : '';
       const result: CallToolResult = {

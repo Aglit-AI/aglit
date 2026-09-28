@@ -323,9 +323,9 @@ const primaryProofContent = (result: CallToolResult, imageAssetUri?: unknown) =>
 
 /**
  * Produces the model-facing contract for high-volume browser read actions.
- * Capture, trace, local-path and presentation inventories remain available to
- * the live-stream/audit pipeline before this final boundary, but are omitted
- * from the returned payload unless they are the primary proof asset.
+ * Capture, trace, and presentation inventories remain available to the
+ * live-stream/audit pipeline before this final boundary. A view also exposes
+ * its local screenshot path so the agent can open the image with p1_file.
  */
 export function shapeBrowserReadResponse(
   result: CallToolResult,
