@@ -29,8 +29,8 @@ Options:
                                   Default: ad-hoc (-)
   --no-sign                       Skip guest signing entirely
   --unpacked-runtime-only        Delta mode: update unpacked dist-electron only
-  --allow-active-work-promotion   Permit explicit interrupting promotion when
-                                  stale/active runtime work blocks cutover
+  --allow-active-work-promotion   Permit physical-host replacement and
+                                  stopped-generation recovery during maintenance
   --help                          Show this help
 
 Examples:
