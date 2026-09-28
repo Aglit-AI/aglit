@@ -12,7 +12,7 @@ import {
 } from 'react';
 
 import { type TerminalFrame, type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { Files, Loader2, MonitorSmartphone } from 'lucide-react';
+import { Files, Loader2, MonitorSmartphone, Pause } from 'lucide-react';
 
 import {
   type SessionStreamMap,
@@ -470,7 +470,16 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         ) : (
           <CollapsedFrameLoadingState />
         )}
-        {isClosedPreview ? (
+        {isClosedPreview && isDesktopPreviewStream ? (
+          <span
+            data-testid="terminated-desktop-stream-icon"
+            className="stream-preview-label pointer-events-auto absolute left-1 top-1.5 z-20 inline-flex h-6 items-center rounded-md shadow-sm"
+            title="Live stream has been terminated"
+            aria-label="Live stream has been terminated"
+          >
+            <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
+        ) : isClosedPreview ? (
           <div
             data-testid="closed-stream-label"
             className="pointer-events-none absolute left-2 top-2 z-20 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-200/45"

@@ -331,6 +331,31 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
+  it('shows a pause badge with a termination tooltip for ended desktop thumbnails', async () => {
+    const endedStream = { ...buildMeridianStream(), status: 'ended' as const };
+    mockLiveStreamState = {
+      streams: { 'session-1': { 'desktop-stream': endedStream } },
+    };
+    const onExpand = jest.fn();
+    const { container, getByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'desktop-stream',
+      platform: 'mac',
+      onExpand,
+    });
+
+    const badge = getByTestId('terminated-desktop-stream-icon');
+    expect(badge.getAttribute('title')).toBe('Live stream has been terminated');
+    expect(badge.getAttribute('aria-label')).toBe('Live stream has been terminated');
+    expect(badge.className).toContain('stream-preview-label');
+    expect(badge.className).toContain('left-1 top-1.5');
+    expect(badge.querySelector('svg')).not.toBeNull();
+    expect(container.querySelector('[data-testid="closed-stream-label"]')).toBeNull();
+    (container.querySelector('.stream-preview-card') as HTMLElement).click();
+    expect(onExpand).toHaveBeenCalledTimes(1);
+    await cleanup();
+  });
+
   it('uses the terminal opening purpose and rejects filesystem paths as labels', async () => {
     const terminalStream = {
       ...buildTerminalStreamWithVisualFrame(),
