@@ -23,15 +23,18 @@ class NotificationService: UNNotificationServiceExtension {
 
     var contentHandler: ((UNNotificationContent) -> Void)?
     var bestAttemptContent: UNMutableNotificationContent?
+    private let deliveryLock = NSLock()
 
     private func deliver(_ content: UNNotificationContent) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, let handler = self.contentHandler else {
-                return
-            }
-            self.contentHandler = nil
-            handler(content)
-        }
+        // A download callback can finish just before the extension is torn down.
+        // Deliver immediately, and let only one callback consume the handler.
+        deliveryLock.lock()
+        let handler = contentHandler
+        contentHandler = nil
+        deliveryLock.unlock()
+        guard let handler = handler else { return }
+        NSLog("[NotificationService] Delivering %lu attachment(s)", content.attachments.count)
+        handler(content)
     }
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
