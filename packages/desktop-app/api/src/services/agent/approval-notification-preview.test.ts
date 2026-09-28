@@ -360,6 +360,7 @@ describe('production tool preview capture', () => {
       .toBuffer({ resolveWithObject: true });
     expect(info.width).toBe(780);
     expect(info.height).toBe(780);
+    expect(Array.from(data.subarray(0, 3))).toEqual([52, 119, 184]);
     let darkPixels = 0;
     for (let i = 0; i < data.length; i += info.channels)
       if (data[i] < 100 && data[i + 1] < 150 && data[i + 2] < 200) darkPixels++;
