@@ -17,7 +17,7 @@ const principalKey = Symbol.for('aglit.authenticatedEmployeeRequests');
 const principalState = globalThis as typeof globalThis & {
   [principalKey]?: WeakSet<Request>;
 };
-export const authenticatedEmployeeRequests = (principalState[principalKey] ??=
+export const authenticatedEmployeeRequests: WeakSet<Request> = (principalState[principalKey] ??=
   new WeakSet<Request>());
 export const hasAuthenticatedEmployeeTaskDelegation = (req: Request): boolean =>
   authenticatedEmployeeRequests.has(req);
