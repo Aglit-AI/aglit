@@ -127,6 +127,25 @@ describe('shapeBrowserReadResponse', () => {
     expect(structured.imageAssetUri).toBe(proofUri);
   });
 
+  it('makes a redirect visible without treating navigation as a failed tool call', () => {
+    const shaped = shapeBrowserReadResponse(
+      baseResult('navigate', {
+        requestedUrl: 'https://example.com/public',
+        url: 'https://example.com/login',
+        title: 'Login',
+        redirected: true,
+      }),
+      { action: 'navigate' }
+    );
+    expect((shaped.structuredContent as any).result).toMatchObject({
+      success: true,
+      requestedUrl: 'https://example.com/public',
+      url: 'https://example.com/login',
+      redirected: true,
+    });
+    expect((shaped.content?.[0] as { text: string }).text).toContain('Redirected to');
+  });
+
   it('exposes the local screenshot path needed by p1_file view', () => {
     const localScreenshotPath = '/Users/admin/Library/Application Support/Aglit AI/agents/agent/sessions/session/browsers/tab/frame-123.png';
     const shaped = shapeBrowserReadResponse(

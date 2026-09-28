@@ -220,7 +220,7 @@ const selectActionResult = (
       return {
         success: true,
         runtime: typeof args.runtime === 'string' ? args.runtime : 'chrome',
-        ...copyDefined(meta, ['url', 'title']),
+        ...copyDefined(meta, ['url', 'title', 'requestedUrl', 'redirected']),
       };
     case 'list':
       return {
@@ -286,7 +286,7 @@ const summarize = (action: BrowserReadAction, value: unknown): string => {
   const result = isRecord(value) ? value : {};
   switch (action) {
     case 'navigate':
-      return `Navigated to ${typeof result.url === 'string' ? result.url : 'the requested page'}${formatRoutingSuffix(result)}.`;
+      return `${result.redirected === true ? 'Redirected to' : 'Navigated to'} ${typeof result.url === 'string' ? result.url : 'the requested page'}${result.redirected === true && typeof result.requestedUrl === 'string' ? ` from ${result.requestedUrl}` : ''}${formatRoutingSuffix(result)}.`;
     case 'list':
       return `Found ${typeof result.totalBrowsers === 'number' ? result.totalBrowsers : 0} browser session(s).`;
     case 'list_tabs':
