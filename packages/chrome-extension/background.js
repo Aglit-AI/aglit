@@ -845,7 +845,7 @@ async function executeScriptViaDebuggerWithResult(tabId, expression) {
   }
 }
 
-async function executeScriptWithFallback(tabId, code) {
+async function executeScriptWithFallback(tabId, code, deadlineAt) {
   const shouldRetryWithDebugger = message => {
     if (!message || typeof message !== 'string') {
       return false;
@@ -862,7 +862,7 @@ async function executeScriptWithFallback(tabId, code) {
   };
 
   try {
-    const results = await executeScriptInTab(tabId, code);
+    const results = await executeScriptInTab(tabId, code, { deadlineAt });
     const first = Array.isArray(results) ? results[0] : null;
     const payload = first ? first.result : null;
     if (payload && payload.__aglit_error) {
@@ -3108,23 +3108,33 @@ function executeScriptInTab(tabId, code, options = {}) {
 
   const runInWorld = world =>
     new Promise((resolve, reject) => {
+      // Release the tab's action lane before the native caller's deadline.
+      // Chrome can omit executeScript's callback when a script navigates its frame.
+      const timeoutMs = Number.isFinite(options.deadlineAt)
+        ? Math.min(SCRIPT_EXECUTION_TIMEOUT_MS, options.deadlineAt - Date.now() - 250)
+        : SCRIPT_EXECUTION_TIMEOUT_MS;
+      if (timeoutMs <= 0) {
+        reject(new Error('Script expired before execution; no action was started.'));
+        return;
+      }
       let settled = false;
       const timeout = setTimeout(() => {
         if (settled) {
           return;
         }
         settled = true;
-        reject(new Error(`Script execution timed out after ${SCRIPT_EXECUTION_TIMEOUT_MS}ms`));
-      }, SCRIPT_EXECUTION_TIMEOUT_MS);
+        reject(new Error(`Script execution timed out after ${Math.ceil(timeoutMs)}ms`));
+      }, timeoutMs);
       chrome.scripting.executeScript(
         {
           target: target(),
           world,
-          func: async injectedCode => {
+          func: injectedCode => {
             try {
               // Use indirect eval to avoid scope issues.
-              const value = (0, eval)(injectedCode);
-              return await Promise.resolve(value);
+              // Return synchronous results before a click can unload this frame.
+              // Chrome awaits returned promises for genuinely async scripts.
+              return (0, eval)(injectedCode);
             } catch (error) {
               return {
                 __aglit_error: true,
@@ -3273,7 +3283,7 @@ async function handleExecuteScript(message) {
         error: 'Script expired while waiting for its tab; no action was started.',
       };
     }
-    return executeScriptWithFallback(tab.id, message.code);
+    return executeScriptWithFallback(tab.id, message.code, deadlineAt);
   });
   if (result.ok) {
     return { ok: true, tabId: tab.id, result: result.result };
