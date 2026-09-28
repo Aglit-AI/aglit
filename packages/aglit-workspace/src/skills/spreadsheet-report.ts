@@ -12,7 +12,7 @@ export const SPREADSHEET_REPORT_SKILL = {
     'Add a small summary with formulas tied to the source rows when counts, rates, totals, or other derived values help review. Avoid static numbers that become stale after an edit.',
     'When screenshots are requested as evidence, place each actual image next to its result in a cell or clearly anchored image area, sized for inspection. Verify that the images render in the signed-in Google Sheets UI. A path, ZIP, or thumbnail gallery is not a substitute.',
     'Keep evidence private. Do not change Drive permissions or create anyone-readable links merely to make an IMAGE formula work. If the available API needs public image URLs, use authenticated UI insertion or report the concrete limitation.',
-    'Before sharing, inspect the finished Sheet visually and read back the values and formulas. Include the Sheet URL and an inspected full-resolution preview in the completion message.',
+    'Before delivery, inspect the finished Sheet visually and read back the values and formulas. Share it privately with the authenticated requester email from your own Task requestedByEmail or trusted session login, even when the Sheet was created in a different Google account. Check requesterSharing.status on a newly created Sheet; if it says needs_attention, resolve the Google permission using custom_web_google_sheets share_sheet. Check existing Sheets too. Verify the requester has access, then include the Sheet URL and an inspected full-resolution preview in the completion message.',
   ].join('\n\n'),
   actions: [
     {
