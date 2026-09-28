@@ -1,5 +1,7 @@
 /// <reference types="jest" />
 
+import { hasActiveToolExecution } from '../components/chat/dialog/chatInputRuntimeState';
+
 const sseSubscriptionManagerMock = {
   clearLocalStoppedSession: jest.fn(),
   forceReconnectForScopeChange: jest.fn(),
@@ -263,6 +265,28 @@ describe('sessionStreamingStore', () => {
     expect(completed.isStreaming).toBe(false);
     expect(completed.hasPendingApproval).toBe(false);
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
+  });
+
+  it('keeps a completed session ended when a snapshot omits it and a tool event is delayed', () => {
+    const sessionId = 'session-completed-tool-late';
+    const store = useSessionStreamingStore.getState();
+    store.markSessionActive(sessionId, { executionStatus: 'completed' });
+    store.applySseSnapshot({});
+
+    const activity = useSessionStreamingStore.getState().getActivityState(sessionId);
+    expect(useSessionStreamingStore.getState().activeSessions[sessionId]).toBeUndefined();
+    expect(activity.isEnded).toBe(true);
+    expect(
+      hasActiveToolExecution({
+        awaitingUserMessage: false,
+        sessionEnded: activity.isEnded,
+        sessionStopped: activity.isStopped,
+        executions: [{ toolExecutionContext: { status: 'executing' } }],
+      })
+    ).toBe(false);
+
+    store.markSessionActive(sessionId, { isStreaming: true });
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(true);
   });
 
   it('shows a follow-up as active immediately after a completed chat', () => {

@@ -14,6 +14,7 @@ import {
   removePersistedQueuedMessage,
 } from './durableQueuedMessages';
 import { resolveSessionActionAgentId } from './resolveInvocationAgentId';
+import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
 
 const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
 const QUEUED_MESSAGE_DELIVERY_TIMEOUT_MS = 15000;
@@ -188,6 +189,18 @@ export const useChatInputQueue = (runtime: any) => {
       const now = Date.now();
       const storeState = useSessionConversationStore.getState();
       const storeConversation = storeState.getConversation(activeSessionId);
+      const actionDeviceId = resolveSessionActionDeviceId(
+        storeConversation,
+        currentSession?.id === activeSessionId ? currentSession : null,
+        deviceId
+      );
+      if (
+        (runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) &&
+        !actionDeviceId
+      ) {
+        showError('Unable to send message because the session device could not be resolved.');
+        return false;
+      }
       const activeAgentId = resolveSessionActionAgentId(
         activeSessionId,
         storeConversation,
@@ -408,7 +421,7 @@ export const useChatInputQueue = (runtime: any) => {
           response = await runtimeAPI.executeTool<ToolExecutionResponse<ToolCallResult>>(
             request,
             activeAgentId ?? undefined,
-            deviceId ?? null,
+            actionDeviceId,
             {
               sessionId: activeSessionId,
               remoteTunnelRetryLimit: 0,

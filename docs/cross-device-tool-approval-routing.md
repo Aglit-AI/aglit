@@ -19,3 +19,19 @@ sequenceDiagram
 The client rejects a remote approval with no saved owner or explicit owner agent rather than defaulting to the selected device or employee. Recent Conversations, Task Board, and pending-chat actions pass the row, summary, or paused request agent identity with the session. The remote transport authenticates separately for the bound device and cannot borrow the selected device's encryption session. The runtime requires the requested agent and session to match the pending entry before resolving it; approve-all only iterates entries in that scope. Both approval and rejection use the same path, including after a device-selection change. Existing OpenAPI query `deviceId` and decision-body session/agent fields remain unchanged.
 
 On an existing chat route, the selected employee is never a provisional chat owner. The authenticated, device/workspace-scoped chat read resolves the session owner before the dialog mounts. Approvals and follow-up sends prefer the matching session's persisted conversation owner over a stale selected employee or paused-request fallback. After a terminal session status, an old executing-tool record cannot keep the composer in Stop mode; the next message remains sendable. A new chat may still use the selected employee to create its initial session.
+
+```mermaid
+sequenceDiagram
+    participant UI as Open chat composer
+    participant Store as Persisted session and dock binding
+    participant Runtime as Owner device runtime
+    UI->>Store: Resolve existing session device and agent
+    alt Owner binding exists
+        Store-->>UI: Persisted owner, independent of selected employee
+        UI->>Runtime: Queue or stream follow-up to owner device
+        Runtime-->>UI: Delivery acknowledgement and composer reset
+    else Owner binding missing
+        Store-->>UI: No owner device
+        UI-->>UI: Refuse remote send; retain draft
+    end
+```
