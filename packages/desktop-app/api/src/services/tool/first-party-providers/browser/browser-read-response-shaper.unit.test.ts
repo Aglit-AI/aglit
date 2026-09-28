@@ -269,6 +269,23 @@ describe('shapeBrowserReadResponse', () => {
     });
   });
 
+  it('returns compact page state and keeps the browser target for live streams', () => {
+    const shaped = shapeBrowserReadResponse(
+      baseResult('get_state', {
+        browserState: {
+          url: 'https://example.com/', title: 'Example',
+          headings: ['Welcome'],
+          elements: [{ id: 'snapshot:1', role: 'button', name: 'Continue' }],
+        },
+      }),
+      { action: 'get_state' }
+    );
+    expect(shaped.structuredContent).toMatchObject({
+      action: 'get_state', target: { tabId: 42, windowId: 'window-1' },
+      result: { elements: [{ id: 'snapshot:1', name: 'Continue' }] },
+    });
+  });
+
   it.each(['query_dom', 'execute_javascript', 'view_logs'])(
     'is idempotent for already-shaped %s results',
     action => {

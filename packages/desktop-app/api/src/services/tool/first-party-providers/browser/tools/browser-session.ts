@@ -29,6 +29,7 @@ import { BrowserViewTool } from './view';
 import { ViewBrowserLogsTool } from './view-logs';
 import { ViewAssetsTool } from './view-assets';
 import { QueryDomTool } from './query-dom';
+import { BrowserGetStateTool } from './get-state';
 import { BrowserVideoRecordingTool } from './browser-video-recording';
 
 type BrowserSessionOperation =
@@ -39,6 +40,7 @@ type BrowserSessionOperation =
   | 'navigate_with_network_logs'
   | 'execute_javascript'
   | 'query_dom'
+  | 'get_state'
   | 'add_script'
   | 'update_script'
   | 'list_windows'
@@ -74,6 +76,7 @@ export class BrowserSessionTool extends BaseTool {
   private readonly navigateWithNetworkLogsTool: NavigateWithNetworkLogsTool;
   private readonly executeJavaScriptTool: ExecuteJavaScriptTool;
   private readonly queryDomTool: QueryDomTool;
+  private readonly getStateTool: BrowserGetStateTool;
   private readonly addScriptTool: AddScriptTool;
   private readonly updateScriptTool: UpdateScriptTool;
   private readonly clickTool: BrowserClickTool;
@@ -104,6 +107,7 @@ export class BrowserSessionTool extends BaseTool {
     this.navigateWithNetworkLogsTool = container.resolve(NavigateWithNetworkLogsTool);
     this.executeJavaScriptTool = container.resolve(ExecuteJavaScriptTool);
     this.queryDomTool = container.resolve(QueryDomTool);
+    this.getStateTool = container.resolve(BrowserGetStateTool);
     this.addScriptTool = container.resolve(AddScriptTool);
     this.updateScriptTool = container.resolve(UpdateScriptTool);
     this.clickTool = container.resolve(BrowserClickTool);
@@ -172,6 +176,8 @@ export class BrowserSessionTool extends BaseTool {
         return await this.runTool(this.executeJavaScriptTool, args, context);
       case 'query_dom':
         return await this.runTool(this.queryDomTool, args, context);
+      case 'get_state':
+        return await this.runTool(this.getStateTool, args, context);
       case 'add_script':
         return await this.runTool(this.addScriptTool, args, context);
       case 'update_script':

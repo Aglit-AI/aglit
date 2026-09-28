@@ -239,6 +239,18 @@ describe('shapeBrowserActionResponse', () => {
     });
   });
 
+  it('returns the updated page state after an element ID action', () => {
+    const shaped = shapeBrowserActionResponse('click', noisyResult({
+      elementId: 'snapshot:1',
+      browserStateAfter: { title: 'Next page', elements: [] },
+    }));
+    expect(shaped.structuredContent).toMatchObject({
+      action: 'click', success: true,
+      state: { title: 'Next page', elements: [] },
+    });
+    expect(shaped._meta).toMatchObject({ elementId: 'snapshot:1' });
+  });
+
   it('leaves non-targeted browser responses unchanged', () => {
     const result = noisyResult();
     expect(shapeBrowserActionResponse('view', result)).toBe(result);
