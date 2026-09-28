@@ -8327,13 +8327,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
               throwIfAbortRequested();
               await activeCdpSession.send('Input.dispatchKeyEvent', params);
             },
-            dispatchText: async textChunk => {
-              if (!textChunk) {
-                return;
-              }
-              throwIfAbortRequested();
-              await activeCdpSession.send('Input.insertText', { text: textChunk });
-            },
           });
           typingMethod = 'playwright-cdp-dispatch';
         } catch (cdpTypingError) {
