@@ -651,3 +651,46 @@ describe('UserOAuthRouter.getGoogleAccessTokensForScopes', () => {
     expect(global.fetch).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('UserOAuthRouter Google Workspace token selection', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  const tokens = [
+    { accessToken: 'a-token', scopes: [], email: 'a@example.com', sessionId: 'a' },
+    { accessToken: 'b-token', scopes: [], email: 'b@example.com', sessionId: 'b' },
+  ];
+
+  const call = async (email?: string) => {
+    jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokensForScopes').mockResolvedValue({
+      ok: true,
+      tokens,
+    });
+    const router = new UserOAuthRouter({} as any);
+    const req = {
+      socket: { remoteAddress: '127.0.0.1' },
+      query: email ? { email } : {},
+    } as any;
+    const res = {
+      json: jest.fn(value => value),
+      status: jest.fn().mockReturnThis(),
+    } as any;
+    await (router as any).getGoogleWorkspaceToken(req, res);
+    return res.json.mock.calls[0][0];
+  };
+
+  it('requires a choice when two accounts are connected', async () => {
+    expect(await call()).toMatchObject({
+      ok: false,
+      reason: 'google_account_selection_required',
+      accounts: ['a@example.com', 'b@example.com'],
+    });
+  });
+
+  it('returns only the selected account token', async () => {
+    expect(await call('b@example.com')).toMatchObject({
+      ok: true,
+      accessToken: 'b-token',
+      accountEmail: 'b@example.com',
+    });
+  });
+});

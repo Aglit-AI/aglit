@@ -276,7 +276,7 @@ export const recoverGoogleWorkspaceOauth = async (params: {
   }
 
   const preferredEmail = resolvePreferredGoogleEmail(
-    params.input.email ?? params.input.username ?? params.input.googleEmail,
+    params.input.userEmail ?? params.input.email ?? params.input.username ?? params.input.googleEmail,
     'GOOGLE'
   );
   const credential = await resolveGoogleLoginCredential({
