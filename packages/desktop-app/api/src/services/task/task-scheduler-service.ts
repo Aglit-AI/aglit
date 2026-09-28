@@ -40,7 +40,6 @@ import {
   coldStopResidentProviderProcessesForSession,
   readProviderProcessRows,
 } from '../chat/provider-process-tree-service';
-import { getAutomaticProviderConcurrencyLimit } from '../chat/automatic-provider-admission';
 import { updateSessionAgentMode } from '../chat/chat-history-service';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
 import {
@@ -3924,7 +3923,7 @@ export class TaskSchedulerService {
   }
 
   private getMaxScheduledTaskRuns(): number {
-    return getAutomaticProviderConcurrencyLimit();
+    return Number.POSITIVE_INFINITY;
   }
 
   private getMaxScheduledTaskStartsPerTick(): number {

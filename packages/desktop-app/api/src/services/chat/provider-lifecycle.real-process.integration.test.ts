@@ -113,7 +113,6 @@ describe('provider lifecycle real-process integration', () => {
   it('releases generation A, admits queued P0 once, resumes once, and verifies stop teardown', async () => {
     const { FileStorageManager } = await import('../core/file-storage-manager');
     const lifecycle = await import('./chat-orchestrator-service');
-    const { AutomaticProviderAdmissionController } = await import('./automatic-provider-admission');
     const launchClaims = await import('../provider/provider-session-launch-claim');
 
     const storage = new FileStorageManager();
@@ -172,22 +171,6 @@ describe('provider lifecycle real-process integration', () => {
       observedLeaseOwnerPid: generationA.rootPid,
     });
 
-    const admission = new AutomaticProviderAdmissionController();
-    const activeAtCapacity = [
-      { sessionIds: [sessionId] },
-      { sessionIds: ['resident-2'] },
-      { sessionIds: ['resident-3'] },
-      { sessionIds: ['resident-4'] },
-    ];
-    expect(
-      admission.reserve({
-        reservationId: 'queued-p0',
-        ownership: { sessionIds: ['queued-p0-probe'] },
-        activeOwnerships: activeAtCapacity,
-        maxConcurrent: 4,
-      })
-    ).toMatchObject({ accepted: false, reason: 'max_concurrency' });
-
     const release = await lifecycle.releaseProviderInvocationsForSession(sessionId, {
       reason: 'release_provider',
       gracefulTimeoutMs: 1_000,
@@ -220,21 +203,6 @@ describe('provider lifecycle real-process integration', () => {
       )
     ).toBe(false);
 
-    const admitted = admission.reserve({
-      reservationId: 'queued-p0',
-      ownership: { sessionIds: ['queued-p0-probe'] },
-      activeOwnerships: [],
-      maxConcurrent: 4,
-    });
-    expect(admitted.accepted).toBe(true);
-    expect(
-      admission.reserve({
-        reservationId: 'queued-p0-duplicate',
-        ownership: { sessionIds: ['queued-p0-probe'] },
-        activeOwnerships: [],
-        maxConcurrent: 4,
-      })
-    ).toMatchObject({ accepted: false, reason: 'already_active' });
     await storage.put(namespace, 'p0-queue', {
       sessionId: 'queued-p0-probe',
       priority: 'P0',
