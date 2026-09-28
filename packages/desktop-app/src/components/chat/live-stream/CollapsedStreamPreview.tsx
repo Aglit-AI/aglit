@@ -27,6 +27,7 @@ import {
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
+import { ActivityStreamDialog } from '../dialog/ActivityStreamDialog';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 import { ToolIcon } from '../shared/ToolIcon';
 import { TerminalStreamView } from './TerminalStreamView';
@@ -220,6 +221,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const [failedPreviewFrameSrc, setFailedPreviewFrameSrc] = useState<string | null>(null);
   const [stableTerminalFramePath, setStableTerminalFramePath] = useState<string | null>(null);
   const [terminalContent, setTerminalContent] = useState<string | null>(null);
+  const [localAuditOpen, setLocalAuditOpen] = useState(false);
   const stablePreviewFrameSrcRef = useRef<string | null>(null);
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
 
@@ -401,12 +403,86 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const frameStyle = { width: previewWidth, height: COLLAPSED_PREVIEW_HEIGHT };
+  const openAudit = onOpenAudit ?? (() => setLocalAuditOpen(true));
+  const localAuditDialog =
+    localAuditOpen && displayEntry ? (
+      <ActivityStreamDialog
+        isOpen
+        stream={displayEntry}
+        sessionId={displayEntry.sessionId ?? sessionId}
+        agentId={displayEntry.agentId}
+        workspaceId={workspaceId}
+        deviceId={deviceId}
+        onClose={() => setLocalAuditOpen(false)}
+      />
+    ) : null;
 
   if (useLivePreviewSurface && displayEntry) {
     return (
+      <>
+        <StreamPreviewInteractiveCard
+          onExpand={onExpand}
+          onOpenAudit={openAudit}
+          closed={isClosedPreview}
+          selected={selected}
+        >
+          <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
+            {isDesktopPreviewStream ? (
+              <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
+            ) : (
+              <CollapsedPreviewIconBox>
+                <ToolIcon
+                  src={appIcon}
+                  toolPresentation={resolvedToolId ? { resolvedToolId, appIcon: null } : null}
+                  iconClassName="h-full w-full rounded-sm"
+                  glyphClassName="h-full w-full shrink-0 text-slate-100"
+                  fallback={<MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />}
+                />
+              </CollapsedPreviewIconBox>
+            )}
+            {previewDisplayName ? (
+              <span className="stream-preview-label-text min-w-0 truncate text-[10px] font-semibold leading-none">
+                {previewDisplayName}
+              </span>
+            ) : null}
+          </div>
+          <div
+            className={`stream-preview-frame stream-preview-live-controls relative flex-shrink-0 overflow-hidden rounded-lg border ${
+              selected ? 'border-sky-400/90' : 'border-slate-700/70'
+            }`}
+            style={frameStyle}
+          >
+            {liveSurfaceTargetRef ? (
+              <div ref={liveSurfaceTargetRef} className="h-full w-full overflow-hidden" />
+            ) : (
+              <WebRTCLiveStreamWindow
+                event={displayEntry}
+                allowPreviewWebRtc={selected}
+                attachmentSessionId={displayEntry.sessionId ?? sessionId}
+                workspaceId={workspaceId}
+                deviceId={deviceId}
+                variant="preview"
+                compact
+                borderless
+                showControls={false}
+                showFooter={false}
+                suppressInteractionBlockedNotice
+                suppressStatusOverlay
+                className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
+              />
+            )}
+          </div>
+        </StreamPreviewInteractiveCard>
+        {localAuditDialog}
+      </>
+    );
+  }
+
+  return (
+    <>
       <StreamPreviewInteractiveCard
         onExpand={onExpand}
-        onOpenAudit={onOpenAudit}
+        onOpenAudit={openAudit}
         closed={isClosedPreview}
         selected={selected}
       >
@@ -431,96 +507,41 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           ) : null}
         </div>
         <div
-          className={`stream-preview-frame stream-preview-live-controls relative flex-shrink-0 overflow-hidden rounded-lg border ${
+          className={`stream-preview-frame pointer-events-none relative flex-shrink-0 overflow-hidden rounded-lg border ${
             selected ? 'border-sky-400/90' : 'border-slate-700/70'
           }`}
           style={frameStyle}
         >
-          {liveSurfaceTargetRef ? (
-            <div ref={liveSurfaceTargetRef} className="h-full w-full overflow-hidden" />
-          ) : (
-            <WebRTCLiveStreamWindow
-              event={displayEntry}
-              allowPreviewWebRtc={selected}
-              attachmentSessionId={displayEntry.sessionId ?? sessionId}
-              workspaceId={workspaceId}
-              deviceId={deviceId}
-              variant="preview"
-              compact
-              borderless
-              showControls={false}
-              showFooter={false}
-              suppressInteractionBlockedNotice
-              suppressStatusOverlay
-              className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
+          {shouldRenderTerminalPreview ? (
+            <TerminalStreamView
+              content={terminalContent || ''}
+              className="h-full w-full"
+              variant="compact"
+              title={previewDisplayName ?? 'Terminal'}
+              showHeader={false}
+              autoScroll
+              disableScroll
+              streamId={previewEntry?.streamId ?? streamId}
+              autoFocusTerminal={false}
+              hideFromAccessibility
+              onExpand={onExpand}
             />
+          ) : displayFrameSrc ? (
+            <SecureImage
+              src={displayFrameSrc}
+              assetId={displayFrameAssetId ?? undefined}
+              alt=""
+              draggable={false}
+              className={`h-full w-full ${previewImageSrc || isDesktopPreviewStream ? 'object-cover' : 'object-contain'}`}
+              fallback={<CollapsedFrameLoadingState />}
+            />
+          ) : (
+            <CollapsedFrameLoadingState />
           )}
         </div>
       </StreamPreviewInteractiveCard>
-    );
-  }
-
-  return (
-    <StreamPreviewInteractiveCard
-      onExpand={onExpand}
-      onOpenAudit={onOpenAudit}
-      closed={isClosedPreview}
-      selected={selected}
-    >
-      <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
-        {isDesktopPreviewStream ? (
-          <CollapsedPreviewIconBox>{desktopOsIcon}</CollapsedPreviewIconBox>
-        ) : (
-          <CollapsedPreviewIconBox>
-            <ToolIcon
-              src={appIcon}
-              toolPresentation={resolvedToolId ? { resolvedToolId, appIcon: null } : null}
-              iconClassName="h-full w-full rounded-sm"
-              glyphClassName="h-full w-full shrink-0 text-slate-100"
-              fallback={<MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />}
-            />
-          </CollapsedPreviewIconBox>
-        )}
-        {previewDisplayName ? (
-          <span className="stream-preview-label-text min-w-0 truncate text-[10px] font-semibold leading-none">
-            {previewDisplayName}
-          </span>
-        ) : null}
-      </div>
-      <div
-        className={`stream-preview-frame pointer-events-none relative flex-shrink-0 overflow-hidden rounded-lg border ${
-          selected ? 'border-sky-400/90' : 'border-slate-700/70'
-        }`}
-        style={frameStyle}
-      >
-        {shouldRenderTerminalPreview ? (
-          <TerminalStreamView
-            content={terminalContent || ''}
-            className="h-full w-full"
-            variant="compact"
-            title={previewDisplayName ?? 'Terminal'}
-            showHeader={false}
-            autoScroll
-            disableScroll
-            streamId={previewEntry?.streamId ?? streamId}
-            autoFocusTerminal={false}
-            hideFromAccessibility
-            onExpand={onExpand}
-          />
-        ) : displayFrameSrc ? (
-          <SecureImage
-            src={displayFrameSrc}
-            assetId={displayFrameAssetId ?? undefined}
-            alt=""
-            draggable={false}
-            className={`h-full w-full ${previewImageSrc || isDesktopPreviewStream ? 'object-cover' : 'object-contain'}`}
-            fallback={<CollapsedFrameLoadingState />}
-          />
-        ) : (
-          <CollapsedFrameLoadingState />
-        )}
-      </div>
-    </StreamPreviewInteractiveCard>
+      {localAuditDialog}
+    </>
   );
 });
 

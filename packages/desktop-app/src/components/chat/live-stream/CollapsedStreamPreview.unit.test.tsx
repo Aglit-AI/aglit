@@ -81,6 +81,12 @@ jest.mock('./TerminalStreamView', () => ({
   ),
 }));
 
+jest.mock('../dialog/ActivityStreamDialog', () => ({
+  ActivityStreamDialog: ({ stream }: { stream: LiveStream }) => (
+    <div data-testid="stream-audit-dialog" data-stream-id={stream.streamId} />
+  ),
+}));
+
 jest.mock('./WebRTCLiveStreamWindow', () => ({
   WebRTCLiveStreamWindow: ({
     event,
@@ -359,8 +365,11 @@ describe('CollapsedStreamPreview', () => {
     expect(getByTestId('terminated-stream-icon').getAttribute('aria-label')).toBe(
       'Live stream has been terminated'
     );
-    getByTestId('open-stream-audit').click();
-    expect(onExpand).toHaveBeenCalledTimes(1);
+    flushSync(() => getByTestId('open-stream-audit').click());
+    expect(getByTestId('stream-audit-dialog').getAttribute('data-stream-id')).toBe(
+      'desktop-stream'
+    );
+    expect(onExpand).not.toHaveBeenCalled();
     expect(container.querySelector('[data-testid="closed-stream-label"]')).toBeNull();
     await cleanup();
   });
