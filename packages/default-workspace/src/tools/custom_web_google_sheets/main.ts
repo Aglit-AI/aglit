@@ -779,6 +779,13 @@ const handleInsertImageAction = async (
     );
   }
 
+  const imageBody = resolveNestedBody(rawInput);
+  if (imageBody.allowAnyoneWithLink !== true) {
+    throw new Error(
+      'This image action uses an IMAGE formula and makes its uploaded Drive file readable by anyone with the link. Set body.allowAnyoneWithLink=true only when the requester authorized that sharing. For private evidence, insert the image through the signed-in Google Sheets UI.'
+    );
+  }
+
   const lockPath = await acquireInsertImageLock(spreadsheetId);
 
   try {

@@ -109,6 +109,27 @@ describe('BrowserClickTool', () => {
     );
   });
 
+  it('can skip an intermediate preview without changing the native click', async () => {
+    const { tool, browserService } = buildTool();
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        x: 120,
+        y: 240,
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+        skipPostActionPreview: true,
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+    expect(runResult.result.isError).toBe(false);
+    expect(runResult.skipAutomaticCapture).toBe(true);
+    expect(browserService.clickAtCoordinates).toHaveBeenCalledWith('session-1', 120, 240, {
+      tabId: 644920543,
+      clickType: 'left',
+    });
+  });
+
   it('keeps non-left selector clicks on the native coordinate path', async () => {
     const { tool, browserService } = buildTool();
     browserService.executeJavaScript.mockResolvedValue({

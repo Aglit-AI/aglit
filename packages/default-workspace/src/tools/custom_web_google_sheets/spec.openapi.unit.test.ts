@@ -45,6 +45,19 @@ describe('custom_web_google_sheets spec', () => {
     expect(actionSchemas).toContain('"allowFileDiscovery"');
   });
 
+  it('requires explicit authorization before making an image anyone-readable', () => {
+    const spec = JSON.parse(loadSpecSource());
+    const schemas = JSON.parse(loadActionSchemaSource());
+    const imageSchema = schemas.inputSchemasByAction['custom_web_google_sheets.insert_image'];
+    const presentation =
+      spec.components.schemas.GoogleSheetsWorkspaceApiInput.properties.action
+        .x_aglit_ai_action_presentation;
+    expect(imageSchema.properties.body.required).toContain('allowAnyoneWithLink');
+    expect(imageSchema.properties.body.properties.allowAnyoneWithLink.const).toBe(true);
+    expect(presentation.insert_image.x_aglit_ai_approval_policy).toBe('sensitive');
+    expect(loadMainSource()).toContain('imageBody.allowAnyoneWithLink !== true');
+  });
+
   it('uses API-first implementation with live-view navigation output', () => {
     const source = fs.readFileSync(path.join(toolDir, 'actions/generated/impl.ts'), 'utf8');
 

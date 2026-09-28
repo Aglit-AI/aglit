@@ -2,7 +2,7 @@ import { isAlwaysEnabledTool } from '../tool-types';
 import { IC_TOOL_ACTIONS } from './ic';
 import { MANAGER_TOOL_ACTIONS } from './manager';
 
-export { IC_TOOL_ACTIONS } from './ic';
+export { IC_TOOL_ACTIONS, GOOGLE_WORKSPACE_TOOL_IDS } from './ic';
 export { MANAGER_TOOL_ACTIONS } from './manager';
 
 export type OrgRole = 'ic' | 'manager';

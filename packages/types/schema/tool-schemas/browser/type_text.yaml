@@ -20,6 +20,9 @@ $defs:
           - type: string
             pattern: '^\\d+$'
         description: Exact browser tab identifier returned by open_tab or list_tabs.
+      skipPostActionPreview:
+        type: boolean
+        description: Skip the immediate screenshot for predictable intermediate typing. Use view to verify the resulting UI before relying on it.
     required:
       - action
       - text

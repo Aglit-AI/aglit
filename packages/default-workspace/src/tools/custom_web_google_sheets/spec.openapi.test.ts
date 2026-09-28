@@ -51,7 +51,8 @@ describe('custom_web_google_sheets spec', () => {
     expect(actionPresentation?.update_sheet?.actionLabel).toBe('Update Sheet');
     expect(actionPresentation?.batch_update_values?.actionLabel).toBe('Update Values');
     expect(actionPresentation?.update_values?.actionLabel).toBe('Update Values');
-    expect(actionPresentation?.insert_image?.actionLabel).toBe('Insert Image');
+    expect(actionPresentation?.insert_image?.actionLabel).toBe('Insert Anyone-Readable Image');
+    expect(actionPresentation?.insert_image?.x_aglit_ai_approval_policy).toBe('sensitive');
     expect(actionPresentation?.share_sheet?.actionLabel).toBe('Share Sheet');
     expect(actionPresentation?.create_sheet?.x_aglit_ai_approval_policy).toBe('reversible');
     expect(actionPresentation?.update_values?.x_aglit_ai_approval_policy).toBe('reversible');
@@ -94,6 +95,10 @@ describe('custom_web_google_sheets spec', () => {
     expect(
       actionSchemas?.inputSchemasByAction?.['custom_web_google_sheets.insert_image']
     ).toBeTruthy();
+    expect(
+      actionSchemas?.inputSchemasByAction?.['custom_web_google_sheets.insert_image']?.properties
+        ?.body?.required
+    ).toContain('allowAnyoneWithLink');
     expect(
       actionSchemas?.inputSchemasByAction?.['custom_web_google_sheets.share_sheet']
     ).toBeTruthy();

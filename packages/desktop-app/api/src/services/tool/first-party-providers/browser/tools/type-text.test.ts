@@ -75,6 +75,29 @@ describe('BrowserTypeTextTool', () => {
     expect(runResult.result._meta.coordinates).toEqual({ x: 120, y: 640 });
   });
 
+  it('can skip an intermediate preview while still typing through CDP', async () => {
+    const { tool, browserService } = buildTool();
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        text: 'Fast input',
+        x: 120,
+        y: 640,
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+        skipPostActionPreview: true,
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+    expect(runResult.result.isError).toBe(false);
+    expect(runResult.skipAutomaticCapture).toBe(true);
+    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledWith(
+      'session-1',
+      'Fast input',
+      expect.objectContaining({ tabId: 644920543 })
+    );
+  });
+
   it('focuses an explicit selector and preserves supplied text exactly', async () => {
     const { tool, browserService } = buildTool();
     browserService.executeJavaScript.mockResolvedValue({
