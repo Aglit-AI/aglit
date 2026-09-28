@@ -5654,17 +5654,22 @@ export class AgentManagementService {
             hasCanonicalVisualContext
           ) {
             try {
-              const latestFrame =
-                await this.getLiveStreamController()?.getLatestVisualFrameForIdentity({
-                  agentId,
-                  sessionId: requestSessionId,
-                  streamId: streamIdentityHints.streamId,
-                  appId: streamIdentityHints.appId,
-                  windowId: streamIdentityHints.windowId,
-                  tabId: streamIdentityHints.tabId,
-                  tabName: streamIdentityHints.tabName,
-                  windowName: streamIdentityHints.windowName,
-                });
+              // A live frame adds context, but must not consume the time reserved
+              // for rendering the actual tool preview image.
+              const latestFrame = await captureApprovalNotificationWithDeadline(
+                async () =>
+                  (await this.getLiveStreamController()?.getLatestVisualFrameForIdentity({
+                    agentId,
+                    sessionId: requestSessionId!,
+                    streamId: streamIdentityHints.streamId,
+                    appId: streamIdentityHints.appId,
+                    windowId: streamIdentityHints.windowId,
+                    tabId: streamIdentityHints.tabId,
+                    tabName: streamIdentityHints.tabName,
+                    windowName: streamIdentityHints.windowName,
+                  })) ?? null,
+                750
+              );
               notificationPreviewSourceImage = await resolveSessionScopedApprovalImage({
                 imageAssetUri: latestFrame?.frame?.path,
                 agentId,
