@@ -177,7 +177,9 @@ function EmployeeCard({
         <p>
           {slots !== null && timestamp
             ? `Capacity snapshot: ${slots}${maximum !== null ? ` of ${maximum}` : ''} slots available`
-            : 'Capacity unknown'}
+            : available && timestamp
+              ? 'No task slot limit'
+              : 'Capacity unknown'}
         </p>
         <p className="text-muted-foreground">
           {timestamp ? `Observed ${timestamp} · not live` : 'Freshness unknown'}

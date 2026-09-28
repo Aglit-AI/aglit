@@ -29,7 +29,6 @@ interface StoredAutomaticProviderReservation {
   releaseWhenActive?: boolean;
 }
 
-const DEFAULT_MAX_AUTOMATIC_PROVIDER_RUNS = 3;
 const DEFAULT_RESERVATION_TTL_MS = 4 * 60 * 60 * 1000;
 
 // The delegated task namespace only tightens resource accounting; it grants no authority.
@@ -92,16 +91,11 @@ export const deduplicateAutomaticProviderOwnerships = (
   return groups;
 };
 
+// Automatic work has no configured provider-slot ceiling. Duplicate ownership is still
+// rejected below, and task pauses remain controlled by their explicit task state.
 export const getAutomaticProviderConcurrencyLimit = (
-  env: NodeJS.ProcessEnv = process.env
-): number => {
-  const raw =
-    env.AGLIT_MAX_AUTOMATIC_PROVIDER_RUNS ??
-    env.AGLIT_MAX_SCHEDULED_TASK_RUNS ??
-    env.AGLIT_MAX_TASK_CONCURRENCY;
-  const parsed = Number.parseInt(raw ?? '', 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_AUTOMATIC_PROVIDER_RUNS;
-};
+  _env: NodeJS.ProcessEnv = process.env
+): number => Number.POSITIVE_INFINITY;
 
 export class AutomaticProviderAdmissionController {
   constructor(
@@ -151,15 +145,9 @@ export class AutomaticProviderAdmissionController {
     maxConcurrent?: number,
     candidate?: AutomaticProviderOwnership
   ): number {
-    const limit = maxConcurrent ?? getAutomaticProviderConcurrencyLimit();
-    const hasEmployeeWork = [
-      ...activeOwnerships,
-      ...Array.from(this.reservations.values(), r => r.ownership),
-      ...(candidate ? [candidate] : []),
-    ].some(isDelegatedEmployeeTaskOwnership);
-    // At most three feature tasks per employee, including urgent work.
-    // Regular tasks competing on that runtime obey the same limit while it is occupied.
-    return hasEmployeeWork ? Math.min(3, limit) : limit;
+    void activeOwnerships;
+    void candidate;
+    return maxConcurrent ?? getAutomaticProviderConcurrencyLimit();
   }
 
   inspectCapacity(options: {

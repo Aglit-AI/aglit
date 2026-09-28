@@ -196,14 +196,14 @@ describe('AutomaticProviderAdmissionController', () => {
     ).toBe(true);
   });
 
-  it('uses the shared automatic-provider limit before legacy task limits', () => {
+  it('ignores legacy environment caps for automatic provider admission', () => {
     expect(
       getAutomaticProviderConcurrencyLimit({
         AGLIT_MAX_AUTOMATIC_PROVIDER_RUNS: '4',
         AGLIT_MAX_SCHEDULED_TASK_RUNS: '2',
+        AGLIT_MAX_TASK_CONCURRENCY: '5',
       })
-    ).toBe(4);
-    expect(getAutomaticProviderConcurrencyLimit({ AGLIT_MAX_TASK_CONCURRENCY: '5' })).toBe(5);
-    expect(getAutomaticProviderConcurrencyLimit({})).toBe(3);
+    ).toBe(Number.POSITIVE_INFINITY);
+    expect(getAutomaticProviderConcurrencyLimit({})).toBe(Number.POSITIVE_INFINITY);
   });
 });
