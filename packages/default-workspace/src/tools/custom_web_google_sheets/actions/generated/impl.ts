@@ -1,4 +1,7 @@
-import { parseGoogleBrowserNavigateResponse, type GoogleBrowserNavigateRequest } from '../../../shared/google-browser-navigation';
+import {
+  parseGoogleBrowserNavigateResponse,
+  type GoogleBrowserNavigateRequest,
+} from '../../../shared/google-browser-navigation';
 import {
   browserCall,
   buildFailureResult,
@@ -172,13 +175,15 @@ const openSpreadsheetView = async (params: {
     url: params.url,
     openInBackground: params.openInBackground,
   } satisfies GoogleBrowserNavigateRequest;
-  const navigationResult = parseGoogleBrowserNavigateResponse(await browserCall(
-    params.runtime,
-    navigateRequest.action,
-    navigateRequest,
-    `${params.reasonPrefix}: open sheet`,
-    45_000
-  ));
+  const navigationResult = parseGoogleBrowserNavigateResponse(
+    await browserCall(
+      params.runtime,
+      navigateRequest.action,
+      navigateRequest,
+      `${params.reasonPrefix}: open sheet`,
+      45_000
+    )
+  );
 
   let nextTarget = {
     tabId: toTabId(navigationResult?.tabId) ?? params.target.tabId,
@@ -291,14 +296,20 @@ export const runToolAction = async (
   const spreadsheetId = resolveSpreadsheetId(context.input, apiResult.data);
   const viewUrl = spreadsheetId ? toSpreadsheetUrl(spreadsheetId) : SHEETS_HOME_URL;
 
-  if (INLINE_READ_ACTIONS.has(context.action)) {
+  // Ordinary Sheets API calls already have an authoritative result. Opening and polling a
+  // browser tab for every read/write adds latency and can stall an otherwise successful call.
+  const needsLiveView =
+    context.action === SHEET_CREATE_ACTION || context.input.openLiveView === true;
+  if (!needsLiveView) {
     return buildSuccessResult(context, APP_ID, target, {
       ...(typeof apiResult.status === 'number' ? { status: apiResult.status } : {}),
       url: viewUrl,
       data: {
         openedVia: 'google_workspace_api',
         liveViewUrl: viewUrl,
-        ...extractInlineReadPayload(apiResult.data),
+        ...(INLINE_READ_ACTIONS.has(context.action)
+          ? extractInlineReadPayload(apiResult.data)
+          : { api: apiResult.data }),
         spreadsheetId: spreadsheetId || null,
         browserResult: {
           tabId: target.tabId !== undefined ? String(target.tabId) : '',

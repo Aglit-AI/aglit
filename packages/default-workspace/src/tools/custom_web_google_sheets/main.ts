@@ -18,6 +18,7 @@ import {
   toTabId,
 } from './actions/generated/runtime';
 import { resolveGoogleAccessToken } from '../shared/google-workspace-api';
+import { resolveSheetShareType } from './sharing';
 
 const TOOL_ID = 'custom_web_google_sheets';
 const APP_ID = 'google_sheets';
@@ -163,14 +164,6 @@ const normalizeDrivePermissionRole = (value: unknown): 'reader' | 'commenter' | 
   if (normalized === 'writer' || normalized === 'editor') return 'writer';
   if (normalized === 'commenter' || normalized === 'comment') return 'commenter';
   return 'reader';
-};
-
-const normalizeDrivePermissionType = (value: unknown): 'anyone' | 'user' | 'group' | 'domain' => {
-  const normalized = toNonEmptyString(value).toLowerCase();
-  if (normalized === 'user') return 'user';
-  if (normalized === 'group') return 'group';
-  if (normalized === 'domain') return 'domain';
-  return 'anyone';
 };
 
 const resolveBooleanInput = (...values: unknown[]): boolean | undefined => {
@@ -906,6 +899,7 @@ const handleInsertImageAction = async (
         input: {
           ...rawInput,
           action: 'sheets.spreadsheets.values.update',
+          openLiveView: true,
           pathParams: {
             ...inputPathParams,
             spreadsheetId,
@@ -1044,7 +1038,9 @@ const handleShareSheetAction = async (
 
   const body = resolveNestedBody(rawInput);
   const role = normalizeDrivePermissionRole(rawInput.role ?? body.role);
-  const type = normalizeDrivePermissionType(rawInput.type ?? body.type);
+  const emailAddress = pickString(rawInput.emailAddress, body.emailAddress);
+  const requestedType = pickString(rawInput.type, body.type);
+  const type = resolveSheetShareType(requestedType, emailAddress);
   const allowFileDiscovery =
     resolveBooleanInput(
       rawInput.allowFileDiscovery,
@@ -1052,7 +1048,6 @@ const handleShareSheetAction = async (
       rawInput.discoverable,
       body.discoverable
     ) ?? false;
-  const emailAddress = pickString(rawInput.emailAddress, body.emailAddress);
   const domain = pickString(rawInput.domain, body.domain);
   const sendNotificationEmail = resolveBooleanInput(
     rawInput.sendNotificationEmail,
