@@ -3516,24 +3516,12 @@ export class UserOAuthRouter {
         tokenScopes: observedTokenScopes,
       };
     } catch (error) {
-      const singleToken = await UserOAuthRouter.getGoogleAccessTokenForScopes(
-        storageManager,
-        requiredScopes
-      );
-      if (singleToken.ok) {
-        return {
-          ok: true,
-          tokens: [
-            {
-              accessToken: singleToken.accessToken,
-              scopes: singleToken.scopes,
-              email: '',
-              sessionId: 'default',
-            },
-          ],
-        };
-      }
-      return singleToken;
+      return {
+        ok: false,
+        reason: 'google_oauth_required',
+        message: 'Google account storage could not be read.',
+        tokenScopes: [],
+      };
     }
   }
 

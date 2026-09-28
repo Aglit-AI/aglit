@@ -546,7 +546,7 @@ describe('UserOAuthRouter.getGoogleAccessTokensForScopes', () => {
     global.fetch = originalFetch;
   });
 
-  it('returns every registered Gmail OAuth mailbox that satisfies the requested scopes', async () => {
+  it('returns both connected accounts after signing into the second one', async () => {
     const requiredScopes = [
       'https://www.googleapis.com/auth/gmail.modify',
       'https://www.googleapis.com/auth/gmail.send',
@@ -577,7 +577,7 @@ describe('UserOAuthRouter.getGoogleAccessTokensForScopes', () => {
             createdAt: '2026-04-19T00:00:00.000Z',
             lastActivity: '2026-04-19T08:00:00.000Z',
             expiresAt: '2099-04-20T00:00:00.000Z',
-            isActive: true,
+            isActive: false,
           },
         },
         'google-team': {
@@ -608,13 +608,12 @@ describe('UserOAuthRouter.getGoogleAccessTokensForScopes', () => {
         },
       },
       activeSessionIndex: {
-        'allen@aglit.ai': 'google-demo',
         'allen@aglit.ai': 'google-team',
       },
       metadata: {
         lastUpdated: '2026-04-19T08:01:00.000Z',
         totalSessions: 2,
-        activeSessionCount: 2,
+        activeSessionCount: 1,
       },
     };
     const storageManager = {

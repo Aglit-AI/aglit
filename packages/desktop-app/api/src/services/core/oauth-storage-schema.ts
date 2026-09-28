@@ -130,6 +130,8 @@ export class OAuthStorageHelper {
           ...existingSession,
           session: {
             ...existingSession.session,
+            // This only changes the current desktop login. Keep the earlier
+            // account's tokens so Workspace tools can select it by email.
             isActive: false,
           },
         };
