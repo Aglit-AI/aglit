@@ -227,7 +227,7 @@ describe('web tool runtime wrapper', () => {
     expect(Array.isArray(result.childToolErrors)).toBe(true);
     expect(result.childToolErrors?.[0]?.toolName).toBe('p1_browser');
     expect(String(result.error)).toContain('Child tool failure:');
-    expect(result.continuationHint).toContain('current browser page first');
+    expect(result.continuationHint).toBe('Fix the error; retry.');
     expect(result.recoveryContextFile?.absolutePath).toBeTruthy();
     const raw = fs.readFileSync(result.recoveryContextFile!.absolutePath, 'utf8');
     const persisted = JSON.parse(raw) as {

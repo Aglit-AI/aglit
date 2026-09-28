@@ -21,12 +21,14 @@ describe('custom_web_google_sheets spec', () => {
     expect(spec).toContain('"update_values"');
     expect(spec).toContain('"insert_image"');
     expect(spec).toContain('"share_sheet"');
+    expect(spec).toContain('"import_workbook"');
     expect(spec).toContain('"create_sheet": "sheets.spreadsheets.create"');
     expect(spec).toContain('"update_values": "sheets.spreadsheets.values.update"');
     expect(spec).toContain('"get_values": "sheets.spreadsheets.values.get"');
     expect(spec).toContain('Search Developer Metadata in a Spreadsheet');
     expect(spec).toContain('"insert_image": "custom_web_google_sheets.insert_image"');
     expect(spec).toContain('"share_sheet": "custom_web_google_sheets.share_sheet"');
+    expect(spec).toContain('"import_workbook": "custom_web_google_sheets.import_workbook"');
     expect(spec).toContain('"x_aglit_ai_approval_policy": "reversible"');
     expect(spec).toContain('"x_aglit_ai_approval_policy": "sensitive"');
     expect(spec).not.toContain('"spreadsheets.values.update"');
@@ -43,6 +45,7 @@ describe('custom_web_google_sheets spec', () => {
     expect(actionSchemas).toContain('"imagePath"');
     expect(actionSchemas).toContain('"custom_web_google_sheets.share_sheet"');
     expect(actionSchemas).toContain('"allowFileDiscovery"');
+    expect(actionSchemas).toContain('"custom_web_google_sheets.import_workbook"');
   });
 
   it('requires explicit authorization before making an image anyone-readable', () => {
