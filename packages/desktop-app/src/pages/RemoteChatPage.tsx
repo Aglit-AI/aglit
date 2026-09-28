@@ -12,10 +12,17 @@ import {
   useState,
 } from 'react';
 
-import type { AgentScenario, ChatUIMode, LiveStream, VisualFrame } from '@aglit-ai/types';
+import type {
+  AgentScenario,
+  ChatUIMode,
+  LiveStream,
+  RemoteRouteChangedEventDetail,
+  VisualFrame,
+} from '@aglit-ai/types';
 import {
   Provider,
   REMOTE_ACCESS_ERRORS,
+  REMOTE_ROUTE_CHANGED_EVENT,
   SessionConversation,
   normalizeChatModeParam,
 } from '@aglit-ai/types';
@@ -116,6 +123,7 @@ import {
   readPreferredRemoteChatSurface,
 } from '../utils/remoteScopedNavigation';
 import { buildRemoteDeviceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
+import { retainChatOnEmployeeSwitch } from '../utils/retainChatOnEmployeeSwitch';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
 import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
@@ -1493,6 +1501,36 @@ export function RemoteChatPage({
     floatingChatViewport,
   ]);
   const compactViewedUpdate = useChatViewedUpdate(compactDockChat);
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      !hasCompletedInitialAuthValidation ||
+      !compactDockChat ||
+      hydratedConversationIdentity?.sessionId !== compactDockChat.sessionId ||
+      hydratedConversationIdentity.deviceId !== compactDockChat.deviceId ||
+      hydratedConversationIdentity.workspaceId !== compactDockChat.workspaceId
+    ) {
+      return;
+    }
+    const onRouteChange = (event: Event) => {
+      const nextDeviceId = (event as CustomEvent<RemoteRouteChangedEventDetail>).detail?.route
+        ?.deviceId;
+      retainChatOnEmployeeSwitch(
+        compactDockChat,
+        sessionIdParam,
+        nextDeviceId,
+        useWebChatDockStore.getState().openChat
+      );
+    };
+    window.addEventListener(REMOTE_ROUTE_CHANGED_EVENT, onRouteChange);
+    return () => window.removeEventListener(REMOTE_ROUTE_CHANGED_EVENT, onRouteChange);
+  }, [
+    compactDockChat,
+    hasCompletedInitialAuthValidation,
+    hydratedConversationIdentity,
+    isAuthenticated,
+    sessionIdParam,
+  ]);
   const handleMinimizeCompactChat = useCallback((chat: MiniChatDescriptor) => {
     minimizeMiniChatSession(chat);
   }, []);

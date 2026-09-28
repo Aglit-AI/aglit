@@ -9,6 +9,7 @@ import {
   captureFileTextProofImage,
   closeApprovalNotificationCaptureBrowser,
   createApprovalNotificationPreview,
+  createTodoNotificationPreview,
   createToolPreviewCapturePage,
 } from './approval-notification-preview';
 
@@ -273,6 +274,30 @@ describe('production tool preview capture', () => {
     for (let i = 0; i < data.length; i += info.channels)
       if (data[i] > 220 && data[i + 1] < 60 && data[i + 2] > 180) magenta++;
     expect(magenta).toBe(0);
+  }, 20000);
+
+  it('captures todo completion and its scoped image proof as one preview image', async () => {
+    const source = path.join(directory, 'todo-proof.png');
+    await sharp({ create: { width: 160, height: 100, channels: 3, background: '#ff00ff' } })
+      .png()
+      .toFile(source);
+    const uri = await createTodoNotificationPreview({
+      agentId: 'agent',
+      sessionId: 'session',
+      sessionPath: directory,
+      todoId: 'todo-1',
+      todoContent: 'Verify result page',
+      completionSummary: 'Result page loaded',
+      sourceImageAssetUri: '/session-assets/agent/session/todo-proof.png',
+    });
+    expect(uri).toBe('/session-assets/agent/session/todo-notifications/todo-todo-1.png');
+    const { data, info } = await sharp(path.join(directory, 'todo-notifications/todo-todo-1.png'))
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    let magenta = 0;
+    for (let i = 0; i < data.length; i += info.channels)
+      if (data[i] > 220 && data[i + 1] < 60 && data[i + 2] > 180) magenta++;
+    expect(magenta).toBeGreaterThan(1000);
   }, 20000);
 
   it('falls back promptly when capture stalls or fails', async () => {

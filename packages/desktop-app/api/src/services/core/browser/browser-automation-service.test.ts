@@ -467,6 +467,10 @@ describe('BrowserAutomationService live stream presentation', () => {
       .fn()
       .mockReturnValue('/session-assets/agent-3/session-3/browsers/17/screenshots/view.png');
     service.toSharedPath = jest.fn().mockReturnValue('~/.aglit-ai/legacy-view.png');
+    service.probeExtensionPagePresentation = jest.fn().mockResolvedValue({
+      siteName: 'Aglit',
+      faviconUrl: 'https://console.aglit.app/favicon.png',
+    });
 
     const publishEvent = jest.fn().mockResolvedValue(undefined);
     const persistStreamSnapshot = jest.fn().mockResolvedValue(undefined);
@@ -486,11 +490,13 @@ describe('BrowserAutomationService live stream presentation', () => {
       pageTitle: 'Aglit',
     });
 
+    expect(service.probeExtensionPagePresentation).toHaveBeenCalledWith(2003);
     expect(publishEvent).toHaveBeenCalledWith(
       'agent-3',
       'session-3',
       expect.objectContaining({
         appName: 'Google Chrome',
+        appIcon: 'https://console.aglit.app/favicon.png',
         tabName: 'Aglit',
         frames: [
           expect.objectContaining({

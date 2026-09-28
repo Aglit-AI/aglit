@@ -1,9 +1,11 @@
 import { describe, expect, it, beforeEach } from '@jest/globals';
+import { retainChatOnEmployeeSwitch } from '../utils/retainChatOnEmployeeSwitch';
 
 import {
   type MiniChatDescriptor,
   filterDockChatsForEmployee,
   filterUniversalDockChats,
+  readPersistedChats,
   resolveMiniChatTitle,
   useWebChatDockStore,
   viewedUpdateScopeKey,
@@ -126,6 +128,22 @@ describe('filterUniversalDockChats', () => {
     );
 
     expect(filterUniversalDockChats(chats)).toEqual(chats);
+  });
+
+  it('restores the active chat after switching employees without losing other open chats', () => {
+    const opened = [myraChat];
+    retainChatOnEmployeeSwitch(agleChat, 'agle-1', 'device-myra', retained => {
+      opened.push(retained);
+    });
+
+    expect(filterUniversalDockChats(opened).map(item => item.sessionId)).toEqual([
+      'myra-1',
+      'agle-1',
+    ]);
+    expect(
+      filterUniversalDockChats(opened, { excludeSessionId: 'agle-1' }).map(item => item.sessionId)
+    ).toEqual(['myra-1']);
+    expect(opened[1]).toMatchObject({ deviceId: 'device-agle', workspaceId: 'workspace-1' });
   });
 });
 
@@ -263,6 +281,18 @@ describe('web chat dock persistence', () => {
     expect(
       useWebChatDockStore.getState().chats.find(item => item.sessionId === 'delegated')?.minimized
     ).toBe(true);
+  });
+
+  it('restores saved open or minimized state after refresh', () => {
+    const open = chat('session-open-on-refresh', 'device-agle', 'workspace-1');
+    const minimized = chat('session-min-on-refresh', 'device-agle', 'workspace-1');
+    useWebChatDockStore.getState().openChats([open, minimized]);
+    useWebChatDockStore.getState().updateChat(minimized.sessionId, { minimized: true });
+
+    expect(readPersistedChats()).toEqual([
+      expect.objectContaining({ sessionId: open.sessionId, minimized: false }),
+      expect.objectContaining({ sessionId: minimized.sessionId, minimized: true }),
+    ]);
   });
 
   it('persists minimized mini chats so a refresh restores the bar state', () => {

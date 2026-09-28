@@ -452,10 +452,13 @@ export class McpStdioResponseSizeLimiter {
       result._meta?.sensitive === true &&
       isRecord(result._meta?.result) &&
       result._meta.result.success === true;
-    const modelResult = compactToolResultForModel(
-      liveCredentialResult ? { ...storedResult, content: result.content } : storedResult,
-      context
-    );
+    // Storage and UI keep redacted credential fields. For the authorized live
+    // model return, expose the usable value only in text; a redacted structured
+    // copy would contradict it and cause the agent to abandon the login.
+    const modelInput = liveCredentialResult
+      ? { ...storedResult, content: result.content, structuredContent: undefined }
+      : storedResult;
+    const modelResult = compactToolResultForModel(modelInput, context);
     if (context.maxToolResponseSize === null) {
       return modelResult;
     }

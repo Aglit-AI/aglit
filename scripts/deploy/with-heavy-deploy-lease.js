@@ -5,6 +5,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { getCpuWorkCapacity } = require('../dev/cpu-work-capacity');
 
 const argv = process.argv.slice(2);
 const separator = argv.indexOf('--');
@@ -211,7 +212,20 @@ async function main() {
   }
   // Cap Go (esbuild), Rayon (SWC), and Node's background thread pool only
   // for the build process tree. The serving runtime keeps its own CPU budget.
-  const buildMaxProcs = String(Math.max(1, Number.parseInt(process.env.AGLIT_BUILD_MAX_PROCS || '2', 10) || 2));
+  const capacity = await getCpuWorkCapacity();
+  const buildMaxProcs = String(
+    Math.max(
+      1,
+      Number.parseInt(
+        process.env.AGLIT_BUILD_MAX_PROCS || String(capacity.buildMaxProcs),
+        10
+      ) || capacity.buildMaxProcs
+    )
+  );
+  console.log(
+    `[HeavyDeployLease] CPU idle ${capacity.idlePercent.toFixed(0)}%; ` +
+      `build worker cap ${buildMaxProcs}.`
+  );
   child = spawn(command, commandArgs, {
     cwd: process.cwd(),
     env: {

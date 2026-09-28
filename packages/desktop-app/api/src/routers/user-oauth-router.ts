@@ -352,11 +352,12 @@ export class UserOAuthRouter {
   }
 
   /**
-   * Get the redirect URI dynamically based on SERVER_PORT.
-   * This is critical for bundled apps where the port may differ from dev (49117).
+   * Use the stable supervisor port for packaged runtimes so Google OAuth survives
+   * generation changes; standalone development uses its local server port.
    */
   public static get DEFAULT_REDIRECT_URI(): string {
-    const port = process.env.SERVER_PORT || '49117';
+    const port =
+      process.env.AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT || process.env.SERVER_PORT || '49117';
     return `http://localhost:${port}/oauth/google/callback`;
   }
 

@@ -547,7 +547,7 @@ export type SessionTodoCancelledType =
  * Legacy fields remain so existing stored todos can still render without migration.
  */
 export interface SessionTodoProof {
-  /** Stable proof identifier. New media-proof records use the primary asset URI. */
+  /** Stable proof identifier: the source tool execution ID or the primary media asset URI. */
   id: string;
   /** Proof source label for display. */
   toolName: string;

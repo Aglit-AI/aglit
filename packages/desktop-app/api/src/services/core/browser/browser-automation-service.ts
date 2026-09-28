@@ -38,7 +38,7 @@ import {
   CdpBrowserAutomationService,
   type CdpDispatchKeyEventParams,
 } from './cdp-browser-automation-service';
-import { ensureFinalExpressionReturns } from './javascript-expression-utils';
+import { ensureFinalExpressionReturns, wrapBrowserScript } from './javascript-expression-utils';
 
 interface DesktopSessionRecord {
   agentId: string;
@@ -1470,9 +1470,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     const normalized = ensureFinalExpressionReturns(code);
-    // Run inside an async IIFE so callers can safely use `await` inside injected scripts.
-    // (The extension side awaits returned Promises.)
-    const executableCode = `(async () => {\n${normalized.code}\n})()`;
+    const executableCode = wrapBrowserScript(normalized.code);
     if (normalized.addedImplicitReturn) {
       console.log(
         '[BrowserAutomationService] Auto-added return statement to capture script result.'
@@ -4637,6 +4635,63 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return super.clickAtCoordinates(sessionId, x, y, options);
   }
 
+  async pressBrowserKey(
+    sessionId: string,
+    key: 'Tab' | 'Enter' | 'Escape',
+    options: { tabId?: number; abortSignal?: AbortSignal } = {}
+  ): Promise<{ success: boolean; error?: string; tabId?: number }> {
+    if (!this.isExtensionAutomationSession(sessionId)) {
+      return await super.typeWithSpecialKeys(sessionId, '', {
+        specialKeys: [key],
+        abortSignal: options.abortSignal,
+      });
+    }
+
+    const extensionSession = this.getExtensionSession(sessionId);
+    const tabId = options.tabId ?? extensionSession?.tabId;
+    if (typeof tabId !== 'number') {
+      return { success: false, error: 'Browser key press requires a tracked tabId' };
+    }
+    if (extensionSession?.browserType === 'safari') {
+      return { success: false, error: 'Safari extension key press is unsupported', tabId };
+    }
+
+    return await this.withExtensionTabTypingLock(tabId, async () => {
+      let resolvedTabId = tabId;
+      const controllerMetadata =
+        await this.buildExtensionControllerMetadataForSession(extensionSession);
+      try {
+        await CdpBrowserAutomationService.pressKeyViaCdp(key, async params => {
+          if (options.abortSignal?.aborted) {
+            throw options.abortSignal.reason instanceof Error
+              ? options.abortSignal.reason
+              : new Error('Browser key press cancelled');
+          }
+          const result = await this.chromeExtensionService.dispatchKeyEvent({
+            ...controllerMetadata,
+            tabId: resolvedTabId,
+            skipAvailabilityCheck: true,
+            ...params,
+          });
+          if (!result.success) {
+            throw new Error(result.error || `Failed to dispatch ${key}`);
+          }
+          if (typeof result.tabId === 'number') {
+            resolvedTabId = result.tabId;
+            if (extensionSession) this.updateExtensionSessionTab(sessionId, resolvedTabId);
+          }
+        });
+        return { success: true, tabId: resolvedTabId };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+          tabId: resolvedTabId,
+        };
+      }
+    });
+  }
+
   async typeWithSpecialKeys(
     sessionId: string,
     text: string,
@@ -4989,10 +5044,17 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const { sessionId, agentId, windowId, tabId, screenshotPath, pageUrl, pageTitle } = options;
     const extensionSession = this.getExtensionSession(sessionId);
     const streamId = extensionSession ? this.getExtensionStreamId(tabId ?? windowId) : windowId;
+    const browserType = extensionSession?.browserType ?? 'chrome';
+    const standardSiteMetadata =
+      browserType === 'chrome' && typeof tabId === 'number'
+        ? await this.probeExtensionPagePresentation(tabId)
+        : await this.resolveStandardBrowserSiteMetadata(sessionId);
     const presentation = await this.resolveBrowserStreamPresentation({
-      browserType: extensionSession?.browserType ?? 'chrome',
+      browserType,
       pageUrl,
       pageTitle,
+      standardSiteName: standardSiteMetadata?.siteName,
+      standardFaviconUrl: standardSiteMetadata?.faviconUrl,
     });
     const timestamp = Date.now();
     const frames: VisualFrame[] = [

@@ -10389,8 +10389,82 @@ raise SystemExit(0)
     return json.loads(result.stdout.decode('utf-8'))
 
 def reload_managed_supervisor_launch_agent(vm_name, remote_port=49118):
-    # One verified launchd replacement path for ordinary and maintenance rollouts.
-    restart_supervisor(vm_name, remote_port)
+    before = supervisor_status(vm_name, remote_port).get('supervisor') or {}
+    before_pid = (before.get('process') or {}).get('pid')
+    script = r'''
+import json
+import os
+import plistlib
+import subprocess
+import time
+
+label = 'ai.aglit.desktop.managed'
+domain = f'gui/{os.getuid()}'
+plist = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
+if not os.path.isfile(plist):
+    raise RuntimeError('managed LaunchAgent plist is missing')
+with open(plist, 'rb') as handle:
+    payload = plistlib.load(handle)
+expected_program = (payload.get('ProgramArguments') or [''])[0]
+app_path = expected_program.split('/Contents/MacOS/', 1)[0]
+build_path = os.path.join(app_path, 'Contents', 'Resources', 'app.asar.unpacked',
+                          'dist-electron', 'desktop-app', 'build-info.json')
+with open(build_path, 'r', encoding='utf-8') as handle:
+    expected_fingerprint = json.load(handle).get('supervisorFingerprint')
+if not expected_program or not expected_fingerprint:
+    raise RuntimeError('managed LaunchAgent target has no supervisor identity')
+
+loaded_program = lambda: next(
+    (line.strip()[len('program = '):] for line in subprocess.run(
+        ['launchctl', 'print', f'{domain}/{label}'],
+        capture_output=True, text=True, timeout=15,
+    ).stdout.splitlines() if line.strip().startswith('program = ')),
+    None,
+)
+
+subprocess.run(['launchctl', 'bootout', f'{domain}/{label}'], check=False,
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+for _ in range(10):
+    if loaded_program() is None:
+        break
+    time.sleep(1)
+if loaded_program() is not None:
+    raise RuntimeError('old managed controller remained loaded after bootout')
+
+last_error = ''
+for attempt in range(3):
+    # Bootstrap in the guest user's GUI domain. A root-first bootstrap can
+    # report success while the old per-user executable remains loaded.
+    result = subprocess.run(['launchctl', 'bootstrap', domain, plist],
+                            capture_output=True, text=True, timeout=20)
+    if result.returncode != 0:
+        result = subprocess.run(['sudo', '-n', 'launchctl', 'bootstrap', domain, plist],
+                                capture_output=True, text=True, timeout=20)
+    if result.returncode == 0:
+        break
+    last_error = (result.stderr or '').strip()
+    time.sleep(1)
+else:
+    raise RuntimeError(f'managed LaunchAgent bootstrap failed: {last_error}')
+if loaded_program() != expected_program:
+    raise RuntimeError('launchd loaded an executable different from the managed plist')
+print(json.dumps({'expectedFingerprint': expected_fingerprint}))
+'''.encode('utf-8')
+    result = supervisor_python(vm_name, [], script, timeout=90)
+    expected_fingerprint = json.loads(result.stdout.decode('utf-8'))['expectedFingerprint']
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        try:
+            after = supervisor_status(vm_name, remote_port).get('supervisor') or {}
+            process = after.get('process') or {}
+            after_pid = process.get('pid')
+            reported_fingerprint = (process.get('buildInfo') or {}).get('supervisorFingerprint')
+            if after_pid and after_pid != before_pid and reported_fingerprint == expected_fingerprint:
+                return after
+        except Exception:
+            pass
+        time.sleep(2)
+    raise RuntimeError('managed controller did not load the expected signed executable')
 
 def read_loaded_managed_supervisor_identity(vm_name):
     script = r'''
@@ -12061,7 +12135,10 @@ done''',
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
                     print(f'supervisor code changed; activating controller {candidate_fingerprint}')
                     expected_promoted_supervisor_fingerprint = candidate_fingerprint
-                    restart_supervisor(vm_name, supervisor_port)
+                    if allow_active_webrtc_promotion:
+                        reload_managed_supervisor_launch_agent(vm_name)
+                    else:
+                        restart_supervisor(vm_name, supervisor_port)
                     verify_managed_supervisor_handoff(
                         vm_name,
                         supervisor_port,

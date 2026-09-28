@@ -11,6 +11,28 @@ from pathlib import Path
 
 
 class SupervisorAdoptionTest(unittest.TestCase):
+    def test_remote_maintenance_reload_replaces_controller_without_service_adoption(self):
+        source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
+        reloads = re.findall(
+            r'^def reload_managed_supervisor_launch_agent\(.*?(?=^def )',
+            source, re.MULTILINE | re.DOTALL,
+        )
+        self.assertEqual(len(reloads), 2)
+        self.assertIn('restart_supervisor(vm_name, remote_port)', reloads[0])
+        self.assertNotIn('restart_supervisor(vm_name, remote_port)', reloads[1])
+        self.assertIn("['launchctl', 'bootout', f'{domain}/{label}']", reloads[1])
+        self.assertIn("['launchctl', 'bootstrap', domain, plist]", reloads[1])
+        self.assertIn('loaded_program() != expected_program', reloads[1])
+        self.assertIn('reported_fingerprint == expected_fingerprint', reloads[1])
+        self.assertIn('after_pid and after_pid != before_pid', reloads[1])
+        activations = re.findall(
+            r"if handoff\.get\('updateRequired'\):.*?"
+            r"verify_managed_supervisor_handoff\(", source, re.DOTALL,
+        )
+        self.assertEqual(len(activations), 2)
+        self.assertIn('if allow_active_webrtc_promotion:', activations[1])
+        self.assertIn('reload_managed_supervisor_launch_agent(vm_name)', activations[1])
+
     def test_legacy_upgrade_requires_explicit_maintenance_without_new_drain_endpoint(self):
         source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
         blocks = re.findall(

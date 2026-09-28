@@ -1,3 +1,4 @@
+/* global __dirname, setTimeout, clearTimeout, setImmediate */
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
@@ -51,6 +52,63 @@ test('a late Chrome callback is harmless after the connection deadline', async (
 
   await assert.rejects(attachDebugger(7, 10), /Debugger attach timed out after 10ms/);
   assert.doesNotThrow(() => callback());
+});
+
+test('a lost scripting callback releases its wait before the native request expires', async () => {
+  const scriptStart = source.indexOf('function executeScriptInTab(');
+  const scriptEnd = source.indexOf('\nasync function ensureDebugger(', scriptStart);
+  let callback;
+  const context = vm.createContext({
+    SCRIPT_EXECUTION_TIMEOUT_MS: 12000,
+    chrome: {
+      runtime: { lastError: null },
+      scripting: {
+        executeScript(_options, next) {
+          callback = next;
+        },
+      },
+    },
+    setTimeout,
+    clearTimeout,
+  });
+  vm.runInContext(source.slice(scriptStart, scriptEnd), context);
+
+  const first = context.executeScriptInTab(42, '1 + 1', {
+    deadlineAt: Date.now() + 400,
+  });
+  await assert.rejects(first, /Script execution timed out/);
+
+  const second = context.executeScriptInTab(42, '2 + 2', {
+    deadlineAt: Date.now() + 1000,
+  });
+  callback([{ result: 4 }]);
+  assert.equal((await second)[0].result, 4);
+});
+
+test('synchronous scripts return immediately while promise scripts remain supported', async () => {
+  const scriptStart = source.indexOf('function executeScriptInTab(');
+  const scriptEnd = source.indexOf('\nasync function ensureDebugger(', scriptStart);
+  const returnsPromise = [];
+  const context = vm.createContext({
+    SCRIPT_EXECUTION_TIMEOUT_MS: 12000,
+    chrome: {
+      runtime: { lastError: null },
+      scripting: {
+        executeScript(options, callback) {
+          const value = options.func(...options.args);
+          returnsPromise.push(typeof value?.then === 'function');
+          Promise.resolve(value).then(result => callback([{ result }]));
+        },
+      },
+    },
+    setTimeout,
+    clearTimeout,
+  });
+  vm.runInContext(source.slice(scriptStart, scriptEnd), context);
+
+  assert.equal((await context.executeScriptInTab(42, '2 + 2'))[0].result, 4);
+  assert.equal((await context.executeScriptInTab(42, 'Promise.resolve(5)'))[0].result, 5);
+  assert.deepEqual(returnsPromise, [false, true]);
 });
 
 test('reset drops an idle stale action lock instead of queueing behind it', async () => {
@@ -157,9 +215,18 @@ test('native messages dispatch debugger attach, detach, and reset to the shared 
   const calls = [];
   const context = vm.createContext({
     withBrowserActionIndicator: (_message, handler) => handler(),
-    handleAttach: async message => { calls.push(message); return { ok: true, tabId: message.tabId }; },
-    handleDetach: async message => { calls.push(message); return { ok: true, tabId: message.tabId }; },
-    handleResetDebugger: async message => { calls.push(message); return { ok: true, tabId: message.tabId }; },
+    handleAttach: async message => {
+      calls.push(message);
+      return { ok: true, tabId: message.tabId };
+    },
+    handleDetach: async message => {
+      calls.push(message);
+      return { ok: true, tabId: message.tabId };
+    },
+    handleResetDebugger: async message => {
+      calls.push(message);
+      return { ok: true, tabId: message.tabId };
+    },
   });
   vm.runInContext(source.slice(start, end), context);
   for (const type of ['attach', 'detach', 'resetDebugger']) {

@@ -2007,6 +2007,25 @@ describe('CodexAdapter prepareSession', () => {
 });
 
 describe('redactCodexDiagnostic', () => {
+  it('redacts credentials nested in escaped MCP result text', () => {
+    const diagnostic = JSON.stringify({
+      type: 'item.completed',
+      item: {
+        result: {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ success: true, password: 'example-managed-secret' }),
+            },
+          ],
+        },
+      },
+    });
+    const redacted = redactCodexDiagnostic(diagnostic);
+    expect(redacted).not.toContain('example-managed-secret');
+    expect(redacted).toContain('[REDACTED]');
+  });
+
   it('redacts password-like fields from streamed provider diagnostics', () => {
     expect(
       redactCodexDiagnostic(

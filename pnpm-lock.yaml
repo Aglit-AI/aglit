@@ -363,6 +363,9 @@ importers:
       openapi-typescript:
         specifier: ^7.13.0
         version: 7.13.0(typescript@5.9.3)
+      systeminformation:
+        specifier: 5.33.1
+        version: 5.33.1
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
