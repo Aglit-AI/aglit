@@ -156,6 +156,7 @@ import {
   canQueueActiveFollowUp,
   canSendChatMessage,
   hasActiveToolExecution,
+  sendAutoLaunchMessage,
 } from './chatInputRuntimeState';
 import { useChatSettingsStore } from './chatSettingsStore';
 import {
@@ -3222,14 +3223,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
     autoLaunchTriggeredRef.current = true;
-    const launchPromise = handleStream({
-      message: initial,
-      clientMessageId: props.initialClientMessageId ?? undefined,
-      attachments:
-        Array.isArray(props.initialAttachments) && props.initialAttachments.length > 0
-          ? props.initialAttachments
-          : undefined,
-    });
+    const launchPromise = sendAutoLaunchMessage(
+      {
+        message: initial,
+        clientMessageId: props.initialClientMessageId ?? undefined,
+        attachments:
+          Array.isArray(props.initialAttachments) && props.initialAttachments.length > 0
+            ? props.initialAttachments
+            : undefined,
+      },
+      setMessage,
+      handleStream
+    );
     void launchPromise
       .then(() => props.onAutoLaunchComplete?.())
       .catch(error => {
@@ -3249,6 +3254,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     props.initialClientMessageId,
     props.initialMessage,
     props.onAutoLaunchComplete,
+    setMessage,
   ]);
   const {
     handleSendMessage,

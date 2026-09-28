@@ -2,6 +2,8 @@ import {
   deriveSessionActivityState,
   type SessionActivityEntry,
 } from '../../../stores/sessionActivityState';
+import type { Dispatch, SetStateAction } from 'react';
+import type { ChatAttachmentPayload } from './types';
 
 export type SessionRuntimeEntry = SessionActivityEntry;
 
@@ -42,6 +44,35 @@ export const clearChatDraftAfterProgrammaticSend = (
   currentDraft: string,
   sentDraft: string
 ): string => (currentDraft.trim() === sentDraft.trim() ? '' : currentDraft);
+
+type AutoLaunchPayload = {
+  message: string;
+  clientMessageId?: string;
+  attachments?: ChatAttachmentPayload[] | null;
+  onDeliveryFailure?: () => void;
+};
+
+export const sendAutoLaunchMessage = async (
+  payload: AutoLaunchPayload,
+  setMessage: Dispatch<SetStateAction<string>>,
+  handleStream: (payload: AutoLaunchPayload) => Promise<void>
+): Promise<void> => {
+  const sentDraft = payload.message.trim();
+  let deliveryFailureReported = false;
+  setMessage(current => clearChatDraftAfterProgrammaticSend(current, sentDraft));
+  const restoreDraft = () => {
+    if (deliveryFailureReported) return;
+    deliveryFailureReported = true;
+    setMessage(current => restoreChatDraftAfterFailedSend(current, sentDraft));
+    payload.onDeliveryFailure?.();
+  };
+  try {
+    await handleStream({ ...payload, onDeliveryFailure: restoreDraft });
+  } catch (error) {
+    restoreDraft();
+    throw error;
+  }
+};
 
 export const shouldQueueFollowUpForSession = (entry: SessionRuntimeEntry | undefined): boolean =>
   deriveSessionActivityState(entry).isRunActive;
