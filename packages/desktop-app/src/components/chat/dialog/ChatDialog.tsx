@@ -3450,8 +3450,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     []
   );
-  const [waveSignal, setWaveSignal] = useState(0);
-  const [isWaveActive, setIsWaveActive] = useState(false);
 
   const sessionTitleSource = currentSession ?? initialSession;
   const linkedTaskId = resolveSessionTaskId(sessionTitleSource);
@@ -3551,15 +3549,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : '',
     [displaySessionTitle]
   );
-
-  useEffect(() => {
-    if (waveSignal === 0) {
-      return;
-    }
-    setIsWaveActive(true);
-    const timeoutId = window.setTimeout(() => setIsWaveActive(false), 3800);
-    return () => window.clearTimeout(timeoutId);
-  }, [waveSignal]);
 
   const resolvedWakeWords = wakeWordsProp ?? agent?.wakeWords;
   const overlayOpenStreamRef = useRef<(targetSessionId: string, streamId: string) => void>(
@@ -6726,10 +6715,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
       }
 
-      if (trimmedMessage.includes('67')) {
-        setWaveSignal(prev => prev + 1);
-      }
-
       const attachmentTypes = Array.from(
         new Set(attachmentPayloads.map(attachment => resolveAttachmentAnalyticsType(attachment)))
       );
@@ -7006,7 +6991,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     chromeClasses,
     overlayChromeClass,
     mainPanelMaxHeightClass,
-    isWaveActive ? 'chat-dialog-wave' : '',
     containerClassName || '',
     shouldRenderMobileFullscreenStreamLayout
       ? 'fixed inset-0 z-[80] h-[100dvh] max-h-none w-screen rounded-none bg-black'
