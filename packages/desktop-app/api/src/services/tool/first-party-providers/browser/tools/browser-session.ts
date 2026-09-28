@@ -27,6 +27,7 @@ import { BrowserViewTool } from './view';
 import { ViewBrowserLogsTool } from './view-logs';
 import { ViewAssetsTool } from './view-assets';
 import { QueryDomTool } from './query-dom';
+import { BrowserVideoRecordingTool } from './browser-video-recording';
 
 type BrowserSessionOperation =
   | 'list'
@@ -52,7 +53,9 @@ type BrowserSessionOperation =
   | 'view_assets'
   | 'select_file'
   | 'download_file'
-  | 'check_download_progress';
+  | 'check_download_progress'
+  | 'start_video_recording'
+  | 'stop_video_recording';
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected browser session operation: ${x}`);
@@ -84,6 +87,7 @@ export class BrowserSessionTool extends BaseTool {
   private readonly selectFileTool: BrowserSelectFileTool;
   private readonly downloadTool: BrowserDownloadTool;
   private readonly checkDownloadProgressTool: BrowserCheckDownloadProgressTool;
+  private readonly videoRecordingTool: BrowserVideoRecordingTool;
 
   constructor() {
     super();
@@ -111,6 +115,7 @@ export class BrowserSessionTool extends BaseTool {
     this.selectFileTool = container.resolve(BrowserSelectFileTool);
     this.downloadTool = container.resolve(BrowserDownloadTool);
     this.checkDownloadProgressTool = container.resolve(BrowserCheckDownloadProgressTool);
+    this.videoRecordingTool = container.resolve(BrowserVideoRecordingTool);
   }
 
   get id(): string {
@@ -193,6 +198,9 @@ export class BrowserSessionTool extends BaseTool {
         return await this.runTool(this.downloadTool, args, context);
       case 'check_download_progress':
         return await this.runTool(this.checkDownloadProgressTool, args, context);
+      case 'start_video_recording':
+      case 'stop_video_recording':
+        return await this.runTool(this.videoRecordingTool, args, context);
       default:
         return assertNever(action);
     }

@@ -1,0 +1,41 @@
+$defs:
+  P1BrowserStopVideoRecordingInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: stop_video_recording
+      tabId:
+        oneOf:
+          - type: integer
+          - type: string
+            pattern: '^\\d+$'
+        description: Exact tab identifier used to start this session's recording.
+    required:
+      - action
+      - tabId
+    additionalProperties: true
+  P1BrowserStopVideoRecordingOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: stop_video_recording
+      success:
+        type: boolean
+      tabId:
+        type: integer
+      filePath:
+        type: string
+      videoAssetUri:
+        type: string
+      frameCount:
+        type: integer
+      durationMs:
+        type: integer
+      error:
+        type: string
+    required:
+      - action
+      - success
+    additionalProperties: true

@@ -24,6 +24,8 @@ p1_browser:
       - $ref: ./update_script.yaml#/$defs/P1BrowserUpdateScriptInput
       - $ref: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsInput
       - $ref: ./stop_recording_actions.yaml#/$defs/P1BrowserStopRecordingActionsInput
+      - $ref: ./start_video_recording.yaml#/$defs/P1BrowserStartVideoRecordingInput
+      - $ref: ./stop_video_recording.yaml#/$defs/P1BrowserStopVideoRecordingInput
       - $ref: ./list_windows.yaml#/$defs/P1BrowserListWindowsInput
       - $ref: ./list_tabs.yaml#/$defs/P1BrowserListTabsInput
       - $ref: ./list_history.yaml#/$defs/P1BrowserListHistoryInput
@@ -51,6 +53,8 @@ p1_browser:
         update_script: ./update_script.yaml#/$defs/P1BrowserUpdateScriptInput
         start_recording_actions: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsInput
         stop_recording_actions: ./stop_recording_actions.yaml#/$defs/P1BrowserStopRecordingActionsInput
+        start_video_recording: ./start_video_recording.yaml#/$defs/P1BrowserStartVideoRecordingInput
+        stop_video_recording: ./stop_video_recording.yaml#/$defs/P1BrowserStopVideoRecordingInput
         list_windows: ./list_windows.yaml#/$defs/P1BrowserListWindowsInput
         list_tabs: ./list_tabs.yaml#/$defs/P1BrowserListTabsInput
         list_history: ./list_history.yaml#/$defs/P1BrowserListHistoryInput
@@ -77,6 +81,8 @@ p1_browser:
       - $ref: ./update_script.yaml#/$defs/P1BrowserUpdateScriptOutput
       - $ref: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsOutput
       - $ref: ./stop_recording_actions.yaml#/$defs/P1BrowserStopRecordingActionsOutput
+      - $ref: ./start_video_recording.yaml#/$defs/P1BrowserStartVideoRecordingOutput
+      - $ref: ./stop_video_recording.yaml#/$defs/P1BrowserStopVideoRecordingOutput
       - $ref: ./list_windows.yaml#/$defs/P1BrowserListWindowsOutput
       - $ref: ./list_tabs.yaml#/$defs/P1BrowserListTabsOutput
       - $ref: ./list_history.yaml#/$defs/P1BrowserListHistoryOutput
