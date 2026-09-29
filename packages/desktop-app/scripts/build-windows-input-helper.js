@@ -9,6 +9,7 @@ const helperSourceDir = path.join(packageDir, 'native', 'windows-input-helper');
 const outputDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'native');
 
 const isDevBuild = process.argv.includes('--dev') || process.env.AGLIT_DEV_BUILD === '1';
+const isRequired = process.argv.includes('--required');
 const buildConfig = isDevBuild ? 'Debug' : 'Release';
 const binaryName = 'WindowsInputHelper.exe';
 const binaryPath = path.join(
@@ -78,11 +79,19 @@ function ensureBinary() {
 
   const dotnetPath = resolveDotnetPath();
   if (!hasDotnetSdk(dotnetPath)) {
+    if (isRequired) {
+      throw new Error('Cannot build required Windows input helper: .NET SDK not found.');
+    }
     log('Skipping build (dotnet SDK not found). Install .NET SDK to enable native input.');
     return false;
   }
 
   if (!fs.existsSync(helperSourceDir)) {
+    if (isRequired) {
+      throw new Error(
+        `Required Windows input helper source directory not found: ${helperSourceDir}`
+      );
+    }
     log(`Source directory not found: ${helperSourceDir}`);
     return false;
   }

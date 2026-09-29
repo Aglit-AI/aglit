@@ -13,7 +13,10 @@ const asar = require('@electron/asar');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { extensionRevisionCount, stageManagedExtension } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
+const {
+  extensionRevisionCount,
+  stageManagedExtension,
+} = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
 const { validateMainFile } = require('./validate-electron-main-bundle');
 const {
   prepareManagedMacSigningKeychain,
@@ -5322,8 +5325,14 @@ function syncManagedActionToolsResources(resourcesDir) {
   const toolsDist = path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools');
   const actionToolSources = [
     { source: toolsDist, target: path.join(actionToolsResourcesDir, 'tools') },
-    { source: path.join(toolsDist, 'app-tools', 'tools'), target: path.join(actionToolsResourcesDir, 'app-tools') },
-    { source: path.join(toolsDist, 'device-tools', 'tools'), target: path.join(actionToolsResourcesDir, 'device-tools') },
+    {
+      source: path.join(toolsDist, 'app-tools', 'tools'),
+      target: path.join(actionToolsResourcesDir, 'app-tools'),
+    },
+    {
+      source: path.join(toolsDist, 'device-tools', 'tools'),
+      target: path.join(actionToolsResourcesDir, 'device-tools'),
+    },
   ];
 
   fs.rmSync(actionToolsResourcesDir, { recursive: true, force: true });
@@ -5353,7 +5362,10 @@ function syncManagedChromeExtensionResources(resourcesDir) {
   }
 
   const chromeExtensionResourcesDir = path.join(resourcesDir, 'chrome-extension');
-  const version = stageManagedExtension({ repoRoot: REPO_ROOT, destination: chromeExtensionResourcesDir });
+  const version = stageManagedExtension({
+    repoRoot: REPO_ROOT,
+    destination: chromeExtensionResourcesDir,
+  });
   log(`Prepared managed Chrome extension ${version}.`);
 }
 
@@ -5388,6 +5400,13 @@ function prepareManagedPlatformBuildSources(platform) {
     log(
       `Prepared managed ${platform} build folder without host-native runtime/helpers: ${distElectronTarget}`
     );
+  }
+
+  if (
+    platform === 'win' &&
+    !fs.existsSync(path.join(distElectronTarget, 'desktop-app', 'native', 'WindowsInputHelper.exe'))
+  ) {
+    throw new Error('Managed Windows payload is missing WindowsInputHelper.exe after staging.');
   }
 
   if (fs.existsSync(localDistDir)) {
@@ -7035,6 +7054,11 @@ async function prepareManagedWindowsFastPayload({
   preferUnpackedRuntimeOnly = false,
 } = {}) {
   const startedAt = Date.now();
+  // Every clean committed-source checkout lacks the ignored helper binary, even
+  // when its source did not change. Build it before staging any Windows payload.
+  run('pnpm run build:windows-input-helper -- --required', {
+    cwd: DESKTOP_APP_DIR,
+  });
   const unpackedRuntimeOnlyEligible = isManagedUnpackedRuntimeOnlyEligible(changedFiles);
   const patchMode =
     preferUnpackedRuntimeOnly && unpackedRuntimeOnlyEligible ? 'unpacked-runtime-only' : 'full';
