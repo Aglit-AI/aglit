@@ -325,6 +325,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 guest_targets = json.loads(
@@ -495,16 +496,66 @@ def ensure_vm_disk_size(vm_name):
     run([tart, 'set', vm_name, '--disk-size', str(target_gb)], timeout=5 * 60)
 
 def tart_shell(vm_name, script, *, timeout=None, check=True):
-    return run([tart, 'exec', vm_name, '/bin/sh', '-lc', script], timeout=timeout, check=check)
+    return run(guest_ssh_command(vm_name, script), timeout=timeout, check=check)
 
 def tart_shell_input(vm_name, script, input_text=None, input_bytes=None, *, timeout=None, check=True):
     return run(
-        [tart, 'exec', '-i', vm_name, '/bin/sh', '-lc', script],
+        guest_ssh_command(vm_name, script),
         input_text=input_text,
         input_bytes=input_bytes,
         timeout=timeout,
         check=check,
     )
+
+def guest_ssh_command(vm_name, script):
+    ip = guest_ip(vm_name)
+    return [
+        'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
+        '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR',
+        '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
+        '-o', 'ServerAliveCountMax=4', f'admin@{ip}',
+        '/bin/sh -lc ' + shlex.quote(script),
+    ]
+
+def guest_ip(vm_name):
+    ip = run([tart, 'ip', vm_name], timeout=15).stdout.decode('utf-8').strip()
+    if not re.fullmatch(r'[0-9a-fA-F:.]+', ip):
+        raise RuntimeError(f'Tart did not report a guest IP for {vm_name}: {ip[:100]}')
+    return ip
+
+def ensure_host_chrome():
+    app = '/Applications/Google Chrome.app'
+    executable = os.path.join(app, 'Contents/MacOS/Google Chrome')
+    if not os.path.isfile(executable):
+        with tempfile.TemporaryDirectory(prefix='aglit-chrome-bootstrap-') as temporary:
+            dmg = os.path.join(temporary, 'googlechrome.dmg')
+            mount = os.path.join(temporary, 'mounted')
+            os.mkdir(mount)
+            for url in (
+                'https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg',
+                'https://dl.google.com/chrome/mac/stable/GGRO/googlechrome.dmg',
+            ):
+                if run(['curl', '-fL', '--retry', '3', '--connect-timeout', '20', '-o', dmg, url], timeout=180, check=False).returncode == 0:
+                    break
+            if not os.path.isfile(dmg) or os.path.getsize(dmg) == 0:
+                raise RuntimeError('Google Chrome download failed on managed host')
+            run(['hdiutil', 'attach', dmg, '-nobrowse', '-readonly', '-mountpoint', mount], timeout=60)
+            try:
+                run(['sudo', '-n', 'ditto', os.path.join(mount, 'Google Chrome.app'), app], timeout=180)
+            finally:
+                run(['hdiutil', 'detach', mount, '-quiet'], timeout=30, check=False)
+    run(['codesign', '--verify', '--deep', '--strict', app], timeout=60)
+
+def ensure_guest_chrome(vm_name):
+    app = '/Applications/Google Chrome.app'
+    executable = os.path.join(app, 'Contents/MacOS/Google Chrome')
+    if tart_shell(vm_name, 'test -x ' + shlex.quote(executable), timeout=15, check=False).returncode != 0:
+        ensure_host_chrome()
+        ip = guest_ip(vm_name)
+        ssh_transport = 'ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10'
+        run(['rsync', '-aE', '-e', ssh_transport, app, f'admin@{ip}:/Applications/'], timeout=300)
+    tart_shell(vm_name, 'codesign --verify --deep --strict ' + shlex.quote(app), timeout=60)
+    print(f'  Google Chrome installed and signed for {vm_name}')
 
 def open_tart_host_ui():
     if sys.platform != 'darwin':
@@ -740,7 +791,7 @@ def seed_guest_permissions(vm_name):
     result = tart_shell(
         vm_name,
         f'/usr/bin/python3 -c {shlex.quote(python_bootstrap)} '
-        f'{shlex.quote(permission_script_b64)} --app "/Applications/Aglit AI.app"',
+        f'{shlex.quote(permission_script_b64)} --app "/Applications/Aglit AI.app" --grant-system-input',
         timeout=45,
     )
     output = result.stdout.decode(errors='replace').strip()
@@ -1112,7 +1163,10 @@ rm -f "$tmp_policy_script"
 ''',
         timeout=30,
     )
-    seed_guest_permissions(vm_name)
+    if tart_shell(vm_name, 'test -d "/Applications/Aglit AI.app"', timeout=10, check=False).returncode == 0:
+        seed_guest_permissions(vm_name)
+    else:
+        print(f'  deferring managed TCC setup for {vm_name} until the signed app is installed')
 
 def stage_chrome_enrollment(vm_name):
     if not chrome_enrollment_token_path:
@@ -1323,8 +1377,6 @@ def verify_guest_runtime_state(target):
         check=False,
     ).returncode == 0
     if not app_exists:
-        if device_id:
-            raise RuntimeError(f'Canonical app is missing inside managed guest {vm_name}: /Applications/Aglit AI.app')
         print(f'  runtime health check skipped for {vm_name}: app not installed yet')
         return
     result = tart_shell(
@@ -1392,6 +1444,7 @@ for target in guest_targets:
     ensure_vm_cpu_count(vm_name)
     ensure_vm_disk_size(vm_name)
     ensure_vm_running(vm_name)
+    ensure_guest_chrome(vm_name)
     if target.get('sourceAccess') == 'demo-only':
         audit_script = target.get('demoIsolationScriptBase64')
         if not audit_script:
@@ -1432,4 +1485,12 @@ if [[ "$SKIP_APP_INSTALL" != "1" ]]; then
   fi
   echo "Installing managed Mac baseline app for future fast deltas..."
   "$ROOT_DIR/scripts/deploy/deploy-remote-mac-app.sh" "${deploy_args[@]}" --source-app "$SOURCE_APP"
+  echo "Verifying managed macOS permissions after app installation..."
+  if [[ "$DIRECT_TARGET" == "1" ]]; then
+    "$0" --ssh-host "$DIRECT_SSH_HOST" --vm-name "$DIRECT_VM_NAME" --permissions-only
+  elif [[ -n "$TARGET_DEVICE_ID" ]]; then
+    "$0" --device-id "$TARGET_DEVICE_ID" --permissions-only
+  else
+    "$0" --host-id "$HOST_ID" --permissions-only
+  fi
 fi
