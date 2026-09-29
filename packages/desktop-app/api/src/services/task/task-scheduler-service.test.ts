@@ -7666,6 +7666,48 @@ describe('TaskSchedulerService chat task session routing', () => {
     });
   });
 
+  it('pauses a due continuation after its durable run was cancelled', async () => {
+    const service = createService() as any;
+    const task = {
+      id: 'task-cancelled-continuation',
+      name: 'Cancelled continuation',
+      status: 'active',
+      nextRunAt: new Date(Date.now() - 60_000).toISOString(),
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-cancelled-continuation',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'aglit-agle-agent',
+            arguments: { action: 'send_message', message: 'Finish the task' },
+          },
+        },
+      },
+    };
+    const cancelledRun = {
+      id: 'run-cancelled-continuation',
+      taskId: task.id,
+      sessionId: 'session-cancelled-continuation',
+      state: 'cancelled',
+    };
+    service.taskService.listTaskRuns.mockResolvedValue([]);
+    service.taskRunEnqueue = {
+      enqueue: jest.fn(async () => ({ run: cancelledRun, deduplicated: true })),
+    };
+    service.durableRuntime = { claim: jest.fn() };
+
+    const result = await service.startTaskExecution(task, { triggerSource: 'time' });
+    await result.completion;
+
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      status: 'paused',
+      nextRunAt: null,
+    });
+    expect(service.durableRuntime.claim).not.toHaveBeenCalled();
+  });
+
   it('preserves a completed run when its existing chat receives a conversational follow-up', async () => {
     const service = createService() as any;
     const task = {

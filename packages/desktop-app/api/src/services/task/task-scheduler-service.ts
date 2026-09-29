@@ -6343,6 +6343,19 @@ export class TaskSchedulerService {
       // A repeated trigger is not readiness or explicit input. Paused rows must only be
       // reopened by continuation/resume or by a satisfied persisted wait condition.
       if (durableRun.state !== 'waiting') {
+        if (triggerSource === 'time' && durableRun.state === 'cancelled') {
+          // A cancelled durable run still owns this trigger identity. Without clearing the
+          // due task, every backfill tick tries to launch it again and immediately reuses
+          // the cancelled row. Preserve recurring schedules; stop one-time and explicit
+          // continuation tasks until someone resumes them.
+          const timeTrigger = getTimeTrigger(task.trigger);
+          if (timeTrigger && timeTrigger.frequency !== 'once') {
+            const nextRunAt = computeNextRunAt(timeTrigger, new Date())?.toISOString() ?? null;
+            await this.taskService.updateTask(task.id, { nextRunAt });
+          } else {
+            await this.taskService.updateTask(task.id, { status: 'paused', nextRunAt: null });
+          }
+        }
         appendTaskSchedulerDebugLog('durable_runtime.single_flight_reused', {
           taskId: task.id,
           requestedRunId: runId,

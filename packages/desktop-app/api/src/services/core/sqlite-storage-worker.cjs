@@ -376,7 +376,10 @@ function ensureLegacyImported(namespace, legacyPath) {
     checkedLegacyNamespaces.add(namespace);
     return 0;
   }
-  if (migration && Number(migration.legacy_mtime_ms) >= legacyMtimeMs) {
+  // A namespace is imported only once. A repaired or restored legacy JSON file may have a
+  // newer mtime than the original import, but SQLite deletions remain authoritative.
+  // Reimporting it would resurrect tasks that users already deleted.
+  if (migration) {
     checkedLegacyNamespaces.add(namespace);
     return 0;
   }
