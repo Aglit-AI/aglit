@@ -36,11 +36,27 @@ jest.mock('./runtime', () => ({
   toTabId: (v: unknown) => v,
 }));
 
-it('captures the created spreadsheet with a schema-valid exact tab request', async () => {
+it.each(['sheets.spreadsheets.create', 'sheets.spreadsheets.get'])(
+  'returns %s API result without an implicit browser round trip',
+  async action => {
+    (browserCall as jest.Mock).mockClear();
+    const result = await runToolAction({
+      toolId: 'custom_web_google_sheets',
+      action,
+      input: {},
+    });
+    expect(result.data?.openedVia).toBe('google_workspace_api');
+    expect(result.url).toBe('https://docs.google.com/spreadsheets/d/sheet-1/edit');
+    expect(browserCall).not.toHaveBeenCalled();
+  }
+);
+
+it('captures the created spreadsheet when live view is explicitly requested', async () => {
+  (browserCall as jest.Mock).mockClear();
   await runToolAction({
     toolId: 'custom_web_google_sheets',
     action: 'sheets.spreadsheets.create',
-    input: {},
+    input: { openLiveView: true },
   });
   const capture = (browserCall as jest.Mock).mock.calls.find(call => call[1] === 'view');
   expect(capture).toBeDefined();

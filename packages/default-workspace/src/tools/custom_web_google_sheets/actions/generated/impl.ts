@@ -283,10 +283,7 @@ export const runToolAction = async (
 
   // Ordinary Sheets API calls already have an authoritative result. Opening and polling a
   // browser tab for every read/write adds latency and can stall an otherwise successful call.
-  const needsLiveView =
-    context.action === SHEET_CREATE_ACTION ||
-    context.action === 'sheets.spreadsheets.get' ||
-    context.input.openLiveView === true;
+  const needsLiveView = context.input.openLiveView === true;
   if (!needsLiveView) {
     return buildSuccessResult(context, APP_ID, target, {
       ...(typeof apiResult.status === 'number' ? { status: apiResult.status } : {}),
