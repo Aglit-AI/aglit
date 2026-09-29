@@ -4411,6 +4411,7 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
         )
         ensure_managed_supervisor_workspace_scope(vm_name, remote_port, managed_workspace_ids)
         verify_guest_managed_capture_identity(vm_name)
+        ensure_guest_managed_permissions(vm_name, remote_port)
         return True
     launch_agent = tart_shell(
         vm_name,
@@ -4619,6 +4620,29 @@ def verify_guest_managed_capture_identity(vm_name, signing_app_path=None):
     )
     output = result.stdout.decode('utf-8', errors='replace').strip()
     print(f'managed macOS capture identity verified for {vm_name}: {output}')
+
+def ensure_guest_managed_permissions(vm_name, remote_port):
+    result = tart_python(
+        vm_name,
+        ['--app', target_app, '--grant-system-services'],
+        managed_macos_tcc_script_bytes,
+        timeout=90,
+    )
+    lines = result.stdout.decode('utf-8', errors='replace').strip().splitlines()
+    if not lines:
+        raise RuntimeError(f'managed macOS permission setup returned no result for {vm_name}')
+    status = json.loads(lines[-1])
+    if status.get('success') is not True or status.get('systemGrants') != 12:
+        raise RuntimeError(f'managed macOS system grants are incomplete for {vm_name}')
+    if status.get('permissionsChanged') or status.get('repairedSupervisorIdentity'):
+        tart_shell(
+            vm_name,
+            'launchctl kickstart -k "gui/$(id -u)/ai.aglit.desktop.managed"',
+            timeout=30,
+        )
+        if not supervisor_available(vm_name, remote_port, wait_seconds=90):
+            raise RuntimeError(f'managed supervisor did not recover after permission repair on {vm_name}')
+    print(f'managed macOS system permissions verified for {vm_name}: 12 grants')
 
 def promotion_failure_classifier_source():
     return r'''def classify_promotion_failure(body, status):
@@ -6544,8 +6568,6 @@ if delta_js_only:
         ensure_vm_running(guest['vmName'])
         ensure_vm_launcher_display(guest['vmName'])
         ensure_vm_display(guest['vmName'])
-        if not skip_desktop_capture_ready_gate:
-            ensure_guest_display_capture_ready(guest['vmName'])
         if not guest_target_app_exists(guest['vmName'], target_app):
             if delta_unpacked_runtime_only:
                 raise RuntimeError(
@@ -6602,8 +6624,6 @@ try:
         ensure_vm_running(vm_name)
         ensure_vm_launcher_display(vm_name)
         ensure_vm_display(vm_name)
-        if not skip_desktop_capture_ready_gate:
-            ensure_guest_display_capture_ready(vm_name)
         try:
             acquire_guest_deploy_lock(vm_name, slug, device_name)
             guest_lock_acquired = True
@@ -6632,6 +6652,8 @@ try:
                     email_task_triggers_enabled,
                     guest.get('managedWorkspaceIds') or [],
                 )
+            if target_exists and not supervisor_recovery_required and not skip_desktop_capture_ready_gate:
+                ensure_guest_display_capture_ready(vm_name)
             if delta_unpacked_runtime_only and not target_exists:
                 raise RuntimeError(
                     'canonical app disappeared after runtime-only preflight; refusing to stage '
@@ -6831,6 +6853,7 @@ done''',
                         vm_name, stage_app, target_app, backup_app, supervisor_port
                     )
                     supervised_canonical_replaced = True
+                    ensure_guest_managed_permissions(vm_name, supervisor_port)
 
                 if not supervisor_available(vm_name, supervisor_port):
                     raise RuntimeError(
@@ -9445,6 +9468,7 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
         )
         ensure_managed_supervisor_workspace_scope(vm_name, remote_port, managed_workspace_ids)
         verify_guest_managed_capture_identity(vm_name)
+        ensure_guest_managed_permissions(vm_name, remote_port)
         return True
     launch_agent = tart_shell(
         vm_name,
@@ -9653,6 +9677,29 @@ def verify_guest_managed_capture_identity(vm_name, signing_app_path=None):
     )
     output = result.stdout.decode('utf-8', errors='replace').strip()
     print(f'managed macOS capture identity verified for {vm_name}: {output}')
+
+def ensure_guest_managed_permissions(vm_name, remote_port):
+    result = tart_python(
+        vm_name,
+        ['--app', target_app, '--grant-system-services'],
+        managed_macos_tcc_script_bytes,
+        timeout=90,
+    )
+    lines = result.stdout.decode('utf-8', errors='replace').strip().splitlines()
+    if not lines:
+        raise RuntimeError(f'managed macOS permission setup returned no result for {vm_name}')
+    status = json.loads(lines[-1])
+    if status.get('success') is not True or status.get('systemGrants') != 12:
+        raise RuntimeError(f'managed macOS system grants are incomplete for {vm_name}')
+    if status.get('permissionsChanged') or status.get('repairedSupervisorIdentity'):
+        tart_shell(
+            vm_name,
+            'launchctl kickstart -k "gui/$(id -u)/ai.aglit.desktop.managed"',
+            timeout=30,
+        )
+        if not supervisor_available(vm_name, remote_port, wait_seconds=90):
+            raise RuntimeError(f'managed supervisor did not recover after permission repair on {vm_name}')
+    print(f'managed macOS system permissions verified for {vm_name}: 12 grants')
 
 def promotion_failure_classifier_source():
     return r'''def classify_promotion_failure(body, status):
@@ -11641,8 +11688,6 @@ if delta_js_only:
         ensure_vm_running(guest['vmName'])
         ensure_vm_launcher_display(guest['vmName'])
         ensure_vm_display(guest['vmName'])
-        if not skip_desktop_capture_ready_gate:
-            ensure_guest_display_capture_ready(guest['vmName'])
         if not guest_target_app_exists(guest['vmName'], target_app):
             if delta_unpacked_runtime_only:
                 raise RuntimeError(
@@ -11699,8 +11744,6 @@ try:
         ensure_vm_running(vm_name)
         ensure_vm_launcher_display(vm_name)
         ensure_vm_display(vm_name)
-        if not skip_desktop_capture_ready_gate:
-            ensure_guest_display_capture_ready(vm_name)
         try:
             acquire_guest_deploy_lock(vm_name, slug, device_name)
             guest_lock_acquired = True
@@ -11729,6 +11772,8 @@ try:
                     email_task_triggers_enabled,
                     guest.get('managedWorkspaceIds') or [],
                 )
+            if target_exists and not supervisor_recovery_required and not skip_desktop_capture_ready_gate:
+                ensure_guest_display_capture_ready(vm_name)
             if delta_unpacked_runtime_only and not target_exists:
                 raise RuntimeError(
                     'canonical app disappeared after runtime-only preflight; refusing to stage '
@@ -11925,6 +11970,7 @@ done''',
                         vm_name, stage_app, target_app, backup_app, supervisor_port
                     )
                     supervised_canonical_replaced = True
+                    ensure_guest_managed_permissions(vm_name, supervisor_port)
 
                 if not supervisor_available(vm_name, supervisor_port):
                     raise RuntimeError(

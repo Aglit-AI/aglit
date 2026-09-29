@@ -30,7 +30,7 @@ CAPTURE_CLIENT_IDS = (
 )
 INPUT_CONTROL_CLIENT_IDS = CAPTURE_CLIENT_IDS
 
-SYSTEM_INPUT_WRITER = r'''
+SYSTEM_GRANT_WRITER = r'''
 import base64, json, sqlite3, sys, time
 db = sys.argv[1]
 grants = json.load(sys.stdin)
@@ -56,18 +56,18 @@ try:
         expected = base64.b64decode(encoded)
         row = connection.execute("select auth_value, auth_reason, csreq from access where service=? and client=? and client_type=0 and indirect_object_identifier='UNUSED'", (service, client)).fetchone()
         if not row or row[0] != 2 or row[1] != 3 or bytes(row[2] or b'') != expected:
-            raise RuntimeError("system TCC input grant failed verification for " + client + "/" + service)
+            raise RuntimeError("system TCC grant failed verification for " + client + "/" + service)
     print(json.dumps({"success": True, "changed": changed, "grants": len(grants)}))
 finally:
     connection.close()
 '''
 
 
-def grant_system_input_permissions(system_tcc_db, grants):
+def grant_system_permissions(system_tcc_db, grants):
     payload = json.dumps([(service, client, base64.b64encode(requirement).decode('ascii'))
                           for service, client, requirement in grants])
     result = subprocess.run(
-        ["sudo", "-n", "/usr/bin/python3", "-c", SYSTEM_INPUT_WRITER, str(system_tcc_db)],
+        ["sudo", "-n", "/usr/bin/python3", "-c", SYSTEM_GRANT_WRITER, str(system_tcc_db)],
         input=payload, capture_output=True, text=True, check=True, timeout=30,
     )
     return json.loads(result.stdout)
@@ -413,8 +413,8 @@ def main():
         default=str(Path.home() / "Library/LaunchAgents/ai.aglit.desktop.managed.plist"),
     )
     parser.add_argument("--no-reload-tccd", action="store_true")
-    parser.add_argument("--grant-system-input", action="store_true",
-                        help="For managed Tart guests with passwordless sudo, grant input to the system TCC database.")
+    parser.add_argument("--grant-system-services", action="store_true",
+                        help="For managed Tart guests with passwordless sudo, grant capture and input to the system TCC database.")
     parser.add_argument("--verify-only", action="store_true", help="Read-only deployment signing continuity check; never changes privacy grants or processes.")
     args = parser.parse_args()
 
@@ -436,7 +436,7 @@ def main():
         return
     if not tcc_db.is_file():
         raise RuntimeError(f"user TCC database is missing: {tcc_db}")
-    if args.grant_system_input and not system_tcc_db.is_file():
+    if args.grant_system_services and not system_tcc_db.is_file():
         raise RuntimeError(f"system TCC database is missing: {system_tcc_db}")
 
     team_id, app_csreq = signing_details(signing_app_path, APP_BUNDLE_ID)
@@ -461,21 +461,20 @@ def main():
     }
     grants = build_grants(requirements_by_client)
     capture_grants = [grant for grant in grants if grant[0] in CAPTURE_SERVICES]
-    input_grants = [grant for grant in grants if grant[0] in INPUT_CONTROL_SERVICES]
 
     permission_dialog_baseline = permission_dialog_pids(os.getuid())
-    if args.grant_system_input:
+    if args.grant_system_services:
         user_changed = grant_permissions(tcc_db, capture_grants)
-        input_result = grant_system_input_permissions(system_tcc_db, input_grants)
-        permissions_changed = user_changed or input_result['changed']
+        system_result = grant_system_permissions(system_tcc_db, grants)
+        permissions_changed = user_changed or system_result['changed']
         verified_user_grants = capture_grants
     else:
         permissions_changed = grant_permissions(tcc_db, grants)
-        input_result = {"changed": False, "grants": 0}
+        system_result = {"changed": False, "grants": 0}
         verified_user_grants = grants
     reloaded_user_tccd = permissions_changed and not args.no_reload_tccd
     if reloaded_user_tccd:
-        if args.grant_system_input:
+        if args.grant_system_services:
             subprocess.run(["sudo", "-n", "/usr/bin/pkill", "-TERM", "-x", "tccd"],
                            capture_output=True, text=True, check=False, timeout=10)
         reload_user_tccd()
@@ -493,7 +492,7 @@ def main():
                 "signingApp": str(signing_app_path),
                 "teamId": team_id,
                 "services": list(CAPTURE_SERVICES + INPUT_CONTROL_SERVICES),
-                "systemInputGrants": input_result['grants'],
+                "systemGrants": system_result['grants'],
                 "clients": list(CAPTURE_CLIENT_IDS),
                 "inputControlClients": list(INPUT_CONTROL_CLIENT_IDS),
                 "permissionsChanged": permissions_changed,

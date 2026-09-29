@@ -30,7 +30,8 @@ Options:
   --chrome-enrollment-only        Stage browser enrollment without resizing/restarting the VM
                                   Chrome is never restarted; verify enrollment after its next launch
   --permissions-only             Seed and verify managed TCC grants without resizing,
-                                  restarting, or otherwise reconfiguring the guest VM
+                                  or restarting the guest VM
+  --require-extension            With --permissions-only, verify a live managed Chrome extension
   --codex-proxy-only              Restore the managed model proxy in an already running guest
                                   without restarting the VM or installing the app
   --model-gateway-url <url>       Managed model gateway (HTTPS, or loopback for candidate validation)
@@ -44,6 +45,7 @@ MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-d
 HOST_ID=""
 TARGET_DEVICE_ID=""
 DIRECT_SSH_HOST=""
+DIRECT_SSH_JUMP_HOST=""
 SSH_TRANSPORT_ARGS=(-o ConnectTimeout=15)
 DIRECT_VM_NAME=""
 VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1440x900px}"
@@ -52,6 +54,7 @@ VM_DISK_SIZE_GB="${AGLIT_MANAGED_MAC_VM_DISK_SIZE_GB:-200}"
 SOURCE_APP="${AGLIT_MANAGED_MAC_SOURCE_APP:-$ROOT_DIR/release/mac-arm64/Aglit AI.app}"
 SKIP_APP_INSTALL=0
 PERMISSIONS_ONLY=0
+REQUIRE_EXTENSION=0
 CODEX_PROXY_ONLY=0
 MODEL_GATEWAY_URL="https://console.aglit.ai"
 CHROME_ENROLLMENT_ONLY=0
@@ -81,6 +84,7 @@ while [[ $# -gt 0 ]]; do
         exit 1
       fi
       SSH_TRANSPORT_ARGS+=(-J "$2")
+      DIRECT_SSH_JUMP_HOST="$2"
       shift 2
       ;;
     --vm-name)
@@ -121,6 +125,10 @@ while [[ $# -gt 0 ]]; do
       SKIP_APP_INSTALL=1
       shift
       ;;
+    --require-extension)
+      REQUIRE_EXTENSION=1
+      shift
+      ;;
     --codex-proxy-only)
       CODEX_PROXY_ONLY=1
       SKIP_APP_INSTALL=1
@@ -154,6 +162,10 @@ fi
 
 if [[ "$CHROME_ENROLLMENT_ONLY" == "1" && ( -z "$CHROME_ENROLLMENT_TOKEN_FILE" || "$PERMISSIONS_ONLY" == "1" ) ]]; then
   echo "Chrome enrollment mode requires a token file and cannot be combined with permissions-only." >&2
+  exit 1
+fi
+if [[ "$REQUIRE_EXTENSION" == "1" && "$PERMISSIONS_ONLY" != "1" ]]; then
+  echo "Extension verification requires --permissions-only." >&2
   exit 1
 fi
 if [[ -n "$CHROME_ENROLLMENT_TOKEN_FILE" && ( ! -f "$CHROME_ENROLLMENT_TOKEN_FILE" || ! -r "$CHROME_ENROLLMENT_TOKEN_FILE" ) ]]; then
@@ -300,7 +312,7 @@ if [[ "$PERMISSIONS_ONLY" != "1" && "$CHROME_ENROLLMENT_ONLY" != "1" ]]; then
 fi
 
 remote_env_cmd="$(
-  printf 'PATH="$HOME/.local/bin:$PATH" HOST_BOOTSTRAP_GUEST_TARGETS_B64=%q HOST_BOOTSTRAP_VM_DISPLAY=%q HOST_BOOTSTRAP_VM_CPU_COUNT=%q HOST_BOOTSTRAP_VM_DISK_SIZE_GB=%q HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH=%q HOST_BOOTSTRAP_TCC_SETUP_SCRIPT_PATH=%q HOST_BOOTSTRAP_PERMISSIONS_ONLY=%q HOST_BOOTSTRAP_CHROME_ENROLLMENT_ONLY=%q HOST_BOOTSTRAP_CHROME_ENROLLMENT_TOKEN_PATH=%q HOST_BOOTSTRAP_CODEX_PROXY_ONLY=%q python3 -' \
+  printf 'PATH="$HOME/.local/bin:$PATH" HOST_BOOTSTRAP_GUEST_TARGETS_B64=%q HOST_BOOTSTRAP_VM_DISPLAY=%q HOST_BOOTSTRAP_VM_CPU_COUNT=%q HOST_BOOTSTRAP_VM_DISK_SIZE_GB=%q HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH=%q HOST_BOOTSTRAP_TCC_SETUP_SCRIPT_PATH=%q HOST_BOOTSTRAP_PERMISSIONS_ONLY=%q HOST_BOOTSTRAP_REQUIRE_EXTENSION=%q HOST_BOOTSTRAP_CHROME_ENROLLMENT_ONLY=%q HOST_BOOTSTRAP_CHROME_ENROLLMENT_TOKEN_PATH=%q HOST_BOOTSTRAP_CODEX_PROXY_ONLY=%q python3 -' \
     "$GUEST_TARGETS_B64" \
     "$VM_DISPLAY" \
     "$VM_CPU_COUNT" \
@@ -308,6 +320,7 @@ remote_env_cmd="$(
     "$CODEX_SETUP_TAR_REMOTE" \
     "$TCC_SETUP_SCRIPT_REMOTE" \
     "$PERMISSIONS_ONLY" \
+    "$REQUIRE_EXTENSION" \
     "$CHROME_ENROLLMENT_ONLY" \
     "$CHROME_ENROLLMENT_TOKEN_REMOTE" \
     "$CODEX_PROXY_ONLY"
@@ -791,13 +804,72 @@ def seed_guest_permissions(vm_name):
     result = tart_shell(
         vm_name,
         f'/usr/bin/python3 -c {shlex.quote(python_bootstrap)} '
-        f'{shlex.quote(permission_script_b64)} --app "/Applications/Aglit AI.app" --grant-system-input',
+        f'{shlex.quote(permission_script_b64)} --app "/Applications/Aglit AI.app" --grant-system-services',
         timeout=45,
     )
     output = result.stdout.decode(errors='replace').strip()
     if not output:
         raise RuntimeError(f'Managed macOS permission setup returned no verification output for {vm_name}')
-    print(f'  managed TCC permissions verified for {vm_name}: {output.splitlines()[-1]}')
+    status = json.loads(output.splitlines()[-1])
+    if status.get('success') is not True or status.get('systemGrants') != 12:
+        raise RuntimeError(f'Managed macOS system permissions are incomplete for {vm_name}')
+    if status.get('permissionsChanged') or status.get('repairedSupervisorIdentity'):
+        tart_shell(
+            vm_name,
+            'if launchctl print "gui/$(id -u)/ai.aglit.desktop.managed" >/dev/null 2>&1; then '
+            'launchctl kickstart -k "gui/$(id -u)/ai.aglit.desktop.managed"; fi',
+            timeout=30,
+        )
+    print(f'  managed TCC permissions verified for {vm_name}: 12 system grants')
+
+def verify_guest_chrome_extension(vm_name):
+    script = r'''
+import json
+import pathlib
+import urllib.request
+
+config = json.loads((pathlib.Path.home() / 'Library/Application Support/Aglit AI/ipc/sdk-ipc.json').read_text())
+headers = {'x-aglit-sdk-authorization': config['token']}
+def read_json(url):
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return json.load(response)
+
+supervisor = read_json('http://127.0.0.1:49117/__aglit/deploy/status')['supervisor']
+active = supervisor.get('activeGenerationId')
+generation = (supervisor.get('generations') or {}).get(active) or {}
+port = int(generation.get('mainPort') or 0)
+if not 1 <= port <= 65535:
+    raise RuntimeError('active managed app endpoint is unavailable')
+status = read_json(f'http://127.0.0.1:{port}/system/chrome-extension-status')
+ready = (
+    status.get('chromeInstalled') is True
+    and status.get('extensionInstalled') is True
+    and status.get('connected') is True
+    and status.get('nativeHostManifestExists') is True
+    and status.get('extensionFromWebstore') is False
+    and bool(status.get('bundleVersion'))
+    and status.get('installedVersion') == status.get('bundleVersion')
+    and bool(status.get('liveExtensionId'))
+    and status.get('liveExtensionId') == status.get('extensionId')
+    and status.get('status') == 'connected'
+)
+print(json.dumps({'ready': ready, 'chromeInstalled': status.get('chromeInstalled'),
+                  'extensionInstalled': status.get('extensionInstalled'),
+                  'connected': status.get('connected'), 'bundleVersion': status.get('bundleVersion'),
+                  'installedVersion': status.get('installedVersion')}))
+'''
+    result = tart_shell(vm_name, '/usr/bin/python3 -c ' + shlex.quote(script), timeout=45)
+    lines = result.stdout.decode(errors='replace').strip().splitlines()
+    if not lines:
+        raise RuntimeError(f'Managed Chrome verification returned no status for {vm_name}')
+    status = json.loads(lines[-1])
+    if status.get('ready') is not True:
+        raise RuntimeError(
+            f'Managed Chrome extension is not live in the existing profile on {vm_name}: '
+            f'{status}. Load the prepared unpacked extension once in Chrome, then rerun bootstrap.'
+        )
+    print(f'  managed Chrome extension verified for {vm_name}: {status["installedVersion"]}')
 
 def apply_guest_macos_vm_optimizations(target):
     policy = target.get('macosVmOptimizations')
@@ -1437,6 +1509,8 @@ for target in guest_targets:
         print(f'Seeding managed permissions for {device_name} [{vm_name}] without stopping the VM...')
         ensure_vm_running(vm_name)
         seed_guest_permissions(vm_name)
+        if os.environ.get('HOST_BOOTSTRAP_REQUIRE_EXTENSION') == '1':
+            verify_guest_chrome_extension(vm_name)
         print(f'Managed permissions verified for {device_name} [{vm_name}].')
         continue
     print(f'Bootstrapping {device_name} [{vm_name}]...')
@@ -1487,10 +1561,14 @@ if [[ "$SKIP_APP_INSTALL" != "1" ]]; then
   "$ROOT_DIR/scripts/deploy/deploy-remote-mac-app.sh" "${deploy_args[@]}" --source-app "$SOURCE_APP"
   echo "Verifying managed macOS permissions after app installation..."
   if [[ "$DIRECT_TARGET" == "1" ]]; then
-    "$0" --ssh-host "$DIRECT_SSH_HOST" --vm-name "$DIRECT_VM_NAME" --permissions-only
+    verify_args=(--ssh-host "$DIRECT_SSH_HOST" --vm-name "$DIRECT_VM_NAME" --permissions-only --require-extension)
+    if [[ -n "$DIRECT_SSH_JUMP_HOST" ]]; then
+      verify_args+=(--ssh-jump-host "$DIRECT_SSH_JUMP_HOST")
+    fi
+    "$0" "${verify_args[@]}"
   elif [[ -n "$TARGET_DEVICE_ID" ]]; then
-    "$0" --device-id "$TARGET_DEVICE_ID" --permissions-only
+    "$0" --device-id "$TARGET_DEVICE_ID" --permissions-only --require-extension
   else
-    "$0" --host-id "$HOST_ID" --permissions-only
+    "$0" --host-id "$HOST_ID" --permissions-only --require-extension
   fi
 fi

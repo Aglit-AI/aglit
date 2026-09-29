@@ -88,17 +88,21 @@ class ManagedMacosTccTest(unittest.TestCase):
         )
         connection.commit()
         connection.close()
-        grants = [("kTCCServiceAccessibility", MODULE.APP_BUNDLE_ID,
-                   base64.b64encode(b"signed-app-requirement").decode("ascii"))]
+        grants = [
+            (service, MODULE.APP_BUNDLE_ID,
+             base64.b64encode(b"signed-app-requirement").decode("ascii"))
+            for service in ("kTCCServiceAccessibility", "kTCCServiceScreenCapture")
+        ]
         for expected_changed in (True, False):
             result = subprocess.run(
-                [sys.executable, "-c", MODULE.SYSTEM_INPUT_WRITER, str(self.db_path)],
+                [sys.executable, "-c", MODULE.SYSTEM_GRANT_WRITER, str(self.db_path)],
                 input=json.dumps(grants), text=True, capture_output=True, check=True,
             )
             self.assertEqual(json.loads(result.stdout)["changed"], expected_changed)
         MODULE.verify_permissions(
             self.db_path,
-            [("kTCCServiceAccessibility", MODULE.APP_BUNDLE_ID, b"signed-app-requirement")],
+            [(service, MODULE.APP_BUNDLE_ID, b"signed-app-requirement")
+             for service in ("kTCCServiceAccessibility", "kTCCServiceScreenCapture")],
         )
 
     def test_verification_rejects_a_stale_designated_requirement(self):
