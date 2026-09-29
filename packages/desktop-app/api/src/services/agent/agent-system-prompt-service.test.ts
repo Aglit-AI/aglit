@@ -13,7 +13,9 @@ describe('agent system prompt tool approval guidance', () => {
       toolIds: [],
     } as any);
 
-    expect(prompt).toContain('Use createTask=true when you own substantial review or consolidation');
+    expect(prompt).toContain(
+      'Use createTask=true when you own substantial review or consolidation'
+    );
     expect(prompt).toContain('false for a pure handoff');
     expect(prompt).toContain('Assign independent outcomes once');
     expect(prompt).not.toContain('convert this chat into a Task');
@@ -729,4 +731,31 @@ it('teaches root agents optional device-scoped Markdown resource links', () => {
   expect(prompt).toContain('authorized teammate delegation');
   expect(prompt).toContain('Never substitute the manager’s device');
   expect(prompt).toContain('Never bypass ownership checks');
+});
+
+describe('bounded browser workflow visibility', () => {
+  it('provides sequence discovery to existing employee configurations with browser access', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'existing-employee',
+      name: 'Employee',
+      systemPrompt: 'Use browser click and typing actions for native input.',
+      toolIds: ['p1_browser', 'p1_system'],
+    } as any);
+    expect(prompt).toContain('Start page discovery with p1_browser action="get_state"');
+    expect(prompt).toContain('prefer p1_browser action="run_sequence"');
+    expect(prompt).toContain('Use the exact action schemas already supplied by MCP registration');
+    expect(prompt).toContain('open a new tab and retain its returned handle');
+    expect(prompt).toContain('preserve approvals and live streams');
+    expect(prompt).toContain('never guess controls or replay an uncertain submission');
+  });
+
+  it('does not advertise browser sequences to agents without browser access', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'text-employee',
+      name: 'Text Employee',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+    expect(prompt).not.toContain('BROWSER WORKFLOW:');
+  });
 });

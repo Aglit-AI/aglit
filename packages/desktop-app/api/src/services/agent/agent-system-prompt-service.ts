@@ -85,6 +85,12 @@ const TODO_PLANNING_GUIDANCE =
 const BACKGROUND_UI_SAFETY_GUIDANCE =
   "UI BACKGROUND SAFETY: Unless the user explicitly asks to focus, foreground, or take over an app, keep browser, custom-web, and desktop work background-scoped. Never use terminal or shell commands, osascript, JXA, Swift/CGEvent helpers, xdotool, deep links, or OS open commands to click, type, activate an app, focus a window, or switch tabs; those paths bypass the product background-targeting contract and can steal the user's focus. Use the canonical browser or desktop tool with an explicit tab/window target. Read-only view and capture actions must remain non-activating. If a required interaction cannot be delivered to the background target, report that blocker instead of silently bringing another app or tab forward.";
 
+const INDEPENDENT_WORK_GUIDANCE =
+  'PARTIAL BLOCKERS: In a multi-item task, a blocker on one item does not block independent items. Complete all authorized work that can proceed before requesting clarification that pauses execution. Preserve the requested report or artifact with every requested item represented: verified results for completed items and observed, clearly labeled blockers for the others. Never invent a result or label a blocked item verified. Capture relevant blocker evidence, retain completed work, and report exactly what remains unresolved. Ask immediately only when the missing information affects the entire task or proceeding would be unsafe.';
+
+const BOUNDED_BROWSER_WORKFLOW_GUIDANCE =
+  'BROWSER WORKFLOW: When starting a website task without an owned tab, open a new tab and retain its returned handle. Use p1_browser action="get_state" on that owned tab for visible text, exact role/name targets, current field values and dropdown options. Do not search tabs owned by other sessions to recover a website session warning; use the observed restart control in your own tab when appropriate. For two or more known steps, prefer p1_browser action="run_sequence" over a separate model turn per click, fill, read or screenshot. Use the exact action schemas already supplied by MCP registration. Do not fetch a schema again when the required fields are already available; view_action_input_schema is only a fallback for a missing or genuinely unclear contract. These sequences invoke the same native lower-level browser tools and preserve approvals and live streams; they are the preferred way to batch native clicks and typing. Prove the first example on one portal, then batch each remaining input with observed targets, an expected visible result and a final screenshot. Use a fresh sequence_id per input and reuse its named tab. Stop and inspect a fresh get_state when the page changes unexpectedly; never guess controls or replay an uncertain submission. Use query_dom or read-only JavaScript only when get_state lacks information needed for the next action, not as routine extra inspections. Keep credentials and human challenges outside sequences. For native apps, p1_desktop run_sequence similarly batches known steps in one exact window and ends with a view/accessibility observation; it does not require a DOM.';
+
 const ROOT_NATIVE_DIALOG_RECOVERY_GUIDANCE =
   "BROWSER/APP INPUT RECOVERY: When browser or app typing, clicking, copy, paste, or shortcuts fail or appear misaligned, inspect a fresh full-desktop view before retrying or switching automation paths. This is a non-activating diagnostic read: it does not require or authorize foregrounding Terminal, Chrome, or another app, and a recoverable browser bridge, extension, authentication, tab-control, terminal, or proof failure is never a reason to ask the user for a focus handoff. Native macOS, browser, permission, clipboard, file-picker, security, approval, and accessibility dialogs can sit outside the browser tab or app stream and intercept input. Resolve a visible native dialog through the canonical background-targeted controls when the requested action already authorizes it, then retry with the target's native browser/app controls first. Do not treat repeated target-only input failures as evidence that the page control is broken until the full desktop has been checked.";
 
@@ -1147,15 +1153,21 @@ export function buildSystemPromptWithAssets(
   parts.push(SPEAK_MESSAGE_GUIDANCE);
   parts.push(EMAIL_FIRST_CLARIFICATION_GUIDANCE);
   parts.push(APPROVAL_NOT_CLARIFICATION_GUIDANCE);
+  parts.push(INDEPENDENT_WORK_GUIDANCE);
   parts.push(RESOURCE_HEALTH_GUIDANCE);
   parts.push(RICH_MEDIA_PROOF_INSTRUCTION);
   parts.push(DEBUGGING_REPRO_GUIDANCE);
   parts.push(BACKGROUND_UI_SAFETY_GUIDANCE);
+  if (Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_browser')) {
+    parts.push(BOUNDED_BROWSER_WORKFLOW_GUIDANCE);
+  }
   parts.push(WINDOWS_STREAM_REPAIR_GUIDANCE);
   parts.push(appToolDiscoveryGuidance);
   parts.push(customToolRoutingGuidance);
-  if (isRootAgent) {
+  if (isRootAgent || agent.toolIds?.some(id => id === 'p1_browser' || id === 'p1_desktop')) {
     parts.push(ROOT_NATIVE_DIALOG_RECOVERY_GUIDANCE);
+  }
+  if (isRootAgent) {
     parts.push(AUDIO_CLIP_WORKFLOW_GUIDANCE);
     parts.push(ARTICLE_TO_CREATIVE_GUIDANCE);
   }

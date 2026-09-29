@@ -10,13 +10,15 @@ $defs:
       windowId:
         oneOf:
           - type: string
-            pattern: '^\\d+$'
+            pattern: ^[0-9]+$
           - type: integer
+            minimum: 0
         description: Exact target window identifier returned by list or resolve_app.
       fast:
         type: boolean
       display:
-        description: Capture the whole display, including system dialogs. Use the display ID returned by get_displays.
+        description: Capture the whole display, including system dialogs. Use the
+          display ID returned by get_displays.
         oneOf:
           - type: number
           - type: string
@@ -33,11 +35,11 @@ $defs:
           - windowId
       - required:
           - display
-      - required: [appId]
+      - required: [ appId ]
         properties:
           appId:
             const: desktop
-    additionalProperties: true
+    additionalProperties: false
   P1DesktopViewOutput:
     type: object
     properties:

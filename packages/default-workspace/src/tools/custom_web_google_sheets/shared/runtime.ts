@@ -1030,14 +1030,14 @@ const compactRecoveryCallTrace = (trace: WebToolCallTrace): WebToolRecoveryCallT
 
 const buildContinuationHint = (_windowId?: string, tabId?: string): string => {
   if (tabId) {
-    return `Inspect the browser page for tabId="${tabId}" first, or use this web tool's check/status action if it has one, then continue from that same tab. Do not restart from scratch.`;
+    return `View tab ${tabId}; retry the failed step.`;
   }
-  return "Inspect the current browser page first, or use this web tool's check/status action if it has one, then continue where the failure happened. Do not restart from scratch.";
+  return 'Fix the error; retry.';
 };
 
 const buildBrowserFallbackHint = (_windowId?: string, tabId?: string): string => {
-  const target = tabId ? `tabId="${tabId}"` : 'the current provider tab';
-  return `Fallback: first view the browser page for ${target}, then use this tool's check_status/check_result-style action if available before any browser click recovery. If browser recovery is still needed, do not click controls whose text or aria-label contains stop/generating/loading (including blue-square stop buttons). Only click a real enabled send/run/submit/create control after the page is idle, then wait for the final artifact URL or download control and download from that same tab instead of restarting the same custom tool call.`;
+  const target = tabId ? `tab ${tabId}` : 'the current tab';
+  return `View ${target}; check status. If idle, click enabled Send/Run once. Never click Stop/loading.`;
 };
 
 type WebToolAuthProfile = {
@@ -1200,16 +1200,25 @@ const applyAuthFailureHints = (
 
   const adminRequired = ADMIN_REQUIRED_PATTERN.test(sourceText);
   const profile = resolveAuthProfileForTool(toolId);
-  const browserFallbackHint = buildAuthBrowserFallbackHint(tabId);
+  const browserFallbackHint = tabId
+    ? buildAuthBrowserFallbackHint(tabId)
+    : 'Use p1_browser to open the returned authorization URL; no provider tab has been identified.';
   const actionHint = adminRequired
     ? profile.adminHint
-    : 'Sign in to the provider account in the opened login page and continue from the same tab.';
+    : tabId
+      ? 'Continue authorization in the existing provider tab.'
+      : 'Open the returned authorization URL in a new browser tab and complete authorization.';
 
   normalized.needsUserAction = true;
   normalized.reason = adminRequired ? 'admin_action_required' : 'oauth_required';
   normalized.ready = false;
-  if (!looksLikeHttpUrl(normalized.url) && profile.loginUrl) {
-    normalized.url = profile.loginUrl;
+  const oauthUrl =
+    normalized.data && typeof normalized.data === 'object'
+      ? (normalized.data as Record<string, unknown>).oauthUrl
+      : undefined;
+  if (!looksLikeHttpUrl(normalized.url)) {
+    if (looksLikeHttpUrl(oauthUrl)) normalized.url = oauthUrl;
+    else if (profile.loginUrl) normalized.url = profile.loginUrl;
   }
   normalized.browserFallbackHint = browserFallbackHint;
   normalized.nextStepHint = `${actionHint} ${browserFallbackHint}`;
@@ -1491,6 +1500,8 @@ const toCompactToolOutput = (
     'browserFallbackHint',
     'nextStepHint',
     'recoveryContextFile',
+    'localWorkbook',
+    'recovery',
   ] as const;
   for (const key of keepKeys) {
     if (normalized[key] !== undefined) {
@@ -1575,9 +1586,6 @@ export const finalizeWebToolOutput = <T extends object>(
     if (!toNonEmptyString(normalized.browserFallbackHint)) {
       normalized.browserFallbackHint = buildBrowserFallbackHint(undefined, resolvedTabId);
     }
-    if (!toNonEmptyString(normalized.nextStepHint)) {
-      normalized.nextStepHint = normalized.browserFallbackHint;
-    }
 
     const latest =
       webToolExecutionState.childToolErrors[webToolExecutionState.childToolErrors.length - 1];
@@ -1585,23 +1593,16 @@ export const finalizeWebToolOutput = <T extends object>(
     const latestAction = latest.action ? ` (${latest.action})` : '';
     const childSummary = `Child tool failure: ${latest.toolName}${latestAction}${latestTabId ? ` on tabId="${latestTabId}"` : ''}: ${latest.message}`;
     const existingError = toNonEmptyString(normalized.error);
-    const browserFallbackHint = buildBrowserFallbackHint(undefined, latestTabId || resolvedTabId);
     if (existingError && !existingError.includes('Child tool failure:')) {
-      normalized.error = `${existingError}\n${childSummary}\n${buildContinuationHint(undefined, latestTabId || resolvedTabId)}\n${browserFallbackHint}`;
+      normalized.error = `${existingError}\n${childSummary}`;
     } else if (!existingError && normalized.success === false) {
-      normalized.error = `${childSummary}\n${buildContinuationHint(undefined, latestTabId || resolvedTabId)}\n${browserFallbackHint}`;
+      normalized.error = childSummary;
     }
     applyAuthFailureHints(normalized, customToolId, latestTabId || resolvedTabId);
   } else if (hasFailureSignal) {
     applyAuthFailureHints(normalized, customToolId, resolvedTabId);
     if (!toNonEmptyString(normalized.continuationHint)) {
       normalized.continuationHint = buildContinuationHint(undefined, resolvedTabId);
-    }
-    if (!toNonEmptyString(normalized.browserFallbackHint)) {
-      normalized.browserFallbackHint = buildBrowserFallbackHint(undefined, resolvedTabId);
-    }
-    if (!toNonEmptyString(normalized.nextStepHint)) {
-      normalized.nextStepHint = normalized.browserFallbackHint;
     }
   }
 

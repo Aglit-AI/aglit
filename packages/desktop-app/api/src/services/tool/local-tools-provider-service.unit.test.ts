@@ -1,4 +1,11 @@
-import { buildActionToolSearchPaths } from './local-tools-provider-service';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import {
+  LocalToolsProviderService,
+  buildActionToolSearchPaths,
+} from './local-tools-provider-service';
 
 describe('buildActionToolSearchPaths', () => {
   const sourcePaths = ['/src/tools'];
@@ -55,5 +62,42 @@ describe('buildActionToolSearchPaths', () => {
         allowSourceFallback: true,
       })
     ).toEqual(['/resources/action-tools/tools', '/userdata/action-tools/tools', '/src/tools']);
+  });
+});
+
+describe('editable action tool startup preparation', () => {
+  let root: string;
+  let service: any;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'action-overlay-'));
+    service = Object.create(LocalToolsProviderService.prototype);
+    service.getPackagedActionToolRootsByPackage = () => ({
+      tools: [root],
+      'app-tools': [root],
+      'device-tools': [root],
+    });
+    service.getEditableActionToolRoot = (id: string) => path.join(root, id);
+    service.hasLoadableActionToolMetadata = (dir: string) =>
+      fs.existsSync(path.join(dir, 'metadata.json'));
+    service.syncActionToolsRootToEditableOverlay = jest.fn((_: string, target: string) => target);
+  });
+
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it('does not copy packaged tools during normal startup and retains valid existing overlays', () => {
+    const existing = path.join(root, 'tools');
+    fs.mkdirSync(existing);
+    fs.writeFileSync(path.join(existing, 'metadata.json'), '{}');
+    fs.mkdirSync(path.join(root, 'app-tools'));
+    expect(service.prepareEditableActionToolsDistRoots(false)).toEqual([existing]);
+    expect(service.syncActionToolsRootToEditableOverlay).not.toHaveBeenCalled();
+    expect(service.hasEditableActionToolsOverlay).toBe(true);
+  });
+
+  it('still seeds overlays when editable roots are explicitly preferred', () => {
+    fs.writeFileSync(path.join(root, 'metadata.json'), '{}');
+    service.prepareEditableActionToolsDistRoots(true);
+    expect(service.syncActionToolsRootToEditableOverlay).toHaveBeenCalledTimes(3);
   });
 });

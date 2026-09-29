@@ -5,6 +5,8 @@ import * as path from 'path';
 import type { AgentSkillsData } from '../agent/agent-skills-storage';
 import type { GlobalSkillRecord } from './global-skills-service';
 
+import { parseFrontmatter } from './project-validation-skills-service';
+
 const PREFIX = 'aglit-saved-';
 const compact = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 400);
 const nativeName = (id: string, title: string) =>
@@ -22,11 +24,28 @@ export function splitSavedSkillRecipes(text: string): Array<{ title: string; bod
   let title = 'Saved agent workflows';
   let lines: string[] = [];
   let fence = '';
+  let nativePackage = false;
   const flush = () => {
     const body = lines.join('\n').trim();
     if (body) recipes.push({ title, body });
   };
-  for (const line of text.split(/\r?\n/)) {
+  const sourceLines = text.split(/\r?\n/);
+  for (let index = 0; index < sourceLines.length; index++) {
+    const line = sourceLines[index];
+    if (!fence && line === '---') {
+      const end = sourceLines.indexOf('---', index + 1);
+      if (end > index && end - index <= 64) {
+        const metadata = parseFrontmatter(sourceLines.slice(index, end + 1).join('\n') + '\n');
+        if (metadata.name && metadata.description) {
+          flush();
+          title = metadata.name;
+          lines = [metadata.description, ''];
+          nativePackage = true;
+          index = end;
+          continue;
+        }
+      }
+    }
     const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/);
     if (fenceMatch) {
       if (!fence) fence = fenceMatch[1];
@@ -34,7 +53,7 @@ export function splitSavedSkillRecipes(text: string): Array<{ title: string; bod
       lines.push(line);
       continue;
     }
-    const heading = !fence && line.match(/^#\s+(.+?)\s*$/);
+    const heading = !fence && !nativePackage && line.match(/^#\s+(.+?)\s*$/);
     if (heading) {
       flush();
       title = heading[1];
@@ -105,13 +124,12 @@ export async function materializeCodexAgentSkills({
     const old = await fs.lstat(directory).catch(() => null);
     if (old?.isSymbolicLink() || (old && !old.isDirectory()))
       await fs.rm(directory, { force: true });
+    const actionsPath = path.join(directory, 'actions');
+    const actionsStat = await fs.lstat(actionsPath).catch(() => null);
+    if (actionsStat?.isSymbolicLink() || (actionsStat && !actionsStat.isDirectory()))
+      await fs.rm(actionsPath, { force: true });
     for (const [relative, content] of files) {
       const destination = path.join(directory, relative);
-      if (relative.startsWith('actions/')) {
-        const actionsPath = path.join(directory, 'actions');
-        const actionsStat = await fs.lstat(actionsPath).catch(() => null);
-        if (actionsStat?.isSymbolicLink()) await fs.rm(actionsPath, { force: true });
-      }
       await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
       const current = await fs.lstat(destination).catch(() => null);
       if (
@@ -123,7 +141,6 @@ export async function materializeCodexAgentSkills({
       await fs.writeFile(temporary, content, { mode: 0o600 });
       await fs.rename(temporary, destination);
     }
-    const actionsPath = path.join(directory, 'actions');
     for (const entry of await fs.readdir(actionsPath).catch(() => [] as string[])) {
       if (!files.has(`actions/${entry}`))
         await fs.rm(path.join(actionsPath, entry), { recursive: true, force: true });

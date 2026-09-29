@@ -1,4 +1,5 @@
 import {
+  buildScopeMissingResult,
   executeGoogleWorkspaceApiAction,
   resolveGoogleAccessToken,
   type GoogleWorkspaceMethodCatalog,
@@ -63,6 +64,38 @@ describe('google-workspace-api', () => {
       needsUserAction: false,
       details: { accounts: ['a@example.com', 'b@example.com'] },
     });
+  });
+
+  it('provides a scoped OAuth URL for a workbook import that needs Drive access', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ authUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=test' }),
+    }) as typeof fetch;
+
+    const result = await buildScopeMissingResult({
+      action: 'custom_web_google_sheets.import_workbook',
+      appId: 'google_sheets',
+      message: 'Google token is missing required scopes',
+      requiredScopes: ['https://www.googleapis.com/auth/drive.file'],
+      tokenScopes: ['https://www.googleapis.com/auth/spreadsheets'],
+      preferredEmail: 'b@example.com',
+    });
+
+    expect(result).toMatchObject({
+      success: false,
+      status: 403,
+      reason: 'google_scope_missing',
+      needsUserAction: true,
+      data: {
+        oauthUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=test',
+        requiredScopes: ['https://www.googleapis.com/auth/drive.file'],
+      },
+    });
+    const requestUrl = new URL((global.fetch as jest.Mock).mock.calls[0][0]);
+    expect(requestUrl.searchParams.get('email')).toBe('b@example.com');
+    expect(requestUrl.searchParams.get('scopes')).toBe(
+      'https://www.googleapis.com/auth/drive.file'
+    );
   });
 
   it('treats Discovery method scopes as alternatives for a Sheets read', async () => {

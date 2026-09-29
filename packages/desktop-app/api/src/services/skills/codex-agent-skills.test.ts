@@ -45,6 +45,19 @@ describe('native saved skill discovery', () => {
     expect(recipes[0].body).toContain('# not a recipe');
   });
 
+  it('discovers appended Codex packages under their own name and trigger description', () => {
+    const recipes = splitSavedSkillRecipes(
+      '# Existing\nOriginal recipe.\n\n---\nname: colorado-license-verification\ndescription: Verify Colorado tax IDs.\n---\n# Workflow\nFill and capture.\n\n---\nname: export-sheet\ndescription: Export evidence.\n---\n# Steps\nKeep images.'
+    );
+    expect(recipes.map(recipe => recipe.title)).toEqual([
+      'Existing',
+      'colorado-license-verification',
+      'export-sheet',
+    ]);
+    expect(recipes[1].body).toBe('Verify Colorado tax IDs.\n\n# Workflow\nFill and capture.');
+    expect(recipes[2].body).toContain('# Steps');
+  });
+
   it('makes a saved method available in fresh sessions and refreshes changes without rewriting unchanged files', async () => {
     const input = {
       agentId: 'agle',
@@ -117,5 +130,9 @@ describe('native saved skill discovery', () => {
     await materializeCodexAgentSkills(input);
     expect(fs.readFileSync(path.join(target, 'SKILL.md'), 'utf8')).toBe('Do not replace');
     expect(fs.lstatSync(path.join(root, name)).isSymbolicLink()).toBe(false);
+    fs.symlinkSync(target, path.join(root, name, 'actions'), 'dir');
+    await materializeCodexAgentSkills(input);
+    expect(fs.readFileSync(path.join(target, 'SKILL.md'), 'utf8')).toBe('Do not replace');
+    expect(fs.existsSync(path.join(root, name, 'actions'))).toBe(false);
   });
 });

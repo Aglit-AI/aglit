@@ -7,7 +7,7 @@ $defs:
         const: list
     required:
       - action
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserListOutput:
     type: object
     properties:

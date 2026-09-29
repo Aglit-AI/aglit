@@ -4398,41 +4398,6 @@ html.aglit-mobile-webview-embed
     max-height: var(--aglit-new-chat-stream-keyboard-height, none) !important;
   }
 
-  /* Letterbox space belongs to the light chat page, not a black stream
-     canvas. The desktop image itself remains uncropped. */
-  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
-    .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-chat-open):not(
-      .is-mobile-stream-expanded
-    ),
-  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
-    .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-chat-open):not(
-      .is-mobile-stream-expanded
-    )
-    :is(
-      .aglit-new-chat-stream-stage,
-      .aglit-new-chat-stream-primary,
-      [data-testid='webrtc-live-stream-player'],
-      [data-testid='webrtc-live-stream-interactive-container'],
-      [data-testid='webrtc-live-stream-surface']
-    ) {
-    background: #f3f4f7 !important;
-  }
-
-  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
-    .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-chat-open):not(
-      .is-mobile-stream-expanded
-    )
-    :is(
-      [data-aglit-remote-stream-media='true'],
-      [data-aglit-remote-stream-fallback-media='true'],
-      [data-aglit-mobile-remote-stream-media='true'],
-      [data-aglit-mobile-remote-stream-fallback-media='true'],
-      [data-testid='webrtc-live-stream-video'],
-      [data-testid='webrtc-live-stream-video-mobile']
-    ) {
-    background: transparent !important;
-  }
-
   html.aglit-mobile-webview-embed
     .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-stage {

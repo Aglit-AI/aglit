@@ -1,0 +1,120 @@
+$defs:
+  P1BrowserRunSequenceInput:
+    type: object
+    description: Run a bounded series of known browser steps in one call. Named tabs
+      persist within this task. Every step is audited in the result with timing;
+      the first failure stops the sequence. Reusing an identical sequence_id
+      returns its earlier result without repeating side effects. Credentials
+      must use sensitive_text separately. End lookup sequences with an assertion
+      and screenshot. Use fresh sequence IDs for fresh inputs.
+    properties:
+      action:
+        const: run_sequence
+        type: string
+      sequence_id:
+        type: string
+        pattern: '^[a-zA-Z0-9_-]{1,80}$'
+      steps:
+        type: array
+        minItems: 1
+        maxItems: 24
+        items:
+          type: object
+          additionalProperties: false
+          required: [ action ]
+          properties:
+            action:
+              type: string
+              enum:
+                [
+                  open_tab,
+                  get_state,
+                  fill,
+                  click,
+                  select,
+                  press_key,
+                  wait_for,
+                  screenshot
+                ]
+            tab_id:
+              type: integer
+              minimum: 1
+            tab_name:
+              type: string
+              pattern: '^[a-zA-Z0-9_-]{1,64}$'
+            save_tab_as:
+              type: string
+              pattern: '^[a-zA-Z0-9_-]{1,64}$'
+            url:
+              type: string
+              maxLength: 4000
+            selector:
+              type: string
+              maxLength: 4000
+              description: Previously observed CSS selector for click/select. Prefer exact
+                role and name.
+            role:
+              type: string
+              maxLength: 4000
+            name:
+              type: string
+              maxLength: 4000
+              description: Exact accessible name from get_state. Ambiguous matches fail
+                instead of selecting the first.
+            text:
+              type: string
+              maxLength: 4000
+              description: Non-secret text for fill. Replaces the previous value.
+            value:
+              type: string
+              maxLength: 4000
+              description: Exact select option value from get_state.
+            key:
+              type: string
+              enum: [ Tab, Enter, Escape ]
+            expect_text:
+              type: string
+              maxLength: 4000
+              description: Required visible result substring; polls reads only and never
+                repeats the action.
+            expect_value:
+              type: string
+              maxLength: 4000
+              description: Required exact value for role/name target.
+            timeout_ms:
+              type: integer
+              minimum: 100
+              maximum: 15000
+    required: [ action, sequence_id, steps ]
+    additionalProperties: false
+  P1BrowserRunSequenceOutput:
+    type: object
+    properties:
+      action:
+        const: run_sequence
+        type: string
+      success:
+        type: boolean
+      sequence_id:
+        type: string
+      duration_ms:
+        type: number
+      steps:
+        type: array
+        items:
+          type: object
+      proof:
+        type: object
+        description: Ready-to-use proof object for p1_todo mark_done after inspecting
+          the final screenshot.
+        properties:
+          assetUri:
+            type: string
+        required: [ assetUri ]
+      localScreenshotPath:
+        type: string
+        description: Exact path of the final screenshot for the native image reader.
+      state:
+        type: object
+    required: [ action, success, sequence_id, duration_ms, steps ]
+    additionalProperties: true

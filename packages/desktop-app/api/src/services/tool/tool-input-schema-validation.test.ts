@@ -1,4 +1,7 @@
-import { normalizeCustomBrowserToolInput, validateGeneratedToolInput } from './tool-input-schema-validation';
+import {
+  normalizeCustomBrowserToolInput,
+  validateGeneratedToolInput,
+} from './tool-input-schema-validation';
 
 describe('generated tool input validation', () => {
   it('accepts restored custom browser navigation after normalizing legacy fields', () => {
@@ -234,4 +237,62 @@ describe('generated tool input validation', () => {
       expect(validation).toMatchObject({ ok: false, unknownFields: [unknownField] });
     }
   );
+});
+
+describe('strict browser and desktop targets', () => {
+  it.each(['click', 'view', 'get_state', 'type_text', 'press_key', 'close_tab'])(
+    'rejects misspelled routing on browser %s',
+    action => {
+      expect(
+        validateGeneratedToolInput('p1_browser', {
+          action,
+          tab_id: 12,
+          text: 'sample',
+          key: 'Enter',
+        })
+      ).toMatchObject({ ok: false, unknownFields: expect.arrayContaining(['tab_id']) });
+    }
+  );
+  it('accepts the declared numeric-string tab and rejects malformed ids', () => {
+    expect(validateGeneratedToolInput('p1_browser', { action: 'get_state', tabId: '123' })).toEqual(
+      { ok: true }
+    );
+    expect(
+      validateGeneratedToolInput('p1_browser', { action: 'get_state', tabId: 'wrong' }).ok
+    ).toBe(false);
+  });
+  it('validates sequence bounds, names, and every nested field', () => {
+    const valid = {
+      action: 'run_sequence',
+      sequence_id: 'check_1',
+      steps: [{ action: 'get_state', tab_id: 12 }],
+    };
+    expect(validateGeneratedToolInput('p1_browser', valid)).toEqual({ ok: true });
+    for (const change of [
+      { sequence_id: 'bad id' },
+      { steps: [] },
+      { steps: Array(25).fill(valid.steps[0]) },
+      { steps: [{ action: 'get_state', tab_id: -1 }] },
+      { steps: [{ action: 'wait_for', tab_id: 12, expect_text: 'ok', timeout_ms: 20000 }] },
+      { steps: [{ action: 'get_state', tabId: 12 }] },
+    ]) {
+      expect(validateGeneratedToolInput('p1_browser', { ...valid, ...change }).ok).toBe(false);
+    }
+  });
+  it('rejects unknown desktop scope and invalid numeric input', () => {
+    const input = { action: 'click', windowId: '12', x: 10, y: 20 };
+    expect(validateGeneratedToolInput('p1_desktop', input)).toEqual({ ok: true });
+    expect(
+      validateGeneratedToolInput('p1_desktop', { ...input, session_id: 'other' })
+    ).toMatchObject({ ok: false, unknownFields: ['session_id'] });
+    expect(validateGeneratedToolInput('p1_desktop', { ...input, x: Infinity }).ok).toBe(false);
+    expect(
+      validateGeneratedToolInput('p1_desktop', {
+        action: 'run_sequence',
+        sequence_id: 'desktop_1',
+        window_id: 'abc',
+        steps: [{ action: 'view' }],
+      }).ok
+    ).toBe(false);
+  });
 });

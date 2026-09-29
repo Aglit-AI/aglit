@@ -39,14 +39,15 @@ export const awaitNavigationCommit = async (
   result: BrowserNavigationResult,
   previousUrl: string | undefined,
   requestedUrl: string,
-  readPageInfo: () => Promise<{ url?: string; title?: string }>,
-  timeoutMs: number
+  readPageInfo: () => Promise<{ url?: string; title?: string; timeOrigin?: number }>,
+  timeoutMs: number,
+  previousTimeOrigin?: number
 ): Promise<BrowserNavigationResult> => {
   if (
     !previousUrl ||
     !result.url ||
     canonicalUrl(previousUrl) !== canonicalUrl(result.url) ||
-    canonicalUrl(previousUrl) === canonicalUrl(requestedUrl)
+    (canonicalUrl(previousUrl) === canonicalUrl(requestedUrl) && previousTimeOrigin === undefined)
   ) {
     return result;
   }
@@ -54,7 +55,13 @@ export const awaitNavigationCommit = async (
   const deadline = Date.now() + timeoutMs;
   do {
     const pageInfo = await readPageInfo();
-    if (pageInfo.url && canonicalUrl(pageInfo.url) !== canonicalUrl(previousUrl)) {
+    if (
+      pageInfo.url &&
+      (canonicalUrl(pageInfo.url) !== canonicalUrl(previousUrl) ||
+        (previousTimeOrigin !== undefined &&
+          Number.isFinite(pageInfo.timeOrigin) &&
+          pageInfo.timeOrigin !== previousTimeOrigin))
+    ) {
       return { ...result, url: pageInfo.url, title: pageInfo.title ?? '' };
     }
     if (Date.now() < deadline) {
@@ -424,13 +431,32 @@ export class NavigateTool extends BaseBrowserTool {
     };
 
     try {
-      const previousUrl =
-        runtime === 'chrome' && tabId !== undefined
-          ? await this.browserService
-              .getPageInfo(sessionId)
-              .then(info => info.url)
-              .catch(() => undefined)
+      // Read the requested tab, not whichever tab was last attached to this session.
+      // A reset URL may redirect back to the same address with a new document.
+      const readTargetPageInfo = async (targetWindowId: string, targetTabId: number) => {
+        const result = await this.browserService.executeJavaScript(
+          targetWindowId,
+          'return { url: location.href, title: document.title, timeOrigin: performance.timeOrigin }',
+          { tabId: targetTabId, timeoutMs: 2000 }
+        );
+        const value = result.returnValue;
+        if (!result.success || !value || typeof value !== 'object') return {};
+        const state = value as Record<string, unknown>;
+        return {
+          ...(typeof state.url === 'string' ? { url: state.url } : {}),
+          ...(typeof state.title === 'string' ? { title: state.title } : {}),
+          ...(typeof state.timeOrigin === 'number' &&
+          Number.isFinite(state.timeOrigin) &&
+          state.timeOrigin > 0
+            ? { timeOrigin: state.timeOrigin }
+            : {}),
+        };
+      };
+      const previousPage =
+        runtime === 'chrome' && tabId !== undefined && windowId
+          ? await readTargetPageInfo(windowId, tabId).catch(() => undefined)
           : undefined;
+      const previousUrl = previousPage?.url;
       let navigationResult: BrowserNavigationResult = await this.browserService.navigateToUrl(
         sessionId,
         windowId,
@@ -472,8 +498,13 @@ export class NavigateTool extends BaseBrowserTool {
           navigationResult,
           previousUrl,
           args.url,
-          () => this.browserService.getPageInfo(resolvedSessionId),
-          Math.min(timeoutMs, 10000)
+          () =>
+            readTargetPageInfo(
+              navigationResult.windowId || windowId!,
+              navigationResult.tabId ?? tabId
+            ),
+          Math.min(timeoutMs, 10000),
+          previousPage?.timeOrigin
         );
       }
       const resolvedNavigationTabId =

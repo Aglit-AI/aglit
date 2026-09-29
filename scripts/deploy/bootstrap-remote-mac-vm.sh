@@ -287,6 +287,9 @@ fi
 
 CODEX_SETUP_TAR_REMOTE="/tmp/aglit-codex-proxy-setup-$$.tar"
 TCC_SETUP_SCRIPT_REMOTE="/tmp/aglit-managed-macos-tcc-$$.py"
+KEYCHAIN_SETUP_SCRIPT_REMOTE="/tmp/aglit-managed-macos-login-keychain-$$.py"
+ssh "${SSH_TRANSPORT_ARGS[@]}" "$TAILSCALE_HOST" "cat > $(shell_quote "$KEYCHAIN_SETUP_SCRIPT_REMOTE")" \
+  < "$ROOT_DIR/scripts/deploy/managed-macos-login-keychain.py"
 echo "Uploading managed macOS permission setup to host..."
 ssh "${SSH_TRANSPORT_ARGS[@]}" "$TAILSCALE_HOST" "cat > $(shell_quote "$TCC_SETUP_SCRIPT_REMOTE")" \
   < "$ROOT_DIR/scripts/deploy/managed-macos-tcc.py"
@@ -313,6 +316,7 @@ remote_env_cmd="$(
     "$CODEX_PROXY_ONLY"
 )"
 remote_env_cmd="HOST_BOOTSTRAP_MODEL_GATEWAY_URL=$(shell_quote "$MODEL_GATEWAY_URL") $remote_env_cmd"
+remote_env_cmd="HOST_BOOTSTRAP_KEYCHAIN_SETUP_SCRIPT_PATH=$(shell_quote "$KEYCHAIN_SETUP_SCRIPT_REMOTE") $remote_env_cmd"
 
 ssh "${SSH_TRANSPORT_ARGS[@]}" "$TAILSCALE_HOST" "$remote_env_cmd" <<'PY'
 import base64
@@ -725,6 +729,14 @@ sudo -n sntp -sS time.apple.com >/dev/null 2>&1 || true
         timeout=20,
     )
 
+def unlock_guest_login_keychain(vm_name):
+    helper = os.environ.get('HOST_BOOTSTRAP_KEYCHAIN_SETUP_SCRIPT_PATH', '')
+    with open(helper, 'rb') as handle:
+        encoded = base64.b64encode(handle.read()).decode('ascii')
+    command = 'import base64; exec(compile(base64.b64decode(' + repr(encoded) + '), "<managed-login-keychain>", "exec"))'
+    result = tart_shell(vm_name, 'sudo -n launchctl asuser "$(/usr/bin/stat -f %u /dev/console)" /usr/bin/python3 -c ' + shlex.quote(command), timeout=30)
+    print('  login keychain readiness: ' + result.stdout.decode(errors='replace').strip())
+
 def seed_guest_permissions(vm_name):
     if not tcc_setup_script_path or not os.path.isfile(tcc_setup_script_path):
         raise RuntimeError(f'Missing managed macOS permission setup script: {tcc_setup_script_path}')
@@ -1039,12 +1051,32 @@ print("Applied managed macOS readability defaults: Finder desktop icons 96px, la
 READABILITY_PY
 tmp_policy_script="$(mktemp /tmp/aglit-chrome-file-policy.XXXXXX.py)"
 cat >"$tmp_policy_script" <<'POLICY_PY'
+import base64
+import hashlib
 import json
 import os
 import plistlib
 import subprocess
 
 known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf", "iofbnhmcehcinljmjnjgmneadmpjchag"]
+
+managed_ids = set()
+
+def verified_managed_id(extension_id, record):
+    candidate = record.get("path")
+    if not isinstance(candidate, str) or not candidate.endswith("/chrome-extension-managed/unpacked"):
+        return False
+    if record.get("disable_reasons") or record.get("state", 1) != 1:
+        return False
+    try:
+        with open(os.path.join(candidate, "manifest.json"), encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        raw = base64.b64decode(manifest["key"], validate=True)
+        alphabet = "abcdefghijklmnop"
+        derived = "".join(alphabet[value >> 4] + alphabet[value & 15] for value in hashlib.sha256(raw).digest()[:16])
+        return manifest.get("name") in {"Aglit AI", "Aglit AI (Dev)"} and derived == extension_id
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 def discover_ids():
     roots = [
@@ -1056,19 +1088,23 @@ def discover_ids():
         if not os.path.isdir(root):
             continue
         for dirpath, _, filenames in os.walk(root):
-            if "Preferences" not in filenames:
-                continue
-            try:
-                with open(os.path.join(dirpath, "Preferences"), "r", encoding="utf-8") as handle:
-                    prefs = json.load(handle)
-            except Exception:
-                continue
-            settings = (((prefs.get("extensions") or {}).get("settings")) or {})
+            preference_files = [name for name in ("Preferences", "Secure Preferences") if name in filenames]
+            merged_settings = {}
+            for name in preference_files:
+                try:
+                    with open(os.path.join(dirpath, name), "r", encoding="utf-8") as handle:
+                        prefs = json.load(handle)
+                    merged_settings.update(((prefs.get("extensions") or {}).get("settings")) or {})
+                except (OSError, ValueError, TypeError):
+                    continue
+            settings = merged_settings
             if not isinstance(settings, dict):
                 continue
             for extension_id, record in settings.items():
                 if not isinstance(record, dict):
                     continue
+                if verified_managed_id(extension_id, record):
+                    managed_ids.add(extension_id)
                 manifest = record.get("manifest") if isinstance(record.get("manifest"), dict) else {}
                 path_value = record.get("path")
                 if manifest.get("name") in {"Aglit AI", "Aglit AI (Dev)"} or (
@@ -1096,6 +1132,11 @@ for extension_id in extension_ids:
     if not isinstance(record, dict):
         record = {}
     record["file_url_navigation_allowed"] = True
+    # Competing Aglit extensions can detach each other's debugger immediately.
+    # Retire only known legacy copies when a verified, enabled managed copy exists.
+    if len(managed_ids) == 1 and extension_id in known_ids and extension_id not in managed_ids:
+        record["installation_mode"] = "blocked"
+        record["blocked_install_message"] = "This managed employee uses the deployed Aglit extension instead."
     settings[extension_id] = record
 payload["ExtensionSettings"] = settings
 tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
@@ -1408,6 +1449,7 @@ for target in guest_targets:
     sync_vm_guest_time(vm_name)
     ensure_guest_display_capture_ready(vm_name)
     bootstrap_guest_policy(vm_name)
+    unlock_guest_login_keychain(vm_name)
     stage_chrome_enrollment(vm_name)
     install_guest_codex_proxy(target)
     verify_guest_identity(target)

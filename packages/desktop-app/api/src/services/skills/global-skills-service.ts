@@ -1,3 +1,4 @@
+import { backupSkills, restoreSkills } from './skills-backup';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as path from 'path';
@@ -660,6 +661,11 @@ const applySeedSkillPresets = (
 const readStore = async (): Promise<SkillsStoreFile> => {
   const filePath = getSkillsFilePath();
   if (!fs.existsSync(filePath)) {
+    const recovered = await restoreSkills<SkillsStoreFile>('global-skills');
+    if (recovered && Array.isArray(recovered.skills)) {
+      await writeStore(recovered);
+      return recovered;
+    }
     const seeded = applySeedSkillPresets({
       version: SKILLS_STORE_VERSION,
       skills: [],
@@ -690,6 +696,8 @@ const readStore = async (): Promise<SkillsStoreFile> => {
     return seeded.store;
   } catch (error) {
     console.warn('⚠️ [GlobalSkills] Failed to read skills store:', error);
+    const recovered = await restoreSkills<SkillsStoreFile>('global-skills');
+    if (recovered && Array.isArray(recovered.skills)) return recovered;
     return applySeedSkillPresets({
       version: SKILLS_STORE_VERSION,
       skills: [],
@@ -705,6 +713,9 @@ const writeStore = async (store: SkillsStoreFile): Promise<void> => {
   const tempPath = `${filePath}.tmp-${Date.now()}`;
   await fsPromises.writeFile(tempPath, payload, 'utf-8');
   await fsPromises.rename(tempPath, filePath);
+  await backupSkills('global-skills', store).catch(error =>
+    console.warn('[GlobalSkills] Backup failed:', error.message)
+  );
 };
 
 const serializeWrite = async <T>(writer: () => Promise<T>): Promise<T> => {

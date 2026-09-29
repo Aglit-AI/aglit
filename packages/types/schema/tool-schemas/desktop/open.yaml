@@ -11,7 +11,7 @@ $defs:
         type: string
     required:
       - action
-    additionalProperties: true
+    additionalProperties: false
   P1DesktopOpenOutput:
     type: object
     properties:

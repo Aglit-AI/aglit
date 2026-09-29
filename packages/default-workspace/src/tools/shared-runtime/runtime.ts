@@ -1200,16 +1200,25 @@ const applyAuthFailureHints = (
 
   const adminRequired = ADMIN_REQUIRED_PATTERN.test(sourceText);
   const profile = resolveAuthProfileForTool(toolId);
-  const browserFallbackHint = buildAuthBrowserFallbackHint(tabId);
+  const browserFallbackHint = tabId
+    ? buildAuthBrowserFallbackHint(tabId)
+    : 'Use p1_browser to open the returned authorization URL; no provider tab has been identified.';
   const actionHint = adminRequired
     ? profile.adminHint
-    : 'Sign in to the provider account in the opened login page and continue from the same tab.';
+    : tabId
+      ? 'Continue authorization in the existing provider tab.'
+      : 'Open the returned authorization URL in a new browser tab and complete authorization.';
 
   normalized.needsUserAction = true;
   normalized.reason = adminRequired ? 'admin_action_required' : 'oauth_required';
   normalized.ready = false;
-  if (!looksLikeHttpUrl(normalized.url) && profile.loginUrl) {
-    normalized.url = profile.loginUrl;
+  const oauthUrl =
+    normalized.data && typeof normalized.data === 'object'
+      ? (normalized.data as Record<string, unknown>).oauthUrl
+      : undefined;
+  if (!looksLikeHttpUrl(normalized.url)) {
+    if (looksLikeHttpUrl(oauthUrl)) normalized.url = oauthUrl;
+    else if (profile.loginUrl) normalized.url = profile.loginUrl;
   }
   normalized.browserFallbackHint = browserFallbackHint;
   normalized.nextStepHint = `${actionHint} ${browserFallbackHint}`;
@@ -1491,6 +1500,8 @@ const toCompactToolOutput = (
     'browserFallbackHint',
     'nextStepHint',
     'recoveryContextFile',
+    'localWorkbook',
+    'recovery',
   ] as const;
   for (const key of keepKeys) {
     if (normalized[key] !== undefined) {

@@ -1,0 +1,25 @@
+$defs:
+  P1BrowserDiagnosticsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: diagnostics
+    required: [ action ]
+    additionalProperties: false
+  P1BrowserDiagnosticsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: diagnostics
+      success:
+        type: boolean
+      extension:
+        type: object
+      performance:
+        type: object
+      guidance:
+        type: string
+    required: [ action, success, extension, performance ]
+    additionalProperties: false

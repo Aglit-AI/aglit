@@ -1,5 +1,7 @@
 /// <reference types="jest" />
 
+jest.mock('./generated/args.js', () => ({ resolveToolInput: jest.fn() }));
+
 import { finalizeWebToolOutput, resetWebToolRuntimeState } from './runtime';
 
 describe('web runtime auth CX hints', () => {
@@ -12,6 +14,23 @@ describe('web runtime auth CX hints', () => {
     } else {
       process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID = originalToolId;
     }
+  });
+
+  it('preserves the evidence workbook and exact consent URL through compact auth output', () => {
+    process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID = 'custom_web_google_sheets';
+    const localWorkbook = { filePath: '/tmp/evidence.xlsx', rowCount: 18 };
+    const oauthUrl = 'https://accounts.google.com/o/oauth2/v2/auth?scope=drive.file';
+    const result = finalizeWebToolOutput({
+      success: false,
+      error: 'Google OAuth authorization required',
+      localWorkbook,
+      recovery: 'Authorize, then import the saved workbook.',
+      data: { oauthUrl },
+    }) as any;
+    expect(result.localWorkbook).toEqual(localWorkbook);
+    expect(result.url).toBe(oauthUrl);
+    expect(result.recovery).toBe('Authorize, then import the saved workbook.');
+    expect(result.tabId).toBeUndefined();
   });
 
   it('adds oauth_required guidance and browser fallback hint', () => {

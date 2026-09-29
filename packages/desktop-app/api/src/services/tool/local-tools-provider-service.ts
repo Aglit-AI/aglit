@@ -1098,6 +1098,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   private toolStorageRoot: string;
   private editableActionToolsRoot: string;
   private actionToolsRoots: string[] = [];
+  private actionToolsRootRetryAt = 0;
   private actionToolsCache: Map<string, ActionToolMetadata> = new Map();
   private actionToolDirectories: Map<string, string> = new Map();
   private actionToolOauthProviderIds: Map<string, string> = new Map();
@@ -1877,7 +1878,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   private async refreshActionToolsCacheIfStale(): Promise<void> {
     if (this.actionToolsRoots.length === 0) {
-      return;
+      // A dev build may temporarily remove generated descriptors during startup/HMR.
+      // Empty discovery must not disable all custom tools until the next restart.
+      if (Date.now() < this.actionToolsRootRetryAt) return;
+      this.actionToolsRootRetryAt = Date.now() + 5000;
+      this.reloadActionToolRoots('retry-empty-discovery');
+      if (this.actionToolsRoots.length === 0) return;
     }
     if (!this.actionToolsInitialized) {
       await this.loadActionTools();
@@ -1985,7 +1991,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         try {
           const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { name?: string };
           // Be strict: some machines have unrelated package.json/workspaces higher up the tree.
-          return pkg.name === 'aglit-ai-monorepo';
+          return (
+            pkg.name === 'aglit-ai-monorepo' ||
+            (process.env.NODE_ENV === 'development' &&
+              fs.existsSync(path.join(resolved, 'packages/default-workspace/package.json')) &&
+              fs.existsSync(path.join(resolved, 'packages/desktop-app/api/dev-server.ts')))
+          );
         } catch {
           return false;
         }
@@ -2029,10 +2040,17 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const projectRoot = findProjectRoot();
     const preferEditableRoots = this.shouldPreferEditableActionToolsRoots();
-    const editableDistPaths = this.prepareEditableActionToolsDistRoots();
+    const editableDistPaths = this.prepareEditableActionToolsDistRoots(preferEditableRoots);
     const sourcePaths: string[] = [];
 
     const distPaths = [
+      ...(process.env.NODE_ENV === 'development' && projectRoot
+        ? [
+            path.join(projectRoot, 'packages/default-workspace/dist/tools'),
+            path.join(projectRoot, 'packages/default-workspace/dist/app-tools/tools'),
+            path.join(projectRoot, 'packages/default-workspace/dist/device-tools/tools'),
+          ]
+        : []),
       // Packaged app: action tools are bundled into Resources/action-tools/**.
       ...(process.resourcesPath
         ? [
@@ -2225,16 +2243,24 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
   }
 
-  private prepareEditableActionToolsDistRoots(): string[] {
+  private prepareEditableActionToolsDistRoots(syncPackagedRoots: boolean): string[] {
     const rootsByPackage = this.getPackagedActionToolRootsByPackage();
     const editableRoots: string[] = [];
 
     for (const packageId of ACTION_TOOL_PACKAGE_IDS) {
+      const targetRoot = this.getEditableActionToolRoot(packageId);
+      // Packaged roots are already executable. Seeding an unused editable copy here
+      // blocks the API event loop for tens of seconds on Windows after each deploy.
+      if (!syncPackagedRoots) {
+        if (fs.existsSync(targetRoot) && this.hasLoadableActionToolMetadata(targetRoot)) {
+          editableRoots.push(targetRoot);
+        }
+        continue;
+      }
       const sourceRoot = Array.from(new Set(rootsByPackage[packageId])).find(
         rootPath => fs.existsSync(rootPath) && this.hasLoadableActionToolMetadata(rootPath)
       );
       if (!sourceRoot) continue;
-      const targetRoot = this.getEditableActionToolRoot(packageId);
       const syncedRoot = this.syncActionToolsRootToEditableOverlay(sourceRoot, targetRoot);
       if (
         syncedRoot &&

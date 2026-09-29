@@ -1032,6 +1032,29 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
 
   // Copy any extra support files alongside main.js/metadata.json (e.g. python helpers).
   copyToolSupportFiles(srcToolDir, distToolDir);
+  // Action-specific OpenAPI branches are executable contracts, not prose hints.
+  // Preserve discovery-generated actions and add locally authored action bodies.
+  const contractPath = path.join(distToolDir, 'action-schemas.generated.json');
+  const explicitBranches = Array.isArray(resolvedInputSchema.oneOf) ? resolvedInputSchema.oneOf : [];
+  if (explicitBranches.length) {
+    const contract = fs.existsSync(contractPath) ? JSON.parse(fs.readFileSync(contractPath, 'utf8')) : { toolId };
+    const topProperties = (resolvedInputSchema.properties ?? {}) as Record<string, any>;
+    const aliases = topProperties.action?.x_aglit_ai_action_aliases ?? {};
+    for (const branch of explicitBranches as Array<Record<string, any>>) {
+      if (!branch.properties?.body) continue;
+      for (const action of branch.properties.action?.enum ?? []) {
+        const canonical = aliases[action] ?? action;
+        const exact = { type: 'object', additionalProperties: false,
+          required: [...new Set([...(resolvedInputSchema.required as string[] ?? []), ...(branch.required ?? [])])],
+          properties: { ...topProperties, ...branch.properties, action: { type: 'string', enum: [action, canonical] } } };
+        contract.inputSchemasByAction ??= {};
+        contract.inputSchemasByAction[canonical] = exact;
+        contract.actions ??= {};
+        contract.actions[canonical] = { ...contract.actions[canonical], inputSchema: exact, input: exact };
+      }
+    }
+    fs.writeFileSync(contractPath, `${JSON.stringify(contract, null, 2)}\n`);
+  }
   // Support modules are often authored in TypeScript and imported by main.js.
   // Ensure sibling .js files exist in dist so packaged runtime imports resolve.
   transpileToolSupportTsFiles(distToolDir);
@@ -1086,6 +1109,9 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
   return toolId;
 };
 
+const selectedTool = process.argv.find(arg => arg.startsWith('--tool='))?.slice('--tool='.length);
+if (selectedTool && !/^[a-zA-Z0-9_-]+$/.test(selectedTool)) throw new Error('Invalid --tool name');
+
 const run = () => {
   const activePackages = toolPackages.filter(pkg => fs.existsSync(pkg.toolsRoot));
   if (activePackages.length === 0) {
@@ -1093,13 +1119,13 @@ const run = () => {
     return;
   }
 
-  if (fs.existsSync(sharedRoot)) {
+  if (!selectedTool && fs.existsSync(sharedRoot)) {
     syncGeneratedRuntimeArtifacts(sharedRoot);
   }
 
   const synced: string[] = [];
   for (const pkg of activePackages) {
-    if (fs.existsSync(pkg.distToolsRoot)) {
+    if (!selectedTool && fs.existsSync(pkg.distToolsRoot)) {
       fs.rmSync(pkg.distToolsRoot, { recursive: true, force: true });
     }
     ensureDir(pkg.distToolsRoot);
@@ -1110,7 +1136,7 @@ const run = () => {
 
     const toolDirs = fs
       .readdirSync(pkg.toolsRoot, { withFileTypes: true })
-      .filter(entry => entry.isDirectory())
+      .filter(entry => entry.isDirectory() && (!selectedTool || entry.name === selectedTool))
       .map(entry => entry.name);
     ensureToolWebSdkBridges(pkg, toolDirs);
 
@@ -1137,8 +1163,8 @@ const run = () => {
 
     ensureToolWebSdkBridges(pkg, toolDirs);
     ensureWebToolsRuntimeBridge(pkg);
-    verifyDistRelativeImports(pkg.distToolsRoot, pkg.id);
-    verifyNoBlockedToolArtifacts(pkg.distToolsRoot, pkg.id);
+    if (!selectedTool) verifyDistRelativeImports(pkg.distToolsRoot, pkg.id);
+    if (!selectedTool) verifyNoBlockedToolArtifacts(pkg.distToolsRoot, pkg.id);
   }
 
   console.log(`Synced ${synced.length} action tool spec(s): ${synced.join(', ')}`);

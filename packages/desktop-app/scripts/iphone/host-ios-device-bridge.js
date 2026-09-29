@@ -142,12 +142,15 @@ const MAX_METRO_PROXY_LISTENERS = Math.max(
 );
 let metroProxyRestoreStarted = false;
 const appiumIphoneBackend = new AppiumIphoneBackend({
-  bootstrapWda: async (udid, bundleId) =>
-    await runWdaAction(udid, {
+  bootstrapWda: async (udid, bundleId) => {
+    // Mount once when starting/recovering WDA, never before each warm input.
+    await mountDeveloperImage(udid);
+    return await runWdaAction(udid, {
       action: 'source',
       bundleId: bundleId || undefined,
       timeoutMs: WDA_TIMEOUT_MS,
-    }),
+    });
+  },
 });
 
 const isLoopbackBind = host => ['127.0.0.1', '::1', 'localhost'].includes(host);
@@ -4212,8 +4215,6 @@ async function mobileActionUnlocked(payload) {
       typeof payload.bundleId === 'string' ? payload.bundleId : ''
     );
   }
-
-  await mountDeveloperImage(udid);
 
   const appiumResult = await executeAppiumInteractiveAction(payload);
   if (appiumResult) return appiumResult;

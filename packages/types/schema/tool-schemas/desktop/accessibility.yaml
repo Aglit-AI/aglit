@@ -8,13 +8,20 @@ $defs:
       windowId:
         oneOf:
           - type: string
-            pattern: '^\\d+$'
+            pattern: ^[0-9]+$
           - type: integer
+            minimum: 0
         description: Exact target window identifier returned by list or resolve_app.
+      appId:
+        type: string
+      maxDepth:
+        type: integer
+        minimum: 1
+        maximum: 10
     required:
       - action
       - windowId
-    additionalProperties: true
+    additionalProperties: false
   P1DesktopAccessibilityOutput:
     type: object
     properties:

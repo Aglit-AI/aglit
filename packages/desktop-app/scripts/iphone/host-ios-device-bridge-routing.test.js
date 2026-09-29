@@ -15,7 +15,11 @@ test('live frames stay in memory while explicit screenshot artifacts are persist
   const png = Buffer.from('frame bytes');
   const screenshotCacheByUdid = new Map();
   const context = vm.createContext({
-    fs, path, os: { tmpdir: () => dir }, Buffer, screenshotCacheByUdid,
+    fs,
+    path,
+    os: { tmpdir: () => dir },
+    Buffer,
+    screenshotCacheByUdid,
     activeMobileActionUdids: new Set(),
     runDeviceOperation: async (_udid, operation) => operation(),
     appiumIphoneBackend: { execute: async () => ({ ok: true, pngBase64: png.toString('base64') }) },
@@ -34,7 +38,9 @@ test('live frames stay in memory while explicit screenshot artifacts are persist
     const outputPath = path.join(dir, 'proof.png');
     assert.equal((await capture({ udid: 'phone', outputPath })).outputPath, outputPath);
     assert.deepEqual(fs.readFileSync(outputPath), png);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('a completed frame clears its timeout instead of retaining a pending timer', async () => {
@@ -56,10 +62,16 @@ test('pointer mapping reuses panel geometry across packets and respects rotated 
   const context = vm.createContext({
     getDisplayInfo: async () => {
       reads++;
-      return { ok: true, info: { displays: [{ primary: true, nativeSize: [1179, 2556], pointScale: 3 }] } };
+      return {
+        ok: true,
+        info: { displays: [{ primary: true, nativeSize: [1179, 2556], pointScale: 3 }] },
+      };
     },
   });
-  const map = vm.runInContext(`${bridgeSource.slice(geometryStart, geometryEnd)}\n${bridgeSource.slice(mappingStart, mappingEnd)}; toWdaPointCoordinates`, context);
+  const map = vm.runInContext(
+    `${bridgeSource.slice(geometryStart, geometryEnd)}\n${bridgeSource.slice(mappingStart, mappingEnd)}; toWdaPointCoordinates`,
+    context
+  );
   const points = await Promise.all([
     map('phone', 589.5, 1278, 1179, 2556),
     map('phone', 1278, 589.5, 2556, 1179),
@@ -78,7 +90,12 @@ test('failed display discovery is not retained for subsequent input', async () =
   let reads = 0;
   const start = bridgeSource.indexOf('const inputDisplayInfoByUdid');
   const end = bridgeSource.indexOf('\nasync function pressHidButton', start);
-  const context = vm.createContext({ getDisplayInfo: async () => { reads++; return { ok: false }; } });
+  const context = vm.createContext({
+    getDisplayInfo: async () => {
+      reads++;
+      return { ok: false };
+    },
+  });
   const get = vm.runInContext(`${bridgeSource.slice(start, end)}; getInputDisplayInfo`, context);
   await get('phone');
   await get('phone');
@@ -95,19 +112,32 @@ test('a short WDA startup budget never becomes an XCTest lifetime limit', async 
   let readinessCalls = 0;
   let cleanupScheduled = false;
   const context = {
-    path, os: { tmpdir: () => '/tmp' }, fs,
+    path,
+    os: { tmpdir: () => '/tmp' },
+    fs,
     process: { platform: 'darwin' },
     pymobiledevice3Bin: 'pymobiledevice3',
     WDA_XCTRUNNER_BUNDLE_ID: 'test.runner',
     WDA_RUNNER_TIMEOUT_MS: 60000,
     wdaRunnerByUdid: new Map(),
-    spawn: (_command, args) => { launchedArgs = args; return child; },
-    waitForWda: async () => { readinessCalls++; return { ok: true }; },
-    scheduleWdaRunnerIdleStop: () => { cleanupScheduled = true; },
+    spawn: (_command, args) => {
+      launchedArgs = args;
+      return child;
+    },
+    waitForWda: async () => {
+      readinessCalls++;
+      return { ok: true };
+    },
+    scheduleWdaRunnerIdleStop: () => {
+      cleanupScheduled = true;
+    },
     clearTimeout,
   };
   vm.createContext(context);
-  const runner = vm.runInContext(`${bridgeSource.slice(start, end)}; startWdaRunner('phone')`, context);
+  const runner = vm.runInContext(
+    `${bridgeSource.slice(start, end)}; startWdaRunner('phone')`,
+    context
+  );
   await runner.readyPromise;
   assert.equal(launchedArgs.includes('--timeout'), false);
   assert.equal(readinessCalls, 1);
@@ -133,10 +163,14 @@ test('unlock tries a verified no-passcode swipe before requiring credentials', (
 });
 
 test('Metro proxy preserves the phone-visible port for HTTP and WebSocket URLs', () => {
-  const transportSource = fs.readFileSync(path.join(__dirname, 'iphone-bridge-reliability.js'), 'utf8');
+  const transportSource = fs.readFileSync(
+    path.join(__dirname, 'iphone-bridge-reliability.js'),
+    'utf8'
+  );
   assert.equal(
-    transportSource.match(/const forwardedPort = String\(req\.socket\.localPort \|\| targetPort\);/g)
-      ?.length,
+    transportSource.match(
+      /const forwardedPort = String\(req\.socket\.localPort \|\| targetPort\);/g
+    )?.length,
     2
   );
   assert.equal(transportSource.match(/'x-forwarded-port': forwardedPort/g)?.length, 2);
@@ -190,4 +224,39 @@ test('interactive control and screenshots are Appium-only', () => {
     actionSource,
     /action === 'tap'|action === 'type'|action === 'swipe'|action === 'source'|action === 'pinch'/
   );
+});
+
+test('warm input skips developer image mounting while cold WDA startup mounts first', async () => {
+  const calls = [];
+  let backendOptions;
+  const context = vm.createContext({
+    AppiumIphoneBackend: class {
+      constructor(options) {
+        backendOptions = options;
+      }
+    },
+    WDA_TIMEOUT_MS: 30000,
+    hasPymobiledevice3: () => true,
+    mountDeveloperImage: async udid => {
+      calls.push(`mount:${udid}`);
+    },
+    runWdaAction: async udid => {
+      calls.push(`start:${udid}`);
+      return { ok: true };
+    },
+    executeAppiumInteractiveAction: async payload => {
+      calls.push(payload.action);
+      return { ok: true };
+    },
+  });
+  const setupStart = bridgeSource.indexOf('const appiumIphoneBackend = new AppiumIphoneBackend(');
+  const setupEnd = bridgeSource.indexOf('\nconst isLoopbackBind', setupStart);
+  vm.runInContext(bridgeSource.slice(setupStart, setupEnd), context);
+  const start = bridgeSource.indexOf('async function mobileActionUnlocked(payload)');
+  const end = bridgeSource.indexOf('\nasync function mobileAction(payload)', start);
+  const input = vm.runInContext(`${bridgeSource.slice(start, end)}; mobileActionUnlocked`, context);
+  await backendOptions.bootstrapWda('phone');
+  await input({ udid: 'phone', action: 'tap', x: 1, y: 2 });
+  await input({ udid: 'phone', action: 'tap', x: 3, y: 4 });
+  assert.deepEqual(calls, ['mount:phone', 'start:phone', 'tap', 'tap']);
 });

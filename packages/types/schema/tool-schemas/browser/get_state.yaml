@@ -8,11 +8,17 @@ $defs:
       tabId:
         oneOf:
           - type: integer
+            minimum: 0
           - type: string
-            pattern: '^\\d+$'
+            pattern: ^[0-9]+$
         description: Browser tab identifier; omit to use the active owned tab.
-    required: [action]
-    additionalProperties: true
+      captureFrame:
+        type: boolean
+        default: false
+        description: Capture an additional frame only when requested. The default reads
+          state without a screenshot; live streams remain active.
+    required: [ action ]
+    additionalProperties: false
   P1BrowserGetStateOutput:
     type: object
     properties:
@@ -47,8 +53,8 @@ $defs:
                   type: string
                 disabled:
                   type: boolean
-              required: [id, role, name]
+              required: [ id, role, name ]
               additionalProperties: true
         additionalProperties: true
-    required: [action, success]
+    required: [ action, success ]
     additionalProperties: true

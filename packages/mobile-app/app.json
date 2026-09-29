@@ -3,7 +3,7 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "1.0.249",
+    "version": "1.0.250",
     "orientation": "default",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
@@ -16,9 +16,7 @@
       "fallbackToCacheTimeout": 0
     },
     "icon": "./assets/icon.png",
-    "assetBundlePatterns": [
-      "**/*"
-    ],
+    "assetBundlePatterns": ["**/*"],
     "ios": {
       "supportsTablet": true,
       "icon": "./assets/icon-ios.png",
@@ -56,10 +54,7 @@
         "NSLocalNetworkUsageDescription": "Aglit AI connects to the local development server on your network for physical-device testing and Fast Refresh.",
         "ITSAppUsesNonExemptEncryption": false,
         "NSSupportsLiveActivities": true,
-        "UIBackgroundModes": [
-          "audio",
-          "remote-notification"
-        ]
+        "UIBackgroundModes": ["audio", "remote-notification"]
       }
     },
     "android": {
@@ -76,10 +71,7 @@
       "intentFilters": [
         {
           "action": "VIEW",
-          "category": [
-            "BROWSABLE",
-            "DEFAULT"
-          ],
+          "category": ["BROWSABLE", "DEFAULT"],
           "data": [
             {
               "scheme": "aglit-ai"
@@ -89,9 +81,7 @@
       ]
     },
     "autolinking": {
-      "exclude": [
-        "@react-native-firebase/analytics"
-      ]
+      "exclude": ["@react-native-firebase/analytics"]
     },
     "web": {
       "bundler": "metro"

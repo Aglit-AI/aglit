@@ -10,10 +10,12 @@ $defs:
       tabId:
         oneOf:
           - type: integer
+            minimum: 0
           - type: string
+            pattern: ^[0-9]+$
     required:
       - action
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserCloseTabOutput:
     type: object
     properties:

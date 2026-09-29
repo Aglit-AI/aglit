@@ -1,3 +1,4 @@
+import { googleOauthBaseUrls } from './google-oauth-endpoint';
 export type GoogleWorkspaceMethodSpec = {
   action: string;
   httpMethod: string;
@@ -185,11 +186,7 @@ const createGoogleDocViaDrive = async (params: {
   };
 };
 
-const OAUTH_BASE_CANDIDATES = [
-  process.env.AGLIT_OAUTH_BASE_URL,
-  'http://localhost:49217',
-  'http://localhost:49117',
-].filter(Boolean) as string[];
+const OAUTH_BASE_CANDIDATES = googleOauthBaseUrls();
 
 const ADMIN_POLICY_REGEX =
   /access blocked|app is blocked|blocked by your admin|administrator has not enabled|admin policy|workspace administrator|not available for your organization|authorization_requestdenied|forbidden/i;
@@ -248,7 +245,7 @@ const fetchGoogleOauthUrl = async (
         requestUrl.searchParams.set('scopes', normalizedScopes.join(','));
       }
       if (preferredEmail) requestUrl.searchParams.set('email', preferredEmail);
-      const response = await fetch(requestUrl.toString());
+      const response = await fetch(requestUrl.toString(), { signal: AbortSignal.timeout(5_000) });
       if (!response.ok) continue;
       const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       const authUrl = toNonEmptyString(payload.authUrl);
@@ -397,7 +394,7 @@ export const resolveGoogleAccessToken = async (options: {
       const requestUrl = new URL('/oauth/google/workspace-token', baseUrl);
       requestUrl.searchParams.set('scopes', options.requiredScopes.join(','));
       if (preferredEmail) requestUrl.searchParams.set('email', preferredEmail);
-      const response = await fetch(requestUrl, { signal: AbortSignal.timeout(15_000) });
+      const response = await fetch(requestUrl, { signal: AbortSignal.timeout(8_000) });
       if (!response.ok) {
         lastError = `Google OAuth service returned HTTP ${response.status}.`;
         continue;
@@ -562,7 +559,7 @@ const readJsonResponse = async (response: Response): Promise<{ parsed: unknown; 
   return { parsed, raw };
 };
 
-const buildOauthRequiredResult = async (params: {
+export const buildOauthRequiredResult = async (params: {
   action: string;
   appId: string;
   message: string;
@@ -588,7 +585,7 @@ const buildOauthRequiredResult = async (params: {
   };
 };
 
-const buildScopeMissingResult = async (params: {
+export const buildScopeMissingResult = async (params: {
   action: string;
   appId: string;
   message: string;
@@ -671,17 +668,35 @@ export const executeGoogleWorkspaceApiAction = async (params: {
     };
   }
 
-  const requiredScopes = selectRequiredScopes(
+  let requiredScopes = selectRequiredScopes(
     context.toolId,
     Array.isArray(methodSpec.scopes)
       ? dedupe(methodSpec.scopes.map(scope => toNonEmptyString(scope)))
       : []
   );
 
-  const token = await resolveGoogleAccessToken({
+  let token = await resolveGoogleAccessToken({
     input: context.input,
     requiredScopes,
   });
+
+  // Discovery method scopes are alternatives. Files created by this app can be
+  // read/updated with drive.file; do not ask for full Sheets access unnecessarily.
+  if (
+    !token.ok &&
+    token.reason !== 'google_account_selection_required' &&
+    methodSpec.scopes?.includes('https://www.googleapis.com/auth/drive.file') &&
+    !requiredScopes.includes('https://www.googleapis.com/auth/drive.file')
+  ) {
+    const fileToken = await resolveGoogleAccessToken({
+      input: context.input,
+      requiredScopes: ['https://www.googleapis.com/auth/drive.file'],
+    });
+    if (fileToken.ok) {
+      token = fileToken;
+      requiredScopes = ['https://www.googleapis.com/auth/drive.file'];
+    }
+  }
 
   if (!token.ok) {
     if (token.reason === 'google_account_selection_required') {

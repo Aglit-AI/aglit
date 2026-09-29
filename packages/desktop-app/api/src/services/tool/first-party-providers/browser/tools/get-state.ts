@@ -52,13 +52,15 @@ const PAGE_STATE_SCRIPT = `(() => {
     return clean(labelled || element.getAttribute('aria-label') ||
       (element.labels && Array.from(element.labels).map(label => label.textContent).join(' ')) ||
       element.getAttribute('alt') || element.getAttribute('title') ||
-      element.getAttribute('placeholder') || element.textContent);
+      element.getAttribute('placeholder') || element.textContent || element.id);
   };
   const candidates = document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [role="link"], [role="textbox"], [role="checkbox"], [role="radio"], [role="combobox"], [contenteditable="true"]');
   const all = Array.from(candidates).filter(visible);
   const elements = all.slice(0, ${MAX_ELEMENTS}).map(element => ({
     role: role(element), name: name(element), selector: selector(element),
     ...(element.disabled ? { disabled: true } : {}),
+    ...(element.type === 'password' ? { sensitive: true } : {}),
+    ...(element.tagName === 'SELECT' ? { options: Array.from(element.options).slice(0, 60).map(o => ({value:o.value, label:clean(o.textContent)})) } : {}),
     ...(element.tagName === 'SELECT' ? { value: clean(element.value) } : {}),
     ...(element.tagName === 'INPUT' && !['password', 'hidden'].includes((element.type || '').toLowerCase())
       ? { value: clean(element.value) } : {}),
@@ -66,6 +68,7 @@ const PAGE_STATE_SCRIPT = `(() => {
   const headings = Array.from(document.querySelectorAll('h1,h2,h3,[role="heading"]'))
     .filter(visible).slice(0, 20).map(element => clean(element.textContent)).filter(Boolean);
   return { url: location.href, title: document.title, headings, elements,
+    visibleText: String(document.body?.innerText || '').slice(0, 6000),
     totalElements: all.length, truncated: all.length > elements.length };
 })()`;
 
@@ -75,11 +78,21 @@ export class BrowserGetStateTool extends BaseBrowserTool {
     super(browserService);
   }
 
-  get id(): string { return 'p1_browser_get_state'; }
-  get name(): string { return 'p1_browser_get_state'; }
-  get shortDescription(): string { return 'Read visible page controls with reusable element IDs'; }
-  get categories(): string[] { return ['Browser', 'Read-only', 'Web']; }
-  get providerId(): string { return 'system'; }
+  get id(): string {
+    return 'p1_browser_get_state';
+  }
+  get name(): string {
+    return 'p1_browser_get_state';
+  }
+  get shortDescription(): string {
+    return 'Read visible page controls with reusable element IDs';
+  }
+  get categories(): string[] {
+    return ['Browser', 'Read-only', 'Web'];
+  }
+  get providerId(): string {
+    return 'system';
+  }
 
   validateArgs(args: Record<string, unknown>): void {
     if (args.tabId !== undefined && this.getTabId(args) === undefined) {
@@ -88,67 +101,114 @@ export class BrowserGetStateTool extends BaseBrowserTool {
   }
 
   protected async executeWithBrowser(
-    args: Record<string, any>, context?: ToolExecutionContext
+    args: Record<string, any>,
+    context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     const agentId = this.resolveAgentId(args, context);
     const sessionId = context?.sessionId;
     const windowId = this.getBrowserTabOrWindowId(args, context);
     if (!sessionId) {
-      return { result: {
-        content: [{ type: 'text', text: 'Browser state failed: sessionId is required.' }],
-        isError: true, _meta: { action: 'get_state', agentId, windowId },
-      }, skipAutomaticCapture: true };
+      return {
+        result: {
+          content: [{ type: 'text', text: 'Browser state failed: sessionId is required.' }],
+          isError: true,
+          _meta: { action: 'get_state', agentId, windowId },
+        },
+        skipAutomaticCapture: true,
+      };
     }
     const ensured = await this.browserService.ensureSessionForAgent({
-      sessionId, agentId, windowId, tabId: this.getTabId(args),
+      sessionId,
+      agentId,
+      windowId,
+      tabId: this.getTabId(args),
       browserProfileId: args.browserProfileId,
       suppressControlIndicator:
         context?.suppressControlIndicator === true || context?.isRemoteSession === true,
     });
     const resolvedWindowId = ensured.windowId ?? windowId;
     const pages = await this.browserService.getAllPages(sessionId);
-    const resolvedTabId = this.getTabId(args) ?? ensured.tabId ??
-      pages.find(page => page.isActive)?.tabId ?? pages[0]?.tabId;
+    const resolvedTabId =
+      this.getTabId(args) ??
+      ensured.tabId ??
+      pages.find(page => page.isActive)?.tabId ??
+      pages[0]?.tabId;
     if (typeof resolvedTabId !== 'number') {
-      return { result: {
-        content: [{ type: 'text', text: 'Browser state failed: no active tab. Open or list tabs first.' }],
-        isError: true, _meta: { action: 'get_state', agentId, windowId: resolvedWindowId },
-      }, sessionId, skipAutomaticCapture: true };
+      return {
+        result: {
+          content: [
+            { type: 'text', text: 'Browser state failed: no active tab. Open or list tabs first.' },
+          ],
+          isError: true,
+          _meta: { action: 'get_state', agentId, windowId: resolvedWindowId },
+        },
+        sessionId,
+        skipAutomaticCapture: true,
+      };
     }
     const execution = await this.browserService.executeJavaScript(
-      resolvedWindowId, PAGE_STATE_SCRIPT, { tabId: resolvedTabId }
+      resolvedWindowId,
+      PAGE_STATE_SCRIPT,
+      { tabId: resolvedTabId }
     );
     const raw = execution.returnValue as Record<string, any> | undefined;
     if (!execution.success || !raw || !Array.isArray(raw.elements)) {
-      return { result: {
-        content: [{ type: 'text', text: `Browser state failed: ${execution.error || 'No page state returned'}` }],
-        isError: true,
-        _meta: { action: 'get_state', agentId, windowId: resolvedWindowId, tabId: resolvedTabId },
-      }, sessionId, skipAutomaticCapture: true };
+      return {
+        result: {
+          content: [
+            {
+              type: 'text',
+              text: `Browser state failed: ${execution.error || 'No page state returned'}`,
+            },
+          ],
+          isError: true,
+          _meta: { action: 'get_state', agentId, windowId: resolvedWindowId, tabId: resolvedTabId },
+        },
+        sessionId,
+        skipAutomaticCapture: true,
+      };
     }
     const elements = saveBrowserState({
-      agentId, sessionId, tabId: resolvedTabId, windowId: resolvedWindowId,
+      agentId,
+      sessionId,
+      tabId: resolvedTabId,
+      windowId: resolvedWindowId,
       url: String(raw.url || ''),
       elements: raw.elements.slice(0, MAX_ELEMENTS).map((item: Record<string, unknown>) => ({
-        role: String(item.role || ''), name: String(item.name || '').slice(0, 180),
+        role: String(item.role || ''),
+        name: String(item.name || '').slice(0, 180),
         selector: String(item.selector || ''),
         ...(typeof item.value === 'string' ? { value: item.value.slice(0, 180) } : {}),
         ...(item.disabled === true ? { disabled: true } : {}),
+        ...(item.sensitive === true ? { sensitive: true } : {}),
+        ...(Array.isArray(item.options) ? { options: item.options } : {}),
       })),
     });
     const state = {
-      url: String(raw.url || ''), title: String(raw.title || ''),
+      url: String(raw.url || ''),
+      title: String(raw.title || ''),
       headings: Array.isArray(raw.headings) ? raw.headings : [],
+      visibleText: String(raw.visibleText || '').slice(0, 6000),
       elements: elements.map(({ selector: _selector, ...element }) => element),
       totalElements: Number(raw.totalElements) || elements.length,
       truncated: raw.truncated === true,
     };
     const result: CallToolResult = {
-      content: [{ type: 'text', text: `Page state: ${state.title || state.url}; ${elements.length} controls. Use an elementId with click, type_text, or select_option.` }],
+      content: [
+        {
+          type: 'text',
+          text: `Page state: ${state.title || state.url}; ${elements.length} controls. Use an elementId with click, type_text, or select_option.`,
+        },
+      ],
       isError: false,
-      _meta: { action: 'get_state', agentId, windowId: resolvedWindowId,
-        tabId: resolvedTabId, browserState: state },
+      _meta: {
+        action: 'get_state',
+        agentId,
+        windowId: resolvedWindowId,
+        tabId: resolvedTabId,
+        browserState: state,
+      },
     };
-    return { result, sessionId, skipAutomaticCapture: args.captureFrame === false };
+    return { result, sessionId, skipAutomaticCapture: args.captureFrame !== true };
   }
 }

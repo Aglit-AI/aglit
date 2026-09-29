@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Aglit AI",
-  "version": "1.2.60",
+  "version": "1.2.61",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoLn8Hbi033a5luIavxR3Q8U6x+hwQ9tbiyeuxlIzeRlNKBiF5jzX6GMNvcAAP7MGBROgfR8xtgmA2YXlApAWAiyglKw+Ij+fMdk9DCsJXiT+mpptGyChZ946h9rkGjb3Qyh4u6Rqn5KMtlwau2Ny4Qq6ekS1UFZVPCU8KHJhGLodOGBFHFrvpQQbkIoUKLY2npn9QdbwL8Fl/YkmJtWvWaclRrApF80gPmkbLZ5xL+VAIJEFcC8GzBQj0BXgq+JkGDb2K5K++wdC6wNzoF41FJwsw1xPl0i2hk5NCJZ6bBlFIsEUaVFiiwYS+Fq1TuEFEaluWzZlDtSOrunbn47RzwIDAQAB",
   "description": "Browser automation bridge and user scripts for Aglit AI",
   "icons": {
@@ -23,9 +23,7 @@
     "offscreen",
     "declarativeNetRequest"
   ],
-  "host_permissions": [
-    "<all_urls>"
-  ],
+  "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -42,12 +40,8 @@
   },
   "content_scripts": [
     {
-      "matches": [
-        "<all_urls>"
-      ],
-      "js": [
-        "content-script.js"
-      ],
+      "matches": ["<all_urls>"],
+      "js": ["content-script.js"],
       "run_at": "document_start"
     }
   ],
@@ -59,9 +53,7 @@
         "icons/icon-48x48.png",
         "icons/icon-128x128.png"
       ],
-      "matches": [
-        "<all_urls>"
-      ]
+      "matches": ["<all_urls>"]
     }
   ],
   "author": "Aglit AI <allen@aglit.ai>",

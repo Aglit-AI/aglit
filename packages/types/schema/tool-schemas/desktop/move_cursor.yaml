@@ -11,18 +11,22 @@ $defs:
         type: number
       appId:
         type: string
-        description: Target application identifier. Use desktop only when a real global cursor move is intended.
+        description: Target application identifier. Use desktop only when a real global
+          cursor move is intended.
       windowId:
         oneOf:
           - type: string
-          - type: number
-        description: Target window id. For app windows, x and y are relative to this window and input is process-scoped on macOS.
+            pattern: ^[0-9]+$
+          - type: integer
+            minimum: 0
+        description: Target window id. For app windows, x and y are relative to this
+          window and input is process-scoped on macOS.
     required:
       - action
       - windowId
       - x
       - y
-    additionalProperties: true
+    additionalProperties: false
   P1DesktopMoveCursorOutput:
     type: object
     properties:
