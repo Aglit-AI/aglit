@@ -1941,13 +1941,8 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       Object.prototype.hasOwnProperty.call(requestArgs, 'background') ||
       Object.prototype.hasOwnProperty.call(requestArgs, 'active');
 
-    if (action === 'navigate' && !hasExplicitFocusPreference) {
+    if ((action === 'navigate' || action === 'open_tab') && !hasExplicitFocusPreference) {
       requestArgs.openInBackground = true;
-      requestArgs.background = true;
-      requestArgs.active = false;
-    } else if (action === 'open_tab' && !hasExplicitFocusPreference) {
-      requestArgs.background = true;
-      requestArgs.active = false;
     }
 
     const explicitTabId = toNonEmptyIdentifier(requestArgs.tabId);

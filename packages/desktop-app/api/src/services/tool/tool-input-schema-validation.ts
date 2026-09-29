@@ -23,9 +23,7 @@ export function normalizeCustomBrowserToolInput(args: Record<string, unknown>): 
   const supportsBackground = Boolean(schema?.properties?.openInBackground);
   // Restored custom tools may attach legacy focus flags to every child call.
   // Convert them only for actions whose current contract supports navigation focus.
-  if (!supportsBackground) {
-    delete args.openInBackground;
-  } else if (args.openInBackground === undefined) {
+  if (supportsBackground && args.openInBackground === undefined) {
     if (args.background === true || args.active === false) {
       args.openInBackground = true;
     } else if (args.background === false || args.active === true) {

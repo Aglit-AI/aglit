@@ -6,13 +6,21 @@ import {
 describe('generated tool input validation', () => {
   it.each([
     { background: true, active: false },
-    { openInBackground: false, background: false, active: true },
+    { background: false, active: true },
   ])('keeps legacy navigation focus fields out of custom view calls: %j', focus => {
     const args: Record<string, unknown> = { action: 'view', tabId: '123', ...focus };
     expect(validateGeneratedToolInput('p1_browser', args).ok).toBe(false);
     normalizeCustomBrowserToolInput(args);
     expect(args).toEqual({ action: 'view', tabId: '123' });
     expect(validateGeneratedToolInput('p1_browser', args)).toEqual({ ok: true });
+  });
+  it('rejects an explicit unsupported current focus field even for custom callers', () => {
+    const args: Record<string, unknown> = { action: 'view', tabId: '123', openInBackground: true };
+    normalizeCustomBrowserToolInput(args);
+    expect(validateGeneratedToolInput('p1_browser', args)).toMatchObject({
+      ok: false,
+      unknownFields: ['openInBackground'],
+    });
   });
   it('preserves legacy background intent on a navigation action', () => {
     const args: Record<string, unknown> = {

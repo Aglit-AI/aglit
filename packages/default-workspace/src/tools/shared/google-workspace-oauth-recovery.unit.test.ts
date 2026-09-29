@@ -1,6 +1,14 @@
+import { validateGeneratedToolInput } from '../../../../desktop-app/api/src/services/tool/tool-input-schema-validation';
 import { recoverGoogleWorkspaceOauth } from './google-workspace-oauth-recovery';
 
 describe('recoverGoogleWorkspaceOauth', () => {
+  let validationErrors: unknown[] = [];
+  beforeEach(() => {
+    validationErrors = [];
+  });
+  afterEach(() => {
+    expect(validationErrors).toEqual([]);
+  });
   const lucasRealBrowserProfileId = 'browser-profile-lucas-real';
   const oauthUrl =
     'https://accounts.google.com/o/oauth2/v2/auth?client_id=test&redirect_uri=http%3A%2F%2Flocalhost%3A49117%2Foauth%2Fgoogle%2Fcallback';
@@ -9,6 +17,10 @@ describe('recoverGoogleWorkspaceOauth', () => {
     const calls: Array<{ toolName: string; args: Record<string, unknown>; reason: string }> = [];
     const runtime = {
       runTool: jest.fn(async (request: any) => {
+        if (request.toolName === 'p1_browser') {
+          const validation = validateGeneratedToolInput('p1_browser', request.args);
+          if (!validation.ok) validationErrors.push(validation);
+        }
         calls.push({
           toolName: request.toolName,
           args: request.args,
@@ -30,7 +42,7 @@ describe('recoverGoogleWorkspaceOauth', () => {
           };
         }
         if (request.toolName === 'p1_browser' && request.args.action === 'navigate') {
-          return { tabId: 'chrome-oauth-tab' };
+          return { tabId: '123456' };
         }
         if (request.toolName === 'p1_browser' && request.args.action === 'view') {
           return { ok: true };
