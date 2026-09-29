@@ -467,3 +467,50 @@ describe('sustained partial runtime failure recovery', () => {
     }
   });
 });
+
+describe('explicit runtime maintenance recovery', () => {
+  it('repairs an existing unhealthy generation instead of accepting its live PID', async () => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    const active = { id: 'wedged' };
+    const replacement = { id: 'replacement' };
+    supervisor.getActiveGeneration = jest
+      .fn()
+      .mockReturnValueOnce(active)
+      .mockReturnValue(replacement);
+    supervisor.checkGenerationHealth = jest
+      .fn()
+      .mockResolvedValueOnce({ mainOk: false, remoteOk: true })
+      .mockResolvedValueOnce({ mainOk: true, remoteOk: true });
+    supervisor.recoverActiveGeneration = jest.fn();
+    expect(await supervisor.recoverActiveRuntime()).toBe(true);
+    expect(supervisor.recoverActiveGeneration).toHaveBeenCalledWith(
+      active,
+      'manual recovery of unhealthy runtime'
+    );
+    expect(supervisor.checkGenerationHealth).toHaveBeenLastCalledWith(replacement, {
+      includePublicAlias: false,
+      recoveryMode: 'none',
+    });
+  });
+
+  it('reports failure when replacement remains unhealthy', async () => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    supervisor.getActiveGeneration = jest.fn().mockReturnValue({ id: 'wedged' });
+    supervisor.checkGenerationHealth = jest
+      .fn()
+      .mockResolvedValue({ mainOk: false, remoteOk: false });
+    supervisor.recoverActiveGeneration = jest.fn();
+    expect(await supervisor.recoverActiveRuntime()).toBe(false);
+  });
+
+  it('preserves a healthy active runtime without restarting it', async () => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    supervisor.getActiveGeneration = jest.fn().mockReturnValue({ id: 'healthy' });
+    supervisor.checkGenerationHealth = jest
+      .fn()
+      .mockResolvedValue({ mainOk: true, remoteOk: true });
+    supervisor.recoverActiveGeneration = jest.fn();
+    expect(await supervisor.recoverActiveRuntime()).toBe(true);
+    expect(supervisor.recoverActiveGeneration).not.toHaveBeenCalled();
+  });
+});

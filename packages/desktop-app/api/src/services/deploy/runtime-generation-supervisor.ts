@@ -3627,6 +3627,34 @@ export class RuntimeGenerationSupervisor {
     return this.activeRecoveryPromise;
   }
 
+  private async recoverActiveRuntime(): Promise<boolean> {
+    const active = this.getActiveGeneration();
+    if (active) {
+      const health = await this.checkGenerationHealth(active, {
+        includePublicAlias: false,
+        recoveryMode: 'none',
+      });
+      if (!health.mainOk || !health.remoteOk) {
+        // Explicit maintenance recovery must not mistake controller liveness for
+        // a functioning backend. Use the normal isolated replacement/promotion
+        // path so existing ownership and in-flight work retain their drain grace.
+        this.activeRestartAttempts = [];
+        await this.recoverActiveGeneration(active, 'manual recovery of unhealthy runtime');
+      }
+    } else {
+      await this.ensureActiveGeneration('manual recover-active request', {
+        resetRestartLimiter: true,
+      });
+    }
+    const recovered = this.getActiveGeneration();
+    if (!recovered) return false;
+    const health = await this.checkGenerationHealth(recovered, {
+      includePublicAlias: false,
+      recoveryMode: 'none',
+    });
+    return health.mainOk === true && health.remoteOk === true;
+  }
+
   private maybeRecoverMissingActiveGeneration(reason: string): void {
     if (this.isClosing || this.getActiveGeneration() || this.activeRecoveryPromise) {
       return;
@@ -5822,13 +5850,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return;
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/recover-active`) {
-      await this.ensureActiveGeneration('manual recover-active request', {
-        resetRestartLimiter: true,
-      });
-      const active = this.getActiveGeneration();
-      jsonResponse(res, active ? 200 : 503, {
-        success: Boolean(active),
-        status: active ? 'ok' : 'unavailable',
+      const recovered = await this.recoverActiveRuntime();
+      jsonResponse(res, recovered ? 200 : 503, {
+        success: recovered,
+        status: recovered ? 'ok' : 'unavailable',
         supervisor: {
           ...clonePublicState(this.state),
           cloudflareTunnel: this.getCloudflareTunnelState(),
