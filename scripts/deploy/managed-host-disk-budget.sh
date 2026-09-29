@@ -15,8 +15,12 @@ read -r stage_device free_kib < <(read_df "$stage_path")
 [[ "$free_kib" =~ ^[0-9]+$ ]] || { echo "Cannot read managed host free space" >&2; exit 1; }
 required_kib="$reserve_kib"
 found=0
-for image in "$HOME"/Projects/aglit-mac/*/disk.img; do
+seen_images=' '
+for image in "$HOME"/.tart/vms/*/disk.img "$HOME"/Projects/aglit-mac/*/disk.img; do
   [[ -f "$image" ]] || continue
+  image_key="$(/usr/bin/stat -L -f '%d:%i' "$image")"
+  [[ "$seen_images" == *" $image_key "* ]] && continue
+  seen_images+="$image_key "
   found=$((found + 1))
   read -r image_device _ < <(read_df "$image")
   [[ "$image_device" == "$stage_device" ]] || {
