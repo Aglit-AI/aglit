@@ -24,8 +24,9 @@ let captureBrowser: Promise<import('playwright').Browser> | null = null;
 let captureIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Cold Chromium startup, page load, and screenshot capture on a managed VM can
-// exceed eight seconds. Give the real tool preview time to finish before sending.
-export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 35_000;
+// exceed the Chrome launch and page-load budgets while other tools are busy.
+// Wait for the real preview instead of sending a text-only approval.
+export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 60_000;
 
 export async function captureApprovalNotificationWithDeadline<T>(
   capture: () => Promise<T | null>,
@@ -68,7 +69,7 @@ const acquireCaptureBrowser = async (attempt = 0): Promise<import('playwright').
         const bundledChromium = chromium.executablePath();
         if (fs.existsSync(bundledChromium)) {
           try {
-            return await chromium.launch({ headless: true, timeout: 12_000 });
+            return await chromium.launch({ headless: true, timeout: 20_000 });
           } catch (error) {
             console.warn(
               '[tool-preview-capture] Bundled Chromium launch failed; trying Chrome:',
@@ -76,7 +77,7 @@ const acquireCaptureBrowser = async (attempt = 0): Promise<import('playwright').
             );
           }
         }
-        return chromium.launch({ channel: 'chrome', headless: true, timeout: 12_000 });
+        return chromium.launch({ channel: 'chrome', headless: true, timeout: 20_000 });
       })
       .catch(error => {
         captureBrowser = null;
@@ -151,12 +152,12 @@ export async function createToolPreviewCapturePage(
     page.on('pageerror', error => errors.push(error.message));
     await page.goto('https://preview.aglit.invalid/preview-capture.html', {
       waitUntil: 'load',
-      timeout: 5000,
+      timeout: 10_000,
     });
     await page.waitForFunction(
       () => typeof (window as any).__aglitRenderToolPreview === 'function',
       undefined,
-      { timeout: 3000 }
+      { timeout: 6000 }
     );
     await page.evaluate(value => (window as any).__aglitRenderToolPreview(value), input);
     await page.evaluate(async () => {
@@ -188,7 +189,7 @@ export async function captureToolPreviewImage(
     await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
     await page
       .locator('#tool-preview-capture')
-      .screenshot({ path: outputPath, animations: 'disabled', timeout: 5000 });
+      .screenshot({ path: outputPath, animations: 'disabled', timeout: 8000 });
     if (notificationImagePath) {
       try {
         let flagTop = 14;
@@ -198,7 +199,7 @@ export async function captureToolPreviewImage(
         if (input.sourceImage) {
           const visualProof = await page
             .locator('#tool-preview-capture > img')
-            .screenshot({ animations: 'disabled', timeout: 5000 });
+            .screenshot({ animations: 'disabled', timeout: 8000 });
           await sharp(visualProof)
             .trim({ background: '#ffffff', threshold: 12 })
             .resize(780, 780, { fit: 'cover', position: 'attention' })
