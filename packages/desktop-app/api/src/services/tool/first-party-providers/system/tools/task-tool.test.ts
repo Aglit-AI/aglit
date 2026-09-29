@@ -161,6 +161,33 @@ describe('TaskTool', () => {
     expect(resumeTaskRun).not.toHaveBeenCalled();
   });
 
+  it('returns an existing delegated run identity on an exact task read', async () => {
+    const task = {
+      id: 'et-existing',
+      name: 'Existing employee task',
+      status: 'active',
+      workspaceId: 'managed-workspace',
+      delegatedExecution: { role: 'employee' },
+      trigger: [],
+      sequence: { steps: [] },
+    };
+    const taskService = {
+      listTaskRuns: jest.fn().mockResolvedValue([
+        { id: 'already-running', chatSessionId: 'employee-session', startedAt: '2026-09-29T22:00:00Z' },
+      ]),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+    (tool as any).resolveAccessibleTask = jest.fn().mockResolvedValue(task);
+
+    const result = await (tool as any).getTask({ taskId: task.id });
+
+    expect(result.isError).toBe(false);
+    expect(result._meta.result).toEqual(
+      expect.objectContaining({ action: 'get', runId: 'already-running', sessionId: 'employee-session' })
+    );
+    expect(taskService.listTaskRuns).toHaveBeenCalledWith(task.id);
+  });
+
   it('keeps lifecycle reads separate from executable task admission', async () => {
     const lifecycleTask = {
       id: 'legacy-task',

@@ -2725,8 +2725,25 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult(`Task data is incomplete for ${taskId}`);
     }
 
+    // A delegated create may start its run even if the manager's signed response
+    // times out. Include the persisted run identity in the exact recovery read so
+    // the manager can link its canonical task to the already-running chat.
+    const latestRun =
+      task.delegatedExecution?.role === 'employee'
+        ? (await this.taskService.listTaskRuns(task.id))[0]
+        : undefined;
     return this.createSuccessResult(
-      { success: true, action: 'get', task: materializeTaskForOutput(task) },
+      {
+        success: true,
+        action: 'get',
+        task: materializeTaskForOutput(task),
+        ...(latestRun
+          ? {
+              runId: latestRun.id,
+              ...(latestRun.chatSessionId ? { sessionId: latestRun.chatSessionId } : {}),
+            }
+          : {}),
+      },
       this.formatTaskSummary(task)
     );
   }

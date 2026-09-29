@@ -147,11 +147,19 @@ export class BrowserViewTool extends BaseBrowserTool {
     const screenshotsDir = path.join(sessionPath, 'browsers', sanitizedWindowId, 'screenshots');
     await fs.promises.mkdir(screenshotsDir, { recursive: true });
     const captureDeadline = Date.now() + 5000;
-    let screenshot = await this.browserService.screenshot(
-      sessionId,
-      path.join(screenshotsDir, `view-${Date.now()}.png`),
-      { format: 'png', allowFocus: false, tabId: resolvedTabId }
-    );
+    const capture = () =>
+      this.browserService.screenshot(
+        sessionId,
+        path.join(screenshotsDir, `view-${Date.now()}.png`),
+        { format: 'png', allowFocus: false, tabId: resolvedTabId }
+      );
+    let screenshot = await capture();
+    // A view is read-only. A native-host roundtrip can time out even though the
+    // extension and tab are still healthy; retry this explicit capture once on
+    // the same tab. Do not retry clicks or background action captures here.
+    if (!screenshot.success && /Native messaging timeout/i.test(screenshot.error || '')) {
+      screenshot = await capture();
+    }
     let blankCapture = false;
     while (screenshot.success && screenshot.screenshotPath) {
       blankCapture = await isEffectivelyBlankProofImage(screenshot.screenshotPath);

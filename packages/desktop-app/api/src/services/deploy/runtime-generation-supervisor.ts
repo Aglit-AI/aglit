@@ -376,8 +376,9 @@ const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
 // A live Electron generation can miss several localhost probes while a managed bundle is
 // being unpacked, signed, or indexed. Child exit handling already recovers real crashes
 // immediately; health-only replacement should wait long enough to avoid multiplying that load.
-const ACTIVE_GENERATION_HEALTH_FAILURE_MIN_SPAN_MS = 90_000;
-const ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_MIN_SPAN_MS = 120_000;
+const ACTIVE_GENERATION_HEALTH_FAILURE_MIN_SPAN_MS = 45_000;
+const ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_MIN_SPAN_MS = 90_000;
+const ACTIVE_GENERATION_HEALTH_MONITOR_INTERVAL_MS = 10_000;
 const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   PROMOTE_TIMEOUT_MS +
   CANDIDATE_VERIFY_TIMEOUT_MS +
@@ -2008,6 +2009,8 @@ export class RuntimeGenerationSupervisor {
   private cloudflarePublicAliasFailures: { count: number; firstAt: number; lastAt: number } | null =
     null;
   private reapTimer: NodeJS.Timeout | null = null;
+  private activeHealthMonitorTimer: NodeJS.Timeout | null = null;
+  private activeHealthMonitorInFlight = false;
   private reapPromise: Promise<void> | null = null;
   private activeRecoveryPromise: Promise<void> | null = null;
   private promotionInFlightGenerationId: string | null = null;
@@ -2356,11 +2359,9 @@ export class RuntimeGenerationSupervisor {
       await this.reapUntrackedAglitAppRoots('post-startup-active-generation');
 
     // After supervisor (re)start, if we loaded/re-attached an "active" generation (pid alive from state),
-    // proactively verify its remote health. The child pid being alive does NOT guarantee its
-    // internal remote-access server is listening/healthy (e.g. after hard pkill -9 of sup, previous
-    // deploy, or state where listener failed to bind). If remoteOk is false, immediately recover
-    // to a fresh generation using 'immediate' mode. This prevents the "app unresponsive" state
-    // (remoteOk false while publicAlias may pass) after supervisor cycles or restarts.
+    // proactively verify its remote health. A live child pid does not guarantee that
+    // either API is responsive. Startup and periodic probes use the same sustained
+    // failure threshold so recovery is prompt without amplifying transient load.
     const activeOnStart = this.getActiveGeneration();
     // A cold controller upgrade retains the previous API generation, but its
     // independently owned publisher must execute the new controller's artifacts.
@@ -2405,6 +2406,28 @@ export class RuntimeGenerationSupervisor {
       }, CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS);
       this.tunnelMonitorTimer.unref?.();
     }
+
+    // Remote handoffs and browser tools can leave a dead generation selected without
+    // making enough inbound requests to advance the recovery threshold. Probe it
+    // independently, using the same coalesced health/recovery path as routing.
+    this.activeHealthMonitorTimer = setInterval(() => {
+      if (this.isClosing || this.activeHealthMonitorInFlight) return;
+      const active = this.getActiveGeneration();
+      if (!active || active.status === 'starting') return;
+      this.activeHealthMonitorInFlight = true;
+      void this.checkGenerationHealth(active, {
+        includePublicAlias: false,
+        timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
+        recoveryMode: 'threshold',
+      })
+        .catch(error => {
+          console.warn('[DeploySupervisor] Active generation monitor failed:', error);
+        })
+        .finally(() => {
+          this.activeHealthMonitorInFlight = false;
+        });
+    }, ACTIVE_GENERATION_HEALTH_MONITOR_INTERVAL_MS);
+    this.activeHealthMonitorTimer.unref?.();
 
     this.reapTimer = setInterval(() => {
       void this.reapDrainedGenerations().catch(error => {
@@ -2731,6 +2754,10 @@ export class RuntimeGenerationSupervisor {
     if (this.reapTimer) {
       clearInterval(this.reapTimer);
       this.reapTimer = null;
+    }
+    if (this.activeHealthMonitorTimer) {
+      clearInterval(this.activeHealthMonitorTimer);
+      this.activeHealthMonitorTimer = null;
     }
     if (this.tunnelMonitorTimer) {
       clearInterval(this.tunnelMonitorTimer);
