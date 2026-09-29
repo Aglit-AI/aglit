@@ -377,9 +377,7 @@ describe('CustomTool describe ranking', () => {
       x_aglit_tool_name: 'custom_web_chatgpt',
       payload: { action: 'send_message' },
     });
-    const compactText = String(
-      result.content?.[0] && 'text' in result.content[0] ? result.content[0].text : ''
-    );
+    const compactText = String((result as any).content?.[0]?.text ?? '');
     const payload = parseFirstResult(result);
 
     expect(payload.resultTruncated).toBe(true);
