@@ -66,3 +66,22 @@ describe('explicit chat stop completion', () => {
     expect(waitForCompletion).toHaveBeenNthCalledWith(2, 2_000);
   });
 });
+
+it('does not force-stop a replacement invocation after the stop response was acknowledged', async () => {
+  let current = true;
+  const forceStop = jest.fn();
+  const waitForCompletion = jest.fn(async () => {
+    // The user sends a new message while the old stop completion is still waiting.
+    current = false;
+    return false;
+  });
+  await expect(
+    ensureExplicitChatStopCompleted({
+      waitForCompletion,
+      forceStop,
+      isStillCurrent: () => current,
+    })
+  ).resolves.toEqual({ forced: false, finished: true });
+  expect(forceStop).not.toHaveBeenCalled();
+  expect(waitForCompletion).toHaveBeenCalledTimes(1);
+});

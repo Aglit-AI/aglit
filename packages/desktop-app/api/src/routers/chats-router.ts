@@ -27,6 +27,8 @@ import {
   getSessionEventOwners,
   GlobalSessionEventSubscriber,
   killProcessBySessionId,
+  killProviderInvocation,
+  wasSessionUserCancelled,
   markSessionAsUserCancelled,
   removePersistedInvocationsForSession,
   removeSessionEventSubscriber,
@@ -1373,6 +1375,17 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       const resolvedAgentId = resolveAgentIdForSession(sessionId, agentIdParam, storageManager);
 
+      const stoppedInvocationIds = new Set(
+        getActiveProviderInvocations(true)
+          .filter(entry => entry.sessionId === sessionId)
+          .map(entry => entry.streamId)
+      );
+      const isCurrentStop = () =>
+        wasSessionUserCancelled(sessionId) &&
+        getActiveProviderInvocations(true)
+          .filter(entry => entry.sessionId === sessionId)
+          .every(entry => stoppedInvocationIds.has(entry.streamId));
+
       markSessionAsUserCancelled(sessionId);
       await persistSessionTerminalState(sessionId, 'stopped', {
         agentId: resolvedAgentId,
@@ -1433,6 +1446,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           2000
         );
       }
+      // A concurrent new user message can supersede Stop even before its HTTP response.
+      if (!isCurrentStop()) {
+        res.json({ success: true, wasRunning: false, agentId: resolvedAgentId ?? undefined });
+        return;
+      }
       const coldStoppedProviders = coldStopPersistedProviderInvocationsForSession(sessionId);
       const coldStoppedResidentTrees = await coldStopResidentProviderProcessesForSession(sessionId);
       const killed = killProcessBySessionId(sessionId, 'SIGTERM');
@@ -1441,9 +1459,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         try {
           const completion = await ensureExplicitChatStopCompleted({
             waitForCompletion: timeoutMs => waitForSessionCompletion(sessionId, timeoutMs),
-            forceStop: async () => {
-              killProcessBySessionId(sessionId, 'SIGKILL', { markUserCancelled: false });
-              await coldStopResidentProviderProcessesForSession(sessionId);
+            isStillCurrent: isCurrentStop,
+            forceStop: () => {
+              // Never target the session broadly after acknowledging Stop: a new user turn
+              // may already own it. Only terminate invocations captured by this stop request.
+              for (const streamId of stoppedInvocationIds)
+                killProviderInvocation(streamId, 'SIGKILL');
             },
           });
           if (completion.forced) {
@@ -1472,6 +1493,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       setImmediate(async () => {
         await waitForExitPromise;
+        if (!isCurrentStop()) return;
         const stopTimestamp = Date.now();
         const resolvedStopAgentId = resolvedAgentId ?? agentIdParam ?? undefined;
 
