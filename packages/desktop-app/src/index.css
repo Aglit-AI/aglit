@@ -3053,8 +3053,9 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
     [data-testid='webrtc-live-stream-surface'] {
-    max-height: 100dvh !important;
-    max-width: 100dvw !important;
+    /* Follow the media container's axes, which swap on manual rotation. */
+    max-height: 100% !important;
+    max-width: 100% !important;
     padding-top: 0 !important;
   }
 
