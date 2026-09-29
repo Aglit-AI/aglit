@@ -52,6 +52,15 @@ describe('custom_web_google_sheets spec', () => {
     expect(spec).toContain('Google Sheets API for scripted create, read, format, and batch updates');
   });
 
+  it('documents the optional live browser preview as a boolean', () => {
+    const spec = JSON.parse(loadSpecSource());
+    const generated = JSON.parse(loadActionSchemaSource());
+    expect(spec.components.schemas.GoogleSheetsWorkspaceApiInput.properties.openLiveView.type).toBe(
+      'boolean'
+    );
+    expect(generated.inputSchema.properties.openLiveView.type).toBe('boolean');
+  });
+
   it('requires explicit authorization before making an image anyone-readable', () => {
     const spec = JSON.parse(loadSpecSource());
     const schemas = JSON.parse(loadActionSchemaSource());
