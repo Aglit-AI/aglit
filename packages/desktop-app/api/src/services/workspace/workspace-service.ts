@@ -80,6 +80,7 @@ interface PackageResourceManifest {
     tasks: Array<Record<string, unknown>>;
     customTools: Array<Record<string, unknown>>;
     skills: Array<Record<string, unknown>>;
+    workspaceMemories?: Array<{ id: string; content: string }>;
     widgets: AglitWidgetDefinition[];
   };
 }
@@ -1136,6 +1137,19 @@ function normalizeSkills(rawSkills: unknown): Array<Record<string, unknown>> {
     .filter((entry): entry is Record<string, unknown> => entry !== null);
 }
 
+function normalizeWorkspaceMemories(rawMemories: unknown): Array<{ id: string; content: string }> {
+  if (!Array.isArray(rawMemories)) return [];
+  const seen = new Set<string>();
+  return rawMemories.flatMap(entry => {
+    const record = toRecord(entry);
+    const id = typeof record?.id === 'string' ? record.id.trim() : '';
+    const content = typeof record?.content === 'string' ? record.content.trim() : '';
+    if (!id || !content || id.length > 128 || content.length > 2_048 || seen.has(id)) return [];
+    seen.add(id);
+    return [{ id, content }];
+  });
+}
+
 function normalizeWidgets(rawWidgets: unknown): AglitWidgetDefinition[] {
   if (!Array.isArray(rawWidgets)) {
     return [];
@@ -1247,6 +1261,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
   >;
   const skills = normalizeSkills(await readJson('skills/skills.json', []));
   const widgets = normalizeWidgets(await readJson('widgets/widgets.json', []));
+  const workspaceMemories = normalizeWorkspaceMemories(metadata.workspaceMemories);
 
   const manifest = {
     ...(workspaceId ? { workspaceId } : {}),
@@ -1285,6 +1300,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
       tasks,
       customTools: Array.isArray(customTools) ? customTools : [],
       skills,
+      workspaceMemories,
       widgets,
     },
   };
@@ -1669,6 +1685,9 @@ async function loadPackageManifestUncached(
             skills: Array.isArray(resources.skills)
               ? normalizeSkills(resources.skills)
               : defaultsManifest.resources.skills,
+            workspaceMemories: normalizeWorkspaceMemories(
+              resources.workspaceMemories ?? defaultsManifest.resources.workspaceMemories
+            ),
             widgets: Array.isArray(resources.widgets)
               ? normalizeWidgets(resources.widgets)
               : defaultsManifest.resources.widgets,
@@ -2164,7 +2183,8 @@ function toManagedAgentResource(
   source: ManagedSourceDescriptor,
   managedCustomToolIds: Set<string>,
   fallbackIndex: number,
-  deviceAssignments: readonly EmployeeDeviceAssignment[] = []
+  deviceAssignments: readonly EmployeeDeviceAssignment[] = [],
+  workspaceMemories: readonly { id: string; content: string }[] = []
 ): ManagedAgentResource {
   const originalId = normalizeResourceId(
     typeof rawAgent.id === 'string' ? rawAgent.id : undefined,
@@ -2181,6 +2201,16 @@ function toManagedAgentResource(
     originalId,
     deviceAssignments
   );
+  if (workspaceMemories.length > 0) {
+    const shared = workspaceMemories.map(memory => `- ${memory.content}`).join('\n');
+    const promptField =
+      typeof clonedAgent.systemPrompt === 'string' ? 'systemPrompt' : 'extendedSystemPrompt';
+    const current = typeof clonedAgent[promptField] === 'string' ? clonedAgent[promptField] : '';
+    clonedAgent[promptField] = [current, `Workspace memories (shared, code-owned):\n${shared}`]
+      .filter(Boolean)
+      .join('\n\n');
+    clonedAgent.workspaceMemories = deepClone(workspaceMemories);
+  }
 
   const toolIds = toStringArray(clonedAgent.toolIds);
 
@@ -2332,7 +2362,8 @@ export async function getManagedWorkspaceAgent(
       source,
       managedCustomToolIds,
       index,
-      context.manifest.resources.deviceAssignments
+      context.manifest.resources.deviceAssignments,
+      context.manifest.resources.workspaceMemories
     );
     if (selectedAgents && !selectedAgents.has(managedAgent.id)) {
       continue;
@@ -2610,7 +2641,8 @@ async function computeManagedResourcesSnapshot(
         source,
         managedCustomToolOriginalIds,
         index,
-        context.manifest.resources.deviceAssignments
+        context.manifest.resources.deviceAssignments,
+        context.manifest.resources.workspaceMemories
       );
       if (selectedAgents && !selectedAgents.has(managedAgent.id)) {
         return;

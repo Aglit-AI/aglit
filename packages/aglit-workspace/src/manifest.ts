@@ -120,6 +120,13 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     agents: [AGLIT_MIKE_AGENT, AGLIT_MILLY_AGENT, AGLIT_AGLE_AGENT, ...AGLIT_ENGINEER_AGENTS],
     tasks: DEMO_TEAM_ACCOUNTING_TASKS,
     customTools: [],
+    workspaceMemories: [
+      {
+        id: 'tax-portal-evidence',
+        content:
+          'A portal login redirect, security challenge, or duplicate-tab warning is an access observation, not a tax-ID result. Recover the portal path before accepting a blocked row; preserve the exact submitted ID and screenshot for every sample.',
+      },
+    ],
     // Unassigned workspace skills are inherited by every employee in the workspace.
     skills: [
       SPREADSHEET_REPORT_SKILL,

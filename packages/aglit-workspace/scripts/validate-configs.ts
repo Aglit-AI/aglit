@@ -89,6 +89,20 @@ function run(): void {
     'aglit-miki-agent',
   ];
   const demoAgentIds = ['aglit-milly-agent', 'aglit-brian-agent', 'aglit-iris-agent'];
+  const workspaceMemories = resources.workspaceMemories ?? [];
+  assert.equal(
+    new Set(workspaceMemories.map(memory => memory.id)).size,
+    workspaceMemories.length,
+    'Workspace memory IDs must be unique.'
+  );
+  for (const memory of workspaceMemories) {
+    assert.ok(memory.id.trim() && memory.id.length <= 128, 'Workspace memory needs a valid ID.');
+    assert.ok(
+      memory.content.trim() && memory.content.length <= 2_048,
+      'Workspace memory needs bounded content.'
+    );
+  }
+
   for (const agentId of squadAgentIds) {
     const squadAgent = resources.agents.find(candidate => candidate.id === agentId);
     const prompt = squadAgent?.extendedSystemPrompt ?? '';

@@ -371,6 +371,9 @@ export interface AgentConfig extends Omit<
   /** Current version number of the agent configuration. */
   version?: number;
 
+  /** Read-only code-owned workspace memories inherited by every employee. */
+  workspaceMemories?: Array<{ id: string; content: string }>;
+
   /** Supporting resources associated with this agent. */
   assets?: AgentAsset[];
   /** Reviewable product and architecture artifacts surfaced in Agent Settings. */
