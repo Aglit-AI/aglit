@@ -4352,11 +4352,16 @@ html.aglit-mobile-webview-embed
   background: #f3f4f7 !important;
 }
 
-/* Native WebViews resize their page above the software keyboard. Keep the
-   composer on the resized frame edge; padding on the frame had moved its
-   absolute positioning box 104px above that edge. */
+/* The native WebView fills the screen behind the system navigation area.
+   Reserve only the native safe inset; it drops to zero as Android opens its
+   keyboard, keeping the flex composer directly above the keys. */
 @media (max-width: 960px) {
   html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
+    padding-bottom: var(--aglit-native-safe-area-bottom, 0px);
+  }
+
+  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
     padding-bottom: 0;
   }
@@ -4364,11 +4369,13 @@ html.aglit-mobile-webview-embed
   html.aglit-mobile-webview-embed
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
-    position: absolute !important;
+    bottom: calc(var(--aglit-native-safe-area-bottom, 0px) + 4px) !important;
+  }
+
+  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
+    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
+    .aglit-new-chat-composer-dock {
     bottom: 4px !important;
-    inset-inline: 0 !important;
-    padding-bottom: 0 !important;
-    transform: none !important;
   }
 
   html.aglit-mobile-webview-embed
