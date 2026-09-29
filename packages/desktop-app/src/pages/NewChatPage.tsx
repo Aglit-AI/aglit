@@ -7856,7 +7856,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       initializingSession={initializingSession}
                       activeSessionLaunch={draftSessionRunActive}
                       canSend={canSend}
-                      autoFocus
+                      autoFocus={!chatsDrawerOpen}
                     />
                   </div>
                 </div>

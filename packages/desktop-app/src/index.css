@@ -4391,8 +4391,8 @@ html.aglit-mobile-webview-embed
   html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-stage {
-    flex: 0 0 auto !important;
-    height: max(150px, min(75vw, calc(100dvh - var(--aglit-new-chat-keyboard-inset, 0px) - 250px)));
+    flex: 1 1 auto !important;
+    height: auto;
     min-height: 0;
     border-radius: 12px;
   }
@@ -4438,6 +4438,30 @@ html.aglit-mobile-webview-embed
     box-shadow:
       0 14px 40px rgba(15, 23, 42, 0.2),
       inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+  }
+}
+
+/* Keep the phone composer on one row while the keyboard is open. */
+@media (max-width: 960px) and (orientation: portrait) {
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer {
+    display: block;
+    min-height: 60px !important;
+    padding: 6px !important;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-dock .aglit-new-chat-composer-input,
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-composer-dock
+    .aglit-new-chat-composer-input:empty {
+    min-height: 46px !important;
+    padding: 11px 6.75rem 11px 12px !important;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions {
+    position: absolute !important;
+    right: 8px !important;
+    bottom: 12px !important;
+    margin-top: 0 !important;
   }
 }
 

@@ -201,6 +201,7 @@ export function MobileAuthenticatedWebViewPage({
         // page behind the keyboard while the composer moves above it.
         scrollEnabled={Platform.OS !== 'ios'}
         keyboardDisplayRequiresUserAction={false}
+        hideKeyboardAccessoryView={Platform.OS === 'ios'}
         scalesPageToFit={false}
         originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
         allowUniversalAccessFromFileURLs={true}
