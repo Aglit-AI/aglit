@@ -101,6 +101,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     const updateKeyboardInset = () => {
       const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
       root.style.setProperty('--aglit-new-chat-keyboard-inset', `${Math.round(inset)}px`);
+      root.dataset.aglitNewChatKeyboardVisible = inset > 96 ? 'true' : 'false';
     };
     updateKeyboardInset();
     viewport.addEventListener('resize', updateKeyboardInset);
@@ -111,6 +112,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       viewport.removeEventListener('scroll', updateKeyboardInset);
       window.removeEventListener('resize', updateKeyboardInset);
       root.style.removeProperty('--aglit-new-chat-keyboard-inset');
+      delete root.dataset.aglitNewChatKeyboardVisible;
     };
   }, [autoFocus]);
 
