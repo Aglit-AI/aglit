@@ -7,6 +7,13 @@ import * as path from 'path';
 import { container } from 'tsyringe';
 
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
+import { TaskService } from '../../../../task/task-service';
+import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
+
+jest.mock('../../../../task/task-service', () => ({ TaskService: class TaskService {} }));
+jest.mock('../../../../devices/employee-task-dispatch', () => ({
+  executeEmployeeTaskOperation: jest.fn(),
+}));
 
 // Use an env var so tests can set a per-test temp userData root.
 jest.mock('../../../../../utils/path-manager', () => ({
@@ -96,6 +103,108 @@ describe('WaitTool', () => {
       });
     } finally {
       wait.mockRestore();
+    }
+  });
+
+  it('requires a timeout and an owned child for task waits', async () => {
+    const missingTimeout = await new WaitTool().execute(
+      { task_id: 'child' }, { sessionId: 'parent-session', agentId: 'agent-1' } as any
+    );
+    expect(missingTimeout.isError).toBe(true);
+    expect((missingTimeout as any).content[0].text).toContain('timeout_seconds');
+
+    const resolve = container.resolve.bind(container);
+    const spy = jest.spyOn(container, 'resolve').mockImplementation((token: any) =>
+      token === TaskService
+        ? ({ resolveTaskBySessionId: jest.fn().mockResolvedValue({ id: 'parent' }),
+             getTask: jest.fn().mockResolvedValue({ id: 'child', parentTaskId: 'other' }) } as any)
+        : resolve(token)
+    );
+    try {
+      const unrelated = await new WaitTool().execute(
+        { task_id: 'child', timeout_seconds: 1 },
+        { sessionId: 'parent-session', agentId: 'agent-1' } as any
+      );
+      expect(unrelated.isError).toBe(true);
+      expect((unrelated as any).content[0].text).toContain('child task');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('resumes when a child task finishes', async () => {
+    const resolve = container.resolve.bind(container);
+    const getTask = jest.fn()
+      .mockResolvedValueOnce({ id: 'child', parentTaskId: 'parent', status: 'active' })
+      .mockResolvedValueOnce({ id: 'child', parentTaskId: 'parent', status: 'active' })
+      .mockResolvedValueOnce({ id: 'child', parentTaskId: 'parent', status: 'completed' });
+    const spy = jest.spyOn(container, 'resolve').mockImplementation((token: any) =>
+      token === TaskService
+        ? ({ resolveTaskBySessionId: jest.fn().mockResolvedValue({ id: 'parent' }), getTask } as any)
+        : resolve(token)
+    );
+    const pending = resolve(PendingUserMessageService);
+    const messageWait = jest.spyOn(pending, 'waitForMessage').mockResolvedValue(null);
+    try {
+      const result = await new WaitTool().execute(
+        { task_id: 'child', timeout_seconds: 1 },
+        { sessionId: 'parent-session', agentId: 'agent-1' } as any
+      );
+      expect(result.isError).toBe(false);
+      expect(result._meta?.result).toMatchObject({
+        mode: 'task', taskId: 'child', triggered: true, status: 'completed',
+      });
+    } finally {
+      messageWait.mockRestore();
+      spy.mockRestore();
+    }
+  });
+
+  it('returns control without cancelling an unfinished child at its timeout', async () => {
+    const resolve = container.resolve.bind(container);
+    const spy = jest.spyOn(container, 'resolve').mockImplementation((token: any) =>
+      token === TaskService
+        ? ({ resolveTaskBySessionId: jest.fn().mockResolvedValue({ id: 'parent' }),
+             getTask: jest.fn().mockResolvedValue({ id: 'child', parentTaskId: 'parent', status: 'active' }) } as any)
+        : resolve(token)
+    );
+    const pending = resolve(PendingUserMessageService);
+    const messageWait = jest.spyOn(pending, 'waitForMessage').mockImplementation(async () => {
+      await new Promise(done => setTimeout(done, 20));
+      return null;
+    });
+    try {
+      const result = await new WaitTool().execute(
+        { task_id: 'child', timeout_seconds: 1 },
+        { sessionId: 'parent-session', agentId: 'agent-1' } as any
+      );
+      expect(result.isError).toBe(false);
+      expect(result._meta?.result).toMatchObject({
+        mode: 'task', taskId: 'child', triggered: false, timedOut: true, status: 'active',
+      });
+    } finally {
+      messageWait.mockRestore();
+      spy.mockRestore();
+    }
+  });
+
+  it('resumes when an authenticated employee run finishes', async () => {
+    const remote = executeEmployeeTaskOperation as jest.Mock;
+    remote.mockResolvedValueOnce({ _meta: { result: { run: { status: 'running' } } } });
+    remote.mockResolvedValueOnce({ _meta: { result: { run: { status: 'succeeded' } } } });
+    const pending = container.resolve(PendingUserMessageService);
+    const messageWait = jest.spyOn(pending, 'waitForMessage').mockResolvedValue(null);
+    try {
+      const result = await new WaitTool().execute(
+        { task_id: 'employee-task', employee_id: 'employee-1', run_id: 'run-1', timeout_seconds: 1 },
+        { id: 'wait-1', sessionId: 'parent-session', agentId: 'manager' } as any
+      );
+      expect(result._meta?.result).toMatchObject({
+        mode: 'task', triggered: true, status: 'succeeded', employeeId: 'employee-1',
+      });
+      expect(remote).toHaveBeenCalledTimes(2);
+    } finally {
+      messageWait.mockRestore();
     }
   });
 
