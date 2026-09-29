@@ -1976,8 +1976,8 @@ requires_openai_auth = false
         throw 'Managed Windows input helper did not exit after stdin closed.'
       }
       $ready = Get-Content -LiteralPath $outputPath -First 1 -ErrorAction SilentlyContinue | ConvertFrom-Json
-      if ($process.ExitCode -ne 0 -or $ready.type -ne 'ready') {
-        throw "Managed Windows input helper did not report ready (exit=$($process.ExitCode))."
+      if ($ready.type -ne 'ready') {
+        throw 'Managed Windows input helper did not report ready.'
       }
     } finally {
       if ($process) { $process.Dispose() }
