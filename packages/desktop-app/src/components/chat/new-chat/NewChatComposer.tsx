@@ -216,12 +216,19 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       return;
     const viewport = window.visualViewport;
     if (!viewport) return;
+    const baselineHeight = Math.max(window.innerHeight, viewport.height, window.screen.height);
     const updateKeyboardInset = () => {
       const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      const viewportHeight = Math.min(window.innerHeight, viewport.height + viewport.offsetTop);
       const isComposerFocused =
         inputRef.current === document.activeElement ||
         Boolean(inputRef.current?.contains(document.activeElement));
-      const keyboardVisible = isComposerFocused && inset > Math.max(180, window.innerHeight * 0.24);
+      // Some WKWebView versions shrink both layout and visual viewports, making
+      // their difference zero even while the keyboard is open.
+      const keyboardVisible =
+        isComposerFocused &&
+        (inset > Math.max(180, window.innerHeight * 0.24) ||
+          baselineHeight - viewportHeight > 160);
       root.style.setProperty(
         '--aglit-new-chat-keyboard-inset',
         `${Math.round(keyboardVisible ? inset : 0)}px`
@@ -233,8 +240,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
           Number.parseFloat(root.style.getPropertyValue('--aglit-new-chat-composer-offset')) || 0;
         const unshiftedBottom = dock.getBoundingClientRect().bottom - previousOffset;
         const nextOffset = Math.max(
-          -200,
-          Math.min(200, viewport.height + viewport.offsetTop - 4 - unshiftedBottom)
+          -window.screen.height,
+          Math.min(window.screen.height, viewport.height + viewport.offsetTop - 4 - unshiftedBottom)
         );
         root.style.setProperty('--aglit-new-chat-composer-offset', `${Math.round(nextOffset)}px`);
       } else {
