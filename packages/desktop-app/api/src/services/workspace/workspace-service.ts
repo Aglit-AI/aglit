@@ -2069,7 +2069,8 @@ function canonicalizeTaskAgentReferences(
 function toManagedSkillResource(
   rawSkill: Record<string, unknown>,
   source: ManagedSourceDescriptor,
-  fallbackIndex: number
+  fallbackIndex: number,
+  workspaceAgentIds: ReadonlySet<string>
 ): ManagedSkillResource {
   const originalId = normalizeResourceId(
     typeof rawSkill.id === 'string' ? rawSkill.id : undefined,
@@ -2085,7 +2086,12 @@ function toManagedSkillResource(
   const sourceUrl = buildManagedSourceUrl(source, 'skill', scopedId);
 
   const tags = uniqueStrings([...toStringArray(skillRecord.tags), 'managed', 'aglit', 'skill']);
-  const agentIds = uniqueStrings(toStringArray(skillRecord.agentIds));
+  // Skills without an explicit assignment belong to every agent in this workspace.
+  const agentIds = uniqueStrings(
+    Array.isArray(skillRecord.agentIds)
+      ? toStringArray(skillRecord.agentIds)
+      : [...workspaceAgentIds]
+  );
   if (!agentIds.includes('root-agent')) {
     agentIds.unshift('root-agent');
   }
@@ -2165,7 +2171,9 @@ function toManagedAgentResource(
     `agent-${fallbackIndex + 1}`
   );
   const clonedAgent = deepClone(rawAgent);
-  const assignedDeviceId = deviceAssignments.find(entry => entry.agentId === originalId)?.primaryLaptopDeviceId;
+  const assignedDeviceId = deviceAssignments.find(
+    entry => entry.agentId === originalId
+  )?.primaryLaptopDeviceId;
   const employeeName = resolveManagedDeviceDisplayName(assignedDeviceId);
   if (employeeName) clonedAgent.name = employeeName;
   clonedAgent.extendedSystemPrompt = withManagerRolePrompt(
@@ -2722,7 +2730,7 @@ async function computeManagedResourcesSnapshot(
     });
 
     context.manifest.resources.skills.forEach((rawSkill, index) => {
-      const managedSkill = toManagedSkillResource(rawSkill, source, index);
+      const managedSkill = toManagedSkillResource(rawSkill, source, index, managedLocalAgentIds);
       if (selectedSkills && !selectedSkills.has(managedSkill.id)) {
         return;
       }
