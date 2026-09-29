@@ -3870,14 +3870,14 @@ archive_tmp="$guest_stage_dir/.payload-$archive_name"
 fetched=0
 for host_ip in {host_candidates}; do
   echo "trying payload HTTP $host_ip:$http_port/$archive_name" >&2
-  probe="$(curl --connect-timeout 2 --max-time 5 -sI -o /dev/null -w '%{{http_code}}' "http://$host_ip:$http_port/$archive_name" || true)"
+  probe="$(curl --noproxy '*' --connect-timeout 2 --max-time 5 -sI -o /dev/null -w '%{{http_code}}' "http://$host_ip:$http_port/$archive_name" || true)"
   if [ "$probe" = "000" ] || [ -z "$probe" ]; then
     echo "payload HTTP $host_ip:$http_port unreachable (code=${{probe:-empty}})" >&2
     continue
   fi
   for attempt in 1 2 3; do
     rm -f "$archive_tmp"
-    if curl --connect-timeout 5 --max-time 900 -fsL "http://$host_ip:$http_port/$archive_name" -o "$archive_tmp" && tar -tf "$archive_tmp" >/dev/null; then
+    if curl --noproxy '*' --connect-timeout 5 --max-time 900 -fsL "http://$host_ip:$http_port/$archive_name" -o "$archive_tmp" && tar -tf "$archive_tmp" >/dev/null; then
       tar -xf "$archive_tmp" -C "$guest_stage_dir"
       fetched=1
       echo "payload HTTP fetch succeeded from $host_ip:$http_port" >&2
@@ -4009,8 +4009,8 @@ rm -f "$temp_frameworks_tar"
 rm -rf "$temp_unpack_root" "$backup_unpack_dir" "$backup_frameworks_dir" "$temp_frameworks_dir"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
   for host_ip in {host_candidates}; do
-    if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" >/dev/null 2>&1; then
-      curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" -o "$temp_asar"
+    if curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" >/dev/null 2>&1; then
+      curl --noproxy '*' --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" -o "$temp_asar"
       fetched=1
       break
     fi
@@ -4024,8 +4024,8 @@ fi
 fetched=0
 mkdir -p "$temp_unpack_root" "$target_unpacked_parent"
 for host_ip in {host_candidates}; do
-  if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_unpack_archive_name}" >/dev/null 2>&1; then
-    curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{http_unpack_archive_name}" -o "$temp_unpack_tar"
+  if curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_unpack_archive_name}" >/dev/null 2>&1; then
+    curl --noproxy '*' --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{http_unpack_archive_name}" -o "$temp_unpack_tar"
     fetched=1
     break
   fi
@@ -4041,8 +4041,8 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
   mkdir -p "$signature_dir"
   fetched_signature=0
   for host_ip in {host_candidates}; do
-    if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_signature_archive_name}" >/dev/null 2>&1; then
-      curl --connect-timeout 3 --max-time 120 -fsL "http://$host_ip:$http_port/{http_signature_archive_name}" -o "$temp_unpack_root/.code-signature.tar"
+    if curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_signature_archive_name}" >/dev/null 2>&1; then
+      curl --noproxy '*' --connect-timeout 3 --max-time 120 -fsL "http://$host_ip:$http_port/{http_signature_archive_name}" -o "$temp_unpack_root/.code-signature.tar"
       COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_root/.code-signature.tar" -C "$signature_dir"
       rm -f "$temp_unpack_root/.code-signature.tar"
       fetched_signature=1
@@ -4218,8 +4218,8 @@ fi
 fetched=0
 mkdir -p "$temp_frameworks_dir"
 for host_ip in {host_candidates}; do
-  if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_frameworks_archive_name}" >/dev/null 2>&1; then
-    curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{http_frameworks_archive_name}" -o "$temp_frameworks_tar"
+  if curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_frameworks_archive_name}" >/dev/null 2>&1; then
+    curl --noproxy '*' --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{http_frameworks_archive_name}" -o "$temp_frameworks_tar"
     fetched=1
     break
   fi
@@ -8946,14 +8946,14 @@ archive_tmp="$guest_stage_dir/.payload-$archive_name"
 fetched=0
 for host_ip in {host_candidates}; do
   echo "trying payload HTTP $host_ip:$http_port/$archive_name" >&2
-  probe="$(curl --connect-timeout 2 --max-time 5 -sI -o /dev/null -w '%{{http_code}}' "http://$host_ip:$http_port/$archive_name" || true)"
+  probe="$(curl --noproxy '*' --connect-timeout 2 --max-time 5 -sI -o /dev/null -w '%{{http_code}}' "http://$host_ip:$http_port/$archive_name" || true)"
   if [ "$probe" = "000" ] || [ -z "$probe" ]; then
     echo "payload HTTP $host_ip:$http_port unreachable (code=${{probe:-empty}})" >&2
     continue
   fi
   for attempt in 1 2 3; do
     rm -f "$archive_tmp"
-    if curl --connect-timeout 5 --max-time 900 -fsL "http://$host_ip:$http_port/$archive_name" -o "$archive_tmp" && tar -tf "$archive_tmp" >/dev/null; then
+    if curl --noproxy '*' --connect-timeout 5 --max-time 900 -fsL "http://$host_ip:$http_port/$archive_name" -o "$archive_tmp" && tar -tf "$archive_tmp" >/dev/null; then
       tar -xf "$archive_tmp" -C "$guest_stage_dir"
       fetched=1
       echo "payload HTTP fetch succeeded from $host_ip:$http_port" >&2
@@ -9085,8 +9085,8 @@ rm -f "$temp_frameworks_tar"
 rm -rf "$temp_unpack_root" "$backup_unpack_dir" "$backup_frameworks_dir" "$temp_frameworks_dir"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
   for host_ip in {host_candidates}; do
-    if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" >/dev/null 2>&1; then
-      curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" -o "$temp_asar"
+    if curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" >/dev/null 2>&1; then
+      curl --noproxy '*' --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" -o "$temp_asar"
       fetched=1
       break
     fi
@@ -9100,8 +9100,8 @@ fi
 fetched=0
 mkdir -p "$temp_unpack_root" "$target_unpacked_parent"
 for host_ip in {host_candidates}; do
-  if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_unpack_archive_name}" >/dev/null 2>&1; then
-    curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{http_unpack_archive_name}" -o "$temp_unpack_tar"
+  if curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_unpack_archive_name}" >/dev/null 2>&1; then
+    curl --noproxy '*' --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{http_unpack_archive_name}" -o "$temp_unpack_tar"
     fetched=1
     break
   fi
@@ -9117,8 +9117,8 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
   mkdir -p "$signature_dir"
   fetched_signature=0
   for host_ip in {host_candidates}; do
-    if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_signature_archive_name}" >/dev/null 2>&1; then
-      curl --connect-timeout 3 --max-time 120 -fsL "http://$host_ip:$http_port/{http_signature_archive_name}" -o "$temp_unpack_root/.code-signature.tar"
+    if curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_signature_archive_name}" >/dev/null 2>&1; then
+      curl --noproxy '*' --connect-timeout 3 --max-time 120 -fsL "http://$host_ip:$http_port/{http_signature_archive_name}" -o "$temp_unpack_root/.code-signature.tar"
       COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_root/.code-signature.tar" -C "$signature_dir"
       rm -f "$temp_unpack_root/.code-signature.tar"
       fetched_signature=1
@@ -9294,8 +9294,8 @@ fi
 fetched=0
 mkdir -p "$temp_frameworks_dir"
 for host_ip in {host_candidates}; do
-  if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_frameworks_archive_name}" >/dev/null 2>&1; then
-    curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{http_frameworks_archive_name}" -o "$temp_frameworks_tar"
+  if curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_frameworks_archive_name}" >/dev/null 2>&1; then
+    curl --noproxy '*' --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/{http_frameworks_archive_name}" -o "$temp_frameworks_tar"
     fetched=1
     break
   fi
