@@ -2286,7 +2286,7 @@ export class TaskSchedulerService {
       void invokeSession({
         agentId,
         sessionId: run.sessionId,
-        query: `Resume durable task ${JSON.stringify(taskLabel)} from its persisted timeline and todos. Complete every unfinished acceptance criterion in this same task and session; do not create a replacement task or session.`,
+        query: `Resume durable task ${JSON.stringify(taskLabel)} from its persisted timeline and todos. First reconcile the current task board and recent manager/employee updates: status, owner, unfinished acceptance criteria, blockers, and any work another agent already completed, merged, deployed, or proved. For coding, fetch and compare upstream Git state with the shared checkout before making changes; coordinate integration without overwriting dirty edits or rebasing shared history. Keep the check bounded and skip it on rapid repeated retries when nothing changed. Complete only the remaining acceptance criteria in this same task and session; do not create a replacement task or session.`,
         suppressUserMessageLog: true,
         recordUserMessage: false,
         isSubInvocation: true,

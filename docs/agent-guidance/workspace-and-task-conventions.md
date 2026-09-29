@@ -1,6 +1,7 @@
 ## Conventions
 
 - All employees work directly on master in their existing shared checkout. Do not create task/feature branches or worktrees. Fetch origin master frequently and fast-forward when safe; commit reviewed changes and push master. Preserve concurrent dirty files, coordinate overlaps, and never force-push or rebase shared/published history.
+- After an interrupted provider run, device restart, explicit task resumption, or roughly 15 minutes idle, re-read the canonical task and recent manager/employee updates before consequential work. Check owner, status, todos, blockers, merged commits, deployment, and remaining proof; skip work already completed elsewhere. For code, fetch and compare upstream with the dirty shared checkout, then coordinate safe integration. Keep checks bounded and avoid repeating them in rapid retries with no state change.
 
 - Never use Git worktrees for agent or subagent work. All agents must work in the shared repository workspace, preserve concurrent edits, and coordinate with disjoint file ownership.
 - Never `git stash` (including `stash push`, `stash -u`, or `stash --keep-index`) to hide in-progress or other agents' working-tree files before a deploy, commit, rebase, or type-check. Leave concurrent edits in place. Commit or deploy only the files you own. If a dirty tree blocks a command, stop and coordinate; do not sweep the tree into `wip-unrelated-*` stashes.

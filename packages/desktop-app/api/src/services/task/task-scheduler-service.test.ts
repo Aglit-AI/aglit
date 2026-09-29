@@ -231,6 +231,8 @@ describe('cross-generation task process discovery', () => {
       })
     );
     expect(invokeSpy.mock.calls[0]?.[0].query).toContain('Finish task recovery (AGLE-2001)');
+    expect(invokeSpy.mock.calls[0]?.[0].query).toContain('reconcile the current task board');
+    expect(invokeSpy.mock.calls[0]?.[0].query).toContain('fetch and compare upstream Git state');
     expect(invokeSpy.mock.calls[0]?.[0].query.toLowerCase()).not.toBe('continue');
     expect(service.toolsProviderService.executeTool).not.toHaveBeenCalled();
     expect(service.pendingUserMessageService.queue).not.toHaveBeenCalled();

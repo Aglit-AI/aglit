@@ -50,8 +50,8 @@ function run(): void {
   assert.equal(AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId, agent.id);
   assert.equal(
     resources.agents.find(candidate => candidate.id === 'aglit-agle-agent')?.version,
-    42,
-    'Agle must adopt the updated Squad deployment and teammate guidance.'
+    45,
+    'Agle must adopt the current shared engineering and recovery guidance.'
   );
   const assignments = resources.deviceAssignments ?? [];
   const manager = assignments.find(entry => entry.agentId === agent.id)!;
