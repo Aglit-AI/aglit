@@ -118,7 +118,7 @@ const DiffCell = ({
   const content = normalizeLine(text);
   return (
     <div
-      className={`grid grid-cols-[1.25rem_minmax(0,1fr)] whitespace-pre border px-2 py-1 font-mono text-[10px] leading-4 ${typeClasses[type]}`}
+      className={`grid grid-cols-[1rem_minmax(0,1fr)] whitespace-pre border px-1.5 py-0 font-mono text-[10px] leading-[14px] ${typeClasses[type]}`}
     >
       <span className="select-none text-center font-semibold opacity-55" aria-hidden="true">
         {marker ?? ''}
