@@ -951,7 +951,7 @@ run_host_transfer_ssh() {
   # and a retry can establish a fresh channel instead of retaining the payload for hours.
   /usr/bin/perl -e 'alarm shift; exec @ARGV' \
     "$HOST_TRANSFER_TIMEOUT_SECONDS" \
-    /usr/bin/ssh \
+    ssh \
     -o BatchMode=yes \
     -o ConnectTimeout=10 \
     -o ServerAliveInterval=15 \
