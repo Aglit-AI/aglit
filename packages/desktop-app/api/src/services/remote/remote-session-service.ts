@@ -1854,7 +1854,7 @@ export class RemoteSessionService {
 
   /**
    * Import remote sessions + key material carried over from the previous generation.
-   * Pre-populates the encryption cache so the new gen can serve E2E immediately.
+   * Loads key material for on-demand derivation in the new generation.
    */
   async importRemoteSessionsForCarryOver(sessions: StoredSession[]): Promise<number> {
     await this.ensureInitialized();
@@ -1867,20 +1867,6 @@ export class RemoteSessionService {
         this.sessions.set(s.sessionId, { ...s });
         imported++;
         changed = true;
-        if (s.encryptionPublicKey && s.encryptionServerPrivateKey) {
-          try {
-            const key = this.deriveEncryptionKey(s as any);
-            this.encryptionKeyCache.set(s.sessionId, {
-              key,
-              expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS,
-            });
-          } catch (e) {
-            console.warn(
-              '[RemoteSessionService] pre-derive on carry-over import failed for',
-              s.sessionId
-            );
-          }
-        }
       } else if (
         s.encryptionServerPrivateKey &&
         s.encryptionServerPrivateKey !== existing.encryptionServerPrivateKey
@@ -1891,13 +1877,6 @@ export class RemoteSessionService {
         existing.encryptionPublicKey = s.encryptionPublicKey ?? existing.encryptionPublicKey;
         changed = true;
         this.clearEncryptionKeyForSession(s.sessionId);
-        try {
-          const key = this.deriveEncryptionKey(existing);
-          this.encryptionKeyCache.set(s.sessionId, {
-            key,
-            expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS,
-          });
-        } catch {}
       }
       // Seed device-based keys from carried session (crypto source of truth is per-device, not per sessionId).
       if (s.deviceFingerprint && s.encryptionPublicKey && s.encryptionServerPrivateKey) {
@@ -1910,15 +1889,9 @@ export class RemoteSessionService {
             'ECDH-P256') as EncryptionKeyAlgorithm,
           updatedAt: s.lastAccessedAt || this.now(),
         };
+        this.clearEncryptionKeyForDevice(s.deviceFingerprint);
         this.deviceKeys.set(s.deviceFingerprint, mat);
         changed = true;
-        try {
-          const key = this.deriveFromDeviceMaterial(mat);
-          this.encryptionKeyCache.set(s.deviceFingerprint, {
-            key,
-            expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS,
-          });
-        } catch {}
       }
     }
     if (changed) {
@@ -2013,21 +1986,6 @@ export class RemoteSessionService {
         const existing = this.sessions.get(session.sessionId);
         if (!existing) {
           this.sessions.set(session.sessionId, session);
-          if (
-            session.status === 'active' &&
-            session.encryptionPublicKey &&
-            session.encryptionServerPrivateKey
-          ) {
-            try {
-              const derivedKey = this.deriveEncryptionKey(session);
-              this.encryptionKeyCache.set(session.sessionId, {
-                key: derivedKey,
-                expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS,
-              });
-            } catch {
-              // derive on first real use
-            }
-          }
           continue;
         }
 
@@ -2050,18 +2008,7 @@ export class RemoteSessionService {
             encryptionKeyAlgorithm:
               existing.encryptionKeyAlgorithm || session.encryptionKeyAlgorithm,
           });
-          const merged = this.sessions.get(session.sessionId);
-          if (merged?.encryptionPublicKey && merged.encryptionServerPrivateKey) {
-            try {
-              const derivedKey = this.deriveEncryptionKey(merged);
-              this.encryptionKeyCache.set(merged.sessionId, {
-                key: derivedKey,
-                expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS,
-              });
-            } catch {
-              // derive on first real use
-            }
-          }
+          this.clearEncryptionKeyForSession(session.sessionId);
         }
       }
       // Also refresh device keys (primary E2E material, device-based not sessionId-based)
@@ -2093,15 +2040,6 @@ export class RemoteSessionService {
       if (!dk || !dk.deviceFingerprint || !dk.encryptionServerPrivateKey) continue;
       if (!this.deviceKeys.has(dk.deviceFingerprint)) {
         this.deviceKeys.set(dk.deviceFingerprint, { ...dk });
-        try {
-          const derivedKey = this.deriveFromDeviceMaterial(dk);
-          this.encryptionKeyCache.set(dk.deviceFingerprint, {
-            key: derivedKey,
-            expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS,
-          });
-        } catch {
-          // derive on first use
-        }
       }
     }
   }
@@ -2340,27 +2278,6 @@ export class RemoteSessionService {
     };
   }
 
-  /**
-   * Derive the AES key from a StoredSession (legacy/compat path).
-   * Real crypto now prefers deriveFromDeviceMaterial via the deviceKeys map.
-   */
-  // NOTE: derive now delegates to the single source of truth in @aglit-ai/crypto
-  // (noble p256 ECDH + sha256) for consistency with browser client (public-api-client
-  // + browser-remote-session-encryption). Server provides its server priv + client pub
-  // as the EcdhMaterial (field names are client-centric in the lib but ECDH is symmetric).
-  private deriveEncryptionKey(session: StoredSession): Buffer {
-    if (!session.encryptionPublicKey || !session.encryptionServerPrivateKey) {
-      throw new Error('Session is missing encryption keys');
-    }
-    const u8 = deriveRemoteSessionAesKeyFromEcdh({
-      privateKeyBase64: this.normalizeServerEcdhPrivateKeyForDerive(
-        session.encryptionServerPrivateKey
-      ),
-      serverPublicKeyBase64: session.encryptionPublicKey,
-    });
-    return Buffer.from(u8);
-  }
-
   private deriveFromDeviceMaterial(mat: DeviceEncryptionMaterial): Buffer {
     if (!mat.encryptionPublicKey || !mat.encryptionServerPrivateKey) {
       throw new Error('Device material is missing encryption keys');
@@ -2390,6 +2307,12 @@ export class RemoteSessionService {
 
   private clearEncryptionKeyForDevice(deviceFingerprint: string): void {
     this.encryptionKeyCache.delete(deviceFingerprint);
+    // Compatibility aliases must not return the previous device key after rotation.
+    for (const cacheKey of this.encryptionKeyCache.keys()) {
+      if (this.sessions.get(cacheKey)?.deviceFingerprint === deviceFingerprint) {
+        this.encryptionKeyCache.delete(cacheKey);
+      }
+    }
   }
 
   private clearEncryptionKeyForSession(sessionId: string): void {

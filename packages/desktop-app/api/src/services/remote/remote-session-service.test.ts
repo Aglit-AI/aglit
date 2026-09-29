@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 import { describe, expect, it } from '@jest/globals';
-import { generateKeyPairSync } from 'crypto';
+import { createHash, diffieHellman, generateKeyPairSync } from 'crypto';
 
 import { RemoteSessionService } from './remote-session-service';
 
@@ -190,5 +190,22 @@ describe('RemoteSessionService initialization', () => {
     const actual = await restored.getEncryptionContext(sessionId);
     expect(actual.key.equals(expected.key)).toBe(true);
     expect((await restored.getEncryptionContext(sessionId)).key).toBe(actual.key);
+
+    const migrated = new RemoteSessionService(createMockStorageManager() as any);
+    const snapshot = await original.exportActiveRemoteSessionsForCarryOver();
+    await expect(migrated.importRemoteSessionsForCarryOver(snapshot)).resolves.toBe(1);
+    expect((migrated as any).encryptionKeyCache.size).toBe(0);
+    expect((await migrated.getEncryptionContext(sessionId)).key.equals(expected.key)).toBe(true);
+
+    const rotatedServer = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    snapshot[0].encryptionServerPrivateKey = rotatedServer.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
+    snapshot[0].encryptionServerPublicKey = rotatedServer.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    await migrated.importRemoteSessionsForCarryOver(snapshot);
+    expect((migrated as any).encryptionKeyCache.size).toBe(0);
+    const rotatedExpected = createHash('sha256').update(diffieHellman({
+      privateKey: encryption.privateKey, publicKey: rotatedServer.publicKey,
+    })).digest();
+    expect((await migrated.getEncryptionContext(sessionId)).key.equals(rotatedExpected)).toBe(true);
+
   });
 });
