@@ -18,7 +18,7 @@ export type UnmanagedEmployeeSetupProps = {
   ownerEmail: string;
   providerOptions: { value: Provider; label: string; models?: string[] }[];
   onSubmit: (draft: UnmanagedEmployeeSetupDraft) => Promise<void>;
-  sharedFoldersSupported?: boolean;
+  onChooseSharedFolders?: () => Promise<string[]>;
   submitting?: boolean;
 };
 
@@ -27,7 +27,7 @@ export function UnmanagedEmployeeSetup({
   ownerEmail,
   providerOptions,
   onSubmit,
-  sharedFoldersSupported = false,
+  onChooseSharedFolders,
   submitting = false,
 }: UnmanagedEmployeeSetupProps) {
   const [employeeDisplayName, setEmployeeDisplayName] = useState('');
@@ -36,7 +36,7 @@ export function UnmanagedEmployeeSetup({
   const [model, setModel] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
   const [skillFiles, setSkillFiles] = useState<File[]>([]);
-  const [sharedFolders, setSharedFolders] = useState('');
+  const [sharedFolders, setSharedFolders] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const models = providerOptions.find(option => option.value === provider)?.models ?? [];
 
@@ -60,12 +60,7 @@ export function UnmanagedEmployeeSetup({
         model: model.trim(),
         systemPrompt: systemPrompt.trim(),
         skillFiles,
-        sharedFolders: sharedFoldersSupported
-          ? sharedFolders
-              .split('\n')
-              .map(folder => folder.trim())
-              .filter(Boolean)
-          : [],
+        sharedFolders: onChooseSharedFolders ? sharedFolders : [],
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Setup could not be saved. Try again.');
@@ -218,17 +213,32 @@ export function UnmanagedEmployeeSetup({
                 per-entry vault grant. No passwords are copied or granted during setup.
               </p>
             </fieldset>
-            {sharedFoldersSupported && (
-              <label className="block text-sm font-medium">
-                Shared folders{' '}
-                <span className="font-normal text-neutral-500">(optional, one per line)</span>
-                <textarea
-                  value={sharedFolders}
-                  onChange={event => setSharedFolders(event.target.value)}
-                  rows={2}
-                  className="mt-2 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm"
-                />
-              </label>
+            {onChooseSharedFolders && (
+              <div className="space-y-2 text-sm">
+                <p className="font-medium">
+                  Shared folders <span className="font-normal text-neutral-500">(optional)</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onChooseSharedFolders()
+                      .then(setSharedFolders)
+                      .catch(cause =>
+                        setError(
+                          cause instanceof Error ? cause.message : 'Could not choose folders.'
+                        )
+                      )
+                  }
+                  className="rounded-lg border border-neutral-300 bg-white px-3 py-2.5 font-medium hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
+                >
+                  Choose folders
+                </button>
+                <p className="text-neutral-600">
+                  {sharedFolders.length
+                    ? `${sharedFolders.length} folder(s) selected`
+                    : 'No folders selected'}
+                </p>
+              </div>
             )}
           </section>
           <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-neutral-200 pt-6">

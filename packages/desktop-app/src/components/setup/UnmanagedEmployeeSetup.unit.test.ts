@@ -24,7 +24,10 @@ describe('unmanaged employee setup', () => {
   });
 
   it('shows shared folders only when host support is explicit', () => {
-    const html = renderToStaticMarkup(createElement(UnmanagedEmployeeSetup, { ...props, sharedFoldersSupported: true }));
+    const html = renderToStaticMarkup(
+      createElement(UnmanagedEmployeeSetup, { ...props, onChooseSharedFolders: async () => [] })
+    );
     expect(html).toContain('Shared folders');
+    expect(html).toContain('Choose folders');
   });
 });
