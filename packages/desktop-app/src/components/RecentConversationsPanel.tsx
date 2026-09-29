@@ -227,15 +227,6 @@ const sanitizeTitle = (title?: string | null, fallback?: string): string => {
   return cleanedFallback || fallback || '';
 };
 
-const resolveAgentInitials = (agentName?: string | null, agentId?: string | null): string => {
-  const normalizedName = collapseDisplayText(agentName);
-  const label =
-    (normalizedName.length >= 2 ? normalizedName : collapseDisplayText(agentId)) ||
-    normalizedName ||
-    'A';
-  return label.slice(0, 2).toUpperCase();
-};
-
 const resolveRowTitle = (summary: P1ChatConversationSummary, fallback?: string): string => {
   const taskId = resolveSessionTaskId({ sessionContext: summary.sessionContext });
   const resolved = projectCanonicalSessionMetadata({
@@ -2638,7 +2629,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       : { type: 'button' as const, disabled }),
                     onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
                       handleConversationLinkClick(event, summary, context),
-                    className: `group relative flex w-full items-center rounded-lg px-2 py-1.5 text-left no-underline transition-all hover:bg-neutral-100 ${
+                    className: `group relative flex min-h-[80px] w-full items-center rounded-lg px-3 py-2.5 text-left no-underline transition-all hover:bg-neutral-100 ${
                       isSelectedConversation ? 'bg-blue-50 ring-1 ring-blue-200' : ''
                     } ${
                       isOpenInDock
@@ -2647,40 +2638,31 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
                   },
                   <>
-                    <div className="flex min-h-0 w-full min-w-0 items-center gap-2.5 overflow-hidden">
-                      <div
-                        className={`relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 bg-neutral-100 text-neutral-600 ${
-                          isSelectedConversation ? 'border-blue-400' : 'border-white shadow-sm'
-                        }`}
+                    <div className="flex min-h-0 w-full min-w-0 items-center gap-3 overflow-hidden">
+                      <span
+                        className={`shrink-0 rounded-[10px] ${isSelectedConversation ? 'ring-2 ring-blue-400' : ''}`}
                       >
                         {previewFrameSrc ? (
-                          <>
-                            <SecureImage
-                              src={previewFrameSrc}
-                              alt={t('common.sessionHistory.previewAlt', { title: displayTitle })}
-                              className="h-full w-full object-cover object-center"
-                              loading="lazy"
-                              decoding="async"
-                              onError={() => markPreviewFrameAsFailed(summary.id, previewFrameSrc)}
-                            />
-                            <span
-                              className="absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full border border-white bg-black text-[8px] font-semibold leading-none text-white shadow-sm"
-                              aria-hidden="true"
-                            >
-                              {resolveAgentInitials(summary.agentName, summary.agentId)}
-                            </span>
-                          </>
-                        ) : customTag === 'tool-test' ? (
-                          <FlaskConical size={18} className="text-sky-600" />
+                          <EmployeeStreamThumbnail
+                            src={previewFrameSrc}
+                            className="h-14 w-[74px] rounded-[10px]"
+                            onError={() => markPreviewFrameAsFailed(summary.id, previewFrameSrc)}
+                          />
                         ) : (
-                          renderChannelIcon(channelType, 'text-neutral-600')
+                          <span className="flex h-14 w-[74px] items-center justify-center rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-600">
+                            {customTag === 'tool-test' ? (
+                              <FlaskConical size={20} className="text-sky-600" />
+                            ) : (
+                              renderChannelIcon(channelType, 'text-neutral-600')
+                            )}
+                          </span>
                         )}
-                      </div>
-                      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-0.5 overflow-hidden">
+                      </span>
+                      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden">
                         <div className="flex min-w-0 items-center gap-2">
                           {displayTitle ? (
                             <div
-                              className={`min-w-0 flex-1 truncate text-sm normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
+                              className={`min-w-0 flex-1 truncate text-[15px] normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
                             >
                               {displayTitle}
                             </div>
@@ -2705,7 +2687,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           ) : null}
                         </div>
                         <div
-                          className={`flex min-w-0 items-center overflow-hidden text-[11px] text-neutral-500 ${isUnread ? 'font-bold' : ''}`}
+                          className={`flex min-w-0 items-center overflow-hidden text-xs text-neutral-500 ${isUnread ? 'font-bold' : ''}`}
                         >
                           {rowMetadata.map((value, index) => (
                             <React.Fragment key={`${summary.id}-metadata-${index}`}>
@@ -2727,7 +2709,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           <div className="mt-0.5 space-y-0.5">
                             {assistantPreviewText ? (
                               <div
-                                className={`flex min-w-0 items-center gap-1 text-xs text-neutral-600 ${previewParts.latestIsReasoning ? 'italic' : ''} ${isUnread ? 'font-semibold text-neutral-950' : ''}`}
+                                className={`flex min-w-0 items-center gap-1 text-[13px] text-neutral-600 ${previewParts.latestIsReasoning ? 'italic' : ''} ${isUnread ? 'font-semibold text-neutral-950' : ''}`}
                               >
                                 <span className="min-w-0 flex-1 truncate">
                                   {assistantPreviewText}
