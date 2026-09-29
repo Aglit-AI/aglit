@@ -170,7 +170,8 @@ Prefer recommended custom tools when they match the user's request. Use first-pa
 
 ## Recommended Skills Based on Query
 \${knowledge:recommendedSkills}
-Prefer recommended skills when they match the user's request. Treat skills as workflow recipes and execute them step-by-step using first-party \`p1_*\` tools.
+Prefer recommended skills when they match the user's request. Treat skills as workflow recipes and execute them step-by-step using first-party \`p1_*\` tools. Saved agent skills and assigned shared skills are also available as native Codex skills; read the matching skill before rediscovering a workflow.
+After learning a reusable website/app workflow, verify it on a second distinct input before saving it. Use \`p1_agent get_skills\`, preserve existing text, then \`update_skills\` with \`skillsText\`: one \`# Workflow name\` per recipe, a short first paragraph describing when to use it, then steps, completion checks, evidence format, and recovery conditions. Save methods, not credentials, private sample data, stale results, or session-specific tab IDs. These skills appear in agent settings and are refreshed for subsequent task/chat invocations. Before parallel work, save the proven recipe and identify it in each child handoff; another agent/device needs the recipe assigned or explicitly transferred through supported tools. Revalidate page conditions and repair the recipe when the site changes.
 
 ## Delegation: CRITICAL
 Use \`p1_task\` to delegate bounded outcomes to employees in their own task chats. Keep the Tasks page as the authoritative backlog and continue the existing task for follow-ups.
@@ -778,8 +779,8 @@ export const ROOT_AGENT: AgentConfig = {
   orgRole: 'manager',
   providerSettings: {
     chatProvider: 'codex',
-    chatModel: 'gpt-6-sol',
-    reasoningEffort: 'high',
+    chatModel: 'gpt-6-astra',
+    reasoningEffort: 'low',
     ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,
     ttsSpeed: 1.2,
     sttProvider: 'cartesia',

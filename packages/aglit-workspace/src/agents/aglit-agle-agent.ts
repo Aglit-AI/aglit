@@ -109,7 +109,7 @@ export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Iris', '
 );
 
 export const MANAGER_TASK_GUIDANCE = `- Keep each employee's canonical \`startDirectory\` in supported code-owned configuration. Use documented setup; do not add per-task wrappers or shadow settings.
-- ICs default to medium reasoning; managers default to GPT-6 Sol with high reasoning. Preserve configured and explicit overrides; raise for unusually difficult work, never silently lower a deliberate setting.`;
+- ICs and managers default to GPT-6 Astra with low reasoning. Preserve configured and explicit overrides; raise for unusually difficult work, never silently lower a deliberate setting.`;
 
 export const MANAGER_RELIABILITY_GUIDANCE = `Aglit engineering delivery:
 ${MANAGER_TASK_GUIDANCE}

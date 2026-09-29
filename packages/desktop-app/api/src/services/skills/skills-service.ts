@@ -332,3 +332,16 @@ export async function materializeCodexValidationSkillsAsync({
   }
   return records;
 }
+
+/** Refresh mutable saved skills independently of one-time provider asset preparation. */
+export async function refreshCodexAgentSkills(agentId: string, codexSkillsDirectory: string) {
+  const [{ listGlobalSkillsForAgent }, { materializeCodexAgentSkills }] = await Promise.all([
+    import('./global-skills-service'),
+    import('./codex-agent-skills'),
+  ]);
+  const [stored, globalSkills] = await Promise.all([
+    readAgentSkillsWithMetadata(agentId),
+    listGlobalSkillsForAgent(agentId),
+  ]);
+  return materializeCodexAgentSkills({ agentId, stored, globalSkills, codexSkillsDirectory });
+}
