@@ -3553,10 +3553,8 @@ guest_supervisor_ssh_targets = {
     for target in guest_targets
     if target.get('vmName') and target.get('dns')
 }
-prefer_direct_supervisor_ssh = os.environ.get('HOST_FANOUT_DIRECT_SUPERVISOR_SSH', '1') != '0'
-direct_supervisor_ssh_unavailable = set()
 
-def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_fallback=True, preflight_transport=False):
+def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, preflight_transport=False):
     encoded_script = base64.b64encode(script_bytes).decode('ascii')
     runner = (
         'import base64, sys; '
@@ -3564,49 +3562,12 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
         'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
         'exec(compile(base64.b64decode(encoded), "<supervisor-python>", "exec"))'
     )
-    tart_command = [tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, *argv]
-    def run_tart_once():
-        if preflight_transport:
-            ready = run([tart, 'exec', vm_name, 'python3', '-c', 'print("aglit-readonly-transport-ready")'], timeout=15)
-            if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
-                raise RuntimeError('Tart Python transport preflight did not verify')
-        return run(tart_command, timeout=timeout)
-    if prefer_direct_supervisor_ssh and vm_name not in direct_supervisor_ssh_unavailable:
-        ssh_target = guest_supervisor_ssh_targets.get(vm_name)
-        if ssh_target:
-            if '@' not in ssh_target:
-                ssh_target = f'admin@{ssh_target}'
-            ssh_command = [
-                'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
-                '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR',
-                '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
-                '-o', 'ServerAliveCountMax=4', ssh_target,
-            ]
-            if preflight_transport:
-                # Select transport using an independent read-only executable probe.
-                # After a mutation begins, failure must never replay its script.
-                probe = shlex.join(['python3', '-c', 'print("aglit-readonly-transport-ready")'])
-                try:
-                    ready = run([*ssh_command, probe], timeout=15)
-                    if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
-                        raise RuntimeError('direct Python transport preflight did not verify')
-                except Exception:
-                    direct_supervisor_ssh_unavailable.add(vm_name)
-                    return run_tart_once()
-            remote_command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
-            try:
-                return run([*ssh_command, remote_command], timeout=timeout)
-            except Exception as exc:
-                if not allow_tart_fallback:
-                    raise
-                direct_supervisor_ssh_unavailable.add(vm_name)
-                probe_detail = str(exc).strip().splitlines()[-1] if str(exc).strip() else type(exc).__name__
-                print(
-                    f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: '
-                    f'{type(exc).__name__}: {probe_detail[:300]}; falling back to tart exec',
-                    file=sys.stderr,
-                )
-    return run_tart_once()
+    if preflight_transport:
+        ready = tart_shell(vm_name, 'python3 -c ' + shlex.quote('print("aglit-readonly-transport-ready")'), timeout=15)
+        if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
+            raise RuntimeError('Guest SSH Python transport preflight did not verify')
+    command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
+    return tart_shell(vm_name, command, timeout=timeout)
 
 
 def guest_deploy_lock_dir(slug):
@@ -4335,11 +4296,6 @@ with urllib.request.urlopen(req, timeout=30) as response:
             [str(remote_port)],
             script,
             timeout=40,
-            # A saturated guest can stop accepting loopback-over-SSH probes even
-            # while the supervisor is healthy. The managed host still has a
-            # direct Tart control path, so use it before declaring the safety
-            # boundary unavailable.
-            allow_tart_fallback=True,
         )
         return json.loads(result.stdout.decode('utf-8'))
     except Exception as exc:
@@ -4977,7 +4933,6 @@ if not success and last_err:
         timeout=promote_timeout + 90,
         # Promotion consumes the staged path. Recover by reading exact generation state,
         # never by resubmitting the mutation through a second transport.
-        allow_tart_fallback=False,
         preflight_transport=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
@@ -5364,7 +5319,6 @@ raise SystemExit(0)
         ],
         script,
         timeout=50,
-        allow_tart_fallback=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
 
@@ -8633,10 +8587,8 @@ guest_supervisor_ssh_targets = {
     for target in guest_targets
     if target.get('vmName') and target.get('dns')
 }
-prefer_direct_supervisor_ssh = os.environ.get('HOST_FANOUT_DIRECT_SUPERVISOR_SSH', '1') != '0'
-direct_supervisor_ssh_unavailable = set()
 
-def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_fallback=True, preflight_transport=False):
+def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, preflight_transport=False):
     encoded_script = base64.b64encode(script_bytes).decode('ascii')
     runner = (
         'import base64, sys; '
@@ -8644,49 +8596,12 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
         'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
         'exec(compile(base64.b64decode(encoded), "<supervisor-python>", "exec"))'
     )
-    tart_command = [tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, *argv]
-    def run_tart_once():
-        if preflight_transport:
-            ready = run([tart, 'exec', vm_name, 'python3', '-c', 'print("aglit-readonly-transport-ready")'], timeout=15)
-            if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
-                raise RuntimeError('Tart Python transport preflight did not verify')
-        return run(tart_command, timeout=timeout)
-    if prefer_direct_supervisor_ssh and vm_name not in direct_supervisor_ssh_unavailable:
-        ssh_target = guest_supervisor_ssh_targets.get(vm_name)
-        if ssh_target:
-            if '@' not in ssh_target:
-                ssh_target = f'admin@{ssh_target}'
-            ssh_command = [
-                'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
-                '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR',
-                '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
-                '-o', 'ServerAliveCountMax=4', ssh_target,
-            ]
-            if preflight_transport:
-                # Select transport using an independent read-only executable probe.
-                # After a mutation begins, failure must never replay its script.
-                probe = shlex.join(['python3', '-c', 'print("aglit-readonly-transport-ready")'])
-                try:
-                    ready = run([*ssh_command, probe], timeout=15)
-                    if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
-                        raise RuntimeError('direct Python transport preflight did not verify')
-                except Exception:
-                    direct_supervisor_ssh_unavailable.add(vm_name)
-                    return run_tart_once()
-            remote_command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
-            try:
-                return run([*ssh_command, remote_command], timeout=timeout)
-            except Exception as exc:
-                if not allow_tart_fallback:
-                    raise
-                direct_supervisor_ssh_unavailable.add(vm_name)
-                probe_detail = str(exc).strip().splitlines()[-1] if str(exc).strip() else type(exc).__name__
-                print(
-                    f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: '
-                    f'{type(exc).__name__}: {probe_detail[:300]}; falling back to tart exec',
-                    file=sys.stderr,
-                )
-    return run_tart_once()
+    if preflight_transport:
+        ready = tart_shell(vm_name, 'python3 -c ' + shlex.quote('print("aglit-readonly-transport-ready")'), timeout=15)
+        if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
+            raise RuntimeError('Guest SSH Python transport preflight did not verify')
+    command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
+    return tart_shell(vm_name, command, timeout=timeout)
 
 
 def guest_deploy_lock_dir(slug):
@@ -9415,7 +9330,6 @@ with urllib.request.urlopen(req, timeout=5) as response:
             timeout=40,
             # Preserve the safe-promotion gate when guest SSH is degraded by
             # probing the same localhost endpoint through Tart host control.
-            allow_tart_fallback=True,
         )
         return json.loads(result.stdout.decode('utf-8'))
     except Exception as exc:
@@ -10052,7 +9966,6 @@ if not success and last_err:
         timeout=promote_timeout + 90,
         # Promotion consumes the staged path. Recover by reading exact generation state,
         # never by resubmitting the mutation through a second transport.
-        allow_tart_fallback=False,
         preflight_transport=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
@@ -10441,7 +10354,6 @@ raise SystemExit(0)
         ],
         script,
         timeout=50,
-        allow_tart_fallback=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
 
