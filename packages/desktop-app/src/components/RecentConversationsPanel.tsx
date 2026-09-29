@@ -39,7 +39,11 @@ import {
   deriveSessionActivityState,
   useSessionStreamingStore,
 } from '../stores/sessionStreamingStore';
-import { useWebChatDockStore } from '../stores/webChatDockStore';
+import {
+  type MiniChatDescriptor,
+  useWebChatDockStore,
+  viewedUpdateScopeKey,
+} from '../stores/webChatDockStore';
 import {
   extractTaskTitleFromMessage,
   isGenericConversationTitle,
@@ -333,6 +337,18 @@ const getLastMessageActivityMs = (
     toTimestampMs(summaryContext?.lastDialogUpdatedAt) ??
     toTimestampMs(activeEntry?.startedAt) ??
     0
+  );
+};
+
+const chatsMatchAttention = (chats: MiniChatDescriptor[], data: unknown): boolean => {
+  if (!data || typeof data !== 'object') return false;
+  const event = data as Record<string, unknown>;
+  return chats.some(
+    chat =>
+      chat.sessionId === event.sessionId &&
+      chat.agentId === event.agentId &&
+      chat.deviceId === event.deviceId &&
+      chat.workspaceId === event.workspaceId
   );
 };
 
@@ -886,6 +902,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const hasMore = useSessionHistoryStore(state => state.hasMore);
   const loading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
+  const viewedUpdates = useWebChatDockStore(state => state.viewedUpdates);
+  const viewedUpdateEpoch = useWebChatDockStore(state => state.viewedUpdateEpoch);
+  const refreshViewedUpdate = useWebChatDockStore(state => state.refreshViewedUpdate);
   const isRemoteWorkspaceContext = React.useMemo(() => {
     return getRemoteRuntime().enabled;
   }, []);
@@ -905,6 +924,24 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     [pathname, remoteRouteSessionId]
   );
   const accountDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
+  const refreshEmployeeDevices = useRemoteBootstrapStore(
+    state => state.onRefreshRemoteHeaderDevices
+  );
+  const employeeDeviceRefreshRequestedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (
+      !isRemoteWorkspaceContext ||
+      !onEmployeeSelect ||
+      !refreshEmployeeDevices ||
+      employeeDeviceRefreshRequestedRef.current
+    ) {
+      return;
+    }
+    employeeDeviceRefreshRequestedRef.current = true;
+    void Promise.resolve(refreshEmployeeDevices()).catch(() => {
+      employeeDeviceRefreshRequestedRef.current = false;
+    });
+  }, [isRemoteWorkspaceContext, onEmployeeSelect, refreshEmployeeDevices]);
   const recentConversationsIdentityKey = React.useMemo(() => {
     const normalizedAgentId = agentId?.trim() || null;
     if (isRemoteWorkspaceContext) {
@@ -1608,6 +1645,85 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }),
     [conversations, displaySummaries, includeTaskConversations]
   );
+  const receiptChats = React.useMemo(() => {
+    if (!isRemoteWorkspaceContext || !remoteWorkspaceAuthReady) return [];
+    return visibleDisplaySummaries.flatMap(({ summary }) => {
+      const context = summary.sessionContext as Record<string, unknown> | undefined;
+      const deviceId =
+        (typeof context?.deviceId === 'string' && context.deviceId.trim()) ||
+        effectiveRemoteDeviceId;
+      const workspaceId =
+        (typeof context?.workspaceId === 'string' && context.workspaceId.trim()) ||
+        effectiveRemoteWorkspaceId;
+      if (!deviceId || !workspaceId || !summary.agentId?.trim()) return [];
+      return [
+        {
+          sessionId: summary.id,
+          agentId: summary.agentId,
+          title: summary.title,
+          participants: [],
+          deviceId,
+          workspaceId,
+        } satisfies MiniChatDescriptor,
+      ];
+    });
+  }, [
+    visibleDisplaySummaries,
+    isRemoteWorkspaceContext,
+    remoteWorkspaceAuthReady,
+    effectiveRemoteDeviceId,
+    effectiveRemoteWorkspaceId,
+  ]);
+  const receiptScopeKey = receiptChats
+    .map(chat => {
+      const entry = visibleDisplaySummaries.find(item => item.summary.id === chat.sessionId);
+      return `${viewedUpdateScopeKey(chat)}:${entry?.summary.lastActivity ?? ''}`;
+    })
+    .join('|');
+  const receiptChatsRef = React.useRef(receiptChats);
+  receiptChatsRef.current = receiptChats;
+  React.useEffect(() => {
+    if (!receiptScopeKey) return;
+    let cancelled = false;
+    const refreshReceipts = async () => {
+      const chats = receiptChatsRef.current;
+      for (let index = 0; index < chats.length && !cancelled; index += 4) {
+        await Promise.allSettled(
+          chats.slice(index, index + 4).map(chat => refreshViewedUpdate(chat))
+        );
+      }
+    };
+    void refreshReceipts();
+    const onFocus = () => void refreshReceipts();
+    const onAttention = (event: Event) => {
+      const data = (event as CustomEvent)?.detail?.data;
+      if (chatsMatchAttention(receiptChatsRef.current, data)) void refreshReceipts();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void refreshReceipts();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('aglit:task-notification', onAttention);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('aglit:task-notification', onAttention);
+    };
+  }, [receiptScopeKey, refreshViewedUpdate, viewedUpdateEpoch]);
+  const receiptChatBySessionId = React.useMemo(
+    () => new Map(receiptChats.map(chat => [chat.sessionId, chat])),
+    [receiptChats]
+  );
+  const isUnreadConversation = React.useCallback(
+    (sessionId: string) => {
+      const chat = receiptChatBySessionId.get(sessionId);
+      const receipt = chat && viewedUpdates[viewedUpdateScopeKey(chat)];
+      return Boolean(receipt?.latestRevision && !receipt.viewed);
+    },
+    [receiptChatBySessionId, viewedUpdates]
+  );
   const [failedPreviewFrameSrcBySessionId, setFailedPreviewFrameSrcBySessionId] = React.useState<
     Record<string, string>
   >({});
@@ -1995,11 +2111,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
   const handleConversationClick = React.useCallback(
     (item: P1ChatConversationSummary, context: RecentConversationContext) => {
+      const receiptChat = receiptChatBySessionId.get(item.id);
+      if (receiptChat) void useWebChatDockStore.getState().viewChatUpdate(receiptChat);
       if (onConversationClick) {
         onConversationClick(item, context);
       }
     },
-    [onConversationClick]
+    [onConversationClick, receiptChatBySessionId]
   );
   const handleConversationLinkClick = React.useCallback(
     (
@@ -2084,6 +2202,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const isSelectedConversation =
                   selectedConversationId === summary.id || isHighlightedConversation;
                 const isOpenInDock = dockChats.some(chat => chat.sessionId === summary.id);
+                const isUnread = isUnreadConversation(summary.id);
                 const tooltipParts = [displayTitle];
                 if (assistantPreviewText) {
                   tooltipParts.push(stripPastedTags(assistantPreviewText));
@@ -2100,6 +2219,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     'data-testid': 'recent-conversation-row',
                     'data-focused-conversation': isHighlightedConversation ? 'true' : undefined,
                     'data-open-in-dock': isOpenInDock ? 'true' : undefined,
+                    'data-unread': isUnread ? 'true' : undefined,
                     ...(conversationHref
                       ? { href: conversationHref }
                       : { type: 'button' as const, disabled }),
@@ -2509,6 +2629,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const isSelectedConversation =
                   selectedConversationId === summary.id || isHighlightedConversation;
                 const isOpenInDock = dockChats.some(chat => chat.sessionId === summary.id);
+                const isUnread = isUnreadConversation(summary.id);
                 const toolExecutionCount = resolveToolExecutionCount(summary, sessionConversation);
                 const toolExecutionCountLabel = formatToolExecutionCount(toolExecutionCount);
                 const taskPresentation = taskPresentationBySessionId[summary.id];
@@ -2540,6 +2661,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     'data-testid': 'recent-conversation-row',
                     'data-focused-conversation': isHighlightedConversation ? 'true' : undefined,
                     'data-open-in-dock': isOpenInDock ? 'true' : undefined,
+                    'data-unread': isUnread ? 'true' : undefined,
                     ...(conversationHref
                       ? { href: conversationHref }
                       : { type: 'button' as const, disabled }),
@@ -2588,9 +2710,17 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-0.5 overflow-hidden">
                         <div className="flex min-w-0 items-center gap-2">
                           {displayTitle ? (
-                            <div className="min-w-0 flex-1 truncate text-sm font-medium normal-case tracking-normal text-neutral-950">
+                            <div
+                              className={`min-w-0 flex-1 truncate text-sm normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
+                            >
                               {displayTitle}
                             </div>
+                          ) : null}
+                          {isUnread ? (
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full bg-blue-500"
+                              aria-label="Unread"
+                            />
                           ) : null}
                           {isActive ? <ActiveChatIndicator compact /> : null}
                           {summary.hasPendingApproval &&
@@ -2626,7 +2756,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           <div className="mt-0.5 space-y-0.5">
                             {assistantPreviewText ? (
                               <div
-                                className={`flex min-w-0 items-center gap-1 text-xs text-neutral-600 ${previewParts.latestIsReasoning ? 'italic' : ''}`}
+                                className={`flex min-w-0 items-center gap-1 text-xs text-neutral-600 ${previewParts.latestIsReasoning ? 'italic' : ''} ${isUnread ? 'font-semibold text-neutral-950' : ''}`}
                               >
                                 <Bot size={11} className="shrink-0 text-sky-300/90" />
                                 <span className="min-w-0 flex-1 truncate">
