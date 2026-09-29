@@ -1,3 +1,7 @@
+import {
+  buildDeferredActionResult,
+  buildDeferredActionAudit,
+} from '../../../../desktop-app/api/src/services/tool/deferred-tool-result-contract';
 import { validateGeneratedToolInput } from '../../../../desktop-app/api/src/services/tool/tool-input-schema-validation';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -188,6 +192,51 @@ describe('web tool runtime wrapper', () => {
       });
     }
   );
+
+  it('recovers a deferred child through the declared view_tool_result contract', async () => {
+    const requests: Array<{ name: string; arguments: Record<string, unknown> }> = [];
+    const completed = { content: [{ type: 'text', text: 'done' }], isError: false };
+    global.fetch = jest.fn(async (_url: unknown, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body)).params;
+      requests.push(request);
+      const result =
+        requests.length === 1
+          ? { isExecuting: true, executionId: 'deferred-test' }
+          : (() => {
+              const payload = buildDeferredActionResult({
+                status: 'completed',
+                toolExecutionId: 'deferred-test',
+                toolName: 'p1_browser',
+                isExecuting: false,
+                isError: false,
+                response: completed,
+              });
+              return {
+                content: [{ type: 'text', text: JSON.stringify(payload) }],
+                _meta: { result: buildDeferredActionAudit(payload) },
+              };
+            })();
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ jsonrpc: '2.0', id: 'test', result }),
+      };
+    }) as unknown as typeof fetch;
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+    const result = await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'view', tabId: 77 },
+      reason: 'Capture deferred proof',
+      timeoutMs: 2000,
+    });
+    expect(requests).toHaveLength(2);
+    expect(requests[1].arguments).toMatchObject({
+      action: 'view_tool_result',
+      toolExecutionId: 'deferred-test',
+    });
+    expect(validateGeneratedToolInput('p1_system', requests[1].arguments)).toEqual({ ok: true });
+    expect(result).toMatchObject({ data: { result: completed } });
+  });
 
   it('drops explicit windowId without fabricating tabId', () => {
     const result = finalizeWebToolOutput({

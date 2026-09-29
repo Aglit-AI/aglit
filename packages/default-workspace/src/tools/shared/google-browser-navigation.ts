@@ -69,19 +69,32 @@ export function readGoogleBrowserProof(value: unknown): {
 } {
   const outer = record(value) ?? {};
   const payload = record(outer.result) ?? outer;
+  const structured = record(payload.structuredContent) ?? {};
+  const view = structured.action === 'view' ? structured : {};
+  const viewResult = record(view.result) ?? {};
   if (
     outer.isError === true ||
     payload.isError === true ||
     outer.success === false ||
-    payload.success === false
+    payload.success === false ||
+    view.success === false
   )
     return {};
   const meta = record(payload._meta) ?? {};
   const text = (value: unknown) =>
     typeof value === 'string' && value.trim() ? value.trim() : undefined;
-  const sessionAssetUri = text(meta.sessionAssetUri) ?? text(payload.sessionAssetUri);
+  const sessionAssetUri =
+    text(viewResult.imageAssetUri) ??
+    text(view.imageAssetUri) ??
+    text(meta.imageAssetUri) ??
+    text(payload.imageAssetUri) ??
+    text(meta.sessionAssetUri) ??
+    text(payload.sessionAssetUri);
   const screenshotPath =
-    sessionAssetUri ?? text(meta.screenshotPath) ?? text(payload.screenshotPath);
+    sessionAssetUri ??
+    text(viewResult.localScreenshotPath) ??
+    text(meta.screenshotPath) ??
+    text(payload.screenshotPath);
   return {
     ...(screenshotPath ? { screenshotPath } : {}),
     ...(sessionAssetUri ? { sessionAssetUri } : {}),

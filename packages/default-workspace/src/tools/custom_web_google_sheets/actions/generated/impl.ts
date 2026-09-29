@@ -1,3 +1,4 @@
+import type { P1BrowserViewInput } from '@aglit-ai/types';
 import {
   parseGoogleBrowserNavigateResponse,
   readGoogleBrowserProof,
@@ -350,7 +351,7 @@ export const runToolAction = async (
           await browserCall(
             runtime,
             'view',
-            { tabId: target.tabId, ...(target.appId ? { appId: target.appId } : {}) },
+            { action: 'view', tabId: target.tabId } satisfies P1BrowserViewInput,
             `${reasonPrefix}: capture spreadsheet preview`,
             30_000
           )

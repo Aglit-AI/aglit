@@ -1,3 +1,4 @@
+import type { P1SystemViewToolResultInput } from '@aglit-ai/types';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as net from 'net';
@@ -1738,6 +1739,26 @@ const extractExecutionId = (value: unknown): string | undefined => {
 const normalizeViewToolResult = (value: unknown): Record<string, unknown> | null => {
   if (!value || typeof value !== 'object') return null;
   const record = value as Record<string, unknown>;
+  // The deferred result contract puts the business response in content; _meta.result
+  // intentionally contains audit fields only. Never mistake that receipt for the payload.
+  if (Array.isArray(record.content)) {
+    for (const item of record.content) {
+      if (item?.type !== 'text' || typeof item.text !== 'string') continue;
+      try {
+        const payload: unknown = JSON.parse(item.text);
+        if (
+          payload &&
+          typeof payload === 'object' &&
+          !Array.isArray(payload) &&
+          (payload as Record<string, unknown>).action === 'view_tool_result'
+        ) {
+          return payload as Record<string, unknown>;
+        }
+      } catch {
+        /* Other human-readable content is not the deferred result. */
+      }
+    }
+  }
   if (record.result && typeof record.result === 'object') {
     return record.result as Record<string, unknown>;
   }
@@ -1871,8 +1892,8 @@ const waitForDeferredToolResult = async (params: {
         toolName: 'p1_system',
         args: {
           action: 'view_tool_result',
-          tool_execution_id: params.executionId,
-        },
+          toolExecutionId: params.executionId,
+        } satisfies P1SystemViewToolResultInput,
         reason: `Poll deferred ${params.toolName} execution result`,
         agentId: params.agentId,
         sessionId: params.sessionId,
