@@ -1,6 +1,6 @@
 import type { ModelPolicy, WorkspaceModelConfig } from '@aglit-ai/types';
 
-export const DEFAULT_WORKSPACE_MODEL = 'gpt-5.6-sol';
+export const DEFAULT_WORKSPACE_MODEL = 'gpt-6-sol';
 
 export const resolveWorkspaceModelPolicy = (
   config: WorkspaceModelConfig | undefined,
@@ -12,8 +12,8 @@ export const resolveWorkspaceModelPolicy = (
   model: string;
   reasoningEffort: 'low' | 'medium' | 'high' | 'xhigh';
 } => ({
-  model: orgRole === 'manager' ? 'gpt-6-sol' : DEFAULT_WORKSPACE_MODEL,
-  reasoningEffort: orgRole === 'manager' ? 'high' : 'medium',
+  model: DEFAULT_WORKSPACE_MODEL,
+  reasoningEffort: 'medium',
   ...config?.defaults,
   ...(orgRole === 'manager' ? config?.roleDefaults?.manager : config?.roleDefaults?.ic),
   ...agentPolicy,

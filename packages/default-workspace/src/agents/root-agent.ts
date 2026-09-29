@@ -779,7 +779,7 @@ export const ROOT_AGENT: AgentConfig = {
   providerSettings: {
     chatProvider: 'codex',
     chatModel: 'gpt-6-sol',
-    reasoningEffort: 'high',
+    reasoningEffort: 'medium',
     ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,
     ttsSpeed: 1.2,
     sttProvider: 'cartesia',
