@@ -633,10 +633,10 @@ run_host_shell() {
 ensure_remote_host_disk_headroom() {
   local budget_script="$ROOT_DIR/scripts/deploy/managed-host-disk-budget.sh"
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
-    /bin/bash "$budget_script" "$DEPLOY_ROOT" "$GUEST_TARGET_COUNT"
+    /bin/bash "$budget_script" "$DEPLOY_ROOT" "$GUEST_TARGET_COUNT" "$DELTA_UNPACKED_RUNTIME_ONLY"
   else
     ssh "${SSH_BASE_ARGS[@]}" "$TAILSCALE_HOST" \
-      "/bin/bash -s -- $(printf '%q' "$DEPLOY_ROOT") $(printf '%q' "$GUEST_TARGET_COUNT")" \
+      "/bin/bash -s -- $(printf '%q' "$DEPLOY_ROOT") $(printf '%q' "$GUEST_TARGET_COUNT") $(printf '%q' "$DELTA_UNPACKED_RUNTIME_ONLY")" \
       < "$budget_script"
   fi
 }
