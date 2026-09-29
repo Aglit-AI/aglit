@@ -3,8 +3,7 @@ set -euo pipefail
 
 deploy_root="${1:?deploy root required}"
 guest_count="${2:?guest count required}"
-delta_payload_kib="${3:-}"
-reserve_kib=$((20 * 1024 * 1024))
+reserve_kib=$((50 * 1024 * 1024))
 stage_path="$deploy_root"
 [[ -d "$stage_path" ]] || stage_path="$(dirname "$stage_path")"
 
@@ -43,15 +42,8 @@ if (( found < guest_count )); then
   echo "Found $found managed VM disk images for $guest_count guest targets; refusing unbudgeted deploy" >&2
   exit 1
 fi
-if [[ -n "$delta_payload_kib" ]]; then
-  [[ "$delta_payload_kib" =~ ^[0-9]+$ ]] || { echo "Cannot size managed delta payload" >&2; exit 1; }
-  # Runtime deltas stage once on the host, once in each guest, then promote
-  # inside each guest. Budget those writes rather than the guest's entire
-  # theoretical sparse disk growth, which can exceed host capacity for years.
-  required_kib=$((reserve_kib + delta_payload_kib * (1 + 2 * guest_count)))
-fi
 if (( free_kib < required_kib )); then
-  echo "Managed host has ${free_kib} KiB free; requires ${required_kib} KiB for VM disk growth or staged delta and 20 GiB reserve. Refusing deploy before writes." >&2
+  echo "Managed host has ${free_kib} KiB free; requires ${required_kib} KiB for VM disk growth and 50 GiB reserve. Refusing deploy before writes." >&2
   exit 1
 fi
 echo "Managed host disk budget passed: ${free_kib} KiB free, ${required_kib} KiB required."
