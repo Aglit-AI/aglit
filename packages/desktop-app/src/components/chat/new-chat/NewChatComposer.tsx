@@ -78,24 +78,39 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     ? launchingText || launchingVoice || initializingSession || activeSessionLaunch
     : launchingText || !canSendNow;
 
-  React.useEffect(() => {
-    if (!autoFocus || typeof window === 'undefined') {
+  React.useLayoutEffect(() => {
+    if (!autoFocus || typeof window === 'undefined') return;
+    const activeElement = document.activeElement as HTMLElement | null;
+    if (
+      activeElement &&
+      activeElement !== document.body &&
+      (activeElement.isContentEditable ||
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeElement.tagName))
+    )
       return;
-    }
-    const frameId = window.requestAnimationFrame(() => {
-      const activeElement = document.activeElement as HTMLElement | null;
-      if (
-        activeElement &&
-        activeElement !== document.body &&
-        (activeElement.isContentEditable ||
-          ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeElement.tagName))
-      ) {
-        return;
-      }
-      inputRef.current?.focus({ preventScroll: true });
-    });
+    // Keep focus in the navigation tap's activation frame so iOS can open its keyboard.
+    inputRef.current?.focus({ preventScroll: true });
+  }, [autoFocus]);
+
+  React.useEffect(() => {
+    if (!autoFocus || typeof window === 'undefined') return;
+    const root = document.documentElement;
+    if (!root.classList.contains('aglit-mobile-webview-embed')) return;
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const updateKeyboardInset = () => {
+      const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      root.style.setProperty('--aglit-new-chat-keyboard-inset', `${Math.round(inset)}px`);
+    };
+    updateKeyboardInset();
+    viewport.addEventListener('resize', updateKeyboardInset);
+    viewport.addEventListener('scroll', updateKeyboardInset);
+    window.addEventListener('resize', updateKeyboardInset);
     return () => {
-      window.cancelAnimationFrame(frameId);
+      viewport.removeEventListener('resize', updateKeyboardInset);
+      viewport.removeEventListener('scroll', updateKeyboardInset);
+      window.removeEventListener('resize', updateKeyboardInset);
+      root.style.removeProperty('--aglit-new-chat-keyboard-inset');
     };
   }, [autoFocus]);
 

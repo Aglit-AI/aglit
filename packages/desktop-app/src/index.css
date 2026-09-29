@@ -4352,17 +4352,28 @@ html.aglit-mobile-webview-embed
   background: #f3f4f7 !important;
 }
 
-/* In the native phone shell the composer participates in layout, so a live
-   desktop cannot remain cropped beneath the bottom input. */
+/* Keep the page anchored when iOS opens its keyboard. The stream uses the
+   remaining space above the composer instead of leaving black letterboxing. */
 @media (max-width: 960px) {
   html.aglit-mobile-webview-embed
-    .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
+    padding-bottom: calc(104px + var(--aglit-new-chat-keyboard-inset, 0px));
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
-    position: relative !important;
-    bottom: auto !important;
-    inset-inline: auto !important;
-    flex: 0 0 auto;
-    padding-bottom: max(0.25rem, var(--aglit-native-safe-area-bottom, 0px)) !important;
+    position: absolute !important;
+    bottom: calc(4px + var(--aglit-new-chat-keyboard-inset, 0px)) !important;
+    inset-inline: 0 !important;
+    padding-bottom: 0 !important;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    .aglit-new-chat-stream-stage {
+    flex: 1 1 auto;
+    min-height: 0;
   }
 
   html.aglit-mobile-webview-embed
@@ -4382,7 +4393,14 @@ html.aglit-mobile-webview-embed
   }
 
   html.aglit-mobile-webview-embed .aglit-new-chat-composer {
-    border-radius: 12px 12px 8px 8px !important;
+    border-radius: 14px !important;
+    border-color: rgba(255, 255, 255, 0.72) !important;
+    background: rgba(248, 251, 255, 0.88) !important;
+    -webkit-backdrop-filter: blur(22px) saturate(1.25);
+    backdrop-filter: blur(22px) saturate(1.25);
+    box-shadow:
+      0 14px 40px rgba(15, 23, 42, 0.2),
+      inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
   }
 }
 
