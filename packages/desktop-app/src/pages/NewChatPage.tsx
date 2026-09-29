@@ -4313,6 +4313,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!sessionId) {
         return;
       }
+      setChatsDrawerOpen(false);
       const resolvedAgentId = summary.agentId?.trim() || agentId;
       const context = summary.sessionContext as Record<string, unknown> | undefined;
       const recentDeviceId =
@@ -4322,7 +4323,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
           ? context.workspaceId
           : effectiveRemoteWorkspaceTaskScopeId;
       if (typeof window !== 'undefined' && !isFloatingChatViewport(window)) {
-        setChatsDrawerOpen(false);
         navigateToRemoteScopedChatSession(sessionId, {
           mode: 'text',
           agentId: resolvedAgentId,
