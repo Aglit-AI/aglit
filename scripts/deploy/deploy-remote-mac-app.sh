@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 usage() {
   cat <<'EOF'
@@ -569,6 +570,10 @@ SSH_BASE_ARGS=(
   -o ServerAliveCountMax=2
 )
 
+if [[ -n "${AGLIT_MANAGED_SSH_JUMP_HOST:-}" ]]; then
+  SSH_BASE_ARGS+=(-J "$AGLIT_MANAGED_SSH_JUMP_HOST")
+fi
+
 # A managed Tart guest and its owning physical host share a vmnet gateway. Sending a large
 # signed bundle from that guest back to its own host through MagicDNS can hairpin through DERP,
 # turning a local transfer into a 30+ minute upload. Prefer the gateway only after its Tailscale
@@ -950,7 +955,7 @@ run_host_transfer_ssh() {
   # and a retry can establish a fresh channel instead of retaining the payload for hours.
   /usr/bin/perl -e 'alarm shift; exec @ARGV' \
     "$HOST_TRANSFER_TIMEOUT_SECONDS" \
-    /usr/bin/ssh \
+    ssh \
     -o BatchMode=yes \
     -o ConnectTimeout=10 \
     -o ServerAliveInterval=15 \
@@ -3553,10 +3558,8 @@ guest_supervisor_ssh_targets = {
     for target in guest_targets
     if target.get('vmName') and target.get('dns')
 }
-prefer_direct_supervisor_ssh = os.environ.get('HOST_FANOUT_DIRECT_SUPERVISOR_SSH', '1') != '0'
-direct_supervisor_ssh_unavailable = set()
 
-def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_fallback=True, preflight_transport=False):
+def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, preflight_transport=False):
     encoded_script = base64.b64encode(script_bytes).decode('ascii')
     runner = (
         'import base64, sys; '
@@ -3564,49 +3567,12 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
         'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
         'exec(compile(base64.b64decode(encoded), "<supervisor-python>", "exec"))'
     )
-    tart_command = [tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, *argv]
-    def run_tart_once():
-        if preflight_transport:
-            ready = run([tart, 'exec', vm_name, 'python3', '-c', 'print("aglit-readonly-transport-ready")'], timeout=15)
-            if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
-                raise RuntimeError('Tart Python transport preflight did not verify')
-        return run(tart_command, timeout=timeout)
-    if prefer_direct_supervisor_ssh and vm_name not in direct_supervisor_ssh_unavailable:
-        ssh_target = guest_supervisor_ssh_targets.get(vm_name)
-        if ssh_target:
-            if '@' not in ssh_target:
-                ssh_target = f'admin@{ssh_target}'
-            ssh_command = [
-                'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
-                '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR',
-                '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
-                '-o', 'ServerAliveCountMax=4', ssh_target,
-            ]
-            if preflight_transport:
-                # Select transport using an independent read-only executable probe.
-                # After a mutation begins, failure must never replay its script.
-                probe = shlex.join(['python3', '-c', 'print("aglit-readonly-transport-ready")'])
-                try:
-                    ready = run([*ssh_command, probe], timeout=15)
-                    if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
-                        raise RuntimeError('direct Python transport preflight did not verify')
-                except Exception:
-                    direct_supervisor_ssh_unavailable.add(vm_name)
-                    return run_tart_once()
-            remote_command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
-            try:
-                return run([*ssh_command, remote_command], timeout=timeout)
-            except Exception as exc:
-                if not allow_tart_fallback:
-                    raise
-                direct_supervisor_ssh_unavailable.add(vm_name)
-                probe_detail = str(exc).strip().splitlines()[-1] if str(exc).strip() else type(exc).__name__
-                print(
-                    f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: '
-                    f'{type(exc).__name__}: {probe_detail[:300]}; falling back to tart exec',
-                    file=sys.stderr,
-                )
-    return run_tart_once()
+    if preflight_transport:
+        ready = tart_shell(vm_name, 'python3 -c ' + shlex.quote('print("aglit-readonly-transport-ready")'), timeout=15)
+        if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
+            raise RuntimeError('Guest SSH Python transport preflight did not verify')
+    command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
+    return tart_shell(vm_name, command, timeout=timeout)
 
 
 def guest_deploy_lock_dir(slug):
@@ -4335,11 +4301,6 @@ with urllib.request.urlopen(req, timeout=30) as response:
             [str(remote_port)],
             script,
             timeout=40,
-            # A saturated guest can stop accepting loopback-over-SSH probes even
-            # while the supervisor is healthy. The managed host still has a
-            # direct Tart control path, so use it before declaring the safety
-            # boundary unavailable.
-            allow_tart_fallback=True,
         )
         return json.loads(result.stdout.decode('utf-8'))
     except Exception as exc:
@@ -4455,6 +4416,7 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
         )
         ensure_managed_supervisor_workspace_scope(vm_name, remote_port, managed_workspace_ids)
         verify_guest_managed_capture_identity(vm_name)
+        ensure_guest_managed_permissions(vm_name, remote_port)
         return True
     launch_agent = tart_shell(
         vm_name,
@@ -4663,6 +4625,30 @@ def verify_guest_managed_capture_identity(vm_name, signing_app_path=None):
     )
     output = result.stdout.decode('utf-8', errors='replace').strip()
     print(f'managed macOS capture identity verified for {vm_name}: {output}')
+
+def ensure_guest_managed_permissions(vm_name, remote_port):
+    result = tart_python(
+        vm_name,
+        ['--app', target_app, '--grant-system-services'],
+        managed_macos_tcc_script_bytes,
+        timeout=90,
+    )
+    lines = result.stdout.decode('utf-8', errors='replace').strip().splitlines()
+    if not lines:
+        raise RuntimeError(f'managed macOS permission setup returned no result for {vm_name}')
+    status = json.loads(lines[-1])
+    if (status.get('success') is not True or not status.get('expectedSystemGrants')
+            or status.get('systemGrants') != status.get('expectedSystemGrants')):
+        raise RuntimeError(f'managed macOS system grants are incomplete for {vm_name}')
+    if status.get('permissionsChanged') or status.get('repairedSupervisorIdentity'):
+        tart_shell(
+            vm_name,
+            'launchctl kickstart -k "gui/$(id -u)/ai.aglit.desktop.managed"',
+            timeout=30,
+        )
+        if not supervisor_available(vm_name, remote_port, wait_seconds=90):
+            raise RuntimeError(f'managed supervisor did not recover after permission repair on {vm_name}')
+    print(f'managed macOS system permissions verified for {vm_name}: {status["systemGrants"]} grants')
 
 def promotion_failure_classifier_source():
     return r'''def classify_promotion_failure(body, status):
@@ -4977,7 +4963,6 @@ if not success and last_err:
         timeout=promote_timeout + 90,
         # Promotion consumes the staged path. Recover by reading exact generation state,
         # never by resubmitting the mutation through a second transport.
-        allow_tart_fallback=False,
         preflight_transport=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
@@ -5364,7 +5349,6 @@ raise SystemExit(0)
         ],
         script,
         timeout=50,
-        allow_tart_fallback=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
 
@@ -6590,8 +6574,6 @@ if delta_js_only:
         ensure_vm_running(guest['vmName'])
         ensure_vm_launcher_display(guest['vmName'])
         ensure_vm_display(guest['vmName'])
-        if not skip_desktop_capture_ready_gate:
-            ensure_guest_display_capture_ready(guest['vmName'])
         if not guest_target_app_exists(guest['vmName'], target_app):
             if delta_unpacked_runtime_only:
                 raise RuntimeError(
@@ -6648,8 +6630,6 @@ try:
         ensure_vm_running(vm_name)
         ensure_vm_launcher_display(vm_name)
         ensure_vm_display(vm_name)
-        if not skip_desktop_capture_ready_gate:
-            ensure_guest_display_capture_ready(vm_name)
         try:
             acquire_guest_deploy_lock(vm_name, slug, device_name)
             guest_lock_acquired = True
@@ -6678,6 +6658,8 @@ try:
                     email_task_triggers_enabled,
                     guest.get('managedWorkspaceIds') or [],
                 )
+            if target_exists and not supervisor_recovery_required and not skip_desktop_capture_ready_gate:
+                ensure_guest_display_capture_ready(vm_name)
             if delta_unpacked_runtime_only and not target_exists:
                 raise RuntimeError(
                     'canonical app disappeared after runtime-only preflight; refusing to stage '
@@ -6877,6 +6859,7 @@ done''',
                         vm_name, stage_app, target_app, backup_app, supervisor_port
                     )
                     supervised_canonical_replaced = True
+                    ensure_guest_managed_permissions(vm_name, supervisor_port)
 
                 if not supervisor_available(vm_name, supervisor_port):
                     raise RuntimeError(
@@ -8633,10 +8616,8 @@ guest_supervisor_ssh_targets = {
     for target in guest_targets
     if target.get('vmName') and target.get('dns')
 }
-prefer_direct_supervisor_ssh = os.environ.get('HOST_FANOUT_DIRECT_SUPERVISOR_SSH', '1') != '0'
-direct_supervisor_ssh_unavailable = set()
 
-def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_fallback=True, preflight_transport=False):
+def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, preflight_transport=False):
     encoded_script = base64.b64encode(script_bytes).decode('ascii')
     runner = (
         'import base64, sys; '
@@ -8644,49 +8625,12 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
         'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
         'exec(compile(base64.b64decode(encoded), "<supervisor-python>", "exec"))'
     )
-    tart_command = [tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, *argv]
-    def run_tart_once():
-        if preflight_transport:
-            ready = run([tart, 'exec', vm_name, 'python3', '-c', 'print("aglit-readonly-transport-ready")'], timeout=15)
-            if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
-                raise RuntimeError('Tart Python transport preflight did not verify')
-        return run(tart_command, timeout=timeout)
-    if prefer_direct_supervisor_ssh and vm_name not in direct_supervisor_ssh_unavailable:
-        ssh_target = guest_supervisor_ssh_targets.get(vm_name)
-        if ssh_target:
-            if '@' not in ssh_target:
-                ssh_target = f'admin@{ssh_target}'
-            ssh_command = [
-                'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
-                '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR',
-                '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
-                '-o', 'ServerAliveCountMax=4', ssh_target,
-            ]
-            if preflight_transport:
-                # Select transport using an independent read-only executable probe.
-                # After a mutation begins, failure must never replay its script.
-                probe = shlex.join(['python3', '-c', 'print("aglit-readonly-transport-ready")'])
-                try:
-                    ready = run([*ssh_command, probe], timeout=15)
-                    if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
-                        raise RuntimeError('direct Python transport preflight did not verify')
-                except Exception:
-                    direct_supervisor_ssh_unavailable.add(vm_name)
-                    return run_tart_once()
-            remote_command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
-            try:
-                return run([*ssh_command, remote_command], timeout=timeout)
-            except Exception as exc:
-                if not allow_tart_fallback:
-                    raise
-                direct_supervisor_ssh_unavailable.add(vm_name)
-                probe_detail = str(exc).strip().splitlines()[-1] if str(exc).strip() else type(exc).__name__
-                print(
-                    f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: '
-                    f'{type(exc).__name__}: {probe_detail[:300]}; falling back to tart exec',
-                    file=sys.stderr,
-                )
-    return run_tart_once()
+    if preflight_transport:
+        ready = tart_shell(vm_name, 'python3 -c ' + shlex.quote('print("aglit-readonly-transport-ready")'), timeout=15)
+        if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
+            raise RuntimeError('Guest SSH Python transport preflight did not verify')
+    command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
+    return tart_shell(vm_name, command, timeout=timeout)
 
 
 def guest_deploy_lock_dir(slug):
@@ -9415,7 +9359,6 @@ with urllib.request.urlopen(req, timeout=5) as response:
             timeout=40,
             # Preserve the safe-promotion gate when guest SSH is degraded by
             # probing the same localhost endpoint through Tart host control.
-            allow_tart_fallback=True,
         )
         return json.loads(result.stdout.decode('utf-8'))
     except Exception as exc:
@@ -9531,6 +9474,7 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
         )
         ensure_managed_supervisor_workspace_scope(vm_name, remote_port, managed_workspace_ids)
         verify_guest_managed_capture_identity(vm_name)
+        ensure_guest_managed_permissions(vm_name, remote_port)
         return True
     launch_agent = tart_shell(
         vm_name,
@@ -9739,6 +9683,30 @@ def verify_guest_managed_capture_identity(vm_name, signing_app_path=None):
     )
     output = result.stdout.decode('utf-8', errors='replace').strip()
     print(f'managed macOS capture identity verified for {vm_name}: {output}')
+
+def ensure_guest_managed_permissions(vm_name, remote_port):
+    result = tart_python(
+        vm_name,
+        ['--app', target_app, '--grant-system-services'],
+        managed_macos_tcc_script_bytes,
+        timeout=90,
+    )
+    lines = result.stdout.decode('utf-8', errors='replace').strip().splitlines()
+    if not lines:
+        raise RuntimeError(f'managed macOS permission setup returned no result for {vm_name}')
+    status = json.loads(lines[-1])
+    if (status.get('success') is not True or not status.get('expectedSystemGrants')
+            or status.get('systemGrants') != status.get('expectedSystemGrants')):
+        raise RuntimeError(f'managed macOS system grants are incomplete for {vm_name}')
+    if status.get('permissionsChanged') or status.get('repairedSupervisorIdentity'):
+        tart_shell(
+            vm_name,
+            'launchctl kickstart -k "gui/$(id -u)/ai.aglit.desktop.managed"',
+            timeout=30,
+        )
+        if not supervisor_available(vm_name, remote_port, wait_seconds=90):
+            raise RuntimeError(f'managed supervisor did not recover after permission repair on {vm_name}')
+    print(f'managed macOS system permissions verified for {vm_name}: {status["systemGrants"]} grants')
 
 def promotion_failure_classifier_source():
     return r'''def classify_promotion_failure(body, status):
@@ -10052,7 +10020,6 @@ if not success and last_err:
         timeout=promote_timeout + 90,
         # Promotion consumes the staged path. Recover by reading exact generation state,
         # never by resubmitting the mutation through a second transport.
-        allow_tart_fallback=False,
         preflight_transport=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
@@ -10441,7 +10408,6 @@ raise SystemExit(0)
         ],
         script,
         timeout=50,
-        allow_tart_fallback=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
 
@@ -11729,8 +11695,6 @@ if delta_js_only:
         ensure_vm_running(guest['vmName'])
         ensure_vm_launcher_display(guest['vmName'])
         ensure_vm_display(guest['vmName'])
-        if not skip_desktop_capture_ready_gate:
-            ensure_guest_display_capture_ready(guest['vmName'])
         if not guest_target_app_exists(guest['vmName'], target_app):
             if delta_unpacked_runtime_only:
                 raise RuntimeError(
@@ -11787,8 +11751,6 @@ try:
         ensure_vm_running(vm_name)
         ensure_vm_launcher_display(vm_name)
         ensure_vm_display(vm_name)
-        if not skip_desktop_capture_ready_gate:
-            ensure_guest_display_capture_ready(vm_name)
         try:
             acquire_guest_deploy_lock(vm_name, slug, device_name)
             guest_lock_acquired = True
@@ -11817,6 +11779,8 @@ try:
                     email_task_triggers_enabled,
                     guest.get('managedWorkspaceIds') or [],
                 )
+            if target_exists and not supervisor_recovery_required and not skip_desktop_capture_ready_gate:
+                ensure_guest_display_capture_ready(vm_name)
             if delta_unpacked_runtime_only and not target_exists:
                 raise RuntimeError(
                     'canonical app disappeared after runtime-only preflight; refusing to stage '
@@ -12013,6 +11977,7 @@ done''',
                         vm_name, stage_app, target_app, backup_app, supervisor_port
                     )
                     supervised_canonical_replaced = True
+                    ensure_guest_managed_permissions(vm_name, supervisor_port)
 
                 if not supervisor_available(vm_name, supervisor_port):
                     raise RuntimeError(

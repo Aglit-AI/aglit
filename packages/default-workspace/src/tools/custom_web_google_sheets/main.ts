@@ -1379,19 +1379,35 @@ const main = async () => {
     }
     if (canonicalAction === CUSTOM_IMPORT_WORKBOOK_ACTION) {
       const initialResult = (await importWorkbook(rawInput)) as GoogleWorkspaceActionResult;
+      const recovery = await recoverGoogleWorkspaceOauth({
+        input: rawInput,
+        runtime: { runTool, sleep, unwrapToolResult },
+        target: resolveTargetFromInput(rawInput),
+        navOverrides: resolveNavigationOverrides(rawInput),
+        reasonPrefix: `${TOOL_ID}:${canonicalAction}`,
+        initialResult,
+        retryApiAction: () => importWorkbook(rawInput) as Promise<GoogleWorkspaceActionResult>,
+      });
+      const output = recovery.apiResult;
+      const data = isObjectRecord(output.data) ? output.data : {};
       emitAndExit({
-        ...initialResult,
+        ...output,
         action,
         canonicalAction,
-        ...(initialResult.success
-          ? {}
-          : {
-              localWorkbook: {
-                filePath: pickString(rawInput.filePath, resolveNestedBody(rawInput).filePath),
+        ...(recovery.attempted && !recovery.recovered
+          ? {
+              data: {
+                ...data,
+                oauthAutoOpened: recovery.oauthViewStarted === true,
+                oauthTabId: recovery.oauthTabId,
+                agentRecoverableOauth: true,
               },
-              recovery:
-                'Open the returned OAuth URL in the browser and complete authorization, then import this saved workbook. Do not redo portal lookups.',
-            }),
+            }
+          : {}),
+        ...(!output.success
+          ? { localWorkbook: { filePath: pickString(rawInput.filePath, resolveNestedBody(rawInput).filePath) },
+              recovery: 'Complete authorization in the returned OAuth tab, then import this saved workbook. Do not redo portal lookups.' }
+          : {}),
       });
       return;
     }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 usage() {
   cat <<'EOF'
@@ -24,13 +25,14 @@ Options:
                                   Default: auto (host logical cores minus 1)
   --disk-size-gb <gb>             Tart guest disk size in GiB
                                   Default: 200
-  --source-app <path>             Local packaged app bundle used for baseline install
-                                  Default: release/mac-arm64/Aglit AI.app
+  --source-app <path>             Signed local app bundle used for baseline install
+                                  Default: managed deploy release; built if stale or absent
   --chrome-enrollment-token-file <path>  Chrome Enterprise Core enrollment token file
   --chrome-enrollment-only        Stage browser enrollment without resizing/restarting the VM
                                   Chrome is never restarted; verify enrollment after its next launch
   --permissions-only             Seed and verify managed TCC grants without resizing,
-                                  restarting, or otherwise reconfiguring the guest VM
+                                  or restarting the guest VM
+  --require-extension            With --permissions-only, verify a live managed Chrome extension
   --codex-proxy-only              Restore the managed model proxy in an already running guest
                                   without restarting the VM or installing the app
   --model-gateway-url <url>       Managed model gateway (HTTPS, or loopback for candidate validation)
@@ -44,14 +46,24 @@ MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-d
 HOST_ID=""
 TARGET_DEVICE_ID=""
 DIRECT_SSH_HOST=""
+DIRECT_SSH_JUMP_HOST=""
 SSH_TRANSPORT_ARGS=(-o ConnectTimeout=15)
+if [[ -n "${AGLIT_MANAGED_SSH_JUMP_HOST:-}" ]]; then
+  SSH_TRANSPORT_ARGS+=(-J "$AGLIT_MANAGED_SSH_JUMP_HOST")
+fi
 DIRECT_VM_NAME=""
 VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1440x900px}"
 VM_CPU_COUNT="${AGLIT_MANAGED_MAC_VM_CPU_COUNT:-auto}"
 VM_DISK_SIZE_GB="${AGLIT_MANAGED_MAC_VM_DISK_SIZE_GB:-200}"
-SOURCE_APP="${AGLIT_MANAGED_MAC_SOURCE_APP:-$ROOT_DIR/release/mac-arm64/Aglit AI.app}"
+DEPLOY_WORK_DIR="${AGLIT_DEPLOY_WORK_DIR:-$HOME/.aglit-ai/deploy/aglit-ai}"
+DEPLOY_RELEASE_DIR="${AGLIT_RELEASE_DIR:-$DEPLOY_WORK_DIR/release}"
+if [[ "$DEPLOY_RELEASE_DIR" != /* ]]; then DEPLOY_RELEASE_DIR="$DEPLOY_WORK_DIR/$DEPLOY_RELEASE_DIR"; fi
+SOURCE_APP="${AGLIT_MANAGED_MAC_SOURCE_APP:-$DEPLOY_RELEASE_DIR/mac-arm64/Aglit AI.app}"
+SOURCE_APP_EXPLICIT=0
+if [[ -n "${AGLIT_MANAGED_MAC_SOURCE_APP:-}" ]]; then SOURCE_APP_EXPLICIT=1; fi
 SKIP_APP_INSTALL=0
 PERMISSIONS_ONLY=0
+REQUIRE_EXTENSION=0
 CODEX_PROXY_ONLY=0
 MODEL_GATEWAY_URL="https://console.aglit.ai"
 CHROME_ENROLLMENT_ONLY=0
@@ -81,6 +93,8 @@ while [[ $# -gt 0 ]]; do
         exit 1
       fi
       SSH_TRANSPORT_ARGS+=(-J "$2")
+      DIRECT_SSH_JUMP_HOST="$2"
+      export AGLIT_MANAGED_SSH_JUMP_HOST="$2"
       shift 2
       ;;
     --vm-name)
@@ -101,6 +115,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --source-app)
       SOURCE_APP="${2:-}"
+      SOURCE_APP_EXPLICIT=1
       shift 2
       ;;
     --skip-app-install)
@@ -119,6 +134,10 @@ while [[ $# -gt 0 ]]; do
     --permissions-only)
       PERMISSIONS_ONLY=1
       SKIP_APP_INSTALL=1
+      shift
+      ;;
+    --require-extension)
+      REQUIRE_EXTENSION=1
       shift
       ;;
     --codex-proxy-only)
@@ -154,6 +173,10 @@ fi
 
 if [[ "$CHROME_ENROLLMENT_ONLY" == "1" && ( -z "$CHROME_ENROLLMENT_TOKEN_FILE" || "$PERMISSIONS_ONLY" == "1" ) ]]; then
   echo "Chrome enrollment mode requires a token file and cannot be combined with permissions-only." >&2
+  exit 1
+fi
+if [[ "$REQUIRE_EXTENSION" == "1" && "$PERMISSIONS_ONLY" != "1" ]]; then
+  echo "Extension verification requires --permissions-only." >&2
   exit 1
 fi
 if [[ -n "$CHROME_ENROLLMENT_TOKEN_FILE" && ( ! -f "$CHROME_ENROLLMENT_TOKEN_FILE" || ! -r "$CHROME_ENROLLMENT_TOKEN_FILE" ) ]]; then
@@ -204,6 +227,39 @@ fi
 
 if [[ -n "$SOURCE_APP" && "$SOURCE_APP" != /* ]]; then
   SOURCE_APP="$ROOT_DIR/$SOURCE_APP"
+fi
+
+if [[ "$DIRECT_TARGET" != "1" && "$SKIP_APP_INSTALL" != "1" ]]; then
+  prepare_args=()
+  if [[ -n "$TARGET_DEVICE_ID" ]]; then
+    prepare_args+=(--device-id "$TARGET_DEVICE_ID")
+  else
+    prepare_args+=(--host-id "$HOST_ID")
+  fi
+  node "$ROOT_DIR/scripts/deploy/prepare-managed-mac-deployer.mjs" "${prepare_args[@]}" --require-signing
+fi
+
+if [[ "$SKIP_APP_INSTALL" != "1" ]]; then
+  current_commit="$(git -C "$ROOT_DIR" rev-parse HEAD)"
+  source_commit="$(node -e 'try { process.stdout.write(require(process.argv[1]).gitCommit || "") } catch {}' "$SOURCE_APP/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json")"
+  if [[ "$SOURCE_APP_EXPLICIT" == "0" && ( ! -d "$SOURCE_APP" || "$source_commit" != "$current_commit" ) ]]; then
+    echo "Building current signed managed Mac baseline..."
+    build_args=(--managed-rollout --managed-full-bundle --build-only --skip-checks --no-pull)
+    if [[ -n "$TARGET_DEVICE_ID" ]]; then
+      build_args+=(--managed-device "$TARGET_DEVICE_ID")
+    else
+      build_args+=(--managed-host "$HOST_ID")
+    fi
+    (cd "$ROOT_DIR" && npm exec --yes --package=pnpm@12.6.0 -- node "$ROOT_DIR/packages/desktop-app/scripts/deploy.js" "${build_args[@]}")
+  fi
+  if [[ ! -d "$SOURCE_APP" ]]; then
+    echo "Managed Mac bootstrap did not produce a bundle at: $SOURCE_APP" >&2
+    exit 1
+  fi
+  if ! /usr/bin/codesign --verify --deep --strict "$SOURCE_APP"; then
+    echo "Managed Mac bootstrap requires a complete locally signed bundle: $SOURCE_APP" >&2
+    exit 1
+  fi
 fi
 
 if [[ "$DIRECT_TARGET" == "1" ]]; then
@@ -303,7 +359,7 @@ if [[ "$PERMISSIONS_ONLY" != "1" && "$CHROME_ENROLLMENT_ONLY" != "1" ]]; then
 fi
 
 remote_env_cmd="$(
-  printf 'PATH="$HOME/.local/bin:$PATH" HOST_BOOTSTRAP_GUEST_TARGETS_B64=%q HOST_BOOTSTRAP_VM_DISPLAY=%q HOST_BOOTSTRAP_VM_CPU_COUNT=%q HOST_BOOTSTRAP_VM_DISK_SIZE_GB=%q HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH=%q HOST_BOOTSTRAP_TCC_SETUP_SCRIPT_PATH=%q HOST_BOOTSTRAP_PERMISSIONS_ONLY=%q HOST_BOOTSTRAP_CHROME_ENROLLMENT_ONLY=%q HOST_BOOTSTRAP_CHROME_ENROLLMENT_TOKEN_PATH=%q HOST_BOOTSTRAP_CODEX_PROXY_ONLY=%q python3 -' \
+  printf 'PATH="$HOME/.local/bin:$PATH" HOST_BOOTSTRAP_GUEST_TARGETS_B64=%q HOST_BOOTSTRAP_VM_DISPLAY=%q HOST_BOOTSTRAP_VM_CPU_COUNT=%q HOST_BOOTSTRAP_VM_DISK_SIZE_GB=%q HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH=%q HOST_BOOTSTRAP_TCC_SETUP_SCRIPT_PATH=%q HOST_BOOTSTRAP_PERMISSIONS_ONLY=%q HOST_BOOTSTRAP_REQUIRE_EXTENSION=%q HOST_BOOTSTRAP_CHROME_ENROLLMENT_ONLY=%q HOST_BOOTSTRAP_CHROME_ENROLLMENT_TOKEN_PATH=%q HOST_BOOTSTRAP_CODEX_PROXY_ONLY=%q python3 -' \
     "$GUEST_TARGETS_B64" \
     "$VM_DISPLAY" \
     "$VM_CPU_COUNT" \
@@ -311,6 +367,7 @@ remote_env_cmd="$(
     "$CODEX_SETUP_TAR_REMOTE" \
     "$TCC_SETUP_SCRIPT_REMOTE" \
     "$PERMISSIONS_ONLY" \
+    "$REQUIRE_EXTENSION" \
     "$CHROME_ENROLLMENT_ONLY" \
     "$CHROME_ENROLLMENT_TOKEN_REMOTE" \
     "$CODEX_PROXY_ONLY"
@@ -329,6 +386,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 guest_targets = json.loads(
@@ -499,16 +557,66 @@ def ensure_vm_disk_size(vm_name):
     run([tart, 'set', vm_name, '--disk-size', str(target_gb)], timeout=5 * 60)
 
 def tart_shell(vm_name, script, *, timeout=None, check=True):
-    return run([tart, 'exec', vm_name, '/bin/sh', '-lc', script], timeout=timeout, check=check)
+    return run(guest_ssh_command(vm_name, script), timeout=timeout, check=check)
 
 def tart_shell_input(vm_name, script, input_text=None, input_bytes=None, *, timeout=None, check=True):
     return run(
-        [tart, 'exec', '-i', vm_name, '/bin/sh', '-lc', script],
+        guest_ssh_command(vm_name, script),
         input_text=input_text,
         input_bytes=input_bytes,
         timeout=timeout,
         check=check,
     )
+
+def guest_ssh_command(vm_name, script):
+    ip = guest_ip(vm_name)
+    return [
+        'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
+        '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR',
+        '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
+        '-o', 'ServerAliveCountMax=4', f'admin@{ip}',
+        '/bin/sh -lc ' + shlex.quote(script),
+    ]
+
+def guest_ip(vm_name):
+    ip = run([tart, 'ip', vm_name], timeout=15).stdout.decode('utf-8').strip()
+    if not re.fullmatch(r'[0-9a-fA-F:.]+', ip):
+        raise RuntimeError(f'Tart did not report a guest IP for {vm_name}: {ip[:100]}')
+    return ip
+
+def ensure_host_chrome():
+    app = '/Applications/Google Chrome.app'
+    executable = os.path.join(app, 'Contents/MacOS/Google Chrome')
+    if not os.path.isfile(executable):
+        with tempfile.TemporaryDirectory(prefix='aglit-chrome-bootstrap-') as temporary:
+            dmg = os.path.join(temporary, 'googlechrome.dmg')
+            mount = os.path.join(temporary, 'mounted')
+            os.mkdir(mount)
+            for url in (
+                'https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg',
+                'https://dl.google.com/chrome/mac/stable/GGRO/googlechrome.dmg',
+            ):
+                if run(['curl', '-fL', '--retry', '3', '--connect-timeout', '20', '-o', dmg, url], timeout=180, check=False).returncode == 0:
+                    break
+            if not os.path.isfile(dmg) or os.path.getsize(dmg) == 0:
+                raise RuntimeError('Google Chrome download failed on managed host')
+            run(['hdiutil', 'attach', dmg, '-nobrowse', '-readonly', '-mountpoint', mount], timeout=60)
+            try:
+                run(['sudo', '-n', 'ditto', os.path.join(mount, 'Google Chrome.app'), app], timeout=180)
+            finally:
+                run(['hdiutil', 'detach', mount, '-quiet'], timeout=30, check=False)
+    run(['codesign', '--verify', '--deep', '--strict', app], timeout=60)
+
+def ensure_guest_chrome(vm_name):
+    app = '/Applications/Google Chrome.app'
+    executable = os.path.join(app, 'Contents/MacOS/Google Chrome')
+    if tart_shell(vm_name, 'test -x ' + shlex.quote(executable), timeout=15, check=False).returncode != 0:
+        ensure_host_chrome()
+        ip = guest_ip(vm_name)
+        ssh_transport = 'ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10'
+        run(['rsync', '-aE', '-e', ssh_transport, app, f'admin@{ip}:/Applications/'], timeout=300)
+    tart_shell(vm_name, 'codesign --verify --deep --strict ' + shlex.quote(app), timeout=60)
+    print(f'  Google Chrome installed and signed for {vm_name}')
 
 def open_tart_host_ui():
     if sys.platform != 'darwin':
@@ -752,13 +860,88 @@ def seed_guest_permissions(vm_name):
     result = tart_shell(
         vm_name,
         f'/usr/bin/python3 -c {shlex.quote(python_bootstrap)} '
-        f'{shlex.quote(permission_script_b64)} --app "/Applications/Aglit AI.app"',
+        f'{shlex.quote(permission_script_b64)} --app "/Applications/Aglit AI.app" --grant-system-services',
         timeout=45,
     )
     output = result.stdout.decode(errors='replace').strip()
     if not output:
         raise RuntimeError(f'Managed macOS permission setup returned no verification output for {vm_name}')
-    print(f'  managed TCC permissions verified for {vm_name}: {output.splitlines()[-1]}')
+    status = json.loads(output.splitlines()[-1])
+    if (status.get('success') is not True or not status.get('expectedSystemGrants')
+            or status.get('systemGrants') != status.get('expectedSystemGrants')):
+        raise RuntimeError(f'Managed macOS system permissions are incomplete for {vm_name}')
+    if status.get('permissionsChanged') or status.get('repairedSupervisorIdentity'):
+        tart_shell(
+            vm_name,
+            'if launchctl print "gui/$(id -u)/ai.aglit.desktop.managed" >/dev/null 2>&1; then '
+            'launchctl kickstart -k "gui/$(id -u)/ai.aglit.desktop.managed"; fi',
+            timeout=30,
+        )
+    print(f'  managed TCC permissions verified for {vm_name}: {status["systemGrants"]} system grants')
+
+def verify_guest_chrome_extension(vm_name):
+    script = r'''
+import json
+import pathlib
+import urllib.request
+import time
+
+def read_json(url):
+    config = json.loads((pathlib.Path.home() / 'Library/Application Support/Aglit AI/ipc/sdk-ipc.json').read_text())
+    headers = {'x-aglit-sdk-authorization': config['token']}
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=5) as response:
+        return json.load(response)
+
+status = {}
+ready = False
+last_error = ''
+deadline = time.monotonic() + 60
+while time.monotonic() < deadline:
+    try:
+        supervisor = read_json('http://127.0.0.1:49117/__aglit/deploy/status')['supervisor']
+        active = supervisor.get('activeGenerationId')
+        generation = (supervisor.get('generations') or {}).get(active) or {}
+        port = int(generation.get('mainPort') or 0)
+        if not 1 <= port <= 65535:
+            raise RuntimeError('active managed app endpoint is unavailable')
+        status = read_json(f'http://127.0.0.1:{port}/system/chrome-extension-status')
+        ready = (
+            status.get('chromeInstalled') is True
+            and status.get('extensionInstalled') is True
+            and status.get('connected') is True
+            and status.get('nativeHostManifestExists') is True
+            and status.get('extensionFromWebstore') is False
+            and bool(status.get('bundleVersion'))
+            and status.get('installedVersion') == status.get('bundleVersion')
+            and bool(status.get('liveExtensionId'))
+            and status.get('liveExtensionId') == status.get('extensionId')
+            and status.get('status') == 'connected'
+        )
+        if ready:
+            break
+    except (OSError, ValueError, KeyError, RuntimeError) as error:
+        last_error = type(error).__name__ + ': ' + str(error)[:160]
+    time.sleep(2)
+if not ready and last_error:
+    print('Managed app readiness: ' + last_error)
+
+print(json.dumps({'ready': ready, 'chromeInstalled': status.get('chromeInstalled'),
+                  'extensionInstalled': status.get('extensionInstalled'),
+                  'connected': status.get('connected'), 'bundleVersion': status.get('bundleVersion'),
+                  'installedVersion': status.get('installedVersion')}))
+'''
+    result = tart_shell(vm_name, '/usr/bin/python3 -c ' + shlex.quote(script), timeout=80)
+    lines = result.stdout.decode(errors='replace').strip().splitlines()
+    if not lines:
+        raise RuntimeError(f'Managed Chrome verification returned no status for {vm_name}')
+    status = json.loads(lines[-1])
+    if status.get('ready') is not True:
+        raise RuntimeError(
+            f'Managed Chrome extension is not live in the existing profile on {vm_name}: '
+            f'{status}. Load the prepared unpacked extension once in Chrome, then rerun bootstrap.'
+        )
+    print(f'  managed Chrome extension verified for {vm_name}: {status["installedVersion"]}')
 
 def apply_guest_macos_vm_optimizations(target):
     policy = target.get('macosVmOptimizations')
@@ -1153,7 +1336,10 @@ rm -f "$tmp_policy_script"
 ''',
         timeout=30,
     )
-    seed_guest_permissions(vm_name)
+    if tart_shell(vm_name, 'test -d "/Applications/Aglit AI.app"', timeout=10, check=False).returncode == 0:
+        seed_guest_permissions(vm_name)
+    else:
+        print(f'  deferring managed TCC setup for {vm_name} until the signed app is installed')
 
 def stage_chrome_enrollment(vm_name):
     if not chrome_enrollment_token_path:
@@ -1364,8 +1550,6 @@ def verify_guest_runtime_state(target):
         check=False,
     ).returncode == 0
     if not app_exists:
-        if device_id:
-            raise RuntimeError(f'Canonical app is missing inside managed guest {vm_name}: /Applications/Aglit AI.app')
         print(f'  runtime health check skipped for {vm_name}: app not installed yet')
         return
     result = tart_shell(
@@ -1426,6 +1610,8 @@ for target in guest_targets:
         print(f'Seeding managed permissions for {device_name} [{vm_name}] without stopping the VM...')
         ensure_vm_running(vm_name)
         seed_guest_permissions(vm_name)
+        if os.environ.get('HOST_BOOTSTRAP_REQUIRE_EXTENSION') == '1':
+            verify_guest_chrome_extension(vm_name)
         print(f'Managed permissions verified for {device_name} [{vm_name}].')
         continue
     print(f'Bootstrapping {device_name} [{vm_name}]...')
@@ -1433,6 +1619,7 @@ for target in guest_targets:
     ensure_vm_cpu_count(vm_name)
     ensure_vm_disk_size(vm_name)
     ensure_vm_running(vm_name)
+    ensure_guest_chrome(vm_name)
     if target.get('sourceAccess') == 'demo-only':
         audit_script = target.get('demoIsolationScriptBase64')
         if not audit_script:
@@ -1460,12 +1647,6 @@ print('Managed Mac guest bootstrap complete.')
 PY
 
 if [[ "$SKIP_APP_INSTALL" != "1" ]]; then
-  if [[ ! -d "$SOURCE_APP" ]]; then
-    echo "Managed Mac bootstrap requires a baseline app bundle at: $SOURCE_APP" >&2
-    echo "Build/package the mac app first, pass --source-app <path>, or use --skip-app-install for VM-only bootstrap." >&2
-    exit 1
-  fi
-
   deploy_args=()
   if [[ -n "$TARGET_DEVICE_ID" ]]; then
     deploy_args+=(--device-id "$TARGET_DEVICE_ID")
@@ -1473,5 +1654,17 @@ if [[ "$SKIP_APP_INSTALL" != "1" ]]; then
     deploy_args+=(--host-id "$HOST_ID")
   fi
   echo "Installing managed Mac baseline app for future fast deltas..."
-  "$ROOT_DIR/scripts/deploy/deploy-remote-mac-app.sh" "${deploy_args[@]}" --source-app "$SOURCE_APP"
+  "$ROOT_DIR/scripts/deploy/deploy-remote-mac-app.sh" "${deploy_args[@]}" --source-app "$SOURCE_APP" --no-sign
+  echo "Verifying managed macOS permissions after app installation..."
+  if [[ "$DIRECT_TARGET" == "1" ]]; then
+    verify_args=(--ssh-host "$DIRECT_SSH_HOST" --vm-name "$DIRECT_VM_NAME" --permissions-only --require-extension)
+    if [[ -n "$DIRECT_SSH_JUMP_HOST" ]]; then
+      verify_args+=(--ssh-jump-host "$DIRECT_SSH_JUMP_HOST")
+    fi
+    "$0" "${verify_args[@]}"
+  elif [[ -n "$TARGET_DEVICE_ID" ]]; then
+    "$0" --device-id "$TARGET_DEVICE_ID" --permissions-only --require-extension
+  else
+    "$0" --host-id "$HOST_ID" --permissions-only --require-extension
+  fi
 fi

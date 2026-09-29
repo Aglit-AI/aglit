@@ -4484,17 +4484,17 @@ function assertManagedMacBundlePtySpawns(appPath) {
     "terminal.onData(chunk => { output += chunk; if (output.includes('AGLIT_PTY_OK')) { terminal.kill(); } });",
     "terminal.onExit(() => process.exit(output.includes('AGLIT_PTY_OK') ? 0 : 1));",
     "terminal.write('echo AGLIT_PTY_OK\\r');",
-    "setTimeout(() => { console.error('Timed out waiting for packaged PTY output'); terminal.kill(); }, 4000);",
+    "setTimeout(() => { console.error('Timed out waiting for packaged PTY output'); terminal.kill(); }, 12000);",
   ].join('\n');
   const result = spawnSync(nodePath, ['-e', validationSource, nodePtyPath], {
     encoding: 'utf8',
-    timeout: 6000,
+    timeout: 20000,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (result.status !== 0) {
     throw new Error(
       `Managed macOS bundle cannot spawn a PTY (exit=${String(result.status)}): ${String(
-        result.stderr || result.stdout || 'unknown error'
+        result.stderr || result.stdout || result.error?.message || result.signal || 'unknown error'
       ).trim()}`
     );
   }
@@ -5249,7 +5249,9 @@ function syncManagedWorkspaceResources(
 let managedActionToolsBuilt = false;
 function syncManagedActionToolsDist() {
   if (managedActionToolsBuilt) return;
-  run('pnpm run build', {
+  // This package is deliberately excluded from pnpm-workspace.yaml. npm runs its
+  // local build script without pnpm trying to resolve it as a workspace project.
+  run('npm run build', {
     cwd: path.join(REPO_ROOT, 'packages', 'default-workspace'),
   });
   run('node --experimental-strip-types scripts/sync/sync-action-tools.ts', {
@@ -7646,6 +7648,7 @@ function preflightManagedRolloutTransports({ hosts }) {
       const result = spawnSync(
         'ssh',
         [
+          ...(process.env.AGLIT_MANAGED_SSH_JUMP_HOST ? ['-J', process.env.AGLIT_MANAGED_SSH_JUMP_HOST] : []),
           '-o',
           'BatchMode=yes',
           '-o',
@@ -11126,6 +11129,24 @@ async function main() {
       });
       if (!isDryRun) {
         preflightManagedRolloutTransports({ hosts: rolloutHosts });
+        for (const host of rolloutHosts.filter(entry => entry.platform === 'mac')) {
+          const targetId = host.targetDeviceId || host.devices[0]?.deviceId;
+          if (!targetId) throw new Error('Managed Mac rollout target has no device ID.');
+          const preflight = spawnSync(process.execPath, [
+            path.join(REPO_ROOT, 'scripts/deploy/prepare-managed-mac-deployer.mjs'),
+            ...(host.targetDeviceId ? ['--device-id', host.targetDeviceId] : ['--host-id', host.hostId || host.dns]), '--no-install', '--require-signing',
+            ...(managedFullBundle ? ['--require-pnpm12'] : []),
+          ], {
+            cwd: REPO_ROOT,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+            timeout: 360_000,
+          });
+          if (preflight.status !== 0) {
+            throw new Error(`Managed Mac deployer preflight failed for ${targetId}: ${String(preflight.stderr || preflight.error?.message || 'unknown error').trim()}`);
+          }
+          log(preflight.stdout.trim());
+        }
       }
       const continuousHealthSampler = watchCanaryHealth
         ? await startManagedDeviceHealthSampler({

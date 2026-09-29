@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
 import { runManagedDeviceGcloud } from './managed-device-gcloud-auth.mjs';
 
 const DEFAULT_GCP_PROJECT_ID = 'peak-tide-473203-f4';
@@ -151,6 +153,63 @@ export const restorePrivateKeyFromSecret = ({
     privateKeyPath,
     secretName: resolveSecretName(deviceId),
     projectId: resolveSecretProjectId(),
+  };
+};
+
+// An enrolled guest carries the registered identity. A new deployer checkout
+// can recover that same key over SSH without creating a replacement identity.
+export const restorePrivateKeyFromGuest = ({
+  deviceId,
+  host,
+  guest,
+  expectedPublicKey = '',
+  expectedPublicKeyFingerprint = '',
+  identityRoot = resolveIdentityRoot(),
+  runner = spawnSync,
+}) => {
+  if (!expectedPublicKey && !expectedPublicKeyFingerprint) {
+    throw new Error(
+      `Registered identity is required before restoring device "${deviceId}" from a guest.`
+    );
+  }
+  if (!/^[a-zA-Z0-9_.:@-]+$/.test(host) || !/^[a-zA-Z0-9_.:-]+$/.test(guest)) {
+    throw new Error(`Invalid managed SSH target for device "${deviceId}".`);
+  }
+  const quote = value => `'${String(value).replaceAll("'", "'\\''")}'`;
+  const keyPath = '/Users/admin/Library/Application Support/Aglit AI/app-rsa-key.pem';
+  const guestCommand = `cat ${quote(keyPath)}`;
+  const hostCommand = `ssh -T -o BatchMode=yes -o ConnectTimeout=10 admin@${guest} ${quote(guestCommand)}`;
+  const jumpHost = process.env.AGLIT_MANAGED_SSH_JUMP_HOST?.trim();
+  const result = runner(
+    'ssh',
+    [
+      ...(jumpHost ? ['-J', jumpHost] : []),
+      '-o',
+      'BatchMode=yes',
+      '-o',
+      'ConnectTimeout=15',
+      host,
+      hostCommand,
+    ],
+    {
+      encoding: 'utf8',
+      timeout: 25_000,
+      maxBuffer: 64 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }
+  );
+  if (result.status !== 0 || !result.stdout?.includes('PRIVATE KEY')) {
+    throw new Error(`Existing guest identity is unavailable for device "${deviceId}".`);
+  }
+  const identity = validateSecretPayload({
+    payload: { deviceId, privateKeyPem: result.stdout },
+    deviceId,
+    expectedPublicKey,
+    expectedPublicKeyFingerprint,
+  });
+  return {
+    ...identity,
+    privateKeyPath: writePrivateKey(deviceId, identity.privateKeyPem, identityRoot),
   };
 };
 

@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 
 import importlib.util
+import base64
+import json
 import plistlib
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -50,7 +54,7 @@ class ManagedMacosTccTest(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_grants_capture_to_capture_processes_and_input_to_helper_only(self):
+    def test_grants_capture_and_input_to_every_responsible_process(self):
         requirements_by_client = {
             client: f"requirement:{client}".encode("utf-8")
             for client in MODULE.CAPTURE_CLIENT_IDS
@@ -65,16 +69,41 @@ class ManagedMacosTccTest(unittest.TestCase):
             "select service, client, auth_value, auth_reason from access order by service, client"
         ).fetchall()
         connection.close()
-        self.assertEqual(len(rows), 8)
+        self.assertEqual(len(rows), 12)
         self.assertEqual(
             {(row[0], row[1]) for row in rows},
             {
                 *((service, client) for service in MODULE.CAPTURE_SERVICES for client in MODULE.CAPTURE_CLIENT_IDS),
-                *((service, MODULE.HELPER_BUNDLE_ID) for service in MODULE.INPUT_CONTROL_SERVICES),
+                *((service, client) for service in MODULE.INPUT_CONTROL_SERVICES for client in MODULE.INPUT_CONTROL_CLIENT_IDS),
             },
         )
         self.assertNotIn("kTCCServiceListenEvent", {row[0] for row in rows})
         self.assertTrue(all(row[2:] == (2, 3) for row in rows))
+
+    def test_system_writer_replaces_denial_and_verifies_idempotently(self):
+        connection = sqlite3.connect(str(self.db_path))
+        connection.execute(
+            "insert into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,last_modified,last_reminded) values (?,?,?,?,?,?,?,?,?,?)",
+            ("kTCCServiceAccessibility", MODULE.APP_BUNDLE_ID, 0, 0, 4, 1, 0, "UNUSED", 0, 0),
+        )
+        connection.commit()
+        connection.close()
+        grants = [
+            (service, MODULE.APP_BUNDLE_ID,
+             base64.b64encode(b"signed-app-requirement").decode("ascii"))
+            for service in ("kTCCServiceAccessibility", "kTCCServiceScreenCapture")
+        ]
+        for expected_changed in (True, False):
+            result = subprocess.run(
+                [sys.executable, "-c", MODULE.SYSTEM_GRANT_WRITER, str(self.db_path)],
+                input=json.dumps(grants), text=True, capture_output=True, check=True,
+            )
+            self.assertEqual(json.loads(result.stdout)["changed"], expected_changed)
+        MODULE.verify_permissions(
+            self.db_path,
+            [(service, MODULE.APP_BUNDLE_ID, b"signed-app-requirement")
+             for service in ("kTCCServiceAccessibility", "kTCCServiceScreenCapture")],
+        )
 
     def test_verification_rejects_a_stale_designated_requirement(self):
         grant = (MODULE.CAPTURE_SERVICES[0], MODULE.APP_BUNDLE_ID, b"current-requirement")
