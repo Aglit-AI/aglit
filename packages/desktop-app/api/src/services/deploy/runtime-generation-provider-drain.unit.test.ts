@@ -429,3 +429,41 @@ describe('essential fast deployment readiness', () => {
     expect(supervisor.state.activeGenerationId).toBe('old');
   });
 });
+
+describe('sustained partial runtime failure recovery', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    { mainOk: false, remoteOk: true },
+    { mainOk: true, remoteOk: false },
+  ])('recovers either API after six failures over two minutes: %j', health => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    supervisor.activeHealthFailures = new Map();
+    supervisor.suppressActiveHealthRecoveryUntil = 0;
+    const generation = { id: 'partial-failure' };
+    const now = jest.spyOn(Date, 'now');
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    for (let index = 0; index < 6; index += 1) {
+      now.mockReturnValue(1_000_000 + index * 24_000);
+      expect(supervisor.shouldRecoverActiveGenerationAfterHealthFailure(generation, health)).toBe(
+        index === 5
+      );
+    }
+  });
+
+  it('does not turn a burst of concurrent failed probes into immediate recovery', () => {
+    const supervisor = Object.create(RuntimeGenerationSupervisor.prototype) as any;
+    supervisor.activeHealthFailures = new Map();
+    supervisor.suppressActiveHealthRecoveryUntil = 0;
+    jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    for (let index = 0; index < 20; index += 1) {
+      expect(
+        supervisor.shouldRecoverActiveGenerationAfterHealthFailure(
+          { id: 'burst' },
+          { mainOk: false, remoteOk: true }
+        )
+      ).toBe(false);
+    }
+  });
+});

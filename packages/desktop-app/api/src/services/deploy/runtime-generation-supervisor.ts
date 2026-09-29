@@ -105,9 +105,6 @@ const isRemoteAccessHealthAvailable = (
     (!options.requirePublicAlias || !health.publicAliasUrl || health.publicAliasOk === true)
   );
 
-const isMainOnlyHealthFailure = (health: RuntimeHealth): boolean =>
-  health.remoteOk === true && health.mainOk === false && health.publicAliasOk !== false;
-
 // Extended end-to-end canaries remain optional. Process health and the live browser
 // bundle are essential readiness checks even for fast internal deployments.
 const EXTENDED_DEPLOY_CHECKS_ENABLED = true;
@@ -371,7 +368,7 @@ const ACTIVE_GENERATION_RESTART_WINDOW_MS = 5 * 60_000;
 const MISSING_ACTIVE_RECOVERY_RETRY_MS = 15_000;
 const PINNED_GENERATION_HEALTH_MAX_AGE_MS = 10_000;
 const ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD = 3;
-const ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_RECOVERY_THRESHOLD = 6;
+const ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_RECOVERY_THRESHOLD = 6;
 const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
 // A burst of timed-out localhost probes can be caused by temporary CPU pressure. Counting
 // calls alone lets concurrent web requests exhaust the threshold in milliseconds and spawn a
@@ -380,7 +377,7 @@ const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
 // being unpacked, signed, or indexed. Child exit handling already recovers real crashes
 // immediately; health-only replacement should wait long enough to avoid multiplying that load.
 const ACTIVE_GENERATION_HEALTH_FAILURE_MIN_SPAN_MS = 90_000;
-const ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_MIN_SPAN_MS = 120_000;
+const ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_MIN_SPAN_MS = 120_000;
 const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   PROMOTE_TIMEOUT_MS +
   CANDIDATE_VERIFY_TIMEOUT_MS +
@@ -3672,16 +3669,11 @@ export class RuntimeGenerationSupervisor {
       return false;
     }
 
-    if (isMainOnlyHealthFailure(health)) {
-      console.warn(
-        `[DeploySupervisor] Keeping active generation ${failedGeneration.id}; remote access is healthy while main health is transiently unavailable`
-      );
-      this.activeHealthFailures.delete(failedGeneration.id);
-      return false;
-    }
-
+    // Either API can wedge independently. A healthy remote gateway must not suppress
+    // recovery forever while local SDK/tool requests to the main API time out.
+    // Preserve the longer partial-failure grace to tolerate transient load.
     const isRemoteFailure = health.remoteOk === false;
-    const isRemoteOnlyFailure = isRemoteFailure && health.mainOk === true;
+    const isPartialFailure = health.mainOk !== health.remoteOk;
     const previous = this.activeHealthFailures.get(failedGeneration.id);
     const next =
       previous && currentTime - previous.firstAt <= ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS
@@ -3689,11 +3681,11 @@ export class RuntimeGenerationSupervisor {
         : { count: 1, firstAt: currentTime, lastAt: currentTime };
     this.activeHealthFailures.set(failedGeneration.id, next);
 
-    const effectiveThreshold = isRemoteOnlyFailure
-      ? ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_RECOVERY_THRESHOLD
+    const effectiveThreshold = isPartialFailure
+      ? ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_RECOVERY_THRESHOLD
       : ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD;
-    const minimumFailureSpanMs = isRemoteOnlyFailure
-      ? ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_MIN_SPAN_MS
+    const minimumFailureSpanMs = isPartialFailure
+      ? ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_MIN_SPAN_MS
       : ACTIVE_GENERATION_HEALTH_FAILURE_MIN_SPAN_MS;
     const observedFailureSpanMs = next.lastAt - next.firstAt;
 
@@ -6384,6 +6376,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         server: 'deploy-supervisor',
         activeGenerationId: active?.id ?? null,
         generationHealth,
+        runtimeReady: generationHealth?.mainOk === true && generationHealth?.remoteOk === true,
         cloudflareTunnel: this.getCloudflareTunnelState(),
         timestamp: new Date().toISOString(),
       });

@@ -1008,7 +1008,7 @@ export async function executeEmployeeTaskOperation(
     reference.handoff = { ...reference.handoff, manager_name: managerProfile.name };
   }
   const taskService = container.resolve(TaskService);
-  if (!peerCoordination && args.action !== 'create') {
+  if (!peerCoordination) {
     const canonicalTask = await ensureCanonicalManagerTask(
       taskService,
       reference,

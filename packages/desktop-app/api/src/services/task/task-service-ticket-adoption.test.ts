@@ -111,3 +111,72 @@ test('a second legacy employee ticket adopts only the same manager number', asyn
   expect(service.storageManager.put).toHaveBeenCalledTimes(1);
   expect(service.adoptDelegatedSessionTicket).toHaveBeenCalledWith(migrated);
 });
+
+test('legacy allocation adopts the first signed manager number only for its persisted creation scope', async () => {
+  const execution = {
+    role: 'employee',
+    managerEmployeeId: 'manager',
+    managerDeviceId: 'm-device',
+    managerAgentId: 'm-agent',
+    employeeId: 'employee',
+    employeeDeviceId: 'e-device',
+    employeeAgentId: 'e-agent',
+    taskId: 'et-original',
+    originSessionId: 'origin',
+  };
+  const creation = {
+    version: 1,
+    workspaceId: 'workspace',
+    employeeTaskId: execution.taskId,
+    managerEmployeeId: 'manager',
+    employeeId: 'employee',
+    sourceDeviceId: 'm-device',
+    targetDeviceId: 'e-device',
+    agentId: 'e-agent',
+    originSessionId: 'origin',
+  };
+  const task = {
+    id: execution.taskId,
+    workspaceId: 'workspace',
+    ticketId: 'DEMO-14',
+    ticketNumber: 14,
+    delegatedExecution: execution,
+    sequence: { tool: { config: { metadata: { employeeTaskDelegation: creation } } } },
+  };
+  const service = Object.create(TaskService.prototype);
+  service.getTaskForExecution = jest.fn().mockResolvedValue(task);
+  service.adoptDelegatedSessionTicket = jest.fn();
+  service.clearTaskListCache = jest.fn();
+  service.storageManager = { put: jest.fn() };
+  const migrated = await service.linkDelegatedTaskExecution(task.id, execution, {
+    ticketId: 'DEMO-19',
+    ticketNumber: 19,
+  });
+  expect(migrated.ticketId).toBe('DEMO-19');
+  expect(migrated.delegatedExecution.legacyTicketId).toBe('DEMO-14');
+  service.getTaskForExecution.mockResolvedValue(migrated);
+  await expect(
+    service.linkDelegatedTaskExecution(task.id, execution, {
+      ticketId: 'DEMO-20',
+      ticketNumber: 20,
+    })
+  ).rejects.toThrow('Canonical manager ticket cannot change');
+  service.getTaskForExecution.mockResolvedValue({
+    ...task,
+    sequence: {
+      tool: {
+        config: {
+          metadata: {
+            employeeTaskDelegation: { ...creation, originSessionId: 'different-origin' },
+          },
+        },
+      },
+    },
+  });
+  await expect(
+    service.linkDelegatedTaskExecution(task.id, execution, {
+      ticketId: 'DEMO-19',
+      ticketNumber: 19,
+    })
+  ).rejects.toThrow('Canonical manager ticket cannot change');
+});

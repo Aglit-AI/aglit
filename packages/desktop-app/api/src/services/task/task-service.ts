@@ -1404,7 +1404,10 @@ export class TaskService {
     workspaceId: string | undefined,
     agentId?: string
   ): Promise<string> {
-    const configuredPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(workspaceId, agentId);
+    const configuredPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(
+      workspaceId,
+      agentId
+    );
     if (configuredPrefix) return configuredPrefix;
 
     if (!agentId) return 'TASK';
@@ -1479,7 +1482,8 @@ export class TaskService {
         if (expectedPrefix && expectedPrefix !== existingPrefix) {
           const candidateTicketId = `${expectedPrefix}-${resolvedExistingTicketNumber}`;
           const alreadyClaimed = (await this.listLocalTasks()).some(
-            candidate => candidate.id !== task.id && getTaskTicketId(candidate) === candidateTicketId
+            candidate =>
+              candidate.id !== task.id && getTaskTicketId(candidate) === candidateTicketId
           );
           const ticketNumber = alreadyClaimed
             ? await this.getNextTicketNumber(workspaceId, taskAgentId)
@@ -2024,8 +2028,7 @@ export class TaskService {
         if (
           currentTask?.trigger?.some(
             trigger =>
-              trigger.type === 'email' ||
-              (trigger.type === 'time' && trigger.frequency !== 'once')
+              trigger.type === 'email' || (trigger.type === 'time' && trigger.frequency !== 'once')
           )
         ) {
           // The scheduler owns repeat delivery for time and email triggers. A chat reply
@@ -3502,14 +3505,43 @@ export class TaskService {
     )
       throw new Error('Invalid manager ticket linkage');
     if (existing?.role === 'employee' && ticket && task.ticketId !== ticket.ticketId) {
+      // Older delegation creation allocated an employee-local label before the manager
+      // reserved its canonical ticket. Admit that first adoption only when the saved
+      // creation envelope proves the same authenticated relationship and never carried
+      // a canonical ticket. A second adoption remains forbidden by legacyTicketId.
+      const creation = (
+        task.sequence?.tool?.config as
+          | {
+              metadata?: { employeeTaskDelegation?: Record<string, unknown> };
+            }
+          | undefined
+      )?.metadata?.employeeTaskDelegation;
+      const initialCanonicalAdoption = Boolean(
+        creation &&
+        creation.version === 1 &&
+        Boolean(task.workspaceId) &&
+        Boolean(
+          execution.managerDeviceId && execution.employeeDeviceId && execution.originSessionId
+        ) &&
+        !creation.canonicalTicketId &&
+        !creation.canonicalTicketNumber &&
+        creation.employeeTaskId === execution.taskId &&
+        creation.managerEmployeeId === execution.managerEmployeeId &&
+        creation.employeeId === execution.employeeId &&
+        creation.sourceDeviceId === execution.managerDeviceId &&
+        creation.targetDeviceId === execution.employeeDeviceId &&
+        creation.agentId === execution.employeeAgentId &&
+        creation.originSessionId === execution.originSessionId &&
+        creation.workspaceId === task.workspaceId
+      );
       const legacyPrefix = task.ticketId?.replace(/-[1-9][0-9]*$/, '');
       const managerPrefix = ticket.ticketId.replace(/-[1-9][0-9]*$/, '');
       if (
         existing.legacyTicketId ||
         !task.ticketId ||
         !task.ticketNumber ||
-        ticket.ticketNumber !== task.ticketNumber ||
-        legacyPrefix === managerPrefix ||
+        (!initialCanonicalAdoption && ticket.ticketNumber !== task.ticketNumber) ||
+        (!initialCanonicalAdoption && legacyPrefix === managerPrefix) ||
         task.ticketId !== `${legacyPrefix}-${task.ticketNumber}`
       ) {
         throw new Error('Canonical manager ticket cannot change');
