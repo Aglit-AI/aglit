@@ -35,6 +35,11 @@ export {
 } from './components/CompanyEmailLoginDialog';
 
 export { OneTimeCodeField } from './components/OneTimeCodeField';
+export {
+  UnmanagedEmployeeSetup,
+  type UnmanagedEmployeeSetupDraft,
+  type UnmanagedEmployeeSetupProps,
+} from './components/UnmanagedEmployeeSetup';
 
 export type {
   BrowserSecurityCardProps,

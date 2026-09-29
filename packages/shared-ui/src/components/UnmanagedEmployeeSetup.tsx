@@ -1,0 +1,256 @@
+import { type FormEvent, useState } from 'react';
+
+import type { Provider } from '@aglit-ai/types';
+
+export type UnmanagedEmployeeSetupDraft = {
+  employeeDisplayName: string;
+  ownerEmail: string;
+  invitedEmails: string[];
+  provider: Provider;
+  model: string;
+  systemPrompt: string;
+  skillFiles: File[];
+  sharedFolders: string[];
+};
+
+export type UnmanagedEmployeeSetupProps = {
+  hardwareDisplayName: string;
+  ownerEmail: string;
+  providerOptions: { value: Provider; label: string; models?: string[] }[];
+  onSubmit: (draft: UnmanagedEmployeeSetupDraft) => Promise<void>;
+  sharedFoldersSupported?: boolean;
+  submitting?: boolean;
+};
+
+export function UnmanagedEmployeeSetup({
+  hardwareDisplayName,
+  ownerEmail,
+  providerOptions,
+  onSubmit,
+  sharedFoldersSupported = false,
+  submitting = false,
+}: UnmanagedEmployeeSetupProps) {
+  const [employeeDisplayName, setEmployeeDisplayName] = useState('');
+  const [invitedEmails, setInvitedEmails] = useState('');
+  const [provider, setProvider] = useState<Provider>(providerOptions[0]?.value ?? 'aglit');
+  const [model, setModel] = useState('');
+  const [systemPrompt, setSystemPrompt] = useState('');
+  const [skillFiles, setSkillFiles] = useState<File[]>([]);
+  const [sharedFolders, setSharedFolders] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const models = providerOptions.find(option => option.value === provider)?.models ?? [];
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    const emails = invitedEmails
+      .split(/[\s,;]+/)
+      .map(email => email.trim())
+      .filter(Boolean);
+    if (emails.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+      setError('Enter valid email addresses, separated by commas.');
+      return;
+    }
+    try {
+      await onSubmit({
+        employeeDisplayName: employeeDisplayName.trim(),
+        ownerEmail,
+        invitedEmails: [...new Set(emails.map(email => email.toLowerCase()))],
+        provider,
+        model: model.trim(),
+        systemPrompt: systemPrompt.trim(),
+        skillFiles,
+        sharedFolders: sharedFoldersSupported
+          ? sharedFolders
+              .split('\n')
+              .map(folder => folder.trim())
+              .filter(Boolean)
+          : [],
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Setup could not be saved. Try again.');
+    }
+  }
+
+  return (
+    <main className="mx-auto w-full max-w-3xl px-4 py-8 text-neutral-900 sm:px-8 sm:py-12">
+      <div className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm sm:p-8">
+        <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-neutral-700">
+              Local guest setup
+            </p>
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
+              Set up your employee
+            </h1>
+            <p className="mt-2 text-sm text-neutral-600">
+              Configure the agent on this computer before starting it.
+            </p>
+          </div>
+          <span className="rounded-full bg-neutral-100 px-3 py-1.5 text-xs font-medium text-neutral-700">
+            Local only · Anywhere Access off
+          </span>
+        </header>
+        <form onSubmit={handleSubmit} className="space-y-6">
+          <section className="grid gap-4 sm:grid-cols-2">
+            <label className="block text-sm font-medium">
+              Employee name
+              <input
+                required
+                value={employeeDisplayName}
+                onChange={event => setEmployeeDisplayName(event.target.value)}
+                placeholder="e.g. Research assistant"
+                className="mt-2 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm"
+              />
+            </label>
+            <div className="text-sm font-medium">
+              Computer name
+              <div className="mt-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5 font-normal text-neutral-600">
+                {hardwareDisplayName}
+              </div>
+              <p className="mt-1 text-xs font-normal text-neutral-500">
+                The device name remains separate from the employee name.
+              </p>
+            </div>
+          </section>
+          <section className="space-y-4 border-t border-neutral-200 pt-6">
+            <h2 className="font-semibold">People</h2>
+            <label className="block text-sm font-medium">
+              Owner / requester email
+              <input
+                readOnly
+                value={ownerEmail}
+                className="mt-2 w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-sm text-neutral-600"
+              />
+            </label>
+            <label className="block text-sm font-medium">
+              Additional email addresses{' '}
+              <span className="font-normal text-neutral-500">(optional)</span>
+              <textarea
+                value={invitedEmails}
+                onChange={event => setInvitedEmails(event.target.value)}
+                rows={2}
+                placeholder="person@example.com, teammate@example.com"
+                className="mt-2 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm"
+              />
+            </label>
+            <p className="text-xs text-neutral-600">
+              These addresses are setup intent only. Adding them does not grant access or send
+              invitations.
+            </p>
+          </section>
+          <section className="space-y-4 border-t border-neutral-200 pt-6">
+            <h2 className="font-semibold">Agent configuration</h2>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block text-sm font-medium">
+                Provider
+                <select
+                  required
+                  value={provider}
+                  onChange={event => {
+                    setProvider(event.target.value as Provider);
+                    setModel('');
+                  }}
+                  className="mt-2 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm"
+                >
+                  {providerOptions.map(option => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-sm font-medium">
+                Model <span className="font-normal text-neutral-500">(optional)</span>
+                {models.length ? (
+                  <select
+                    value={model}
+                    onChange={event => setModel(event.target.value)}
+                    className="mt-2 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm"
+                  >
+                    <option value="">Provider default</option>
+                    {models.map(value => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    value={model}
+                    onChange={event => setModel(event.target.value)}
+                    placeholder="Provider default"
+                    className="mt-2 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm"
+                  />
+                )}
+              </label>
+            </div>
+            <label className="block text-sm font-medium">
+              Agent system prompt <span className="font-normal text-neutral-500">(optional)</span>
+              <textarea
+                value={systemPrompt}
+                onChange={event => setSystemPrompt(event.target.value)}
+                rows={5}
+                placeholder="Describe what this employee should do…"
+                className="mt-2 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm"
+              />
+            </label>
+            <label className="block text-sm font-medium">
+              Import skills <span className="font-normal text-neutral-500">(optional)</span>
+              <input
+                type="file"
+                multiple
+                accept=".md,.zip"
+                onChange={event => setSkillFiles(Array.from(event.target.files ?? []))}
+                className="mt-2 block w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm file:mr-3 file:border-0 file:bg-transparent file:font-medium"
+              />
+              <span className="mt-1 block text-xs font-normal text-neutral-500">
+                Choose skill files to import during local setup.
+              </span>
+            </label>
+            <fieldset
+              disabled
+              className="rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-600"
+            >
+              <legend className="px-1 font-medium text-neutral-800">Existing credentials</legend>
+              <p>
+                Credential sharing is unavailable until the host supports an authenticated,
+                per-entry vault grant. No passwords are copied or granted during setup.
+              </p>
+            </fieldset>
+            {sharedFoldersSupported && (
+              <label className="block text-sm font-medium">
+                Shared folders{' '}
+                <span className="font-normal text-neutral-500">(optional, one per line)</span>
+                <textarea
+                  value={sharedFolders}
+                  onChange={event => setSharedFolders(event.target.value)}
+                  rows={2}
+                  className="mt-2 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm"
+                />
+              </label>
+            )}
+          </section>
+          <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-neutral-200 pt-6">
+            <p className="max-w-md text-xs text-neutral-600">
+              This creates a local employee only. Remote access and publishing require a separate,
+              explicit action.
+            </p>
+            <button
+              type="submit"
+              disabled={submitting || !providerOptions.length}
+              className="rounded-lg bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 disabled:opacity-50"
+            >
+              {submitting ? 'Setting up…' : 'Set up locally'}
+            </button>
+          </footer>
+          {error && (
+            <p role="alert" className="text-sm text-red-700">
+              {error}
+            </p>
+          )}
+        </form>
+      </div>
+    </main>
+  );
+}
