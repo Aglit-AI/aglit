@@ -4352,58 +4352,42 @@ html.aglit-mobile-webview-embed
   background: #f3f4f7 !important;
 }
 
-/* Keep the page anchored when iOS opens its keyboard. The stream uses the
-   remaining space above the composer instead of leaving black letterboxing. */
+/* The native WebView fills the screen behind the system navigation area.
+   Reserve only the native safe inset; it drops to zero as Android opens its
+   keyboard, keeping the flex composer directly above the keys. */
 @media (max-width: 960px) {
   html.aglit-mobile-webview-embed
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
-    padding-bottom: calc(104px + var(--aglit-new-chat-keyboard-inset, 0px));
+    padding-bottom: var(--aglit-native-safe-area-bottom, 0px);
   }
 
-  html.aglit-mobile-webview-embed
-    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
-    .aglit-new-chat-composer-dock {
-    position: absolute !important;
-    bottom: calc(4px + var(--aglit-new-chat-keyboard-inset, 0px)) !important;
-    inset-inline: 0 !important;
-    padding-bottom: 0 !important;
-  }
-
-  /* WKWebView already shortens its layout viewport above the iOS keyboard.
-     Applying the visual viewport inset again leaves an empty band below the composer. */
+  /* Keep the composer inside the visible iOS WebView above the home bar. */
   html.aglit-mobile-webview-embed[data-aglit-native-platform='ios']
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
     padding-bottom: 104px;
   }
 
-  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios']
+  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
+    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
+    padding-bottom: 0;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
+    .aglit-new-chat-composer-dock {
+    bottom: calc(var(--aglit-native-safe-area-bottom, 0px) + 4px) !important;
+  }
+
+  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
     bottom: 4px !important;
   }
 
-  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
-    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
-    padding-bottom: 0;
-    background: #f3f4f7 !important;
-  }
-
-  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
-    .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
-    .aglit-new-chat-stream-stage {
-    flex: 0 0 auto !important;
-    height: max(150px, min(75vw, calc(100dvh - var(--aglit-new-chat-keyboard-inset, 0px) - 170px)));
-    min-height: 0;
-    border-radius: 12px;
-  }
-
+  /* Align the dock to WKWebView's visual viewport when the keyboard opens. */
   html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
-    position: relative !important;
-    bottom: auto !important;
-    flex: 0 0 auto;
-    padding-top: 8px;
     transform: translateY(var(--aglit-new-chat-composer-offset, 0px));
   }
 
