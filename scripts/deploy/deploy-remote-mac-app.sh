@@ -3230,9 +3230,25 @@ vm_state() {{
   "$tart_bin" get "$vm_name" --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
 }}
 
+host_has_headroom() {{
+  local free_kib
+  free_kib="$(df -Pk "$HOME" | awk 'END {{ print $4 }}')"
+  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 20 * 1024 * 1024 ))
+}}
+
 while true; do
   if [[ "$(vm_state)" == "running" ]]; then
+    if ! host_has_headroom; then
+      printf 'Host disk below 20 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+    fi
     sleep 15
+    continue
+  fi
+
+  if ! host_has_headroom; then
+    printf 'Host disk below 20 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+    sleep 30
     continue
   fi
 
@@ -3259,11 +3275,16 @@ while true; do
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
-  if (( ${{#tart_run_args[@]}} > 0 )); then
-    "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-  else
-    "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-  fi
+  "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
+  tart_pid=$!
+  while kill -0 "$tart_pid" 2>/dev/null; do
+    if ! host_has_headroom; then
+      printf 'Host disk below 20 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+    fi
+    sleep 15
+  done
+  wait "$tart_pid" || true
   sleep 2
 done
 '''
@@ -8287,9 +8308,25 @@ vm_state() {{
   "$tart_bin" get "$vm_name" --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
 }}
 
+host_has_headroom() {{
+  local free_kib
+  free_kib="$(df -Pk "$HOME" | awk 'END {{ print $4 }}')"
+  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 20 * 1024 * 1024 ))
+}}
+
 while true; do
   if [[ "$(vm_state)" == "running" ]]; then
+    if ! host_has_headroom; then
+      printf 'Host disk below 20 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+    fi
     sleep 15
+    continue
+  fi
+
+  if ! host_has_headroom; then
+    printf 'Host disk below 20 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+    sleep 30
     continue
   fi
 
@@ -8316,11 +8353,16 @@ while true; do
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
-  if (( ${{#tart_run_args[@]}} > 0 )); then
-    "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-  else
-    "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-  fi
+  "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
+  tart_pid=$!
+  while kill -0 "$tart_pid" 2>/dev/null; do
+    if ! host_has_headroom; then
+      printf 'Host disk below 20 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+    fi
+    sleep 15
+  done
+  wait "$tart_pid" || true
   sleep 2
 done
 '''
