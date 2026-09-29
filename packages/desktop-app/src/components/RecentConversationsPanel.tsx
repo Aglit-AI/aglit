@@ -2430,6 +2430,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           </div>
           <div>
             {searchResults.map(result => {
+              const isUnread = isUnreadConversation(result.sessionId);
               const taskPresentation = taskPresentationBySessionId[result.sessionId];
               const matchingSummary =
                 summaries.find(summary => summary.id === result.sessionId) ??
@@ -2485,10 +2486,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       <Search size={16} className="text-neutral-500" />
                     </div>
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <div className="truncate text-sm font-medium normal-case tracking-normal text-neutral-950">
+                      <div
+                        className={`truncate text-sm normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
+                      >
                         {resultDisplayTitle}
                       </div>
-                      <div className="flex min-w-0 items-center overflow-hidden text-[11px] text-neutral-500">
+                      <div
+                        className={`flex min-w-0 items-center overflow-hidden text-[11px] text-neutral-500 ${isUnread ? 'font-bold' : ''}`}
+                      >
                         {searchMetadata.map((value, index) => (
                           <React.Fragment key={`${result.sessionId}-search-metadata-${index}`}>
                             {index > 0 ? (
@@ -2699,7 +2704,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                             <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
                           ) : null}
                         </div>
-                        <div className="flex min-w-0 items-center overflow-hidden text-[11px] text-neutral-500">
+                        <div
+                          className={`flex min-w-0 items-center overflow-hidden text-[11px] text-neutral-500 ${isUnread ? 'font-bold' : ''}`}
+                        >
                           {rowMetadata.map((value, index) => (
                             <React.Fragment key={`${summary.id}-metadata-${index}`}>
                               {index > 0 ? (

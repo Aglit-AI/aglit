@@ -81,11 +81,30 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   React.useLayoutEffect(() => {
     if (!autoFocus || typeof window === 'undefined') return;
     const root = document.documentElement;
+    const isMobileWebView = () =>
+      root.classList.contains('aglit-mobile-webview-embed') || 'ReactNativeWebView' in window;
+    const initialViewportHeight = Math.max(window.innerHeight, window.visualViewport?.height ?? 0);
+    let refocusing = false;
+    const isKeyboardVisible = () =>
+      root.dataset.aglitNewChatKeyboardVisible === 'true' ||
+      initialViewportHeight - window.innerHeight > 160 ||
+      initialViewportHeight - (window.visualViewport?.height ?? window.innerHeight) > 160;
     const focusComposer = (retry = false) => {
       const input = inputRef.current;
       if (!input || document.visibilityState === 'hidden') return;
+      if (input.closest('[aria-hidden="true"], [inert]')) return;
+      if (isMobileWebView()) {
+        const bounds = input.getBoundingClientRect();
+        if (!bounds.width || !bounds.height) return;
+        const topElement = document.elementFromPoint(
+          bounds.left + bounds.width / 2,
+          bounds.top + bounds.height / 2
+        );
+        if (topElement && !topElement.closest('.aglit-new-chat-composer')) return;
+      }
       const activeElement = document.activeElement as HTMLElement | null;
       if (
+        !isMobileWebView() &&
         activeElement &&
         activeElement !== input &&
         activeElement !== document.body &&
@@ -93,18 +112,49 @@ export const NewChatComposer = React.memo(function NewChatComposer({
           ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeElement.tagName))
       )
         return;
-      if (retry && root.dataset.aglitNewChatKeyboardVisible === 'true') return;
-      // An iOS WebView can retain DOM focus after a dialog dismisses the keyboard.
-      // Blur first so another focus call actually requests the keyboard again.
-      if (retry && document.activeElement === input) input.blur();
+      if (activeElement === input) {
+        if (!retry || isKeyboardVisible()) return;
+        // A WebView can retain DOM focus after its native keyboard closes.
+        // Blur first so a new focus request opens the keyboard again.
+        refocusing = true;
+        input.blur();
+        refocusing = false;
+      }
       input.focus({ preventScroll: true });
     };
-    // Focus during the navigation tap's activation frame, then retry once after
-    // the WebView has painted and measured the keyboard on iOS and Android.
     focusComposer();
-    if (!root.classList.contains('aglit-mobile-webview-embed')) return;
-    const retry = window.setTimeout(() => focusComposer(true), 650);
+    if (!isMobileWebView()) return;
+    // The chat surface stays mounted behind Tasks and full-page dialogs. Recheck
+    // after it becomes visible and after the native WebView finishes layout.
+    const retries = [120, 650, 1400].map(delay =>
+      window.setTimeout(() => focusComposer(true), delay)
+    );
     let resumeRetry: number | undefined;
+    let interactionRetry: number | undefined;
+    const scheduleFocus = () => {
+      window.clearTimeout(interactionRetry);
+      interactionRetry = window.setTimeout(() => {
+        const activeElement = document.activeElement as HTMLElement | null;
+        if (activeElement?.getAttribute('aria-label') === 'Remote stream keyboard input') return;
+        focusComposer(true);
+      }, 80);
+    };
+    const onDocumentClick = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (
+        target?.closest(
+          '.aglit-new-chat-composer, .aglit-new-chat-stream-stage, .aglit-new-chat-composer-actions'
+        )
+      )
+        return;
+      // A direct focus request in the tap's activation frame opens Android's
+      // keyboard; the retry handles React navigation and closing dialogs.
+      if (!target?.closest('button, a, [role="button"]')) focusComposer(true);
+      scheduleFocus();
+    };
+    const onInputBlur = () => {
+      if (!refocusing) scheduleFocus();
+    };
     const onPageShow = () => {
       window.clearTimeout(resumeRetry);
       resumeRetry = window.setTimeout(() => focusComposer(true), 100);
@@ -112,11 +162,16 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') onPageShow();
     };
+    inputRef.current?.addEventListener('blur', onInputBlur);
+    document.addEventListener('click', onDocumentClick);
     window.addEventListener('pageshow', onPageShow);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      window.clearTimeout(retry);
+      retries.forEach(retry => window.clearTimeout(retry));
       window.clearTimeout(resumeRetry);
+      window.clearTimeout(interactionRetry);
+      inputRef.current?.removeEventListener('blur', onInputBlur);
+      document.removeEventListener('click', onDocumentClick);
       window.removeEventListener('pageshow', onPageShow);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };

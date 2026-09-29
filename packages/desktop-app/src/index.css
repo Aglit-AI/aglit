@@ -4446,7 +4446,7 @@ html.aglit-mobile-webview-embed
 @media (max-width: 960px) and (orientation: portrait) {
   html.aglit-mobile-webview-embed .aglit-new-chat-composer {
     display: block;
-    min-height: 60px !important;
+    min-height: 68px !important;
     padding: 6px !important;
   }
 
@@ -4454,8 +4454,8 @@ html.aglit-mobile-webview-embed
   html.aglit-mobile-webview-embed
     .aglit-new-chat-composer-dock
     .aglit-new-chat-composer-input:empty {
-    min-height: 46px !important;
-    padding: 11px 6.75rem 11px 12px !important;
+    min-height: 52px !important;
+    padding: 12px 6.75rem 12px 12px !important;
   }
 
   html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions {
