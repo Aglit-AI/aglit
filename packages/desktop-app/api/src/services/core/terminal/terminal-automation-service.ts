@@ -1219,6 +1219,7 @@ export class TerminalService {
       ...options.environmentVariables,
       AGLIT_AGENT_ID: normalizedAgentId,
       AGLIT_SESSION_ID: sessionId,
+      AGLIT_SDK_MODULE_PATH: require.resolve('@aglit-ai/sdk'),
     };
     const hasCommandRestrictions = this.hasCommandRestrictions(options.allowedCommands);
     const hasReadRestrictions = this.hasDirectoryRestrictions(options.allowedReadDirectories);

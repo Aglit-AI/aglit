@@ -94,8 +94,10 @@ socket config.
 
 Always include `x_aglit_ai_tool_reason` and pass structured arguments rather than raw shell strings. The IPC broker
 also enforces the same tool policies you see in the UI, including approval flows and logging.
-Scripts started from an Aglit chat terminal inherit `AGLIT_AGENT_ID` and `AGLIT_SESSION_ID`.
-`executeTool` uses the inherited session ID automatically; an explicit request `_meta.sessionId` takes precedence.
+Scripts started from an Aglit chat terminal inherit `AGLIT_AGENT_ID`, `AGLIT_SESSION_ID`, and
+`AGLIT_SDK_MODULE_PATH`. Load the bundled SDK with `require(process.env.AGLIT_SDK_MODULE_PATH)`
+to avoid an older workspace copy. `executeTool` uses the inherited session ID automatically; an
+explicit request `_meta.sessionId` takes precedence.
 
 ## Examples
 
