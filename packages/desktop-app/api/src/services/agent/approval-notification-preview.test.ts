@@ -412,11 +412,25 @@ describe('production tool preview capture', () => {
       .toBuffer({ resolveWithObject: true });
     expect(info.width).toBe(780);
     expect(info.height).toBe(780);
-    expect(Array.from(data.subarray(0, 3))).toEqual([52, 119, 184]);
-    let darkPixels = 0;
-    for (let i = 0; i < data.length; i += info.channels)
-      if (data[i] < 100 && data[i + 1] < 150 && data[i + 2] < 200) darkPixels++;
-    expect(darkPixels / (info.width * info.height)).toBeGreaterThan(0.5);
+    expect(Array.from(data.subarray(0, 3))).toEqual([251, 251, 252]);
+    const original = await sharp(path.join(directory, 'todo-notifications/todo-text-only.png'))
+      .flatten({ background: '#fbfbfc' })
+      .resize(740, 740, { fit: 'inside', withoutEnlargement: true })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const centered = await sharp(
+      path.join(directory, 'todo-notifications/todo-text-only-notification.png')
+    )
+      .extract({
+        left: Math.floor((780 - original.info.width) / 2),
+        top: Math.floor((780 - original.info.height) / 2),
+        width: original.info.width,
+        height: original.info.height,
+      })
+      .flatten({ background: '#fbfbfc' })
+      .raw()
+      .toBuffer();
+    expect(centered.equals(original.data)).toBe(true);
   }, 20000);
 
   it('falls back promptly when capture stalls or fails', async () => {

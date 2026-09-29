@@ -184,10 +184,9 @@ export async function captureToolPreviewImage(
       .screenshot({ path: outputPath, animations: 'disabled', timeout: 5000 });
     if (notificationImagePath) {
       try {
-        // The full preview remains available in the session. iOS displays its
-        // attachment at roughly icon size, so use the visual proof area of that
-        // same rendered preview for the push attachment. Text-only previews
-        // need a saturated square so the thumbnail stays visible on the lock screen.
+        // Keep the same rendered preview and colors in the notification. iOS
+        // presents a square thumbnail, so pad the component screenshot without
+        // inverting its colors or inventing another tool preview design.
         if (input.sourceImage) {
           const visualProof = await page
             .locator('#tool-preview-capture > img')
@@ -199,15 +198,13 @@ export async function captureToolPreviewImage(
             .toFile(notificationImagePath);
         } else {
           const textPreview = await sharp(outputPath)
-            .flatten({ background: '#ffffff' })
-            .trim({ background: '#ffffff', threshold: 12 })
-            .negate()
-            .resize(740, 740, { fit: 'inside' })
+            .flatten({ background: '#fbfbfc' })
+            .resize(740, 740, { fit: 'inside', withoutEnlargement: true })
             .png()
             .toBuffer();
           const { width = 740, height = 740 } = await sharp(textPreview).metadata();
           await sharp({
-            create: { width: 780, height: 780, channels: 3, background: '#3477b8' },
+            create: { width: 780, height: 780, channels: 3, background: '#fbfbfc' },
           })
             .composite([
               {
