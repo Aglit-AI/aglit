@@ -5246,7 +5246,9 @@ function syncManagedWorkspaceResources(
 let managedActionToolsBuilt = false;
 function syncManagedActionToolsDist() {
   if (managedActionToolsBuilt) return;
-  run('pnpm run build', {
+  // This package is deliberately excluded from pnpm-workspace.yaml. npm runs its
+  // local build script without pnpm trying to resolve it as a workspace project.
+  run('npm run build', {
     cwd: path.join(REPO_ROOT, 'packages', 'default-workspace'),
   });
   run('node --experimental-strip-types scripts/sync/sync-action-tools.ts', {
