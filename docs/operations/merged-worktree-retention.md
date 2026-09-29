@@ -17,7 +17,8 @@ python3 scripts/deploy/prune-merged-worktrees.py --repo "$HOME/Projects/aglit-ai
 ```
 
 The local Dev Box LaunchAgent runs it hourly with `--apply --fetch`, a 48-hour
-grace period, and a limit of two removals per run. This catches merges made on
+grace period, and a limit of two removals per run. It checks both `~/Projects`
+and `/private/tmp`, where short-lived deployment worktrees can accumulate. This catches merges made on
 other computers once `origin/master` is fetched. Install or refresh it with:
 
 ```sh

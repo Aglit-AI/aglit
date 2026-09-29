@@ -94,7 +94,7 @@ def checkout_age_seconds(repo, path):
     return time.time() - max(timestamps)
 
 
-def inspect(repo, path, entry, *, allowed_root, min_age_seconds, refs):
+def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
     record = {"path": str(path), "action": "keep"}
     if path == repo:
         record["reason"] = "main-checkout"
@@ -105,7 +105,7 @@ def inspect(repo, path, entry, *, allowed_root, min_age_seconds, refs):
     if not path.is_dir() or path.is_symlink() or path.resolve() != path:
         record["reason"] = "missing-or-symlinked"
         return record
-    if allowed_root not in path.parents:
+    if not any(root in path.parents for root in allowed_roots):
         record["reason"] = "outside-allowed-root"
         return record
     if is_referenced(refs, path):
@@ -141,7 +141,8 @@ def inspect(repo, path, entry, *, allowed_root, min_age_seconds, refs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--allowed-root", type=Path)
+    parser.add_argument("--allowed-root", type=Path, action="append",
+                        help="Repeat to include multiple checkout locations")
     parser.add_argument("--min-age-hours", type=float, default=48)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--fetch", action="store_true", help="Refresh origin/master before inspection")
@@ -149,7 +150,8 @@ def main():
     parser.add_argument("--install-launch-agent", action="store_true")
     args = parser.parse_args()
     repo = args.repo.absolute()
-    allowed_root = (args.allowed_root or repo.parent).absolute()
+    allowed_roots = tuple(root.absolute() for root in
+                          (args.allowed_root or [repo.parent, Path("/private/tmp")]))
     if not repo.is_dir() or repo.is_symlink() or repo.resolve() != repo:
         parser.error("repository must be an existing, non-symlinked directory")
     if args.min_age_hours < 0:
@@ -159,7 +161,7 @@ def main():
     if git(repo, "rev-parse", "--show-toplevel").stdout.strip() != str(repo):
         parser.error("--repo must be the main repository root")
     if args.install_launch_agent:
-        install_launch_agent(repo, allowed_root)
+        install_launch_agent(repo, allowed_roots)
         return
     if args.fetch:
         fetch = git(repo, "fetch", "--quiet", "origin", "master", timeout=120, check=False)
@@ -170,13 +172,13 @@ def main():
     removed_count = 0
     for entry in worktrees(repo):
         path = Path(entry["worktree"])
-        record = inspect(repo, path, entry, allowed_root=allowed_root,
+        record = inspect(repo, path, entry, allowed_roots=allowed_roots,
                          min_age_seconds=args.min_age_hours * 3600, refs=refs)
         if args.apply and record["action"] == "would-remove" and removed_count >= args.max_removals:
             record.update(action="keep", reason="per-run-removal-limit")
         if args.apply and record["action"] == "would-remove":
             # The checkout or process set may have changed since the inventory.
-            latest = inspect(repo, path, entry, allowed_root=allowed_root,
+            latest = inspect(repo, path, entry, allowed_roots=allowed_roots,
                              min_age_seconds=args.min_age_hours * 3600,
                              refs=runtime_references())
             if latest["action"] == "would-remove":
@@ -200,7 +202,7 @@ def main():
                                    for key in ("removed", "would-remove", "keep")}}, sort_keys=True))
 
 
-def install_launch_agent(repo, allowed_root):
+def install_launch_agent(repo, allowed_roots):
     if sys.platform != "darwin":
         raise RuntimeError("LaunchAgent installation is supported on macOS only")
     label = "ai.aglit.prune-merged-worktrees"
@@ -209,11 +211,13 @@ def install_launch_agent(repo, allowed_root):
     launch_dir.mkdir(parents=True, exist_ok=True)
     log_dir.mkdir(parents=True, exist_ok=True)
     plist = launch_dir / (label + ".plist")
+    program_args = [sys.executable, str(Path(__file__).resolve()), "--repo", str(repo)]
+    for root in allowed_roots:
+        program_args.extend(("--allowed-root", str(root)))
+    program_args.extend(("--apply", "--fetch", "--min-age-hours", "48", "--max-removals", "2"))
     config = {
         "Label": label,
-        "ProgramArguments": [sys.executable, str(Path(__file__).resolve()), "--repo", str(repo),
-                             "--allowed-root", str(allowed_root), "--apply", "--fetch",
-                             "--min-age-hours", "48", "--max-removals", "2"],
+        "ProgramArguments": program_args,
         "RunAtLoad": True,
         "StartInterval": 3600,
         "StandardOutPath": str(log_dir / "prune-merged-worktrees.log"),

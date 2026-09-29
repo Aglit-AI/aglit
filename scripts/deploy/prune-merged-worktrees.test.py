@@ -37,7 +37,7 @@ class PruneMergedWorktreesTest(unittest.TestCase):
         entry = next(e for e in MODULE.worktrees(self.repo)
                      if e["worktree"] == str(self.worktree))
         return MODULE.inspect(self.repo, self.worktree, entry,
-                              allowed_root=self.worktree.parent,
+                              allowed_roots=(self.worktree.parent,),
                               min_age_seconds=0, refs="")
 
     def test_merged_clean_worktree_with_rebuildable_cache_is_eligible(self):
@@ -63,15 +63,24 @@ class PruneMergedWorktreesTest(unittest.TestCase):
         entry = next(e for e in MODULE.worktrees(self.repo)
                      if e["worktree"] == str(self.worktree))
         result = MODULE.inspect(self.repo, self.worktree, entry,
-                                allowed_root=self.worktree.parent,
+                                allowed_roots=(self.worktree.parent,),
                                 min_age_seconds=0, refs=str(self.worktree) + "/file")
         self.assertEqual(result["reason"], "live-process-or-open-file")
+
+    def test_second_allowed_root_is_eligible(self):
+        entry = next(e for e in MODULE.worktrees(self.repo)
+                     if e["worktree"] == str(self.worktree))
+        result = MODULE.inspect(self.repo, self.worktree, entry,
+                                allowed_roots=(self.base / "other", self.worktree.parent),
+                                min_age_seconds=0, refs="")
+        self.assertEqual(result["action"], "would-remove")
 
     def test_apply_removes_only_eligible_worktree(self):
         (self.worktree / "node_modules").mkdir()
         (self.worktree / "node_modules" / "cache").write_text("rebuildable")
         completed = subprocess.run(
             ["python3", str(MODULE_PATH), "--repo", str(self.repo),
+             "--allowed-root", str(self.base / "other"),
              "--allowed-root", str(self.worktree.parent), "--min-age-hours", "0",
              "--apply", "--max-removals", "1"],
             capture_output=True, text=True, timeout=30,
