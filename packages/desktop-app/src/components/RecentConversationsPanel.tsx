@@ -2235,7 +2235,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                         : ''
                     } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
                     title: tooltip,
-                    'aria-label': displayTitle,
+                    'aria-label': isUnread ? `Unread, ${displayTitle}` : displayTitle,
                   },
                   <>
                     <div
@@ -2275,6 +2275,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           )}
                         </div>
                       )}
+                      {isUnread ? (
+                        <span
+                          className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full border border-slate-950 bg-blue-500"
+                          aria-hidden="true"
+                        />
+                      ) : null}
                       {isActive ? (
                         <ActiveChatIndicator
                           compact

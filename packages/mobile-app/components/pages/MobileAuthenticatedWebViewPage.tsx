@@ -197,6 +197,10 @@ export function MobileAuthenticatedWebViewPage({
         cacheEnabled={false}
         cacheMode="LOAD_NO_CACHE"
         bounces={false}
+        // The web app scrolls its own panels. Prevent iOS from panning the entire
+        // page behind the keyboard while the composer moves above it.
+        scrollEnabled={Platform.OS !== 'ios'}
+        keyboardDisplayRequiresUserAction={false}
         scalesPageToFit={false}
         originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
         allowUniversalAccessFromFileURLs={true}
