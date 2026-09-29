@@ -163,7 +163,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       if (document.visibilityState === 'visible') onPageShow();
     };
     inputRef.current?.addEventListener('blur', onInputBlur);
-    document.addEventListener('click', onDocumentClick);
+    document.addEventListener('click', onDocumentClick, true);
     window.addEventListener('pageshow', onPageShow);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
@@ -171,7 +171,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       window.clearTimeout(resumeRetry);
       window.clearTimeout(interactionRetry);
       inputRef.current?.removeEventListener('blur', onInputBlur);
-      document.removeEventListener('click', onDocumentClick);
+      document.removeEventListener('click', onDocumentClick, true);
       window.removeEventListener('pageshow', onPageShow);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
