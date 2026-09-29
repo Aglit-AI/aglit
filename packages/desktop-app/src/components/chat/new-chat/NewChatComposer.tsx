@@ -227,14 +227,43 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       // their difference zero even while the keyboard is open.
       const keyboardVisible =
         isComposerFocused &&
-        (inset > Math.max(180, window.innerHeight * 0.24) ||
-          baselineHeight - viewportHeight > 160);
+        (inset > Math.max(180, window.innerHeight * 0.24) || baselineHeight - viewportHeight > 160);
       root.style.setProperty(
         '--aglit-new-chat-keyboard-inset',
         `${Math.round(keyboardVisible ? inset : 0)}px`
       );
       root.dataset.aglitNewChatKeyboardVisible = keyboardVisible ? 'true' : 'false';
       const dock = inputRef.current?.closest('.aglit-new-chat-composer-dock');
+      const stage = dock
+        ?.closest('.aglit-new-chat-desktop-frame')
+        ?.querySelector<HTMLElement>('.aglit-new-chat-stream-stage');
+      if (root.dataset.aglitNativePlatform === 'ios' && keyboardVisible && dock && stage) {
+        const desktopVideo = stage.querySelector<HTMLVideoElement>(
+          '[data-aglit-stream-type="desktop"] video'
+        );
+        const video = desktopVideo?.videoWidth ? desktopVideo : stage.querySelector('video');
+        const aspectRatio =
+          video?.videoWidth && video.videoHeight
+            ? Math.max(0.75, Math.min(3, video.videoWidth / video.videoHeight))
+            : 1.6;
+        const stageBounds = stage.getBoundingClientRect();
+        const roomAboveComposer =
+          viewport.height +
+          viewport.offsetTop -
+          stageBounds.top -
+          dock.getBoundingClientRect().height -
+          16;
+        const stageHeight = Math.max(
+          0,
+          Math.min(stageBounds.width / aspectRatio, roomAboveComposer)
+        );
+        root.style.setProperty(
+          '--aglit-new-chat-stream-keyboard-height',
+          `${Math.round(stageHeight)}px`
+        );
+      } else {
+        root.style.removeProperty('--aglit-new-chat-stream-keyboard-height');
+      }
       if (root.dataset.aglitNativePlatform === 'ios' && keyboardVisible && dock) {
         const previousOffset =
           Number.parseFloat(root.style.getPropertyValue('--aglit-new-chat-composer-offset')) || 0;
@@ -253,14 +282,23 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     viewport.addEventListener('scroll', updateKeyboardInset);
     window.addEventListener('resize', updateKeyboardInset);
     const dock = inputRef.current?.closest('.aglit-new-chat-composer-dock');
+    const stage = dock
+      ?.closest('.aglit-new-chat-desktop-frame')
+      ?.querySelector('.aglit-new-chat-stream-stage');
     const resizeObserver = dock ? new ResizeObserver(updateKeyboardInset) : null;
     if (dock && resizeObserver) resizeObserver.observe(dock);
+    stage?.addEventListener('loadedmetadata', updateKeyboardInset, true);
+    const streamObserver = stage ? new MutationObserver(updateKeyboardInset) : null;
+    if (stage && streamObserver) streamObserver.observe(stage, { childList: true, subtree: true });
     return () => {
       viewport.removeEventListener('resize', updateKeyboardInset);
       viewport.removeEventListener('scroll', updateKeyboardInset);
       window.removeEventListener('resize', updateKeyboardInset);
       resizeObserver?.disconnect();
+      stage?.removeEventListener('loadedmetadata', updateKeyboardInset, true);
+      streamObserver?.disconnect();
       root.style.removeProperty('--aglit-new-chat-keyboard-inset');
+      root.style.removeProperty('--aglit-new-chat-stream-keyboard-height');
       root.style.removeProperty('--aglit-new-chat-composer-offset');
       delete root.dataset.aglitNewChatKeyboardVisible;
     };
