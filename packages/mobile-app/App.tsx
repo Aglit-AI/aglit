@@ -125,6 +125,7 @@ import {
   type MobileEmployeeRouteTarget,
   isMobileEmployeeRouteTargetChange,
 } from './utils/mobileRemoteRouteChange';
+import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
@@ -1175,7 +1176,7 @@ function AppContent(): React.JSX.Element {
     ) {
       return cachedSource?.source ?? null;
     }
-    const routeTarget = matchesNotificationChatScope(
+    const launchTarget = matchesNotificationChatScope(
       notificationChatTarget,
       mobileWebChatDeviceId,
       effectiveMobileWebChatWorkspaceId
@@ -1186,6 +1187,17 @@ function AppContent(): React.JSX.Element {
             effectiveMobileWebChatWorkspaceId
         ? launchScopedChatTarget
         : null;
+    const routeTarget = resolveMobileWebViewReloadTarget({
+      isRecovery: Boolean(
+        cachedSource &&
+          cachedSource.reloadKey !== webViewReloadKey &&
+          cachedSource.launchRevision === externalLaunchRevision
+      ),
+      currentTarget: scopedChatTargetRef.current,
+      launchTarget,
+      deviceId: mobileWebChatDeviceId,
+      workspaceId: effectiveMobileWebChatWorkspaceId,
+    });
     const uri = buildMobileRemoteChatUrl(routeTarget?.agentId ?? effectiveMobileWebRouteAgentId, {
       deviceId: mobileWebChatDeviceId,
       workspaceId: effectiveMobileWebChatWorkspaceId,

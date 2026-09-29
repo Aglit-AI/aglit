@@ -4535,3 +4535,33 @@ html.aglit-mobile-webview-embed [data-employee-selector-dialog='true'] {
 html.aglit-mobile-webview-embed [data-employee-selector-mobile-header='true'] {
   display: flex !important;
 }
+
+/* Embedded chat previews share the page background, including the gap behind
+   the conversation. Fullscreen and standalone desktop viewers keep their canvas. */
+html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+  .aglit-new-chat-desktop-frame:not(.is-remote-launched-desktop):not(
+    .is-mobile-stream-expanded
+  ):not(.is-stream-fullscreen) {
+  gap: 0 !important;
+  background: #f3f4f7 !important;
+}
+
+html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+  .aglit-new-chat-desktop-frame:not(.is-remote-launched-desktop):not(
+    .is-mobile-stream-expanded
+  ):not(.is-stream-fullscreen)
+  :is(
+    .aglit-new-chat-stream-stage,
+    .aglit-new-chat-stream-primary,
+    [data-testid='webrtc-live-stream-player'],
+    [data-testid='webrtc-live-stream-interactive-container'],
+    [data-testid='webrtc-live-stream-surface'],
+    [data-aglit-remote-stream-media='true'],
+    [data-aglit-remote-stream-fallback-media='true'],
+    [data-aglit-mobile-remote-stream-media='true'],
+    [data-aglit-mobile-remote-stream-fallback-media='true'],
+    [data-testid='webrtc-live-stream-video'],
+    [data-testid='webrtc-live-stream-video-mobile']
+  ) {
+  background: #f3f4f7 !important;
+}
