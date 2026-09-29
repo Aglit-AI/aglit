@@ -42,7 +42,7 @@ const PAGE_STATE_SCRIPT = `(() => {
     if (tag === 'input') {
       const type = (element.getAttribute('type') || 'text').toLowerCase();
       return type === 'checkbox' ? 'checkbox' : type === 'radio' ? 'radio' :
-        type === 'submit' || type === 'button' ? 'button' : 'textbox';
+        type === 'submit' || type === 'button' || type === 'reset' ? 'button' : 'textbox';
     }
     return tag;
   };
@@ -51,6 +51,7 @@ const PAGE_STATE_SCRIPT = `(() => {
     const labelled = labelledBy && labelledBy.split(/\\s+/).map(id => document.getElementById(id)?.textContent || '').join(' ');
     return clean(labelled || element.getAttribute('aria-label') ||
       (element.labels && Array.from(element.labels).map(label => label.textContent).join(' ')) ||
+      (element.tagName === 'INPUT' && ['submit', 'button', 'reset'].includes(element.type) ? element.value : '') ||
       element.getAttribute('alt') || element.getAttribute('title') ||
       element.getAttribute('placeholder') || element.textContent || element.id);
   };
