@@ -1010,6 +1010,24 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         setTimeout(postDocumentState, 1000),
         setTimeout(postDocumentState, 3000),
       ];
+      // Cold WebViews can hydrate after the initial three document reports.
+      if (window.__aglitMobileChatReadinessInterval) {
+        clearInterval(window.__aglitMobileChatReadinessInterval);
+      }
+      if (${JSON.stringify(surfaceMode === 'chat')}) {
+        var chatReadinessAttempts = 0;
+        var chatReadinessInterval = setInterval(function() {
+          chatReadinessAttempts += 1;
+          postDocumentState();
+          if (window.__AGLIT_MAIN_DEBUG__ || chatReadinessAttempts >= 60) {
+            clearInterval(chatReadinessInterval);
+            if (window.__aglitMobileChatReadinessInterval === chatReadinessInterval) {
+              window.__aglitMobileChatReadinessInterval = null;
+            }
+          }
+        }, 1000);
+        window.__aglitMobileChatReadinessInterval = chatReadinessInterval;
+      }
       if (${JSON.stringify(surfaceMode === 'remote-surface' || surfaceMode === 'remote-control')}) {
         if (window.__aglitMobileRemoteSurfaceDebugPostInterval) {
           try {

@@ -125,8 +125,8 @@ import {
   type MobileEmployeeRouteTarget,
   isMobileEmployeeRouteTargetChange,
 } from './utils/mobileRemoteRouteChange';
-import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
+import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
 const SHOW_WEBVIEW_DEBUG_OVERLAY = false;
@@ -1038,19 +1038,20 @@ function AppContent(): React.JSX.Element {
     ]
   );
 
-  const { remoteDevices, remoteDevicesLoading } = useMobileRemoteDevices({
-    hasSession,
-    publicAuthReady: !isPublicLoginRequired,
-    remoteAuthBootstrapReady,
-    refreshKey: accessTokenVersion,
-    apiBaseUrl: API_BASE_URL,
-    buildAuthHeaders,
-    refreshAccessTokenSafely,
-    activeRemoteDeviceIdRef,
-    remoteSessionByDeviceRef,
-    persistRemoteSessionMap,
-    applyRemoteSessionForDevice,
-  });
+  const { remoteDevices, remoteDevicesLoading, remoteDevicesError, loadRemoteDevices } =
+    useMobileRemoteDevices({
+      hasSession,
+      publicAuthReady: !isPublicLoginRequired,
+      remoteAuthBootstrapReady,
+      refreshKey: accessTokenVersion,
+      apiBaseUrl: API_BASE_URL,
+      buildAuthHeaders,
+      refreshAccessTokenSafely,
+      activeRemoteDeviceIdRef,
+      remoteSessionByDeviceRef,
+      persistRemoteSessionMap,
+      applyRemoteSessionForDevice,
+    });
 
   const inferredManagedWorkspace = useMemo(() => {
     if (!mobileWebChatDeviceId) {
@@ -1190,8 +1191,8 @@ function AppContent(): React.JSX.Element {
     const routeTarget = resolveMobileWebViewReloadTarget({
       isRecovery: Boolean(
         cachedSource &&
-          cachedSource.reloadKey !== webViewReloadKey &&
-          cachedSource.launchRevision === externalLaunchRevision
+        cachedSource.reloadKey !== webViewReloadKey &&
+        cachedSource.launchRevision === externalLaunchRevision
       ),
       currentTarget: scopedChatTargetRef.current,
       launchTarget,
@@ -2323,6 +2324,13 @@ function AppContent(): React.JSX.Element {
         bridgeScript={mobileWebBridgeScript}
         reloadKey={webViewReloadKey}
         loadingLabel="Opening chat"
+        loadingError={!mobileWebChatSource ? remoteDevicesError : null}
+        onRetry={() => {
+          handleMobileWebViewRenderReady(false);
+          setWebViewReloadKey(value => value + 1);
+          void loadRemoteDevices();
+        }}
+        onReturnToSignIn={() => setIsPublicLoginRequired(true)}
         debugLabel={SHOW_WEBVIEW_DEBUG_OVERLAY ? webViewDebugLabel : null}
         safeAreaInsets={authenticatedWebContentInset}
         onMessage={handleWebViewMessage}
