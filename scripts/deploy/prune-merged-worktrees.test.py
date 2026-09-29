@@ -45,6 +45,17 @@ class PruneMergedWorktreesTest(unittest.TestCase):
         (self.worktree / "node_modules" / "cache").write_text("rebuildable")
         self.assertEqual(self.inspect()["action"], "would-remove")
 
+    def test_nested_rebuildable_outputs_are_allowed_but_secrets_are_not(self):
+        self.assertTrue(MODULE.disposable_ignored(
+            "packages/default-workspace/src/tools/custom_web_example/shared/generated/"))
+        self.assertTrue(MODULE.disposable_ignored(
+            "packages/desktop-app/native/camera-capture-helper/.build/release/"))
+        self.assertTrue(MODULE.disposable_ignored(
+            "packages/desktop-app/tsconfig.tsbuildinfo"))
+        self.assertFalse(MODULE.disposable_ignored(
+            "packages/managed-devices/secrets/"))
+        self.assertFalse(MODULE.disposable_ignored(".env.production"))
+
     def test_ignored_environment_file_is_protected(self):
         (self.worktree / ".env").write_text("important")
         result = self.inspect()
