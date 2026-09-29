@@ -139,16 +139,34 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         `${Math.round(keyboardVisible ? inset : 0)}px`
       );
       root.dataset.aglitNewChatKeyboardVisible = keyboardVisible ? 'true' : 'false';
+      const dock = inputRef.current?.closest('.aglit-new-chat-composer-dock');
+      if (root.dataset.aglitNativePlatform === 'ios' && keyboardVisible && dock) {
+        const previousOffset =
+          Number.parseFloat(root.style.getPropertyValue('--aglit-new-chat-composer-offset')) || 0;
+        const unshiftedBottom = dock.getBoundingClientRect().bottom - previousOffset;
+        const nextOffset = Math.max(
+          -200,
+          Math.min(200, viewport.height + viewport.offsetTop - 4 - unshiftedBottom)
+        );
+        root.style.setProperty('--aglit-new-chat-composer-offset', `${Math.round(nextOffset)}px`);
+      } else {
+        root.style.removeProperty('--aglit-new-chat-composer-offset');
+      }
     };
     updateKeyboardInset();
     viewport.addEventListener('resize', updateKeyboardInset);
     viewport.addEventListener('scroll', updateKeyboardInset);
     window.addEventListener('resize', updateKeyboardInset);
+    const dock = inputRef.current?.closest('.aglit-new-chat-composer-dock');
+    const resizeObserver = dock ? new ResizeObserver(updateKeyboardInset) : null;
+    if (dock && resizeObserver) resizeObserver.observe(dock);
     return () => {
       viewport.removeEventListener('resize', updateKeyboardInset);
       viewport.removeEventListener('scroll', updateKeyboardInset);
       window.removeEventListener('resize', updateKeyboardInset);
+      resizeObserver?.disconnect();
       root.style.removeProperty('--aglit-new-chat-keyboard-inset');
+      root.style.removeProperty('--aglit-new-chat-composer-offset');
       delete root.dataset.aglitNewChatKeyboardVisible;
     };
   }, [autoFocus]);
