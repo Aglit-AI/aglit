@@ -610,6 +610,18 @@ export const buildScopeMissingResult = async (params: {
   preferredEmail?: string;
 }): Promise<GoogleWorkspaceActionResult> => {
   const oauthLookup = await fetchGoogleOauthUrl(params.requiredScopes, params.preferredEmail);
+  if (!oauthLookup.authUrl) {
+    return {
+      success: false,
+      action: params.action,
+      appId: params.appId,
+      status: 503,
+      needsUserAction: false,
+      reason: 'google_oauth_service_unavailable',
+      error: 'Google authorization service could not provide a scoped recovery URL.',
+      data: { requiredScopes: params.requiredScopes, tokenScopes: params.tokenScopes },
+    };
+  }
 
   return {
     success: false,
@@ -626,6 +638,34 @@ export const buildScopeMissingResult = async (params: {
       oauthUrlSource: oauthLookup.sourceBaseUrl,
     },
   };
+};
+
+export const buildGoogleTokenFailureResult = async (params: {
+  action: string;
+  appId: string;
+  token: Extract<GoogleTokenResolution, { ok: false }>;
+  requiredScopes: string[];
+  preferredEmail?: string;
+}): Promise<GoogleWorkspaceActionResult> => {
+  const { token, ...context } = params;
+  if (token.reason === 'google_account_selection_required') {
+    return {
+      success: false,
+      action: params.action,
+      appId: params.appId,
+      reason: token.reason,
+      error: token.message,
+      needsUserAction: false,
+      data: token.details,
+    };
+  }
+  return token.reason === 'google_scope_missing'
+    ? buildScopeMissingResult({
+        ...context,
+        message: token.message,
+        tokenScopes: normalizeScopes(token.details?.tokenScopes),
+      })
+    : buildOauthRequiredResult({ ...context, message: token.message, details: token.details });
 };
 
 const buildAdminPolicyRequiredResult = async (params: {

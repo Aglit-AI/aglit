@@ -21,6 +21,7 @@ import {
   toTabId,
 } from './actions/generated/runtime';
 import {
+  buildGoogleTokenFailureResult,
   buildOauthRequiredResult,
   buildScopeMissingResult,
   resolveGoogleAccessToken,
@@ -809,7 +810,13 @@ const handleInsertImageAction = async (
       requiredScopes: DRIVE_UPLOAD_SCOPES,
     });
     if (!token.ok) {
-      throw new Error(token.message);
+      return buildGoogleTokenFailureResult({
+        action: CUSTOM_INSERT_IMAGE_ACTION,
+        appId: APP_ID,
+        token,
+        requiredScopes: DRIVE_UPLOAD_SCOPES,
+        preferredEmail: pickString(rawInput.userEmail),
+      });
     }
 
     const upload = await uploadImageToDrive({
@@ -1078,7 +1085,13 @@ const handleShareSheetAction = async (
     requiredScopes: DRIVE_PERMISSION_SCOPES,
   });
   if (!token.ok) {
-    throw new Error(token.message);
+    return buildGoogleTokenFailureResult({
+      action: CUSTOM_SHARE_SHEET_ACTION,
+      appId: APP_ID,
+      token,
+      requiredScopes: DRIVE_PERMISSION_SCOPES,
+      preferredEmail: pickString(rawInput.userEmail),
+    });
   }
 
   const permission = await createSpreadsheetPermission({
@@ -1405,8 +1418,13 @@ const main = async () => {
             }
           : {}),
         ...(!output.success
-          ? { localWorkbook: { filePath: pickString(rawInput.filePath, resolveNestedBody(rawInput).filePath) },
-              recovery: 'Complete authorization in the returned OAuth tab, then import this saved workbook. Do not redo portal lookups.' }
+          ? {
+              localWorkbook: {
+                filePath: pickString(rawInput.filePath, resolveNestedBody(rawInput).filePath),
+              },
+              recovery:
+                'Complete authorization in the returned OAuth tab, then import this saved workbook. Do not redo portal lookups.',
+            }
           : {}),
       });
       return;

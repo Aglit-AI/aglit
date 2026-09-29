@@ -1,4 +1,5 @@
 import {
+  buildGoogleTokenFailureResult,
   buildScopeMissingResult,
   buildOauthRequiredResult,
   executeGoogleWorkspaceApiAction,
@@ -416,6 +417,60 @@ describe('google-workspace-api', () => {
         spreadsheetId: 'sheet123',
         valueRanges: [{ range: 'Prompts!A1:B2', values: [['a', 'b']] }],
       },
+    });
+  });
+});
+
+describe('Google custom action token failures', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+  it('preserves incremental authorization recovery for sharing and image uploads', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        authUrl: 'https://accounts.google.com/o/oauth2/auth?scope=drive.file',
+      }),
+    }) as typeof fetch;
+    const result = await buildGoogleTokenFailureResult({
+      action: 'share_sheet',
+      appId: 'google_sheets',
+      requiredScopes: ['https://www.googleapis.com/auth/drive.file'],
+      preferredEmail: 'test@example.com',
+      token: {
+        ok: false,
+        reason: 'google_scope_missing',
+        message: 'Drive permission needed',
+        needsUserAction: true,
+        details: { tokenScopes: ['https://www.googleapis.com/auth/spreadsheets'] },
+      },
+    });
+    expect(result).toMatchObject({
+      success: false,
+      reason: 'google_scope_missing',
+      data: {
+        oauthUrl: expect.stringContaining('https://accounts.google.com/'),
+        requiredScopes: ['https://www.googleapis.com/auth/drive.file'],
+      },
+    });
+    const url = new URL((global.fetch as jest.Mock).mock.calls[0][0]);
+    expect(url.searchParams.get('email')).toBe('test@example.com');
+    expect(url.searchParams.get('scopes')).toBe('https://www.googleapis.com/auth/drive.file');
+  });
+  it('identifies unavailable recovery infrastructure without asking the user to log in', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false }) as typeof fetch;
+    const result = await buildScopeMissingResult({
+      action: 'share_sheet',
+      appId: 'google_sheets',
+      message: 'Drive permission needed',
+      requiredScopes: ['drive.file'],
+      tokenScopes: [],
+    });
+    expect(result).toMatchObject({
+      reason: 'google_oauth_service_unavailable',
+      status: 503,
+      needsUserAction: false,
     });
   });
 });
