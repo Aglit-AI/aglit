@@ -570,6 +570,10 @@ SSH_BASE_ARGS=(
   -o ServerAliveCountMax=2
 )
 
+if [[ -n "${AGLIT_MANAGED_SSH_JUMP_HOST:-}" ]]; then
+  SSH_BASE_ARGS+=(-J "$AGLIT_MANAGED_SSH_JUMP_HOST")
+fi
+
 # A managed Tart guest and its owning physical host share a vmnet gateway. Sending a large
 # signed bundle from that guest back to its own host through MagicDNS can hairpin through DERP,
 # turning a local transfer into a 30+ minute upload. Prefer the gateway only after its Tailscale

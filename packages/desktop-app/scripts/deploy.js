@@ -7624,6 +7624,7 @@ function preflightManagedRolloutTransports({ hosts }) {
       const result = spawnSync(
         'ssh',
         [
+          ...(process.env.AGLIT_MANAGED_SSH_JUMP_HOST ? ['-J', process.env.AGLIT_MANAGED_SSH_JUMP_HOST] : []),
           '-o',
           'BatchMode=yes',
           '-o',
@@ -11104,6 +11105,24 @@ async function main() {
       });
       if (!isDryRun) {
         preflightManagedRolloutTransports({ hosts: rolloutHosts });
+        for (const host of rolloutHosts.filter(entry => entry.platform === 'mac')) {
+          const targetId = host.targetDeviceId || host.devices[0]?.deviceId;
+          if (!targetId) throw new Error('Managed Mac rollout target has no device ID.');
+          const preflight = spawnSync(process.execPath, [
+            path.join(REPO_ROOT, 'scripts/deploy/prepare-managed-mac-deployer.mjs'),
+            ...(host.targetDeviceId ? ['--device-id', host.targetDeviceId] : ['--host-id', host.hostId || host.dns]), '--no-install', '--require-signing',
+            ...(managedFullBundle ? ['--require-pnpm12'] : []),
+          ], {
+            cwd: REPO_ROOT,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+            timeout: 360_000,
+          });
+          if (preflight.status !== 0) {
+            throw new Error(`Managed Mac deployer preflight failed for ${targetId}: ${String(preflight.stderr || preflight.error?.message || 'unknown error').trim()}`);
+          }
+          log(preflight.stdout.trim());
+        }
       }
       const continuousHealthSampler = watchCanaryHealth
         ? await startManagedDeviceHealthSampler({

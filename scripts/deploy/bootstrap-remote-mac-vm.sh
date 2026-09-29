@@ -25,8 +25,8 @@ Options:
                                   Default: auto (host logical cores minus 1)
   --disk-size-gb <gb>             Tart guest disk size in GiB
                                   Default: 200
-  --source-app <path>             Local packaged app bundle used for baseline install
-                                  Default: release/mac-arm64/Aglit AI.app
+  --source-app <path>             Signed local app bundle used for baseline install
+                                  Default: managed deploy release; built if stale or absent
   --chrome-enrollment-token-file <path>  Chrome Enterprise Core enrollment token file
   --chrome-enrollment-only        Stage browser enrollment without resizing/restarting the VM
                                   Chrome is never restarted; verify enrollment after its next launch
@@ -48,11 +48,19 @@ TARGET_DEVICE_ID=""
 DIRECT_SSH_HOST=""
 DIRECT_SSH_JUMP_HOST=""
 SSH_TRANSPORT_ARGS=(-o ConnectTimeout=15)
+if [[ -n "${AGLIT_MANAGED_SSH_JUMP_HOST:-}" ]]; then
+  SSH_TRANSPORT_ARGS+=(-J "$AGLIT_MANAGED_SSH_JUMP_HOST")
+fi
 DIRECT_VM_NAME=""
 VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1440x900px}"
 VM_CPU_COUNT="${AGLIT_MANAGED_MAC_VM_CPU_COUNT:-auto}"
 VM_DISK_SIZE_GB="${AGLIT_MANAGED_MAC_VM_DISK_SIZE_GB:-200}"
-SOURCE_APP="${AGLIT_MANAGED_MAC_SOURCE_APP:-$ROOT_DIR/release/mac-arm64/Aglit AI.app}"
+DEPLOY_WORK_DIR="${AGLIT_DEPLOY_WORK_DIR:-$HOME/.aglit-ai/deploy/aglit-ai}"
+DEPLOY_RELEASE_DIR="${AGLIT_RELEASE_DIR:-$DEPLOY_WORK_DIR/release}"
+if [[ "$DEPLOY_RELEASE_DIR" != /* ]]; then DEPLOY_RELEASE_DIR="$DEPLOY_WORK_DIR/$DEPLOY_RELEASE_DIR"; fi
+SOURCE_APP="${AGLIT_MANAGED_MAC_SOURCE_APP:-$DEPLOY_RELEASE_DIR/mac-arm64/Aglit AI.app}"
+SOURCE_APP_EXPLICIT=0
+if [[ -n "${AGLIT_MANAGED_MAC_SOURCE_APP:-}" ]]; then SOURCE_APP_EXPLICIT=1; fi
 SKIP_APP_INSTALL=0
 PERMISSIONS_ONLY=0
 REQUIRE_EXTENSION=0
@@ -86,6 +94,7 @@ while [[ $# -gt 0 ]]; do
       fi
       SSH_TRANSPORT_ARGS+=(-J "$2")
       DIRECT_SSH_JUMP_HOST="$2"
+      export AGLIT_MANAGED_SSH_JUMP_HOST="$2"
       shift 2
       ;;
     --vm-name)
@@ -106,6 +115,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --source-app)
       SOURCE_APP="${2:-}"
+      SOURCE_APP_EXPLICIT=1
       shift 2
       ;;
     --skip-app-install)
@@ -217,6 +227,39 @@ fi
 
 if [[ -n "$SOURCE_APP" && "$SOURCE_APP" != /* ]]; then
   SOURCE_APP="$ROOT_DIR/$SOURCE_APP"
+fi
+
+if [[ "$DIRECT_TARGET" != "1" && "$SKIP_APP_INSTALL" != "1" ]]; then
+  prepare_args=()
+  if [[ -n "$TARGET_DEVICE_ID" ]]; then
+    prepare_args+=(--device-id "$TARGET_DEVICE_ID")
+  else
+    prepare_args+=(--host-id "$HOST_ID")
+  fi
+  node "$ROOT_DIR/scripts/deploy/prepare-managed-mac-deployer.mjs" "${prepare_args[@]}" --require-signing
+fi
+
+if [[ "$SKIP_APP_INSTALL" != "1" ]]; then
+  current_commit="$(git -C "$ROOT_DIR" rev-parse HEAD)"
+  source_commit="$(node -e 'try { process.stdout.write(require(process.argv[1]).gitCommit || "") } catch {}' "$SOURCE_APP/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json")"
+  if [[ "$SOURCE_APP_EXPLICIT" == "0" && ( ! -d "$SOURCE_APP" || "$source_commit" != "$current_commit" ) ]]; then
+    echo "Building current signed managed Mac baseline..."
+    build_args=(--managed-rollout --managed-full-bundle --build-only --skip-checks --no-pull)
+    if [[ -n "$TARGET_DEVICE_ID" ]]; then
+      build_args+=(--managed-device "$TARGET_DEVICE_ID")
+    else
+      build_args+=(--managed-host "$HOST_ID")
+    fi
+    (cd "$ROOT_DIR" && npm exec --yes --package=pnpm@12.6.0 -- node "$ROOT_DIR/packages/desktop-app/scripts/deploy.js" "${build_args[@]}")
+  fi
+  if [[ ! -d "$SOURCE_APP" ]]; then
+    echo "Managed Mac bootstrap did not produce a bundle at: $SOURCE_APP" >&2
+    exit 1
+  fi
+  if ! /usr/bin/codesign --verify --deep --strict "$SOURCE_APP"; then
+    echo "Managed Mac bootstrap requires a complete locally signed bundle: $SOURCE_APP" >&2
+    exit 1
+  fi
 fi
 
 if [[ "$DIRECT_TARGET" == "1" ]]; then
@@ -829,39 +872,54 @@ def verify_guest_chrome_extension(vm_name):
 import json
 import pathlib
 import urllib.request
+import time
 
-config = json.loads((pathlib.Path.home() / 'Library/Application Support/Aglit AI/ipc/sdk-ipc.json').read_text())
-headers = {'x-aglit-sdk-authorization': config['token']}
 def read_json(url):
+    config = json.loads((pathlib.Path.home() / 'Library/Application Support/Aglit AI/ipc/sdk-ipc.json').read_text())
+    headers = {'x-aglit-sdk-authorization': config['token']}
     request = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(request, timeout=15) as response:
+    with urllib.request.urlopen(request, timeout=5) as response:
         return json.load(response)
 
-supervisor = read_json('http://127.0.0.1:49117/__aglit/deploy/status')['supervisor']
-active = supervisor.get('activeGenerationId')
-generation = (supervisor.get('generations') or {}).get(active) or {}
-port = int(generation.get('mainPort') or 0)
-if not 1 <= port <= 65535:
-    raise RuntimeError('active managed app endpoint is unavailable')
-status = read_json(f'http://127.0.0.1:{port}/system/chrome-extension-status')
-ready = (
-    status.get('chromeInstalled') is True
-    and status.get('extensionInstalled') is True
-    and status.get('connected') is True
-    and status.get('nativeHostManifestExists') is True
-    and status.get('extensionFromWebstore') is False
-    and bool(status.get('bundleVersion'))
-    and status.get('installedVersion') == status.get('bundleVersion')
-    and bool(status.get('liveExtensionId'))
-    and status.get('liveExtensionId') == status.get('extensionId')
-    and status.get('status') == 'connected'
-)
+status = {}
+ready = False
+last_error = ''
+deadline = time.monotonic() + 60
+while time.monotonic() < deadline:
+    try:
+        supervisor = read_json('http://127.0.0.1:49117/__aglit/deploy/status')['supervisor']
+        active = supervisor.get('activeGenerationId')
+        generation = (supervisor.get('generations') or {}).get(active) or {}
+        port = int(generation.get('mainPort') or 0)
+        if not 1 <= port <= 65535:
+            raise RuntimeError('active managed app endpoint is unavailable')
+        status = read_json(f'http://127.0.0.1:{port}/system/chrome-extension-status')
+        ready = (
+            status.get('chromeInstalled') is True
+            and status.get('extensionInstalled') is True
+            and status.get('connected') is True
+            and status.get('nativeHostManifestExists') is True
+            and status.get('extensionFromWebstore') is False
+            and bool(status.get('bundleVersion'))
+            and status.get('installedVersion') == status.get('bundleVersion')
+            and bool(status.get('liveExtensionId'))
+            and status.get('liveExtensionId') == status.get('extensionId')
+            and status.get('status') == 'connected'
+        )
+        if ready:
+            break
+    except (OSError, ValueError, KeyError, RuntimeError) as error:
+        last_error = type(error).__name__ + ': ' + str(error)[:160]
+    time.sleep(2)
+if not ready and last_error:
+    print('Managed app readiness: ' + last_error)
+
 print(json.dumps({'ready': ready, 'chromeInstalled': status.get('chromeInstalled'),
                   'extensionInstalled': status.get('extensionInstalled'),
                   'connected': status.get('connected'), 'bundleVersion': status.get('bundleVersion'),
                   'installedVersion': status.get('installedVersion')}))
 '''
-    result = tart_shell(vm_name, '/usr/bin/python3 -c ' + shlex.quote(script), timeout=45)
+    result = tart_shell(vm_name, '/usr/bin/python3 -c ' + shlex.quote(script), timeout=80)
     lines = result.stdout.decode(errors='replace').strip().splitlines()
     if not lines:
         raise RuntimeError(f'Managed Chrome verification returned no status for {vm_name}')
@@ -1547,12 +1605,6 @@ print('Managed Mac guest bootstrap complete.')
 PY
 
 if [[ "$SKIP_APP_INSTALL" != "1" ]]; then
-  if [[ ! -d "$SOURCE_APP" ]]; then
-    echo "Managed Mac bootstrap requires a baseline app bundle at: $SOURCE_APP" >&2
-    echo "Build/package the mac app first, pass --source-app <path>, or use --skip-app-install for VM-only bootstrap." >&2
-    exit 1
-  fi
-
   deploy_args=()
   if [[ -n "$TARGET_DEVICE_ID" ]]; then
     deploy_args+=(--device-id "$TARGET_DEVICE_ID")
@@ -1560,7 +1612,7 @@ if [[ "$SKIP_APP_INSTALL" != "1" ]]; then
     deploy_args+=(--host-id "$HOST_ID")
   fi
   echo "Installing managed Mac baseline app for future fast deltas..."
-  "$ROOT_DIR/scripts/deploy/deploy-remote-mac-app.sh" "${deploy_args[@]}" --source-app "$SOURCE_APP"
+  "$ROOT_DIR/scripts/deploy/deploy-remote-mac-app.sh" "${deploy_args[@]}" --source-app "$SOURCE_APP" --no-sign
   echo "Verifying managed macOS permissions after app installation..."
   if [[ "$DIRECT_TARGET" == "1" ]]; then
     verify_args=(--ssh-host "$DIRECT_SSH_HOST" --vm-name "$DIRECT_VM_NAME" --permissions-only --require-extension)
