@@ -36,6 +36,7 @@ describe('custom_web_google_sheets spec', () => {
 
   it('exposes verbatim per-action path/body schema from discovery', () => {
     const actionSchemas = loadActionSchemaSource();
+    const spec = loadSpecSource();
 
     expect(actionSchemas).toMatch(
       /"sheets\.spreadsheets\.values\.update"[\s\S]*?"pathParams"[\s\S]*?"required"[\s\S]*?"spreadsheetId"[\s\S]*?"range"/
