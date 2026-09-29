@@ -7,6 +7,9 @@
     "orientation": "default",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
+    "splash": {
+      "backgroundColor": "#f3f4f7"
+    },
     "updates": {
       "enabled": false,
       "checkAutomatically": "NEVER",
