@@ -1,13 +1,11 @@
 /**
  * One bounded media profile for the persistent desktop publisher.
  *
- * ScreenCaptureKit may expose Retina-sized frames even when the remote surface is
- * rendered much smaller. Bounding the source avoids paying capture and encode cost
- * for pixels no viewer can use while retaining enough detail for desktop text.
+ * Keep getDisplayMedia capture constraints minimal. Electron's desktop capture
+ * rejects width, height, and frame-rate constraints on some managed machines;
+ * the sender encoding applies the frame-rate and bitrate ceiling instead.
  */
 export const REMOTE_DESKTOP_MEDIA_PROFILE = {
-  maxWidth: 1600,
-  maxHeight: 1000,
   idealFrameRate: 15,
   maxFrameRate: 18,
   maxBitrate: 8_000_000,
@@ -15,14 +13,7 @@ export const REMOTE_DESKTOP_MEDIA_PROFILE = {
 
 export const buildRemoteDesktopDisplayMediaOptions = (): DisplayMediaStreamOptions => ({
   audio: false,
-  video: {
-    width: { max: REMOTE_DESKTOP_MEDIA_PROFILE.maxWidth },
-    height: { max: REMOTE_DESKTOP_MEDIA_PROFILE.maxHeight },
-    frameRate: {
-      ideal: REMOTE_DESKTOP_MEDIA_PROFILE.idealFrameRate,
-      max: REMOTE_DESKTOP_MEDIA_PROFILE.maxFrameRate,
-    },
-  },
+  video: true,
 });
 
 export const buildRemoteDesktopSendEncodings = (): RTCRtpEncodingParameters[] => [
