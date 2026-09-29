@@ -109,8 +109,24 @@ export const FileViewResponse = memo(
     const metaFilePath =
       meta && typeof meta.filePath === 'string' ? (meta.filePath as string) : undefined;
     const contentItems = output?.contentItems ?? output?.content;
-    const contentText = extractContentText(contentItems);
-    const directResultText = typeof result === 'string' && result.trim().length > 0 ? result : null;
+    // File view returns text in the MCP content array and file details in _meta.
+    // extractTypedOutput selects those details; retain the sibling content too.
+    let rawResult = result;
+    if (typeof rawResult === 'string') {
+      try {
+        const parsed: unknown = JSON.parse(rawResult);
+        if (parsed && typeof parsed === 'object') rawResult = parsed;
+      } catch {
+        // Plain persisted text is handled below.
+      }
+    }
+    const resultContent =
+      rawResult && typeof rawResult === 'object' && !Array.isArray(rawResult)
+        ? (rawResult as { content?: unknown }).content
+        : rawResult;
+    const contentText = extractContentText(contentItems) ?? extractContentText(resultContent);
+    const directResultText =
+      typeof rawResult === 'string' && rawResult.trim().length > 0 ? rawResult : null;
     const filePath = output?.filePath || metaFilePath || argsPath;
     const displayFilePath = redactSessionPathForDisplay(filePath);
     const structuredContent =
