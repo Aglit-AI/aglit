@@ -18,7 +18,7 @@ let captureIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Cold Chromium startup, page load, and screenshot capture on a managed VM can
 // exceed eight seconds. Give the real tool preview time to finish before sending.
-export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 25_000;
+export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 35_000;
 
 export async function captureApprovalNotificationWithDeadline<T>(
   capture: () => Promise<T | null>,
@@ -55,11 +55,22 @@ const acquireCaptureBrowser = async (attempt = 0): Promise<import('playwright').
   captureIdleTimer = null;
   if (!captureBrowser) {
     captureBrowser = import('playwright')
-      .then(async ({ chromium }) =>
-        chromium
-          .launch({ headless: true, timeout: 4_000 })
-          .catch(() => chromium.launch({ channel: 'chrome', headless: true, timeout: 5_000 }))
-      )
+      .then(async ({ chromium }) => {
+        // Managed VMs can omit Playwright's browser cache while retaining system Chrome.
+        // Skip the guaranteed failing bundled launch instead of spending the capture budget on it.
+        const bundledChromium = chromium.executablePath();
+        if (fs.existsSync(bundledChromium)) {
+          try {
+            return await chromium.launch({ headless: true, timeout: 12_000 });
+          } catch (error) {
+            console.warn(
+              '[tool-preview-capture] Bundled Chromium launch failed; trying Chrome:',
+              error instanceof Error ? error.message : error
+            );
+          }
+        }
+        return chromium.launch({ channel: 'chrome', headless: true, timeout: 12_000 });
+      })
       .catch(error => {
         captureBrowser = null;
         throw error;
@@ -262,6 +273,25 @@ export async function captureFileTextProofImage(input: {
   );
 }
 
+const loadOptionalSourceImage = async (sourcePath: string | null): Promise<string | undefined> => {
+  if (!sourcePath) return undefined;
+  try {
+    const image = await sharp(sourcePath)
+      .resize(780, 512, { fit: 'inside', withoutEnlargement: true })
+      .png()
+      .toBuffer();
+    return `data:image/png;base64,${image.toString('base64')}`;
+  } catch (error) {
+    // A frame can be observed before its writer has finished. The tool preview itself
+    // remains useful and must still become the notification image.
+    console.warn(
+      '[tool-preview-capture] Optional source frame unavailable; rendering tool preview:',
+      error instanceof Error ? error.message : error
+    );
+    return undefined;
+  }
+};
+
 const resolveScopedAssetPath = (input: {
   imageAssetUri?: string | null;
   agentId: string;
@@ -311,9 +341,7 @@ export async function createApprovalNotificationPreview(input: {
           sessionId: input.sessionId,
           sessionPath: input.sessionPath,
         });
-    const sourceImage = sourcePath
-      ? `data:image/png;base64,${(await sharp(sourcePath).resize(780, 512, { fit: 'inside', withoutEnlargement: true }).png().toBuffer()).toString('base64')}`
-      : undefined;
+    const sourceImage = await loadOptionalSourceImage(sourcePath);
     // Redact the complete execution before it crosses into a browser, including nested metadata.
     const execution = input.sensitiveText
       ? ({
@@ -344,7 +372,12 @@ export async function createApprovalNotificationPreview(input: {
       notificationName
     );
     const ok = await captureToolPreviewImage(
-      { execution, phase: 'request', approvalRequest: input.approvalRequest, sourceImage },
+      {
+        execution,
+        phase: 'request',
+        approvalRequest: input.sensitiveText ? 'Approval required' : input.approvalRequest,
+        sourceImage,
+      },
       path.join(input.sessionPath, 'approval-notifications', name),
       notificationPath
     );
@@ -376,9 +409,7 @@ export async function createTodoNotificationPreview(input: {
       sessionId: input.sessionId,
       sessionPath: input.sessionPath,
     });
-    const sourceImage = sourcePath
-      ? `data:image/png;base64,${(await sharp(sourcePath).resize(780, 512, { fit: 'inside', withoutEnlargement: true }).png().toBuffer()).toString('base64')}`
-      : undefined;
+    const sourceImage = await loadOptionalSourceImage(sourcePath);
     const name = `todo-${input.todoId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
     const outputPath = path.join(input.sessionPath, 'todo-notifications', name);
     const notificationName = name.replace(/\.png$/, '-notification.png');

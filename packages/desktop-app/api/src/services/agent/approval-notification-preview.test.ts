@@ -267,6 +267,58 @@ describe('production tool preview capture', () => {
     );
   }, 20000);
 
+  it('renders the shared approval tool preview when no image is supplied', async () => {
+    const shareExecution = execution('custom_web_google_sheets', {
+      action: 'share_sheet',
+      spreadsheetId: 'test-sheet-id',
+      email: 'example@example.com',
+      role: 'writer',
+    });
+    const page = await createToolPreviewCapturePage(browser, {
+      execution: shareExecution,
+      phase: 'request',
+      approvalRequest: 'Share this verification sheet?',
+    });
+    try {
+      const text = await page.locator('#tool-preview-capture').innerText();
+      expect(text).toContain('share_sheet');
+      expect(text).toContain('Spreadsheet Id');
+      expect(text).toContain('test-sheet-id');
+    } finally {
+      await page.context().close();
+    }
+    const uri = await createApprovalNotificationPreview({
+      agentId: 'agent',
+      sessionId: 'session',
+      sessionPath: directory,
+      toolExecutionId: 'sheet-share',
+      execution: shareExecution,
+      approvalRequest: 'Share this verification sheet?',
+    });
+    expect(uri).toBe(
+      '/session-assets/agent/session/approval-notifications/approval-sheet-share-notification.png'
+    );
+    expect(
+      fs.existsSync(
+        path.join(directory, 'approval-notifications/approval-sheet-share-notification.png')
+      )
+    ).toBe(true);
+  }, 20000);
+
+  it('renders the shared approval tool preview when an optional frame is incomplete', async () => {
+    fs.writeFileSync(path.join(directory, 'incomplete-frame.png'), 'unfinished image');
+    const uri = await createApprovalNotificationPreview({
+      agentId: 'agent',
+      sessionId: 'session',
+      sessionPath: directory,
+      toolExecutionId: 'incomplete-frame',
+      execution: execution('custom_web_google_sheets', { action: 'share_sheet' }),
+      approvalRequest: 'Share this verification sheet?',
+      sourceImageAssetUri: '/session-assets/agent/session/incomplete-frame.png',
+    });
+    expect(uri).toContain('approval-incomplete-frame-notification.png');
+  }, 20000);
+
   it('omits sensitive screenshot data and nested execution secrets', async () => {
     const source = path.join(directory, 'private.png');
     await sharp({ create: { width: 100, height: 100, channels: 3, background: '#ff00ff' } })
