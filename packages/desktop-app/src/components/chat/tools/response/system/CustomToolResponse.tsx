@@ -3,7 +3,16 @@ import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
 import { memo, useMemo, useState } from 'react';
 
-import { AlertCircle, Box, ChevronDown, ChevronRight, Info, Play, Search } from 'lucide-react';
+import {
+  AlertCircle,
+  Box,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Info,
+  Play,
+  Search,
+} from 'lucide-react';
 
 import { AnchoredDialog } from '../../../../AnchoredDialog';
 import { AttachmentPill } from '../../../shared/AttachmentPill';
@@ -210,9 +219,30 @@ const coercePreviewFields = (value: unknown): PreviewField[] => {
     .filter((field): field is PreviewField => Boolean(field));
 };
 
+// Inspect the original asset URI: session/file attachments may resolve to HTTPS too.
+const getExternalAssetUrl = (asset: ResolvedPreviewAsset): URL | null => {
+  if (!/^https?:\/\//i.test(asset.url)) return null;
+  try {
+    const url = new URL(asset.url);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url : null;
+  } catch {
+    return null;
+  }
+};
+
 const getAssetDisplayName = (asset: ResolvedPreviewAsset): string => {
-  if (asset.label && asset.label.trim().length > 0) {
+  if (asset.label && asset.label.trim().length > 0 && !/^(url|link)$/i.test(asset.label.trim())) {
     return asset.label;
+  }
+  const destination = getExternalAssetUrl(asset);
+  if (destination) {
+    if (
+      destination.hostname === 'docs.google.com' &&
+      destination.pathname.startsWith('/spreadsheets/')
+    ) {
+      return 'Open Google Sheet';
+    }
+    return `Open ${destination.hostname}`;
   }
   const pathWithoutQuery = asset.resolvedUrl.split('?')[0];
   const fileNameCandidate = pathWithoutQuery.split(/[\\/]/).pop();
@@ -431,14 +461,29 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
           <div className="space-y-1">
             <div className="-mx-1 flex overflow-x-auto pb-1">
               <div className="flex flex-nowrap items-center gap-2 px-1">
-                {fileAssets.map(asset => (
-                  <AttachmentPill
-                    key={asset.resolvedUrl}
-                    name={getAssetDisplayName(asset)}
-                    title={asset.resolvedUrl}
-                    onClick={() => setSelectedAsset(asset)}
-                  />
-                ))}
+                {fileAssets.map(asset =>
+                  getExternalAssetUrl(asset) ? (
+                    <a
+                      key={asset.resolvedUrl}
+                      href={asset.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={asset.resolvedUrl}
+                      onClick={event => event.stopPropagation()}
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-50"
+                    >
+                      <ExternalLink size={12} className="shrink-0" />
+                      <span className="max-w-[18rem] truncate">{getAssetDisplayName(asset)}</span>
+                    </a>
+                  ) : (
+                    <AttachmentPill
+                      key={asset.resolvedUrl}
+                      name={getAssetDisplayName(asset)}
+                      title={asset.resolvedUrl}
+                      onClick={() => setSelectedAsset(asset)}
+                    />
+                  )
+                )}
               </div>
             </div>
           </div>
