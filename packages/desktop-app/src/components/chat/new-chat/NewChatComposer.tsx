@@ -80,16 +80,46 @@ export const NewChatComposer = React.memo(function NewChatComposer({
 
   React.useLayoutEffect(() => {
     if (!autoFocus || typeof window === 'undefined') return;
-    const activeElement = document.activeElement as HTMLElement | null;
-    if (
-      activeElement &&
-      activeElement !== document.body &&
-      (activeElement.isContentEditable ||
-        ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeElement.tagName))
-    )
-      return;
-    // Keep focus in the navigation tap's activation frame so iOS can open its keyboard.
-    inputRef.current?.focus({ preventScroll: true });
+    const root = document.documentElement;
+    const focusComposer = (retry = false) => {
+      const input = inputRef.current;
+      if (!input || document.visibilityState === 'hidden') return;
+      const activeElement = document.activeElement as HTMLElement | null;
+      if (
+        activeElement &&
+        activeElement !== input &&
+        activeElement !== document.body &&
+        (activeElement.isContentEditable ||
+          ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeElement.tagName))
+      )
+        return;
+      if (retry && root.dataset.aglitNewChatKeyboardVisible === 'true') return;
+      // An iOS WebView can retain DOM focus after a dialog dismisses the keyboard.
+      // Blur first so another focus call actually requests the keyboard again.
+      if (retry && document.activeElement === input) input.blur();
+      input.focus({ preventScroll: true });
+    };
+    // Focus during the navigation tap's activation frame, then retry once after
+    // the WebView has painted and measured the keyboard on iOS and Android.
+    focusComposer();
+    if (!root.classList.contains('aglit-mobile-webview-embed')) return;
+    const retry = window.setTimeout(() => focusComposer(true), 650);
+    let resumeRetry: number | undefined;
+    const onPageShow = () => {
+      window.clearTimeout(resumeRetry);
+      resumeRetry = window.setTimeout(() => focusComposer(true), 100);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') onPageShow();
+    };
+    window.addEventListener('pageshow', onPageShow);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearTimeout(retry);
+      window.clearTimeout(resumeRetry);
+      window.removeEventListener('pageshow', onPageShow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [autoFocus]);
 
   React.useEffect(() => {
