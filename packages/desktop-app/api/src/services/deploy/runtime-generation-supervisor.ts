@@ -290,6 +290,7 @@ const GENERATION_SWAP_GRACE_MS = 60_000;
 // Grok/Codex (and sibling CLI) processes remain authoritative and block retirement until they exit.
 const STALE_STARTING_GENERATION_REAP_MS = 2 * 60_000;
 const ORPHAN_GENERATION_PROFILE_MIN_AGE_MS = 30 * 60_000;
+const ORPHAN_IDLE_PROBE_PROFILE_MIN_AGE_MS = 5 * 60_000;
 const ORPHAN_GENERATION_PROFILE_CLEANUP_LIMIT = 64;
 const RECENTLY_DEMOTED_GENERATION_MIN_OVERLAP_MS = 15 * 60_000;
 const ACTIVE_GENERATION_RESTART_LIMIT = 3;
@@ -6706,6 +6707,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             name: entry.name,
             modifiedAt: fs.statSync(profilePath).mtimeMs,
             cutoff,
+            idleProbeCutoff: currentTime - ORPHAN_IDLE_PROBE_PROFILE_MIN_AGE_MS,
             retainedGenerationIds,
           })
         ) {
