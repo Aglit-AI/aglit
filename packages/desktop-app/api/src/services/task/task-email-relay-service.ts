@@ -43,8 +43,8 @@ const GMAIL_POLL_RESULT_CACHE_TTL_MS = 60_000;
 const GMAIL_MESSAGE_CACHE_TTL_MS = 24 * 60 * 60_000;
 const GMAIL_MESSAGE_CACHE_MAX_ENTRIES = 1_000;
 const GMAIL_POLL_MAX_NEW_MESSAGE_DETAILS = 20;
-const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 5 * 60_000;
-const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 30 * 60_000;
+const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 60 * 60_000;
+const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 8 * 60 * 60_000;
 const GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS = 60_000;
 const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
 const DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX = 560;
@@ -2324,7 +2324,8 @@ export class TaskEmailRelayService {
               ? error.retryAfterMs
               : null;
             const retryAfterMs =
-              (serverRetryAfterMs ?? now + backoffMs) + GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS;
+              Math.max(serverRetryAfterMs ?? 0, now + backoffMs) +
+              GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS;
             const rateLimit = { backoffUntil: retryAfterMs, consecutive429Count };
             this.gmailMailboxRateLimit.set(mailbox, rateLimit);
             this.persistGmailMailboxRateLimit(mailbox, rateLimit);

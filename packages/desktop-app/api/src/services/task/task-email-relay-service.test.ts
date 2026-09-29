@@ -2628,7 +2628,7 @@ describe('TaskEmailRelayService', () => {
     );
   });
 
-  it('honors Gmail retry times and backs off on later 429s with a 30-minute cap', async () => {
+  it('keeps shared Gmail mailboxes quiet beyond per-VM server retry times', async () => {
     const service = new TaskEmailRelayService({
       get: jest.fn().mockResolvedValue({
         userSessions: {
@@ -2728,7 +2728,7 @@ describe('TaskEmailRelayService', () => {
     const cacheKey = Array.from((service as any).gmailPollQueryCache.keys())[0];
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(1);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(
-      Date.parse('2026-04-24T12:11:00.000Z')
+      Date.parse('2026-04-24T13:02:01.000Z')
     );
     await service.listInboundMessages(
       { ...trigger, allowedToEmailPatterns: ['another-alias@aglit.ai'] },
@@ -2736,25 +2736,25 @@ describe('TaskEmailRelayService', () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(3);
 
-    now = Date.parse('2026-04-24T12:11:01.000Z');
+    now = Date.parse('2026-04-24T13:02:02.000Z');
     const thirdInbound = await service.listInboundMessages(trigger, []);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(2);
-    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 11 * 60_000);
+    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 121 * 60_000);
 
-    now += 11 * 60_000 + 1_000;
+    now += 121 * 60_000 + 1_000;
     await service.listInboundMessages(trigger, []);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(3);
-    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 21 * 60_000);
+    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 241 * 60_000);
 
-    now += 21 * 60_000 + 1_000;
+    now += 241 * 60_000 + 1_000;
     await service.listInboundMessages(trigger, []);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(4);
-    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 31 * 60_000);
+    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 481 * 60_000);
 
-    now += 31 * 60_000 + 1_000;
+    now += 481 * 60_000 + 1_000;
     await service.listInboundMessages(trigger, []);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(5);
-    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 31 * 60_000);
+    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 481 * 60_000);
 
     expect(firstInbound).toHaveLength(1);
     expect(secondInbound).toHaveLength(1);
@@ -2799,6 +2799,10 @@ describe('TaskEmailRelayService', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       now = Date.parse('2026-04-24T12:16:00.000Z');
+      await restartedService.listInboundMessages(trigger, []);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      now = Date.parse('2026-04-24T13:01:01.000Z');
       await restartedService.listInboundMessages(trigger, []);
       expect(fetchMock).toHaveBeenCalledTimes(2);
       const anotherService = new TaskEmailRelayService({userDataPath: tempRoot} as any);
