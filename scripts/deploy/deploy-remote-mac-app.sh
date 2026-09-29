@@ -7108,8 +7108,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                 guest_lock_acquired = False
             prune_guest_demo_source_bundles(vm_name, guest)
             try:
-                if guest.get('sourceAccess') != 'demo-only':
-                    schedule_guest_deploy_cache_prune(vm_name)
+                schedule_guest_deploy_cache_prune(vm_name)
             except Exception as exc:
                 print(f'warning: unable to schedule guest deploy cache prune: {exc}')
             results.append({
@@ -7195,8 +7194,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         guest_lock_acquired = False
                     prune_guest_demo_source_bundles(vm_name, guest)
                     try:
-                        if guest.get('sourceAccess') != 'demo-only':
-                            schedule_guest_deploy_cache_prune(vm_name)
+                        schedule_guest_deploy_cache_prune(vm_name)
                     except Exception as cleanup_exc:
                         print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                     results.append({
@@ -7226,8 +7224,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         guest_lock_acquired = False
                     prune_guest_demo_source_bundles(vm_name, guest)
                     try:
-                        if guest.get('sourceAccess') != 'demo-only':
-                            schedule_guest_deploy_cache_prune(vm_name)
+                        schedule_guest_deploy_cache_prune(vm_name)
                     except Exception as cleanup_exc:
                         print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                     results.append({
@@ -12229,8 +12226,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                 guest_lock_acquired = False
             prune_guest_demo_source_bundles(vm_name, guest)
             try:
-                if guest.get('sourceAccess') != 'demo-only':
-                    schedule_guest_deploy_cache_prune(vm_name)
+                schedule_guest_deploy_cache_prune(vm_name)
             except Exception as exc:
                 print(f'warning: unable to schedule guest deploy cache prune: {exc}')
             results.append({
@@ -12316,8 +12312,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         guest_lock_acquired = False
                     prune_guest_demo_source_bundles(vm_name, guest)
                     try:
-                        if guest.get('sourceAccess') != 'demo-only':
-                            schedule_guest_deploy_cache_prune(vm_name)
+                        schedule_guest_deploy_cache_prune(vm_name)
                     except Exception as cleanup_exc:
                         print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                     results.append({
@@ -12347,8 +12342,7 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         guest_lock_acquired = False
                     prune_guest_demo_source_bundles(vm_name, guest)
                     try:
-                        if guest.get('sourceAccess') != 'demo-only':
-                            schedule_guest_deploy_cache_prune(vm_name)
+                        schedule_guest_deploy_cache_prune(vm_name)
                     except Exception as cleanup_exc:
                         print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                     results.append({
