@@ -4017,6 +4017,23 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         </div>
       </div>
     ) : null;
+  const taskUpdateWaitingElement =
+    sessionActivityActive &&
+    !wasSessionManuallyStopped &&
+    !effectiveIsAwaitingUserMessage &&
+    displayItems[displayItems.length - 1]?.type === 'task-assignment' &&
+    !streamingPreviewVisible &&
+    !shouldShowPendingApprovalBanner ? (
+      <div
+        className={`flex items-center gap-2 py-3 text-sm text-neutral-500 ${timelineMessagePaddingClass}`}
+        role="status"
+        aria-live="polite"
+        data-testid="task-update-waiting-status"
+      >
+        <span className="h-2 w-2 rounded-full bg-neutral-500 motion-safe:animate-pulse" aria-hidden="true" />
+        <span>Waiting for the next update…</span>
+      </div>
+    ) : null;
 
   if (displayItems.length === 0) {
     const shouldShowConversationLoadingState =
@@ -4265,6 +4282,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             renderedItems
           )}
           {streamingTextElement}
+          {taskUpdateWaitingElement}
           {pendingApprovalBannerElement}
         </div>
       </div>
