@@ -562,7 +562,7 @@ const readJsonResponse = async (response: Response): Promise<{ parsed: unknown; 
   return { parsed, raw };
 };
 
-const buildOauthRequiredResult = async (params: {
+export const buildOauthRequiredResult = async (params: {
   action: string;
   appId: string;
   message: string;
@@ -588,7 +588,7 @@ const buildOauthRequiredResult = async (params: {
   };
 };
 
-const buildScopeMissingResult = async (params: {
+export const buildScopeMissingResult = async (params: {
   action: string;
   appId: string;
   message: string;

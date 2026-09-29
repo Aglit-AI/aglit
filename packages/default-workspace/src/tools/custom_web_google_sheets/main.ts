@@ -15,9 +15,17 @@ import {
   browserCall,
   clickElementByText,
   executeScript,
+  resolveNavigationOverrides,
+  resolveTargetFromInput,
   toTabId,
 } from './actions/generated/runtime';
-import { resolveGoogleAccessToken } from '../shared/google-workspace-api';
+import {
+  buildOauthRequiredResult,
+  buildScopeMissingResult,
+  resolveGoogleAccessToken,
+  type GoogleWorkspaceActionResult,
+} from '../shared/google-workspace-api';
+import { recoverGoogleWorkspaceOauth } from '../shared/google-workspace-oauth-recovery';
 import { resolveSheetShareType, resolveSignedInRequesterEmail } from './sharing';
 
 const TOOL_ID = 'custom_web_google_sheets';
@@ -1198,7 +1206,37 @@ const importWorkbook = async (rawInput: Record<string, unknown>): Promise<Record
     input: rawInput,
     requiredScopes: DRIVE_UPLOAD_SCOPES,
   });
-  if (!token.ok) throw new Error(token.message);
+  if (!token.ok) {
+    if (token.reason === 'google_account_selection_required') {
+      return {
+        success: false,
+        action: CUSTOM_IMPORT_WORKBOOK_ACTION,
+        appId: APP_ID,
+        reason: token.reason,
+        error: token.message,
+        data: token.details,
+      };
+    }
+    return token.reason === 'google_scope_missing'
+      ? buildScopeMissingResult({
+          action: CUSTOM_IMPORT_WORKBOOK_ACTION,
+          appId: APP_ID,
+          message: token.message,
+          requiredScopes: DRIVE_UPLOAD_SCOPES,
+          tokenScopes: Array.isArray(token.details?.tokenScopes)
+            ? (token.details.tokenScopes as string[])
+            : [],
+          preferredEmail: pickString(rawInput.userEmail),
+        })
+      : buildOauthRequiredResult({
+          action: CUSTOM_IMPORT_WORKBOOK_ACTION,
+          appId: APP_ID,
+          message: token.message,
+          requiredScopes: DRIVE_UPLOAD_SCOPES,
+          preferredEmail: pickString(rawInput.userEmail),
+          details: token.details,
+        });
+  }
 
   const sourceMimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const boundary = `aglit-workbook-${Date.now().toString(36)}`;
@@ -1284,8 +1322,33 @@ const main = async () => {
       return;
     }
     if (canonicalAction === CUSTOM_IMPORT_WORKBOOK_ACTION) {
-      const output = await importWorkbook(rawInput);
-      emitAndExit({ ...output, action, canonicalAction });
+      const initialResult = (await importWorkbook(rawInput)) as GoogleWorkspaceActionResult;
+      const recovery = await recoverGoogleWorkspaceOauth({
+        input: rawInput,
+        runtime: { runTool, sleep, unwrapToolResult },
+        target: resolveTargetFromInput(rawInput),
+        navOverrides: resolveNavigationOverrides(rawInput),
+        reasonPrefix: `${TOOL_ID}:${canonicalAction}`,
+        initialResult,
+        retryApiAction: () => importWorkbook(rawInput) as Promise<GoogleWorkspaceActionResult>,
+      });
+      const output = recovery.apiResult;
+      const data = isObjectRecord(output.data) ? output.data : {};
+      emitAndExit({
+        ...output,
+        action,
+        canonicalAction,
+        ...(recovery.attempted && !recovery.recovered
+          ? {
+              data: {
+                ...data,
+                oauthAutoOpened: recovery.oauthViewStarted === true,
+                oauthTabId: recovery.oauthTabId,
+                agentRecoverableOauth: true,
+              },
+            }
+          : {}),
+      });
       return;
     }
     const handler = GENERATED_ACTION_HANDLERS[canonicalAction];
