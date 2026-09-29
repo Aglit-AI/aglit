@@ -26,6 +26,7 @@ test('managers dispatch independent outcomes before waiting and isolate human-in
   assert.ok(MANAGER_ROLE_PROMPT.length < 4_000);
   assert.match(MANAGER_ROLE_PROMPT, /dispatch them before waiting/);
   assert.match(MANAGER_ROLE_PROMPT, /continue all unblocked assignments/);
+  assert.match(MANAGER_ROLE_PROMPT, /reclaim unfinished inputs yourself or transfer them/);
   assert.match(MANAGER_ROLE_PROMPT, /Reproduce surprising failures and assign a bounded recovery/);
   assert.match(MANAGER_ROLE_PROMPT, /createTask=true when you own substantial review or consolidation/);
   assert.match(MANAGER_ROLE_PROMPT, /false for a pure handoff/);
