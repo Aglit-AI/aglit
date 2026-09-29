@@ -1,3 +1,4 @@
+import { appendMcpControlMessages } from './mcp-tool-business-output';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -443,6 +444,17 @@ export class McpStdioResponseSizeLimiter {
   async apply(
     result: CallToolResult,
     context: McpStdioResponseLimitContext = {}
+  ): Promise<CallToolResult> {
+    const limited = await this.applyBusinessResult(result, context);
+    // Business previews may be truncated; queued user messages and runtime guidance
+    // must reach the model intact even when the preview consumes the byte budget.
+    const sanitized = sanitizeToolResponseForStorage(result);
+    return appendMcpControlMessages(limited, sanitized._meta);
+  }
+
+  private async applyBusinessResult(
+    result: CallToolResult,
+    context: McpStdioResponseLimitContext
   ): Promise<CallToolResult> {
     const storedResult = sanitizeToolResponseForStorage(result);
     const liveCredentialResult =
