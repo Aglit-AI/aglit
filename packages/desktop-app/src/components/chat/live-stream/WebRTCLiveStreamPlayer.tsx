@@ -35,7 +35,6 @@ import {
 } from './mobileStreamControlLayout';
 import {
   DEMO_DEVICE_HIRE_TEAM_CTA_LABEL,
-  DEMO_DEVICE_WARNING_DURATION_MS,
   resolvePrimaryDesktopStreamBanner,
   shouldShowRemoteDesktopControlBanner,
 } from './remoteDesktopInputControl';
@@ -440,7 +439,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [mobileLandscapeActionRailSide, setMobileLandscapeActionRailSide] = useState<
     'left' | 'right'
   >(resolveMobileLandscapeActionRailSide);
-  const [demoWarningExpired, setDemoWarningExpired] = useState(false);
   const [webRtcVideoElement, setWebRtcVideoElement] = useState<HTMLVideoElement | null>(null);
   const [lastDecodedFrameDataUrl, setLastDecodedFrameDataUrl] = useState<string | null>(
     () => readPreservedWebRtcFrame(preservedFrameKey)?.dataUrl ?? null
@@ -1229,12 +1227,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ? resolveStableDesktopSurfaceAspectRatio(renderSurfaceAspectRatio, effectiveRenderSurfaceSize)
       : undefined;
   const isFullscreenLike = isFullscreen || isFullscreenOverride;
-  const demoWarningVisible =
-    isDemoComputer &&
-    streamType === 'desktop' &&
-    Boolean(webRtcConnected) &&
-    !(mobileClient && !isFullscreenLike) &&
-    !demoWarningExpired;
   const desktopControlBanner =
     streamType === 'desktop'
       ? resolvePrimaryDesktopStreamBanner({
@@ -1242,32 +1234,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           connected: Boolean(webRtcConnected),
           state: desktopInputControl,
           isDemoComputer,
-          demoWarningVisible,
         })
-      : { showTakeControl: false, warning: null, showAskMillyCta: false };
-  useEffect(() => {
-    if (!isDemoComputer || streamType !== 'desktop' || !webRtcConnected) {
-      setDemoWarningExpired(false);
-      return;
-    }
-    if (mobileClient && !isFullscreenLike) {
-      return;
-    }
-    setDemoWarningExpired(false);
-    const timeoutId = window.setTimeout(() => {
-      setDemoWarningExpired(true);
-    }, DEMO_DEVICE_WARNING_DURATION_MS);
-    return () => {
-      window.clearTimeout(timeoutId);
-    };
-  }, [
-    isDemoComputer,
-    isFullscreenLike,
-    mobileClient,
-    stream.streamId,
-    streamType,
-    webRtcConnected,
-  ]);
+      : { showTakeControl: false, warning: null, demoWarning: null, showAskMillyCta: false };
   useEffect(() => {
     if (!isFullscreenLike || typeof document === 'undefined') {
       return;
@@ -1708,6 +1676,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           : 'rounded-[24px]';
   const showDesktopControlBanner = shouldShowRemoteDesktopControlBanner({
     warning: desktopControlBanner.warning,
+    demoWarning: desktopControlBanner.demoWarning,
     mobileClient,
     isFullscreenLike,
   });
@@ -1949,7 +1918,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         {showDesktopControlBanner ? (
           <div
             className={`${resolveDesktopControlBannerPointerEventsClassName({
-              canTakeControl: Boolean(desktopControlBanner.showTakeControl && onTakeDesktopControl),
+              canTakeControl: Boolean(
+                desktopControlBanner.showTakeControl &&
+                onTakeDesktopControl &&
+                (!mobileClient || isFullscreenLike)
+              ),
               hasActionCta: Boolean(desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring),
             })} absolute inset-x-4 z-40 flex justify-center ${resolveDesktopControlBannerTopClassName(
               mobileClient
@@ -1958,6 +1931,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               if (
                 desktopControlBanner.showTakeControl &&
                 onTakeDesktopControl &&
+                (!mobileClient || isFullscreenLike) &&
                 shouldRequestDesktopControlForActivation({ phase: 'touch-start' })
               ) {
                 event.preventDefault();
@@ -1966,8 +1940,15 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               }
             }}
           >
-            <div className="flex max-w-[min(36rem,calc(100vw-2rem))] items-center gap-3 rounded-full border border-white/20 bg-black/70 px-3 py-1.5 text-center text-[12px] font-medium text-white shadow-lg backdrop-blur-sm">
-              <span className="truncate">{desktopControlBanner.warning}</span>
+            <div className="flex max-w-[min(42rem,calc(100vw-2rem))] flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl border border-white/20 bg-black/80 px-3 py-2 text-center text-[12px] font-medium text-white shadow-lg backdrop-blur-sm">
+              {desktopControlBanner.demoWarning ? (
+                <span role="status" className="font-semibold text-amber-200">
+                  {desktopControlBanner.demoWarning}
+                </span>
+              ) : null}
+              {desktopControlBanner.warning && (!mobileClient || isFullscreenLike) ? (
+                <span>{desktopControlBanner.warning}</span>
+              ) : null}
               {desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring ? (
                 <button
                   type="button"
@@ -1976,7 +1957,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                     event.preventDefault();
                     event.stopPropagation();
                     onAskMillyAboutHiring();
-                    setDemoWarningExpired(true);
                   }}
                   onPointerDown={event => {
                     event.stopPropagation();
@@ -1988,7 +1968,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   {DEMO_DEVICE_HIRE_TEAM_CTA_LABEL}
                 </button>
               ) : null}
-              {desktopControlBanner.showTakeControl && onTakeDesktopControl ? (
+              {desktopControlBanner.showTakeControl &&
+              onTakeDesktopControl &&
+              (!mobileClient || isFullscreenLike) ? (
                 <button
                   type="button"
                   className="pointer-events-auto shrink-0 rounded-full border border-white/30 bg-white/15 px-2.5 py-0.5 text-[12px] font-semibold text-white transition hover:bg-white/25"

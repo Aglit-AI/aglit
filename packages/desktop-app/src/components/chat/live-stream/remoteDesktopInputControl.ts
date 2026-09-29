@@ -107,9 +107,12 @@ export const shouldRestoreMobileRemoteDesktopControlLease = (input: {
 
 export const shouldShowRemoteDesktopControlBanner = (input: {
   warning: string | null;
+  demoWarning?: string | null;
   mobileClient: boolean;
   isFullscreenLike: boolean;
-}): boolean => Boolean(input.warning) && (!input.mobileClient || input.isFullscreenLike);
+}): boolean =>
+  Boolean(input.demoWarning) ||
+  (Boolean(input.warning) && (!input.mobileClient || input.isFullscreenLike));
 
 export const viewerHasRemoteDesktopControl = (input: {
   ownerEmail: string | null;
@@ -314,11 +317,10 @@ export const resolveRemoteDesktopControlBanner = (input: {
 export const DEMO_DEVICE_SENSITIVE_INFO_WARNING =
   "Don't enter sensitive information on this demo device.";
 export const DEMO_DEVICE_HIRE_TEAM_CTA_LABEL = 'Ask Milly about hiring a team';
-export const DEMO_DEVICE_WARNING_DURATION_MS = 8_000;
-
 export type PrimaryDesktopStreamBanner = {
   showTakeControl: boolean;
   warning: string | null;
+  demoWarning: string | null;
   showAskMillyCta: boolean;
 };
 
@@ -327,15 +329,11 @@ export const resolvePrimaryDesktopStreamBanner = (input: {
   connected: boolean;
   state?: RemoteDesktopInputControlUiState;
   isDemoComputer: boolean;
-  demoWarningVisible: boolean;
 }): PrimaryDesktopStreamBanner => {
   const control = resolveRemoteDesktopControlBanner(input);
-  if (input.isDemoComputer && input.demoWarningVisible) {
-    return {
-      warning: DEMO_DEVICE_SENSITIVE_INFO_WARNING,
-      showTakeControl: false,
-      showAskMillyCta: true,
-    };
-  }
-  return { ...control, showAskMillyCta: false };
+  return {
+    ...control,
+    demoWarning: input.isDemoComputer ? DEMO_DEVICE_SENSITIVE_INFO_WARNING : null,
+    showAskMillyCta: input.isDemoComputer,
+  };
 };
