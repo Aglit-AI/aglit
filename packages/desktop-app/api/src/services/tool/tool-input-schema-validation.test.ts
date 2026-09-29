@@ -4,6 +4,26 @@ import {
 } from './tool-input-schema-validation';
 
 describe('generated tool input validation', () => {
+  it.each([
+    { background: true, active: false },
+    { openInBackground: false, background: false, active: true },
+  ])('keeps legacy navigation focus fields out of custom view calls: %j', focus => {
+    const args: Record<string, unknown> = { action: 'view', tabId: '123', ...focus };
+    expect(validateGeneratedToolInput('p1_browser', args).ok).toBe(false);
+    normalizeCustomBrowserToolInput(args);
+    expect(args).toEqual({ action: 'view', tabId: '123' });
+    expect(validateGeneratedToolInput('p1_browser', args)).toEqual({ ok: true });
+  });
+  it('preserves legacy background intent on a navigation action', () => {
+    const args: Record<string, unknown> = {
+      action: 'navigate',
+      url: 'https://example.com/',
+      background: true,
+    };
+    normalizeCustomBrowserToolInput(args);
+    expect(args.openInBackground).toBe(true);
+    expect(validateGeneratedToolInput('p1_browser', args)).toEqual({ ok: true });
+  });
   it('accepts restored custom browser navigation after normalizing legacy fields', () => {
     const args: Record<string, unknown> = {
       action: 'navigate',

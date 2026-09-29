@@ -18,7 +18,14 @@ export type GeneratedToolInputValidation =
 
 /** Normalize legacy browser child-call fields from restored custom action tools. */
 export function normalizeCustomBrowserToolInput(args: Record<string, unknown>): void {
-  if (args.openInBackground === undefined) {
+  const action = typeof args.action === 'string' ? args.action : '';
+  const schema = action ? getToolActionInputSchema('p1_browser', action) : undefined;
+  const supportsBackground = Boolean(schema?.properties?.openInBackground);
+  // Restored custom tools may attach legacy focus flags to every child call.
+  // Convert them only for actions whose current contract supports navigation focus.
+  if (!supportsBackground) {
+    delete args.openInBackground;
+  } else if (args.openInBackground === undefined) {
     if (args.background === true || args.active === false) {
       args.openInBackground = true;
     } else if (args.background === false || args.active === true) {
