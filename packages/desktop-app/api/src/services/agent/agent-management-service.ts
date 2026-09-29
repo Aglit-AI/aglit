@@ -81,7 +81,10 @@ import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-r
 import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
-import { normalizeCustomBrowserToolInput, validateGeneratedToolInput } from '../tool/tool-input-schema-validation';
+import {
+  normalizeCustomBrowserToolInput,
+  validateGeneratedToolInput,
+} from '../tool/tool-input-schema-validation';
 import { TaskService } from '../task/task-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
@@ -4910,7 +4913,10 @@ export class AgentManagementService {
 
       normalizedToolReason = sanitizeToolReasonText(this.extractToolReason(args)) ?? null;
       normalizedToolRiskScore = this.extractToolRiskScore(args);
-      if (normalizeToolIdentifier(toolName || tool.id || tool.name || '').toLowerCase() === 'p1_passwords') {
+      if (
+        normalizeToolIdentifier(toolName || tool.id || tool.name || '').toLowerCase() ===
+        'p1_passwords'
+      ) {
         // Assigned, device-local credential lookup is setup work. The password tool still
         // enforces its own configured-credential lookup and redacts persisted results.
         normalizedToolRiskScore = 20;
@@ -6003,6 +6009,10 @@ export class AgentManagementService {
           toolName,
           toolArgs: args,
           hiddenFromConversation: hideToolExecutionFromConversation,
+          hasProviderOwner: getActiveProviderInvocations(true, 'runtime').some(
+            invocation =>
+              invocation.sessionId === requestSessionId && invocation.agentId === agentId
+          ),
         });
 
       const toolSource = _meta?.source === 'user' ? 'user' : 'automation';
@@ -7735,8 +7745,12 @@ export class AgentManagementService {
       return null;
     }
     const body = args.body;
-    if (body && typeof body === 'object' && !Array.isArray(body) &&
-        (body as Record<string, unknown>).allowAnyoneWithLink === true) {
+    if (
+      body &&
+      typeof body === 'object' &&
+      !Array.isArray(body) &&
+      (body as Record<string, unknown>).allowAnyoneWithLink === true
+    ) {
       return null;
     }
     return this.buildToolValidationErrorResult({
@@ -12159,6 +12173,10 @@ export class AgentManagementService {
       return;
     }
 
+    // A replacement turn may have started since the deferred callback checked ownership.
+    // Its live provider owns mailbox delivery; never enqueue a second recovery turn.
+    if (this.isSessionProviderActive(sessionId)) return;
+
     if (
       wasSessionFinalized(sessionId) ||
       wasSessionClarificationRequested(sessionId) ||
@@ -12512,9 +12530,13 @@ export class AgentManagementService {
     toolName?: string;
     toolArgs?: Record<string, any> | null;
     hiddenFromConversation?: boolean;
+    hasProviderOwner?: boolean;
   }): boolean {
     const { meta, sessionId, toolName, toolArgs, hiddenFromConversation } = options;
 
+    // A persisted SDK tool receipt is not an agent conversation. Capture native ownership
+    // at dispatch, so a genuine deferred provider tool can recover after its owner exits.
+    if (meta?.source !== 'mcp_stdio' || options.hasProviderOwner !== true) return false;
     if (!sessionId || sessionId === 'hidden') {
       return false;
     }
@@ -12522,9 +12544,6 @@ export class AgentManagementService {
       return false;
     }
     if (hiddenFromConversation === true || meta?.hiddenFromConversation === true) {
-      return false;
-    }
-    if (meta?.source === 'user') {
       return false;
     }
 

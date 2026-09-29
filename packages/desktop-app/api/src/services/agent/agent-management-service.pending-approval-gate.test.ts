@@ -325,7 +325,9 @@ describe('AgentManagementService pending-approval dependency gate', () => {
   });
 
   it('does not resolve explicit or live source frames for a sensitive approval', async () => {
-    const renderPreview = jest.spyOn(approvalPreview, 'createApprovalNotificationPreview').mockResolvedValue(null);
+    const renderPreview = jest
+      .spyOn(approvalPreview, 'createApprovalNotificationPreview')
+      .mockResolvedValue(null);
     const harness = await createHarness();
     const service = harness.agentManagementService as any;
     const approvals = service.toolApprovalService as PausedToolService;
@@ -396,9 +398,12 @@ describe('AgentManagementService pending-approval dependency gate', () => {
       expect(state.payload).toBeUndefined();
       expect(send).toHaveBeenCalledTimes(1);
       expect(entry.approvalImage).toBeUndefined();
-      expect(renderPreview).toHaveBeenCalledWith(expect.objectContaining({
-        sensitiveText: true, sourceImageAssetUri: undefined,
-      }));
+      expect(renderPreview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sensitiveText: true,
+          sourceImageAssetUri: undefined,
+        })
+      );
       expect(resolveImage).not.toHaveBeenCalled();
       expect(latestFrame).not.toHaveBeenCalled();
       expect(send).toHaveBeenCalled();
@@ -559,4 +564,43 @@ describe('AgentManagementService pending-approval dependency gate', () => {
     expect(state.payload?.result?.content?.[0]?.text).toContain('Executed p1_terminal');
     expect(state.payload?.result?.content?.[0]?.text).not.toContain('PENDING_APPROVAL:');
   });
+});
+
+describe('deferred tool continuation ownership', () => {
+  it.each([
+    ['standalone SDK receipt', undefined, false, false],
+    ['SDK receipt alongside a provider', undefined, true, false],
+    ['native metadata without an owner', 'mcp_stdio', false, false],
+    ['native tool owned at dispatch', 'mcp_stdio', true, true],
+  ])(
+    '%s resumes only an existing native invocation',
+    async (_label, source, hasProviderOwner, expected) => {
+      const harness = await createHarness();
+      const service = harness.agentManagementService as any;
+      expect(
+        service.shouldAutoResumeDirectToolSession({
+          meta: { source },
+          sessionId: 'tool-session',
+          toolName: 'p1_employee',
+          toolArgs: { action: 'get' },
+          hasProviderOwner,
+        })
+      ).toBe(expected);
+    }
+  );
+});
+
+it('does not enqueue deferred recovery into a replacement live turn', async () => {
+  const harness = await createHarness();
+  const service = harness.agentManagementService as any;
+  jest.spyOn(service, 'isSessionProviderActive').mockReturnValue(true);
+  const resume = jest.spyOn(service, 'sendSessionResumeRequest').mockResolvedValue(undefined);
+  await service.resumeAfterDeferredToolCompletion({
+    agentId: 'root-agent',
+    sessionId: 'replacement-turn',
+    sessionPath: harness.storage.userDataPath,
+    toolName: 'p1_employee',
+    toolResult: { content: [{ type: 'text', text: 'Old tool completed.' }] },
+  });
+  expect(resume).not.toHaveBeenCalled();
 });
