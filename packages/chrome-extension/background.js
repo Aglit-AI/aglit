@@ -3345,7 +3345,15 @@ async function handleExecuteScript(message) {
         error: 'Script expired while waiting for its tab; no action was started.',
       };
     }
-    return executeScriptWithFallback(tab.id, message.code, deadlineAt);
+    // A hidden renderer can leave animation-driven loading overlays pending.
+    // Establish its browser-native active context before reading actionability,
+    // not only after a hit test has already refused input behind that overlay.
+    return withDebugger(tab.id, async () => {
+      await sendDebuggerCommand(tab.id, 'Emulation.setFocusEmulationEnabled', {
+        enabled: true,
+      }, Math.max(1, deadlineAt - Date.now()));
+      return executeScriptWithFallback(tab.id, message.code, deadlineAt);
+    }, deadlineAt);
   });
   if (result.ok) {
     return { ok: true, tabId: tab.id, result: result.result };
