@@ -203,6 +203,11 @@ export class AgentTool extends BaseAgentBuilderTool {
       );
     }
 
+    // Role-scoped learning grants self-maintenance, not control of another agent's recipes.
+    if (action === 'update_skills' && context?.agentId && args.agentId !== context.agentId) {
+      return this.createErrorResult('Agents may update only their own saved skills.');
+    }
+
     try {
       this.ensureAgentManagementService();
 

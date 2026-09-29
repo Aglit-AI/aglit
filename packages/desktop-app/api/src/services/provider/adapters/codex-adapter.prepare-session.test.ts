@@ -5,6 +5,10 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 
+jest.mock('../../skills/global-skills-service', () => ({
+  listGlobalSkillsForAgent: jest.fn(async () => []),
+}));
+
 jest.mock('./provider-read-tool-mirror', () => ({
   mirrorProviderReadTool: jest.fn(),
 }));
@@ -56,6 +60,40 @@ describe('CodexAdapter prepareSession', () => {
     if (tempRoot) {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }
+  });
+
+  it('refreshes settings-backed skills after one-time preparation and in a fresh child chat', async () => {
+    const { writeAgentSkills, clearAgentSkills } = await import('../../agent/agent-skills-storage');
+    const appCodexDir = path.join(tempRoot, 'app-codex');
+    jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
+    const sessionPath = path.join(tempRoot, 'session');
+    const childPath = path.join(tempRoot, 'child');
+    fs.mkdirSync(childPath);
+    const adapter = new CodexAdapter();
+    await adapter.prepareSession('agle', 'parent', sessionPath, tempRoot);
+    await writeAgentSkills(
+      'agle',
+      '# Verified lookup\nUse for checking sample records.\n\nRead back the input before submitting.'
+    );
+    await adapter.prepareSession('agle', 'parent', sessionPath, tempRoot);
+    await adapter.prepareSession('agle', 'child', childPath, tempRoot);
+    for (const directory of [sessionPath, childPath]) {
+      const skills = path.join(directory, '.codex-home', '.codex', 'skills');
+      const recipe = fs
+        .readdirSync(skills)
+        .find(name => name.startsWith('aglit-saved-verified-lookup-'));
+      expect(recipe).toBeDefined();
+      expect(fs.readFileSync(path.join(skills, recipe!, 'SKILL.md'), 'utf8')).toContain(
+        'Read back the input'
+      );
+    }
+    await clearAgentSkills('agle');
+    await adapter.prepareSession('agle', 'parent', sessionPath, tempRoot);
+    expect(
+      fs
+        .readdirSync(path.join(sessionPath, '.codex-home', '.codex', 'skills'))
+        .some(name => name.startsWith('aglit-saved-'))
+    ).toBe(false);
   });
 
   it('builds non-interactive native resume args when a Codex session id is provided', () => {
@@ -528,24 +566,24 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5\u0000.5'], 'hello\u0000world');
 
-    expect(sanitized.cliArgs).toContain('gpt-6-sol');
+    expect(sanitized.cliArgs).toContain('gpt-6-astra');
     expect(sanitized.cliArgs).toContain('helloworld');
     expect(sanitized.promptText).toBe('helloworld');
     expect(sanitized.cliArgs.some(arg => arg.includes('\u0000'))).toBe(false);
   });
 
-  it('routes the bare gpt-5.6 alias to GPT-6 Sol before spawn', () => {
+  it('routes the bare gpt-5.6 alias to GPT-6 Astra before spawn', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5.6'], 'hello');
 
-    expect(sanitized.cliArgs).toContain('gpt-6-sol');
+    expect(sanitized.cliArgs).toContain('gpt-6-astra');
   });
 
   it('migrates retired gpt-5.4 Codex model args before spawn', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5.4'], 'hello');
 
-    expect(sanitized.cliArgs).toContain('gpt-6-sol');
+    expect(sanitized.cliArgs).toContain('gpt-6-astra');
     expect(sanitized.cliArgs).not.toContain('gpt-5.4');
   });
 
@@ -553,7 +591,7 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     const unsupported = adapter.sanitizeArgs(['--model', 'gpt-unknown'], 'hello');
 
-    expect(unsupported.cliArgs).toContain('gpt-6-sol');
+    expect(unsupported.cliArgs).toContain('gpt-6-astra');
     expect(unsupported.cliArgs).not.toContain('gpt-unknown');
   });
 

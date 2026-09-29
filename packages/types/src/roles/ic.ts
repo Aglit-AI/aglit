@@ -33,6 +33,7 @@ export const IC_TOOL_ACTIONS: Record<string, string[]> = {
     'computer_metrics',
   ],
   p1_todo: ['add', 'mark_done', 'view'],
+  p1_agent: ['get_skills', 'update_skills'],
   p1_task: ['list', 'get', 'update', 'continue', 'resume', 'pause_until'],
   p1_employee: ['list', 'get', 'continue'],
 };

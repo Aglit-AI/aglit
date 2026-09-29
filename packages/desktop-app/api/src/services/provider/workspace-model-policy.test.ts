@@ -3,16 +3,16 @@
 import { resolveWorkspaceModelPolicy } from './workspace-model-policy';
 
 describe('resolveWorkspaceModelPolicy', () => {
-  it('defaults managers to GPT-6 Sol medium', () => {
+  it('defaults managers to GPT-6 Astra low', () => {
     expect(resolveWorkspaceModelPolicy(undefined, 'manager-agent', 'manager')).toMatchObject({
-      model: 'gpt-6-sol',
-      reasoningEffort: 'medium',
+      model: 'gpt-6-astra',
+      reasoningEffort: 'low',
     });
   });
-  it('defaults unconfigured employees to GPT-6 Sol medium', () => {
+  it('defaults unconfigured employees to GPT-6 Astra low', () => {
     expect(resolveWorkspaceModelPolicy(undefined, 'employee-agent')).toEqual({
-      model: 'gpt-6-sol',
-      reasoningEffort: 'medium',
+      model: 'gpt-6-astra',
+      reasoningEffort: 'low',
     });
   });
 
