@@ -1392,9 +1392,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         'session_stopped',
         'Session stopped by user before completion.'
       );
-      const coldStoppedProviders = coldStopPersistedProviderInvocationsForSession(sessionId);
-      const coldStoppedResidentTrees = await coldStopResidentProviderProcessesForSession(sessionId);
-      const killed = killProcessBySessionId(sessionId, 'SIGTERM');
       const cancelledTools = agentManagementService.cancelActiveToolExecutions(
         sessionId,
         'Tool execution cancelled due to session stop'
@@ -1419,6 +1416,26 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           error
         );
       }
+
+      // Cancel tool work first so Codex can persist the cancellation output before
+      // termination. A stop still prevents new work immediately via the terminal state.
+      const activeProvider = getActiveProviderInvocations(true).find(
+        entry => entry.sessionId === sessionId
+      );
+      if (
+        resolvedAgentId &&
+        (activeProvider?.provider === 'codex' || activeProvider?.provider === 'aglit')
+      ) {
+        const { waitForCodexToolBoundary } =
+          await import('../services/provider/codex-tool-boundary');
+        await waitForCodexToolBoundary(
+          storageManager.getFullFilePath(['agents', resolvedAgentId, 'sessions', sessionId]),
+          2000
+        );
+      }
+      const coldStoppedProviders = coldStopPersistedProviderInvocationsForSession(sessionId);
+      const coldStoppedResidentTrees = await coldStopResidentProviderProcessesForSession(sessionId);
+      const killed = killProcessBySessionId(sessionId, 'SIGTERM');
 
       const waitForExitPromise = (async () => {
         try {

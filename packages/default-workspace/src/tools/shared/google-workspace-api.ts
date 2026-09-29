@@ -568,6 +568,22 @@ export const buildOauthRequiredResult = async (params: {
   details?: Record<string, unknown>;
 }): Promise<GoogleWorkspaceActionResult> => {
   const oauthLookup = await fetchGoogleOauthUrl(params.requiredScopes ?? [], params.preferredEmail);
+  if (!oauthLookup.authUrl) {
+    return {
+      success: false,
+      action: params.action,
+      appId: params.appId,
+      status: 503,
+      reason: 'google_oauth_service_unavailable',
+      needsUserAction: false,
+      error: params.message,
+      data: {
+        recovery:
+          'The local authorization service did not return an authorization URL. Repair the service route and retry; opening a generic Google sign-in page cannot grant this connector access.',
+        ...(params.details || {}),
+      },
+    };
+  }
 
   return {
     success: false,

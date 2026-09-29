@@ -643,7 +643,7 @@ describe('CodexAdapter prepareSession', () => {
       projectPath: '/tmp/project',
       env: { AGLIT_PROXY_DUMMY_TOKEN: 'test-proxy-token' },
     });
-    expect(config).toContain('do not spawn subagents');
+    expect(config).toContain('Delegate independent work through Aglit employees');
     expect(config).not.toContain('--compressed-tools');
   });
 
@@ -1418,7 +1418,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(configToml).toContain('max_threads = 1');
     expect(configToml).toContain('max_depth = 1');
     expect(configToml).not.toContain('interrupt_message = false');
-    expect(configToml).toContain('do not spawn subagents');
+    expect(configToml).toContain('Delegate independent work through Aglit employees');
     expect(configToml).not.toContain('fork_context');
     expect(configToml).not.toContain('[mcp_servers."default"]');
     expect(configToml).not.toContain('[mcp_servers."filesystem"]');

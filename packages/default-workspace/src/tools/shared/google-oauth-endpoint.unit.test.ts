@@ -16,3 +16,16 @@ describe('Google OAuth runtime routing', () => {
     expect(() => googleOauthBaseUrls({ SERVER_PORT: '99999' })).toThrow();
   });
 });
+
+it('routes OAuth to the main listener rather than the MCP listener in managed generations', () => {
+  expect(
+    googleOauthBaseUrls({
+      AGLIT_SDK_HTTP_BASE_URL: 'http://127.0.0.1:49118',
+      AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT: '49117',
+      SERVER_PORT: '55317',
+    })
+  ).toEqual(['http://127.0.0.1:49117']);
+  expect(
+    googleOauthBaseUrls({ AGLIT_SDK_HTTP_BASE_URL: 'http://127.0.0.1:49118', SERVER_PORT: '55317' })
+  ).toEqual(['http://127.0.0.1:55317']);
+});

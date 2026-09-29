@@ -712,9 +712,11 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
         tone={success ? 'success' : 'error'}
       />
 
-      {!shouldHideGenericText && genericSummary && (
-        <pre className={previewTextClassName}>{genericSummary}</pre>
-      )}
+      {!shouldHideGenericText &&
+        genericSummary &&
+        genericSummary.trim() !== structuredPreview?.messagePreview?.trim() && (
+          <pre className={previewTextClassName}>{genericSummary}</pre>
+        )}
 
       {genericPreviewImageSrc && !genericStructuredPreviewHasImage && (
         <div className={previewImageFrameClassName}>

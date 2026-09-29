@@ -1,5 +1,6 @@
 import {
   buildScopeMissingResult,
+  buildOauthRequiredResult,
   executeGoogleWorkspaceApiAction,
   resolveGoogleAccessToken,
   type GoogleWorkspaceMethodCatalog,
@@ -17,6 +18,22 @@ describe('google-workspace-api', () => {
 
   afterEach(() => {
     global.fetch = originalFetch;
+  });
+
+  it('does not send the user to a generic login when the OAuth service is unavailable', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 404 }) as typeof fetch;
+    const result = await buildOauthRequiredResult({
+      action: 'import_workbook',
+      appId: 'google_sheets',
+      message: 'OAuth service returned HTTP 404',
+    });
+    expect(result).toMatchObject({
+      success: false,
+      status: 503,
+      reason: 'google_oauth_service_unavailable',
+      needsUserAction: false,
+    });
+    expect(result.data?.oauthUrl).toBeUndefined();
   });
 
   it('selects the requested account from the live OAuth service', async () => {

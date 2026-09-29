@@ -209,7 +209,7 @@ const appendSchemaDescription = (schema: ExtendedJSONSchema, note: string): Exte
   return schema;
 };
 
-const sanitizeTopLevelFunctionSchema = (
+export const sanitizeTopLevelFunctionSchema = (
   schema?: ExtendedJSONSchema
 ): ExtendedJSONSchema & { type: 'object' } => {
   const normalized = ensureObjectSchema(schema);
@@ -241,11 +241,8 @@ const sanitizeTopLevelFunctionSchema = (
     }
   }
 
-  delete normalized.anyOf;
-  delete normalized.oneOf;
-  delete normalized.allOf;
-  delete normalized.enum;
-  delete normalized.not;
+  // Preserve conditional action contracts. Removing these leaves generic body objects
+  // visible to the model while execution still requires undisclosed nested fields.
 
   return normalized as ExtendedJSONSchema & { type: 'object' };
 };

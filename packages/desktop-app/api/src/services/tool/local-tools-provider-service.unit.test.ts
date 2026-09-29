@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -5,6 +6,7 @@ import * as path from 'path';
 import {
   LocalToolsProviderService,
   buildActionToolSearchPaths,
+  sanitizeTopLevelFunctionSchema,
 } from './local-tools-provider-service';
 
 describe('buildActionToolSearchPaths', () => {
@@ -99,5 +101,38 @@ describe('editable action tool startup preparation', () => {
     fs.writeFileSync(path.join(root, 'metadata.json'), '{}');
     service.prepareEditableActionToolsDistRoots(true);
     expect(service.syncActionToolsRootToEditableOverlay).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('custom tool conditional contracts', () => {
+  it('preserves nested action requirements for model-visible registration', () => {
+    const schema = {
+      type: 'object' as const,
+      properties: { body: { type: 'object' as const } },
+      oneOf: [
+        {
+          properties: {
+            action: { enum: ['build_evidence_workbook'] },
+            body: {
+              type: 'object',
+              required: ['rows'],
+              properties: {
+                rows: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    required: ['outcome'],
+                    properties: { outcome: { enum: ['observed', 'blocked'] } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    };
+    const actual = sanitizeTopLevelFunctionSchema(schema);
+    expect(actual.oneOf).toEqual(schema.oneOf);
+    expect(schema.oneOf).toHaveLength(1);
   });
 });

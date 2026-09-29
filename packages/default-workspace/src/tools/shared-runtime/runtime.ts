@@ -1183,6 +1183,9 @@ const applyAuthFailureHints = (
   toolId: string,
   tabId?: string
 ): void => {
+  // Infrastructure failures are not missing user consent. Never invent a login
+  // URL or ask the user to authenticate when the connector route is unavailable.
+  if (normalized.reason === 'google_oauth_service_unavailable') return;
   const sourceText = [
     toNonEmptyString(normalized.error),
     toNonEmptyString(normalized.response),
