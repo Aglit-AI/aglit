@@ -180,6 +180,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     inputRef.current?.addEventListener('blur', onInputBlur);
     document.addEventListener('click', onDocumentClick, true);
     window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('aglitMobileBridgeReady', onPageShow);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       retries.forEach(retry => window.clearTimeout(retry));
@@ -188,6 +189,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       inputRef.current?.removeEventListener('blur', onInputBlur);
       document.removeEventListener('click', onDocumentClick, true);
       window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('aglitMobileBridgeReady', onPageShow);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [autoFocus]);
@@ -195,7 +197,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   React.useEffect(() => {
     if (!autoFocus || typeof window === 'undefined') return;
     const root = document.documentElement;
-    if (!root.classList.contains('aglit-mobile-webview-embed')) return;
+    if (!root.classList.contains('aglit-mobile-webview-embed') && !('ReactNativeWebView' in window))
+      return;
     const viewport = window.visualViewport;
     if (!viewport) return;
     const updateKeyboardInset = () => {

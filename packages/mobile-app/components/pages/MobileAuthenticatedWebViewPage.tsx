@@ -238,7 +238,14 @@ export function MobileAuthenticatedWebViewPage({
         allowsLinkPreview={false}
         onMessage={handleMessage}
         onLoadStart={onLoadStart}
-        onLoadEnd={onLoadEnd}
+        onLoadEnd={event => {
+          // Android skips before-content injection after some authenticated redirects.
+          // Reapply the guarded bridge to the final document so it can report readiness.
+          if (Platform.OS === 'android') {
+            webViewRef.current?.injectJavaScript(`${bridgeScript}\n${safeAreaScript}`);
+          }
+          onLoadEnd?.(event);
+        }}
         onError={onError}
         onHttpError={onHttpError}
       />
