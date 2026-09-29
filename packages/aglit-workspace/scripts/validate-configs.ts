@@ -21,10 +21,14 @@ function run(): void {
     ['models'],
     'Aglit workspace runtime may configure models but must not orchestrate streams.'
   );
-  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.defaults?.model, 'gpt-6-sol');
-  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.ic?.reasoningEffort, 'medium');
-  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.model, 'gpt-6-sol');
-  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.reasoningEffort, 'high');
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.defaults?.model, 'gpt-6-astra');
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.ic?.reasoningEffort, 'low');
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.model, 'gpt-6-astra');
+  assert.equal(AGLIT_AGLIT_PACKAGE.runtime?.models?.roleDefaults?.manager?.reasoningEffort, 'low');
+  for (const employee of resources.agents) {
+    assert.equal(employee.providerSettings?.chatModel, 'gpt-6-astra', `${employee.id} model`);
+    assert.equal(employee.providerSettings?.reasoningEffort, 'low', `${employee.id} reasoning`);
+  }
   const employees = resources.agents.filter(
     candidate => !['aglit-mike-agent', 'aglit-milly-agent'].includes(candidate.id)
   );
