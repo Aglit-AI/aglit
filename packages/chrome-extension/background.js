@@ -3267,6 +3267,11 @@ async function ensureDebugger(tabId, deadlineAt) {
       await attachDebugger(tabId, budget(DEBUGGER_CONNECTION_TIMEOUT_MS));
       state.attachedTabIds.add(tabId);
       state.lastAttachedTabId = tabId;
+      // Wake the background renderer before enabling event domains. Runtime.enable
+      // can otherwise stall for seconds on a freshly attached hidden page.
+      await sendDebuggerCommand(tabId, 'Emulation.setFocusEmulationEnabled', {
+        enabled: true,
+      }, budget(DEBUGGER_COMMAND_TIMEOUT_MS));
       await sendDebuggerCommand(
         tabId,
         'Runtime.enable',
