@@ -140,3 +140,55 @@ describe('RemoteSessionService.createSessionForAuthenticatedDevice', () => {
     expect(reused.session?.sessionId).not.toBe(sessionId);
   });
 });
+
+
+describe('RemoteSessionService initialization', () => {
+  it('shares a pending storage load across concurrent startup requests and retries failure', async () => {
+    let reads = 0;
+    let release!: (value: unknown) => void;
+    let fail!: (reason: Error) => void;
+    const storage = {
+      get: () => {
+        reads++;
+        return new Promise((resolve, reject) => { release = resolve; fail = reject; });
+      },
+      put: async () => {},
+    };
+    const service = new RemoteSessionService(storage as any);
+    const first = service.getServerEncryptionPublicKey('missing');
+    const second = service.getServerEncryptionPublicKey('missing');
+    expect(reads).toBe(1);
+    fail(new Error('storage unavailable'));
+    const failures = await Promise.allSettled([first, second]);
+    expect(failures.map(result => result.status)).toEqual(['rejected', 'rejected']);
+    const retry = service.getServerEncryptionPublicKey('missing');
+    expect(reads).toBe(2);
+    release(null);
+    await expect(retry).resolves.toBeNull();
+    await expect(service.getServerEncryptionPublicKey('missing')).resolves.toBeNull();
+    expect(reads).toBe(2);
+  });
+
+  it('loads stored key material without eager derivation and serves the same encryption key on demand', async () => {
+    const storage = createMockStorageManager();
+    const original = new RemoteSessionService(storage as any);
+    const signing = generateKeyPairSync('ed25519');
+    const encryption = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const result = await original.createSessionForAuthenticatedDevice({
+      userEmail: 'developers@aglit.ai', deviceFingerprint: 'lazy-key-device',
+      deviceLabel: 'test', userAgent: 'jest', ipAddress: '127.0.0.1',
+      signingPublicKey: signing.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+      signingKeyAlgorithm: 'Ed25519',
+      encryptionPublicKey: encryption.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+      encryptionKeyAlgorithm: 'ECDH-P256',
+    });
+    const sessionId = result.session!.sessionId;
+    const expected = await original.getEncryptionContext(sessionId);
+    const restored = new RemoteSessionService(storage as any);
+    await expect(restored.getServerEncryptionPublicKey(sessionId)).resolves.toBe(result.serverEncryptionPublicKey);
+    expect((restored as any).encryptionKeyCache.size).toBe(0);
+    const actual = await restored.getEncryptionContext(sessionId);
+    expect(actual.key.equals(expected.key)).toBe(true);
+    expect((await restored.getEncryptionContext(sessionId)).key).toBe(actual.key);
+  });
+});

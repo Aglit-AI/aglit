@@ -194,6 +194,7 @@ export class RemoteSessionService {
   private sessions = new Map<string, StoredSession>();
   private challenges = new Map<string, StoredChallenge>();
   private initialized = false;
+  private initializationPromise: Promise<void> | null = null;
   private stateDirty = false;
   private summaryListeners = new Set<(summary: RemoteSessionSummary) => void>();
 
@@ -1955,66 +1956,29 @@ export class RemoteSessionService {
       return;
     }
 
+    // Concurrent startup requests must share one storage load. Otherwise every caller
+    // reloads the snapshot and repeats synchronous ECDH work on the event loop.
+    if (!this.initializationPromise) {
+      this.initializationPromise = this.initializeFromStorage().finally(() => {
+        this.initializationPromise = null;
+      });
+    }
+    await this.initializationPromise;
+  }
+
+  private async initializeFromStorage(): Promise<void> {
     const persisted = await this.storageManager.get<PersistedState>(STORAGE_DB, STORAGE_KEY);
     const snapshot = this.coercePersistedState(persisted);
-    if (snapshot.sessions.length > 0) {
-      for (const session of snapshot.sessions) {
-        this.sessions.set(session.sessionId, session);
-
-        // Pre-warm encryption key cache for active sessions with encryption material
-        // This prevents 'no_encryption_key' errors on first request after app restart
-        if (
-          session.status === 'active' &&
-          session.encryptionPublicKey &&
-          session.encryptionServerPrivateKey
-        ) {
-          try {
-            const derivedKey = this.deriveEncryptionKey(session);
-            this.encryptionKeyCache.set(session.sessionId, {
-              key: derivedKey,
-              expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS,
-            });
-          } catch (err) {
-            // Log but don't fail startup - key will be derived on first request
-            console.warn(
-              `[RemoteSessionService] Failed to pre-warm encryption cache for session ${session.sessionId}:`,
-              err
-            );
-          }
-        }
-      }
+    for (const session of snapshot.sessions) {
+      this.sessions.set(session.sessionId, session);
     }
 
-    // Load device-based encryption keys (primary for E2E crypto, not tied to sessionId).
-    // Pre-warm cache by deviceFingerprint so any gen can serve crypto for the device's current binding.
-    if (snapshot.deviceKeys && snapshot.deviceKeys.length > 0) {
-      for (const dk of snapshot.deviceKeys) {
-        this.deviceKeys.set(dk.deviceFingerprint, { ...dk });
-        if (dk.encryptionPublicKey && dk.encryptionServerPrivateKey) {
-          try {
-            const derivedKey = this.deriveFromDeviceMaterial(dk);
-            this.encryptionKeyCache.set(dk.deviceFingerprint, {
-              key: derivedKey,
-              expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS,
-            });
-            // also by sessionId if we can find a matching active session for this fp (compat)
-            for (const s of this.sessions.values()) {
-              if (s.deviceFingerprint === dk.deviceFingerprint && s.status === 'active') {
-                this.encryptionKeyCache.set(s.sessionId, {
-                  key: derivedKey,
-                  expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS,
-                });
-                break;
-              }
-            }
-          } catch (err) {
-            console.warn(
-              `[RemoteSessionService] Failed to pre-warm device encryption cache for fp ${dk.deviceFingerprint}:`,
-              err
-            );
-          }
-        }
-      }
+    // Load material without eagerly deriving keys for every historical device.
+    // getEncryptionContext derives and caches the requesting device's key on demand,
+    // after validating the session. This also avoids deriving each key twice
+    // through both its session and device entries during startup.
+    for (const material of snapshot.deviceKeys) {
+      this.deviceKeys.set(material.deviceFingerprint, { ...material });
     }
 
     if (snapshot.challenges.length > 0) {
@@ -2024,18 +1988,6 @@ export class RemoteSessionService {
     }
 
     this.initialized = true;
-
-    // Log encryption cache status
-    const cachedCount = this.encryptionKeyCache.size;
-    const activeCount = Array.from(this.sessions.values()).filter(
-      s => s.status === 'active'
-    ).length;
-    const deviceKeyCount = this.deviceKeys.size;
-    if (cachedCount > 0 || deviceKeyCount > 0) {
-      console.log(
-        `[RemoteSessionService] Pre-warmed encryption cache for ${cachedCount}/${activeCount} active sessions; deviceKeys=${deviceKeyCount}`
-      );
-    }
 
     // Perform a cleanup on initial load
     await this.cleanupExpiredEntries();
