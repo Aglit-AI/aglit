@@ -622,11 +622,19 @@ run_host_shell() {
 
 ensure_remote_host_disk_headroom() {
   local budget_script="$ROOT_DIR/scripts/deploy/managed-host-disk-budget.sh"
+  local delta_payload=""
+  if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" ]]; then
+    delta_payload="$SOURCE_APP"
+  fi
+  local delta_payload_kib=""
+  if [[ -n "$delta_payload" ]]; then
+    delta_payload_kib="$(du -sk "$delta_payload" | awk '{ print $1 }')"
+  fi
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
-    /bin/bash "$budget_script" "$DEPLOY_ROOT" "$GUEST_TARGET_COUNT"
+    /bin/bash "$budget_script" "$DEPLOY_ROOT" "$GUEST_TARGET_COUNT" "$delta_payload_kib"
   else
     ssh "${SSH_BASE_ARGS[@]}" "$TAILSCALE_HOST" \
-      "/bin/bash -s -- $(printf '%q' "$DEPLOY_ROOT") $(printf '%q' "$GUEST_TARGET_COUNT")" \
+      "/bin/bash -s -- $(printf '%q' "$DEPLOY_ROOT") $(printf '%q' "$GUEST_TARGET_COUNT") $(printf '%q' "$delta_payload_kib")" \
       < "$budget_script"
   fi
 }
