@@ -3,6 +3,7 @@ import { type FormEvent, useState } from 'react';
 import type { Provider } from '@aglit-ai/types';
 
 export type UnmanagedEmployeeSetupDraft = {
+  executionTarget: 'vm' | 'host-test';
   employeeDisplayName: string;
   ownerEmail: string;
   invitedEmails: string[];
@@ -16,6 +17,8 @@ export type UnmanagedEmployeeSetupDraft = {
 export type UnmanagedEmployeeSetupProps = {
   hardwareDisplayName: string;
   ownerEmail: string;
+  initialExecutionTarget?: UnmanagedEmployeeSetupDraft['executionTarget'];
+  hostTestAvailable?: boolean;
   providerOptions: { value: Provider; label: string; models?: string[] }[];
   onSubmit: (draft: UnmanagedEmployeeSetupDraft) => Promise<void>;
   onChooseSharedFolders?: () => Promise<string[]>;
@@ -25,11 +28,16 @@ export type UnmanagedEmployeeSetupProps = {
 export function UnmanagedEmployeeSetup({
   hardwareDisplayName,
   ownerEmail,
+  initialExecutionTarget = 'vm',
+  hostTestAvailable = false,
   providerOptions,
   onSubmit,
   onChooseSharedFolders,
   submitting = false,
 }: UnmanagedEmployeeSetupProps) {
+  const [executionTarget, setExecutionTarget] = useState<'vm' | 'host-test'>(
+    initialExecutionTarget
+  );
   const [employeeDisplayName, setEmployeeDisplayName] = useState('');
   const [invitedEmails, setInvitedEmails] = useState('');
   const [provider, setProvider] = useState<Provider>(providerOptions[0]?.value ?? 'aglit');
@@ -43,6 +51,10 @@ export function UnmanagedEmployeeSetup({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    if (executionTarget === 'host-test' && !hostTestAvailable) {
+      setError('Host test mode requires a verified local runtime with Anywhere Access off.');
+      return;
+    }
     const emails = invitedEmails
       .split(/[\s,;]+/)
       .map(email => email.trim())
@@ -53,6 +65,7 @@ export function UnmanagedEmployeeSetup({
     }
     try {
       await onSubmit({
+        executionTarget,
         employeeDisplayName: employeeDisplayName.trim(),
         ownerEmail,
         invitedEmails: [...new Set(emails.map(email => email.toLowerCase()))],
@@ -83,10 +96,75 @@ export function UnmanagedEmployeeSetup({
             </p>
           </div>
           <span className="rounded-full bg-neutral-100 px-3 py-1.5 text-xs font-medium text-neutral-700">
-            Local only · Anywhere Access off
+            {executionTarget === 'vm'
+              ? 'Local only · Anywhere Access off'
+              : 'Host settings unchanged'}
           </span>
         </header>
         <form onSubmit={handleSubmit} className="space-y-6">
+          <fieldset className="space-y-3">
+            <legend className="mb-3 font-semibold">Where should this employee run?</legend>
+            <label
+              className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition ${executionTarget === 'vm' ? 'border-black bg-neutral-50' : 'border-black/15 bg-white hover:border-black/35'}`}
+            >
+              <input
+                type="radio"
+                name="executionTarget"
+                value="vm"
+                checked={executionTarget === 'vm'}
+                onChange={() => setExecutionTarget('vm')}
+                className="mt-1 accent-black"
+              />
+              <span>
+                <span className="block text-sm font-semibold">
+                  Isolated guest VM{' '}
+                  <span className="font-normal text-neutral-500">(recommended)</span>
+                </span>
+                <span className="mt-1 block text-xs text-neutral-600">
+                  Run the employee in a separate local computer environment. This is the default;
+                  Anywhere Access stays off.
+                </span>
+              </span>
+            </label>
+            <label
+              className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition ${executionTarget === 'host-test' ? 'border-black bg-neutral-50' : 'border-black/15 bg-white hover:border-black/35'}`}
+            >
+              <input
+                type="radio"
+                name="executionTarget"
+                value="host-test"
+                checked={executionTarget === 'host-test'}
+                onChange={() => setExecutionTarget('host-test')}
+                className="mt-1 accent-black"
+              />
+              <span>
+                <span className="block text-sm font-semibold">
+                  Run on this Mac{' '}
+                  <span className="font-normal text-neutral-500">(test, not isolated)</span>
+                </span>
+                <span className="mt-1 block text-xs text-neutral-600">
+                  Use the existing host runtime for testing. It can access this Mac directly and
+                  does not provide guest isolation.
+                </span>
+              </span>
+            </label>
+            {executionTarget === 'host-test' && (
+              <p
+                role="status"
+                className="rounded-lg border border-black/20 bg-neutral-100 px-4 py-3 text-xs font-medium text-black"
+              >
+                Test mode is not isolated. Only choose this when you intend to run the agent on this
+                Mac; setup never falls back to it automatically. The host's existing Anywhere Access
+                setting is not changed.
+              </p>
+            )}
+            {executionTarget === 'host-test' && !hostTestAvailable && (
+              <p className="text-xs font-medium text-neutral-700">
+                Host test setup is unavailable until the host confirms its local runtime is ready
+                and Anywhere Access is off.
+              </p>
+            )}
+          </fieldset>
           <section className="grid gap-4 sm:grid-cols-2">
             <label className="block text-sm font-medium">
               Employee name
@@ -95,7 +173,7 @@ export function UnmanagedEmployeeSetup({
                 value={employeeDisplayName}
                 onChange={event => setEmployeeDisplayName(event.target.value)}
                 placeholder="e.g. Research assistant"
-                className="mt-2 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm"
+                className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm"
               />
             </label>
             <div className="text-sm font-medium">
@@ -126,7 +204,7 @@ export function UnmanagedEmployeeSetup({
                 onChange={event => setInvitedEmails(event.target.value)}
                 rows={2}
                 placeholder="person@example.com, teammate@example.com"
-                className="mt-2 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm"
+                className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm"
               />
             </label>
             <p className="text-xs text-neutral-600">
@@ -146,7 +224,7 @@ export function UnmanagedEmployeeSetup({
                     setProvider(event.target.value as Provider);
                     setModel('');
                   }}
-                  className="mt-2 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm"
+                  className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 bg-white px-3 py-2.5 text-sm"
                 >
                   {providerOptions.map(option => (
                     <option key={option.value} value={option.value}>
@@ -161,7 +239,7 @@ export function UnmanagedEmployeeSetup({
                   <select
                     value={model}
                     onChange={event => setModel(event.target.value)}
-                    className="mt-2 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm"
+                    className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 bg-white px-3 py-2.5 text-sm"
                   >
                     <option value="">Provider default</option>
                     {models.map(value => (
@@ -175,7 +253,7 @@ export function UnmanagedEmployeeSetup({
                     value={model}
                     onChange={event => setModel(event.target.value)}
                     placeholder="Provider default"
-                    className="mt-2 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm"
+                    className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm"
                   />
                 )}
               </label>
@@ -187,7 +265,7 @@ export function UnmanagedEmployeeSetup({
                 onChange={event => setSystemPrompt(event.target.value)}
                 rows={5}
                 placeholder="Describe what this employee should do…"
-                className="mt-2 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm"
+                className="mt-2 w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm"
               />
             </label>
             <label className="block text-sm font-medium">
@@ -197,7 +275,7 @@ export function UnmanagedEmployeeSetup({
                 multiple
                 accept=".md,.zip"
                 onChange={event => setSkillFiles(Array.from(event.target.files ?? []))}
-                className="mt-2 block w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm file:mr-3 file:border-0 file:bg-transparent file:font-medium"
+                className="mt-2 block w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm file:mr-3 file:border-0 file:bg-transparent file:font-medium"
               />
               <span className="mt-1 block text-xs font-normal text-neutral-500">
                 Choose skill files to import during local setup.
@@ -229,7 +307,7 @@ export function UnmanagedEmployeeSetup({
                         )
                       )
                   }
-                  className="rounded-lg border border-neutral-300 bg-white px-3 py-2.5 font-medium hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
+                  className="rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 bg-white px-3 py-2.5 font-medium hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
                 >
                   Choose folders
                 </button>
@@ -248,7 +326,11 @@ export function UnmanagedEmployeeSetup({
             </p>
             <button
               type="submit"
-              disabled={submitting || !providerOptions.length}
+              disabled={
+                submitting ||
+                !providerOptions.length ||
+                (executionTarget === 'host-test' && !hostTestAvailable)
+              }
               className="rounded-lg bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 disabled:opacity-50"
             >
               {submitting ? 'Setting up…' : 'Set up locally'}
