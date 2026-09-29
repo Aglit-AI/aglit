@@ -220,14 +220,6 @@ export class OpenTerminalTool {
         }
       }
 
-      // Scripts launched in this chat's terminal must retain the same tool/session scope.
-      // Keep these runtime-owned values ahead of profile-provided environment variables.
-      securityOptions.environmentVariables = {
-        ...securityOptions.environmentVariables,
-        AGLIT_AGENT_ID: context?.agentId ?? '',
-        AGLIT_SESSION_ID: sessionId,
-      };
-
       const windowId =
         securityOptions.windowId && typeof securityOptions.windowId === 'string'
           ? securityOptions.windowId.trim()

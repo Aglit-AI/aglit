@@ -851,12 +851,6 @@ Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"view
     }
     applySecuritySettings(securitySettings);
 
-    securityOptions.environmentVariables = {
-      ...securityOptions.environmentVariables,
-      AGLIT_AGENT_ID: agentId ?? '',
-      AGLIT_SESSION_ID: sessionId,
-    };
-
     return terminalService.getOrCreateSession(sessionId, securityOptions, agentId);
   }
 }
