@@ -242,6 +242,19 @@ describe('production tool preview capture', () => {
       expect(image).toBe(
         `/session-assets/agent/session/approval-notifications/approval-${state}-notification.png`
       );
+      const { data, info } = await sharp(
+        path.join(directory, `approval-notifications/approval-${state}-notification.png`)
+      )
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      let amberPixels = 0;
+      for (let y = 0; y < info.height; y++) {
+        for (let x = 0; x < 40; x++) {
+          const index = (y * info.width + x) * info.channels;
+          if (data[index] > 220 && data[index + 1] > 110 && data[index + 2] < 60) amberPixels++;
+        }
+      }
+      expect(amberPixels).toBeGreaterThan(300);
     }
   }, 25000);
 
@@ -282,6 +295,7 @@ describe('production tool preview capture', () => {
     try {
       const text = await page.locator('#tool-preview-capture').innerText();
       expect(text).toContain('share_sheet');
+      expect(text).not.toContain('Share this verification sheet?');
       expect(text).toContain('Spreadsheet Id');
       expect(text).toContain('test-sheet-id');
     } finally {

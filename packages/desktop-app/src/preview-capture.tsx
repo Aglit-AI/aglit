@@ -44,9 +44,6 @@ const queryClient = new QueryClient({
             className="w-[390px] bg-background p-3 text-foreground"
             data-preview-surface="notification"
           >
-            {input.approvalRequest ? (
-              <p className="mb-2 text-[11px] font-medium">{input.approvalRequest}</p>
-            ) : null}
             {input.sourceImage ? (
               <img
                 src={input.sourceImage}

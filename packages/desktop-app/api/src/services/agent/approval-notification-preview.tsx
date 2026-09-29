@@ -13,6 +13,13 @@ export type ToolPreviewCaptureInput = {
   approvalRequest?: string;
   sourceImage?: string;
 };
+const approvalAttentionFlag = Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="56" viewBox="0 0 40 56">' +
+    '<path d="M8 5v47" fill="none" stroke="#92400e" stroke-linecap="round" stroke-width="4"/>' +
+    '<path d="M10 7h27l-8 13 8 13H10z" fill="#f59e0b" stroke="#92400e" stroke-linejoin="round" stroke-width="2"/>' +
+    '</svg>'
+);
+
 let captureBrowser: Promise<import('playwright').Browser> | null = null;
 let captureIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -184,6 +191,7 @@ export async function captureToolPreviewImage(
       .screenshot({ path: outputPath, animations: 'disabled', timeout: 5000 });
     if (notificationImagePath) {
       try {
+        let flagTop = 14;
         // Keep the same rendered preview and colors in the notification. iOS
         // presents a square thumbnail, so pad the component screenshot without
         // inverting its colors or inventing another tool preview design.
@@ -203,6 +211,7 @@ export async function captureToolPreviewImage(
             .png()
             .toBuffer();
           const { width = 740, height = 740 } = await sharp(textPreview).metadata();
+          flagTop = Math.max(14, Math.floor((780 - height) / 2) + 8);
           await sharp({
             create: { width: 780, height: 780, channels: 3, background: '#fbfbfc' },
           })
@@ -215,6 +224,15 @@ export async function captureToolPreviewImage(
             ])
             .png()
             .toFile(notificationImagePath);
+        }
+        // A flag on the left draws attention to approvals without repeating the
+        // request or modifying the tool preview captured for the session.
+        if (input.approvalRequest != null) {
+          const flagged = await sharp(notificationImagePath)
+            .composite([{ input: approvalAttentionFlag, left: 0, top: flagTop }])
+            .png()
+            .toBuffer();
+          await fs.promises.writeFile(notificationImagePath, flagged);
         }
       } catch (error) {
         console.warn(
