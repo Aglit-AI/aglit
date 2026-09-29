@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
+  NativeModules,
   Platform,
   Text,
   View,
@@ -61,6 +62,23 @@ export function MobileAuthenticatedWebViewPage({
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
   const [nativeKeyboardVisible, setNativeKeyboardVisible] = useState(Keyboard.isVisible());
+  const handleMessage = (event: WebViewMessageEvent) => {
+    if (Platform.OS === 'android') {
+      try {
+        const message = JSON.parse(event.nativeEvent.data) as { type?: string };
+        if (message.type === 'mobileNewChatKeyboardRequest') {
+          webViewRef.current?.requestFocus();
+          (
+            NativeModules.MobileKeyboard as { showForFocusedWebView?: () => void } | undefined
+          )?.showForFocusedWebView?.();
+          return;
+        }
+      } catch {
+        // Other bridge messages are handled by the shared message handler.
+      }
+    }
+    onMessage(event);
+  };
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     const show = Keyboard.addListener('keyboardDidShow', () => setNativeKeyboardVisible(true));
@@ -218,7 +236,7 @@ export function MobileAuthenticatedWebViewPage({
         pullToRefreshEnabled={false}
         allowsBackForwardNavigationGestures
         allowsLinkPreview={false}
-        onMessage={onMessage}
+        onMessage={handleMessage}
         onLoadStart={onLoadStart}
         onLoadEnd={onLoadEnd}
         onError={onError}

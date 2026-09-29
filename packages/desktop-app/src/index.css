@@ -4458,6 +4458,14 @@ html.aglit-mobile-webview-embed
     padding: 12px 6.75rem 12px 12px !important;
   }
 
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-composer-dock
+    .aglit-new-chat-composer-input:empty {
+    height: 52px !important;
+    max-height: 52px !important;
+    overflow: hidden !important;
+  }
+
   html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions {
     position: absolute !important;
     right: 8px !important;

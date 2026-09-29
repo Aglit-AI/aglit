@@ -85,10 +85,21 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       root.classList.contains('aglit-mobile-webview-embed') || 'ReactNativeWebView' in window;
     const initialViewportHeight = Math.max(window.innerHeight, window.visualViewport?.height ?? 0);
     let refocusing = false;
+    let lastNativeKeyboardRequestAt = 0;
     const isKeyboardVisible = () =>
       root.dataset.aglitNewChatKeyboardVisible === 'true' ||
       initialViewportHeight - window.innerHeight > 160 ||
       initialViewportHeight - (window.visualViewport?.height ?? window.innerHeight) > 160;
+    const requestNativeKeyboard = () => {
+      if (root.dataset.aglitNativePlatform !== 'android' || isKeyboardVisible()) return;
+      if (Date.now() - lastNativeKeyboardRequestAt < 500) return;
+      const bridge = (
+        window as Window & { ReactNativeWebView?: { postMessage?: (message: string) => void } }
+      ).ReactNativeWebView;
+      if (!bridge?.postMessage) return;
+      lastNativeKeyboardRequestAt = Date.now();
+      bridge.postMessage(JSON.stringify({ type: 'mobileNewChatKeyboardRequest' }));
+    };
     const focusComposer = (retry = false) => {
       const input = inputRef.current;
       if (!input || document.visibilityState === 'hidden') return;
@@ -113,7 +124,10 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       )
         return;
       if (activeElement === input) {
-        if (!retry || isKeyboardVisible()) return;
+        if (!retry || isKeyboardVisible()) {
+          requestNativeKeyboard();
+          return;
+        }
         // A WebView can retain DOM focus after its native keyboard closes.
         // Blur first so a new focus request opens the keyboard again.
         refocusing = true;
@@ -121,6 +135,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         refocusing = false;
       }
       input.focus({ preventScroll: true });
+      requestNativeKeyboard();
     };
     focusComposer();
     if (!isMobileWebView()) return;

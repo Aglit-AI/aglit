@@ -235,8 +235,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     configuredApiPort = '';
   }
   const apiBaseUrl =
-    isLocalDevBuild &&
-    (!configuredApiBaseUrl || packagedRuntimePorts.has(configuredApiPort))
+    isLocalDevBuild && (!configuredApiBaseUrl || packagedRuntimePorts.has(configuredApiPort))
       ? `http://${loopbackHost}:${serverPort}`
       : configuredApiBaseUrl || `http://${loopbackHost}:${serverPort}`;
   // Shared data requires the signed worker boundary even when only Vite was launched.
@@ -528,6 +527,8 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       sourcemap: false, // Disable for faster builds
       minify: minifyBuild ? 'oxc' : false, // Minify production builds unless disabled for managed fast deploys
       target: 'esnext',
+      // Older Android System WebViews cannot parse minified Media Queries 4 range syntax.
+      cssTarget: 'chrome90',
       rolldownOptions: {
         // Multiple entry points for main app and overlay windows
         input: mainEntryOnly
