@@ -40,3 +40,30 @@ test('expired queued scripts do not activate or execute', async () => {
   assert.equal(result.ok, false);
   assert.equal(h.calls.length, 0);
 });
+test('a cold debugger activates the renderer before enabling runtime events', async () => {
+  const methods = [];
+  const context = vm.createContext({
+    DEBUGGER_CONNECTION_TIMEOUT_MS: 1000,
+    DEBUGGER_COMMAND_TIMEOUT_MS: 1000,
+    state: { attachedTabIds: new Set() },
+    debuggerConnectionPromises: new Map(),
+    debuggerDetachReasons: new Map(),
+    clearDebuggerDetachTimer() {},
+    withTabOperationLock: async (_, fn) => fn(),
+    attachDebugger: async () => {},
+    sendDebuggerCommand: async (_, method) => {
+      if (method === 'Runtime.enable')
+        assert.equal(methods[0], 'Emulation.setFocusEmulationEnabled');
+      methods.push(method);
+    },
+  });
+  const begin = source.indexOf('async function ensureDebugger(');
+  const finish = source.indexOf('\nasync function handleAttach(', begin);
+  vm.runInContext(source.slice(begin, finish), context);
+  await context.ensureDebugger(42);
+  assert.deepEqual(methods, [
+    'Emulation.setFocusEmulationEnabled',
+    'Runtime.enable',
+    'Network.enable',
+  ]);
+});
