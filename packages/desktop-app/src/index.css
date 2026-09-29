@@ -3272,18 +3272,12 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 .aglit-header-chat-panel [data-testid='recent-conversation-row'] {
   display: flex;
   width: 100%;
-  min-height: 0;
+  min-height: 80px;
   margin: 0;
-  padding: 6px 8px;
+  padding: 10px 12px;
   border-bottom: 0;
   border-radius: 8px;
   line-height: 1.25;
-}
-
-.aglit-header-chat-panel [data-testid='recent-conversation-row'] img {
-  max-height: 36px;
-  max-width: 36px;
-  object-fit: cover;
 }
 
 .aglit-header-chat-panel [data-testid='recent-conversation-row']:hover {
