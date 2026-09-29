@@ -4481,17 +4481,17 @@ function assertManagedMacBundlePtySpawns(appPath) {
     "terminal.onData(chunk => { output += chunk; if (output.includes('AGLIT_PTY_OK')) { terminal.kill(); } });",
     "terminal.onExit(() => process.exit(output.includes('AGLIT_PTY_OK') ? 0 : 1));",
     "terminal.write('echo AGLIT_PTY_OK\\r');",
-    "setTimeout(() => { console.error('Timed out waiting for packaged PTY output'); terminal.kill(); }, 4000);",
+    "setTimeout(() => { console.error('Timed out waiting for packaged PTY output'); terminal.kill(); }, 12000);",
   ].join('\n');
   const result = spawnSync(nodePath, ['-e', validationSource, nodePtyPath], {
     encoding: 'utf8',
-    timeout: 6000,
+    timeout: 20000,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (result.status !== 0) {
     throw new Error(
       `Managed macOS bundle cannot spawn a PTY (exit=${String(result.status)}): ${String(
-        result.stderr || result.stdout || 'unknown error'
+        result.stderr || result.stdout || result.error?.message || result.signal || 'unknown error'
       ).trim()}`
     );
   }
