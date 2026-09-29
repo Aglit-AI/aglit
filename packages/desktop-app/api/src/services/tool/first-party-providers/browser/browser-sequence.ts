@@ -2,6 +2,16 @@ import { createHash } from 'node:crypto';
 import type { CallToolResult, P1BrowserRunSequenceInput } from '@aglit-ai/types';
 
 export type SequenceStep = P1BrowserRunSequenceInput['steps'][number];
+// Internal read-only view of the schema-generated discriminated union. Public inputs remain strict.
+type UnionKeys<T> = T extends unknown ? keyof T : never;
+type UnionValue<T, K extends PropertyKey> = T extends unknown
+  ? K extends keyof T
+    ? T[K]
+    : never
+  : never;
+type StepView = { [K in UnionKeys<SequenceStep>]?: UnionValue<SequenceStep, K> } & {
+  action: SequenceStep['action'];
+};
 export type SequenceInput = Omit<P1BrowserRunSequenceInput, 'action'>;
 type Invoke = (args: Record<string, unknown>) => Promise<CallToolResult>;
 type RecordValue = Record<string, any>;
@@ -11,32 +21,17 @@ interface Scope {
   runs: Map<string, { hash: string; promise: Promise<CallToolResult> }>;
 }
 const scopes = new Map<string, Scope>();
-const actions = new Set([
-  'open_tab',
-  'get_state',
-  'fill',
-  'click',
-  'select',
-  'press_key',
-  'wait_for',
-  'screenshot',
-]);
-const keys = new Set([
-  'action',
-  'tab_id',
-  'tab_name',
-  'save_tab_as',
-  'url',
-  'selector',
-  'role',
-  'name',
-  'text',
-  'value',
-  'key',
-  'expect_text',
-  'expect_value',
-  'timeout_ms',
-]);
+const actionFields = {
+  open_tab: ['url', 'save_tab_as'],
+  get_state: [],
+  fill: ['role', 'name', 'text', 'expect_value', 'timeout_ms'],
+  click: ['selector', 'role', 'name', 'expect_text', 'timeout_ms'],
+  select: ['selector', 'role', 'name', 'value', 'expect_text', 'timeout_ms'],
+  press_key: ['key', 'expect_text', 'timeout_ms'],
+  screenshot: [],
+  wait_for_text: ['text', 'timeout_ms'],
+  wait_for_value: ['role', 'name', 'value', 'timeout_ms'],
+} satisfies Record<SequenceStep['action'], string[]>;
 function object(value: unknown): RecordValue {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as RecordValue) : {};
 }
@@ -55,10 +50,20 @@ export function validateBrowserSequence(input: SequenceInput): void {
     fail('sequence_id must be 1–80 letters, digits, underscores or hyphens');
   if (!Array.isArray(input.steps) || input.steps.length < 1 || input.steps.length > 24)
     fail('Provide 1–24 steps');
-  for (const step of input.steps) {
-    if (!step || typeof step !== 'object' || !actions.has(step.action))
+  for (const step of input.steps as StepView[]) {
+    if (
+      !step ||
+      typeof step !== 'object' ||
+      !Object.prototype.hasOwnProperty.call(actionFields, step.action)
+    )
       fail('Unsupported sequence action');
-    for (const key of Object.keys(step)) if (!keys.has(key)) fail(`Unknown sequence field: ${key}`);
+    const allowed = new Set<string>([
+      'action',
+      ...actionFields[step.action],
+      ...(step.action === 'open_tab' ? [] : ['tab_id', 'tab_name']),
+    ]);
+    for (const key of Object.keys(step))
+      if (!allowed.has(key)) fail(`Unknown sequence field for ${step.action}: ${key}`);
     if (step.tab_id !== undefined && (!Number.isSafeInteger(step.tab_id) || step.tab_id <= 0))
       fail('Invalid tab_id');
     if (step.tab_id !== undefined && step.tab_name) fail('Use tab_id or tab_name, not both');
@@ -67,7 +72,7 @@ export function validateBrowserSequence(input: SequenceInput): void {
         fail(`Invalid ${key}`);
     if (
       step.timeout_ms !== undefined &&
-      (!Number.isFinite(step.timeout_ms) || step.timeout_ms < 100 || step.timeout_ms > 15000)
+      (!Number.isInteger(step.timeout_ms) || step.timeout_ms < 100 || step.timeout_ms > 15000)
     )
       fail('timeout_ms must be 100–15000');
     for (const key of [
@@ -101,12 +106,13 @@ export function validateBrowserSequence(input: SequenceInput): void {
     if (step.action === 'select' && step.value === undefined) fail('select requires value');
     if (step.action === 'press_key' && !['Tab', 'Enter', 'Escape'].includes(step.key || ''))
       fail('Invalid key');
+    if (step.action === 'wait_for_text' && (typeof step.text !== 'string' || !step.text.length))
+      fail('wait_for_text requires non-empty text');
     if (
-      step.action === 'wait_for' &&
-      step.expect_text === undefined &&
-      step.expect_value === undefined
+      step.action === 'wait_for_value' &&
+      (!(step.role && step.name) || typeof step.value !== 'string')
     )
-      fail('wait_for requires an assertion');
+      fail('wait_for_value requires exact role/name and a string value (empty is allowed)');
     if (step.expect_value !== undefined && !(step.role && step.name))
       fail('expect_value requires exact role/name');
   }
@@ -152,7 +158,7 @@ async function execute(
   };
   const match = (
     state: RecordValue,
-    step: SequenceStep,
+    step: StepView,
     allowPending = false
   ): RecordValue | undefined => {
     const matches = (state.elements ?? []).filter(
@@ -169,7 +175,7 @@ async function execute(
     return matches[0];
   };
   for (let index = 0; index < input.steps.length; index++) {
-    const step = input.steps[index];
+    const step: StepView = input.steps[index];
     const stepStarted = Date.now();
     let tabId = step.tab_id ?? (step.tab_name ? scope.tabs.get(step.tab_name) : undefined);
     try {
@@ -177,7 +183,7 @@ async function execute(
         fail('Sequence time budget reached; inspect completed steps before continuing');
       if (step.action !== 'open_tab' && !tabId) fail(`Unknown tab_name: ${step.tab_name}`);
       let target: RecordValue = {};
-      if (step.role && step.name && step.action !== 'wait_for') {
+      if (step.role && step.name && step.action !== 'wait_for_value') {
         const deadline = Math.min(started + 90_000, Date.now() + (step.timeout_ms ?? 5000));
         for (;;) {
           finalState = await read(tabId!);
@@ -226,14 +232,18 @@ async function execute(
           fail('Open succeeded but no tab handle returned; inspect list_tabs before opening again');
         if (step.save_tab_as) scope.tabs.set(step.save_tab_as, tabId!);
       } else if (step.save_tab_as) scope.tabs.set(step.save_tab_as, tabId!);
-      const expectedValue = step.expect_value ?? (step.action === 'fill' ? step.text : undefined);
-      if (step.expect_text !== undefined || expectedValue !== undefined) {
+      const expectedText = step.action === 'wait_for_text' ? step.text : step.expect_text;
+      const expectedValue =
+        step.action === 'wait_for_value'
+          ? step.value
+          : (step.expect_value ?? (step.action === 'fill' ? step.text : undefined));
+      if (expectedText !== undefined || expectedValue !== undefined) {
         const deadline = Math.min(started + 90_000, Date.now() + (step.timeout_ms ?? 5000));
         for (;;) {
           finalState = await read(tabId!);
           const textOK =
-            step.expect_text === undefined ||
-            String(finalState.visibleText ?? '').includes(step.expect_text);
+            expectedText === undefined ||
+            String(finalState.visibleText ?? '').includes(expectedText);
           const valueOK =
             expectedValue === undefined || match(finalState, step, true)?.value === expectedValue;
           if (textOK && valueOK) break;
@@ -241,12 +251,11 @@ async function execute(
             fail(
               expectedValue !== undefined
                 ? `Expected field value ${JSON.stringify(expectedValue)}, observed ${JSON.stringify(match(finalState, step, true)?.value)}. No submission followed. If the page applies a known input mask, provide its observed formatted value as expect_value; the action was not repeated.`
-                : 'Assertion did not become true; action was not repeated'
+                : `Timed out waiting for visible text ${JSON.stringify(expectedText)}; latest state returned. No action was repeated.`
             );
           await new Promise(resolve => setTimeout(resolve, 200));
         }
-      } else if (step.action === 'get_state' || step.action === 'wait_for')
-        finalState = stateOf(lastResult);
+      } else if (step.action === 'get_state') finalState = stateOf(lastResult);
       outcomes.push({
         index,
         action: step.action,

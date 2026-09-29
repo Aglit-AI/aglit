@@ -6,86 +6,332 @@ $defs:
       the first failure stops the sequence. Reusing an identical sequence_id
       returns its earlier result without repeating side effects. Credentials
       must use sensitive_text separately. End lookup sequences with an assertion
-      and screenshot. Use fresh sequence IDs for fresh inputs.
+      and screenshot. Use fresh sequence IDs for fresh inputs. Use wait_for_text
+      with required text or wait_for_value with required role, name and value.
+      These poll conditions, not durations. The ambiguous wait_for action is not
+      supported. Click/fill/select already wait for target readiness; add
+      explicit waits only for resulting page conditions.
     properties:
       action:
         const: run_sequence
         type: string
       sequence_id:
         type: string
-        pattern: '^[a-zA-Z0-9_-]{1,80}$'
+        pattern: ^[a-zA-Z0-9_-]{1,80}$
       steps:
         type: array
         minItems: 1
         maxItems: 24
         items:
-          type: object
-          additionalProperties: false
-          required: [ action ]
-          properties:
-            action:
-              type: string
-              enum:
-                [
-                  open_tab,
-                  get_state,
-                  fill,
-                  click,
-                  select,
-                  press_key,
-                  wait_for,
-                  screenshot
-                ]
-            tab_id:
-              type: integer
-              minimum: 1
-            tab_name:
-              type: string
-              pattern: '^[a-zA-Z0-9_-]{1,64}$'
-            save_tab_as:
-              type: string
-              pattern: '^[a-zA-Z0-9_-]{1,64}$'
-            url:
-              type: string
-              maxLength: 4000
-            selector:
-              type: string
-              maxLength: 4000
-              description: Previously observed CSS selector for click/select. Prefer exact
-                role and name.
-            role:
-              type: string
-              maxLength: 4000
-            name:
-              type: string
-              maxLength: 4000
-              description: Exact accessible name from get_state. Ambiguous matches fail
-                instead of selecting the first.
-            text:
-              type: string
-              maxLength: 4000
-              description: Non-secret text for fill. Replaces the previous value.
-            value:
-              type: string
-              maxLength: 4000
-              description: Exact select option value from get_state.
-            key:
-              type: string
-              enum: [ Tab, Enter, Escape ]
-            expect_text:
-              type: string
-              maxLength: 4000
-              description: Required visible result substring; polls reads only and never
-                repeats the action.
-            expect_value:
-              type: string
-              maxLength: 4000
-              description: Required exact value for role/name target.
-            timeout_ms:
-              type: integer
-              minimum: 100
-              maximum: 15000
-    required: [ action, sequence_id, steps ]
+          oneOf:
+            - type: object
+              properties:
+                action:
+                  type: string
+                  const: open_tab
+                url:
+                  type: string
+                  maxLength: 4000
+                save_tab_as:
+                  type: string
+                  pattern: ^[a-zA-Z0-9_-]{1,64}$
+              required:
+                - action
+                - url
+              additionalProperties: false
+            - type: object
+              properties:
+                action:
+                  type: string
+                  const: get_state
+                tab_id: &a1
+                  type: integer
+                  minimum: 1
+                tab_name: &a2
+                  type: string
+                  pattern: ^[a-zA-Z0-9_-]{1,64}$
+              required:
+                - action
+              oneOf:
+                - required:
+                    - tab_id
+                - required:
+                    - tab_name
+              additionalProperties: false
+            - type: object
+              properties:
+                action:
+                  type: string
+                  const: fill
+                tab_id: *a1
+                tab_name: *a2
+                role:
+                  type: string
+                  maxLength: 4000
+                  minLength: 1
+                name:
+                  type: string
+                  maxLength: 4000
+                  description: Exact accessible name from get_state. Ambiguous matches fail
+                    instead of selecting the first.
+                  minLength: 1
+                text:
+                  type: string
+                  maxLength: 4000
+                  description: Non-secret text for fill. Replaces the previous value.
+                expect_value:
+                  type: string
+                  maxLength: 4000
+                  description: Required exact value for role/name target.
+                timeout_ms:
+                  type: integer
+                  minimum: 100
+                  maximum: 15000
+                  description: Maximum condition/target readiness wait, not a sleep duration.
+                    Defaults to 5000 ms; bounded to 100–15000 ms. Timeout stops
+                    the sequence and returns the latest page state. Never
+                    repeats prior input actions.
+                  default: 5000
+              required:
+                - action
+                - role
+                - name
+                - text
+              oneOf:
+                - required:
+                    - tab_id
+                - required:
+                    - tab_name
+              additionalProperties: false
+            - type: object
+              properties:
+                action:
+                  type: string
+                  const: click
+                tab_id: *a1
+                tab_name: *a2
+                selector:
+                  type: string
+                  maxLength: 4000
+                  description: Previously observed CSS selector for click/select. Prefer exact
+                    role and name.
+                role:
+                  type: string
+                  maxLength: 4000
+                  minLength: 1
+                name:
+                  type: string
+                  maxLength: 4000
+                  description: Exact accessible name from get_state. Ambiguous matches fail
+                    instead of selecting the first.
+                  minLength: 1
+                expect_text:
+                  type: string
+                  maxLength: 4000
+                  description: Required visible result substring; polls reads only and never
+                    repeats the action.
+                timeout_ms:
+                  type: integer
+                  minimum: 100
+                  maximum: 15000
+                  description: Maximum condition/target readiness wait, not a sleep duration.
+                    Defaults to 5000 ms; bounded to 100–15000 ms. Timeout stops
+                    the sequence and returns the latest page state. Never
+                    repeats prior input actions.
+                  default: 5000
+              required:
+                - action
+              oneOf:
+                - required:
+                    - tab_id
+                - required:
+                    - tab_name
+              additionalProperties: false
+            - type: object
+              properties:
+                action:
+                  type: string
+                  const: select
+                tab_id: *a1
+                tab_name: *a2
+                selector:
+                  type: string
+                  maxLength: 4000
+                  description: Previously observed CSS selector for click/select. Prefer exact
+                    role and name.
+                role:
+                  type: string
+                  maxLength: 4000
+                  minLength: 1
+                name:
+                  type: string
+                  maxLength: 4000
+                  description: Exact accessible name from get_state. Ambiguous matches fail
+                    instead of selecting the first.
+                  minLength: 1
+                value:
+                  type: string
+                  maxLength: 4000
+                  description: Exact select option value from get_state.
+                expect_text:
+                  type: string
+                  maxLength: 4000
+                  description: Required visible result substring; polls reads only and never
+                    repeats the action.
+                timeout_ms:
+                  type: integer
+                  minimum: 100
+                  maximum: 15000
+                  description: Maximum condition/target readiness wait, not a sleep duration.
+                    Defaults to 5000 ms; bounded to 100–15000 ms. Timeout stops
+                    the sequence and returns the latest page state. Never
+                    repeats prior input actions.
+                  default: 5000
+              required:
+                - action
+                - value
+              oneOf:
+                - required:
+                    - tab_id
+                - required:
+                    - tab_name
+              additionalProperties: false
+            - type: object
+              properties:
+                action:
+                  type: string
+                  const: press_key
+                tab_id: *a1
+                tab_name: *a2
+                key:
+                  type: string
+                  enum:
+                    - Tab
+                    - Enter
+                    - Escape
+                expect_text:
+                  type: string
+                  maxLength: 4000
+                  description: Required visible result substring; polls reads only and never
+                    repeats the action.
+                timeout_ms:
+                  type: integer
+                  minimum: 100
+                  maximum: 15000
+                  description: Maximum condition/target readiness wait, not a sleep duration.
+                    Defaults to 5000 ms; bounded to 100–15000 ms. Timeout stops
+                    the sequence and returns the latest page state. Never
+                    repeats prior input actions.
+                  default: 5000
+              required:
+                - action
+                - key
+              oneOf:
+                - required:
+                    - tab_id
+                - required:
+                    - tab_name
+              additionalProperties: false
+            - type: object
+              properties:
+                action:
+                  type: string
+                  const: screenshot
+                tab_id: *a1
+                tab_name: *a2
+              required:
+                - action
+              oneOf:
+                - required:
+                    - tab_id
+                - required:
+                    - tab_name
+              additionalProperties: false
+            - type: object
+              description: Read-only condition wait. Success returns current state; timeout
+                returns latest state and stops subsequent steps. No DOM
+                mutations or repeated submissions.
+              properties:
+                action:
+                  type: string
+                  const: wait_for_text
+                tab_id: *a1
+                tab_name: *a2
+                text:
+                  type: string
+                  maxLength: 4000
+                  description: Required, case-sensitive substring of visible page text. Polls
+                    get_state until present; does not sleep unconditionally or
+                    replay actions.
+                  minLength: 1
+                timeout_ms:
+                  type: integer
+                  minimum: 100
+                  maximum: 15000
+                  description: Maximum condition/target readiness wait, not a sleep duration.
+                    Defaults to 5000 ms; bounded to 100–15000 ms. Timeout stops
+                    the sequence and returns the latest page state. Never
+                    repeats prior input actions.
+                  default: 5000
+              required:
+                - action
+                - text
+              oneOf:
+                - required:
+                    - tab_id
+                - required:
+                    - tab_name
+              additionalProperties: false
+            - type: object
+              description: Read-only condition wait. Success returns current state; timeout
+                returns latest state and stops subsequent steps. No DOM
+                mutations or repeated submissions.
+              properties:
+                action:
+                  type: string
+                  const: wait_for_value
+                tab_id: *a1
+                tab_name: *a2
+                role:
+                  type: string
+                  maxLength: 4000
+                  minLength: 1
+                name:
+                  type: string
+                  maxLength: 4000
+                  description: Exact accessible name from get_state. Ambiguous matches fail
+                    instead of selecting the first.
+                  minLength: 1
+                value:
+                  type: string
+                  maxLength: 4000
+                  description: Required exact field value, including any observed input mask. An
+                    empty string is allowed. Requires one uniquely matching
+                    role/name control.
+                timeout_ms:
+                  type: integer
+                  minimum: 100
+                  maximum: 15000
+                  description: Maximum condition/target readiness wait, not a sleep duration.
+                    Defaults to 5000 ms; bounded to 100–15000 ms. Timeout stops
+                    the sequence and returns the latest page state. Never
+                    repeats prior input actions.
+                  default: 5000
+              required:
+                - action
+                - role
+                - name
+                - value
+              oneOf:
+                - required:
+                    - tab_id
+                - required:
+                    - tab_name
+              additionalProperties: false
+    required:
+      - action
+      - sequence_id
+      - steps
     additionalProperties: false
   P1BrowserRunSequenceOutput:
     type: object
@@ -110,11 +356,17 @@ $defs:
         properties:
           assetUri:
             type: string
-        required: [ assetUri ]
+        required:
+          - assetUri
       localScreenshotPath:
         type: string
         description: Exact path of the final screenshot for the native image reader.
       state:
         type: object
-    required: [ action, success, sequence_id, duration_ms, steps ]
+    required:
+      - action
+      - success
+      - sequence_id
+      - duration_ms
+      - steps
     additionalProperties: true

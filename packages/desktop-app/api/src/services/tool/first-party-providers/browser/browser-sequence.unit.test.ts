@@ -163,3 +163,113 @@ it('accepts an explicitly expected input mask and submits only after matching it
   expect(invoke.mock.calls.filter(([args]) => args.action === 'type_text')).toHaveLength(1);
   expect(invoke.mock.calls.some(([args]) => args.action === 'press_key')).toBe(true);
 });
+
+describe('explicit read-only browser waits', () => {
+  it.each([
+    { action: 'wait_for_text', tab_id: 1 },
+    { action: 'wait_for_text', tab_id: 1, text: '' },
+    { action: 'wait_for_value', tab_id: 1, role: 'textbox', name: 'License' },
+    { action: 'wait_for_text', tab_id: 1, text: 'Ready', value: 'extra' },
+    { action: 'wait_for', tab_id: 1, expect_text: 'Ready' },
+    { action: 'wait_for_text', tab_id: 1, text: 'Ready', timeout_ms: 100.5 },
+  ])('rejects invalid wait before any earlier side effect: %j', async step => {
+    const invoke = jest.fn(async () => ok());
+    await expect(
+      runBrowserSequence(
+        'invalid-waits',
+        {
+          sequence_id: 'invalid',
+          steps: [{ action: 'click', tab_id: 1, selector: '#submit' }, step as any],
+        },
+        invoke
+      )
+    ).rejects.toThrow();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+  it('polls delayed visible text using only reads and returns the matching state', async () => {
+    let reads = 0;
+    const invoke = jest.fn(async () =>
+      ok({ visibleText: ++reads < 3 ? 'Loading' : 'License found' })
+    );
+    const r = await runBrowserSequence(
+      'delayed-text',
+      {
+        sequence_id: 'text',
+        steps: [{ action: 'wait_for_text', tab_id: 1, text: 'License found', timeout_ms: 1000 }],
+      },
+      invoke
+    );
+    expect(r.isError).toBe(false);
+    expect(r.structuredContent).toMatchObject({ state: { visibleText: 'License found' } });
+    expect(invoke.mock.calls.length).toBe(3);
+    for (const [args] of invoke.mock.calls as unknown as [Record<string, unknown>][])
+      expect(args.action).toBe('get_state');
+  });
+  it('waits for exact masked values rather than a substring', async () => {
+    let reads = 0;
+    const invoke = jest.fn(async () =>
+      ok({
+        elements: [
+          { role: 'textbox', name: 'Permit', value: ++reads < 3 ? '027809023' : '027-809023' },
+        ],
+      })
+    );
+    const r = await runBrowserSequence(
+      'masked-wait',
+      {
+        sequence_id: 'value',
+        steps: [
+          {
+            action: 'wait_for_value',
+            tab_id: 1,
+            role: 'textbox',
+            name: 'Permit',
+            value: '027-809023',
+            timeout_ms: 1000,
+          },
+        ],
+      },
+      invoke
+    );
+    expect(r.isError).toBe(false);
+    expect(invoke).toHaveBeenCalledTimes(3);
+  });
+  it('allows waiting for an empty field value', async () => {
+    const invoke = jest.fn(async () =>
+      ok({ elements: [{ role: 'textbox', name: 'Permit', value: '' }] })
+    );
+    const r = await runBrowserSequence(
+      'empty-wait',
+      {
+        sequence_id: 'empty',
+        steps: [
+          { action: 'wait_for_value', tab_id: 1, role: 'textbox', name: 'Permit', value: '' },
+        ],
+      },
+      invoke
+    );
+    expect(r.isError).toBe(false);
+  });
+  it('returns latest state on timeout and does not execute the following submission', async () => {
+    const invoke = jest.fn(async (_args: Record<string, unknown>) =>
+      ok({ visibleText: 'Still loading' })
+    );
+    const r = await runBrowserSequence(
+      'wait-timeout',
+      {
+        sequence_id: 'timeout',
+        steps: [
+          { action: 'wait_for_text', tab_id: 1, text: 'Ready', timeout_ms: 100 },
+          { action: 'click', tab_id: 1, selector: '#submit' },
+        ],
+      },
+      invoke
+    );
+    expect(r.isError).toBe(true);
+    expect(r.structuredContent).toMatchObject({
+      state: { visibleText: 'Still loading' },
+      steps: [{ action: 'wait_for_text', error: expect.stringContaining('Timed out') }],
+    });
+    expect(invoke.mock.calls.every(([args]) => args.action === 'get_state')).toBe(true);
+  });
+});

@@ -296,3 +296,34 @@ describe('strict browser and desktop targets', () => {
     ).toBe(false);
   });
 });
+
+it('enforces action-specific browser wait schemas at the tool boundary', () => {
+  const check = (step: unknown) =>
+    validateGeneratedToolInput('p1_browser', {
+      action: 'run_sequence',
+      sequence_id: 'schema',
+      steps: [step],
+    }).ok;
+  expect(check({ action: 'wait_for_text', tab_id: 12, text: 'Ready' })).toBe(true);
+  expect(
+    check({
+      action: 'wait_for_value',
+      tab_name: 'portal',
+      role: 'textbox',
+      name: 'Permit',
+      value: '',
+    })
+  ).toBe(true);
+  for (const step of [
+    { action: 'wait_for_text', tab_id: 12 },
+    { action: 'wait_for_text', tab_id: 12, text: '' },
+    { action: 'wait_for_text', tab_id: 12, text: 'Ready', value: 'irrelevant' },
+    { action: 'wait_for_value', tab_id: 12, role: 'textbox', name: 'Permit' },
+    { action: 'wait_for_value', tab_id: 12, role: 'textbox', name: 'Permit', value: 12 },
+    { action: 'wait_for_text', tab_id: 12, text: 'Ready', timeout_ms: 100.5 },
+    { action: 'wait_for_text', tab_id: 12, tab_name: 'portal', text: 'Ready' },
+    { action: 'wait_for_text', text: 'Ready' },
+    { action: 'wait_for', tab_id: 12, expect_text: 'Ready' },
+  ])
+    expect(check(step)).toBe(false);
+});
