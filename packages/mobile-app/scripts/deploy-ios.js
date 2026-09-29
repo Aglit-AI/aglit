@@ -1197,6 +1197,77 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
         `Exported IPA APNs environment mismatch: plist=${plistEnvironment || 'missing'} entitlement=${entitlementEnvironment || 'missing'}`
       );
     }
+
+    const readPlistValue = (plistPath, key) => {
+      const result = spawnSync('plutil', ['-extract', key, 'raw', plistPath], {
+        encoding: 'utf8',
+      });
+      if (result.status !== 0) {
+        throw new Error(`Exported IPA is missing ${key} in ${path.basename(plistPath)}`);
+      }
+      return result.stdout.trim();
+    };
+    const readSignedEntitlements = (signedPath, signedResult) => {
+      const result =
+        signedResult ??
+        spawnSync('codesign', ['-d', '--entitlements', ':-', signedPath], {
+          encoding: 'utf8',
+        });
+      if (result.status !== 0 || !result.stdout?.trim()) {
+        throw new Error(`Exported IPA has no readable signature for ${path.basename(signedPath)}`);
+      }
+      const converted = spawnSync('plutil', ['-convert', 'json', '-o', '-', '-'], {
+        input: result.stdout,
+        encoding: 'utf8',
+      });
+      if (converted.status !== 0) {
+        throw new Error(`Exported IPA has invalid entitlements for ${path.basename(signedPath)}`);
+      }
+      return JSON.parse(converted.stdout);
+    };
+
+    // A valid APNs app can still deliver text-only pushes when its Notification
+    // Service extension is absent, mis-signed, or cannot read the app's keychain.
+    const extensionPath = path.join(appPath, 'PlugIns', 'NotificationService.appex');
+    const extensionInfoPath = path.join(extensionPath, 'Info.plist');
+    const extensionExecutable = path.join(extensionPath, 'NotificationService');
+    if (!fs.existsSync(extensionInfoPath) || !fs.existsSync(extensionExecutable)) {
+      throw new Error('Exported IPA is missing the Notification Service extension');
+    }
+    const appVersion = readPlistValue(infoPlistPath, 'CFBundleVersion');
+    const extensionVersion = readPlistValue(extensionInfoPath, 'CFBundleVersion');
+    const extensionPoint = readPlistValue(
+      extensionInfoPath,
+      'NSExtension.NSExtensionPointIdentifier'
+    );
+    const bundleId = process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
+    const extensionBundleId = readPlistValue(extensionInfoPath, 'CFBundleIdentifier');
+    if (
+      extensionVersion !== appVersion ||
+      extensionPoint !== 'com.apple.usernotifications.service' ||
+      extensionBundleId !== `${bundleId}.NotificationService`
+    ) {
+      throw new Error('Exported IPA Notification Service metadata does not match the app');
+    }
+    const appEntitlements = readSignedEntitlements(appPath, codeSignResult);
+    const extensionEntitlements = readSignedEntitlements(extensionPath);
+    const teamPrefix = String(appEntitlements['application-identifier'] || '').split('.')[0];
+    const appGroup = `group.${bundleId}`;
+    if (
+      !teamPrefix ||
+      extensionEntitlements['application-identifier'] !==
+        `${teamPrefix}.${bundleId}.NotificationService` ||
+      !extensionEntitlements['com.apple.security.application-groups']?.includes(appGroup) ||
+      !extensionEntitlements['keychain-access-groups']?.includes(`${teamPrefix}.${appGroup}`)
+    ) {
+      throw new Error('Exported IPA Notification Service cannot access the shared image key');
+    }
+    const verified = spawnSync('codesign', ['--verify', '--strict', extensionPath], {
+      encoding: 'utf8',
+    });
+    if (verified.status !== 0) {
+      throw new Error('Exported IPA Notification Service signature verification failed');
+    }
   } finally {
     fs.rmSync(inspectRoot, { recursive: true, force: true });
   }
@@ -3083,6 +3154,7 @@ module.exports = {
   bumpVersion,
   buildArchive,
   exportArchive,
+  assertExportedIpaApnsEnvironment,
   uploadToAppStore,
   buildHeavyDeployLeaseInvocation,
   loadEnvFile,
