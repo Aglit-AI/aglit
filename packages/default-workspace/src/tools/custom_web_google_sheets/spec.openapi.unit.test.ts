@@ -46,6 +46,9 @@ describe('custom_web_google_sheets spec', () => {
     expect(actionSchemas).toContain('"custom_web_google_sheets.share_sheet"');
     expect(actionSchemas).toContain('"allowFileDiscovery"');
     expect(actionSchemas).toContain('"custom_web_google_sheets.import_workbook"');
+    expect(actionSchemas).toContain('Creates a new private Sheet from .xlsx; returns its new URL');
+    expect(spec).toContain('"actionLabel": "Create Sheet from Workbook"');
+    expect(spec).toContain('Google Sheets API for scripted create, read, format, and batch updates');
   });
 
   it('requires explicit authorization before making an image anyone-readable', () => {
