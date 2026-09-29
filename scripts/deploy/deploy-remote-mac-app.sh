@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 usage() {
   cat <<'EOF'
