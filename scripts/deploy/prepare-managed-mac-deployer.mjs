@@ -125,7 +125,7 @@ try {
     }
   }
 
-  const pnpmArgs = ['--yes', 'pnpm@12.6.0'];
+  const pnpmArgs = ['exec', '--yes', '--package=pnpm@12.6.0', '--', 'pnpm'];
   if (requirePnpm12 && run('pnpm', ['--version']).stdout?.trim() !== '12.6.0') {
     throw new Error(
       'Managed Mac deploy requires pnpm 12.6.0 in PATH. Run bootstrap or launch deploy through npm exec --package=pnpm@12.6.0.'
@@ -133,14 +133,14 @@ try {
   }
   const listArgs = [...pnpmArgs, 'list', '--prod', '--json', '--depth', 'Infinity'];
   const listOptions = { cwd: desktopDir, timeout: 60_000, stdio: ['ignore', 'ignore', 'pipe'] };
-  if (run('npx', listArgs, listOptions).status !== 0) {
+  if (run('npm', listArgs, listOptions).status !== 0) {
     if (noInstall)
       throw new Error(
         'Workspace dependencies are incomplete. Run managed Mac bootstrap to install them.'
       );
     checked(
       'Install pinned workspace dependencies',
-      'npx',
+      'npm',
       [...pnpmArgs, 'install', '--frozen-lockfile'],
       {
         timeout: 900_000,
@@ -148,7 +148,7 @@ try {
         env: { ...process.env, CI: '1' },
       }
     );
-    checked('Verify installed workspace dependencies', 'npx', listArgs, listOptions);
+    checked('Verify installed workspace dependencies', 'npm', listArgs, listOptions);
   }
 
   console.log(`Managed Mac deployer ready: ${selected.map(device => device.deviceId).join(', ')}`);
