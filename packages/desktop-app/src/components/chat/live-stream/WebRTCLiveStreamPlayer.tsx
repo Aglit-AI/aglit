@@ -1458,16 +1458,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       : t('liveStream.visualWindow.connectingLiveStream');
   const statusOverlay = showStatusOverlay ? (
     <div className="relative z-10 flex items-center gap-2 rounded-md px-3 py-2 text-slate-300">
-      {webRtcBootstrapping || (waitingForDecodedVideo && !webRtcUnavailableMessage) ? (
-        <Loader2 className="h-8 w-8 animate-spin" />
-      ) : null}
-      <span className="text-xs">
-        {webRtcUnavailableMessage
-          ? webRtcUnavailableMessage
-          : webRtcBootstrapping || waitingForDecodedVideo
-            ? connectingStatusText
-            : 'Live stream unavailable.'}
-      </span>
+      {!webRtcUnavailableMessage ? <Loader2 className="h-8 w-8 animate-spin" /> : null}
+      <span className="text-xs">{webRtcUnavailableMessage || connectingStatusText}</span>
     </div>
   ) : null;
 
