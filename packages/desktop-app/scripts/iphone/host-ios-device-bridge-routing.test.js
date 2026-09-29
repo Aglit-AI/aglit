@@ -191,3 +191,27 @@ test('interactive control and screenshots are Appium-only', () => {
     /action === 'tap'|action === 'type'|action === 'swipe'|action === 'source'|action === 'pinch'/
   );
 });
+
+
+test('warm input skips developer image mounting while cold WDA startup mounts first', async () => {
+  const calls = [];
+  let backendOptions;
+  const context = vm.createContext({
+    AppiumIphoneBackend: class { constructor(options) { backendOptions = options; } },
+    WDA_TIMEOUT_MS: 30000,
+    hasPymobiledevice3: () => true,
+    mountDeveloperImage: async udid => { calls.push(`mount:${udid}`); },
+    runWdaAction: async udid => { calls.push(`start:${udid}`); return { ok: true }; },
+    executeAppiumInteractiveAction: async payload => { calls.push(payload.action); return { ok: true }; },
+  });
+  const setupStart = bridgeSource.indexOf('const appiumIphoneBackend = new AppiumIphoneBackend(');
+  const setupEnd = bridgeSource.indexOf('\nconst isLoopbackBind', setupStart);
+  vm.runInContext(bridgeSource.slice(setupStart, setupEnd), context);
+  const start = bridgeSource.indexOf('async function mobileActionUnlocked(payload)');
+  const end = bridgeSource.indexOf('\nasync function mobileAction(payload)', start);
+  const input = vm.runInContext(`${bridgeSource.slice(start, end)}; mobileActionUnlocked`, context);
+  await backendOptions.bootstrapWda('phone');
+  await input({ udid: 'phone', action: 'tap', x: 1, y: 2 });
+  await input({ udid: 'phone', action: 'tap', x: 3, y: 4 });
+  assert.deepEqual(calls, ['mount:phone', 'start:phone', 'tap', 'tap']);
+});
