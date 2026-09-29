@@ -23,6 +23,7 @@ export const CUSTOM_TOOL_ID = 'p1_custom';
 
 type Action = 'describe' | 'invoke' | 'get_schema';
 const DEFAULT_INVOKE_INLINE_LIMIT_BYTES = 12 * 1024;
+const MAX_INLINE_ACTION_SCHEMA_BYTES = 32 * 1024;
 
 const stripToolExecutionIdSuffix = (value: string): string =>
   value.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
@@ -337,7 +338,7 @@ export class CustomTool {
   name = 'p1_custom';
   displayName = 'Custom Tool';
   description =
-    'Discover and execute custom tools for websites and apps. action="describe" never requires tool approval for any agent. Use action="describe" with a query (e.g., "music", "suno.com") to find relevant tools, then action="invoke" to run them.';
+    'Discover and execute custom tools. Use describe to find tools, get_schema with tool_action for exact nested inputs, then invoke. Describe and get_schema need no approval.';
   categories = ['System'];
 
   inputSchema = {
@@ -351,6 +352,10 @@ export class CustomTool {
       x_aglit_tool_name: {
         type: 'string',
         description: 'Tool ID for invoke/get_schema actions',
+      },
+      tool_action: {
+        type: 'string',
+        description: 'Action whose exact nested schema to return with get_schema.',
       },
       payload: {
         type: 'object',
@@ -423,7 +428,7 @@ export class CustomTool {
       case 'invoke':
         return this.handleInvoke(normalizedArgs, context);
       case 'get_schema':
-        return this.handleGetSchema(normalizedArgs);
+        return this.handleGetSchema(normalizedArgs, context);
       default:
         return this.errorResult(`Unknown action: ${action}`);
     }
@@ -859,7 +864,10 @@ export class CustomTool {
   /**
    * Handle get_schema action - returns full schema for a specific tool
    */
-  private async handleGetSchema(args: Record<string, any>): Promise<CallToolResult> {
+  private async handleGetSchema(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const toolName = args.x_aglit_tool_name as string;
 
     if (!toolName) {
@@ -878,6 +886,51 @@ export class CustomTool {
             typeof u === 'string' ? u : (u as any).utterance || String(u)
           )
         : [];
+
+      const toolAction =
+        typeof args.tool_action === 'string' ? args.tool_action.trim() : '';
+      if (toolAction) {
+        const toolDirectory = this.localToolsProviderService.getActionToolDirectory(toolName);
+        const contractPath = toolDirectory
+          ? path.join(toolDirectory, 'action-schemas.generated.json')
+          : null;
+        if (!contractPath || !fs.existsSync(contractPath)) {
+          return this.errorResult(`No action contract found for ${toolName}`);
+        }
+        const contracts = JSON.parse(fs.readFileSync(contractPath, 'utf8')) as Record<string, any>;
+        const aliases = (tool.tool.inputSchema as Record<string, any> | undefined)?.properties
+          ?.action?.x_aglit_ai_action_aliases as Record<string, string> | undefined;
+        const canonicalAction = aliases?.[toolAction] || toolAction;
+        const exactSchema = contracts.inputSchemasByAction?.[canonicalAction];
+        if (!exactSchema || typeof exactSchema !== 'object') {
+          return this.errorResult(`No schema for ${toolName}/${toolAction}`);
+        }
+        const response: Record<string, unknown> = {
+          action: 'get_schema',
+          success: true,
+          toolId: tool.id,
+          toolAction,
+          canonicalAction,
+        };
+        const schemaJson = JSON.stringify(exactSchema);
+        if (Buffer.byteLength(schemaJson, 'utf8') <= MAX_INLINE_ACTION_SCHEMA_BYTES) {
+          response.inputSchema = exactSchema;
+        } else {
+          const responseDir = resolveSessionFullResponseDir(context);
+          if (!responseDir) {
+            return this.errorResult('A session is required to read this large action schema.');
+          }
+          await fs.promises.mkdir(responseDir, { recursive: true });
+          const schemaFile = path.join(
+            responseDir,
+            `${sanitizeToken(toolName)}.${sanitizeToken(toolAction)}.schema.json`
+          );
+          await fs.promises.writeFile(schemaFile, JSON.stringify(exactSchema, null, 2));
+          response.inputSchemaFile = schemaFile;
+          response.inputSchemaBytes = Buffer.byteLength(schemaJson, 'utf8');
+        }
+        return { content: [{ type: 'text', text: JSON.stringify(response) }], isError: false };
+      }
 
       return {
         content: [
