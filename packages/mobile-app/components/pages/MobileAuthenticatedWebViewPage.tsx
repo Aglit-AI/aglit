@@ -1,6 +1,13 @@
 import { type RefObject, useEffect, useState } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Text,
+  View,
+} from 'react-native';
 import WebView, { type WebViewProps } from 'react-native-webview';
 
 import { buildMobileWebViewInstanceKey } from '../../utils/mobileWebViewRuntimeRecovery';
@@ -13,6 +20,7 @@ type WebViewNavigationEvent = Parameters<NonNullable<WebViewProps['onLoadStart']
 
 type MobileAuthenticatedWebViewStyles = {
   mobileWebShellLoading: StyleProp<ViewStyle>;
+  mobileWebShellLoadingOverlay: StyleProp<ViewStyle>;
   mobileWebShellLoadingText: StyleProp<TextStyle>;
   mobileWebShellWebView: StyleProp<ViewStyle>;
   mobileWebShellDebugOverlay?: StyleProp<ViewStyle>;
@@ -22,6 +30,7 @@ type MobileAuthenticatedWebViewStyles = {
 type MobileAuthenticatedWebViewPageProps = {
   styles: MobileAuthenticatedWebViewStyles;
   source: WebViewSource | null;
+  ready: boolean;
   webViewRef: RefObject<WebView | null>;
   bridgeScript: string;
   reloadKey: number;
@@ -38,6 +47,7 @@ type MobileAuthenticatedWebViewPageProps = {
 export function MobileAuthenticatedWebViewPage({
   styles,
   source,
+  ready,
   webViewRef,
   bridgeScript,
   reloadKey,
@@ -79,7 +89,7 @@ export function MobileAuthenticatedWebViewPage({
     }
     html.aglit-mobile-webview-embed,
     html.aglit-mobile-webview-embed body {
-      background: #000 !important;
+      background: #f3f4f7 !important;
     }
     html.aglit-stream-fullscreen-active,
     body.aglit-stream-fullscreen-active,
@@ -209,6 +219,12 @@ export function MobileAuthenticatedWebViewPage({
         onError={onError}
         onHttpError={onHttpError}
       />
+      {!ready ? (
+        <View pointerEvents="none" style={styles.mobileWebShellLoadingOverlay}>
+          <ActivityIndicator color="#111827" />
+          <Text style={styles.mobileWebShellLoadingText}>{loadingLabel}</Text>
+        </View>
+      ) : null}
       {debugLabel ? (
         <View pointerEvents="none" style={styles.mobileWebShellDebugOverlay}>
           <Text style={styles.mobileWebShellDebugText}>{debugLabel}</Text>

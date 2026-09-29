@@ -1,11 +1,13 @@
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   AppState,
   type LayoutChangeEvent,
   StatusBar as NativeStatusBar,
   Platform,
   SafeAreaView,
   ScrollView,
+  Text,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -464,6 +466,15 @@ function AppContent(): React.JSX.Element {
     null
   );
   const [scopedChatTarget, setScopedChatTarget] = useState<ActiveChatTarget | null>(null);
+  const [launchScopedChatTarget, setLaunchScopedChatTarget] = useState<ActiveChatTarget | null>(
+    null
+  );
+  const [externalLaunchRevision, setExternalLaunchRevision] = useState(0);
+  const webViewSourceCacheRef = useRef<{
+    source: { uri: string; html?: string; baseUrl?: string; headers?: Record<string, string> };
+    reloadKey: number;
+    launchRevision: number;
+  } | null>(null);
   const scopedChatTargetRef = useRef<ActiveChatTarget | null>(null);
   const handledNotificationResponsesRef = useRef<Map<string, number>>(new Map());
   const coldRemoteSessionRepairKeyRef = useRef<string | null>(null);
@@ -540,6 +551,8 @@ function AppContent(): React.JSX.Element {
       setSelectedWorkspaceId(target.workspaceId);
       scopedChatTargetRef.current = target;
       setScopedChatTarget(target);
+      setLaunchScopedChatTarget(target);
+      setExternalLaunchRevision(value => value + 1);
       persistScopedMobileChatTarget(target);
       void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, target.deviceId).catch(
         () => {}
@@ -961,7 +974,7 @@ function AppContent(): React.JSX.Element {
           void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
           setRemoteSessionCookieResetKey(value => value + 1);
         }
-        if (options?.reloadWebView === true || switchedDevice) {
+        if (options?.reloadWebView === true) {
           setWebViewReloadKey(value => value + 1);
         }
         return;
@@ -1036,7 +1049,6 @@ function AppContent(): React.JSX.Element {
     remoteSessionByDeviceRef,
     persistRemoteSessionMap,
     applyRemoteSessionForDevice,
-    setWebViewReloadKey,
   });
 
   const inferredManagedWorkspace = useMemo(() => {
@@ -1105,16 +1117,75 @@ function AppContent(): React.JSX.Element {
     notificationChatTarget,
     scopedChatTarget,
   ]);
+  // Native WebView source is a launch request. In-WebView route changes update
+  // scopedChatTarget for bridge state, but must not navigate the WebView again.
+  const notificationLaunchRouteKey = notificationChatTarget
+    ? [
+        notificationChatTarget.deviceId,
+        notificationChatTarget.workspaceId,
+        notificationChatTarget.agentId,
+        notificationChatTarget.sessionId,
+        notificationChatTarget.mode,
+        notificationChatTarget.audit,
+        notificationChatTarget.loginToken,
+      ].join('|')
+    : null;
+  const scopedLaunchRouteKey = launchScopedChatTarget
+    ? [
+        launchScopedChatTarget.deviceId,
+        launchScopedChatTarget.workspaceId,
+        launchScopedChatTarget.agentId,
+        launchScopedChatTarget.sessionId,
+        launchScopedChatTarget.mode,
+        launchScopedChatTarget.audit,
+        launchScopedChatTarget.loginToken,
+      ].join('|')
+    : null;
   const mobileWebChatSource = useMemo(() => {
+    if (!hasSession) {
+      webViewSourceCacheRef.current = null;
+      return null;
+    }
+    const cachedSource = webViewSourceCacheRef.current;
     if (
-      !hasSession ||
+      cachedSource &&
+      cachedSource.reloadKey === webViewReloadKey &&
+      cachedSource.launchRevision === externalLaunchRevision
+    ) {
+      return cachedSource.source;
+    }
+    if (
       !initialLinkHydrationReady ||
       !mobileWebChatDeviceId ||
       isWaitingForManagedWorkspaceSelection
     ) {
-      return null;
+      return cachedSource?.source ?? null;
     }
-    const routeTarget = effectiveMobileWebChatTarget;
+    // External links may arrive before native selection catches up. Keep the
+    // existing WebView until the requested device and workspace are selected.
+    const pendingLaunchTarget = notificationChatTarget ?? launchScopedChatTarget;
+    if (
+      pendingLaunchTarget &&
+      !matchesNotificationChatScope(
+        pendingLaunchTarget,
+        mobileWebChatDeviceId,
+        effectiveMobileWebChatWorkspaceId
+      ) &&
+      (!cachedSource || cachedSource.launchRevision !== externalLaunchRevision)
+    ) {
+      return cachedSource?.source ?? null;
+    }
+    const routeTarget = matchesNotificationChatScope(
+      notificationChatTarget,
+      mobileWebChatDeviceId,
+      effectiveMobileWebChatWorkspaceId
+    )
+      ? notificationChatTarget
+      : launchScopedChatTarget?.deviceId?.trim() === mobileWebChatDeviceId &&
+          normalizeMobileWebWorkspaceId(launchScopedChatTarget.workspaceId) ===
+            effectiveMobileWebChatWorkspaceId
+        ? launchScopedChatTarget
+        : null;
     const uri = buildMobileRemoteChatUrl(routeTarget?.agentId ?? effectiveMobileWebRouteAgentId, {
       deviceId: mobileWebChatDeviceId,
       workspaceId: effectiveMobileWebChatWorkspaceId,
@@ -1134,26 +1205,30 @@ function AppContent(): React.JSX.Element {
           accessTokenExpiresAt: accessExpiryRef.current,
         })
       : null;
-    if (sessionSyncSource) {
-      return sessionSyncSource;
-    }
-    return {
+    const source = sessionSyncSource ?? {
       uri,
       headers: {
         ...buildAuthHeaders(),
         'X-Aglit-Mobile-Client': '1',
       },
     };
+    webViewSourceCacheRef.current = {
+      source,
+      reloadKey: webViewReloadKey,
+      launchRevision: externalLaunchRevision,
+    };
+    return source;
   }, [
-    accessTokenVersion,
     buildAuthHeaders,
+    externalLaunchRevision,
     effectiveMobileWebChatWorkspaceId,
     effectiveMobileWebRouteAgentId,
-    effectiveMobileWebChatTarget,
     hasSession,
     initialLinkHydrationReady,
     isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
+    notificationLaunchRouteKey,
+    scopedLaunchRouteKey,
     webViewReloadKey,
   ]);
   useEffect(() => {
@@ -1881,6 +1956,7 @@ function AppContent(): React.JSX.Element {
         }
       }
 
+      setExternalLaunchRevision(value => value + 1);
       setNotificationChatTarget({
         agentId: target.agentId,
         title: 'Session',
@@ -2039,7 +2115,7 @@ function AppContent(): React.JSX.Element {
               serverPublicKey: remoteSession.serverPublicKey,
             }
           : null;
-      applyRemoteSessionForDevice(route.deviceId, completeRemoteSession, { reloadWebView: true });
+      applyRemoteSessionForDevice(route.deviceId, completeRemoteSession, { reloadWebView: false });
       if (previousDeviceId !== route.deviceId) {
         coldRemoteSessionRepairKeyRef.current = null;
       }
@@ -2166,6 +2242,16 @@ function AppContent(): React.JSX.Element {
     );
   }, [effectiveMobileWebChatTarget, isMobileWebViewRenderReady, mobileWebViewReadySessionId]);
 
+  if (!remoteAuthBootstrapReady) {
+    return (
+      <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
+        <StatusBar style="dark" backgroundColor="#f3f4f7" />
+        <ActivityIndicator color="#111827" />
+        <Text style={styles.mobileWebShellLoadingText}>Opening Aglit</Text>
+      </View>
+    );
+  }
+
   if (shouldShowNativeLogin) {
     return (
       <View style={styles.safeArea}>
@@ -2194,7 +2280,7 @@ function AppContent(): React.JSX.Element {
 
   return (
     <LinearGradient
-      colors={['#000000', '#000000', '#000000']}
+      colors={['#f3f4f7', '#f3f4f7', '#f3f4f7']}
       locations={[0, 0.48, 1]}
       style={[styles.authenticatedSafeArea, styles.mobileWebShellDark]}
     >
@@ -2220,6 +2306,7 @@ function AppContent(): React.JSX.Element {
       <MobileAuthenticatedWebViewPage
         styles={styles}
         source={mobileWebChatSource}
+        ready={isMobileWebViewRenderReady}
         webViewRef={chatWebViewRef}
         bridgeScript={mobileWebBridgeScript}
         reloadKey={webViewReloadKey}
