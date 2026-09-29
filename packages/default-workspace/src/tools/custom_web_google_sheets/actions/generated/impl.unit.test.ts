@@ -13,6 +13,7 @@ jest.mock('../../../shared/google-workspace-api', () => ({
     data: {
       response: {
         spreadsheetId: 'sheet-1',
+        properties: { title: 'Tax evidence' },
         spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/sheet-1/edit',
       },
     },
@@ -47,6 +48,18 @@ it.each(['sheets.spreadsheets.create', 'sheets.spreadsheets.get'])(
     });
     expect(result.data?.openedVia).toBe('google_workspace_api');
     expect(result.url).toBe('https://docs.google.com/spreadsheets/d/sheet-1/edit');
+    expect(result.previewPayload).toMatchObject({
+      previewMode: 'message',
+      fields: expect.arrayContaining([
+        expect.objectContaining({ name: 'title', value: 'Tax evidence' }),
+        expect.objectContaining({
+          name: 'url',
+          type: 'link',
+          value: 'https://docs.google.com/spreadsheets/d/sheet-1/edit',
+        }),
+      ]),
+    });
+    expect(result.previewPayload.asset).toBeUndefined();
     expect(browserCall).not.toHaveBeenCalled();
   }
 );

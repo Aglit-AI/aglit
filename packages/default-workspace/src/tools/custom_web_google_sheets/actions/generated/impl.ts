@@ -96,13 +96,14 @@ const buildSheetPreviewPayload = (params: {
   url?: string;
   spreadsheetId?: string;
   screenshotPath?: string;
+  actionLabel?: 'Create Sheet' | 'Get Sheet';
 }): Record<string, unknown> => {
   const fields: Array<Record<string, unknown>> = [];
   fields.push({
     name: 'action',
     type: 'value',
     label: 'Action',
-    value: 'Create Sheet',
+    value: params.actionLabel ?? 'Create Sheet',
   });
   if (params.title) {
     fields.push({
@@ -131,7 +132,14 @@ const buildSheetPreviewPayload = (params: {
 
   const previewPayload: Record<string, unknown> = {
     previewMode: 'message',
-    text: params.title ? `Created sheet: ${params.title}` : 'Created sheet',
+    text:
+      params.actionLabel === 'Get Sheet'
+        ? params.title
+          ? `Sheet: ${params.title}`
+          : 'Sheet retrieved'
+        : params.title
+          ? `Created sheet: ${params.title}`
+          : 'Created sheet',
     fields,
   };
 
@@ -285,9 +293,26 @@ export const runToolAction = async (
   // browser tab for every read/write adds latency and can stall an otherwise successful call.
   const needsLiveView = context.input.openLiveView === true;
   if (!needsLiveView) {
+    const apiResponse = extractApiResponse(apiResult.data);
+    const resultTitle = toNonEmptyString(
+      apiResponse?.properties && isObjectRecord(apiResponse.properties)
+        ? apiResponse.properties.title
+        : undefined
+    );
+    const previewPayload =
+      context.action === SHEET_CREATE_ACTION || context.action === 'sheets.spreadsheets.get'
+        ? buildSheetPreviewPayload({
+            title: resultTitle,
+            url: viewUrl,
+            spreadsheetId: spreadsheetId || undefined,
+            actionLabel: context.action === SHEET_CREATE_ACTION ? 'Create Sheet' : 'Get Sheet',
+          })
+        : undefined;
     return buildSuccessResult(context, APP_ID, target, {
       ...(typeof apiResult.status === 'number' ? { status: apiResult.status } : {}),
       url: viewUrl,
+      ...(resultTitle ? { title: resultTitle } : {}),
+      ...(previewPayload ? { previewPayload } : {}),
       data: {
         openedVia: 'google_workspace_api',
         liveViewUrl: viewUrl,
@@ -377,8 +402,17 @@ export const runToolAction = async (
             url: resultUrl,
             spreadsheetId: spreadsheetId || undefined,
             screenshotPath: resultScreenshotPath,
+            actionLabel: 'Create Sheet',
           })
-        : undefined;
+        : context.action === 'sheets.spreadsheets.get'
+          ? buildSheetPreviewPayload({
+              title: resultTitle,
+              url: resultUrl,
+              spreadsheetId: spreadsheetId || undefined,
+              screenshotPath: resultScreenshotPath,
+              actionLabel: 'Get Sheet',
+            })
+          : undefined;
     return buildSuccessResult(context, APP_ID, target, {
       ...step.result,
       ...(resultScreenshotPath ? { screenshotPath: resultScreenshotPath } : {}),
