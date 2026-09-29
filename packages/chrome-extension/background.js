@@ -3012,12 +3012,12 @@ async function dispatchMouseClick(tabId, params) {
       mark('attachMs');
       const coords =
         x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
-      // Establish the native pointer target before pressing. Fresh background tabs
-      // can acknowledge a press without focusing the field when this is skipped.
-      await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-        type: 'mouseMoved', button: 'none', ...coords,
+      // Background tabs need an active renderer focus context for native input.
+      // This does not select a DOM element or synthesize page events.
+      await sendDebuggerCommand(tabId, 'Emulation.setFocusEmulationEnabled', {
+        enabled: true,
       }, remainingBudget());
-      mark('moveMs');
+      mark('focusMs');
       const pressBudget = remainingBudget();
       try {
         await sendDebuggerCommand(
