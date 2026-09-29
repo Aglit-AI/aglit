@@ -2556,6 +2556,71 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('shows an employee delegation wait after a progress acknowledgment', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Create a sheet',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Completed the sheet and attached proof.',
+          timestamp: new Date('2026-02-25T16:52:30.000Z'),
+          messageType: 'message',
+          metadata: { fromRespondToUserTool: true },
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'employee-wait',
+          toolName: 'p1_system',
+          toolId: 'p1_system',
+          arguments: {
+            action: 'wait',
+            tool_execution_id: 'employee-dispatch',
+            x_aglit_ai_tool_reason: 'Waiting for Iris to accept the delegated work',
+          },
+          timestamp: new Date('2026-02-25T16:52:31.000Z'),
+          metadata: { isExecuting: true },
+          toolExecutionContext: { status: 'executing' },
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const displayItems = filterThoughtCardsHiddenByLaterFinal(
+      collapseAssistantTimelineItems(buildTimelineItems(session as any))
+    );
+    const finalItem = displayItems.find(
+      item => item.data?.metadata?.fromRespondToUserTool === true
+    );
+    const latestActionItem = displayItems.find(item =>
+      item.data?.tools?.some((tool: any) => tool.id === 'employee-wait')
+    );
+
+    expect(finalItem).toBeDefined();
+    expect(latestActionItem).toBeDefined();
+    expect(latestActionItem).not.toBe(finalItem);
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('Completed the sheet and attached proof.');
+    expect(host.textContent).toContain('Waiting for Iris to accept the delegated work');
+
+    await cleanup();
+  });
+
   it('synthesizes a waiting respond_to_user reply before the persisted message hydrates', () => {
     const session = {
       id: 'session-waiting-reply',
