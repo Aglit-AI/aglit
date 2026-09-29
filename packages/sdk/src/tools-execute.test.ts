@@ -41,6 +41,7 @@ test('SDK tool calls inherit the chat session while explicit session scope wins'
       await executeTool({
         agentId: 'test-agent',
         request: {
+          method: 'tools/call',
           params: {
             name: 'p1_todo',
             arguments: { action: 'list', x_aglit_ai_tool_reason: 'Check session propagation' },

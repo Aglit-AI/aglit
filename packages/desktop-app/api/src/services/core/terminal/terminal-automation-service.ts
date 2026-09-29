@@ -1214,7 +1214,12 @@ export class TerminalService {
     if (!normalizedAgentId) {
       throw new Error('agentId is required when creating or retrieving a terminal session.');
     }
-    const { environmentVariables = {}, executionMode: requestedExecutionMode, profileId } = options;
+    const { executionMode: requestedExecutionMode, profileId } = options;
+    const environmentVariables = {
+      ...options.environmentVariables,
+      AGLIT_AGENT_ID: normalizedAgentId,
+      AGLIT_SESSION_ID: sessionId,
+    };
     const hasCommandRestrictions = this.hasCommandRestrictions(options.allowedCommands);
     const hasReadRestrictions = this.hasDirectoryRestrictions(options.allowedReadDirectories);
     const hasWriteRestrictions = this.hasDirectoryRestrictions(options.allowedWriteDirectories);
@@ -1245,7 +1250,7 @@ export class TerminalService {
         existingSession.displayName = options.displayName.trim();
       }
       if (existingSession.sessionId !== sessionId) {
-        existingSession.sessionId = sessionId;
+        throw new Error('This terminal belongs to another chat session. Open a new terminal.');
       }
 
       const incomingPrivacy = options.privacyMode;
@@ -1259,12 +1264,10 @@ export class TerminalService {
         existingSession.profileId = profileId;
       }
 
-      if (options.environmentVariables) {
-        existingSession.environmentVariables = {
-          ...existingSession.environmentVariables,
-          ...options.environmentVariables,
-        };
-      }
+      existingSession.environmentVariables = {
+        ...existingSession.environmentVariables,
+        ...environmentVariables,
+      };
 
       if (!existingSession.agentId) {
         existingSession.agentId = normalizedAgentId;
