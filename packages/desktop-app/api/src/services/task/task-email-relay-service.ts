@@ -2318,13 +2318,13 @@ export class TaskEmailRelayService {
               GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS * 2 ** (consecutive429Count - 1),
               GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS
             );
-            // Use Google's stated retry time when available. Otherwise use a short
-            // escalating cooldown across all queries and process restarts for this mailbox.
+            // Honor Google's retry deadline when supplied. Use exponential backoff
+            // only when the response has no usable deadline.
             const serverRetryAfterMs = error.retryAfterMs && error.retryAfterMs > now
               ? error.retryAfterMs
               : null;
             const retryAfterMs =
-              Math.max(serverRetryAfterMs ?? 0, now + backoffMs) +
+              (serverRetryAfterMs ?? now + backoffMs) +
               GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS;
             const rateLimit = { backoffUntil: retryAfterMs, consecutive429Count };
             this.gmailMailboxRateLimit.set(mailbox, rateLimit);

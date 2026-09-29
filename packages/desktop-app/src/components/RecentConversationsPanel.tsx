@@ -13,7 +13,6 @@ import {
 } from '@aglit-ai/types';
 import {
   AlertTriangle,
-  Bot,
   FlaskConical,
   GitBranch,
   Globe,
@@ -1387,40 +1386,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     return date.toLocaleDateString();
   };
 
-  const resolveToolExecutionCount = (
-    summary: P1ChatConversationSummary,
-    conversation?: SessionConversation
-  ): number => {
-    const liveVisibleCount = Array.isArray(conversation?.toolExecutions)
-      ? conversation.toolExecutions.filter((tool: ToolExecutionRecord) =>
-          isVisibleToolExecutionRecord(tool)
-        ).length
-      : 0;
-    if (liveVisibleCount > 0) {
-      return liveVisibleCount;
-    }
-
-    const rawSummaryCount = (summary as { toolExecutionCount?: unknown }).toolExecutionCount;
-    if (typeof rawSummaryCount === 'number' && Number.isFinite(rawSummaryCount)) {
-      return Math.max(0, Math.floor(rawSummaryCount));
-    }
-
-    const contextRecord =
-      summary.sessionContext && typeof summary.sessionContext === 'object'
-        ? (summary.sessionContext as Record<string, unknown>)
-        : null;
-    const rawContextCount = contextRecord?.totalToolCalls;
-    if (typeof rawContextCount === 'number' && Number.isFinite(rawContextCount)) {
-      return Math.max(0, Math.floor(rawContextCount));
-    }
-
-    return 0;
-  };
-
-  const formatToolExecutionCount = (count: number): string => {
-    return t('common.sessionHistory.toolCount', { count });
-  };
-
   const displaySummaries = React.useMemo(() => {
     const entries = new Map<
       string,
@@ -2263,8 +2228,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           {summary.hasPendingApproval &&
                           summary.sessionContext?.autoApproveTools === false ? (
                             <AlertTriangle size={13} className="text-amber-300" />
-                          ) : customTag === 'agent-test' ? (
-                            <Bot size={13} className="text-emerald-300" />
                           ) : customTag === 'tool-test' ? (
                             <FlaskConical size={13} className="text-sky-300" />
                           ) : customTag === 'delegation-child' ||
@@ -2497,8 +2460,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 taskLabelFromConversationTitle(matchingSummary?.title || result.title);
               const requesterEmail = taskPresentation?.requestedByEmail?.trim().toLowerCase() || '';
               const searchMetadata = [
-                taskLabel,
                 collapseDisplayText(matchingSummary?.agentName || result.agentName),
+                taskLabel,
                 requesterEmail,
                 formatRelativeTime(searchActivity),
               ].filter(Boolean);
@@ -2636,8 +2599,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   selectedConversationId === summary.id || isHighlightedConversation;
                 const isOpenInDock = dockChats.some(chat => chat.sessionId === summary.id);
                 const isUnread = isUnreadConversation(summary.id);
-                const toolExecutionCount = resolveToolExecutionCount(summary, sessionConversation);
-                const toolExecutionCountLabel = formatToolExecutionCount(toolExecutionCount);
                 const taskPresentation = taskPresentationBySessionId[summary.id];
                 const taskLabel =
                   taskPresentation?.ticketLabel?.trim() ||
@@ -2648,13 +2609,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   requesterEmailFromSession(summary.sessionContext) ||
                   '';
                 const rowMetadata = [
-                  taskLabel,
                   collapseDisplayText(summary.agentName),
+                  taskLabel,
                   requesterEmail,
                   formatRelativeTime(
                     getLastMessageActivityMs(summary, activeEntry, sessionConversation)
                   ),
-                  toolExecutionCountLabel,
                 ].filter(Boolean);
                 const conversationHref = disabled
                   ? undefined
@@ -2705,8 +2665,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               {resolveAgentInitials(summary.agentName, summary.agentId)}
                             </span>
                           </>
-                        ) : customTag === 'agent-test' ? (
-                          <Bot size={18} className="text-emerald-600" />
                         ) : customTag === 'tool-test' ? (
                           <FlaskConical size={18} className="text-sky-600" />
                         ) : (
@@ -2764,7 +2722,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               <div
                                 className={`flex min-w-0 items-center gap-1 text-xs text-neutral-600 ${previewParts.latestIsReasoning ? 'italic' : ''} ${isUnread ? 'font-semibold text-neutral-950' : ''}`}
                               >
-                                <Bot size={11} className="shrink-0 text-sky-300/90" />
                                 <span className="min-w-0 flex-1 truncate">
                                   {assistantPreviewText}
                                 </span>
