@@ -2029,7 +2029,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const projectRoot = findProjectRoot();
     const preferEditableRoots = this.shouldPreferEditableActionToolsRoots();
-    const editableDistPaths = this.prepareEditableActionToolsDistRoots();
+    const editableDistPaths = this.prepareEditableActionToolsDistRoots(preferEditableRoots);
     const sourcePaths: string[] = [];
 
     const distPaths = [
@@ -2225,16 +2225,24 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
   }
 
-  private prepareEditableActionToolsDistRoots(): string[] {
+  private prepareEditableActionToolsDistRoots(syncPackagedRoots: boolean): string[] {
     const rootsByPackage = this.getPackagedActionToolRootsByPackage();
     const editableRoots: string[] = [];
 
     for (const packageId of ACTION_TOOL_PACKAGE_IDS) {
+      const targetRoot = this.getEditableActionToolRoot(packageId);
+      // Packaged roots are already executable. Seeding an unused editable copy here
+      // blocks the API event loop for tens of seconds on Windows after each deploy.
+      if (!syncPackagedRoots) {
+        if (fs.existsSync(targetRoot) && this.hasLoadableActionToolMetadata(targetRoot)) {
+          editableRoots.push(targetRoot);
+        }
+        continue;
+      }
       const sourceRoot = Array.from(new Set(rootsByPackage[packageId])).find(
         rootPath => fs.existsSync(rootPath) && this.hasLoadableActionToolMetadata(rootPath)
       );
       if (!sourceRoot) continue;
-      const targetRoot = this.getEditableActionToolRoot(packageId);
       const syncedRoot = this.syncActionToolsRootToEditableOverlay(sourceRoot, targetRoot);
       if (
         syncedRoot &&
