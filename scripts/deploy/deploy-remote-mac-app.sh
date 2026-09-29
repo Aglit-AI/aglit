@@ -620,6 +620,19 @@ run_host_shell() {
   fi
 }
 
+ensure_remote_host_disk_headroom() {
+  local budget_script="$ROOT_DIR/scripts/deploy/managed-host-disk-budget.sh"
+  if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
+    /bin/bash "$budget_script" "$DEPLOY_ROOT" "$GUEST_TARGET_COUNT"
+  else
+    ssh "${SSH_BASE_ARGS[@]}" "$TAILSCALE_HOST" \
+      "/bin/bash -s -- $(printf '%q' "$DEPLOY_ROOT") $(printf '%q' "$GUEST_TARGET_COUNT")" \
+      < "$budget_script"
+  fi
+}
+
+ensure_remote_host_disk_headroom
+
 install_host_ios_bridge_for_guest_targets() {
   if [[ "$GUEST_IOS_DEVICE_TARGET_COUNT" == "0" ]]; then
     return 0
@@ -1240,6 +1253,7 @@ acquire_remote_lock
 trap 'cleanup_remote_host_stage; release_remote_lock' EXIT INT TERM ERR
 run_host_shell "rm -rf '$DEPLOY_ROOT/$deploy_id'" >/dev/null
 prune_remote_host_deploy_cache
+ensure_remote_host_disk_headroom
 
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   echo "Using source bundle directly on local managed host staging path."
@@ -1416,6 +1430,7 @@ else
   fi
 fi
 
+ensure_remote_host_disk_headroom
 install_host_ios_bridge_for_guest_targets
 
 ensure_host_google_chrome() {
@@ -3185,11 +3200,10 @@ tart_bin="$(resolve_tart_bin)" || {{
 }}
 
 softnet_ready() {{
-  local softnet_bin owner
+  local softnet_bin
   for softnet_bin in /usr/local/bin/softnet /opt/homebrew/bin/softnet "${{HOME}}/.local/bin/softnet" "$(command -v softnet 2>/dev/null || true)"; do
     [[ -n "$softnet_bin" && -x "$softnet_bin" ]] || continue
-    owner="$(/usr/bin/stat -f '%Su' "$softnet_bin" 2>/dev/null || true)"
-    if [[ "$owner" == "root" ]] || /usr/bin/sudo -n true >/dev/null 2>&1; then
+    if /usr/bin/sudo -n true >/dev/null 2>&1; then
       export PATH="$(dirname "$softnet_bin"):${{PATH}}"
       return 0
     fi
@@ -3244,11 +3258,7 @@ while true; do
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
   if (( ${{#tart_run_args[@]}} > 0 )); then
-  if (( ${{#tart_run_args[@]}} > 0 )); then
     "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-  else
-    "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-  fi
   else
     "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
@@ -8245,11 +8255,10 @@ tart_bin="$(resolve_tart_bin)" || {{
 }}
 
 softnet_ready() {{
-  local softnet_bin owner
+  local softnet_bin
   for softnet_bin in /usr/local/bin/softnet /opt/homebrew/bin/softnet "${{HOME}}/.local/bin/softnet" "$(command -v softnet 2>/dev/null || true)"; do
     [[ -n "$softnet_bin" && -x "$softnet_bin" ]] || continue
-    owner="$(/usr/bin/stat -f '%Su' "$softnet_bin" 2>/dev/null || true)"
-    if [[ "$owner" == "root" ]] || /usr/bin/sudo -n true >/dev/null 2>&1; then
+    if /usr/bin/sudo -n true >/dev/null 2>&1; then
       export PATH="$(dirname "$softnet_bin"):${{PATH}}"
       return 0
     fi
@@ -8304,11 +8313,7 @@ while true; do
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
   if (( ${{#tart_run_args[@]}} > 0 )); then
-  if (( ${{#tart_run_args[@]}} > 0 )); then
     "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-  else
-    "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-  fi
   else
     "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
