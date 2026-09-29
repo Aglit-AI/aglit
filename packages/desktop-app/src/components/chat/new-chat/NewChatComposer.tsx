@@ -100,8 +100,15 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     if (!viewport) return;
     const updateKeyboardInset = () => {
       const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-      root.style.setProperty('--aglit-new-chat-keyboard-inset', `${Math.round(inset)}px`);
-      root.dataset.aglitNewChatKeyboardVisible = inset > 96 ? 'true' : 'false';
+      const isComposerFocused =
+        inputRef.current === document.activeElement ||
+        Boolean(inputRef.current?.contains(document.activeElement));
+      const keyboardVisible = isComposerFocused && inset > Math.max(180, window.innerHeight * 0.24);
+      root.style.setProperty(
+        '--aglit-new-chat-keyboard-inset',
+        `${Math.round(keyboardVisible ? inset : 0)}px`
+      );
+      root.dataset.aglitNewChatKeyboardVisible = keyboardVisible ? 'true' : 'false';
     };
     updateKeyboardInset();
     viewport.addEventListener('resize', updateKeyboardInset);
