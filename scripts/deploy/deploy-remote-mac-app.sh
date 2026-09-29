@@ -2591,6 +2591,7 @@ app_support_name = sys.argv[1]
 device_id = sys.argv[2]
 device_name = sys.argv[3]
 require_two_factor = (sys.argv[4] if len(sys.argv) > 4 else '0').strip().lower() in {'1', 'true', 'yes'}
+is_demo_computer = (sys.argv[5] if len(sys.argv) > 5 else '0').strip().lower() in {'1', 'true', 'yes'}
 
 settings_dir = os.path.expanduser(os.path.join('~/Library/Application Support', app_support_name))
 settings_path = os.path.join(settings_dir, 'system-settings.json')
@@ -2619,6 +2620,8 @@ settings.pop('vmExecutionConfig', None)
 settings['remoteAccessDeviceName'] = device_name
 settings['enableAnywhereAccess'] = True
 settings['requireAnywhereAccessTwoFactor'] = require_two_factor
+if is_demo_computer:
+    settings['isDemoComputer'] = True
 settings['managedStartHidden'] = True
 settings['toolApprovalMode'] = 'intelligent'
 provider_settings = settings.get('providerSettings')
@@ -5767,11 +5770,11 @@ echo "Refreshed canonical managed app from promoted generation because superviso
         timeout=120,
     )
 
-def seed_remote_access_device(vm_name, device_id, device_name, require_two_factor):
+def seed_remote_access_device(vm_name, device_id, device_name, require_two_factor, is_demo_computer):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
     tart_python(
         vm_name,
-        [app_support_name, device_id, device_name, '1' if require_two_factor else '0'],
+        [app_support_name, device_id, device_name, '1' if require_two_factor else '0', '1' if is_demo_computer else '0'],
         system_settings_seed_script,
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
@@ -6635,7 +6638,7 @@ try:
             guest_lock_acquired = True
             active_guest_locks.add((vm_name, slug))
             verify_guest_model_gateway(vm_name)
-            seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
+            seed_remote_access_device(vm_name, device_id, device_name, require_two_factor, bool(guest.get('isDemoComputer')))
             if guest_target_app_exists(vm_name, target_app):
                 verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
             configure_guest_demo_model_provider(vm_name, guest)
@@ -7666,6 +7669,7 @@ app_support_name = sys.argv[1]
 device_id = sys.argv[2]
 device_name = sys.argv[3]
 require_two_factor = (sys.argv[4] if len(sys.argv) > 4 else '0').strip().lower() in {'1', 'true', 'yes'}
+is_demo_computer = (sys.argv[5] if len(sys.argv) > 5 else '0').strip().lower() in {'1', 'true', 'yes'}
 
 settings_dir = os.path.expanduser(os.path.join('~/Library/Application Support', app_support_name))
 settings_path = os.path.join(settings_dir, 'system-settings.json')
@@ -7694,6 +7698,8 @@ settings.pop('vmExecutionConfig', None)
 settings['remoteAccessDeviceName'] = device_name
 settings['enableAnywhereAccess'] = True
 settings['requireAnywhereAccessTwoFactor'] = require_two_factor
+if is_demo_computer:
+    settings['isDemoComputer'] = True
 settings['managedStartHidden'] = True
 settings['toolApprovalMode'] = 'intelligent'
 provider_settings = settings.get('providerSettings')
@@ -10889,11 +10895,11 @@ echo "Refreshed canonical managed app from promoted generation because superviso
         timeout=120,
     )
 
-def seed_remote_access_device(vm_name, device_id, device_name, require_two_factor):
+def seed_remote_access_device(vm_name, device_id, device_name, require_two_factor, is_demo_computer):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
     tart_python(
         vm_name,
-        [app_support_name, device_id, device_name, '1' if require_two_factor else '0'],
+        [app_support_name, device_id, device_name, '1' if require_two_factor else '0', '1' if is_demo_computer else '0'],
         system_settings_seed_script,
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
@@ -11753,7 +11759,7 @@ try:
             guest_lock_acquired = True
             active_guest_locks.add((vm_name, slug))
             verify_guest_model_gateway(vm_name)
-            seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
+            seed_remote_access_device(vm_name, device_id, device_name, require_two_factor, bool(guest.get('isDemoComputer')))
             if guest_target_app_exists(vm_name, target_app):
                 verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
             configure_guest_demo_model_provider(vm_name, guest)
