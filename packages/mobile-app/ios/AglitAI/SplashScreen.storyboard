@@ -33,7 +33,7 @@
     <resources>
         <image name="SplashScreenLogo" width="100" height="90.333335876464844"/>
         <namedColor name="SplashScreenBackground">
-            <color red="0.027450980392156862" green="0.074509803921568626" blue="0.14901960784313725" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+            <color red="0.9529411764705882" green="0.9568627450980393" blue="0.9686274509803922" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
         </namedColor>
     </resources>
 </document>
