@@ -91,11 +91,10 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       initialViewportHeight - window.innerHeight > 160 ||
       initialViewportHeight - (window.visualViewport?.height ?? window.innerHeight) > 160;
     const requestNativeKeyboard = () => {
-      if (
-        !['ios', 'android'].includes(root.dataset.aglitNativePlatform ?? '') ||
-        isKeyboardVisible()
-      )
-        return;
+      const platform =
+        root.dataset.aglitNativePlatform ||
+        (window as Window & { __AGLIT_MOBILE_PLATFORM__?: string }).__AGLIT_MOBILE_PLATFORM__;
+      if (!['ios', 'android'].includes(platform ?? '') || isKeyboardVisible()) return;
       if (Date.now() - lastNativeKeyboardRequestAt < 500) return;
       const bridge = (
         window as Window & { ReactNativeWebView?: { postMessage?: (message: string) => void } }
