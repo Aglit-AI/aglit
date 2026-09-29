@@ -37,10 +37,7 @@ import MarkdownRenderer, {
 } from '../../MarkdownRenderer';
 import { ExpandableSecureImage, ExpandableSecureVideo } from '../../shared/ExpandableSecureMedia';
 import { SecureAudio, SecureImage } from '../../shared/SecureMedia';
-import {
-  FormattedToolRequestAndResponse,
-  hasFormattedView,
-} from '../FormattedToolRequestAndResponse';
+import { hasFormattedView } from '../FormattedToolRequestAndResponse';
 import { stripPastedTags } from '../PastedContentInput';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from '../shared/ToolExecutionPill';
@@ -51,13 +48,11 @@ import {
   isSystemExecuteToolsTool,
 } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
-import {
-  TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS,
-  TimelineToolPreviewProvider,
-} from '../tool-previews/TimelineToolPreviewContext';
+import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS } from '../tool-previews/TimelineToolPreviewContext';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { isTaskAssignment } from '../tools/response/system/TaskAssignmentPreview';
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
+import { TimelineToolTransition } from './TimelineToolTransition';
 import { isWaitPreviewExecution } from './WaitPreviewBadge';
 import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
 import { getChatCardKind, isAgentOutputCard } from './chatCardModel';
@@ -1493,14 +1488,10 @@ export const MessageItem = memo(function MessageItem({
                     data-timeline-tool-preview-card
                     className={`relative mt-3 w-full max-w-[56rem] overflow-hidden text-neutral-900 ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
                   >
-                    <TimelineToolPreviewProvider>
-                      <FormattedToolRequestAndResponse
-                        execution={formattedPreviewTool}
-                        showRequest={true}
-                        showResponse={true}
-                        sessionId={session.id}
-                      />
-                    </TimelineToolPreviewProvider>
+                    <TimelineToolTransition
+                      execution={formattedPreviewTool}
+                      sessionId={session.id}
+                    />
                   </div>
                 ) : null}
               </>

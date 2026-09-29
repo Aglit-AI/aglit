@@ -4529,3 +4529,53 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
   ) {
   background: #f3f4f7 !important;
 }
+
+/* Timeline motion never hides the live preview while the next tool is prepared. */
+.timeline-tool-transition {
+  position: relative;
+  overflow: hidden;
+}
+.timeline-tool-outgoing {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: timeline-tool-out 180ms ease-out both;
+}
+.timeline-tool-incoming {
+  animation: timeline-tool-in 180ms ease-out both;
+}
+.timeline-preview-response-enter {
+  animation: timeline-response-in 140ms ease-out;
+}
+@keyframes timeline-tool-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes timeline-tool-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes timeline-response-in {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .timeline-tool-outgoing {
+    display: none;
+  }
+  .timeline-tool-incoming,
+  .timeline-preview-response-enter {
+    animation: none;
+  }
+}

@@ -87,6 +87,7 @@ import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
 import { isTimelineAtBottom } from './timelineScrollPosition';
 import { fingerprintToolRecord } from './toolTimelineFingerprint';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
+import { useTimelineEntryMotion } from './useTimelineEntryMotion';
 
 const resolveSystemAction = (
   args?: Record<string, unknown> | null,
@@ -3812,6 +3813,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     };
   }, []);
 
+  useTimelineEntryMotion(
+    timelineContentRef,
+    session.id,
+    displayItems.map((item, index) => buildTimelineItemKey(session.id, item, index))
+  );
+
   const renderedItems = useMemo(() => {
     if (shouldVirtualizeTimeline) {
       return [];
@@ -3820,7 +3827,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       const key = buildTimelineItemKey(session.id, item, index);
 
       return (
-        <div key={key} className="pb-2 last:pb-0">
+        <div key={key} data-timeline-entry-key={key} className="pb-2 last:pb-0">
           {renderTimelineItem(item, index)}
         </div>
       );
@@ -4245,6 +4252,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                     <div
                       ref={rowVirtualizer.measureElement}
                       data-index={virtualItem.index}
+                      data-timeline-entry-key={key}
                       className={virtualItem.index === displayItems.length - 1 ? '' : 'pb-2'}
                     >
                       {renderTimelineItem(item, virtualItem.index)}
