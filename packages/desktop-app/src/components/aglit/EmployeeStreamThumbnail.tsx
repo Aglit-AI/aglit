@@ -1,4 +1,5 @@
 import { SecureImage } from '@/components/shared/SecureMedia';
+import { useDocumentVisibility } from '@/hooks/useDocumentVisibility';
 
 import { MonitorSmartphone } from 'lucide-react';
 
@@ -109,5 +110,54 @@ export function EmployeeStreamThumbnail({
         <PlatformFallback platform={platform} />
       )}
     </span>
+  );
+}
+
+export function resolveEmployeeDesktopPreview(
+  device: RemoteHeaderDeviceOption,
+  selectedWorkspaceId?: string | null
+): { workspaceId: string; src: string | null } {
+  const workspaceId =
+    device.managedWorkspaces?.find(workspace => workspace.workspaceId === selectedWorkspaceId)
+      ?.workspaceId ||
+    device.managedWorkspaces?.find(workspace => workspace.workspaceId)?.workspaceId ||
+    selectedWorkspaceId ||
+    '';
+  const rawPreview = device.lastDesktopFrameUrl?.trim();
+  return {
+    workspaceId,
+    src:
+      workspaceId && rawPreview
+        ? appendDevicePreviewVersionParam(
+            normalizeDevicePreviewSrc(rawPreview, { deviceId: device.deviceId, workspaceId }),
+            device.lastDesktopFrameUpdatedAt
+          )
+        : null,
+  };
+}
+
+/** Warm the same authenticated, versioned image cache used by the recent-chat rows. */
+export function EmployeeDesktopPreviewPrefetch({
+  devices,
+  workspaceId,
+}: {
+  devices: readonly RemoteHeaderDeviceOption[];
+  workspaceId?: string | null;
+}) {
+  const visible = useDocumentVisibility();
+  if (!visible) return null;
+  const sources = Array.from(
+    new Set(
+      devices
+        .map(device => resolveEmployeeDesktopPreview(device, workspaceId).src)
+        .filter((src): src is string => Boolean(src))
+    )
+  ).slice(0, 8);
+  return (
+    <div hidden aria-hidden="true">
+      {sources.map(src => (
+        <SecureImage key={src} src={src} alt="" />
+      ))}
+    </div>
   );
 }
