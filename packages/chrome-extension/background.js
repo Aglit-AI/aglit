@@ -3012,9 +3012,12 @@ async function dispatchMouseClick(tabId, params) {
       mark('attachMs');
       const coords =
         x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
-      // Native press/release carry viewport coordinates and establish the click location.
-      // A preceding mouseMoved can wait for a throttled background compositor (~5s)
-      // despite dispatching no click. Keep explicit hover as its own action.
+      // Establish the native pointer target before pressing. Fresh background tabs
+      // can acknowledge a press without focusing the field when this is skipped.
+      await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
+        type: 'mouseMoved', button: 'none', ...coords,
+      }, remainingBudget());
+      mark('moveMs');
       const pressBudget = remainingBudget();
       try {
         await sendDebuggerCommand(
