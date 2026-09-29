@@ -1,6 +1,9 @@
 /// <reference types="jest" />
 
 import { CustomTool } from './custom-tool';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 describe('CustomTool describe ranking', () => {
   const mockMetricsService = {
@@ -142,6 +145,61 @@ describe('CustomTool describe ranking', () => {
     const ids = payload.tools.map((t: any) => t.id);
 
     expect(ids[0]).toBe('custom_web_meshy_ai');
+  });
+
+  it('returns the exact nested contract for a selected custom action', async () => {
+    const toolDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-action-schema-'));
+    try {
+      const inputSchema = {
+        type: 'object',
+        required: ['action', 'body'],
+        properties: {
+          action: { const: 'custom_web_google_sheets.import_workbook' },
+          body: {
+            type: 'object',
+            required: ['filePath'],
+            properties: { filePath: { type: 'string' } },
+          },
+        },
+      };
+      fs.writeFileSync(
+        path.join(toolDirectory, 'action-schemas.generated.json'),
+        JSON.stringify({
+          inputSchemasByAction: { 'custom_web_google_sheets.import_workbook': inputSchema },
+        })
+      );
+      const provider = {
+        getCustomTool: jest.fn().mockResolvedValue({
+          id: 'custom_web_google_sheets',
+          tool: {
+            name: 'Google Sheets',
+            inputSchema: {
+              properties: {
+                action: {
+                  x_aglit_ai_action_aliases: {
+                    import_workbook: 'custom_web_google_sheets.import_workbook',
+                  },
+                },
+              },
+            },
+          },
+        }),
+        getActionToolDirectory: jest.fn().mockReturnValue(toolDirectory),
+      };
+      const tool = new CustomTool(provider as any, mockMetricsService as any);
+      const result = await tool.execute({
+        action: 'get_schema',
+        x_aglit_tool_name: 'custom_web_google_sheets',
+        tool_action: 'import_workbook',
+      });
+      expect(parseFirstResult(result)).toMatchObject({
+        success: true,
+        canonicalAction: 'custom_web_google_sheets.import_workbook',
+        inputSchema,
+      });
+    } finally {
+      fs.rmSync(toolDirectory, { recursive: true, force: true });
+    }
   });
 
   it('normalizes shorthand invoke action for custom tools', async () => {
