@@ -1378,6 +1378,67 @@ describe('PushNotificationService todo completed notifications', () => {
     expect(sendToUser).toHaveBeenCalledTimes(2);
   });
 
+  it('labels agent coordination as sender to recipient and opens the recipient chat', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-agent-message-'));
+    const service = new PushNotificationService(createMockStorageManager(userDataRoot) as any);
+    const sendToUser = jest.fn<SendToUserMock>(async () => []);
+    (service as any).sendToUser = sendToUser;
+
+    await service.sendAgentMessageNotification('access-token', 'brian-agent', 'brian-chat', {
+      senderName: 'Milly',
+      recipientName: 'Brian',
+      message: 'Please check the preview.',
+      deviceId: 'brian-device',
+      workspaceId: 'demo-workspace',
+      ticketId: 'DEMO-20',
+      allowedNotificationRecipientEmails: ['owner@aglit.ai'],
+    });
+
+    expect(sendToUser).toHaveBeenCalledWith(
+      'access-token',
+      expect.objectContaining({
+        type: 'agent_message',
+        title: 'Milly says to Brian (DEMO-20)',
+        body: 'Please check the preview.',
+        actionable: false,
+        data: expect.objectContaining({
+          agentId: 'brian-agent',
+          sessionId: 'brian-chat',
+          preferenceCategory: 'chatReplies',
+          deepLink: 'aglit-ai://employees/brian-device/chats/brian-chat?ticketId=DEMO-20',
+        }),
+      }),
+      expect.objectContaining({ type: 'agent_message' }),
+      { recipientEmails: ['owner@aglit.ai'] }
+    );
+  });
+
+  it('names both agents when a delegated task is assigned', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-assignment-'));
+    const service = new PushNotificationService(createMockStorageManager(userDataRoot) as any);
+    const sendToUser = jest.fn<SendToUserMock>(async () => []);
+    (service as any).sendToUser = sendToUser;
+
+    await service.sendTaskCreatedNotification('access-token', 'brian-agent', 'task-1', {
+      agentName: 'Brian',
+      taskName: 'Check the mobile preview',
+      ticketId: 'DEMO-20',
+      assignedByName: 'Milly',
+      allowedNotificationRecipientEmails: ['owner@aglit.ai'],
+    });
+
+    expect(sendToUser).toHaveBeenCalledWith(
+      'access-token',
+      expect.objectContaining({
+        type: 'task_created',
+        title: 'Milly assigned DEMO-20 to Brian',
+        body: 'Check the mobile preview',
+      }),
+      expect.objectContaining({ title: 'Milly assigned DEMO-20 to Brian' }),
+      { recipientEmails: ['owner@aglit.ai'] }
+    );
+  });
+
   it('uses scoped chat deep links for task-created notifications when session scope is available', async () => {
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-task-created-'));
     const storageManager = createMockStorageManager(userDataRoot);

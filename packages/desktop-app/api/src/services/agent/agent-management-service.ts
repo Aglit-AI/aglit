@@ -10400,6 +10400,44 @@ export class AgentManagementService {
     }
   }
 
+  public async sendAgentMessagePushNotification(
+    agentId: string,
+    recipientName: string,
+    sessionId: string,
+    senderName: string,
+    message: string
+  ): Promise<void> {
+    if (!this.pushNotificationService) return;
+    const accessToken = await this.getCurrentUserAccessToken();
+    if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) return;
+    try {
+      const scope = this.resolveNotificationSessionScope(agentId, sessionId);
+      const task = await this.resolveNotificationTaskContext(sessionId).catch(() => null);
+      await this.pushNotificationService.sendAgentMessageNotification(
+        accessToken,
+        agentId,
+        sessionId,
+        {
+          senderName,
+          recipientName:
+            (await this.resolveNotificationAgentName(agentId, recipientName, {
+              sessionId,
+            })) || recipientName,
+          message,
+          ticketId: task?.taskTicketId,
+          deviceId: scope.deviceId,
+          workspaceId: scope.workspaceId,
+          allowedNotificationRecipientEmails: await this.resolveNotificationRecipientEmails(
+            agentId,
+            sessionId
+          ),
+        }
+      );
+    } catch (error) {
+      console.warn('[AgentManagementService] Failed to send agent message push:', error);
+    }
+  }
+
   public async sendTaskCreatedPushNotification(
     agentId: string,
     agentName: string,
@@ -10411,6 +10449,7 @@ export class AgentManagementService {
       sessionId?: string;
       imageUrl?: string;
       toolReason?: string;
+      assignedByName?: string;
       allowedNotificationRecipientEmails?: string[];
       accessToken?: string;
     }
@@ -10453,6 +10492,7 @@ export class AgentManagementService {
           sessionId: options?.sessionId,
           imageUrl: options?.imageUrl,
           toolReason: options?.toolReason,
+          assignedByName: options?.assignedByName,
           allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
         }
       );

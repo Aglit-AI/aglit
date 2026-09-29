@@ -1937,6 +1937,47 @@ export class PushNotificationService {
     return results;
   }
 
+  async sendAgentMessageNotification(
+    accessToken: string | null,
+    agentId: string,
+    sessionId: string,
+    options: {
+      senderName: string;
+      recipientName: string;
+      message: string;
+      deviceId?: string;
+      workspaceId?: string;
+      ticketId?: string;
+      allowedNotificationRecipientEmails?: string[];
+    }
+  ): Promise<PushNotificationDeliveryResult[]> {
+    const senderName = notificationFallbackBody(options.senderName, 'Agent');
+    const recipientName = notificationFallbackBody(options.recipientName, 'Agent');
+    const title = `${senderName} says to ${recipientName}${options.ticketId ? ` (${options.ticketId})` : ''}`;
+    const body = notificationFallbackBody(options.message, 'Open the chat to read the message');
+    const deviceId = resolveNotificationRemoteDeviceId(options.deviceId, options.workspaceId);
+    const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
+      deviceId,
+      workspaceId: options.workspaceId,
+      ticketId: options.ticketId,
+    });
+    const data = {
+      agentId,
+      sessionId,
+      deviceId,
+      workspaceId: options.workspaceId,
+      ticketId: options.ticketId,
+      deepLink,
+      preferenceCategory: 'chatReplies' as const,
+    };
+    return this.sendToUser(
+      accessToken,
+      { type: 'agent_message', title, body, actionable: false, data },
+      { type: 'agent_message', title, body, ...data },
+      { recipientEmails: options.allowedNotificationRecipientEmails }
+    );
+  }
+
   async sendTaskCreatedNotification(
     accessToken: string | null,
     agentId: string,
@@ -1950,6 +1991,7 @@ export class PushNotificationService {
       sessionId?: string;
       imageUrl?: string;
       toolReason?: string;
+      assignedByName?: string;
       allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
@@ -1969,8 +2011,12 @@ export class PushNotificationService {
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
     const taskLabel = notificationFallbackBody(options.taskName, 'New task');
     const publicTaskId = notificationFallbackBody(options.ticketId, taskId);
-    const title = `${agentLabel} created task ${publicTaskId}: ${taskLabel}`;
-    const body = notificationFallbackBody(options.toolReason, taskLabel);
+    const title = options.assignedByName
+      ? `${notificationFallbackBody(options.assignedByName, 'Agent')} assigned ${publicTaskId} to ${agentLabel}`
+      : `${agentLabel} created task ${publicTaskId}: ${taskLabel}`;
+    const body = options.assignedByName
+      ? taskLabel
+      : notificationFallbackBody(options.toolReason, taskLabel);
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options.deviceId,
       options.workspaceId

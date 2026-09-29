@@ -9206,6 +9206,20 @@ export class TaskSchedulerService {
       // relay once a real chat exists; task-created delivery already deduplicates.
       const requester = coerceOptionalString(task.requestedByEmail)?.toLowerCase();
       if (requester) {
+        const assignmentAuthor =
+          task.delegatedExecution?.role === 'employee'
+            ? await getDelegatedTaskAuthor(task, container.resolve(FileStorageManager)).catch(
+                error => {
+                  context.logs.push({
+                    timestamp: new Date().toISOString(),
+                    level: 'warn',
+                    message: 'Could not resolve delegated assignment sender for notification.',
+                    metadata: { error: error instanceof Error ? error.message : String(error) },
+                  });
+                  return undefined;
+                }
+              )
+            : undefined;
         const { AgentManagementService } = await import('../agent/agent-management-service');
         await container
           .resolve(AgentManagementService)
@@ -9214,6 +9228,7 @@ export class TaskSchedulerService {
             workspaceId,
             sessionId,
             toolReason: task.name,
+            assignedByName: assignmentAuthor?.displayName,
             allowedNotificationRecipientEmails: [requester],
           });
       }
