@@ -374,7 +374,7 @@ describe('PushNotificationService notification image resolution', () => {
       const encryptedUrl = (service as any).createEncryptedNotificationImageUrl(device, source);
 
       expect(encryptedUrl).toMatch(
-        /^https:\/\/app\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?deviceId=desktop-1&workspaceId=workspace-1&token=/
+        /^https:\/\/console\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?deviceId=desktop-1&workspaceId=workspace-1&token=/
       );
     } finally {
       userDataPathSpy.mockRestore();
@@ -1195,7 +1195,7 @@ describe('PushNotificationService session completed notifications', () => {
     expect(sendRequestBody?.perDevicePayloads).toHaveLength(1);
     const nativePayload = sendRequestBody.perDevicePayloads[0].payload;
     expect(nativePayload.imageUrl).toMatch(
-      /^https:\/\/app\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
+      /^https:\/\/console\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
     );
     expect(nativePayload.imageUrl).not.toContain('/session-assets/');
     expect(nativePayload.data.encryptedPayload).toBeDefined();
@@ -1204,7 +1204,7 @@ describe('PushNotificationService session completed notifications', () => {
       nativePayload.data.encryptedPayload
     );
     expect(decryptedPayload.imageUrl).toMatch(
-      /^https:\/\/app\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
+      /^https:\/\/console\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
     );
     expect(decryptedPayload.proofImageUrl).toBe(
       'https://device.example/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png'

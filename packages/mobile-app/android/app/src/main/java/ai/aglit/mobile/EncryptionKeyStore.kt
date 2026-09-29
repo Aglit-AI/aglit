@@ -11,27 +11,21 @@ object EncryptionKeyStore {
   private const val KEY_PRIVATE = "encryption_private_key"
 
   private fun getPrefs(context: Context): SharedPreferences {
-    return try {
-      val masterKey = MasterKey.Builder(context)
-        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-        .build()
-      EncryptedSharedPreferences.create(
-        context,
-        PREFS_NAME,
-        masterKey,
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-      )
-    } catch (error: Exception) {
-      Log.w("AglitKeyStore", "Falling back to unencrypted prefs", error)
-      context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    }
+    val masterKey = MasterKey.Builder(context)
+      .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+      .build()
+    return EncryptedSharedPreferences.create(
+      context,
+      PREFS_NAME,
+      masterKey,
+      EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+      EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+    )
   }
 
   fun storePrivateKey(context: Context, privateKeyBase64: String): Boolean {
     return try {
-      getPrefs(context).edit().putString(KEY_PRIVATE, privateKeyBase64).apply()
-      true
+      getPrefs(context).edit().putString(KEY_PRIVATE, privateKeyBase64).commit()
     } catch (error: Exception) {
       Log.w("AglitKeyStore", "Failed to store private key", error)
       false
@@ -49,8 +43,7 @@ object EncryptionKeyStore {
 
   fun deletePrivateKey(context: Context): Boolean {
     return try {
-      getPrefs(context).edit().remove(KEY_PRIVATE).apply()
-      true
+      getPrefs(context).edit().remove(KEY_PRIVATE).commit()
     } catch (error: Exception) {
       Log.w("AglitKeyStore", "Failed to delete private key", error)
       false
