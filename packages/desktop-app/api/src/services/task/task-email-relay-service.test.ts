@@ -2628,7 +2628,7 @@ describe('TaskEmailRelayService', () => {
     );
   });
 
-  it('keeps shared Gmail mailboxes quiet beyond per-VM server retry times', async () => {
+  it('honors Google retry times and backs off when absent', async () => {
     const service = new TaskEmailRelayService({
       get: jest.fn().mockResolvedValue({
         userSessions: {
@@ -2728,7 +2728,7 @@ describe('TaskEmailRelayService', () => {
     const cacheKey = Array.from((service as any).gmailPollQueryCache.keys())[0];
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(1);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(
-      Date.parse('2026-04-24T13:02:01.000Z')
+      Date.parse('2026-04-24T12:11:00.000Z')
     );
     await service.listInboundMessages(
       { ...trigger, allowedToEmailPatterns: ['another-alias@aglit.ai'] },
@@ -2736,7 +2736,7 @@ describe('TaskEmailRelayService', () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(3);
 
-    now = Date.parse('2026-04-24T13:02:02.000Z');
+    now = Date.parse('2026-04-24T12:11:01.000Z');
     const thirdInbound = await service.listInboundMessages(trigger, []);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(2);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 121 * 60_000);
