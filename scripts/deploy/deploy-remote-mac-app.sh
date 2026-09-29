@@ -218,6 +218,11 @@ if [[ ! -d "$SOURCE_APP" ]]; then
   exit 1
 fi
 
+source_free_kib="$(df -Pk "$SOURCE_APP" | awk 'END { print $4 }')"
+if [[ "$source_free_kib" =~ ^[0-9]+$ ]] && (( source_free_kib < 50 * 1024 * 1024 )); then
+  echo "WARNING: deploy source has less than 50 GiB free (${source_free_kib} KiB). Clean build artifacts before the next rollout." >&2
+fi
+
 if ! [[ "$SMOKE_WAIT_SECONDS" =~ ^[0-9]+$ ]]; then
   echo "--smoke-wait-seconds must be an integer" >&2
   exit 1
@@ -3233,13 +3238,13 @@ vm_state() {{
 host_has_headroom() {{
   local free_kib
   free_kib="$(df -Pk "$HOME" | awk 'END {{ print $4 }}')"
-  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 20 * 1024 * 1024 ))
+  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 50 * 1024 * 1024 ))
 }}
 
 while true; do
   if [[ "$(vm_state)" == "running" ]]; then
     if ! host_has_headroom; then
-      printf 'Host disk below 20 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+      printf 'Host disk below 50 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
       "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
     fi
     sleep 15
@@ -3247,7 +3252,7 @@ while true; do
   fi
 
   if ! host_has_headroom; then
-    printf 'Host disk below 20 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+    printf 'Host disk below 50 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
     sleep 30
     continue
   fi
@@ -3279,7 +3284,7 @@ while true; do
   tart_pid=$!
   while kill -0 "$tart_pid" 2>/dev/null; do
     if ! host_has_headroom; then
-      printf 'Host disk below 20 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+      printf 'Host disk below 50 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
       "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
     fi
     sleep 15
@@ -3614,6 +3619,7 @@ def acquire_guest_deploy_lock(vm_name, slug, device_name):
         f'''
 set -e
 lock_dir={q(lock_dir)}
+mkdir -p {q(deploy_root)}
 now="$(date +%s)"
 if mkdir "$lock_dir" 2>/dev/null; then
   printf '%s\\n' "$now" > "$lock_dir/created_at"
@@ -6650,7 +6656,8 @@ try:
             active_guest_locks.add((vm_name, slug))
             verify_guest_model_gateway(vm_name)
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
-            verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
+            if guest_target_app_exists(vm_name, target_app):
+                verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
             configure_guest_demo_model_provider(vm_name, guest)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
@@ -8311,13 +8318,13 @@ vm_state() {{
 host_has_headroom() {{
   local free_kib
   free_kib="$(df -Pk "$HOME" | awk 'END {{ print $4 }}')"
-  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 20 * 1024 * 1024 ))
+  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 50 * 1024 * 1024 ))
 }}
 
 while true; do
   if [[ "$(vm_state)" == "running" ]]; then
     if ! host_has_headroom; then
-      printf 'Host disk below 20 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+      printf 'Host disk below 50 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
       "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
     fi
     sleep 15
@@ -8325,7 +8332,7 @@ while true; do
   fi
 
   if ! host_has_headroom; then
-    printf 'Host disk below 20 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+    printf 'Host disk below 50 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
     sleep 30
     continue
   fi
@@ -8357,7 +8364,7 @@ while true; do
   tart_pid=$!
   while kill -0 "$tart_pid" 2>/dev/null; do
     if ! host_has_headroom; then
-      printf 'Host disk below 20 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+      printf 'Host disk below 50 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
       "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
     fi
     sleep 15
@@ -8692,6 +8699,7 @@ def acquire_guest_deploy_lock(vm_name, slug, device_name):
         f'''
 set -e
 lock_dir={q(lock_dir)}
+mkdir -p {q(deploy_root)}
 now="$(date +%s)"
 if mkdir "$lock_dir" 2>/dev/null; then
   printf '%s\\n' "$now" > "$lock_dir/created_at"
@@ -11787,7 +11795,8 @@ try:
             active_guest_locks.add((vm_name, slug))
             verify_guest_model_gateway(vm_name)
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
-            verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
+            if guest_target_app_exists(vm_name, target_app):
+                verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
             configure_guest_demo_model_provider(vm_name, guest)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
