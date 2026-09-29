@@ -137,5 +137,5 @@ test('normal deployment repairs privacy grants before capture readiness', () => 
   for (const [body] of checks) assert.match(body, /args = \['--app', target_app, '--verify-only'\]/);
   assert.equal((macDeployScript.match(/ensure_guest_managed_permissions\(vm_name, remote_port\)/g) || []).length, 4);
   assert.match(macDeployScript, /'--grant-system-services'/);
-  assert.match(macDeployScript, /status\.get\('systemGrants'\) != 12/);
+  assert.match(macDeployScript, /status\.get\('systemGrants'\) != status\.get\('expectedSystemGrants'\)/);
 });

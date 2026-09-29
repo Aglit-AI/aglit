@@ -4633,7 +4633,8 @@ def ensure_guest_managed_permissions(vm_name, remote_port):
     if not lines:
         raise RuntimeError(f'managed macOS permission setup returned no result for {vm_name}')
     status = json.loads(lines[-1])
-    if status.get('success') is not True or status.get('systemGrants') != 12:
+    if (status.get('success') is not True or not status.get('expectedSystemGrants')
+            or status.get('systemGrants') != status.get('expectedSystemGrants')):
         raise RuntimeError(f'managed macOS system grants are incomplete for {vm_name}')
     if status.get('permissionsChanged') or status.get('repairedSupervisorIdentity'):
         tart_shell(
@@ -4643,7 +4644,7 @@ def ensure_guest_managed_permissions(vm_name, remote_port):
         )
         if not supervisor_available(vm_name, remote_port, wait_seconds=90):
             raise RuntimeError(f'managed supervisor did not recover after permission repair on {vm_name}')
-    print(f'managed macOS system permissions verified for {vm_name}: 12 grants')
+    print(f'managed macOS system permissions verified for {vm_name}: {status["systemGrants"]} grants')
 
 def promotion_failure_classifier_source():
     return r'''def classify_promotion_failure(body, status):
@@ -9690,7 +9691,8 @@ def ensure_guest_managed_permissions(vm_name, remote_port):
     if not lines:
         raise RuntimeError(f'managed macOS permission setup returned no result for {vm_name}')
     status = json.loads(lines[-1])
-    if status.get('success') is not True or status.get('systemGrants') != 12:
+    if (status.get('success') is not True or not status.get('expectedSystemGrants')
+            or status.get('systemGrants') != status.get('expectedSystemGrants')):
         raise RuntimeError(f'managed macOS system grants are incomplete for {vm_name}')
     if status.get('permissionsChanged') or status.get('repairedSupervisorIdentity'):
         tart_shell(
@@ -9700,7 +9702,7 @@ def ensure_guest_managed_permissions(vm_name, remote_port):
         )
         if not supervisor_available(vm_name, remote_port, wait_seconds=90):
             raise RuntimeError(f'managed supervisor did not recover after permission repair on {vm_name}')
-    print(f'managed macOS system permissions verified for {vm_name}: 12 grants')
+    print(f'managed macOS system permissions verified for {vm_name}: {status["systemGrants"]} grants')
 
 def promotion_failure_classifier_source():
     return r'''def classify_promotion_failure(body, status):

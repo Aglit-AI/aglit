@@ -493,6 +493,7 @@ def main():
                 "teamId": team_id,
                 "services": list(CAPTURE_SERVICES + INPUT_CONTROL_SERVICES),
                 "systemGrants": system_result['grants'],
+                "expectedSystemGrants": len(grants) if args.grant_system_services else 0,
                 "clients": list(CAPTURE_CLIENT_IDS),
                 "inputControlClients": list(INPUT_CONTROL_CLIENT_IDS),
                 "permissionsChanged": permissions_changed,

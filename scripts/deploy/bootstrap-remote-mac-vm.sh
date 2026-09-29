@@ -812,7 +812,8 @@ def seed_guest_permissions(vm_name):
     if not output:
         raise RuntimeError(f'Managed macOS permission setup returned no verification output for {vm_name}')
     status = json.loads(output.splitlines()[-1])
-    if status.get('success') is not True or status.get('systemGrants') != 12:
+    if (status.get('success') is not True or not status.get('expectedSystemGrants')
+            or status.get('systemGrants') != status.get('expectedSystemGrants')):
         raise RuntimeError(f'Managed macOS system permissions are incomplete for {vm_name}')
     if status.get('permissionsChanged') or status.get('repairedSupervisorIdentity'):
         tart_shell(
@@ -821,7 +822,7 @@ def seed_guest_permissions(vm_name):
             'launchctl kickstart -k "gui/$(id -u)/ai.aglit.desktop.managed"; fi',
             timeout=30,
         )
-    print(f'  managed TCC permissions verified for {vm_name}: 12 system grants')
+    print(f'  managed TCC permissions verified for {vm_name}: {status["systemGrants"]} system grants')
 
 def verify_guest_chrome_extension(vm_name):
     script = r'''
