@@ -109,7 +109,7 @@ const getOauthCandidates = oauth => {
       return (
         tokens.refreshToken &&
         scopes.includes('https://www.googleapis.com/auth/gmail.send') &&
-        scopes.includes('https://www.googleapis.com/auth/gmail.modify')
+        scopes.includes('https://www.googleapis.com/auth/gmail.readonly')
       );
     })
     .sort((a, b) => String(b.tokens.expiresAt || '').localeCompare(String(a.tokens.expiresAt || '')));
@@ -228,7 +228,7 @@ const startedAt = new Date().toISOString();
 const oauth = readJson(oauthPath);
 const candidates = getOauthCandidates(oauth);
 if (candidates.length === 0) {
-  throw new Error(`No local OAuth session in ${oauthPath} has gmail.send, gmail.modify, and a refresh token`);
+  throw new Error(`No local OAuth session in ${oauthPath} has gmail.send, gmail.readonly, and a refresh token`);
 }
 
 let token = null;
