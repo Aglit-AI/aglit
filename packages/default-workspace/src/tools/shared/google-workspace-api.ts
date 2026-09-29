@@ -1,7 +1,3 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-
 export type GoogleWorkspaceMethodSpec = {
   action: string;
   httpMethod: string;
@@ -50,23 +46,6 @@ export type GoogleWorkspaceActionResult = {
   error?: string;
   reason?: string;
   needsUserAction?: boolean;
-};
-
-type GoogleSession = {
-  user?: {
-    provider?: string;
-    email?: string;
-  };
-  tokens?: {
-    accessToken?: string;
-    refreshToken?: string;
-    scopes?: string[];
-  };
-  session?: {
-    isActive?: boolean;
-    lastActivity?: string;
-    createdAt?: string;
-  };
 };
 
 export type GoogleTokenResolution =
@@ -206,8 +185,6 @@ const createGoogleDocViaDrive = async (params: {
   };
 };
 
-const DEFAULT_MANAGEMENT_API_BASE = 'https://app.aglit.ai/api/users';
-
 const OAUTH_BASE_CANDIDATES = [
   process.env.AGLIT_OAUTH_BASE_URL,
   'http://localhost:49217',
@@ -259,93 +236,9 @@ const normalizeScopes = (value: unknown): string[] => {
   );
 };
 
-const resolveManagementApiBase = (): string => {
-  const explicit =
-    toNonEmptyString(process.env.AGLIT_MANAGEMENT_API_BASE_URL) ||
-    toNonEmptyString(process.env.AGLIT_MANAGEMENT_API_BASE);
-  return explicit || DEFAULT_MANAGEMENT_API_BASE;
-};
-
-const resolveUserDataPaths = (): string[] => {
-  const explicitUserDataPath = toNonEmptyString(process.env.AGLIT_USER_DATA_PATH);
-  if (explicitUserDataPath) {
-    return [path.join(explicitUserDataPath, 'oauth.json')];
-  }
-
-  if (process.platform === 'darwin') {
-    return [
-      path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)', 'oauth.json'),
-      path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI', 'oauth.json'),
-    ];
-  }
-
-  if (process.platform === 'win32') {
-    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-    return [
-      path.join(appData, 'Aglit AI (Dev)', 'oauth.json'),
-      path.join(appData, 'Aglit AI', 'oauth.json'),
-    ];
-  }
-
-  return [
-    path.join(os.homedir(), '.config', 'Aglit AI (Dev)', 'oauth.json'),
-    path.join(os.homedir(), '.config', 'Aglit AI', 'oauth.json'),
-  ];
-};
-
-const listGoogleSessions = (): GoogleSession[] => {
-  const files = resolveUserDataPaths();
-
-  for (const filePath of files) {
-    if (!fs.existsSync(filePath)) continue;
-
-    try {
-      const parsed = parseJsonMaybe(fs.readFileSync(filePath, 'utf8'));
-      if (!isObjectRecord(parsed)) continue;
-
-      const userSessions =
-        (isObjectRecord(parsed.userSessions) ? parsed.userSessions : undefined) ||
-        (isObjectRecord(parsed.sessions) && isObjectRecord(parsed.sessions.userSessions)
-          ? parsed.sessions.userSessions
-          : undefined);
-
-      if (!isObjectRecord(userSessions)) continue;
-
-      const sessions = Object.values(userSessions).filter(isObjectRecord) as GoogleSession[];
-
-      const googleSessions = sessions.filter(session => {
-        const provider = toNonEmptyString(session?.user?.provider).toLowerCase();
-        if (provider !== 'google') return false;
-        if (session?.session?.isActive === false) return false;
-        return true;
-      });
-
-      if (googleSessions.length > 0) {
-        googleSessions.sort((a, b) => {
-          const aTime = new Date(
-            toNonEmptyString(a?.session?.lastActivity) ||
-              toNonEmptyString(a?.session?.createdAt) ||
-              0
-          ).getTime();
-          const bTime = new Date(
-            toNonEmptyString(b?.session?.lastActivity) ||
-              toNonEmptyString(b?.session?.createdAt) ||
-              0
-          ).getTime();
-          return bTime - aTime;
-        });
-        return googleSessions;
-      }
-    } catch {
-      // Ignore invalid oauth.json payloads and continue fallback chain.
-    }
-  }
-
-  return [];
-};
-
 const fetchGoogleOauthUrl = async (
-  requestedScopes: string[] = []
+  requestedScopes: string[] = [],
+  preferredEmail = ''
 ): Promise<{ authUrl: string; sourceBaseUrl: string }> => {
   const normalizedScopes = dedupe(requestedScopes.map(scope => toNonEmptyString(scope)));
   for (const baseUrl of OAUTH_BASE_CANDIDATES) {
@@ -354,6 +247,7 @@ const fetchGoogleOauthUrl = async (
       if (normalizedScopes.length > 0) {
         requestUrl.searchParams.set('scopes', normalizedScopes.join(','));
       }
+      if (preferredEmail) requestUrl.searchParams.set('email', preferredEmail);
       const response = await fetch(requestUrl.toString());
       if (!response.ok) continue;
       const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -366,47 +260,6 @@ const fetchGoogleOauthUrl = async (
     }
   }
   return { authUrl: '', sourceBaseUrl: '' };
-};
-
-const refreshGoogleAccessToken = async (
-  refreshToken: string,
-  userEmail: string
-): Promise<{ ok: true; accessToken: string } | { ok: false; error: string }> => {
-  try {
-    const response = await fetch(`${resolveManagementApiBase()}/refresh-token`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        refreshToken,
-        provider: 'google',
-        userEmail,
-      }),
-    });
-
-    const raw = await response.text();
-    const payload = (parseJsonMaybe(raw) || {}) as Record<string, unknown>;
-    const accessToken =
-      toNonEmptyString(payload.accessToken) ||
-      toNonEmptyString((payload as Record<string, unknown>).access_token);
-
-    if (!response.ok || !accessToken) {
-      return {
-        ok: false,
-        error: sanitizeMessage(
-          `refresh_token_failed status=${response.status} payload=${JSON.stringify(payload).slice(0, 500)}`
-        ),
-      };
-    }
-
-    return { ok: true, accessToken };
-  } catch (error) {
-    return {
-      ok: false,
-      error: sanitizeMessage(error instanceof Error ? error.message : String(error)),
-    };
-  }
 };
 
 const verifyGoogleToken = async (
@@ -485,6 +338,19 @@ const hasAllScopes = (actualScopes: string[], requiredScopes: string[]): boolean
   return requiredScopes.every(scope => hasScope(scope));
 };
 
+// Google Discovery lists OAuth scopes as alternatives for a method, not a set
+// that must all be granted together. Prefer the native service scope so a
+// normal Sheets/Docs/Slides connection can use every action in that service.
+const selectRequiredScopes = (toolId: string, scopes: string[]): string[] => {
+  if (scopes.length === 0) return [];
+  const serviceScope = {
+    custom_web_google_sheets: 'https://www.googleapis.com/auth/spreadsheets',
+    custom_web_google_docs: 'https://www.googleapis.com/auth/documents',
+    custom_web_google_slides: 'https://www.googleapis.com/auth/presentations',
+  }[toolId];
+  return [serviceScope && scopes.includes(serviceScope) ? serviceScope : scopes[0]];
+};
+
 export const resolveGoogleAccessToken = async (options: {
   input: Record<string, unknown>;
   requiredScopes: string[];
@@ -524,84 +390,65 @@ export const resolveGoogleAccessToken = async (options: {
     };
   }
 
-  const sessions = listGoogleSessions();
-  if (sessions.length === 0) {
-    return {
-      ok: false,
-      reason: 'google_oauth_required',
-      message: 'No active Google OAuth session found in local oauth storage.',
-      needsUserAction: true,
-    };
-  }
-
-  const session = sessions[0];
-  const refreshToken = toNonEmptyString(session.tokens?.refreshToken);
-  const storedAccessToken = toNonEmptyString(session.tokens?.accessToken);
-  const userEmail =
-    toNonEmptyString(session.user?.email) || toNonEmptyString(options.input.userEmail);
-
-  let accessToken = '';
-  let tokenSource = '';
-
-  if (refreshToken) {
-    const refreshed = await refreshGoogleAccessToken(refreshToken, userEmail);
-    if (refreshed.ok) {
-      accessToken = refreshed.accessToken;
-      tokenSource = 'refresh_token';
+  const preferredEmail = toNonEmptyString(options.input.userEmail);
+  let lastError = 'Google OAuth service is unavailable.';
+  for (const baseUrl of OAUTH_BASE_CANDIDATES) {
+    try {
+      const requestUrl = new URL('/oauth/google/workspace-token', baseUrl);
+      requestUrl.searchParams.set('scopes', options.requiredScopes.join(','));
+      if (preferredEmail) requestUrl.searchParams.set('email', preferredEmail);
+      const response = await fetch(requestUrl, { signal: AbortSignal.timeout(15_000) });
+      if (!response.ok) {
+        lastError = `Google OAuth service returned HTTP ${response.status}.`;
+        continue;
+      }
+      const payload: unknown = await response.json();
+      if (!isObjectRecord(payload)) {
+        lastError = 'Google OAuth service returned an invalid response.';
+        continue;
+      }
+      if (payload.ok === true) {
+        const accessToken = toNonEmptyString(payload.accessToken);
+        const accountEmail = toNonEmptyString(payload.accountEmail);
+        const scopes = normalizeScopes(payload.scopes);
+        if (!accessToken || !accountEmail || !hasAllScopes(scopes, options.requiredScopes)) {
+          lastError = 'Google OAuth service returned an incomplete token response.';
+          continue;
+        }
+        return {
+          ok: true,
+          accessToken,
+          source: 'desktop_oauth_service',
+          scopes,
+          accountEmail,
+        };
+      }
+      const reason = toNonEmptyString(payload.reason) || 'google_oauth_required';
+      return {
+        ok: false,
+        reason,
+        message: toNonEmptyString(payload.message) || 'Google authorization is required.',
+        needsUserAction: reason !== 'google_account_selection_required',
+        details: {
+          tokenScopes: normalizeScopes(payload.tokenScopes),
+          ...(Array.isArray(payload.accounts)
+            ? {
+                accounts: payload.accounts.filter(
+                  (value): value is string => typeof value === 'string'
+                ),
+              }
+            : {}),
+        },
+      };
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
     }
   }
-
-  if (!accessToken && storedAccessToken) {
-    accessToken = storedAccessToken;
-    tokenSource = 'oauth_storage_access_token';
-  }
-
-  if (!accessToken) {
-    return {
-      ok: false,
-      reason: 'google_oauth_required',
-      message: 'No usable Google access token found in OAuth session.',
-      needsUserAction: true,
-      details: {
-        hasRefreshToken: Boolean(refreshToken),
-        hasStoredAccessToken: Boolean(storedAccessToken),
-      },
-    };
-  }
-
-  const verified = await verifyGoogleToken(accessToken);
-  if (!verified.ok) {
-    return {
-      ok: false,
-      reason: 'google_oauth_required',
-      message: `Stored Google token is invalid: ${verified.error}`,
-      needsUserAction: true,
-      details: {
-        tokenSource,
-      },
-    };
-  }
-
-  if (!hasAllScopes(verified.scopes, options.requiredScopes)) {
-    return {
-      ok: false,
-      reason: 'google_scope_missing',
-      message: `Google token is missing required scopes: ${options.requiredScopes.join(', ')}`,
-      needsUserAction: true,
-      details: {
-        requiredScopes: options.requiredScopes,
-        tokenScopes: verified.scopes,
-        tokenSource,
-      },
-    };
-  }
-
   return {
-    ok: true,
-    accessToken,
-    source: tokenSource,
-    scopes: verified.scopes,
-    accountEmail: userEmail,
+    ok: false,
+    reason: 'google_oauth_required',
+    message: `Google OAuth service is unavailable: ${lastError}`,
+    needsUserAction: true,
   };
 };
 
@@ -720,9 +567,10 @@ const buildOauthRequiredResult = async (params: {
   appId: string;
   message: string;
   requiredScopes?: string[];
+  preferredEmail?: string;
   details?: Record<string, unknown>;
 }): Promise<GoogleWorkspaceActionResult> => {
-  const oauthLookup = await fetchGoogleOauthUrl(params.requiredScopes ?? []);
+  const oauthLookup = await fetchGoogleOauthUrl(params.requiredScopes ?? [], params.preferredEmail);
 
   return {
     success: false,
@@ -746,8 +594,9 @@ const buildScopeMissingResult = async (params: {
   message: string;
   requiredScopes: string[];
   tokenScopes: string[];
+  preferredEmail?: string;
 }): Promise<GoogleWorkspaceActionResult> => {
-  const oauthLookup = await fetchGoogleOauthUrl(params.requiredScopes);
+  const oauthLookup = await fetchGoogleOauthUrl(params.requiredScopes, params.preferredEmail);
 
   return {
     success: false,
@@ -822,9 +671,12 @@ export const executeGoogleWorkspaceApiAction = async (params: {
     };
   }
 
-  const requiredScopes = Array.isArray(methodSpec.scopes)
-    ? dedupe(methodSpec.scopes.map(scope => toNonEmptyString(scope)))
-    : [];
+  const requiredScopes = selectRequiredScopes(
+    context.toolId,
+    Array.isArray(methodSpec.scopes)
+      ? dedupe(methodSpec.scopes.map(scope => toNonEmptyString(scope)))
+      : []
+  );
 
   const token = await resolveGoogleAccessToken({
     input: context.input,
@@ -832,6 +684,16 @@ export const executeGoogleWorkspaceApiAction = async (params: {
   });
 
   if (!token.ok) {
+    if (token.reason === 'google_account_selection_required') {
+      return {
+        success: false,
+        action: context.action,
+        appId,
+        reason: token.reason,
+        error: token.message,
+        data: token.details,
+      };
+    }
     if (
       context.toolId === 'custom_web_google_docs' &&
       context.action === 'docs.documents.create' &&
@@ -860,6 +722,7 @@ export const executeGoogleWorkspaceApiAction = async (params: {
         message: token.message,
         requiredScopes,
         tokenScopes: normalizeScopes(token.details?.tokenScopes),
+        preferredEmail: toNonEmptyString(context.input.userEmail),
       });
     }
     return await buildOauthRequiredResult({
@@ -868,6 +731,7 @@ export const executeGoogleWorkspaceApiAction = async (params: {
       message: token.message,
       requiredScopes,
       details: token.details,
+      preferredEmail: toNonEmptyString(context.input.userEmail),
     });
   }
 
@@ -981,6 +845,7 @@ export const executeGoogleWorkspaceApiAction = async (params: {
         action: context.action,
         appId,
         message: errorMessage,
+        preferredEmail: toNonEmptyString(context.input.userEmail),
         details: {
           status: response.status,
           requiredScopes,
@@ -995,6 +860,7 @@ export const executeGoogleWorkspaceApiAction = async (params: {
         message: errorMessage,
         requiredScopes,
         tokenScopes: token.scopes,
+        preferredEmail: toNonEmptyString(context.input.userEmail),
       });
     }
 

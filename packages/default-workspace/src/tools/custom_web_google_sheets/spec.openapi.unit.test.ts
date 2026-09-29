@@ -21,10 +21,14 @@ describe('custom_web_google_sheets spec', () => {
     expect(spec).toContain('"update_values"');
     expect(spec).toContain('"insert_image"');
     expect(spec).toContain('"share_sheet"');
+    expect(spec).toContain('"import_workbook"');
     expect(spec).toContain('"create_sheet": "sheets.spreadsheets.create"');
     expect(spec).toContain('"update_values": "sheets.spreadsheets.values.update"');
+    expect(spec).toContain('"get_values": "sheets.spreadsheets.values.get"');
+    expect(spec).toContain('Search Developer Metadata in a Spreadsheet');
     expect(spec).toContain('"insert_image": "custom_web_google_sheets.insert_image"');
     expect(spec).toContain('"share_sheet": "custom_web_google_sheets.share_sheet"');
+    expect(spec).toContain('"import_workbook": "custom_web_google_sheets.import_workbook"');
     expect(spec).toContain('"x_aglit_ai_approval_policy": "reversible"');
     expect(spec).toContain('"x_aglit_ai_approval_policy": "sensitive"');
     expect(spec).not.toContain('"spreadsheets.values.update"');
@@ -41,6 +45,21 @@ describe('custom_web_google_sheets spec', () => {
     expect(actionSchemas).toContain('"imagePath"');
     expect(actionSchemas).toContain('"custom_web_google_sheets.share_sheet"');
     expect(actionSchemas).toContain('"allowFileDiscovery"');
+    expect(actionSchemas).toContain('"custom_web_google_sheets.import_workbook"');
+  });
+
+  it('requires explicit authorization before making an image anyone-readable', () => {
+    const spec = JSON.parse(loadSpecSource());
+    const schemas = JSON.parse(loadActionSchemaSource());
+    const imageSchema = schemas.inputSchemasByAction['custom_web_google_sheets.insert_image'];
+    const presentation =
+      spec.components.schemas.GoogleSheetsWorkspaceApiInput.properties.action
+        .x_aglit_ai_action_presentation;
+    expect(imageSchema.properties.body.required).toContain('allowAnyoneWithLink');
+    expect(imageSchema.properties.body.properties.allowAnyoneWithLink.const).toBe(true);
+    expect(presentation.insert_image.x_aglit_ai_approval_policy).toBe('sensitive');
+    expect(loadMainSource()).toContain('imageBody.allowAnyoneWithLink !== true');
+    expect(loadMainSource()).toContain('For private proof, embed images in an .xlsx and call import_workbook.');
   });
 
   it('uses API-first implementation with live-view navigation output', () => {

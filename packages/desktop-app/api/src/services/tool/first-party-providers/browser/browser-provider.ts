@@ -29,6 +29,8 @@ import { BrowserActionTool } from './tools/browser-action';
 import { BrowserSessionTool } from './tools/browser-session';
 import { shapeBrowserReadResponse } from './browser-read-response-shaper';
 import { shapeBrowserActionResponse } from './browser-response-shaper';
+import { resolveBrowserStateElement } from './browser-state-store';
+import { BrowserGetStateTool } from './tools/get-state';
 
 @singleton()
 export class BrowserProvider {
@@ -974,6 +976,37 @@ export class BrowserProvider {
       )
         .trim()
         .toLowerCase();
+      const elementId = typeof toolArgs.elementId === 'string'
+        ? toolArgs.elementId.trim() : '';
+      if (elementId) {
+        if (!['click', 'type_text', 'select_option'].includes(normalizedRequestedAction ?? '')) {
+          throw new Error('elementId is only supported for click, type_text, and select_option');
+        }
+        if (toolArgs.selector || toolArgs.x !== undefined || toolArgs.y !== undefined) {
+          throw new Error('Use either elementId or a selector/coordinates, not both');
+        }
+        if (!context.sessionId) {
+          throw new Error('elementId requires the browser conversation session');
+        }
+        const target = resolveBrowserStateElement(elementId, context.agentId, context.sessionId);
+        const explicitTabId = this.parseNumericTabId(toolArgs.tabId);
+        if (explicitTabId !== null && explicitTabId !== target.tabId) {
+          throw new Error('elementId belongs to a different tab. Run get_state for this tab.');
+        }
+        if (toolArgs.sensitive_text === true) {
+          throw new Error('Sensitive text requires an explicit selector and tabId');
+        }
+        const pages = await this.browserService.getAllPages(context.sessionId);
+        const currentPage = pages.find(page => page.tabId === target.tabId);
+        if (currentPage?.url && target.url && currentPage.url !== target.url) {
+          throw new Error('Page changed since get_state. Run get_state again.');
+        }
+        toolArgs.selector = target.element.selector;
+        toolArgs.tabId = target.tabId;
+        if (!toolArgs.windowId && target.windowId) {
+          toolArgs.windowId = target.windowId;
+        }
+      }
       const suppliedTabIdRaw = toolArgs.tabId;
       const suppliedTabIdText =
         suppliedTabIdRaw === undefined || suppliedTabIdRaw === null
@@ -1396,7 +1429,30 @@ export class BrowserProvider {
 
       const result = await this.withBrowserOperationQueue(
         browserOperationQueueKey,
-        async () => (tool as any).execute(toolArgsWithContext, executionContext),
+        async () => {
+          const actionResult = await (tool as any).execute(toolArgsWithContext, executionContext);
+          if (!actionResult.isError && elementId) {
+            try {
+              const stateResult = await container.resolve(BrowserGetStateTool).execute(
+                { action: 'get_state', tabId: toolArgsWithContext.tabId,
+                  windowId: toolArgsWithContext.windowId, captureFrame: false },
+                executionContext
+              );
+              const state = (stateResult.structuredContent as any)?.result;
+              if (!stateResult.isError && state) {
+                actionResult._meta = { ...(actionResult._meta || {}),
+                  elementId, browserStateAfter: state };
+              } else if (stateResult.isError) {
+                actionResult._meta = { ...(actionResult._meta || {}),
+                  stateError: 'Could not read the updated page. Run get_state again.' };
+              }
+            } catch (error) {
+              actionResult._meta = { ...(actionResult._meta || {}),
+                stateError: error instanceof Error ? error.message : String(error) };
+            }
+          }
+          return actionResult;
+        },
         {
           toolName,
           action:

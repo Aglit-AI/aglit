@@ -8,6 +8,7 @@ type BrowserReadAction =
   | 'list_history'
   | 'view'
   | 'query_dom'
+  | 'get_state'
   | 'execute_javascript'
   | 'view_logs'
   | 'view_assets';
@@ -20,6 +21,7 @@ const READ_ACTIONS = new Set<BrowserReadAction>([
   'list_history',
   'view',
   'query_dom',
+  'get_state',
   'execute_javascript',
   'view_logs',
   'view_assets',
@@ -218,7 +220,7 @@ const selectActionResult = (
       return {
         success: true,
         runtime: typeof args.runtime === 'string' ? args.runtime : 'chrome',
-        ...copyDefined(meta, ['url', 'title']),
+        ...copyDefined(meta, ['url', 'title', 'requestedUrl', 'redirected']),
       };
     case 'list':
       return {
@@ -269,6 +271,8 @@ const selectActionResult = (
       ]);
     case 'query_dom':
       return meta.queryDom;
+    case 'get_state':
+      return meta.browserState;
     case 'execute_javascript':
       return meta.structuredResponse;
     case 'view_logs':
@@ -282,7 +286,7 @@ const summarize = (action: BrowserReadAction, value: unknown): string => {
   const result = isRecord(value) ? value : {};
   switch (action) {
     case 'navigate':
-      return `Navigated to ${typeof result.url === 'string' ? result.url : 'the requested page'}${formatRoutingSuffix(result)}.`;
+      return `${result.redirected === true ? 'Redirected to' : 'Navigated to'} ${typeof result.url === 'string' ? result.url : 'the requested page'}${result.redirected === true && typeof result.requestedUrl === 'string' ? ` from ${result.requestedUrl}` : ''}${formatRoutingSuffix(result)}.`;
     case 'list':
       return `Found ${typeof result.totalBrowsers === 'number' ? result.totalBrowsers : 0} browser session(s).`;
     case 'list_tabs':
@@ -299,6 +303,8 @@ const summarize = (action: BrowserReadAction, value: unknown): string => {
       }`;
     case 'query_dom':
       return `DOM query returned ${typeof result.returnedCount === 'number' ? result.returnedCount : 0} match(es)${formatRoutingSuffix(result)}.`;
+    case 'get_state':
+      return `Page state has ${Array.isArray(result.elements) ? result.elements.length : 0} controls${formatRoutingSuffix(result)}.`;
     case 'execute_javascript':
       return `JavaScript execution completed${formatRoutingSuffix(result)}.`;
     case 'view_logs':

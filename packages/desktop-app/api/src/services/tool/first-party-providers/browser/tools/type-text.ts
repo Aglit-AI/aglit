@@ -498,6 +498,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
       result,
       sessionId,
       captureUrl: session?.page?.url() ?? undefined,
+      skipAutomaticCapture: args?.skipPostActionPreview === true,
     };
   }
 }

@@ -67,7 +67,7 @@ describe('recoverGoogleWorkspaceOauth', () => {
     }));
 
     const result = await recoverGoogleWorkspaceOauth({
-      input: {},
+      input: { userEmail: 'allen@aglit.ai' },
       runtime,
       target: {},
       navOverrides: {},
@@ -90,12 +90,14 @@ describe('recoverGoogleWorkspaceOauth', () => {
       expect.objectContaining({
         browserType: 'chrome',
         browserProfileId: lucasRealBrowserProfileId,
-        openInNewTab: true,
-        active: true,
+        openInBackground: false,
         url: oauthUrl,
       })
     );
     expect(calls.some(call => call.toolName === 'p1_passwords')).toBe(true);
+    expect(calls.find(call => call.toolName === 'p1_passwords')?.args.username).toBe(
+      'allen@aglit.ai'
+    );
     expect(result.recovered).toBe(true);
     expect(result.login?.passwordToolUsed).toBe(true);
     expect(retryApiAction).toHaveBeenCalledTimes(1);

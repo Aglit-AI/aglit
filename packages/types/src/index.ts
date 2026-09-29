@@ -275,7 +275,13 @@ export type {
   ToolSSEEvent,
 } from './tool-types';
 
-export { IC_TOOL_ACTIONS, MANAGER_TOOL_ACTIONS, resolveOrgRole, getRoleToolActions } from './roles';
+export {
+  IC_TOOL_ACTIONS,
+  GOOGLE_WORKSPACE_TOOL_IDS,
+  MANAGER_TOOL_ACTIONS,
+  resolveOrgRole,
+  getRoleToolActions,
+} from './roles';
 export type { OrgRole } from './roles';
 
 export {

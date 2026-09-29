@@ -1182,7 +1182,7 @@ describe('SystemToolsProvider voice helpers', () => {
           {
             request: {
               toolName: 'custom_web_google_analytics',
-              arguments: { action: 'ask', query: 'test query' },
+              arguments: { action: 'ask', query: 'test query', tabId: '694816738' },
             },
             response: {
               content: [
@@ -1218,6 +1218,7 @@ describe('SystemToolsProvider voice helpers', () => {
       expect(payload.toolExecutionId).toBe(toolExecutionId);
       expect(payload.toolName).toBe('custom_web_google_analytics');
       expect(payload.response?.content?.[0]?.text).toContain('Analytics answer from assistant');
+      expect(payload).not.toHaveProperty('fallbackHint');
       expect(payload).not.toHaveProperty('assistantMessage');
       expect(payload).not.toHaveProperty('responsePreview');
       expect(payload).not.toHaveProperty('responsePayload');
@@ -1274,6 +1275,7 @@ describe('SystemToolsProvider voice helpers', () => {
       expect(payload.status).toBe('pending');
       expect(payload.isExecuting).toBe(true);
       expect(payload.nextStepHint).toContain('p1_system action="wait"');
+      expect(payload).not.toHaveProperty('fallbackHint');
       expect(payload).not.toHaveProperty('response');
       expect(payload).not.toHaveProperty('toolUseFilePath');
     } finally {

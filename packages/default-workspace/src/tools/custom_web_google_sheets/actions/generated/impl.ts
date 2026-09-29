@@ -1,16 +1,17 @@
-import { parseGoogleBrowserNavigateResponse, type GoogleBrowserNavigateRequest } from '../../../shared/google-browser-navigation';
+import {
+  parseGoogleBrowserNavigateResponse,
+  type GoogleBrowserNavigateRequest,
+} from '../../../shared/google-browser-navigation';
 import {
   browserCall,
   buildFailureResult,
   buildSuccessResult,
-  maybeSleep,
   parseWaitMs,
   resolveNavigationOverrides,
   resolveTargetFromInput,
   runSimpleNavigation,
   toNonEmptyString,
   toTabId,
-  waitForPageReady,
 } from './runtime';
 import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
 import {
@@ -172,35 +173,22 @@ const openSpreadsheetView = async (params: {
     url: params.url,
     openInBackground: params.openInBackground,
   } satisfies GoogleBrowserNavigateRequest;
-  const navigationResult = parseGoogleBrowserNavigateResponse(await browserCall(
-    params.runtime,
-    navigateRequest.action,
-    navigateRequest,
-    `${params.reasonPrefix}: open sheet`,
-    45_000
-  ));
+  const navigationResult = parseGoogleBrowserNavigateResponse(
+    await browserCall(
+      params.runtime,
+      navigateRequest.action,
+      navigateRequest,
+      `${params.reasonPrefix}: open sheet`,
+      45_000
+    )
+  );
 
-  let nextTarget = {
+  const nextTarget = {
     tabId: toTabId(navigationResult?.tabId) ?? params.target.tabId,
     appId: toNonEmptyString(navigationResult?.appId) || params.target.appId || params.appId,
   };
-  await maybeSleep(params.runtime, params.waitMs);
-  const ready = await waitForPageReady(
-    params.runtime,
-    nextTarget,
-    params.reasonPrefix,
-    params.url,
-    20_000
-  );
-  nextTarget = {
-    tabId: ready.target.tabId,
-    appId: ready.target.appId || nextTarget.appId,
-  };
-  const parsedPage = ready.page;
-  const pageUrl =
-    toNonEmptyString(parsedPage?.url) || toNonEmptyString(navigationResult?.url) || params.url;
-  const pageTitle =
-    toNonEmptyString(parsedPage?.title) || toNonEmptyString(navigationResult?.title);
+  const pageUrl = toNonEmptyString(navigationResult?.url) || params.url;
+  const pageTitle = toNonEmptyString(navigationResult?.title);
   const screenshotPath =
     toNonEmptyString(navigationResult?.capturePath) ||
     toNonEmptyString(navigationResult?.screenshotPath);
@@ -291,14 +279,20 @@ export const runToolAction = async (
   const spreadsheetId = resolveSpreadsheetId(context.input, apiResult.data);
   const viewUrl = spreadsheetId ? toSpreadsheetUrl(spreadsheetId) : SHEETS_HOME_URL;
 
-  if (INLINE_READ_ACTIONS.has(context.action)) {
+  // Ordinary Sheets API calls already have an authoritative result. Opening and polling a
+  // browser tab for every read/write adds latency and can stall an otherwise successful call.
+  const needsLiveView =
+    context.action === SHEET_CREATE_ACTION || context.input.openLiveView === true;
+  if (!needsLiveView) {
     return buildSuccessResult(context, APP_ID, target, {
       ...(typeof apiResult.status === 'number' ? { status: apiResult.status } : {}),
       url: viewUrl,
       data: {
         openedVia: 'google_workspace_api',
         liveViewUrl: viewUrl,
-        ...extractInlineReadPayload(apiResult.data),
+        ...(INLINE_READ_ACTIONS.has(context.action)
+          ? extractInlineReadPayload(apiResult.data)
+          : { api: apiResult.data }),
         spreadsheetId: spreadsheetId || null,
         browserResult: {
           tabId: target.tabId !== undefined ? String(target.tabId) : '',
@@ -345,7 +339,11 @@ export const runToolAction = async (
     target = step.target;
 
     const navData = isObjectRecord(step.result.data) ? step.result.data : {};
-    const resultTitle = toNonEmptyString(step.result.title);
+    const apiResponse = extractApiResponse(apiResult.data);
+    const resultTitle =
+      toNonEmptyString(apiResponse?.properties && isObjectRecord(apiResponse.properties)
+        ? apiResponse.properties.title
+        : undefined) || toNonEmptyString(step.result.title);
     const resultUrl = toNonEmptyString(step.result.url) || viewUrl;
     const resultScreenshotPath =
       toNonEmptyString(step.result.screenshotPath) || toNonEmptyString(step.result.capturePath);

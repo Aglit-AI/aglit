@@ -581,11 +581,13 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
       updates,
       skipTouchId,
       deviceId,
+      agentId,
     }: {
       taskId: string;
       updates: UpdateTaskRequest;
       skipTouchId?: boolean;
       deviceId?: string;
+      agentId?: string;
     }): Promise<Task> => {
       requireMutationScope();
       if (!skipTouchId && shouldRequireTouchId()) {
@@ -618,6 +620,7 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
         x_aglit_ai_risk_score: 40,
         ...(workspaceId ? { workspaceId } : {}),
         ...(deviceId ? { deviceId } : {}),
+        ...(agentId ? { agentId } : {}),
       });
       const updateData = result.data as { task?: ApiTask } | undefined;
       if (!result.success || !updateData?.task) {

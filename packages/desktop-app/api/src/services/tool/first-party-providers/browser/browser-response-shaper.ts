@@ -227,6 +227,7 @@ export const shapeBrowserActionResponse = (
   };
   copyDefined(meta, source, COMMON_META_KEYS);
   copyDefined(meta, source, ACTION_META_KEYS[action] ?? []);
+  copyDefined(meta, source, ['elementId', 'stateError']);
 
   if (action === 'open_tab') {
     meta.tabIndex ??= source.pageIndex;
@@ -268,6 +269,8 @@ export const shapeBrowserActionResponse = (
     ...(Object.keys(target).length > 0 ? { target } : {}),
     ...(proofUri ? { imageAssetUri: proofUri } : {}),
     ...(meta.frameError !== undefined ? { frameError: meta.frameError } : {}),
+    ...(source.browserStateAfter !== undefined ? { state: source.browserStateAfter } : {}),
+    ...(meta.stateError !== undefined ? { stateError: meta.stateError } : {}),
   };
 
   return {

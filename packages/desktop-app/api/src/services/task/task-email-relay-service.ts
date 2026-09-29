@@ -43,8 +43,9 @@ const GMAIL_POLL_RESULT_CACHE_TTL_MS = 60_000;
 const GMAIL_MESSAGE_CACHE_TTL_MS = 24 * 60 * 60_000;
 const GMAIL_MESSAGE_CACHE_MAX_ENTRIES = 1_000;
 const GMAIL_POLL_MAX_NEW_MESSAGE_DETAILS = 20;
-const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 60_000;
-const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 10 * 60_000;
+const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 5 * 60_000;
+const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 30 * 60_000;
+const GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS = 60_000;
 const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
 const DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX = 560;
 const EMAIL_RELAY_TARGET_FILENAME = 'email-relay-target.json';
@@ -1944,12 +1945,81 @@ export class TaskEmailRelayService {
       hasPendingDetails?: boolean;
     }
   >();
+  private readonly gmailMailboxRateLimit = new Map<
+    string,
+    { backoffUntil: number; consecutive429Count: number }
+  >();
   private readonly gmailMessageCache = new Map<
     string,
     { expiresAt: number; message: EmailInboundMessage }
   >();
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
+
+  private gmailMailboxRateLimitPath(mailbox: string): string | null {
+    const userDataPath = this.storageManager?.userDataPath;
+    if (typeof userDataPath !== 'string' || !userDataPath) return null;
+    const mailboxHash = crypto.createHash('sha256').update(mailbox).digest('hex');
+    return path.join(userDataPath, 'email-relay-state', `gmail-rate-limit-${mailboxHash}.json`);
+  }
+
+  private readPersistedGmailMailboxRateLimit(
+    mailbox: string
+  ): { backoffUntil: number; consecutive429Count: number } | null {
+    const filePath = this.gmailMailboxRateLimitPath(mailbox);
+    if (!filePath) return null;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, unknown>;
+      if (
+        typeof parsed.backoffUntil !== 'number' ||
+        !Number.isFinite(parsed.backoffUntil) ||
+        typeof parsed.consecutive429Count !== 'number' ||
+        !Number.isInteger(parsed.consecutive429Count) ||
+        parsed.consecutive429Count < 0
+      ) {
+        return null;
+      }
+      return {
+        backoffUntil: parsed.backoffUntil,
+        consecutive429Count: parsed.consecutive429Count,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private persistGmailMailboxRateLimit(
+    mailbox: string,
+    rateLimit: { backoffUntil: number; consecutive429Count: number }
+  ): void {
+    const filePath = this.gmailMailboxRateLimitPath(mailbox);
+    if (!filePath) return;
+    const temporaryPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      const previous = this.readPersistedGmailMailboxRateLimit(mailbox);
+      const latest = previous && previous.backoffUntil > rateLimit.backoffUntil
+        ? previous
+        : rateLimit;
+      fs.writeFileSync(temporaryPath, JSON.stringify(latest), 'utf8');
+      fs.renameSync(temporaryPath, filePath);
+    } catch (error) {
+      try { fs.rmSync(temporaryPath, { force: true }); } catch { /* best effort */ }
+      console.warn('[TaskEmailRelay] Failed to persist Gmail retry deadline:', error);
+    }
+  }
+
+  private clearPersistedGmailMailboxRateLimit(mailbox: string): void {
+    const filePath = this.gmailMailboxRateLimitPath(mailbox);
+    if (!filePath) return;
+    const persisted = this.readPersistedGmailMailboxRateLimit(mailbox);
+    if (persisted && persisted.backoffUntil > Date.now()) return;
+    try {
+      fs.rmSync(filePath, { force: true });
+    } catch (error) {
+      console.warn('[TaskEmailRelay] Failed to clear Gmail retry deadline:', error);
+    }
+  }
 
   private async getGooglePollTargets(): Promise<GooglePollTarget[]> {
     const now = Date.now();
@@ -2098,11 +2168,20 @@ export class TaskEmailRelayService {
       const query = buildGmailSearchQuery(trigger, target.email);
       const cacheKey = `${target.sessionId}:${mailbox}::${query}`;
       const cachedPoll = this.gmailPollQueryCache.get(cacheKey);
+      const inMemoryRateLimit = this.gmailMailboxRateLimit.get(mailbox);
+      const persistedRateLimit = this.readPersistedGmailMailboxRateLimit(mailbox);
+      const mailboxRateLimit =
+        persistedRateLimit &&
+        (!inMemoryRateLimit || persistedRateLimit.backoffUntil > inMemoryRateLimit.backoffUntil)
+          ? persistedRateLimit
+          : inMemoryRateLimit;
+      if (mailboxRateLimit) this.gmailMailboxRateLimit.set(mailbox, mailboxRateLimit);
       let mailboxInbound = cachedPoll?.inbound ?? [];
 
       const reuseCachedPoll =
-        cachedPoll &&
-        ((cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) || cachedPoll.expiresAt > now);
+        (mailboxRateLimit && mailboxRateLimit.backoffUntil > now) ||
+        (cachedPoll &&
+          ((cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) || cachedPoll.expiresAt > now));
       if (!reuseCachedPoll) {
         try {
           let baselineHistoryId = cachedPoll?.historyId ?? null;
@@ -2229,15 +2308,26 @@ export class TaskEmailRelayService {
               `📬 [TaskEmailRelay] Gmail poll mailbox=${mailbox} query=${JSON.stringify(query)} fetchedMessages=${mailboxInbound.length} processedIds=${processedMessageIds.length} durationMs=${Date.now() - startedAt}`
             );
           }
+          this.gmailMailboxRateLimit.delete(mailbox);
+          this.clearPersistedGmailMailboxRateLimit(mailbox);
         } catch (error) {
           if (error instanceof GmailApiError && error.status === 429) {
-            const consecutive429Count = (cachedPoll?.consecutive429Count ?? 0) + 1;
+            const consecutive429Count =
+              (mailboxRateLimit?.consecutive429Count ?? cachedPoll?.consecutive429Count ?? 0) + 1;
             const backoffMs = Math.min(
               GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS * 2 ** (consecutive429Count - 1),
               GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS
             );
+            // Use Google's stated retry time when available. Otherwise use a short
+            // escalating cooldown across all queries and process restarts for this mailbox.
+            const serverRetryAfterMs = error.retryAfterMs && error.retryAfterMs > now
+              ? error.retryAfterMs
+              : null;
             const retryAfterMs =
-              error.retryAfterMs && error.retryAfterMs > now ? error.retryAfterMs : now + backoffMs;
+              (serverRetryAfterMs ?? now + backoffMs) + GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS;
+            const rateLimit = { backoffUntil: retryAfterMs, consecutive429Count };
+            this.gmailMailboxRateLimit.set(mailbox, rateLimit);
+            this.persistGmailMailboxRateLimit(mailbox, rateLimit);
             this.gmailPollQueryCache.set(cacheKey, {
               expiresAt: Date.now() + GMAIL_POLL_RESULT_CACHE_TTL_MS,
               backoffUntil: retryAfterMs,
@@ -2251,6 +2341,10 @@ export class TaskEmailRelayService {
               query,
               consecutive429Count,
               cachedMessages: cachedPoll?.inbound.length ?? 0,
+              serverRetryAfter: serverRetryAfterMs
+                ? new Date(serverRetryAfterMs).toISOString()
+                : null,
+              fallbackBackoffMs: serverRetryAfterMs ? null : backoffMs,
               backoffUntil: new Date(retryAfterMs).toISOString(),
             });
             console.warn(

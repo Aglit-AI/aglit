@@ -4349,7 +4349,6 @@ export class SystemToolsProvider {
           'Tool is still executing. This is not a completed result.',
           'Next step: call p1_system action="wait" with the same tool_execution_id, then call action="view_tool_result" again after wait returns.',
           'Do not start a duplicate fallback for the same user request unless this tool later finishes with an actual error or the user asks for an alternate approach.',
-          fallbackHint || null,
         ].join(' ')
       : null;
 
@@ -4388,7 +4387,7 @@ export class SystemToolsProvider {
               (fallbackHint ? ` ${fallbackHint}` : ''),
           }
         : {}),
-      ...(fallbackHint ? { fallbackHint } : {}),
+      ...(resolvedIsError && fallbackHint ? { fallbackHint } : {}),
       ...(!resolvedIsExecuting && modelResponse ? { response: modelResponse } : {}),
     });
 

@@ -962,15 +962,16 @@ function getEmailReplyMailboxForInbound(
 }
 
 function shouldProcessEmailTaskTriggers(task: Task): boolean {
-  const configured = process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED?.trim().toLowerCase();
-  if (configured) {
-    return ['1', 'true', 'yes', 'on'].includes(configured);
+  // Managed employee VMs can see workspace-wide task definitions. Never let the
+  // launcher enable flag turn those other employees' email tasks into local pollers.
+  if (
+    process.env.AGLIT_MANAGED_DEVICE === '1' &&
+    task.systemTaskKey?.startsWith('managed-employee-email:') !== true
+  ) {
+    return false;
   }
-
-  return (
-    process.env.AGLIT_MANAGED_DEVICE !== '1' ||
-    task.systemTaskKey?.startsWith('managed-employee-email:') === true
-  );
+  const configured = process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED?.trim().toLowerCase();
+  return !configured || ['1', 'true', 'yes', 'on'].includes(configured);
 }
 
 function getEmailTriggerDeniedAction(

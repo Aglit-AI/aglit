@@ -26,14 +26,12 @@ const toUserFacingProofLabel = (value: unknown): string | undefined => {
 
 const resolveProofPreviewUri = (proof: Record<string, unknown> | null): string | undefined => {
   if (!proof) return undefined;
-  const thumbnailAssetUri = readTrimmedString(proof.thumbnailAssetUri);
-  if (thumbnailAssetUri) return thumbnailAssetUri;
+  const assetUri = readTrimmedString(proof.assetUri);
+  if (assetUri && IMAGE_PROOF_EXTENSION_PATTERN.test(assetUri)) return assetUri;
   const imageAssetUri =
     readTrimmedString(proof.imageAssetUri) ?? readTrimmedString(proof.framePath);
   if (imageAssetUri) return imageAssetUri;
-  const assetUri = readTrimmedString(proof.assetUri);
-  if (assetUri && IMAGE_PROOF_EXTENSION_PATTERN.test(assetUri)) return assetUri;
-  return undefined;
+  return readTrimmedString(proof.thumbnailAssetUri);
 };
 
 /** Actual tool output format from mark-todo-done.ts */

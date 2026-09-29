@@ -639,6 +639,7 @@ $credCandidates = Get-GuestCredentialCandidates -PreferredUser $GuestUser -Passw
 $guestAccess = Resolve-WorkingGuestCredential -VmName $VmName -Candidates $credCandidates
 $cred = $guestAccess.Credential
 $resolvedGuestUser = [string]$guestAccess.User
+$resolvedGuestProfileUser = ($resolvedGuestUser -split '\\')[-1]
 Write-ManagedInstallTiming -Name 'resolve-guest-credential' -StartedAt $stepStartedAt -Details "user=$resolvedGuestUser"
 
 $stepStartedAt = Get-Date
@@ -652,10 +653,10 @@ Write-ManagedInstallTiming -Name 'install-chrome-file-url-policy' -StartedAt $st
 $stepStartedAt = Get-Date
 $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   $usersRoot = 'C:\Users'
-  $credentialProfileRoot = Join-Path $usersRoot $using:resolvedGuestUser
+  $credentialProfileRoot = Join-Path $usersRoot $using:resolvedGuestProfileUser
   if (-not (Test-Path -LiteralPath $credentialProfileRoot)) {
     $credentialProfileRoot = Get-ChildItem -Path $usersRoot -Directory -ErrorAction Stop |
-      Where-Object { $_.Name -ieq $using:resolvedGuestUser -or $_.Name -like "$($using:resolvedGuestUser).*" } |
+      Where-Object { $_.Name -ieq $using:resolvedGuestProfileUser -or $_.Name -like "$($using:resolvedGuestProfileUser).*" } |
       Sort-Object Name |
       Select-Object -First 1 -ExpandProperty FullName
   }

@@ -2628,7 +2628,7 @@ describe('TaskEmailRelayService', () => {
     );
   });
 
-  it('backs off on Gmail 429s with an increasing delay capped at 10 minutes', async () => {
+  it('honors Gmail retry times and backs off on later 429s with a 30-minute cap', async () => {
     const service = new TaskEmailRelayService({
       get: jest.fn().mockResolvedValue({
         userSessions: {
@@ -2706,7 +2706,7 @@ describe('TaskEmailRelayService', () => {
       .mockResolvedValueOnce({
         ok: false,
         status: 429,
-        text: async () => 'Too Many Requests',
+        text: async () => 'Too Many Requests. Retry after 2026-04-24T12:10:00.000Z',
       })
       .mockResolvedValue({
         ok: false,
@@ -2727,32 +2727,86 @@ describe('TaskEmailRelayService', () => {
     const secondInbound = await service.listInboundMessages(trigger, []);
     const cacheKey = Array.from((service as any).gmailPollQueryCache.keys())[0];
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(1);
-    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 60_000);
+    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(
+      Date.parse('2026-04-24T12:11:00.000Z')
+    );
+    await service.listInboundMessages(
+      { ...trigger, allowedToEmailPatterns: ['another-alias@aglit.ai'] },
+      []
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(3);
 
-    now += 61_000;
+    now = Date.parse('2026-04-24T12:11:01.000Z');
     const thirdInbound = await service.listInboundMessages(trigger, []);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(2);
-    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 120_000);
+    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 11 * 60_000);
 
-    now += 121_000;
+    now += 11 * 60_000 + 1_000;
     await service.listInboundMessages(trigger, []);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(3);
-    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 240_000);
+    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 21 * 60_000);
 
-    now += 241_000;
+    now += 21 * 60_000 + 1_000;
     await service.listInboundMessages(trigger, []);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(4);
-    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 480_000);
+    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 31 * 60_000);
 
-    now += 481_000;
+    now += 31 * 60_000 + 1_000;
     await service.listInboundMessages(trigger, []);
     expect((service as any).gmailPollQueryCache.get(cacheKey)?.consecutive429Count).toBe(5);
-    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 600_000);
+    expect((service as any).gmailPollQueryCache.get(cacheKey)?.backoffUntil).toBe(now + 31 * 60_000);
 
     expect(firstInbound).toHaveLength(1);
     expect(secondInbound).toHaveLength(1);
     expect(thirdInbound).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledTimes(7);
+  });
+
+  it('preserves a Gmail retry deadline when a deployment recreates the relay service', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-gmail-backoff-'));
+    let now = Date.parse('2026-04-24T12:00:00.000Z');
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokensForScopes').mockResolvedValue({
+      ok: true,
+      tokens: [{
+        accessToken: 'ya29.test',
+        scopes: ['https://www.googleapis.com/auth/gmail.modify',
+          'https://www.googleapis.com/auth/gmail.send'],
+        email: 'allen@aglit.ai',
+        sessionId: 'google-persisted-backoff-test',
+      }],
+    });
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        text: async () => 'Too Many Requests. Retry after 2026-04-24T12:15:00.000Z',
+      })
+      .mockResolvedValue({ok: true, json: async () => ({messages: []})});
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const trigger = {
+      type: 'email', provider: 'gmail', mailbox: 'allen@aglit.ai',
+    } as any;
+
+    try {
+      const firstService = new TaskEmailRelayService({userDataPath: tempRoot} as any);
+      await firstService.listInboundMessages(trigger, []);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const restartedService = new TaskEmailRelayService({userDataPath: tempRoot} as any);
+      now = Date.parse('2026-04-24T12:10:00.000Z');
+      await restartedService.listInboundMessages(trigger, []);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      now = Date.parse('2026-04-24T12:16:00.000Z');
+      await restartedService.listInboundMessages(trigger, []);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const anotherService = new TaskEmailRelayService({userDataPath: tempRoot} as any);
+      await anotherService.listInboundMessages(trigger, []);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      fs.rmSync(tempRoot, {recursive: true, force: true});
+    }
   });
 
   it('matches configured sender and recipient email patterns without hardcoded company routing', () => {

@@ -49,10 +49,10 @@ const readTaskRecordProofPath = (
   if (!record) return undefined;
   const proof = asRecord(record.proof);
   return pickString(
-    proof?.thumbnailAssetUri,
-    proof?.imageAssetUri,
-    proof?.framePath,
     isRenderableImagePath(pickString(proof?.assetUri)) ? proof?.assetUri : undefined,
+    proof?.imageAssetUri,
+    proof?.thumbnailAssetUri,
+    proof?.framePath,
     record.proofThumbnailPath,
     record.proofFramePath,
     readLastExplicitImageFromText(record.resolutionNote),

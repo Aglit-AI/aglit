@@ -1,6 +1,7 @@
 import type { LiveStreamController, VisualFrame } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
+import sharp from 'sharp';
 import { container, inject, singleton } from 'tsyringe';
 
 import { BrowserProfileService } from '../../profile/browser-profile-service';
@@ -5589,6 +5590,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         this.chromeExtensionService.captureScreenshot({
           ...controllerMetadata,
           tabId: extensionTabId,
+          format: options?.format === 'png' || /\.png$/i.test(savePath) ? 'png' : 'jpeg',
           skipAvailabilityCheck: true,
           allowFocus: options?.allowFocus === true,
         });
@@ -5626,6 +5628,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           result = await this.chromeExtensionService.captureScreenshot({
             ...controllerMetadata,
             tabId: recoveredTabId,
+            format: options?.format === 'png' || /\.png$/i.test(savePath) ? 'png' : 'jpeg',
             skipAvailabilityCheck: true,
             allowFocus: options?.allowFocus === true,
           });
@@ -5638,7 +5641,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         };
       }
       const base64 = result.dataUrl.split(',')[1] ?? '';
-      await fs.promises.writeFile(savePath, Buffer.from(base64, 'base64'));
+      let image = Buffer.from(base64, 'base64');
+      const requestedPng = options?.format === 'png' || /\.png$/i.test(savePath);
+      if (requestedPng && image.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) {
+        image = await sharp(image).png().toBuffer();
+      }
+      await fs.promises.writeFile(savePath, image);
       return {
         success: true,
         screenshotPath: savePath,

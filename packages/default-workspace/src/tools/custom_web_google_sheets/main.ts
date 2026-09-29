@@ -18,11 +18,13 @@ import {
   toTabId,
 } from './actions/generated/runtime';
 import { resolveGoogleAccessToken } from '../shared/google-workspace-api';
+import { resolveSheetShareType, resolveSignedInRequesterEmail } from './sharing';
 
 const TOOL_ID = 'custom_web_google_sheets';
 const APP_ID = 'google_sheets';
 const CUSTOM_INSERT_IMAGE_ACTION = 'custom_web_google_sheets.insert_image';
 const CUSTOM_SHARE_SHEET_ACTION = 'custom_web_google_sheets.share_sheet';
+const CUSTOM_IMPORT_WORKBOOK_ACTION = 'custom_web_google_sheets.import_workbook';
 const ACTION_ALIASES: Record<string, string> = {
   create_sheet: 'sheets.spreadsheets.create',
   update_sheet: 'sheets.spreadsheets.batchUpdate',
@@ -36,7 +38,7 @@ const ACTION_ALIASES: Record<string, string> = {
   append_values: 'sheets.spreadsheets.values.append',
   clear_values: 'sheets.spreadsheets.values.batchClear',
   clear_values_by_data_filter: 'sheets.spreadsheets.values.batchClearByDataFilter',
-  get_values: 'sheets.spreadsheets.values.batchGet',
+  get_values: 'sheets.spreadsheets.values.get',
   get_values_by_data_filter: 'sheets.spreadsheets.values.batchGetByDataFilter',
   batch_update_values: 'sheets.spreadsheets.values.batchUpdate',
   batch_update_values_by_data_filter: 'sheets.spreadsheets.values.batchUpdateByDataFilter',
@@ -46,6 +48,8 @@ const ACTION_ALIASES: Record<string, string> = {
   insert_image: CUSTOM_INSERT_IMAGE_ACTION,
   insert_image_in_cell: CUSTOM_INSERT_IMAGE_ACTION,
   share_sheet: CUSTOM_SHARE_SHEET_ACTION,
+  import_workbook: CUSTOM_IMPORT_WORKBOOK_ACTION,
+  convert_workbook_to_sheet: CUSTOM_IMPORT_WORKBOOK_ACTION,
   share_spreadsheet: CUSTOM_SHARE_SHEET_ACTION,
   set_sharing: CUSTOM_SHARE_SHEET_ACTION,
   set_permissions: CUSTOM_SHARE_SHEET_ACTION,
@@ -79,7 +83,7 @@ const ACTION_ALIASES: Record<string, string> = {
 };
 
 const DRIVE_UPLOAD_SCOPES = ['https://www.googleapis.com/auth/drive.file'];
-const DRIVE_PERMISSION_SCOPES = ['https://www.googleapis.com/auth/drive'];
+const DRIVE_PERMISSION_SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 const SHEETS_WRITE_SCOPES = ['https://www.googleapis.com/auth/spreadsheets'];
 const SHEETS_VERIFY_SCOPES = ['https://www.googleapis.com/auth/spreadsheets.readonly'];
 const DEFAULT_IMAGE_COLUMN_WIDTH_PX = 340;
@@ -165,14 +169,6 @@ const normalizeDrivePermissionRole = (value: unknown): 'reader' | 'commenter' | 
   return 'reader';
 };
 
-const normalizeDrivePermissionType = (value: unknown): 'anyone' | 'user' | 'group' | 'domain' => {
-  const normalized = toNonEmptyString(value).toLowerCase();
-  if (normalized === 'user') return 'user';
-  if (normalized === 'group') return 'group';
-  if (normalized === 'domain') return 'domain';
-  return 'anyone';
-};
-
 const resolveBooleanInput = (...values: unknown[]): boolean | undefined => {
   for (const value of values) {
     if (typeof value === 'boolean') return value;
@@ -196,7 +192,10 @@ const createSpreadsheetPermission = async (params: {
   sendNotificationEmail?: boolean;
   emailMessage?: string;
 }): Promise<Record<string, unknown>> => {
-  const query = new URLSearchParams({ supportsAllDrives: 'true' });
+  const query = new URLSearchParams({
+    supportsAllDrives: 'true',
+    fields: 'id,type,role,emailAddress',
+  });
   if (
     typeof params.sendNotificationEmail === 'boolean' &&
     (params.type === 'user' || params.type === 'group')
@@ -779,6 +778,13 @@ const handleInsertImageAction = async (
     );
   }
 
+  const imageBody = resolveNestedBody(rawInput);
+  if (imageBody.allowAnyoneWithLink !== true) {
+    throw new Error(
+      'This action makes the image anyone-readable. For private proof, embed images in an .xlsx and call import_workbook. Set allowAnyoneWithLink=true only if public access is authorized.'
+    );
+  }
+
   const lockPath = await acquireInsertImageLock(spreadsheetId);
 
   try {
@@ -899,6 +905,7 @@ const handleInsertImageAction = async (
         input: {
           ...rawInput,
           action: 'sheets.spreadsheets.values.update',
+          openLiveView: true,
           pathParams: {
             ...inputPathParams,
             spreadsheetId,
@@ -1037,7 +1044,9 @@ const handleShareSheetAction = async (
 
   const body = resolveNestedBody(rawInput);
   const role = normalizeDrivePermissionRole(rawInput.role ?? body.role);
-  const type = normalizeDrivePermissionType(rawInput.type ?? body.type);
+  const emailAddress = pickString(rawInput.emailAddress, body.emailAddress);
+  const requestedType = pickString(rawInput.type, body.type);
+  const type = resolveSheetShareType(requestedType, emailAddress);
   const allowFileDiscovery =
     resolveBooleanInput(
       rawInput.allowFileDiscovery,
@@ -1045,7 +1054,6 @@ const handleShareSheetAction = async (
       rawInput.discoverable,
       body.discoverable
     ) ?? false;
-  const emailAddress = pickString(rawInput.emailAddress, body.emailAddress);
   const domain = pickString(rawInput.domain, body.domain);
   const sendNotificationEmail = resolveBooleanInput(
     rawInput.sendNotificationEmail,
@@ -1115,6 +1123,135 @@ const parseAction = (input: Record<string, unknown>): string => {
   return typeof value === 'string' ? value.trim() : '';
 };
 
+const shareNewSheetWithRequester = async (
+  result: Record<string, unknown>,
+  rawInput: Record<string, unknown>
+): Promise<Record<string, unknown>> => {
+  if (result.success !== true) return result;
+  const requesterEmail = resolveSignedInRequesterEmail();
+  if (!requesterEmail) return result;
+
+  const data = isObjectRecord(result.data) ? result.data : {};
+  const api = isObjectRecord(data.api) ? data.api : {};
+  const response = isObjectRecord(api.response) ? api.response : {};
+  const meta = isObjectRecord(api.meta) ? api.meta : {};
+  const spreadsheetId = pickString(data.spreadsheetId, response.spreadsheetId);
+  const creatorEmail = pickString(meta.accountEmail).toLowerCase();
+  let requesterSharing: Record<string, unknown>;
+
+  if (!spreadsheetId || !creatorEmail) {
+    requesterSharing = {
+      status: 'needs_attention',
+      requesterEmail,
+      message: 'The new sheet was created, but its owner or ID was unavailable for sharing.',
+    };
+  } else if (creatorEmail === requesterEmail) {
+    requesterSharing = { status: 'owner', requesterEmail };
+  } else {
+    try {
+      const token = await resolveGoogleAccessToken({
+        input: { ...rawInput, userEmail: creatorEmail },
+        requiredScopes: DRIVE_PERMISSION_SCOPES,
+      });
+      if (!token.ok) throw new Error(token.message);
+      if (token.accountEmail.toLowerCase() !== creatorEmail) {
+        throw new Error('Google Drive authorization belongs to a different account.');
+      }
+      const permission = await createSpreadsheetPermission({
+        accessToken: token.accessToken,
+        spreadsheetId,
+        role: 'reader',
+        type: 'user',
+        allowFileDiscovery: false,
+        emailAddress: requesterEmail,
+        sendNotificationEmail: false,
+      });
+      requesterSharing = {
+        status: 'shared',
+        requesterEmail,
+        permissionId: pickString(permission.id),
+      };
+    } catch (error) {
+      requesterSharing = {
+        status: 'needs_attention',
+        requesterEmail,
+        message:
+          error instanceof Error ? error.message : 'Google Drive sharing could not be completed.',
+      };
+    }
+  }
+
+  return { ...result, data: { ...data, requesterSharing } };
+};
+
+const importWorkbook = async (rawInput: Record<string, unknown>): Promise<Record<string, unknown>> => {
+  const body = resolveNestedBody(rawInput);
+  const filePath = pickString(rawInput.filePath, body.filePath);
+  if (!filePath || !path.isAbsolute(filePath) || path.extname(filePath).toLowerCase() !== '.xlsx') {
+    throw new Error('import_workbook requires an absolute .xlsx filePath.');
+  }
+  const stats = fs.statSync(filePath);
+  if (!stats.isFile() || stats.size > 5 * 1024 * 1024) {
+    throw new Error('import_workbook requires an .xlsx file under 5 MB.');
+  }
+  const token = await resolveGoogleAccessToken({
+    input: rawInput,
+    requiredScopes: DRIVE_UPLOAD_SCOPES,
+  });
+  if (!token.ok) throw new Error(token.message);
+
+  const sourceMimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const boundary = `aglit-workbook-${Date.now().toString(36)}`;
+  const metadata = {
+    name: pickString(rawInput.title, body.title) || path.basename(filePath, '.xlsx'),
+    mimeType: 'application/vnd.google-apps.spreadsheet',
+  };
+  const payload = Buffer.concat([
+    Buffer.from(
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
+      'utf8'
+    ),
+    Buffer.from(`--${boundary}\r\nContent-Type: ${sourceMimeType}\r\n\r\n`, 'utf8'),
+    fs.readFileSync(filePath),
+    Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'),
+  ]);
+  const response = await fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,webViewLink',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token.accessToken}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body: payload,
+    }
+  );
+  const result = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  const spreadsheetId = pickString(result.id);
+  if (!response.ok || !spreadsheetId || result.mimeType !== metadata.mimeType) {
+    throw new Error(`Google Sheets import failed (${response.status}): ${JSON.stringify(result).slice(0, 300)}`);
+  }
+  const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/edit`;
+  return shareNewSheetWithRequester(
+    {
+      success: true,
+      action: CUSTOM_IMPORT_WORKBOOK_ACTION,
+      appId: APP_ID,
+      status: response.status,
+      url,
+      data: {
+        spreadsheetId,
+        title: metadata.name,
+        api: {
+          response: { spreadsheetId },
+          meta: { accountEmail: token.accountEmail },
+        },
+      },
+    },
+    rawInput
+  );
+};
+
 const emitAndExit = (payload: object) => {
   const serialized = JSON.stringify(finalizeWebToolOutput(payload));
   process.stdout.write(`${serialized}\n`, () => process.exit(0));
@@ -1146,6 +1283,11 @@ const main = async () => {
       });
       return;
     }
+    if (canonicalAction === CUSTOM_IMPORT_WORKBOOK_ACTION) {
+      const output = await importWorkbook(rawInput);
+      emitAndExit({ ...output, action, canonicalAction });
+      return;
+    }
     const handler = GENERATED_ACTION_HANDLERS[canonicalAction];
     if (!handler) {
       throw new Error(`Unsupported action "${action}" for ${TOOL_ID}.`);
@@ -1160,8 +1302,12 @@ const main = async () => {
       },
     });
 
+    const result =
+      canonicalAction === 'sheets.spreadsheets.create'
+        ? await shareNewSheetWithRequester(data as Record<string, unknown>, rawInput)
+        : (data as Record<string, unknown>);
     const output = {
-      ...(data as Record<string, unknown>),
+      ...result,
       action,
       canonicalAction,
     };

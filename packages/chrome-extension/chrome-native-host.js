@@ -1480,6 +1480,7 @@ function handleMessage(message) {
       forwardMessage({
         type: 'captureScreenshot',
         tabId: message.tabId,
+        format: message.format,
         timeoutMs: message.timeoutMs,
         allowFocus: message.allowFocus,
         fromSurface: message.fromSurface,

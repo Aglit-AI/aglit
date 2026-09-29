@@ -3947,6 +3947,7 @@ export class ChromeExtensionService {
    */
   async captureScreenshot(options?: {
     tabId?: number;
+    format?: 'png' | 'jpeg';
     skipAvailabilityCheck?: boolean;
     allowFocus?: boolean;
     fromSurface?: boolean;
@@ -3974,6 +3975,7 @@ export class ChromeExtensionService {
               type: 'captureScreenshot',
               ...controllerMetadata,
               tabId: options?.tabId,
+              format: options?.format,
               allowFocus: options?.allowFocus === true,
               fromSurface: options?.fromSurface ?? false,
               timeoutMs: 10000,

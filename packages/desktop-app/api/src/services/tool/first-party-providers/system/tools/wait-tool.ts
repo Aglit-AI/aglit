@@ -535,7 +535,6 @@ export class WaitTool extends BaseTool {
           ? [
               `Tool status is still syncing after ${seconds}s.`,
               `tool_execution_id: ${toolExecutionId}`,
-              fallbackHint || null,
               'This is not a failure. Inspect the persisted result once with p1_system action="view_tool_result".',
             ]
           : [
@@ -548,7 +547,7 @@ export class WaitTool extends BaseTool {
               lastKnownIsExecuting
                 ? 'The execution still appears active. This is not a failure. Keep waiting on the same tool_execution_id and then call p1_system action="view_tool_result" again.'
                 : null,
-              !lastKnownIsExecuting ? fallbackHint || null : null,
+              !lastKnownIsExecuting && lastKnownIsError ? fallbackHint || null : null,
               lastKnownIsExecuting
                 ? 'Call p1_system wait again on the same execution to continue.'
                 : 'The execution no longer appears active. Do not call wait again; inspect the persisted result once with p1_system action="view_tool_result" or recover deliberately.',
