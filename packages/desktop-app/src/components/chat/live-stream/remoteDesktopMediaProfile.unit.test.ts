@@ -7,14 +7,10 @@ import {
 } from './remoteDesktopMediaProfile';
 
 describe('remote desktop media profile', () => {
-  it('bounds native capture pixels and frame rate', () => {
+  it('requests desktop capture without unsupported constraints', () => {
     expect(buildRemoteDesktopDisplayMediaOptions()).toEqual({
       audio: false,
-      video: {
-        width: { max: 1600 },
-        height: { max: 1000 },
-        frameRate: { ideal: 15, max: 18 },
-      },
+      video: true,
     });
   });
 

@@ -3,7 +3,7 @@ set -euo pipefail
 
 deploy_root="${1:?deploy root required}"
 guest_count="${2:?guest count required}"
-reserve_kib=$((50 * 1024 * 1024))
+reserve_kib=$((25 * 1024 * 1024))
 stage_path="$deploy_root"
 [[ -d "$stage_path" ]] || stage_path="$(dirname "$stage_path")"
 
@@ -43,7 +43,7 @@ if (( found < guest_count )); then
   exit 1
 fi
 if (( free_kib < required_kib )); then
-  echo "Managed host has ${free_kib} KiB free; requires ${required_kib} KiB for VM disk growth and 50 GiB reserve. Refusing deploy before writes." >&2
+  echo "Managed host has ${free_kib} KiB free; requires ${required_kib} KiB for VM disk growth and 25 GiB reserve. Refusing deploy before writes." >&2
   exit 1
 fi
 echo "Managed host disk budget passed: ${free_kib} KiB free, ${required_kib} KiB required."

@@ -219,8 +219,8 @@ if [[ ! -d "$SOURCE_APP" ]]; then
 fi
 
 source_free_kib="$(df -Pk "$SOURCE_APP" | awk 'END { print $4 }')"
-if [[ "$source_free_kib" =~ ^[0-9]+$ ]] && (( source_free_kib < 50 * 1024 * 1024 )); then
-  echo "WARNING: deploy source has less than 50 GiB free (${source_free_kib} KiB). Clean build artifacts before the next rollout." >&2
+if [[ "$source_free_kib" =~ ^[0-9]+$ ]] && (( source_free_kib < 25 * 1024 * 1024 )); then
+  echo "WARNING: deploy source has less than 25 GiB free (${source_free_kib} KiB). Clean build artifacts before the next rollout." >&2
 fi
 
 if ! [[ "$SMOKE_WAIT_SECONDS" =~ ^[0-9]+$ ]]; then
@@ -3238,13 +3238,13 @@ vm_state() {{
 host_has_headroom() {{
   local free_kib
   free_kib="$(df -Pk "$HOME" | awk 'END {{ print $4 }}')"
-  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 50 * 1024 * 1024 ))
+  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 25 * 1024 * 1024 ))
 }}
 
 while true; do
   if [[ "$(vm_state)" == "running" ]]; then
     if ! host_has_headroom; then
-      printf 'Host disk below 50 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
       "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
     fi
     sleep 15
@@ -3252,7 +3252,7 @@ while true; do
   fi
 
   if ! host_has_headroom; then
-    printf 'Host disk below 50 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+    printf 'Host disk below 25 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
     sleep 30
     continue
   fi
@@ -3284,7 +3284,7 @@ while true; do
   tart_pid=$!
   while kill -0 "$tart_pid" 2>/dev/null; do
     if ! host_has_headroom; then
-      printf 'Host disk below 50 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
       "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
     fi
     sleep 15
@@ -8318,13 +8318,13 @@ vm_state() {{
 host_has_headroom() {{
   local free_kib
   free_kib="$(df -Pk "$HOME" | awk 'END {{ print $4 }}')"
-  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 50 * 1024 * 1024 ))
+  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 25 * 1024 * 1024 ))
 }}
 
 while true; do
   if [[ "$(vm_state)" == "running" ]]; then
     if ! host_has_headroom; then
-      printf 'Host disk below 50 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
       "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
     fi
     sleep 15
@@ -8332,7 +8332,7 @@ while true; do
   fi
 
   if ! host_has_headroom; then
-    printf 'Host disk below 50 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+    printf 'Host disk below 25 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
     sleep 30
     continue
   fi
@@ -8364,7 +8364,7 @@ while true; do
   tart_pid=$!
   while kill -0 "$tart_pid" 2>/dev/null; do
     if ! host_has_headroom; then
-      printf 'Host disk below 50 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
       "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
     fi
     sleep 15

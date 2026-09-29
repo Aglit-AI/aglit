@@ -40,6 +40,7 @@ import {
   getTerminalClearLineSequence,
 } from './terminal-shell-bootstrap';
 import { assessTerminalCommandResourceRisk } from './terminal-resource-guard';
+import { resolveTerminalSdkModulePath } from './terminal-sdk-module-path';
 import type { DesktopAutomationTerminalProvider } from './desktop-automation-terminal-provider';
 import type {
   ExternalTerminalWindow,
@@ -1215,11 +1216,12 @@ export class TerminalService {
       throw new Error('agentId is required when creating or retrieving a terminal session.');
     }
     const { executionMode: requestedExecutionMode, profileId } = options;
+    const sdkModulePath = resolveTerminalSdkModulePath(require.resolve('@aglit-ai/sdk'));
     const environmentVariables = {
       ...options.environmentVariables,
       AGLIT_AGENT_ID: normalizedAgentId,
       AGLIT_SESSION_ID: sessionId,
-      AGLIT_SDK_MODULE_PATH: require.resolve('@aglit-ai/sdk'),
+      AGLIT_SDK_MODULE_PATH: sdkModulePath,
     };
     const hasCommandRestrictions = this.hasCommandRestrictions(options.allowedCommands);
     const hasReadRestrictions = this.hasDirectoryRestrictions(options.allowedReadDirectories);
