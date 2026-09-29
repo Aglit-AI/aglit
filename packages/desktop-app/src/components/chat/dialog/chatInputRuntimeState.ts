@@ -9,6 +9,7 @@ export type SessionRuntimeEntry = SessionActivityEntry;
 
 export type ChatInputRuntimeStateDerivationParams = {
   loading: boolean;
+  localSendPending?: boolean;
   hasExecutingToolExecution?: boolean;
   awaitingUserMessage: boolean;
   isChatActive: boolean;
@@ -137,6 +138,7 @@ export const hasActiveToolExecution = ({
 
 export const deriveChatInputRuntimeState = ({
   loading,
+  localSendPending = false,
   hasExecutingToolExecution = false,
   awaitingUserMessage,
   isChatActive,
@@ -157,11 +159,12 @@ export const deriveChatInputRuntimeState = ({
     authoritativeSessionEntry as SessionActivityEntry | undefined
   );
   const optimisticRunActive =
-    isChatActive &&
-    (loading || (hasExecutingToolExecution && !activity.isEnded && !activity.isStopped)) &&
-    !awaitingUserMessage &&
-    !wasManuallyStoppedSession &&
-    !activity.isAwaitingUserMessage;
+    localSendPending ||
+    (isChatActive &&
+      (loading || (hasExecutingToolExecution && !activity.isEnded && !activity.isStopped)) &&
+      !awaitingUserMessage &&
+      !wasManuallyStoppedSession &&
+      !activity.isAwaitingUserMessage);
   const sessionIsActive =
     activity.isUnfinished || activity.isAwaitingUserMessage || optimisticRunActive;
   const hasActiveRunSignals =
