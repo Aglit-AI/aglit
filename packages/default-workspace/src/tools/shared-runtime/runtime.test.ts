@@ -1,3 +1,4 @@
+import { validateGeneratedToolInput } from '../../../../desktop-app/api/src/services/tool/tool-input-schema-validation';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -36,6 +37,7 @@ describe('web tool runtime wrapper', () => {
     delete process.env.AGLIT_SESSION_ID;
     delete process.env.CUSTOM_TOOL_ID;
     delete process.env.CONTEXT;
+    delete process.env.AGLIT_BROWSER_PROFILE_ID;
     global.fetch = ORIGINAL_FETCH;
     resetWebToolRuntimeState();
   });
@@ -78,12 +80,11 @@ describe('web tool runtime wrapper', () => {
   it('backgrounds custom-web navigation unless focus is explicitly requested', async () => {
     const fetchMock = jest.fn(async (_url: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as any;
+      expect(validateGeneratedToolInput('p1_browser', body.params.arguments)).toEqual({ ok: true });
       expect(body.params.arguments).toMatchObject({
         action: 'navigate',
         url: 'https://example.com/',
         openInBackground: true,
-        background: true,
-        active: false,
       });
       return {
         ok: true,
@@ -107,12 +108,11 @@ describe('web tool runtime wrapper', () => {
     const exactText = '  Period. Question? Exclamation! Colon: semicolon; comma,  ';
     const fetchMock = jest.fn(async (_url: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as any;
+      expect(validateGeneratedToolInput('p1_browser', body.params.arguments)).toEqual({ ok: true });
       expect(body.params.arguments).toMatchObject({
         action: 'type_text',
         tabId: 77,
         text: exactText,
-        background: true,
-        active: false,
       });
       return {
         ok: true,
@@ -130,6 +130,27 @@ describe('web tool runtime wrapper', () => {
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a schema-valid view through the actual runtime without navigation defaults', async () => {
+    let captured: Record<string, unknown> | undefined;
+    global.fetch = jest.fn(async (_url: unknown, init?: RequestInit) => {
+      captured = JSON.parse(String(init?.body)).params.arguments;
+      return { ok: true, status: 200, text: async () => JSON.stringify({ success: true }) };
+    }) as unknown as typeof fetch;
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+    process.env.AGLIT_BROWSER_PROFILE_ID = 'configured-profile';
+    await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'view', tabId: 77 },
+      reason: 'View an existing tab',
+    });
+    expect(captured).toBeDefined();
+    expect(validateGeneratedToolInput('p1_browser', captured!)).toEqual({ ok: true });
+    expect(captured).not.toHaveProperty('openInBackground');
+    expect(captured).not.toHaveProperty('background');
+    expect(captured).not.toHaveProperty('active');
+    expect(captured).not.toHaveProperty('browserProfileId');
   });
 
   it('drops explicit windowId without fabricating tabId', () => {

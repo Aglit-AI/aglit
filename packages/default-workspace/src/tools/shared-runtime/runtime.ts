@@ -1924,16 +1924,13 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   // Web/action tools should avoid stealing user focus by default.
   // Callers can override by explicitly setting openInBackground/background/active.
   if (request.toolName === 'p1_browser') {
-    if (!toNonEmptyString(requestArgs.assetAgentId)) {
-      requestArgs.assetAgentId = assetAgentId;
-    }
-    if (!toNonEmptyString(requestArgs.assetSessionId)) {
-      requestArgs.assetSessionId = sessionId;
-    }
-
     const action = typeof requestArgs.action === 'string' ? requestArgs.action : undefined;
     const inheritedBrowserProfileId = resolveBrowserProfileId();
-    if (!toNonEmptyString(requestArgs.browserProfileId) && inheritedBrowserProfileId) {
+    if (
+      action === 'navigate' &&
+      !toNonEmptyString(requestArgs.browserProfileId) &&
+      inheritedBrowserProfileId
+    ) {
       requestArgs.browserProfileId = inheritedBrowserProfileId;
     }
     const hasExplicitFocusPreference =
@@ -1967,7 +1964,6 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
 
       // Without an explicit tab target, open a dedicated tab.
       if (!hasExplicitTabId && !hasTrackedTabId) {
-        requestArgs.openInNewTab = true;
         clearTabId();
       }
     }
@@ -1987,16 +1983,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       }
     }
 
-    if (
-      action &&
-      action !== 'navigate' &&
-      action !== 'open_tab' &&
-      !hasExplicitFocusPreference &&
-      browserActionRequiresTabId(action)
-    ) {
-      requestArgs.background = true;
-      requestArgs.active = false;
-    }
+    // Existing-tab actions are already background-safe. They do not accept navigation focus flags.
 
     // Keep browser targeting tab-centric for web tools, except actions that still require windowId.
     const preserveWindowIdActions = new Set<string>(['select_file']);
