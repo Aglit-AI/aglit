@@ -3123,6 +3123,7 @@ async function dispatchKeyEvent(tabId, params) {
   // and the existing control indicator/live stream for the entire operation.
   await withTabDebuggerActionLock(tabId, async () => {
     await withDebugger(tabId, async () => {
+      await sendDebuggerCommand(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
       for (const event of prepared) {
         await sendDebuggerCommand(tabId, 'Input.dispatchKeyEvent', event.value);
         if (event.delay > 0) await new Promise(resolve => setTimeout(resolve, event.delay));
