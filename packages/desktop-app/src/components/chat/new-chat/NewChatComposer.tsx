@@ -91,7 +91,11 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       initialViewportHeight - window.innerHeight > 160 ||
       initialViewportHeight - (window.visualViewport?.height ?? window.innerHeight) > 160;
     const requestNativeKeyboard = () => {
-      if (root.dataset.aglitNativePlatform !== 'android' || isKeyboardVisible()) return;
+      if (
+        !['ios', 'android'].includes(root.dataset.aglitNativePlatform ?? '') ||
+        isKeyboardVisible()
+      )
+        return;
       if (Date.now() - lastNativeKeyboardRequestAt < 500) return;
       const bridge = (
         window as Window & { ReactNativeWebView?: { postMessage?: (message: string) => void } }
@@ -144,6 +148,16 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     const retries = [120, 650, 1400].map(delay =>
       window.setTimeout(() => focusComposer(true), delay)
     );
+    // The authenticated WebView can finish its layout after these first retries.
+    // Keep trying briefly so iOS can request native focus once the input is visible.
+    const retryInterval = window.setInterval(() => {
+      if (isKeyboardVisible()) {
+        window.clearInterval(retryInterval);
+        return;
+      }
+      focusComposer(true);
+    }, 850);
+    const retryTimeout = window.setTimeout(() => window.clearInterval(retryInterval), 20_000);
     let resumeRetry: number | undefined;
     let interactionRetry: number | undefined;
     const scheduleFocus = () => {
@@ -184,6 +198,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       retries.forEach(retry => window.clearTimeout(retry));
+      window.clearInterval(retryInterval);
+      window.clearTimeout(retryTimeout);
       window.clearTimeout(resumeRetry);
       window.clearTimeout(interactionRetry);
       inputRef.current?.removeEventListener('blur', onInputBlur);

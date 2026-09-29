@@ -63,14 +63,16 @@ export function MobileAuthenticatedWebViewPage({
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
   const [nativeKeyboardVisible, setNativeKeyboardVisible] = useState(Keyboard.isVisible());
   const handleMessage = (event: WebViewMessageEvent) => {
-    if (Platform.OS === 'android') {
+    if (Platform.OS === 'android' || Platform.OS === 'ios') {
       try {
         const message = JSON.parse(event.nativeEvent.data) as { type?: string };
         if (message.type === 'mobileNewChatKeyboardRequest') {
           webViewRef.current?.requestFocus();
-          (
-            NativeModules.MobileKeyboard as { showForFocusedWebView?: () => void } | undefined
-          )?.showForFocusedWebView?.();
+          if (Platform.OS === 'android') {
+            (
+              NativeModules.MobileKeyboard as { showForFocusedWebView?: () => void } | undefined
+            )?.showForFocusedWebView?.();
+          }
           return;
         }
       } catch {
