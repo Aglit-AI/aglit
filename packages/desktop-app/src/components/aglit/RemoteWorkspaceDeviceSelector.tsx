@@ -1146,8 +1146,8 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
             setIsOpen(true);
             refreshSelectorOptionsInBackground();
           }}
-          className={`relative flex min-h-12 w-full min-w-0 items-center gap-2 overflow-hidden rounded-full border border-neutral-200 bg-neutral-100 px-4 py-1.5 text-left text-neutral-950 transition-colors duration-200 hover:border-neutral-300 hover:bg-neutral-200 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
-            pendingEmployeeSelection ? 'border-neutral-400 bg-neutral-50 shadow-md' : ''
+          className={`relative flex min-h-12 w-full min-w-0 items-center gap-2 overflow-hidden rounded-full border border-neutral-200 bg-white px-4 py-1.5 text-left text-neutral-950 transition-colors duration-200 hover:border-neutral-300 hover:bg-neutral-50 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+            pendingEmployeeSelection ? 'border-neutral-400 shadow-md' : ''
           }`}
           aria-haspopup="dialog"
           aria-expanded={isOpen}
