@@ -7,6 +7,7 @@ import * as path from 'path';
 
 import {
   clearSessionPathResolverCache,
+  getCanonicalSessionPath,
   readSessionAgentIdFromPath,
   resolveSessionPath,
 } from './session-path-resolver';
@@ -41,6 +42,62 @@ describe('session-path-resolver', () => {
         return path.join(tmpRoot, ...parts);
       },
     }) as any;
+
+  it('reuses the known owner for compatibility writes instead of creating a global shell', () => {
+    const owned = path.join(tmpRoot, 'agents', 'manager', 'sessions', 'write-session');
+    fs.mkdirSync(owned, { recursive: true });
+    fs.writeFileSync(
+      path.join(owned, 'session-config.json'),
+      JSON.stringify({ agentId: 'manager' })
+    );
+    expect(
+      getCanonicalSessionPath(createStorageManager(), 'write-session', { ensureDirectory: true })
+    ).toBe(owned);
+    expect(fs.existsSync(path.join(tmpRoot, 'sessions', 'write-session'))).toBe(false);
+  });
+
+  it('rejects ambiguous owner discovery before a compatibility write', () => {
+    for (const agentId of ['one', 'two']) {
+      const owned = path.join(tmpRoot, 'agents', agentId, 'sessions', 'ambiguous-write');
+      fs.mkdirSync(owned, { recursive: true });
+      fs.writeFileSync(path.join(owned, 'session-config.json'), JSON.stringify({ agentId }));
+    }
+    expect(() =>
+      getCanonicalSessionPath(createStorageManager(), 'ambiguous-write', { ensureDirectory: true })
+    ).toThrow('Ambiguous session ownership');
+    expect(fs.existsSync(path.join(tmpRoot, 'sessions', 'ambiguous-write'))).toBe(false);
+  });
+
+  it('keeps unambiguous legacy sessions while explicit writes never fall into another agent', () => {
+    const legacy = path.join(tmpRoot, 'sessions', 'legacy-write');
+    fs.mkdirSync(legacy, { recursive: true });
+    fs.writeFileSync(path.join(legacy, 'session-config.json'), '{}');
+    expect(
+      getCanonicalSessionPath(createStorageManager(), 'legacy-write', { ensureDirectory: true })
+    ).toBe(legacy);
+    const other = path.join(tmpRoot, 'agents', 'other', 'sessions', 'owned-write');
+    fs.mkdirSync(other, { recursive: true });
+    fs.writeFileSync(path.join(other, 'session-config.json'), JSON.stringify({ agentId: 'other' }));
+    const requested = getCanonicalSessionPath(createStorageManager(), 'owned-write', {
+      agentId: 'requested',
+      ensureDirectory: true,
+    });
+    expect(requested).toBe(path.join(tmpRoot, 'agents', 'requested', 'sessions', 'owned-write'));
+    expect(requested).not.toBe(other);
+  });
+
+  it('rejects conflicting persisted ownership in an explicit agent directory', () => {
+    const owned = path.join(tmpRoot, 'agents', 'manager', 'sessions', 'conflict');
+    fs.mkdirSync(owned, { recursive: true });
+    fs.writeFileSync(path.join(owned, 'session-config.json'), JSON.stringify({ agentId: 'other' }));
+    expect(() =>
+      resolveSessionPath(createStorageManager(), {
+        agentId: 'manager',
+        sessionId: 'conflict',
+        ensureDirectory: true,
+      })
+    ).toThrow('Session ownership conflicts');
+  });
 
   it('reads an explicitly owned packaged session from the macOS dev sibling root', () => {
     const appSupportRoot = path.join(tmpRoot, 'Application Support');

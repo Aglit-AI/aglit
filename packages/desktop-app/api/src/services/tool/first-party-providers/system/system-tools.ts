@@ -121,6 +121,7 @@ import {
 } from '../../../core/desktop-automation-service';
 import { SessionManager } from '../../../core/session-manager';
 import { FileStorageManager } from '../../../core/file-storage-manager';
+import { resolveSessionPath } from '../../../chat/session-path-resolver';
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
@@ -3786,12 +3787,18 @@ export class SystemToolsProvider {
 
       if (copyToSession && requesterSessionId && audioExists) {
         try {
-          const userDataDir = PathManager.getUserDataPath();
-          const artifactsDir = path.join(userDataDir, 'sessions', requesterSessionId, 'artifacts');
+          const sessionPath = resolveSessionPath(container.resolve(FileStorageManager), {
+            agentId: requesterAgentId,
+            sessionId: requesterSessionId,
+            ensureDirectory: true,
+          });
+          const artifactsDir = path.join(sessionPath, 'artifacts');
           fs.mkdirSync(artifactsDir, { recursive: true });
           const filename = path.basename(clip.audioPath);
           fs.copyFileSync(clip.audioPath, path.join(artifactsDir, filename));
-          sessionAssetUri = `aglit-ai-dev://session/sessions/${requesterSessionId}/artifacts/${filename}`;
+          sessionAssetUri = buildSessionAssetUri(
+            `agents/${requesterAgentId}/sessions/${requesterSessionId}/artifacts/${filename}`
+          );
         } catch (err) {
           console.warn('[SystemToolsProvider] Failed to copy speech clip to session:', err);
         }
@@ -4747,8 +4754,11 @@ export class SystemToolsProvider {
     // Copy to session folder if requested (for remote playback)
     if (copyToSession && sessionId) {
       try {
-        const userDataDir = PathManager.getUserDataPath();
-        const sessionPath = path.join(userDataDir, 'sessions', sessionId);
+        const sessionPath = resolveSessionPath(container.resolve(FileStorageManager), {
+          agentId,
+          sessionId,
+          ensureDirectory: true,
+        });
         const artifactsDir = path.join(sessionPath, 'artifacts');
         fs.mkdirSync(artifactsDir, { recursive: true });
 
@@ -4756,7 +4766,9 @@ export class SystemToolsProvider {
         const destPath = path.join(artifactsDir, filename);
         fs.copyFileSync(expandedPath, destPath);
 
-        sessionAssetUri = `aglit-ai-dev://session/sessions/${sessionId}/artifacts/${filename}`;
+        sessionAssetUri = buildSessionAssetUri(
+          `agents/${agentId}/sessions/${sessionId}/artifacts/${filename}`
+        );
       } catch (err) {
         console.warn('[SystemToolsProvider] Failed to copy audio to session:', err);
       }
@@ -5179,8 +5191,11 @@ export class SystemToolsProvider {
     // Copy to session folder (default for video to support remote playback)
     if (copyToSession && sessionId) {
       try {
-        const userDataDir = PathManager.getUserDataPath();
-        const sessionPath = path.join(userDataDir, 'sessions', sessionId);
+        const sessionPath = resolveSessionPath(container.resolve(FileStorageManager), {
+          agentId,
+          sessionId,
+          ensureDirectory: true,
+        });
         const artifactsDir = path.join(sessionPath, 'artifacts');
         fs.mkdirSync(artifactsDir, { recursive: true });
 
@@ -5188,7 +5203,9 @@ export class SystemToolsProvider {
         const destPath = path.join(artifactsDir, filename);
         fs.copyFileSync(expandedPath, destPath);
 
-        sessionAssetUri = buildSessionAssetUri(`sessions/${sessionId}/artifacts/${filename}`);
+        sessionAssetUri = buildSessionAssetUri(
+          `agents/${agentId}/sessions/${sessionId}/artifacts/${filename}`
+        );
 
         const subtitleCandidates = resolveSubtitleCandidates();
         const collectedTracks: LiveStreamSubtitleTrack[] = [];
@@ -5212,7 +5229,7 @@ export class SystemToolsProvider {
             // Best-effort.
           }
           const subSessionAssetUri = buildSessionAssetUri(
-            `sessions/${sessionId}/artifacts/${subFileName}`
+            `agents/${agentId}/sessions/${sessionId}/artifacts/${subFileName}`
           );
           const language = extractLanguageFromFileName(subFileName);
           collectedTracks.push({
@@ -7260,13 +7277,11 @@ export class SystemToolsProvider {
         };
       }
 
-      const sessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
+      const sessionPath = resolveSessionPath(container.resolve(FileStorageManager), {
         agentId,
-        'sessions',
-        sessionId
-      );
+        sessionId,
+        ensureDirectory: true,
+      });
       const artifactsDir = path.join(sessionPath, 'artifacts');
       fs.mkdirSync(artifactsDir, { recursive: true });
       const parsedSource = path.parse(absolutePath);

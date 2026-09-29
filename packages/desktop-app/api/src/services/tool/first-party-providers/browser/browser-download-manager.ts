@@ -1,3 +1,4 @@
+import { resolveSessionPath } from '../../../chat/session-path-resolver';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -560,9 +561,14 @@ export class BrowserDownloadManager {
 
   private getSessionDownloadsDirectory(agentId: string, sessionId: string): string {
     try {
-      return this.storageManager.getFullFilePath(['sessions', sessionId, 'downloads'], {
+      const sessionPath = resolveSessionPath(this.storageManager, {
+        agentId,
+        sessionId,
         ensureDirectory: true,
       });
+      const downloadsDir = path.join(sessionPath, 'downloads');
+      fs.mkdirSync(downloadsDir, { recursive: true });
+      return downloadsDir;
     } catch {
       const fallback = path.join(os.tmpdir(), 'aglit-downloads', agentId, sessionId);
       fs.mkdirSync(fallback, { recursive: true });

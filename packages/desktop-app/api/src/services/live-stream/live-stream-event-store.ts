@@ -105,7 +105,11 @@ export class LiveStreamEventStore {
   ): string {
     const ensureParent = options.ensureParent !== false;
     const fullPath = path.join(
-      getCanonicalSessionPath(this.storageManager, sessionId, { ensureParent }),
+      getCanonicalSessionPath(this.storageManager, sessionId, {
+        agentId,
+        ensureDirectory: ensureParent,
+        ensureParent,
+      }),
       'live-streams',
       'events.jsonl'
     );

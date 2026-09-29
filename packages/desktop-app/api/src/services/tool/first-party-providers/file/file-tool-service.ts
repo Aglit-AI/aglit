@@ -1,3 +1,4 @@
+import { resolveSessionPath } from '../../../chat/session-path-resolver';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -482,9 +483,13 @@ export function createSessionFileBackup(params: {
 }): string | null {
   const { sourcePath, agentId, sessionId } = params;
   try {
-    const backupDir = storageManager.getFullFilePath(['sessions', sessionId, 'file-backups'], {
+    const sessionPath = resolveSessionPath(storageManager, {
+      agentId,
+      sessionId,
       ensureDirectory: true,
     });
+    const backupDir = path.join(sessionPath, 'file-backups');
+    fs.mkdirSync(backupDir, { recursive: true });
     return createFileBackup(sourcePath, {
       backupDirectory: backupDir,
       includePathHash: true,
