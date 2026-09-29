@@ -2182,7 +2182,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             />
           </div>
           {statusOverlay && !webRtcRemoteStream && !showPreservedDecodedFrame ? (
-            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black text-white">
               {statusOverlay}
             </div>
           ) : null}
