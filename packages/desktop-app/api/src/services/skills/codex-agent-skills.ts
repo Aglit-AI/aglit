@@ -105,13 +105,12 @@ export async function materializeCodexAgentSkills({
     const old = await fs.lstat(directory).catch(() => null);
     if (old?.isSymbolicLink() || (old && !old.isDirectory()))
       await fs.rm(directory, { force: true });
+    const actionsPath = path.join(directory, 'actions');
+    const actionsStat = await fs.lstat(actionsPath).catch(() => null);
+    if (actionsStat?.isSymbolicLink() || (actionsStat && !actionsStat.isDirectory()))
+      await fs.rm(actionsPath, { force: true });
     for (const [relative, content] of files) {
       const destination = path.join(directory, relative);
-      if (relative.startsWith('actions/')) {
-        const actionsPath = path.join(directory, 'actions');
-        const actionsStat = await fs.lstat(actionsPath).catch(() => null);
-        if (actionsStat?.isSymbolicLink()) await fs.rm(actionsPath, { force: true });
-      }
       await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
       const current = await fs.lstat(destination).catch(() => null);
       if (
@@ -123,7 +122,6 @@ export async function materializeCodexAgentSkills({
       await fs.writeFile(temporary, content, { mode: 0o600 });
       await fs.rename(temporary, destination);
     }
-    const actionsPath = path.join(directory, 'actions');
     for (const entry of await fs.readdir(actionsPath).catch(() => [] as string[])) {
       if (!files.has(`actions/${entry}`))
         await fs.rm(path.join(actionsPath, entry), { recursive: true, force: true });

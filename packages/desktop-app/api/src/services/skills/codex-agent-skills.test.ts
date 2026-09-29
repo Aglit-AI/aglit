@@ -117,5 +117,9 @@ describe('native saved skill discovery', () => {
     await materializeCodexAgentSkills(input);
     expect(fs.readFileSync(path.join(target, 'SKILL.md'), 'utf8')).toBe('Do not replace');
     expect(fs.lstatSync(path.join(root, name)).isSymbolicLink()).toBe(false);
+    fs.symlinkSync(target, path.join(root, name, 'actions'), 'dir');
+    await materializeCodexAgentSkills(input);
+    expect(fs.readFileSync(path.join(target, 'SKILL.md'), 'utf8')).toBe('Do not replace');
+    expect(fs.existsSync(path.join(root, name, 'actions'))).toBe(false);
   });
 });
