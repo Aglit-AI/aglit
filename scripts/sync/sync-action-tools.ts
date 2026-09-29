@@ -19,6 +19,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
+const { copyRuntimeDependencies } = require('./tool-runtime-dependencies.cjs');
 const { withWorkspaceDistLock } = require('../build/workspace-dist-lock.cjs');
 
 // Root of the monorepo
@@ -1074,6 +1075,7 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
     language = 'javascript';
   }
 
+  copyRuntimeDependencies(srcToolDir, distToolDir);
   stripTypeScriptArtifacts(distToolDir);
 
   const metadata = buildMetadata({
