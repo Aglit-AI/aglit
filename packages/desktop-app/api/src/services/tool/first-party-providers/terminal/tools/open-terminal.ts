@@ -224,7 +224,7 @@ export class OpenTerminalTool {
       // Keep these runtime-owned values ahead of profile-provided environment variables.
       securityOptions.environmentVariables = {
         ...securityOptions.environmentVariables,
-        AGLIT_AGENT_ID: context.agentId,
+        AGLIT_AGENT_ID: context?.agentId ?? '',
         AGLIT_SESSION_ID: sessionId,
       };
 
