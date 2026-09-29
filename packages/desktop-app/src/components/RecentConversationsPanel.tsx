@@ -55,6 +55,13 @@ import {
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
 import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
+import {
+  EmployeeStreamThumbnail,
+  appendDevicePreviewVersionParam,
+  normalizeDevicePreviewSrc,
+} from './aglit/EmployeeStreamThumbnail';
+import type { RemoteHeaderDeviceOption } from './aglit/RemoteDeviceSelector';
+import { toEmployeeNameFromDevice } from './aglit/RemoteWorkspaceDeviceSelector';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { ActiveChatIndicator } from './chat/multi-chat/ActiveChatIndicator';
 import { resolveToolReason } from './chat/utils/toolReason';
@@ -840,6 +847,10 @@ interface RecentConversationsPanelProps {
   includeTaskConversations?: boolean;
   hideHeader?: boolean;
   compact?: boolean;
+  employeeStreams?: readonly RemoteHeaderDeviceOption[];
+  selectedEmployeeDeviceId?: string;
+  selectedEmployeeWorkspaceId?: string;
+  onEmployeeSelect?: (deviceId: string, workspaceId: string) => void;
 }
 
 type ConversationSearchDeepLinkEventDetail = {
@@ -860,6 +871,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   includeTaskConversations = true,
   hideHeader = false,
   compact = false,
+  employeeStreams = [],
+  selectedEmployeeDeviceId,
+  selectedEmployeeWorkspaceId,
+  onEmployeeSelect,
 }: RecentConversationsPanelProps) {
   const { t } = useTypedTranslation();
   const pathname = useCurrentPathname();
@@ -2220,6 +2235,65 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           */}
         </div>
       )}
+
+      {isRemoteWorkspaceContext && employeeStreams.length > 0 && onEmployeeSelect ? (
+        <section
+          className="flex-none border-b border-neutral-100 pb-2 pt-2"
+          aria-label="Employee desktop streams"
+        >
+          <div className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">
+            Desktops
+          </div>
+          <div className="flex gap-3 overflow-x-auto overscroll-x-contain px-3 pb-1 scrollbar-hide">
+            {Array.from(
+              new Map(employeeStreams.map(device => [device.deviceId, device])).values()
+            ).map(device => {
+              const workspaceId =
+                device.managedWorkspaces?.find(
+                  workspace => workspace.workspaceId === selectedEmployeeWorkspaceId
+                )?.workspaceId ||
+                device.managedWorkspaces?.find(workspace => workspace.workspaceId)?.workspaceId ||
+                selectedEmployeeWorkspaceId ||
+                '';
+              if (!workspaceId) return null;
+              const rawPreview = device.lastDesktopFrameUrl?.trim();
+              const previewSrc = rawPreview
+                ? appendDevicePreviewVersionParam(
+                    normalizeDevicePreviewSrc(rawPreview, {
+                      deviceId: device.deviceId,
+                      workspaceId,
+                    }),
+                    device.lastDesktopFrameUpdatedAt
+                  )
+                : null;
+              const selected = device.deviceId === selectedEmployeeDeviceId;
+              return (
+                <button
+                  key={device.deviceId}
+                  type="button"
+                  onClick={() => onEmployeeSelect(device.deviceId, workspaceId)}
+                  className="flex w-[76px] flex-none flex-col items-center gap-1.5 text-center"
+                  aria-label={`Open ${toEmployeeNameFromDevice(device)} desktop`}
+                  aria-current={selected ? 'page' : undefined}
+                >
+                  <span
+                    className={`rounded-[14px] p-0.5 ${selected ? 'ring-2 ring-blue-500' : 'ring-1 ring-neutral-200'}`}
+                  >
+                    <EmployeeStreamThumbnail
+                      src={previewSrc}
+                      platform={device.platform}
+                      className="h-[54px] w-[70px] rounded-[11px]"
+                    />
+                  </span>
+                  <span className="w-full truncate text-[11px] font-medium text-neutral-700">
+                    {toEmployeeNameFromDevice(device)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
 
       {/* Search Bar */}
       <div className="flex-shrink-0 px-3 pb-2 pt-3">

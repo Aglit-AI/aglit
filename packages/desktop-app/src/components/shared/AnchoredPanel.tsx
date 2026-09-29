@@ -1,6 +1,6 @@
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 type AnchoredPanelPlacement = 'top-right' | 'bottom-right';
@@ -26,26 +26,7 @@ export function AnchoredPanel({
   containerClassName,
   zIndex = 100015,
 }: AnchoredPanelProps) {
-  const panelRef = useRef<HTMLDivElement>(null);
-
   useEscapeToClose(isOpen, onClose, zIndex);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    const handlePointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (panelRef.current?.contains(target)) {
-        return;
-      }
-      onClose();
-    };
-
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => document.removeEventListener('mousedown', handlePointerDown);
-  }, [isOpen, onClose]);
 
   if (!isOpen || typeof document === 'undefined') {
     return null;
@@ -53,16 +34,25 @@ export function AnchoredPanel({
 
   const placementClassName =
     placement === 'bottom-right'
-      ? 'fixed inset-x-0 bottom-0 flex justify-end px-3 pb-3 sm:px-6 sm:pb-6'
-      : 'fixed inset-x-0 top-0 flex justify-end px-3 pt-16 sm:px-6 sm:pt-20';
+      ? 'fixed inset-0 flex items-end justify-end px-3 pb-3 sm:px-6 sm:pb-6'
+      : 'fixed inset-0 flex items-start justify-end px-3 pt-16 sm:px-6 sm:pt-20';
 
   return createPortal(
     <div
-      className={`pointer-events-none ${placementClassName} ${containerClassName ?? ''}`.trim()}
+      className={`pointer-events-auto ${placementClassName} ${containerClassName ?? ''}`.trim()}
       style={{ zIndex }}
+      onPointerDown={event => event.stopPropagation()}
+      onPointerUp={event => event.stopPropagation()}
+      onTouchStart={event => event.stopPropagation()}
+      onTouchEnd={event => event.stopPropagation()}
+      onClick={event => {
+        event.stopPropagation();
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div
-        ref={panelRef}
         className={`pointer-events-auto ${widthClassName ?? 'w-full max-w-[min(96vw,40rem)]'}`.trim()}
       >
         <div

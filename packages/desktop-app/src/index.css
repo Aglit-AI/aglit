@@ -4344,3 +4344,78 @@ textarea:focus {
   direction: ltr;
   unicode-bidi: bidi-override;
 }
+
+html.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame:not(.has-stream-surface),
+html.aglit-mobile-webview-embed
+  .aglit-new-chat-desktop-frame:not(.has-stream-surface)
+  .aglit-new-chat-stream-stage {
+  background: #f3f4f7 !important;
+}
+
+/* In the native phone shell the composer participates in layout, so a live
+   desktop cannot remain cropped beneath the bottom input. */
+@media (max-width: 960px) {
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    .aglit-new-chat-composer-dock {
+    position: relative !important;
+    bottom: auto !important;
+    inset-inline: auto !important;
+    flex: 0 0 auto;
+    padding-bottom: max(0.25rem, var(--aglit-native-safe-area-bottom, 0px)) !important;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame.has-mobile-stream.is-chat-open:not(.is-mobile-stream-expanded)
+    .aglit-new-chat-stream-stage {
+    position: absolute !important;
+    inset: 0 !important;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame.has-mobile-stream.is-chat-open:not(.is-mobile-stream-expanded)
+    .aglit-new-chat-drawer {
+    flex: 1 1 auto;
+    border-radius: inherit !important;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer {
+    border-radius: 12px 12px 8px 8px !important;
+  }
+}
+
+@media (max-width: 960px) and (orientation: landscape) {
+  html.aglit-mobile-webview-embed .aglit-new-chat-main-shell {
+    padding-inline: 0 !important;
+    padding-top: 0 !important;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-main-shell > main {
+    padding-top: 0 !important;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) {
+    border-radius: 0 !important;
+  }
+}
+
+/* The native WebView stays a phone surface after rotating to landscape. */
+html.aglit-mobile-webview-embed [data-employee-selector-dialog='true'] {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  max-width: none !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: white !important;
+}
+
+html.aglit-mobile-webview-embed [data-employee-selector-mobile-header='true'] {
+  display: flex !important;
+}

@@ -3,9 +3,10 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
+import { ArrowLeft } from 'lucide-react';
+
 import {
   ResponsiveOverlayBody,
-  ResponsiveOverlayGrabber,
   ResponsiveOverlayHeader,
   ResponsiveOverlaySurface,
 } from './ResponsiveOverlay';
@@ -69,7 +70,12 @@ export function AnchoredMenu({
     }
     const updateLayout = () => {
       const viewport = window.visualViewport;
-      setIsMobileSheet((viewport?.width ?? window.innerWidth) < 640);
+      const nativeEmbed = Boolean(
+        (window as Window & { ReactNativeWebView?: unknown; __AGLIT_MOBILE_CLIENT__?: boolean })
+          .ReactNativeWebView ||
+        (window as Window & { __AGLIT_MOBILE_CLIENT__?: boolean }).__AGLIT_MOBILE_CLIENT__
+      );
+      setIsMobileSheet((viewport?.width ?? window.innerWidth) < 640 || nativeEmbed);
     };
     updateLayout();
     window.addEventListener('resize', updateLayout);
@@ -121,29 +127,6 @@ export function AnchoredMenu({
     };
   }, [align, anchorRef, isMobileSheet, isOpen, offset, side, viewportPadding]);
 
-  useLayoutEffect(() => {
-    if (!isOpen || typeof document === 'undefined') {
-      return;
-    }
-
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target) {
-        return;
-      }
-      if (panelRef.current?.contains(target)) {
-        return;
-      }
-      if (anchorRef.current?.contains(target)) {
-        return;
-      }
-      onClose();
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown, true);
-    return () => document.removeEventListener('pointerdown', handlePointerDown, true);
-  }, [anchorRef, isOpen, onClose]);
-
   if (!isOpen || typeof document === 'undefined') {
     return null;
   }
@@ -152,35 +135,78 @@ export function AnchoredMenu({
     <ResponsiveOverlaySurface
       mobileSheet={isMobileSheet}
       className={`flex max-h-full min-h-0 flex-col ${
-        isMobileSheet ? 'max-w-none rounded-b-none rounded-t-[28px] border-b-0' : 'rounded-2xl'
+        isMobileSheet
+          ? 'h-full max-w-none !rounded-none !border-0 !shadow-none !ring-0 bg-white'
+          : 'rounded-2xl'
       } ${className ?? ''}`}
     >
-      {isMobileSheet ? <ResponsiveOverlayGrabber /> : null}
-      {!hideHeader && title ? (
+      {isMobileSheet ? (
+        <div
+          className="flex flex-none items-center gap-3 border-b border-neutral-200 bg-white px-3 pb-3"
+          style={{
+            paddingTop:
+              'calc(var(--aglit-native-safe-area-top, env(safe-area-inset-top)) + 0.75rem)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-full text-neutral-800 hover:bg-neutral-100"
+            aria-label="Back"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-base font-semibold text-neutral-950">
+              {title || 'Menu'}
+            </div>
+            {description ? (
+              <div className="truncate text-xs text-neutral-500">{description}</div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      {!isMobileSheet && !hideHeader && title ? (
         <ResponsiveOverlayHeader title={title} description={description} compact={compact} />
       ) : null}
-      <ResponsiveOverlayBody className={bodyClassName}>{children}</ResponsiveOverlayBody>
+      <ResponsiveOverlayBody
+        className={`${bodyClassName} ${isMobileSheet ? '!h-auto !min-h-0 flex-1' : ''}`}
+        style={
+          isMobileSheet
+            ? { paddingBottom: 'var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom))' }
+            : undefined
+        }
+      >
+        {children}
+      </ResponsiveOverlayBody>
     </ResponsiveOverlaySurface>
   );
 
   return ReactDOM.createPortal(
     <div
-      className={`fixed inset-0 ${isMobileSheet ? 'bg-slate-950/35 backdrop-blur-[2px]' : ''}`}
+      className={`fixed inset-0 ${isMobileSheet ? 'bg-white' : ''}`}
       style={{ zIndex }}
-      onPointerDown={event => {
-        if (event.target === event.currentTarget) {
+      onPointerDown={event => event.stopPropagation()}
+      onPointerUp={event => event.stopPropagation()}
+      onTouchStart={event => event.stopPropagation()}
+      onTouchEnd={event => event.stopPropagation()}
+      onClick={event => {
+        event.stopPropagation();
+        // Keep the overlay mounted through pointerup/click. Closing on
+        // pointerdown lets the same tap activate a control underneath.
+        if (!isMobileSheet && event.target === event.currentTarget) {
           onClose();
         }
       }}
     >
       <div
         ref={panelRef}
-        className={isMobileSheet ? 'absolute inset-x-0 bottom-0' : 'absolute'}
+        className={isMobileSheet ? 'absolute inset-0' : 'absolute'}
         style={
           isMobileSheet
             ? {
-                maxHeight: 'min(88dvh, calc(100dvh - env(safe-area-inset-top) - 12px))',
-                paddingBottom: 'env(safe-area-inset-bottom)',
+                height: '100dvh',
+                maxHeight: '100dvh',
               }
             : {
                 left: position?.left ?? -9999,
@@ -190,7 +216,7 @@ export function AnchoredMenu({
               }
         }
       >
-        <div className={isMobileSheet ? 'w-full' : widthClassName}>{panel}</div>
+        <div className={isMobileSheet ? 'h-full w-full' : widthClassName}>{panel}</div>
       </div>
     </div>,
     document.body

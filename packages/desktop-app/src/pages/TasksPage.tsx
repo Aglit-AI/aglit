@@ -3208,6 +3208,22 @@ export const TasksPage = React.memo(function TasksPage() {
       }}
     />
   );
+  const handleRecentEmployeeSelect = (deviceId: string, workspaceId: string) => {
+    if (workspaceId === selectedWorkspaceTaskScopeId && selectTaskEmployeeDevice(deviceId)) {
+      setChatsOpen(false);
+      return;
+    }
+    if (onSelectRemoteHeaderDeviceWorkspace) {
+      onSelectRemoteHeaderDeviceWorkspace(deviceId, workspaceId);
+    } else {
+      onSelectRemoteHeaderDevice?.(deviceId);
+      onSelectRemoteHeaderWorkspace?.(workspaceId);
+    }
+    setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+    navigateHeaderSelectorDevice(deviceId, workspaceId);
+    setChatsOpen(false);
+  };
+
   return (
     <div className="aglit-new-chat-surface aglit-tasks-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
@@ -3218,6 +3234,10 @@ export const TasksPage = React.memo(function TasksPage() {
           chatsPanel={
             <RecentConversationsPanel
               hideHeader={true}
+              employeeStreams={headerSelectorDevices}
+              selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
+              selectedEmployeeWorkspaceId={selectedHeaderWorkspaceId}
+              onEmployeeSelect={handleRecentEmployeeSelect}
               customEntries={authoritativeTaskChatEntries}
               includeTaskConversations={true}
               onConversationClick={handleRecentChatClick}

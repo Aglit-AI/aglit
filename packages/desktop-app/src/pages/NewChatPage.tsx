@@ -7406,6 +7406,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
     />
   );
 
+  const handleRecentEmployeeSelect = (deviceId: string, workspaceId: string) => {
+    if (onSelectRemoteHeaderDeviceWorkspace) {
+      navigateHeaderSelectorDevice(deviceId, workspaceId, { routeManagedByBootstrap: true });
+      onSelectRemoteHeaderDeviceWorkspace(deviceId, workspaceId);
+    } else {
+      onSelectRemoteHeaderDevice?.(deviceId);
+      onSelectRemoteHeaderWorkspace?.(workspaceId);
+      navigateHeaderSelectorDevice(deviceId, workspaceId);
+    }
+    setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+    setChatsDrawerOpen(false);
+  };
+
   if (isRouteDeviceUnavailable) {
     return (
       <div
@@ -7420,6 +7433,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
             chatsPanel={
               <RecentConversationsPanel
                 hideHeader={true}
+                employeeStreams={headerSelectorDevices}
+                selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
+                selectedEmployeeWorkspaceId={headerSelectorSelectedWorkspaceId}
+                onEmployeeSelect={handleRecentEmployeeSelect}
                 onConversationClick={summary => handleRecentConversationClick(summary)}
               />
             }
@@ -7493,6 +7510,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
             chatsPanel={
               <RecentConversationsPanel
                 hideHeader={true}
+                employeeStreams={headerSelectorDevices}
+                selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
+                selectedEmployeeWorkspaceId={headerSelectorSelectedWorkspaceId}
+                onEmployeeSelect={handleRecentEmployeeSelect}
                 onConversationClick={summary => handleRecentConversationClick(summary)}
               />
             }
@@ -7577,6 +7598,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
               chatsPanel={
                 <RecentConversationsPanel
                   hideHeader={true}
+                  employeeStreams={headerSelectorDevices}
+                  selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
+                  selectedEmployeeWorkspaceId={headerSelectorSelectedWorkspaceId}
+                  onEmployeeSelect={handleRecentEmployeeSelect}
                   onConversationClick={summary => handleRecentConversationClick(summary)}
                 />
               }
@@ -7625,6 +7650,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
             chatsPanel={
               <RecentConversationsPanel
                 hideHeader={true}
+                employeeStreams={headerSelectorDevices}
+                selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
+                selectedEmployeeWorkspaceId={headerSelectorSelectedWorkspaceId}
+                onEmployeeSelect={handleRecentEmployeeSelect}
                 onConversationClick={summary => handleRecentConversationClick(summary)}
               />
             }
