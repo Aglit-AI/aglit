@@ -153,6 +153,42 @@ describe('web tool runtime wrapper', () => {
     expect(captured).not.toHaveProperty('browserProfileId');
   });
 
+  it.each([
+    { overrides: {}, expectedAgent: 'root-agent', expectedSession: 'runtime-test-session' },
+    {
+      overrides: { agentId: 'aglit-milly-agent', sessionId: 'delegated-session' },
+      expectedAgent: 'aglit-milly-agent',
+      expectedSession: 'delegated-session',
+    },
+  ])(
+    'preserves screenshot ownership in the SDK envelope: $expectedSession',
+    async ({ overrides, expectedAgent, expectedSession }) => {
+      let captured:
+        | { context: Record<string, unknown>; params: { arguments: Record<string, unknown> } }
+        | undefined;
+      let requestUrl: unknown;
+      global.fetch = jest.fn(async (url: unknown, init?: RequestInit) => {
+        requestUrl = url;
+        captured = JSON.parse(String(init?.body));
+        return { ok: true, status: 200, text: async () => JSON.stringify({ success: true }) };
+      }) as unknown as typeof fetch;
+      process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+      await runTool({
+        toolName: 'p1_browser',
+        args: { action: 'view', tabId: 77 },
+        reason: 'Capture evidence in caller session',
+        ...overrides,
+      });
+      expect(requestUrl).toBe(`http://127.0.0.1:49118/agents/${expectedAgent}/tools/execute`);
+      expect(captured?.context).toEqual({ agentId: expectedAgent, sessionId: expectedSession });
+      expect(captured?.params.arguments).not.toHaveProperty('assetAgentId');
+      expect(captured?.params.arguments).not.toHaveProperty('assetSessionId');
+      expect(validateGeneratedToolInput('p1_browser', captured!.params.arguments)).toEqual({
+        ok: true,
+      });
+    }
+  );
+
   it('drops explicit windowId without fabricating tabId', () => {
     const result = finalizeWebToolOutput({
       success: true,

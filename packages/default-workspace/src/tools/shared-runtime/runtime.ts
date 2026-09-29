@@ -1659,11 +1659,6 @@ export const resolveAgentId = (): string => {
   );
 };
 
-const resolveAssetAgentId = (): string =>
-  toNonEmptyString(process.env.AGLIT_AGENT_ID) ||
-  toNonEmptyString(process.env.AGENT_ID) ||
-  'root-agent';
-
 const resolveBrowserProfileId = (): string | undefined => {
   return (
     toNonEmptyString(process.env.AGLIT_BROWSER_PROFILE_ID) ||
@@ -1911,7 +1906,6 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   // Backend authorization still flows through internalCustomToolId for approved custom tools.
   const agentId = request.agentId || resolveAgentId();
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
-  const assetAgentId = request.agentId || resolveAssetAgentId();
   const parentReason = resolveParentToolReason();
   // Child calls from custom tools should stay internal by default so approval/chat UX
   // behaves like a single custom-tool action unless explicitly overridden.
