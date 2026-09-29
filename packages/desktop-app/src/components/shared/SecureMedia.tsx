@@ -800,7 +800,6 @@ const getRuntimeMediaRequestPath = (url: string): string | null => {
   }
 };
 
-
 const getRuntimeMediaRequestHeaders = (
   headers: Record<string, string>,
   targetUrl: string
@@ -2197,6 +2196,9 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   );
 
   if (loadError) {
+    if (fallback && !showRetry) {
+      return <>{fallback}</>;
+    }
     return (
       <span
         role="alert"
