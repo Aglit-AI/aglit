@@ -445,11 +445,8 @@ export class BrowserClickTool extends BaseBrowserTool {
       });
       // A page transition or smooth scroll can temporarily cover a known target.
       // Retry only hit-testing, before sending any pointer event; never repeat a click.
-      for (
-        let attempt = 0;
-        resolved.ok && resolved.resolution.obstructed && attempt < 3;
-        attempt++
-      ) {
+      const readinessDeadline = Date.now() + 5000;
+      while (resolved.ok && resolved.resolution.obstructed && Date.now() < readinessDeadline) {
         await new Promise(resolve => setTimeout(resolve, 100));
         resolved = await this.resolveCoordinatesFromSelector({
           windowId: resolvedWindowId,
