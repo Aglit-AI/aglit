@@ -1680,6 +1680,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     mobileClient,
     isFullscreenLike,
   });
+  const showDesktopControlStatusRow = Boolean(
+    (desktopControlBanner.warning && (!mobileClient || isFullscreenLike)) ||
+    (desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring) ||
+    (desktopControlBanner.showTakeControl &&
+      onTakeDesktopControl &&
+      (!mobileClient || isFullscreenLike))
+  );
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
     ? mobileClient && isFullscreenLike
       ? {
@@ -1940,73 +1947,80 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               }
             }}
           >
-            <div className="flex max-w-[min(42rem,calc(100vw-2rem))] flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl border border-white/20 bg-black/80 px-3 py-2 text-center text-[12px] font-medium text-white shadow-lg backdrop-blur-sm">
+            <div className="flex max-w-[min(42rem,calc(100vw-2rem))] flex-col items-center gap-1 text-center text-[12px] font-medium text-white">
               {desktopControlBanner.demoWarning ? (
-                <span role="status" className="font-semibold text-amber-200">
+                <span
+                  role="status"
+                  className="rounded-full border border-amber-300/30 bg-black/80 px-3 py-1 font-semibold text-amber-200 shadow-lg backdrop-blur-sm"
+                >
                   {desktopControlBanner.demoWarning}
                 </span>
               ) : null}
-              {desktopControlBanner.warning && (!mobileClient || isFullscreenLike) ? (
-                <span>{desktopControlBanner.warning}</span>
-              ) : null}
-              {desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring ? (
-                <button
-                  type="button"
-                  className="pointer-events-auto shrink-0 rounded-full border border-white/30 bg-white/15 px-2.5 py-0.5 text-[12px] font-semibold text-white transition hover:bg-white/25"
-                  onClick={event => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onAskMillyAboutHiring();
-                  }}
-                  onPointerDown={event => {
-                    event.stopPropagation();
-                  }}
-                  onPointerUp={event => {
-                    event.stopPropagation();
-                  }}
-                >
-                  {DEMO_DEVICE_HIRE_TEAM_CTA_LABEL}
-                </button>
-              ) : null}
-              {desktopControlBanner.showTakeControl &&
-              onTakeDesktopControl &&
-              (!mobileClient || isFullscreenLike) ? (
-                <button
-                  type="button"
-                  className="pointer-events-auto shrink-0 rounded-full border border-white/30 bg-white/15 px-2.5 py-0.5 text-[12px] font-semibold text-white transition hover:bg-white/25"
-                  onClick={event => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const nativeEvent = event.nativeEvent as globalThis.MouseEvent & {
-                      pointerType?: string;
-                    };
-                    if (
-                      shouldRequestDesktopControlForActivation({
-                        phase: 'click',
-                        pointerType: nativeEvent.pointerType,
-                      })
-                    ) {
-                      onTakeDesktopControl();
-                    }
-                  }}
-                  onPointerDown={event => {
-                    if (
-                      shouldRequestDesktopControlForActivation({
-                        phase: 'pointer-down',
-                        pointerType: event.pointerType,
-                      })
-                    ) {
-                      event.preventDefault();
-                      onTakeDesktopControl();
-                    }
-                    event.stopPropagation();
-                  }}
-                  onPointerUp={event => {
-                    event.stopPropagation();
-                  }}
-                >
-                  Take control
-                </button>
+              {showDesktopControlStatusRow ? (
+                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-full border border-white/20 bg-black/80 px-3 py-1 text-white shadow-lg backdrop-blur-sm">
+                  {desktopControlBanner.warning && (!mobileClient || isFullscreenLike) ? (
+                    <span>{desktopControlBanner.warning}</span>
+                  ) : null}
+                  {desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring ? (
+                    <button
+                      type="button"
+                      className="pointer-events-auto shrink-0 rounded-full border border-white/30 bg-white/15 px-2.5 py-0.5 text-[12px] font-semibold text-white transition hover:bg-white/25"
+                      onClick={event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onAskMillyAboutHiring();
+                      }}
+                      onPointerDown={event => {
+                        event.stopPropagation();
+                      }}
+                      onPointerUp={event => {
+                        event.stopPropagation();
+                      }}
+                    >
+                      {DEMO_DEVICE_HIRE_TEAM_CTA_LABEL}
+                    </button>
+                  ) : null}
+                  {desktopControlBanner.showTakeControl &&
+                  onTakeDesktopControl &&
+                  (!mobileClient || isFullscreenLike) ? (
+                    <button
+                      type="button"
+                      className="pointer-events-auto shrink-0 rounded-full border border-white/30 bg-white/15 px-2.5 py-0.5 text-[12px] font-semibold text-white transition hover:bg-white/25"
+                      onClick={event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        const nativeEvent = event.nativeEvent as globalThis.MouseEvent & {
+                          pointerType?: string;
+                        };
+                        if (
+                          shouldRequestDesktopControlForActivation({
+                            phase: 'click',
+                            pointerType: nativeEvent.pointerType,
+                          })
+                        ) {
+                          onTakeDesktopControl();
+                        }
+                      }}
+                      onPointerDown={event => {
+                        if (
+                          shouldRequestDesktopControlForActivation({
+                            phase: 'pointer-down',
+                            pointerType: event.pointerType,
+                          })
+                        ) {
+                          event.preventDefault();
+                          onTakeDesktopControl();
+                        }
+                        event.stopPropagation();
+                      }}
+                      onPointerUp={event => {
+                        event.stopPropagation();
+                      }}
+                    >
+                      Take control
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
             </div>
           </div>
@@ -2014,7 +2028,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         {interactionBlocked && !suppressInteractionBlockedNotice ? (
           <div
             className={`pointer-events-none absolute inset-x-4 z-20 flex justify-center ${
-              showDesktopControlBanner ? 'top-12' : 'top-4'
+              showDesktopControlBanner
+                ? desktopControlBanner.demoWarning
+                  ? 'top-20'
+                  : 'top-12'
+                : 'top-4'
             }`}
           >
             <div className="rounded-full border border-amber-400/40 bg-slate-950/88 px-3 py-1 text-[11px] font-medium text-amber-200 shadow-lg backdrop-blur">

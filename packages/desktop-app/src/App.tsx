@@ -1,6 +1,6 @@
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   P1DesktopInput,
@@ -86,6 +86,7 @@ import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import {
   type MiniChatDescriptor,
+  buildWebChatDockAccountScopeKey,
   filterUniversalDockChats,
   useWebChatDockStore,
 } from './stores/webChatDockStore';
@@ -311,10 +312,16 @@ function HostedLoginHandoff() {
 function RemoteScopedApp() {
   const { t } = useTypedTranslation();
   const remote = useRemoteAppBootstrap();
+  const dockAccountScopeKey = remote.remoteAuthenticated
+    ? buildWebChatDockAccountScopeKey(remote.remoteAccountLabel)
+    : null;
+  useLayoutEffect(() => {
+    useWebChatDockStore.getState().setAccountScope(dockAccountScopeKey);
+  }, [dockAccountScopeKey, remote.remoteAuthenticated]);
   const retainedChatDock =
     remote.remoteAuthenticated &&
     (remote.status === 'authenticated' || remote.status === 'booting') ? (
-      <UniversalChatDock />
+      <UniversalChatDock accountScopeKey={dockAccountScopeKey} />
     ) : null;
   const shouldRenderShellForUnavailableDevice =
     remote.status === 'authenticated' && isSelectedDeviceUnavailableError(remote.error);
@@ -419,8 +426,9 @@ function RemoteScopedApp() {
   );
 }
 
-function UniversalChatDock() {
+function UniversalChatDock({ accountScopeKey }: { accountScopeKey: string | null }) {
   const dockChats = useWebChatDockStore(state => state.chats);
+  const activeAccountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const visibleDockChats = useMemo(
     () => filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId }),
@@ -432,6 +440,8 @@ function UniversalChatDock() {
   const handleExpandDockChat = useCallback((chat: MiniChatDescriptor) => {
     expandMiniChat(chat);
   }, []);
+
+  if (activeAccountScopeKey !== accountScopeKey) return null;
 
   return (
     <WebChatDock
@@ -735,6 +745,15 @@ function AppShell({
   } = useAuth();
   const isAuthenticated = remoteScoped ? storeRemoteRuntimeAuthReady : storeIsAuthenticated;
   const isAuthResolved = remoteScoped ? storeRemoteAuthResolved : storeIsAuthResolved;
+  const dockAccountScopeKey =
+    !remoteScoped && storeIsAuthenticated && storeIsAuthResolved
+      ? buildWebChatDockAccountScopeKey(user?.email, user?.userId || user?.id)
+      : null;
+  useLayoutEffect(() => {
+    if (!remoteScoped) {
+      useWebChatDockStore.getState().setAccountScope(dockAccountScopeKey);
+    }
+  }, [dockAccountScopeKey, remoteScoped, storeIsAuthenticated]);
   useUserNotificationAttention(
     remoteScoped && isAuthenticated && isAuthResolved && !isElectronDesktopContext()
   );
@@ -3178,7 +3197,7 @@ function AppShell({
         </main>
       </div>
 
-      {!remoteScoped ? <UniversalChatDock /> : null}
+      {!remoteScoped ? <UniversalChatDock accountScopeKey={dockAccountScopeKey} /> : null}
 
       {/* Error Toast Container */}
       <ErrorToastContainer errors={errors} onRemoveError={removeError} />
