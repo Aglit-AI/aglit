@@ -30,7 +30,6 @@ import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
-import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard';
 import { getApiBaseUrl } from './config/api';
 import {
   isBrowserHostedAppContext,
@@ -730,14 +729,6 @@ function AppShell({
   const proactivePendingActionRef = useRef<'click' | 'type' | 'scroll' | null>(null);
   const proactiveLastCaptureRef = useRef(0);
   const proactiveTypingTimeoutRef = useRef<number | null>(null);
-  const platformRaw = (window as any)?.electronAPI?.platform;
-  const platformHint =
-    platformRaw ?? window.navigator?.platform ?? window.navigator?.userAgent ?? '';
-  const platformLower = String(platformHint).toLowerCase();
-  const isWindows =
-    typeof platformRaw === 'string'
-      ? platformRaw === 'win32'
-      : platformLower.startsWith('win') || platformLower.includes('windows');
 
   // Authentication state
   const {
@@ -3324,15 +3315,6 @@ function AppShell({
         confirmText={t('dialogs.unsavedChanges.leavePage')}
         cancelText={t('dialogs.unsavedChanges.stayHere')}
       />
-
-      {!remoteScoped ? (
-        <UnifiedSetupWizard
-          initialSetupChecked={initialSetupChecked}
-          dependencyInstallChecked={dependencyInstallChecked}
-          skipSetupFlag={skipSetupFlag || isTasksSurface}
-          isWindows={isWindows}
-        />
-      ) : null}
 
       {!remoteScoped ? (
         <Dialog
