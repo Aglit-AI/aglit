@@ -38,6 +38,7 @@ import {
   sanitizeTaskPresentationText,
 } from '../components/tasks/taskPresentation';
 import { resolveTaskRecordProofPath } from '../components/tasks/taskProofPreview';
+import { hasRecurringTimeTrigger } from '../components/tasks/taskRecurrence';
 import {
   type TaskStatusBucket,
   getTaskDependencyIds,
@@ -2534,7 +2535,13 @@ export const TasksPage = React.memo(function TasksPage() {
     [projects]
   );
   const assigneeNames = React.useMemo(
-    () => new Map(employeeDirectory.employees.map(employee => [employee.agentId, employee.name])),
+    () =>
+      new Map(
+        employeeDirectory.employees.map(employee => [
+          `${employee.deviceId}:${employee.agentId}`,
+          employee.name,
+        ])
+      ),
     [employeeDirectory.employees]
   );
   const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
@@ -2870,6 +2877,19 @@ export const TasksPage = React.memo(function TasksPage() {
       taskDeviceId,
       tasksAgentName,
     ]
+  );
+  const handleOpenParentTask = React.useCallback(
+    (parentId: string) => {
+      const parent = canonicalTasksById.get(parentId);
+      if (!parent || parent.workspaceId !== selectedWorkspaceTaskScopeId) return;
+      handleTaskClick(
+        taskToSummary(parent, {
+          fallbackAgentId: taskAgentId,
+          fallbackAgentName: tasksAgentName,
+        })
+      );
+    },
+    [canonicalTasksById, handleTaskClick, selectedWorkspaceTaskScopeId, taskAgentId, tasksAgentName]
   );
   const handleRecentChatClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
@@ -3230,6 +3250,17 @@ export const TasksPage = React.memo(function TasksPage() {
       tasksView === 'list' ? compareTaskListSummaries : compareSummariesByActivityDesc
     );
   }, [filteredTaskSummaries, tasksView]);
+  const recurringTaskSummaries = React.useMemo(
+    () =>
+      statusFilteredTaskSummaries.filter(summary =>
+        hasRecurringTimeTrigger(getTaskSettingsRecord(summary).trigger)
+      ),
+    [statusFilteredTaskSummaries]
+  );
+  const nonRecurringTaskSummaries = React.useMemo(() => {
+    const recurringIds = new Set(recurringTaskSummaries.map(summary => summary.id));
+    return statusFilteredTaskSummaries.filter(summary => !recurringIds.has(summary.id));
+  }, [recurringTaskSummaries, statusFilteredTaskSummaries]);
   const boardProjectGroups = React.useMemo(() => {
     const groups = new Map<
       string,
@@ -3245,7 +3276,7 @@ export const TasksPage = React.memo(function TasksPage() {
         summaries: [],
       });
     }
-    for (const summary of statusFilteredTaskSummaries) {
+    for (const summary of nonRecurringTaskSummaries) {
       const parentId = readTrimmedString(getTaskSettingsRecord(summary).parentTaskId);
       const groupId = parentId ?? 'unassigned';
       if (!groups.has(groupId)) {
@@ -3261,11 +3292,11 @@ export const TasksPage = React.memo(function TasksPage() {
       groups.set('unassigned', { name: 'No Project', color: '#9ca3af', summaries: [] });
     }
     return [...groups.entries()];
-  }, [projects, selectedProjectId, statusFilteredTaskSummaries]);
+  }, [projects, selectedProjectId, nonRecurringTaskSummaries]);
   const timelineGroups = React.useMemo(() => {
     const dated = new Map<string, P1ChatConversationSummary[]>();
     const undated: P1ChatConversationSummary[] = [];
-    for (const summary of statusFilteredTaskSummaries) {
+    for (const summary of nonRecurringTaskSummaries) {
       const task = getTaskSettingsRecord(summary);
       const nextRun = readTrimmedString(task.nextRunAt);
       const timeTrigger = Array.isArray(task.trigger)
@@ -3285,7 +3316,7 @@ export const TasksPage = React.memo(function TasksPage() {
       ...[...dated.entries()].sort(([first], [second]) => first.localeCompare(second)),
       ...(undated.length ? [['Unscheduled', undated] as const] : []),
     ];
-  }, [statusFilteredTaskSummaries]);
+  }, [nonRecurringTaskSummaries]);
   const [timelineWindowOffset, setTimelineWindowOffset] = React.useState(0);
   const scheduledTimelineDays = React.useMemo(
     () => timelineGroups.filter(([day]) => day !== 'Unscheduled').map(([day]) => day),
@@ -3678,6 +3709,28 @@ export const TasksPage = React.memo(function TasksPage() {
               </button>
             ) : null}
           </div>
+          {recurringTaskSummaries.length > 0 ? (
+            <section
+              aria-label="Recurring Tasks"
+              className="mb-3 max-h-56 shrink-0 overflow-y-auto rounded-lg border border-neutral-200 bg-white"
+            >
+              <h2 className="sticky top-0 z-10 border-b border-neutral-100 bg-white px-4 py-2 text-xs font-bold uppercase tracking-wide text-neutral-600">
+                Recurring Tasks{' '}
+                <span className="ml-1 text-neutral-400">{recurringTaskSummaries.length}</span>
+              </h2>
+              <TaskListPanel
+                summaries={recurringTaskSummaries}
+                issuePrefix={taskIssuePrefix}
+                issueKeyBySummaryId={issueKeyBySummaryId}
+                projectLabels={projectLabels}
+                assigneeNames={assigneeNames}
+                onOpenParentTask={handleOpenParentTask}
+                onTaskClick={handleTaskClick}
+                onTaskSettings={handleOpenTaskSettings}
+                compactRows
+              />
+            </section>
+          ) : null}
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {tasksView === 'board' ? (
               <div className="h-full overflow-y-auto" aria-label="Project Board">
@@ -3715,6 +3768,7 @@ export const TasksPage = React.memo(function TasksPage() {
                         compactCards
                         projectLabel={{ name: group.name, color: group.color }}
                         assigneeNames={assigneeNames}
+                        onOpenParentTask={handleOpenParentTask}
                         searchQuery=""
                         showHeader={false}
                         onNewTask={handleNewTask}
@@ -3754,6 +3808,7 @@ export const TasksPage = React.memo(function TasksPage() {
                       issueKeyBySummaryId={issueKeyBySummaryId}
                       projectLabels={projectLabels}
                       assigneeNames={assigneeNames}
+                      onOpenParentTask={handleOpenParentTask}
                       compactRows
                       loading={tasksLoading}
                     />

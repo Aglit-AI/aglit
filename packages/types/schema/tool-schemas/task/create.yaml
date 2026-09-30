@@ -84,6 +84,10 @@ $defs:
       parentTaskId:
         type: string
         description: Optional parent task/session ticket id or task id. Set this when creating a subtask for a larger user request so delegated work stays grouped on the Tasks page.
+      project_id:
+        type: string
+        minLength: 1
+        description: Existing Project task or ticket id owned by this agent in the task workspace. Rejected if parentTaskId is also supplied.
       blockedByTaskIds:
         type: array
         items:

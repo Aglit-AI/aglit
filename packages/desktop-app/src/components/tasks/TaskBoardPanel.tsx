@@ -42,7 +42,7 @@ import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
-import { TaskAssigneeAvatar, TaskCompactMetadata } from './TaskCompactMetadata';
+import { TaskAssigneeAvatar, TaskCompactMetadata, getTaskAssigneeName } from './TaskCompactMetadata';
 import { isTaskSummaryFocused } from './taskFocus';
 import {
   type TaskPriority,
@@ -76,6 +76,7 @@ type TaskBoardPanelProps = {
   compactCards?: boolean;
   projectLabel?: { name: string; color: string };
   assigneeNames?: Map<string, string>;
+  onOpenParentTask?: (parentId: string) => void;
   loading?: boolean;
   syncing?: boolean;
   searchQuery?: string;
@@ -776,6 +777,7 @@ export function TaskBoardPanel({
   compactCards = false,
   projectLabel,
   assigneeNames,
+  onOpenParentTask,
   searchQuery = '',
   showHeader = true,
   boardHref,
@@ -1415,7 +1417,7 @@ export function TaskBoardPanel({
                           <div className={`min-w-0 flex-1 text-sm font-medium text-neutral-950 ${compactCards ? 'line-clamp-2' : 'truncate'}`}>
                             {displayTitle}
                           </div>
-                          {compactCards ? <TaskAssigneeAvatar name={assigneeNames?.get(summary.agentId)} /> : null}
+                          {compactCards ? <TaskAssigneeAvatar name={getTaskAssigneeName(summary, assigneeNames)} /> : null}
                           {canRunTask ? (
                             <button
                               type="button"
@@ -1472,7 +1474,7 @@ export function TaskBoardPanel({
                             {compactCards ? shortDescription : description}
                           </div>
                         ) : null}
-                        {compactCards ? <TaskCompactMetadata summary={summary} project={projectLabel} /> : null}
+                        {compactCards ? <TaskCompactMetadata summary={summary} project={projectLabel} onOpenParentTask={onOpenParentTask} /> : null}
                         {!compactCards && blockedReason ? (
                           <div
                             className={`mt-2 rounded-md border px-2 py-1.5 text-xs leading-5 ${

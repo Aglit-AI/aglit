@@ -232,14 +232,14 @@ export function assertEmployeeTaskArguments(
   if (
     args.parentTaskId !== undefined &&
     args.parentTaskId !== null &&
-    ((action !== 'create' && args.parentTaskId !== scope.projectParentTaskId) ||
+    (args.parentTaskId !== scope.projectParentTaskId ||
       !['create', 'update'].includes(action) ||
       !isEmployeeDelegationId(args.parentTaskId))
   )
     throw new Error('Signed project parent mismatch');
   if (
     scope.projectParentTaskId &&
-    (action !== 'update' || args.parentTaskId !== scope.projectParentTaskId)
+    (!['create', 'update'].includes(action) || args.parentTaskId !== scope.projectParentTaskId)
   )
     throw new Error('Signed project parent mismatch');
   if (
