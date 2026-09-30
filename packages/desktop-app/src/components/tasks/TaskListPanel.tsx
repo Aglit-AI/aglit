@@ -1,5 +1,16 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { Bot, Loader2, Play, Settings2 } from 'lucide-react';
+import {
+  Bot,
+  CheckCircle2,
+  CircleDot,
+  Clock3,
+  FolderKanban,
+  ListTree,
+  Loader2,
+  PauseCircle,
+  Play,
+  Settings2,
+} from 'lucide-react';
 
 import {
   type RecentConversationContext,
@@ -248,6 +259,134 @@ export function TaskListPanel({
             const blockedByTaskIds = getTaskDependencyIds(summary).map(
               taskId => issueKeyBySummaryId.get(taskId) ?? taskId
             );
+            if (compactRows) {
+              const status =
+                task?.status === 'paused'
+                  ? 'Paused'
+                  : task?.status === 'completed'
+                    ? 'Completed'
+                    : task?.latestRunStatus === 'running'
+                      ? 'In Progress'
+                      : task?.latestRunStatus === 'pending'
+                        ? 'Queued'
+                        : 'Not Started';
+              const openChat = () =>
+                onTaskClick?.(summary, {
+                  isActive: false,
+                  isSynthetic: false,
+                  source: 'history',
+                });
+              return (
+                <div
+                  key={summary.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={openChat}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      openChat();
+                    }
+                  }}
+                  className={`group flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 ${focused ? 'bg-cyan-50/70' : 'bg-transparent'}`}
+                >
+                  <span title={status} aria-label={status} className="shrink-0 text-neutral-500">
+                    {status === 'Paused' ? (
+                      <PauseCircle className="h-4 w-4" />
+                    ) : status === 'Completed' ? (
+                      <CheckCircle2 className="h-4 w-4" />
+                    ) : status === 'Queued' ? (
+                      <Clock3 className="h-4 w-4" />
+                    ) : isRunningTask ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CircleDot className="h-4 w-4" />
+                    )}
+                  </span>
+                  <span
+                    className="hidden w-20 shrink-0 truncate text-xs font-medium text-neutral-400 sm:block"
+                    title={issueKey}
+                  >
+                    {issueKey}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className="truncate text-sm font-medium text-neutral-950"
+                      title={summary.title || summary.id}
+                    >
+                      {summary.title || summary.id}
+                    </div>
+                    <div className="mt-0.5 flex gap-2 text-[10px] text-neutral-500 sm:hidden">
+                      <span>{issueKey}</span>
+                      <span>{status}</span>
+                    </div>
+                  </div>
+                  {project ? (
+                    <span
+                      className="hidden min-w-0 max-w-40 items-center gap-1.5 text-xs text-neutral-500 md:inline-flex"
+                      title={project.name}
+                    >
+                      <FolderKanban
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: project.color }}
+                      />
+                      <span className="truncate">{project.name}</span>
+                    </span>
+                  ) : null}
+                  {parentId && onOpenParentTask ? (
+                    <button
+                      type="button"
+                      aria-label={`Open parent task ${parentId}`}
+                      title="Open parent task"
+                      className="hidden h-7 w-7 shrink-0 items-center justify-center rounded text-neutral-400 hover:bg-neutral-100 sm:inline-flex"
+                      onClick={event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onOpenParentTask(parentId);
+                      }}
+                    >
+                      <ListTree className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
+                  <TaskAssigneeAvatar name={getTaskAssigneeName(summary, assigneeNames)} />
+                  {canRunTask ? (
+                    <button
+                      type="button"
+                      aria-label={`Run ${summary.title || issueKey}`}
+                      title="Run task"
+                      disabled={isRunningTask}
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-neutral-400 opacity-0 transition hover:bg-neutral-100 hover:text-neutral-700 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 disabled:cursor-wait disabled:opacity-50"
+                      onClick={event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onRunTask?.(summary);
+                      }}
+                    >
+                      {isRunningTask ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Play className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  ) : null}
+                  {onTaskSettings ? (
+                    <button
+                      type="button"
+                      aria-label={`Task settings for ${summary.title || issueKey}`}
+                      title="Task settings"
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700"
+                      onClick={event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onTaskSettings(summary);
+                      }}
+                    >
+                      <Settings2 className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
+                </div>
+              );
+            }
             return (
               <div
                 key={summary.id}
