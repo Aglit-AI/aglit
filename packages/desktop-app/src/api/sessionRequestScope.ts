@@ -29,9 +29,9 @@ export const bindSessionRequestDevice = (
 ): string => {
   if (!sessionId) return path;
   const target = new URL(path, 'https://aglit.invalid');
-  const binding = readBinding(sessionId);
   // Explicit scopes are required for cross-device participant operations and migrations.
   if (target.searchParams.get('deviceId')?.trim()) return path;
+  const binding = readBinding(sessionId);
   if (!binding?.deviceId?.trim()) return path;
   target.searchParams.set('deviceId', binding.deviceId.trim());
   if (binding.workspaceId?.trim())

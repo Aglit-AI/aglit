@@ -1,3 +1,7 @@
+const mockChats: Array<{ sessionId: string; deviceId: string }> = [];
+jest.mock('./webChatDockStore', () => ({
+  useWebChatDockStore: { getState: () => ({ chats: mockChats }) },
+}));
 import { useRemoteScopeStore } from './remoteScopeStore';
 import {
   mergeConversationPreservingLocalState,
@@ -16,6 +20,7 @@ const conversation = (deviceId: string, text: string): any => ({
   sessionContext: { deviceId },
 });
 afterEach(() => {
+  mockChats.length = 0;
   useRemoteScopeStore.setState({ enabled: false, deviceId: null });
   useSessionConversationStore.setState({ conversations: {}, hydratedAtBySessionId: {} });
 });
@@ -43,4 +48,26 @@ it('clears old device cache and rejects late hydration after navigation', () => 
   expect(useSessionConversationStore.getState().conversations['same-session'].title).toBe(
     'correct'
   );
+});
+
+it('retains and hydrates a Mike dock chat while Agle is selected', () => {
+  mockChats.push({ sessionId: 'same-session', deviceId: 'mike' });
+  useRemoteScopeStore.setState({ enabled: true, deviceId: 'mike' });
+  const store = useSessionConversationStore.getState();
+  store.updateConversation('same-session', conversation('mike', 'before switch'));
+  useRemoteScopeStore.setState({ deviceId: 'agle' });
+  expect(store.getConversation('same-session')?.sessionContext.deviceId).toBe('mike');
+  store.updateConversation('same-session', conversation('mike', 'after switch'));
+  expect(store.getConversation('same-session')?.title).toBe('after switch');
+  // The selected device cannot overwrite the separately owned dock session.
+  store.updateConversation('same-session', conversation('agle', 'wrong owner'));
+  expect(store.getConversation('same-session')?.title).toBe('after switch');
+});
+it('hydrates a restored owner-bound dock chat with no cached transcript', () => {
+  mockChats.push({ sessionId: 'same-session', deviceId: 'mike' });
+  useRemoteScopeStore.setState({ enabled: true, deviceId: 'agle' });
+  const store = useSessionConversationStore.getState();
+  store.updateConversation('same-session', conversation('mike', 'restored'));
+  expect(store.getConversation('same-session')?.agentId).toBe('mike');
+  expect(store.getConversation('same-session')?.sessionContext.deviceId).toBe('mike');
 });

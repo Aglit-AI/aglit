@@ -1,4 +1,5 @@
 import { useRemoteScopeStore } from './remoteScopeStore';
+import { useWebChatDockStore } from './webChatDockStore';
 import { taskAssignmentSignature } from '../utils/taskAssignmentSignature';
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { create } from 'zustand';
@@ -19,9 +20,17 @@ const conversationDeviceId = (conversation?: SessionConversation | null): string
   const value = (conversation?.sessionContext as Record<string, unknown> | undefined)?.deviceId;
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 };
-const belongsToCurrentDevice = (conversation: SessionConversation): boolean => {
+const belongsToChatDevice = (conversation: SessionConversation): boolean => {
   const scope = useRemoteScopeStore.getState();
-  return !scope.enabled || !scope.deviceId || conversationDeviceId(conversation) === scope.deviceId;
+  if (!scope.enabled) return true;
+  // The dock spans employees. Its saved owner, rather than the page selection,
+  // determines which device may hydrate this session's transcript.
+  const ownerDeviceId = useWebChatDockStore
+    .getState()
+    .chats.find(chat => chat.sessionId === conversation.id)
+    ?.deviceId?.trim();
+  const expectedDeviceId = ownerDeviceId || scope.deviceId;
+  return !expectedDeviceId || conversationDeviceId(conversation) === expectedDeviceId;
 };
 
 const MAX_CACHED_CONVERSATIONS = 16;
@@ -176,7 +185,7 @@ const readPersistedConversationCache = (): PersistedConversationCache => {
     const conversations: Record<string, SessionConversation> = {};
     Object.entries(parsed.conversations ?? {}).forEach(([sessionId, conversation]) => {
       const revived = reviveConversation(conversation);
-      if (revived && belongsToCurrentDevice(revived)) {
+      if (revived && belongsToChatDevice(revived)) {
         conversations[sessionId] = revived;
       }
     });
@@ -416,13 +425,12 @@ const isSameMessageAcrossSnapshots = (
   incoming: SessionMessage
 ): boolean => {
   if (existing.role !== incoming.role || existing.content !== incoming.content) return false;
-  if (
-    existing.messageType &&
-    incoming.messageType &&
-    existing.messageType !== incoming.messageType
-  ) return false;
-  const existingAuthor = (existing.metadata as { author?: { id?: string } } | undefined)?.author?.id;
-  const incomingAuthor = (incoming.metadata as { author?: { id?: string } } | undefined)?.author?.id;
+  if (existing.messageType && incoming.messageType && existing.messageType !== incoming.messageType)
+    return false;
+  const existingAuthor = (existing.metadata as { author?: { id?: string } } | undefined)?.author
+    ?.id;
+  const incomingAuthor = (incoming.metadata as { author?: { id?: string } } | undefined)?.author
+    ?.id;
   if (existingAuthor && incomingAuthor && existingAuthor !== incomingAuthor) return false;
 
   const existingSequence = resolveMessageTimelineSequence(existing);
@@ -435,12 +443,10 @@ const isSameMessageAcrossSnapshots = (
     existingSequence === incomingSequence &&
     existingTimestamp > 0 &&
     Math.abs(existingTimestamp - incomingTimestamp) <= 1_000
-  ) return true;
+  )
+    return true;
   if (getExplicitMessageId(existing) && getExplicitMessageId(incoming)) return false;
-  return (
-    existingTimestamp > 0 &&
-    existingTimestamp === incomingTimestamp
-  );
+  return existingTimestamp > 0 && existingTimestamp === incomingTimestamp;
 };
 
 export const areConversationsEquivalent = (
@@ -939,10 +945,8 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
   conversations: persistedConversationCache.conversations,
   hydratedAtBySessionId: persistedConversationCache.hydratedAtBySessionId,
   updateConversation: (sessionId, conversation) => {
-    const deviceId = conversationDeviceId(conversation);
-    const scope = useRemoteScopeStore.getState();
-    // An old device response may finish after navigation; never publish it into the new chat.
-    if (scope.enabled && scope.deviceId && deviceId && deviceId !== scope.deviceId) return;
+    // Reject stale responses from another device, while retaining explicitly owned dock chats.
+    if (conversationDeviceId(conversation) && !belongsToChatDevice(conversation)) return;
     set(state => {
       try {
         const existing = state.conversations[sessionId];
@@ -1252,9 +1256,8 @@ useRemoteScopeStore.subscribe((scope, previous) => {
   if (!scope.enabled || scope.deviceId === previous.deviceId) return;
   const current = useSessionConversationStore.getState();
   const conversations = Object.fromEntries(
-    Object.entries(current.conversations).filter(
-      ([, conversation]) =>
-        Boolean(scope.deviceId) && conversationDeviceId(conversation) === scope.deviceId
+    Object.entries(current.conversations).filter(([, conversation]) =>
+      belongsToChatDevice(conversation)
     )
   );
   const hydratedAtBySessionId = pruneHydratedAt(conversations, current.hydratedAtBySessionId);

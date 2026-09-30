@@ -298,16 +298,15 @@ describe('ChatTimeline', () => {
     );
     try {
       expect(host.textContent).not.toContain('This acknowledgment never executed');
-      expect(host.querySelector('[data-turn-activity]')?.textContent).toContain(
-        'Waiting for response'
-      );
+      expect(host.querySelector('[data-turn-activity]')).toBeNull();
+      expect(host.textContent).not.toContain('Waiting for response');
     } finally {
       await cleanup();
     }
   });
 
   it.each([false, true])(
-    'shows follow-up activity without provider text (conversationOnly=%s)',
+    'uses the existing thinking card for follow-up tools (conversationOnly=%s)',
     async conversationOnly => {
       const session = {
         id: 'session-1',
@@ -328,21 +327,26 @@ describe('ChatTimeline', () => {
         <ChatTimeline {...props} sessionProp={session as any} />
       );
       try {
-        expect(host.querySelector('[data-turn-activity]')?.textContent).toContain(
-          'Waiting for response'
-        );
+        expect(host.querySelector('[data-turn-activity]')).toBeNull();
+        expect(host.textContent).not.toContain('Waiting for response');
         const running = {
-          id: 'running-before-follow-up',
+          id: 'running-after-follow-up',
           toolName: 'p1_employee',
-          timestamp: new Date(3000),
-          metadata: { isExecuting: true },
+          timestamp: new Date(5000),
+          metadata: { isExecuting: true, toolReason: 'Check commit checkpoint' },
         };
         await rerender(
           <ChatTimeline {...props} sessionProp={{ ...session, toolExecutions: [running] } as any} />
         );
-        const activity = host.querySelector('[data-turn-activity]');
-        expect(activity?.textContent).toContain('Tool in progress');
-        expect(activity?.textContent).toContain('p1_employee');
+        const thoughts = Array.from(host.querySelectorAll('[data-chat-card-kind="thought"]'));
+        const activity = thoughts.filter(card =>
+          card.textContent?.includes('Check commit checkpoint')
+        );
+        expect(activity).toHaveLength(1);
+        expect(activity[0].querySelector('.assistant-text-glow')).not.toBeNull();
+        expect(host.querySelector('[data-turn-activity]')).toBeNull();
+        expect(host.textContent).not.toContain('Waiting for response');
+        expect(host.textContent).not.toContain('Last tool');
         await rerender(
           <ChatTimeline
             {...props}
