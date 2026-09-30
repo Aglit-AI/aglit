@@ -663,9 +663,13 @@ export const createRemoteDesktopRealtimeHandlers = (
             ? { inputChannelMode: 'per-viewer' as const }
             : {}),
         };
-        await createCloudflareRealtimeSession(env, replicaRecord);
+        await createCloudflareRealtimeSession(env, replicaRecord, {
+          waitUntil: work => scheduleBackgroundWork(c, work),
+        });
         if (replicaTracks.length > 0) {
-          await storeCloudflareRealtimeSession(env, replicaRecord);
+          await storeCloudflareRealtimeSession(env, replicaRecord, {
+            waitUntil: work => scheduleBackgroundWork(c, work),
+          });
         }
         return respond(
           {
@@ -686,21 +690,25 @@ export const createRemoteDesktopRealtimeHandlers = (
       if (!realtimeSessionId) {
         throw new CloudflareRealtimeApiError(502, 'missing_session_id');
       }
-      await createCloudflareRealtimeSession(env, {
-        realtimeSessionId,
-        participantId,
-        participantRole,
-        participantSubject,
-        deviceId,
-        workspaceId,
-        chatSessionId: sessionId,
-        agentId,
-        streamId,
-        ...(participantRole === 'publisher' && body?.inputChannelMode === 'per-viewer'
-          ? { inputChannelMode: 'per-viewer' as const }
-          : {}),
-        createdAt: new Date().toISOString(),
-      });
+      await createCloudflareRealtimeSession(
+        env,
+        {
+          realtimeSessionId,
+          participantId,
+          participantRole,
+          participantSubject,
+          deviceId,
+          workspaceId,
+          chatSessionId: sessionId,
+          agentId,
+          streamId,
+          ...(participantRole === 'publisher' && body?.inputChannelMode === 'per-viewer'
+            ? { inputChannelMode: 'per-viewer' as const }
+            : {}),
+          createdAt: new Date().toISOString(),
+        },
+        { waitUntil: work => scheduleBackgroundWork(c, work) }
+      );
       console.info('[RemoteDesktopRealtime] session-registered', {
         participantRole,
         inputChannelMode: body?.inputChannelMode ?? 'shared',
@@ -1286,10 +1294,14 @@ export const createRemoteDesktopRealtimeHandlers = (
         }
       }
       if (Array.isArray(responsePayload.tracks)) {
-        await storeCloudflareRealtimeSession(getRemoteEnv(c), {
-          ...authorized.record,
-          tracks: responsePayload.tracks,
-        });
+        await storeCloudflareRealtimeSession(
+          getRemoteEnv(c),
+          {
+            ...authorized.record,
+            tracks: responsePayload.tracks,
+          },
+          { waitUntil: work => scheduleBackgroundWork(c, work) }
+        );
       }
       const publisherVideoTrack = normalizedTracks.find(
         track =>
@@ -1689,13 +1701,17 @@ export const createRemoteDesktopRealtimeHandlers = (
         );
       }
       const responsePayload = { ...payload, dataChannels: responseChannels };
-      await storeCloudflareRealtimeSession(getRemoteEnv(c), {
-        ...authorized.record,
-        dataChannels: mergeCloudflareRealtimeDataChannels(
-          authorized.record.dataChannels,
-          responseChannels
-        ),
-      });
+      await storeCloudflareRealtimeSession(
+        getRemoteEnv(c),
+        {
+          ...authorized.record,
+          dataChannels: mergeCloudflareRealtimeDataChannels(
+            authorized.record.dataChannels,
+            responseChannels
+          ),
+        },
+        { waitUntil: work => scheduleBackgroundWork(c, work) }
+      );
       c.header(
         'Server-Timing',
         [
@@ -1763,12 +1779,16 @@ export const createRemoteDesktopRealtimeHandlers = (
         body: { dataChannels },
       });
       const closedIds = new Set(dataChannels.map(channel => channel.id));
-      await storeCloudflareRealtimeSession(getRemoteEnv(c), {
-        ...authorized.record,
-        dataChannels: authorized.record.dataChannels?.filter(
-          channel => typeof channel.id !== 'number' || !closedIds.has(channel.id)
-        ),
-      });
+      await storeCloudflareRealtimeSession(
+        getRemoteEnv(c),
+        {
+          ...authorized.record,
+          dataChannels: authorized.record.dataChannels?.filter(
+            channel => typeof channel.id !== 'number' || !closedIds.has(channel.id)
+          ),
+        },
+        { waitUntil: work => scheduleBackgroundWork(c, work) }
+      );
       return respond(payload, 200);
     } catch (error) {
       return handleCloudflareRealtimeError(error, respond);
