@@ -13,16 +13,17 @@ metadata. A managed device's user-facing agent name is always its device name. R
 startup and dev-process orchestration do not belong in this workspace package. Task templates are
 registered here; the local task runtime owns their active records, schedules, and run history.
 
-The template catalog defines an Hourly Standup starting at 09:00 and a Weekly Retro at
-16:00 Friday in their configured IANA timezone (currently `America/Los_Angeles` for both). The
+The template catalog defines one Hourly Standup per manager, starting at 09:00 in their configured
+IANA timezone (currently `America/Los_Angeles` for both). There is no separate weekly retro; the
+hourly objective includes delivery lessons, recurring issues, and verified skill improvements. The
 templates have stable IDs for reconciliation. Provisioning must check each manager's existing
 active records and preserve matching schedules and run history instead of creating duplicates.
 Standups review actual owner and provider progress since the prior check, inspect authorized
 employee-device screens, address visible dialogs and bounded device or task blockers through
 existing authorized paths, plan realistic dates, and close only
-evidence-backed work. Retros
-review the Monday–Sunday cycle and turn verified recurring methods or issues into reusable skills
-or bounded bug-fix tasks. Weekly planning and worked-cycle history are independent of the time
+evidence-backed work. Retrospective review inside the hourly check turns verified recurring
+methods or issues into reusable skills or bounded bug-fix tasks. Weekly planning and worked-cycle
+history are independent of the time
 triggers; a scheduled task does not prove that the cadence fired or a report was persisted.
 The hourly check also audits all accessible unfinished tasks, including manager-owned work: it
 marks only inspected, evidence-backed completed todos through supported scoped APIs and asks the
