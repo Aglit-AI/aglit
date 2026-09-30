@@ -1,7 +1,7 @@
 // Platform catalog labels describe ownership/cadence, already shown by the
 // canonical task ticket and Board column. Keep the stored categories intact.
 const TEAM_LABELS = new Set(['aglit-squad', 'demo-team', 'support-squad']);
-const CADENCE_LABELS = new Set(['manager-cadence', 'daily-standup', 'weekly-retro']);
+const CADENCE_LABELS = new Set(['manager-cadence', 'daily-standup', 'weekly-retro', 'Managed']);
 
 export function getTaskDisplayCategories(value: unknown): string[] {
   if (!Array.isArray(value)) return [];

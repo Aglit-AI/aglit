@@ -767,11 +767,16 @@ export function useCancelTask(scope?: TaskActionScope, ready = true) {
   const requireMutationScope = useTaskMutationScope(scope, ready);
 
   return useMutation({
-    mutationFn: async (taskId: string): Promise<CancelTaskResponse> => {
+    mutationFn: async (
+      target: string | { taskId: string; deviceId?: string; agentId?: string }
+    ): Promise<CancelTaskResponse> => {
+      const taskId = typeof target === 'string' ? target : target.taskId;
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'cancel', taskId },
         ...requireMutationScope(),
+        ...(typeof target !== 'string' && target.deviceId ? { deviceId: target.deviceId } : {}),
+        ...(typeof target !== 'string' && target.agentId ? { agentId: target.agentId } : {}),
         x_aglit_ai_tool_reason: 'UI: Cancel task',
         x_aglit_ai_risk_score: 45,
       });
@@ -785,7 +790,8 @@ export function useCancelTask(scope?: TaskActionScope, ready = true) {
         cancelled: data.cancelled === true,
       };
     },
-    onSuccess: (_response, taskId) => {
+    onSuccess: (_response, target) => {
+      const taskId = typeof target === 'string' ? target : target.taskId;
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(taskId) });
       syncTaskListCaches(queryClient);
     },

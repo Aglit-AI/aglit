@@ -3212,10 +3212,16 @@ export const TasksPage = React.memo(function TasksPage() {
       const taskRecord = getTaskSettingsRecord(taskSettingsSummary);
       const workspaceId =
         readTrimmedString(taskRecord.workspaceId) ?? readTrimmedString(context?.workspaceId);
+      const deviceId = readTrimmedString(context?.deviceId);
+      const agentId = readTrimmedString(taskRecord.__remoteAgentId) ?? taskSettingsSummary.agentId;
       setTaskSettingsBusyAction(resolution === 'cancelled' ? 'cancel' : 'duplicate');
       try {
         if (resolution === 'cancelled') {
-          await cancelTaskMutation.mutateAsync(taskId);
+          await cancelTaskMutation.mutateAsync({
+            taskId,
+            ...(deviceId ? { deviceId } : {}),
+            ...(agentId ? { agentId } : {}),
+          });
         }
         await updateTaskMutation.mutateAsync({
           taskId,
@@ -3229,6 +3235,8 @@ export const TasksPage = React.memo(function TasksPage() {
             ...(workspaceId ? { workspaceId } : {}),
           },
           skipTouchId: resolution === 'cancelled',
+          ...(deviceId ? { deviceId } : {}),
+          ...(agentId ? { agentId } : {}),
         });
         await handleTasksChanged();
         setTaskSettingsSummary(null);

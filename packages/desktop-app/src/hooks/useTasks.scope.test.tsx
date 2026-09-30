@@ -384,6 +384,39 @@ describe('Tasks mutation directory readiness', () => {
       })
     );
   });
+
+  it('cancels and resolves the employee task in its original device and agent scope', async () => {
+    mockExecute.mockImplementation(async ({ args }) => ({
+      success: true,
+      data: args.action === 'cancel'
+        ? { action: 'cancel', cancelled: true }
+        : { task: { id: 'employee-task', name: 'Hourly Standup', status: 'completed' } },
+    }));
+    const { result } = renderHook(useActions, {
+      initialProps: { scope: managerScope, ready: true },
+      wrapper: wrapper(),
+    });
+    await act(async () => {
+      await result.current.cancel({
+        taskId: 'employee-task',
+        deviceId: workerScope.deviceId,
+        agentId: workerScope.agentId,
+      });
+      await result.current.update({
+        taskId: 'employee-task',
+        updates: { status: 'completed', resolution: 'cancelled' },
+        deviceId: workerScope.deviceId,
+        agentId: workerScope.agentId,
+      });
+    });
+    expect(mockExecute).toHaveBeenCalledTimes(2);
+    for (const [request] of mockExecute.mock.calls) {
+      expect(request).toEqual(expect.objectContaining(workerScope));
+      expect(request.args.taskId).toBe('employee-task');
+      expect(request.args).not.toHaveProperty('deviceId');
+      expect(request.args).not.toHaveProperty('agentId');
+    }
+  });
 });
 
 describe('Tasks list request scope', () => {
