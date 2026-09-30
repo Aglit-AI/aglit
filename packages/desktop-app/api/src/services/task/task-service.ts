@@ -3394,8 +3394,19 @@ export class TaskService {
     const now = new Date().toISOString();
     const payloadRecord = payload as Record<string, unknown>;
     const workspaceId = toTrimmedString(payloadRecord.workspaceId);
-    const chatSessionId = toTrimmedString(payloadRecord.chatSessionId);
+    const kind = payloadRecord.kind === 'project' ? 'project' : 'task';
+    const projectColor = kind === 'project' ? toTrimmedString(payloadRecord.projectColor) ?? '#6366F1' : undefined;
+    const chatSessionId = toTrimmedString(payloadRecord.chatSessionId) ?? (kind === 'project' ? randomUUID() : null);
     const parentTaskId = toOptionalTaskId(payloadRecord.parentTaskId);
+    if (kind === 'project' && parentTaskId) {
+      throw new Error('Projects cannot be child tasks');
+    }
+    if (parentTaskId) {
+      const parent = await this.getTaskForLifecycle(await this.resolveCanonicalTaskId(parentTaskId));
+      if (parent?.kind === 'project' && getTaskWorkspaceId(parent) !== workspaceId) {
+        throw new Error('Project and child task must belong to the same workspace');
+      }
+    }
     const blockedByTaskIds = toTaskIdList(payloadRecord.blockedByTaskIds);
     const priority = toOptionalTaskPriority(payloadRecord.priority);
     const resolution = toOptionalTaskResolution(payloadRecord.resolution);
@@ -3416,6 +3427,8 @@ export class TaskService {
         ? { ticketId: trustedIdentity.ticketId, ticketNumber: trustedIdentity.ticketNumber }
         : {}),
       name: payload.name || 'Untitled Task',
+      kind,
+      ...(projectColor ? { projectColor } : {}),
       description: payload.description || '',
       categories: normalizeTaskCategories(payload.categories),
       status: requestedStatus,
@@ -3875,6 +3888,17 @@ export class TaskService {
       updateRecord.parentTaskId === undefined
         ? toOptionalTaskId((existing as Record<string, unknown>).parentTaskId)
         : toOptionalTaskId(updateRecord.parentTaskId);
+    const kind = updateRecord.kind === undefined ? (existing.kind ?? 'task') : updateRecord.kind;
+    if (kind === 'project' && parentTaskId) {
+      throw new Error('Projects cannot be child tasks');
+    }
+    if (parentTaskId) {
+      if (parentTaskId === canonicalTaskId) throw new Error('A task cannot parent itself');
+      const parent = await this.getTaskForLifecycle(await this.resolveCanonicalTaskId(parentTaskId));
+      if (parent?.kind === 'project' && getTaskWorkspaceId(parent) !== workspaceId) {
+        throw new Error('Project and child task must belong to the same workspace');
+      }
+    }
     // Parentage does not confer ownership of the parent's native chat. Independent child
     // tasks receive their session from the scheduler, including previously inherited mappings.
     if (chatSessionId && parentTaskId) {
@@ -3927,6 +3951,10 @@ export class TaskService {
     const mergedWithoutTicket: Task = {
       ...existing,
       ...updates,
+      kind,
+      projectColor: kind === 'project'
+        ? toTrimmedString(updateRecord.projectColor === undefined ? existing.projectColor : updateRecord.projectColor) ?? '#6366F1'
+        : undefined,
       // nextRunAt is allowed to be explicitly cleared with null
       nextRunAt:
         updates.nextRunAt === undefined ? existing.nextRunAt : (updates.nextRunAt ?? undefined),
@@ -3947,7 +3975,7 @@ export class TaskService {
       ...(allowedNotificationRecipientEmails.length > 0
         ? { allowedNotificationRecipientEmails }
         : {}),
-      ...(parentTaskId ? { parentTaskId } : {}),
+      parentTaskId: parentTaskId ?? undefined,
       ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
       priority,
       complexity: taskComplexity(updates.complexity ?? existing.complexity),

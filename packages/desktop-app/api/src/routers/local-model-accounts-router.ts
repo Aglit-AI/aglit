@@ -37,12 +37,25 @@ const authenticatedOwner = (request: AuthenticatedRequest): string | null => {
   return session?.session.isActive && ownerId && ownerId === request.userId ? ownerId : null;
 };
 
+const publicReference = (account: LocalModelAccountReference): LocalModelAccountReference => {
+  if (
+    !account || !uuidPattern.test(account.id) ||
+    (account.provider !== 'codex' && account.provider !== 'grok') ||
+    !Array.isArray(account.models) ||
+    !account.models.every(model => typeof model === 'string' && model.length > 0)
+  ) {
+    throw new Error('Invalid protected account reference');
+  }
+  return { id: account.id, provider: account.provider, models: [...account.models] };
+};
+
 export function createLocalModelAccountsRouter({
   storageManager,
   vault,
   logins,
 }: LocalModelAccountsRouterDependencies): Router {
   const router = Router();
+  const consumedLoginIds = new Set<string>();
   router.use((request: Request, response: Response, next: NextFunction) => {
     if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress || '')) {
       return response.status(403).json({ error: 'Local host required' });
@@ -55,7 +68,7 @@ export function createLocalModelAccountsRouter({
     const ownerId = authenticatedOwner(request);
     if (!ownerId) return response.status(401).json({ error: 'Unauthorized' });
     try {
-      return response.json({ accounts: vault.list(ownerId) });
+      return response.json({ accounts: vault.list(ownerId).map(publicReference) });
     } catch {
       return response.status(503).json({ error: 'Protected account storage unavailable' });
     }
@@ -77,6 +90,10 @@ export function createLocalModelAccountsRouter({
     ) {
       return response.status(400).json({ error: 'Invalid enrollment' });
     }
+    if (consumedLoginIds.has(fields.loginSessionId)) {
+      return response.status(403).json({ error: 'Provider login unavailable' });
+    }
+    consumedLoginIds.add(fields.loginSessionId);
 
     let credential: Buffer | undefined;
     try {
@@ -85,7 +102,7 @@ export function createLocalModelAccountsRouter({
         return response.status(503).json({ error: 'Provider login unavailable' });
       }
       const account = vault.enroll(ownerId, fields.provider, credential);
-      return response.json(account);
+      return response.json(publicReference(account));
     } catch (error) {
       if (error instanceof LocalProviderLoginOwnershipError) {
         return response.status(403).json({ error: 'Provider login unavailable' });

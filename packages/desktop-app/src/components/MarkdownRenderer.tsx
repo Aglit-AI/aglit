@@ -23,6 +23,8 @@ import remarkEmoji from 'remark-emoji';
 import remarkFootnotes from 'remark-footnotes';
 import remarkGfm from 'remark-gfm';
 
+import { matchRemoteRoute } from '../config/remote-route-paths';
+import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { isExternalLink, openExternalUrl } from '../utils/externalLinks';
 import { Dialog } from './Dialog';
 import {
@@ -903,6 +905,46 @@ const MarkdownRendererInner = ({
               }
               if (event.defaultPrevented || typeof href !== 'string') {
                 return;
+              }
+              if (
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.shiftKey &&
+                !event.altKey &&
+                event.button === 0 &&
+                !target &&
+                typeof window !== 'undefined'
+              ) {
+                const url = new URL(href, window.location.href);
+                const route =
+                  url.origin === window.location.origin ? matchRemoteRoute(url.pathname) : null;
+                const supportedQuery = [...url.searchParams.keys()].every(
+                  key => key === 'workspaceId' || key === 'mode'
+                );
+                if (
+                  route?.page === 'chat' &&
+                  route.deviceId &&
+                  route.sessionId &&
+                  supportedQuery &&
+                  !url.hash
+                ) {
+                  event.preventDefault();
+                  useRemoteRouteStore.getState().pushRoute({
+                    deviceId: route.deviceId,
+                    workspaceId: route.workspaceId ?? url.searchParams.get('workspaceId'),
+                    view: 'chat',
+                    sessionId: route.sessionId,
+                    mode: url.searchParams.get('mode') === 'voice' ? 'voice' : 'text',
+                    agentId: null,
+                    sessionInitAgentId: null,
+                  });
+                  window.requestAnimationFrame(() => {
+                    document
+                      .querySelector<HTMLElement>('.aglit-new-chat-drawer')
+                      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+                  });
+                  return;
+                }
               }
               if (openExternalLink(href)) {
                 event.preventDefault();

@@ -228,6 +228,45 @@ describe('TaskService email trigger runtime state', () => {
     expect((await taskService.getTaskForExecution(task.id))?.complexity).toBe('high');
   });
 
+  it('persists project identity and keeps child association separate from the project chat', async () => {
+    const project = await taskService.createTask({
+      name: 'Improve onboarding',
+      kind: 'project',
+      workspaceId: 'ws_projects',
+      status: 'draft',
+    } as any);
+    expect(project.kind).toBe('project');
+    expect(project.projectColor).toBe('#6366F1');
+    expect(project.chatSessionId).toBeTruthy();
+
+    const child = await taskService.createTask({
+      name: 'Ship onboarding checklist',
+      workspaceId: 'ws_projects',
+      parentTaskId: project.id,
+    } as any);
+    expect(child.parentTaskId).toBe(project.id);
+    expect(child.chatSessionId).toBeUndefined();
+    await taskService.updateTask(child.id, { parentTaskId: null } as any);
+    expect((await taskService.getTaskForExecution(child.id))?.parentTaskId).toBeUndefined();
+    expect((await taskService.getTaskForExecution(project.id))?.chatSessionId).toBe(project.chatSessionId);
+  });
+
+  it('rejects cross-workspace projects and self-parenting before persistence', async () => {
+    const project = await taskService.createTask({
+      name: 'Improve onboarding',
+      kind: 'project',
+      workspaceId: 'ws_one',
+    } as any);
+    await expect(taskService.createTask({
+      name: 'Foreign child',
+      workspaceId: 'ws_two',
+      parentTaskId: project.id,
+    } as any)).rejects.toThrow('same workspace');
+    await expect(taskService.updateTask(project.id, { parentTaskId: project.id })).rejects.toThrow(
+      'Projects cannot be child tasks'
+    );
+  });
+
   it('creates and resolves delegated identities without hydrating managed task snapshots', async () => {
     const workspaceService =
       require('../workspace/workspace-service') as typeof import('../workspace/workspace-service');
