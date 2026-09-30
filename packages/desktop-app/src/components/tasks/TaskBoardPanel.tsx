@@ -23,7 +23,6 @@ import {
   Loader2,
   MoreHorizontal,
   Play,
-  Plus,
   Repeat,
   Search,
   Settings2,
@@ -93,7 +92,6 @@ type TaskBoardPanelProps = {
   boardHref?: string;
   listHref?: string;
   onViewChange?: (view: 'board' | 'list') => void;
-  onNewTask?: (columnId?: TaskStatusBucket) => void;
   onTasksChanged?: () => void | Promise<void>;
   onRunTask?: (summary: P1ChatConversationSummary) => void;
   runningTaskId?: string | null;
@@ -250,16 +248,11 @@ const getRequesterEmail = (summary: P1ChatConversationSummary): string | null =>
     context?.task && typeof context.task === 'object'
       ? (context.task as Record<string, unknown>)
       : null;
-  const remoteAuth =
-    context?.remoteAuth && typeof context.remoteAuth === 'object'
-      ? (context.remoteAuth as Record<string, unknown>)
-      : null;
   for (const value of [
     context?.requestedByEmail,
     context?.requestedBy,
     task?.requestedByEmail,
     task?.requestedBy,
-    remoteAuth?.userEmail,
   ]) {
     if (typeof value === 'string' && value.trim()) {
       return value.trim().toLowerCase();
@@ -787,7 +780,6 @@ export function TaskBoardPanel({
   agentName = 'Aglit AI',
   focusedTaskId,
   onTaskClick,
-  onTaskSettings,
   summaries: summariesOverride,
   dependencySummaries: dependencySummariesOverride,
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
@@ -803,7 +795,6 @@ export function TaskBoardPanel({
   boardHref,
   listHref,
   onViewChange,
-  onNewTask,
   onTasksChanged,
   onRunTask,
   runningTaskId,
@@ -1468,19 +1459,6 @@ export function TaskBoardPanel({
                               )}
                             </button>
                           ) : null}
-                          <button
-                            type="button"
-                            onClick={event => {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              onTaskSettings?.(summary);
-                            }}
-                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-500 transition hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-800"
-                            aria-label={`Task settings for ${displayTitle}`}
-                            title="Task settings"
-                          >
-                            <Settings2 className="h-3.5 w-3.5" />
-                          </button>
                         </div>
                         {!compactCards && (isRunningTask || triggerTags.length > 0) ? (
                           <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1510,6 +1488,7 @@ export function TaskBoardPanel({
                             summary={summary}
                             project={projectLabel?.name === 'No Project' ? undefined : projectLabel}
                             requesterEmail={requesterEmail ?? undefined}
+                            showStatus={column.id === 'recurring'}
                             onOpenParentTask={onOpenParentTask}
                             parentTaskLabels={parentTaskLabels}
                           />
@@ -1622,19 +1601,6 @@ export function TaskBoardPanel({
                   })
                 )}
               </div>
-              {onNewTask && column.id === 'draft' ? (
-                <div className="border-t border-neutral-200 bg-neutral-50/80 p-3">
-                  <button
-                    type="button"
-                    onClick={() => onNewTask('draft')}
-                    className="flex h-12 w-full items-center justify-center gap-2 rounded-lg border border-neutral-950 bg-neutral-950 text-xs font-semibold text-white shadow-sm transition hover:border-neutral-800 hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
-                    aria-label={`Add task to ${column.title}`}
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Add task</span>
-                  </button>
-                </div>
-              ) : null}
             </div>
           </section>
         ))}

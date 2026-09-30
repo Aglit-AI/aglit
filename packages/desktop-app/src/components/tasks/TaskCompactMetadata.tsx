@@ -108,6 +108,7 @@ export function TaskCompactMetadata({
   issueKey,
   parentTaskLabels,
   onOpenParentTask,
+  showStatus = true,
 }: {
   summary: P1ChatConversationSummary;
   project?: ProjectLabel;
@@ -115,6 +116,7 @@ export function TaskCompactMetadata({
   issueKey?: string;
   parentTaskLabels?: Map<string, ParentTaskLabel>;
   onOpenParentTask?: (parentId: string) => void;
+  showStatus?: boolean;
 }) {
   const context = summary.sessionContext;
   const task =
@@ -151,7 +153,7 @@ export function TaskCompactMetadata({
           <span className="break-words">{issueKey}</span>
         </TaskMetadataPill>
       ) : null}
-      {status ? (
+      {showStatus && status ? (
         <span className="inline-flex shrink-0 items-center gap-1 capitalize" title={status}>
           <CircleDot className="h-3 w-3" aria-hidden="true" />
           {status}
@@ -191,11 +193,11 @@ export function TaskCompactMetadata({
       ) : null}
       {requester ? (
         <span
-          className="ml-auto shrink-0"
+          className="w-full min-w-0 break-words text-[10px] font-normal leading-4 text-neutral-500"
           title={`Requested by ${requester}`}
           aria-label={`Requested by ${requester}`}
         >
-          <ChatParticipantAvatar name={requester} compact />
+          {requester}
         </span>
       ) : null}
     </div>

@@ -84,7 +84,6 @@ import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import { useTaskChatReturnStore } from '../stores/taskChatReturnStore';
 import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
 import { resolveMiniChatTitle, useWebChatDockStore } from '../stores/webChatDockStore';
@@ -2351,7 +2350,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const [taskSettingsBusyAction, setTaskSettingsBusyAction] = React.useState<
     'save' | 'cancel' | 'duplicate' | null
   >(null);
-  const [newTaskDefaultColumnId, setNewTaskDefaultColumnId] =
+  const [newTaskDefaultColumnId] =
     React.useState<TaskStatusBucket>('draft');
   const [creatingTask, setCreatingTask] = React.useState(false);
   const [runningTaskId, setRunningTaskId] = React.useState<string | null>(null);
@@ -2954,9 +2953,9 @@ export const TasksPage = React.memo(function TasksPage() {
         selectedWorkspaceTaskScopeId;
       const resolvedDeviceId =
         chatTarget?.deviceId || readTrimmedString(context?.deviceId) || taskDeviceId;
-      // The manager dock is device-scoped and cannot display an employee-device chat.
-      // Navigate delegated work to its explicit device/session instead of hiding a new dock entry.
-      if (!delegatedExecution && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
+      // The universal dock retains the authenticated device/workspace for each chat.
+      // Opening an existing task must not replace the collection or start a run.
+      if (typeof window !== 'undefined') {
         const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
         openMiniChat({
           sessionId,
@@ -2976,37 +2975,6 @@ export const TasksPage = React.memo(function TasksPage() {
         });
         return;
       }
-      if (
-        employeeDirectory.ready &&
-        employeeDirectory.owner &&
-        taskDeviceId &&
-        taskAgentId &&
-        selectedWorkspaceTaskScopeId &&
-        resolvedDeviceId &&
-        resolvedAgentId &&
-        resolvedWorkspaceId === selectedWorkspaceTaskScopeId
-      ) {
-        useTaskChatReturnStore.getState().setContext({
-          collection: {
-            deviceId: taskDeviceId,
-            workspaceId: selectedWorkspaceTaskScopeId,
-            agentId: taskAgentId,
-          },
-          chat: {
-            deviceId: resolvedDeviceId,
-            workspaceId: resolvedWorkspaceId,
-            agentId: resolvedAgentId,
-            sessionId,
-          },
-        });
-      }
-      navigateToRemoteScopedChatSession(sessionId, {
-        mode: 'text',
-        agentId: resolvedAgentId,
-        workspaceId: resolvedWorkspaceId,
-        deviceId: resolvedDeviceId,
-      });
-      setCurrentView('new-chat');
     },
     [
       canonicalTasksById,
@@ -3123,10 +3091,6 @@ export const TasksPage = React.memo(function TasksPage() {
     ]
   );
 
-  const handleNewTask = React.useCallback((columnId?: TaskStatusBucket) => {
-    setNewTaskDefaultColumnId(columnId ?? 'draft');
-    setNewTaskDialogOpen(true);
-  }, []);
   const handleTasksChanged = React.useCallback(async () => {
     await Promise.all([
       tasksQuery.refetch(),
@@ -4052,7 +4016,6 @@ export const TasksPage = React.memo(function TasksPage() {
                         parentTaskLabels={parentTaskLabels}
                         searchQuery=""
                         showHeader={false}
-                        onNewTask={handleNewTask}
                         onTasksChanged={handleTasksChanged}
                       />
                     </div>

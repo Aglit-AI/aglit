@@ -7,7 +7,6 @@ import {
   Loader2,
   PauseCircle,
   Play,
-  Settings2,
 } from 'lucide-react';
 
 import {
@@ -163,16 +162,11 @@ const getRequesterEmail = (summary: P1ChatConversationSummary): string | null =>
     context?.task && typeof context.task === 'object'
       ? (context.task as Record<string, unknown>)
       : null;
-  const remoteAuth =
-    context?.remoteAuth && typeof context.remoteAuth === 'object'
-      ? (context.remoteAuth as Record<string, unknown>)
-      : null;
   for (const value of [
     context?.requestedByEmail,
     context?.requestedBy,
     task?.requestedByEmail,
     task?.requestedBy,
-    remoteAuth?.userEmail,
   ]) {
     if (typeof value === 'string' && value.trim()) {
       return value.trim().toLowerCase();
@@ -183,7 +177,6 @@ const getRequesterEmail = (summary: P1ChatConversationSummary): string | null =>
 
 export function TaskListPanel({
   onTaskClick,
-  onTaskSettings,
   onRunTask,
   runningTaskId,
   focusedTaskId,
@@ -340,21 +333,6 @@ export function TaskListPanel({
                       )}
                     </button>
                   ) : null}
-                  {onTaskSettings ? (
-                    <button
-                      type="button"
-                      aria-label={`Task settings for ${summary.title || issueKey}`}
-                      title="Task settings"
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700"
-                      onClick={event => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        onTaskSettings(summary);
-                      }}
-                    >
-                      <Settings2 className="h-3.5 w-3.5" />
-                    </button>
-                  ) : null}
                 </div>
               );
             }
@@ -417,21 +395,6 @@ export function TaskListPanel({
                         ) : (
                           <Play className="h-3.5 w-3.5" />
                         )}
-                      </button>
-                    ) : null}
-                    {onTaskSettings ? (
-                      <button
-                        type="button"
-                        onClick={event => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          onTaskSettings(summary);
-                        }}
-                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-500 transition hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-800"
-                        aria-label={`Task settings for ${summary.title || issueKey}`}
-                        title="Task settings"
-                      >
-                        <Settings2 className="h-3.5 w-3.5" />
                       </button>
                     ) : null}
                   </div>
