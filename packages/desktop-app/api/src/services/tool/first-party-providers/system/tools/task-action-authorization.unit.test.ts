@@ -145,3 +145,49 @@ it('routes manager cancellation only to the bound employee task and denies anoth
   expect(authorizeTaskAction({ ...base, taskId: 'delegated-task' })).toEqual({ allowed: true });
   expect(authorizeTaskAction({ ...base, taskId: 'other-task' }).allowed).toBe(false);
 });
+
+describe('provider local pause ownership', () => {
+  const base = {
+    action: 'update',
+    taskId: 'task',
+    callerAgentId: 'manager-agent',
+    callerSessionId: 'other-local-chat',
+    employeeIdProvided: false,
+    managedEmployeeHasManager: false,
+    requireLocalOwnership: true,
+  };
+
+  it.each(['update', 'pause_until'])('lets the manager pause its own local task: %s', action => {
+    expect(
+      authorizeTaskAction({
+        ...base,
+        action,
+        task: { id: 'task', sequence: { tool: { config: { agentId: 'manager-agent' } } } } as any,
+      })
+    ).toEqual({ allowed: true });
+  });
+
+  it.each([
+    ['peer task', { sequence: { tool: { agentId: 'peer-agent' } } }],
+    ['unknown owner', {}],
+    [
+      'manager receipt',
+      { delegatedExecution: { role: 'manager', employeeAgentId: 'manager-agent' } },
+    ],
+  ])('denies a pause for %s even when the caller has no manager', (_label, task) => {
+    expect(authorizeTaskAction({ ...base, task: { id: 'task', ...task } as any }).allowed).toBe(
+      false
+    );
+  });
+
+  it('denies missing task or caller ownership', () => {
+    expect(authorizeTaskAction({ ...base, taskId: undefined, task: null }).allowed).toBe(false);
+    expect(
+      authorizeTaskAction({
+        ...base,
+        callerAgentId: undefined,
+        task: { sequence: { tool: { agentId: 'manager-agent' } } } as any,
+      }).allowed
+    ).toBe(false);
+  });
+});

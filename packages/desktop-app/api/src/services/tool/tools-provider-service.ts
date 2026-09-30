@@ -34,6 +34,7 @@ import {
 import { SessionTodoService } from '../chat/session-todo-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { authorizeEmployeeTaskControl } from '../devices/employee-task-dispatch';
+import { isTaskPauseAction } from './first-party-providers/system/tools/task-action-authorization';
 import { assertEmployeeChatDispatch } from './employee-chat-target';
 import { SemanticMatchingService } from './semantic-matching-service';
 import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
@@ -706,8 +707,8 @@ export class ToolsProviderService {
       }
     }
 
-    // Agent coordination is not authority to terminate another task (or itself).
-    // Keep destructive lifecycle changes on the authenticated user/runtime control path.
+    // Coordination does not grant lifecycle authority. Reversible local pauses continue
+    // to TaskTool’s persisted ownership check; destructive controls remain user/manager scoped.
     const providerToolCall =
       enrichedContext?.source === 'mcp_stdio' || enrichedContext?.source === 'mcp-stdio';
     if (
@@ -754,7 +755,8 @@ export class ToolsProviderService {
     if (
       providerToolCall &&
       !managerTaskControl &&
-      (destructiveTaskControl || (toolId === 'p1_system' && args?.action === 'stop_session'))
+      ((destructiveTaskControl && !isTaskPauseAction(args)) ||
+        (toolId === 'p1_system' && args?.action === 'stop_session'))
     ) {
       return {
         isError: true,
@@ -762,7 +764,7 @@ export class ToolsProviderService {
           {
             type: 'text',
             text:
-              'Agent tool calls cannot stop, cancel, delete, or pause task sessions. ' +
+              'Agent tool calls cannot stop, cancel, or delete unrelated task sessions. ' +
               'Use the authenticated user task controls; leave unrelated work and its provider running.',
           },
         ],

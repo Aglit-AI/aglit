@@ -168,3 +168,54 @@ it('skips a stale tool when user messages were pending before execution', async 
   });
   expect(mockFirstParty.executeTool).not.toHaveBeenCalled();
 });
+
+describe('local pause routing', () => {
+  const service = () =>
+    new ToolsProviderService(
+      mockFirstParty,
+      mockLocal,
+      mockThirdParty,
+      mockAgentManagement,
+      mockStreamingInterceptor,
+      undefined,
+      undefined,
+      mockSemanticService
+    );
+
+  beforeEach(() => {
+    mockFirstParty.getProviderDescriptors.mockResolvedValue([
+      { id: 'p1', displayName: 'First Party', originalId: 'system', type: 'first-party' },
+    ]);
+    mockFirstParty.executeTool.mockResolvedValue({
+      isError: true,
+      content: [{ type: 'text', text: 'Task ownership rejected by TaskTool' }],
+    });
+  });
+
+  it.each([
+    { action: 'update', taskId: 'owned-task', status: 'paused' },
+    { action: 'pause_until', task_id: 'owned-task' },
+  ])('defers a reversible pause to canonical task ownership checks: $action', async args => {
+    const result = await service().executeTool('p1_task', args, {
+      agentId: 'manager-agent',
+      sessionId: 'manager-chat',
+      source: 'mcp_stdio',
+    } as any);
+    expect(mockFirstParty.executeTool).toHaveBeenCalled();
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain('Task ownership rejected by TaskTool');
+  });
+
+  it.each(['cancel', 'delete'])(
+    'keeps destructive $action calls on authenticated controls',
+    async action => {
+      const result = await service().executeTool('p1_task', { action, taskId: 'another-task' }, {
+        agentId: 'manager-agent',
+        sessionId: 'manager-chat',
+        source: 'mcp_stdio',
+      } as any);
+      expect(mockFirstParty.executeTool).not.toHaveBeenCalled();
+      expect(result._meta?.code).toBe('agent_lifecycle_control_denied');
+    }
+  );
+});

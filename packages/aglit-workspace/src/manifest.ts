@@ -38,6 +38,13 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   resources: {
     toolHints: [
       {
+        id: 'manager-resource-checkpoint',
+        audience: 'manager',
+        toolId: 'p1_employee',
+        actions: ['list', 'get', 'get_run', 'list_runs', 'computer_load'],
+        text: 'At this checkpoint, if employee progress is slow, check fresh computer_load and exact task activity before assigning more work. Identify competing builds, tests, local dev, browser or capture processes through the shared employee_device_recovery skill. Pause lower-priority conflicts within your authority; stop verified blocking dev/browser resources, preserve work and production, and use focused serial tests while heavy dev is stopped. Keep one critical-path owner, verify actual progress after recovery, and ask the user to choose only when priorities genuinely conflict. Do not repeatedly poll unchanged load or interrupt healthy work.',
+      },
+      {
         id: 'engineering-checkpoint',
         teamId: 'aglit-squad',
         toolId: 'p1_terminal',
