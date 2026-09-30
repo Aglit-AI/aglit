@@ -3774,9 +3774,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
     streamStagePrimaryStream,
     visibleConfiguredStreams,
   ]);
-  const handleToggleLiveStreamFullscreen = React.useCallback((streamId: string) => {
-    setFullscreenLiveStreamId(current => (current === streamId ? null : streamId));
-  }, []);
+  const handleToggleLiveStreamFullscreen = React.useCallback(
+    (streamId: string) => {
+      if (
+        fullscreenLiveStreamId === streamId &&
+        isCompactStreamViewport &&
+        concreteRouteSessionId
+      ) {
+        setParticipantDesktopOpenScope(null);
+        setFocusedLiveStreamId(null);
+      }
+      setFullscreenLiveStreamId(current => (current === streamId ? null : streamId));
+    },
+    [fullscreenLiveStreamId, isCompactStreamViewport, concreteRouteSessionId]
+  );
   const handleCloseEmbeddedLiveStream = React.useCallback(() => {
     setFocusedLiveStreamId(null);
     setFullscreenLiveStreamId(null);
@@ -4149,7 +4160,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (trimmedSessionId) {
         if (shouldUseRemoteRoute) {
           if (desktopLiveStream?.streamId) {
-            setPreferredRemoteChatSurface(trimmedSessionId, 'desktop');
+            setPreferredRemoteChatSurface(
+              trimmedSessionId,
+              isCompactStreamViewport ? null : 'desktop'
+            );
             setPreferredRemoteChatDesktopSnapshot(trimmedSessionId, desktopLiveStream);
             const liveStreamSessionId = desktopLiveStream.sessionId?.trim();
             if (liveStreamSessionId && liveStreamSessionId !== trimmedSessionId) {
@@ -4214,6 +4228,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       desktopLiveStream,
       effectiveRemoteDeviceId,
       effectiveRemoteWorkspaceTaskScopeId,
+      isCompactStreamViewport,
       setCurrentView,
     ]
   );
@@ -7850,7 +7865,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 {activeChatSessionId ? (
                   <RemoteChatPage
                     key={activeChatSessionId}
-                    initialSurface="desktop"
+                    initialSurface={isCompactStreamViewport ? undefined : 'desktop'}
                     publicStreamSessionIdOverride={
                       preservedStreamSessionId ??
                       latestDesktopStreamSessionId ??
