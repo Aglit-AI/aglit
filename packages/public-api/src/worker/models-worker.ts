@@ -369,6 +369,8 @@ const buildCanonicalDispatch = (params: {
   nonce: string;
   workerId: string;
   bodySha256: string;
+  localOwnerId?: string;
+  localPoolId?: string;
 }) =>
   [
     `method=${params.method.toUpperCase()}`,
@@ -377,6 +379,12 @@ const buildCanonicalDispatch = (params: {
     `nonce=${params.nonce}`,
     `workerId=${params.workerId}`,
     `bodySha256=${params.bodySha256}`,
+    ...(params.localOwnerId !== undefined
+      ? [
+          `localOwnerId=${JSON.stringify(params.localOwnerId)}`,
+          `localPoolId=${JSON.stringify(params.localPoolId)}`,
+        ]
+      : []),
   ].join('\n');
 
 const stripHopByHopHeaders = (headers: Headers): Headers => {
@@ -492,6 +500,16 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   headers.set('x-aglit-company-id', allowlist.record.company.id);
   headers.set('x-aglit-company-tier', allowlist.record.tier);
   headers.set('x-aglit-model-account-pool-id', allowlist.modelAccountPoolId);
+  const localOwnerId = allowlist.modelAccountPoolId.startsWith('local:')
+    ? (allowlist.user.userId ?? allowlist.user.id ?? '')
+    : undefined;
+  if (localOwnerId !== undefined && !localOwnerId) {
+    return proxyError(
+      403,
+      'local_model_owner_unavailable',
+      'A local model account owner is required.'
+    );
+  }
   const canonicalDispatch = buildCanonicalDispatch({
     method: c.req.method,
     path: proxyPath,
@@ -499,13 +517,18 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     nonce,
     workerId,
     bodySha256,
+    localOwnerId,
+    localPoolId: localOwnerId !== undefined ? allowlist.modelAccountPoolId : undefined,
   });
   if (workerIdentityPrivateKey) {
     const signature = await signDispatchWithWorkerIdentity(
       workerIdentityPrivateKey,
       canonicalDispatch
     );
-    headers.set('x-aglit-signature-version', WORKER_IDENTITY_VERSION);
+    headers.set(
+      'x-aglit-signature-version',
+      localOwnerId !== undefined ? 'v2' : WORKER_IDENTITY_VERSION
+    );
     headers.set('x-aglit-signature-algorithm', WORKER_IDENTITY_ALGORITHM);
     headers.set('x-aglit-request-signature', signature);
   } else {

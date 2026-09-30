@@ -8,6 +8,34 @@ October 26, 2026 expiry, and rollout gates are documented in
 
 The public API owns auth, allowlisting, and quota. This service runs on a trusted device such as Mike, verifies public API dispatches signed by `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY`, and forwards the raw provider-native request to a local upstream.
 
+## Customer-local account scope (opt-in)
+
+The existing public `/api/models/...` API and signed gateway remain the only harness inference route; this adds no HTTP route or manual client contract. A public API allowlist record with `modelAccountPoolId: "local:<userId>"` causes the gateway to sign v2 dispatches binding the authenticated user id and pool id to the request signature. Managed/default pools continue to use v1 unchanged. The proxy requires the signed v2 owner and an exact `local:<userId>` match before selecting local accounts; changing either header, using v1, or selecting another owner returns 401/403 without contacting a provider.
+
+`MODEL_PROXY_LOCAL_ACCOUNT_OWNERS_JSON` maps authenticated user ids to `{ "codex": { "account-id": "/private/codex-home" }, "grok": { "account-id": "/private/grok-home" } }`. It contains paths, never tokens. Add any number of distinct accounts per provider. Each local home must resolve to an owner-owned directory inaccessible to group/others and contain an owner-owned `auth.json` inaccessible to group/others. Invalid/missing homes and credentials shared across owners fail closed; Windows local-account routing currently fails closed because Node's POSIX mode bits cannot attest Windows ACL ownership. The host account manager must protect credentials and supply this registry atomically; the proxy does not create OAuth sessions or fall back to a personal login, managed home, API key, GLM, or generic upstream. Do not enable a `local:` pool until that host storage and ACL path is available.
+
+`MODEL_PROXY_LOCAL_CODEX_MODELS` is a comma-separated list of enabled Codex model ids; it defaults to `gpt-6-astra`, matching the current workspace policy. The host should pass the supported explicit overrides from its current policy so existing session choices remain available. Only those ids and the implemented Grok model ids (`grok-4.6`, `grok-4.5`) are routed for local accounts; unavailable provider homes and unknown models fail closed. Local `/v1/models` returns only configured models with available protected homes. Anthropic is not offered because there is no tested local Anthropic backend. Account affinity and auth/quota cooldown continue to use the existing provider-specific rotation, restricted to the signed owner's homes.
+
+Flow: authenticated public request → allowlist selects local pool → gateway signs v2 owner/pool/body/path → proxy verifies signature → selects owner-protected homes → Codex or Grok backend. No customer credential or auth directory is sent by the public API. This is an opt-in backend contract for the host and UI owners, not a deployment instruction.
+Local pools reject Responses delta transport before cache decode; send the complete signed request body so an unverified cache key cannot access another owner's cached input.
+
+```mermaid
+sequenceDiagram
+  participant Harness
+  participant Gateway as Authenticated public gateway
+  participant Proxy as Customer-local proxy
+  participant Store as Protected owner homes
+  participant Provider as Codex or Grok backend
+  Harness->>Gateway: Existing /api/models request
+  Gateway->>Gateway: Authenticate and resolve local:<userId> allowlist
+  Gateway->>Proxy: v2 signature over owner, pool, path and body
+  Proxy->>Proxy: Verify signature before local cache or routing
+  Proxy->>Store: Select only signed owner's protected homes
+  Store-->>Proxy: Account credential
+  Proxy->>Provider: Route allowed model; rotate within owner pool
+  Provider-->>Harness: Stream through proxy and gateway
+```
+
 ## Run
 
 ```sh
