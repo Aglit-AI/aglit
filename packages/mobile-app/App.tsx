@@ -2365,7 +2365,8 @@ function AppContent(): React.JSX.Element {
         safeAreaInsets={authenticatedWebContentInset}
         onMessage={handleWebViewMessage}
         onLoadStart={event => {
-          handleMobileWebViewRenderReady(false);
+          // The Android WebView also reports in-app history changes as navigation.
+          // Keep the mounted UI visible while those routes change inside the WebView.
           const url = event.nativeEvent?.url ?? mobileWebChatSource?.uri ?? 'unknown-url';
           if (isMobileWebLoginUrl(url) && !hasSession) {
             console.warn(

@@ -77,7 +77,7 @@ export function MobileAuthenticatedWebViewPage({
     setLoadTimedOut(false);
     setWebViewFailed(false);
     if (ready || noEmployees) return;
-    const timer = setTimeout(() => setLoadTimedOut(true), 30_000);
+    const timer = setTimeout(() => setLoadTimedOut(true), 60_000);
     return () => clearTimeout(timer);
   }, [ready, reloadKey, source, noEmployees]);
   const failureMessage =
@@ -296,11 +296,10 @@ export function MobileAuthenticatedWebViewPage({
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         mediaCapturePermissionGrantType="grant"
-        // On iOS, disabling this also selects an ephemeral WKWebView data store. Keep
-        // cookies and hashed assets across launches; the shell URL has a launch nonce
-        // so its HTML is refreshed. Android keeps its existing no-cache behavior.
-        cacheEnabled={Platform.OS === 'ios'}
-        cacheMode="LOAD_NO_CACHE"
+        // Keep cookies and hashed assets across launches. The shell URL has a
+        // launch nonce so its HTML is refreshed while static assets remain cached.
+        cacheEnabled
+        cacheMode="LOAD_DEFAULT"
         bounces={false}
         // The web app scrolls its own panels. Prevent iOS from panning the entire
         // page behind the keyboard while the composer moves above it.
