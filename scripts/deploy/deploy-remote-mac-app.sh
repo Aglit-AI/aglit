@@ -5119,6 +5119,11 @@ def restart_supervisor(vm_name, remote_port):
     # while keeping the old controller. Recreate the LaunchAgent from its selected
     # immutable generation and verify that the listener has a new owner.
     before = supervisor_status(vm_name, remote_port).get('supervisor') or {}
+    pins = before.get('sessionPins') or {}
+    if pins:
+        raise RuntimeError(
+            f'managed controller update deferred: {len(pins)} pinned session(s) are active'
+        )
     before_pid = (before.get('process') or {}).get('pid')
     script = r'''
 import os
@@ -6911,12 +6916,6 @@ done''',
                     not supervisor_bootstrap_verified
                     and supervisor_fingerprint_changed and publisher_fingerprint_changed
                 ):
-                    running_capabilities = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('capabilities') or {}
-                    if int(running_capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
-                        raise RuntimeError(
-                            'running controller lacks preserving service adoption; '
-                            'refusing canonical replacement and legacy listener shutdown'
-                        )
                     if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
                             'running supervisor lacks the current safe-promotion readiness contract '
@@ -11995,12 +11994,6 @@ done''',
                     not supervisor_bootstrap_verified
                     and supervisor_fingerprint_changed and publisher_fingerprint_changed
                 ):
-                    running_capabilities = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('capabilities') or {}
-                    if int(running_capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
-                        raise RuntimeError(
-                            'running controller lacks preserving service adoption; '
-                            'refusing canonical replacement and legacy listener shutdown'
-                        )
                     if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
                             'running supervisor lacks the current safe-promotion readiness contract '
