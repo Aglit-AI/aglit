@@ -44,7 +44,7 @@ describe('tool preview focus', () => {
     });
 
     expect(p1_browserTools.browser).toHaveBeenCalledWith(
-      { action: 'switch_tab', tabId: 41, windowId: '1973' },
+      { action: 'switch_tab', tabId: 41, windowId: '1973', focus_window: true },
       'UI: Focus exact browser tab from tool preview',
       {
         agentId: 'agent-1',
@@ -131,7 +131,6 @@ describe('tool preview focus', () => {
         action: 'focus',
         windowId: 1736,
         appId: 'com.google.Chrome',
-        windowTitle: 'Inbox',
       },
       'UI: Bring browser window to the front from live stream thumbnail',
       {
@@ -144,6 +143,27 @@ describe('tool preview focus', () => {
         userHidden: true,
       }
     );
+  });
+
+  it('rejects a failed browser activation wrapped as a successful legacy tool response', async () => {
+    (p1_browserTools.browser as jest.Mock).mockResolvedValue({
+      success: true,
+      data: { success: false },
+    });
+    await expect(
+      focusLiveStreamPreviewTarget({
+        stream: {
+          streamId: '41',
+          appId: 'com.google.Chrome',
+          type: 'browser',
+          tabId: '41',
+          windowId: 'window:1736',
+          sessionId: 'session-1',
+          agentId: 'agent-1',
+        } as any,
+      })
+    ).rejects.toThrow('could not be focused');
+    expect(p1_desktopTools.desktop).not.toHaveBeenCalled();
   });
 
   it('focuses a live app thumbnail using the numeric window id', async () => {
@@ -176,7 +196,7 @@ describe('tool preview focus', () => {
     );
   });
 
-  it('focuses a live app thumbnail when the window id is a number', async () => {
+  it('focuses an exact app window without constraining it to the thumbnail’s stale title', async () => {
     await expect(
       focusLiveStreamPreviewTarget({
         stream: {
@@ -197,7 +217,6 @@ describe('tool preview focus', () => {
         action: 'focus',
         windowId: 2211,
         appId: 'com.apple.Notes',
-        windowTitle: 'Meeting notes',
       },
       'UI: Focus exact app or window from live stream thumbnail',
       {
@@ -213,15 +232,22 @@ describe('tool preview focus', () => {
   });
 });
 
-
 it('routes participant focus through the source device and workspace', async () => {
   await focusToolPreviewTarget({
-    target: { kind: 'browser-tab', tabId: 123 }, agentId: 'employee',
-    sessionId: 'employee-session', workspaceId: 'workspace', deviceId: 'employee-device',
+    target: { kind: 'browser-tab', tabId: 123 },
+    agentId: 'employee',
+    sessionId: 'employee-session',
+    workspaceId: 'workspace',
+    deviceId: 'employee-device',
   });
   expect(p1_browserTools.browser).toHaveBeenLastCalledWith(
-    expect.objectContaining({ action: 'switch_tab', tabId: 123 }), expect.any(String),
-    expect.objectContaining({ agentId: 'employee', sessionId: 'employee-session',
-      workspaceId: 'workspace', deviceId: 'employee-device' }),
+    expect.objectContaining({ action: 'switch_tab', tabId: 123 }),
+    expect.any(String),
+    expect.objectContaining({
+      agentId: 'employee',
+      sessionId: 'employee-session',
+      workspaceId: 'workspace',
+      deviceId: 'employee-device',
+    })
   );
 });
