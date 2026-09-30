@@ -42,6 +42,7 @@ import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
+import { TaskAssigneeAvatar, TaskCompactMetadata } from './TaskCompactMetadata';
 import { isTaskSummaryFocused } from './taskFocus';
 import {
   type TaskPriority,
@@ -73,6 +74,8 @@ type TaskBoardPanelProps = {
   issueKeyBySummaryId?: Map<string, string>;
   visibleColumnIds?: TaskStatusBucket[];
   compactCards?: boolean;
+  projectLabel?: { name: string; color: string };
+  assigneeNames?: Map<string, string>;
   loading?: boolean;
   syncing?: boolean;
   searchQuery?: string;
@@ -735,7 +738,7 @@ const buildColumns = (
   return [
     {
       id: 'draft',
-      title: 'Backlog',
+      title: 'Not Started',
       icon: <Clock3 className="h-4 w-4" />,
       items: sortItems(notStarted, 'draft'),
     },
@@ -771,6 +774,8 @@ export function TaskBoardPanel({
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
   visibleColumnIds,
   compactCards = false,
+  projectLabel,
+  assigneeNames,
   searchQuery = '',
   showHeader = true,
   boardHref,
@@ -1341,6 +1346,8 @@ export function TaskBoardPanel({
                     const previewParts = getTaskCardPreviewParts(summary, conversation);
                     const { description, agentUpdate, latestKind, latestIsReasoning } =
                       previewParts;
+                    const cardTask = asRecord(getSummaryContext(summary)?.task);
+                    const shortDescription = pickNonEmptyString(cardTask?.description);
                     const displayTitle = getTaskCardTitle(summary, previewParts);
                     const fallbackPreview = getSummaryPreview(summary);
                     const blockedReason =
@@ -1408,6 +1415,7 @@ export function TaskBoardPanel({
                           <div className={`min-w-0 flex-1 text-sm font-medium text-neutral-950 ${compactCards ? 'line-clamp-2' : 'truncate'}`}>
                             {displayTitle}
                           </div>
+                          {compactCards ? <TaskAssigneeAvatar name={assigneeNames?.get(summary.agentId)} /> : null}
                           {canRunTask ? (
                             <button
                               type="button"
@@ -1459,11 +1467,12 @@ export function TaskBoardPanel({
                             ))}
                           </div>
                         ) : null}
-                        {!compactCards && description ? (
+                        {(compactCards ? shortDescription : description) ? (
                           <div className="mt-1 line-clamp-2 text-xs leading-5 text-neutral-500">
-                            {description}
+                            {compactCards ? shortDescription : description}
                           </div>
                         ) : null}
+                        {compactCards ? <TaskCompactMetadata summary={summary} project={projectLabel} /> : null}
                         {!compactCards && blockedReason ? (
                           <div
                             className={`mt-2 rounded-md border px-2 py-1.5 text-xs leading-5 ${

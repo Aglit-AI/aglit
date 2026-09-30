@@ -6,6 +6,7 @@ import {
   RecentConversationsPanel,
 } from '../RecentConversationsPanel';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
+import { TaskAssigneeAvatar, TaskCompactMetadata } from './TaskCompactMetadata';
 import { buildTaskIssueKeyMap, getTaskTriggerTags } from './TaskBoardPanel';
 import { isTaskSummaryFocused } from './taskFocus';
 import { isTaskRunActive } from './taskMetadata';
@@ -22,6 +23,7 @@ type TaskListPanelProps = {
   issuePrefix?: string;
   issueKeyBySummaryId?: Map<string, string>;
   projectLabels?: Map<string, { name: string; color: string }>;
+  assigneeNames?: Map<string, string>;
   compactRows?: boolean;
   loading?: boolean;
 };
@@ -173,6 +175,7 @@ export function TaskListPanel({
   issuePrefix = 'TASK',
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
   projectLabels,
+  assigneeNames,
   compactRows = false,
   loading = false,
 }: TaskListPanelProps) {
@@ -270,6 +273,7 @@ export function TaskListPanel({
                     <div className={`min-w-0 flex-1 text-sm font-semibold text-neutral-950 ${compactRows ? 'line-clamp-2' : 'truncate'}`}>
                       {summary.title || summary.id}
                     </div>
+                    {compactRows ? <TaskAssigneeAvatar name={assigneeNames?.get(summary.agentId)} /> : null}
                     {canRunTask ? (
                       <button
                         type="button"
@@ -308,18 +312,18 @@ export function TaskListPanel({
                   <div className="mt-1 hidden truncate text-xs font-medium text-neutral-400 md:block">
                     {issueKey}
                   </div>
-                  {project ? (
+                  {!compactRows && project ? (
                     <span className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
                       <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: project.color }} />
                       <span className="truncate">{project.name}</span>
                     </span>
                   ) : null}
-                  {compactRows ? (
-                    <div className="mt-1 flex flex-wrap gap-2 text-[11px] font-medium text-neutral-500">
-                      <span>{isRunningTask ? 'Running' : String(task?.status ?? 'Task')}</span>
-                      {typeof task?.priority === 'string' ? <span>{task.priority.toUpperCase()}</span> : null}
-                    </div>
+                  {compactRows && typeof task?.description === 'string' ? (
+                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-neutral-500">
+                      {String(task.description)}
+                    </p>
                   ) : null}
+                  {compactRows ? <TaskCompactMetadata summary={summary} project={project} /> : null}
                   {!compactRows && (isRunningTask || triggerTags.length > 0) ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {isRunningTask ? (
