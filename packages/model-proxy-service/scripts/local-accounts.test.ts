@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { buildLocalModelDispatchSigningInput, createModelProxyServer } from '../src/server';
+import { createModelProxyServer } from '../src/server';
+import { buildLocalModelDispatchSigningInput } from '../src/local-model-dispatch-contract';
 import * as modelsWorkerModule from '../../public-api/src/worker/models-worker';
 
 const createModelsWorker =
@@ -134,7 +135,7 @@ test('local accounts require signed owner and pool, reject other owners and unsu
       'fleet-key-nonce', fleetPrivateKey)).status, 401);
     assert.equal((await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v3', 'owner', '', 'unknown')).status, 403);
     assert.equal((await dispatch('other', 'local:other', 'gpt-6-astra')).status, 403);
-    assert.equal((await dispatch('owner', 'local:other', 'gpt-6-astra')).status, 403);
+    assert.equal((await dispatch('owner', 'local:other', 'gpt-6-astra')).status, 401);
     assert.equal((await dispatch('owner', 'local:owner', 'unlisted-model')).status, 403);
     grants.set('forged-session', { ...grants.get('grant')!, sessionId: 'another-session' });
     assert.equal((await dispatch('owner', 'local:owner', 'gpt-6-astra', 'v3', 'owner', '', 'forged-session')).status, 403);
