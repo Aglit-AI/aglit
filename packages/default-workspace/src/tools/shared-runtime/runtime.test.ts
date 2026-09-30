@@ -262,6 +262,33 @@ describe('web tool runtime wrapper', () => {
     expect(result.tabId).toBe('644907453');
   });
 
+  it('preserves a bounded authored preview through compact output', () => {
+    const previewPayload = {
+      previewMode: 'message',
+      text: 'Read Values',
+      fields: [{ name: 'url', type: 'link', label: 'Open Sheet', value: 'https://docs.google.com/spreadsheets/d/sheet-1/edit' }],
+    };
+    const result = finalizeWebToolOutput({
+      success: true,
+      action: 'get_values',
+      url: 'https://docs.google.com/spreadsheets/d/sheet-1/edit',
+      previewPayload,
+      data: { verbose: 'x'.repeat(6_000) },
+    });
+    expect((result as any).previewPayload).toEqual(previewPayload);
+    expect((result as any).data).toBeUndefined();
+  });
+
+  it('omits oversized inline previews while retaining the full output file', () => {
+    const result = finalizeWebToolOutput({
+      success: true,
+      action: 'get_values',
+      previewPayload: { previewMode: 'message', text: 'x'.repeat(17_000) },
+    });
+    expect((result as any).previewPayload).toBeUndefined();
+    expect((result as any).outputFile?.absolutePath).toBeTruthy();
+  });
+
   it('compacts large payloads by default and writes full output to a file', () => {
     const result = finalizeWebToolOutput({
       success: true,

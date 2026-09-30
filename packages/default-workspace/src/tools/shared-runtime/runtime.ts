@@ -1513,6 +1513,19 @@ const toCompactToolOutput = (
     }
   }
 
+  // Explicit presentation survives response compaction. Without it the caller
+  // guesses from url and may render a Sheet link as a generic file attachment.
+  const previewPayload = normalized.previewPayload;
+  if (previewPayload && typeof previewPayload === 'object' && !Array.isArray(previewPayload)) {
+    try {
+      if (JSON.stringify(previewPayload).length <= 16_384) {
+        compact.previewPayload = previewPayload;
+      }
+    } catch {
+      // Keep the full output artifact; omit only an unserializable inline preview.
+    }
+  }
+
   if (Array.isArray(normalized.childToolErrors)) {
     compact.childToolErrors = (normalized.childToolErrors as unknown[]).slice(-3);
   }
