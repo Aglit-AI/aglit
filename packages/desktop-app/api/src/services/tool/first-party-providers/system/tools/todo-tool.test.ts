@@ -210,6 +210,55 @@ describe('TodoTool', () => {
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
 
+  it('rejects an audited task completion update as source proof', async () => {
+    const item = {
+      id: 'todo-task-receipt',
+      content: 'Review the source patch',
+      status: 'pending',
+      type: 'todo',
+      createdAt: new Date(Date.now() - 10_000),
+    };
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(os.tmpdir()),
+      getItem: jest.fn().mockResolvedValue(item),
+      markTodoDone: jest.fn(),
+    };
+    const history = {
+      getConversationById: jest.fn().mockResolvedValue({
+        toolExecutions: [
+          {
+            id: 'task-completion-update',
+            toolName: 'p1_task',
+            timestamp: new Date(),
+            arguments: { action: 'update', status: 'completed' },
+            isError: false,
+            result: { task: { name: 'Reviewed source patch', status: 'completed' } },
+            toolExecutionContext: { status: 'completed' },
+          },
+        ],
+      }),
+    };
+    const capture = jest.spyOn(approvalPreview, 'captureToolPreviewImage');
+    try {
+      const tool = new TodoTool(todoService as any, history as any);
+      const result = await tool.execute(
+        {
+          action: 'mark_done',
+          todoId: item.id,
+          completionSummary: 'Reviewed source patch.',
+          proof: { toolExecutionId: 'task-completion-update' },
+        } as any,
+        { agentId: 'agent-test', sessionId: 'session-test', id: 'mark-done' } as any
+      );
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).toContain('Completion receipts and task status');
+      expect(todoService.markTodoDone).not.toHaveBeenCalled();
+      expect(capture).not.toHaveBeenCalled();
+    } finally {
+      capture.mockRestore();
+    }
+  });
+
   it('renders a nonvisual tool execution as the todo notification image', async () => {
     const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-todo-preview-proof-'));
     const capture = jest

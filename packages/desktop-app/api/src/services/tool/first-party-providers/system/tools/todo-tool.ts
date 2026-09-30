@@ -1273,7 +1273,9 @@ export class TodoTool extends BaseTool {
     if (
       execution.toolName === 'p1_todo' ||
       (execution.toolName === 'p1_system' && action === 'respond_to_user') ||
-      (execution.toolName === 'p1_task' && action === 'complete')
+      (execution.toolName === 'p1_task' &&
+        (action === 'complete' ||
+          (action === 'update' && asRecord(execution.arguments)?.status === 'completed')))
     ) {
       return { proof: null, error: 'Completion receipts and task status are not source evidence.' };
     }
