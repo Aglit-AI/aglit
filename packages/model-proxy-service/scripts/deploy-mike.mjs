@@ -25,6 +25,10 @@ const serviceDir =
   process.env.MODEL_PROXY_MIKE_SERVICE_DIR || '/Users/aglit/aglit-model-proxy-service';
 const launchdLabel = process.env.MODEL_PROXY_MIKE_LAUNCHD_LABEL || 'ai.aglit.model-proxy';
 const nodeVersion = process.env.MODEL_PROXY_NODE_VERSION || '22.23.2';
+const sharedNodeRuntime = process.env.MODEL_PROXY_SHARED_NODE_RUNTIME?.trim() || null;
+if (sharedNodeRuntime && !/^\/[A-Za-z0-9/_.-]+$/.test(sharedNodeRuntime)) {
+  throw new Error('Shared Node runtime must be a safe absolute directory.');
+}
 const codexVersion =
   process.env.MODEL_PROXY_CODEX_VERSION ||
   String(packageJson.dependencies?.['@openai/codex'] || '').replace(/^[^\d]*/, '');
@@ -481,6 +485,14 @@ case "$machine" in
 esac
 
 node_dir="$SERVICE_DIR/runtimes/node-v$NODE_VERSION-$node_platform"
+shared_node_runtime=${JSON.stringify(sharedNodeRuntime || '')}
+if [ -n "$shared_node_runtime" ]; then
+  node_dir="$shared_node_runtime"
+  if [ ! -x "$node_dir/bin/node" ] || [ ! -x "$node_dir/bin/npm" ] || [ "$("$node_dir/bin/node" --version)" != "v$NODE_VERSION" ]; then
+    echo "Shared Node runtime does not match the required version; refusing to replace it." >&2
+    exit 1
+  fi
+fi
 node_bin="$node_dir/bin/node"
 npm_bin="$node_dir/bin/npm"
 if [ ! -x "$node_bin" ] || [ ! -x "$npm_bin" ] || [ "$("$node_bin" --version)" != "v$NODE_VERSION" ]; then
