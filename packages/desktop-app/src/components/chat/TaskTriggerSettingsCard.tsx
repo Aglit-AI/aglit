@@ -78,11 +78,14 @@ export function TaskTriggerSettingsCard({
       });
       if (!result.success) throw new Error(result.error || 'Unable to read task triggers');
       const task = asRecord(asRecord(result.data).task);
-      const sequenceMessage = asRecord(asRecord(asRecord(asRecord(task.sequence).tool).config).arguments).message;
+      const sequenceMessage = asRecord(
+        asRecord(asRecord(asRecord(task.sequence).tool).config).arguments
+      ).message;
       return {
         name: typeof task.name === 'string' ? task.name : 'Task',
         status: typeof task.status === 'string' ? task.status : '',
         sequenceMessage: typeof sequenceMessage === 'string' ? sequenceMessage : null,
+        nextRunAt: typeof task.nextRunAt === 'string' ? task.nextRunAt : null,
         triggers: Array.isArray(task.trigger)
           ? (task.trigger
               .map(asRecord)
@@ -113,7 +116,9 @@ export function TaskTriggerSettingsCard({
         <span className="min-w-0 flex-1 truncate text-right text-xs text-neutral-300">
           {summary}
         </span>
-        <span className="chat-dialog-action-theme rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black">Review</span>
+        <span className="chat-dialog-action-theme rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black">
+          Review
+        </span>
       </button>
       {open && typeof document !== 'undefined'
         ? createPortal(
@@ -156,14 +161,22 @@ export function TaskTriggerSettingsCard({
                     </li>
                   ))}
                 </ul>
-                {task.sequenceMessage ? (
-                  <div className="mt-4 border-t border-neutral-200 pt-3">
-                    <h3 className="text-xs font-semibold">Scheduled message</h3>
+                <div className="mt-4 border-t border-neutral-200 pt-3 text-xs">
+                  <span className="font-semibold">Next run:</span>{' '}
+                  {task.nextRunAt || 'Not scheduled'}
+                </div>
+                <div className="mt-4 border-t border-neutral-200 pt-3">
+                  <h3 className="text-xs font-semibold">Scheduled message</h3>
+                  {task.sequenceMessage ? (
                     <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-neutral-50 p-3 text-xs font-sans text-neutral-700">
                       {task.sequenceMessage}
                     </pre>
-                  </div>
-                ) : null}
+                  ) : (
+                    <p className="mt-2 text-xs text-neutral-600">
+                      No chat message is configured for this task sequence.
+                    </p>
+                  )}
+                </div>
               </section>
             </div>,
             document.body
