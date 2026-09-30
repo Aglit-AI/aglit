@@ -1371,6 +1371,127 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     }
   });
 
+  it('recovers an already-created channel after the allocation response was lost', async () => {
+    const env = await createEnv();
+    authState.session!.email = 'allen@aglit.ai';
+    const now = new Date().toISOString();
+    for (const role of ['viewer', 'publisher'] as const) {
+      await storeCloudflareRealtimeSession(env, {
+        realtimeSessionId: role + '-session',
+        participantId: role + '-id',
+        participantRole: role,
+        participantSubject: role === 'viewer' ? 'google_viewer' : managedDeviceId,
+        deviceId: managedDeviceId,
+        workspaceId: 'workspace-1',
+        chatSessionId: 'chat-1',
+        agentId: 'agent-1',
+        createdAt: now,
+      });
+    }
+    const channel = {
+      location: 'remote',
+      sessionId: 'publisher-session',
+      dataChannelName: 'publisher-cursor',
+    };
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith('/datachannels/new')) {
+        return new Response(
+          JSON.stringify({
+            dataChannels: [{ ...channel, errorCode: 'repeated_local_track_error' }],
+          }),
+          { status: 200 }
+        );
+      }
+      expect(url.endsWith('/sessions/viewer-session')).toBe(true);
+      return new Response(
+        JSON.stringify({
+          dataChannels: [{ ...channel, id: 8, status: 'active' }],
+        }),
+        { status: 200 }
+      );
+    });
+    try {
+      const response = await createApp().request(
+        'https://console.aglit.ai' +
+          basePath.replace('device-1', managedDeviceId) +
+          '/viewer-session/datachannels',
+        viewerRequest({ agentId: 'agent-1', dataChannels: [channel] }),
+        env
+      );
+      if (response.status !== 200) throw new Error(JSON.stringify(await response.json()));
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        dataChannels: [expect.objectContaining({ ...channel, id: 8 })],
+      });
+      expect((await loadCloudflareRealtimeSession(env, 'viewer-session'))?.dataChannels).toEqual([
+        expect.objectContaining({ ...channel, id: 8 }),
+      ]);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      const retry = await createApp().request(
+        'https://console.aglit.ai' +
+          basePath.replace('device-1', managedDeviceId) +
+          '/viewer-session/datachannels',
+        viewerRequest({ agentId: 'agent-1', dataChannels: [channel] }),
+        env
+      );
+      expect(retry.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('retains partial successful allocations when session inspection fails', async () => {
+    const env = await createEnv();
+    authState.session!.email = 'allen@aglit.ai';
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'viewer-session',
+      participantId: 'viewer-id',
+      participantRole: 'viewer',
+      participantSubject: 'google_viewer',
+      deviceId: managedDeviceId,
+      workspaceId: 'workspace-1',
+      chatSessionId: 'chat-1',
+      agentId: 'agent-1',
+      createdAt: new Date().toISOString(),
+    });
+    const channels = [
+      { location: 'local', dataChannelName: 'controls' },
+      { location: 'local', dataChannelName: 'second-channel' },
+    ];
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      if (String(input instanceof Request ? input.url : input).endsWith('/datachannels/new')) {
+        return new Response(
+          JSON.stringify({
+            dataChannels: [
+              { ...channels[0], id: 3 },
+              { ...channels[1], errorCode: 'invalid_params' },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ errorCode: 'invalid_params' }), { status: 400 });
+    });
+    try {
+      const response = await createApp().request(
+        'https://console.aglit.ai' +
+          basePath.replace('device-1', managedDeviceId) +
+          '/viewer-session/datachannels',
+        viewerRequest({ agentId: 'agent-1', dataChannels: channels }),
+        env
+      );
+      if (response.status !== 502) throw new Error(JSON.stringify(await response.json()));
+      expect(response.status).toBe(502);
+      expect((await loadCloudflareRealtimeSession(env, 'viewer-session'))?.dataChannels).toEqual([
+        expect.objectContaining({ ...channels[0], id: 3 }),
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('keeps full orchestration managed-device only', async () => {
     const env = await createEnv();
     const orchestrationPath = `/remote-access/api/employees/${managedDeviceId}/chats/chat-1/remote-desktop/realtime/agents/agent-1/orchestration`;

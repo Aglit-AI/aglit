@@ -29,7 +29,10 @@ import {
   authorizeRealtimeDataChannelSource,
 } from './realtime-source-authorization';
 import { employeeProfileForWorkspace } from '../employee-team-presentation';
-import { resolveCloudflareRealtimeAddedDataChannels } from './realtime-datachannel-ids';
+import {
+  resolveCloudflareRealtimeAddedDataChannels,
+  resolveCloudflareRealtimeInspectedDataChannels,
+} from './realtime-datachannel-ids';
 import type { AuthenticatedUser, ProxiedRequestOptions, RemoteChatEnv } from './contracts';
 
 type HonoRequestContext = Context;
@@ -1682,11 +1685,49 @@ export const createRemoteDesktopRealtimeHandlers = (
           trimOptionalString(asRecord(providerChannels[0])?.errorDescription) || null,
         singularDataChannelKeys: Object.keys(asRecord(payload.dataChannel) ?? {}).sort(),
       });
-      const responseChannels = resolveCloudflareRealtimeAddedDataChannels({
+      let responseChannels = resolveCloudflareRealtimeAddedDataChannels({
         requestedChannels: normalizedChannels,
         providerChannels,
         existingChannels: authorized.record.dataChannels,
       });
+      const persistChannels = async (added: Array<Record<string, unknown>>) => {
+        if (added.length === 0) return;
+        authorized.record.dataChannels = mergeCloudflareRealtimeDataChannels(
+          authorized.record.dataChannels,
+          added
+        );
+        await storeCloudflareRealtimeSession(getRemoteEnv(c), authorized.record, {
+          waitUntil: work => scheduleBackgroundWork(c, work),
+          dataChannelMutation: { add: added },
+        });
+      };
+      if (responseChannels.length !== normalizedChannels.length) {
+        // A batch may have allocated some channels even when another item failed.
+        // Keep those IDs before attempting recovery, including when inspection fails.
+        await persistChannels(responseChannels);
+        try {
+          const state = await callCloudflareRealtime(getRemoteEnv(c), {
+            action: 'get-session-state',
+            realtimeSessionId: authorized.record.realtimeSessionId,
+          });
+          const recovered = resolveCloudflareRealtimeInspectedDataChannels({
+            requestedChannels: normalizedChannels,
+            sessionChannels: Array.isArray(state.dataChannels) ? state.dataChannels : [],
+          });
+          responseChannels = mergeCloudflareRealtimeDataChannels(responseChannels, recovered);
+          if (recovered.length > 0) {
+            console.info('[RemoteDesktopRealtime] datachannel-allocation-recovered', {
+              realtimeSessionId: authorized.record.realtimeSessionId,
+              recoveredChannelIds: recovered.map(channel => channel.id),
+            });
+          }
+        } catch {
+          console.warn('[RemoteDesktopRealtime] datachannel-allocation-inspection-failed', {
+            realtimeSessionId: authorized.record.realtimeSessionId,
+          });
+        }
+      }
+      await persistChannels(responseChannels);
       if (responseChannels.length !== normalizedChannels.length) {
         return respond(
           {
@@ -1701,17 +1742,6 @@ export const createRemoteDesktopRealtimeHandlers = (
         );
       }
       const responsePayload = { ...payload, dataChannels: responseChannels };
-      await storeCloudflareRealtimeSession(
-        getRemoteEnv(c),
-        {
-          ...authorized.record,
-          dataChannels: mergeCloudflareRealtimeDataChannels(
-            authorized.record.dataChannels,
-            responseChannels
-          ),
-        },
-        { waitUntil: work => scheduleBackgroundWork(c, work) }
-      );
       c.header(
         'Server-Timing',
         [
@@ -1787,7 +1817,10 @@ export const createRemoteDesktopRealtimeHandlers = (
             channel => typeof channel.id !== 'number' || !closedIds.has(channel.id)
           ),
         },
-        { waitUntil: work => scheduleBackgroundWork(c, work) }
+        {
+          waitUntil: work => scheduleBackgroundWork(c, work),
+          dataChannelMutation: { removeIds: [...closedIds] },
+        }
       );
       return respond(payload, 200);
     } catch (error) {

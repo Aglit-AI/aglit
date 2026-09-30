@@ -4,6 +4,7 @@ import {
   readRealtimeSessionState,
   writeRealtimeSessionState,
   type RealtimeSessionStateEnv,
+  type RealtimeDataChannelMutation,
 } from './realtime-session-state';
 
 const CLOUDFLARE_REALTIME_API_ORIGIN = 'https://rtc.live.cloudflare.com/v1';
@@ -380,6 +381,7 @@ const sourceScopeMembershipKey = (
 ): string => `${buildCloudflareRealtimeSourceScopePrefix(scope)}${realtimeSessionId}`;
 
 type RealtimeSessionWriteOptions = {
+  dataChannelMutation?: RealtimeDataChannelMutation;
   waitUntil?: (work: Promise<void>) => void;
 };
 
@@ -412,7 +414,7 @@ export const storeCloudflareRealtimeSession = async (
   options: RealtimeSessionWriteOptions = {}
 ): Promise<void> => {
   // Complete the globally consistent write before exposing this session to another caller.
-  await writeRealtimeSessionState(env, record);
+  record = await writeRealtimeSessionState(env, record, options.dataChannelMutation);
   const serialized = JSON.stringify(record);
   const writes = [
     env.USER_SESSIONS.put(sessionKey(record.realtimeSessionId), serialized, {
@@ -447,7 +449,7 @@ export const createCloudflareRealtimeSession = async (
   options: RealtimeSessionWriteOptions = {}
 ): Promise<void> => {
   // Complete the globally consistent write before exposing this session to another caller.
-  await writeRealtimeSessionState(env, record);
+  record = await writeRealtimeSessionState(env, record, options.dataChannelMutation);
   const serialized = JSON.stringify(record);
   const writes = [
     env.USER_SESSIONS.put(sessionKey(record.realtimeSessionId), serialized, {
@@ -712,31 +714,7 @@ const loadCloudflareRealtimeSourceActiveSession = async (
   return null;
 };
 
-const dataChannelSourceKey = (channel: Record<string, unknown>): string | null => {
-  const location = typeof channel.location === 'string' ? channel.location : '';
-  const sessionId = typeof channel.sessionId === 'string' ? channel.sessionId : '';
-  const name = typeof channel.dataChannelName === 'string' ? channel.dataChannelName : '';
-  return location && name ? `${location}\u001f${sessionId}\u001f${name}` : null;
-};
-
-export const mergeCloudflareRealtimeDataChannels = (
-  existing: Array<Record<string, unknown>> | undefined,
-  incoming: Array<Record<string, unknown>>
-): Array<Record<string, unknown>> => {
-  const merged = [...(existing ?? [])];
-  for (const channel of incoming) {
-    const id = typeof channel.id === 'number' ? channel.id : null;
-    const sourceKey = dataChannelSourceKey(channel);
-    for (let index = merged.length - 1; index >= 0; index -= 1) {
-      const candidate = merged[index];
-      const sameId = id !== null && candidate?.id === id;
-      const sameSource = sourceKey !== null && dataChannelSourceKey(candidate) === sourceKey;
-      if (sameId || sameSource) merged.splice(index, 1);
-    }
-    merged.push(channel);
-  }
-  return merged;
-};
+export { mergeCloudflareRealtimeDataChannels } from './remote-access/realtime-datachannel-ids';
 
 type RealtimeOperation =
   | { action: 'create-session'; body?: Record<string, unknown>; correlationId: string }

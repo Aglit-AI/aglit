@@ -1,5 +1,6 @@
 import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types';
 import type { CloudflareRealtimeSessionRecord } from './cloudflare-realtime-sfu';
+import { mergeCloudflareRealtimeDataChannels } from './remote-access/realtime-datachannel-ids';
 
 const SESSION_TTL_MS = 86_400_000;
 const RETENTION_MS = 2 * SESSION_TTL_MS;
@@ -8,6 +9,11 @@ const STATE_KEY = 'session';
 type SessionState = {
   record: CloudflareRealtimeSessionRecord | null;
   expiresAt: number;
+};
+
+export type RealtimeDataChannelMutation = {
+  add?: Array<Record<string, unknown>>;
+  removeIds?: number[];
 };
 
 export type RealtimeSessionStateEnv = {
@@ -19,6 +25,11 @@ export class RealtimeSessionState {
   constructor(private readonly ctx: DurableObjectState) {}
 
   async fetch(request: Request): Promise<Response> {
+    // Serialize read/modify/write across awaits, including close versus an in-flight allocation.
+    return this.ctx.blockConcurrencyWhile(() => this.handleRequest(request));
+  }
+
+  private async handleRequest(request: Request): Promise<Response> {
     if (request.method === 'GET') {
       const state = await this.ctx.storage.get<SessionState>(STATE_KEY);
       return Response.json({
@@ -26,15 +37,43 @@ export class RealtimeSessionState {
         record: state && state.expiresAt > Date.now() ? state.record : null,
       });
     }
-    if (request.method === 'PUT') {
-      const record = (await request.json()) as CloudflareRealtimeSessionRecord;
+    if (request.method === 'PUT' || request.method === 'PATCH') {
+      const body = (await request.json()) as CloudflareRealtimeSessionRecord & {
+        record?: CloudflareRealtimeSessionRecord;
+        dataChannelMutation?: RealtimeDataChannelMutation;
+      };
+      const record = (
+        request.method === 'PATCH' ? body?.record : body
+      ) as CloudflareRealtimeSessionRecord;
+      const mutation =
+        request.method === 'PATCH'
+          ? (body.dataChannelMutation as RealtimeDataChannelMutation)
+          : undefined;
       if (!record?.realtimeSessionId || !record.deviceId || !record.participantRole) {
         return new Response('Invalid session record', { status: 400 });
       }
+      const previous = await this.ctx.storage.get<SessionState>(STATE_KEY);
+      if (previous && (!previous.record || previous.expiresAt <= Date.now())) {
+        // Session IDs are never reused. A late provider response must not reopen a closed session.
+        return new Response('Session is closed', { status: 409 });
+      }
+      const currentChannels = previous?.record ? previous.record.dataChannels : record.dataChannels;
+      const next = { ...record };
+      if (currentChannels !== undefined || mutation) {
+        const removedIds = new Set(mutation?.removeIds ?? []);
+        next.dataChannels = mergeCloudflareRealtimeDataChannels(
+          currentChannels,
+          mutation?.add ?? []
+        ).filter(channel => typeof channel.id !== 'number' || !removedIds.has(channel.id));
+      } else {
+        delete next.dataChannels;
+      }
       await this.ctx.storage.put<SessionState>(STATE_KEY, {
-        record,
+        record: next,
         expiresAt: Date.now() + SESSION_TTL_MS,
       });
+      await this.ctx.storage.setAlarm(Date.now() + RETENTION_MS);
+      return Response.json(next);
     } else if (request.method === 'DELETE') {
       // A tombstone prevents a cached KV record from reviving a closed session.
       await this.ctx.storage.put<SessionState>(STATE_KEY, {
@@ -56,8 +95,8 @@ export class RealtimeSessionState {
 const requestSessionState = async (
   env: RealtimeSessionStateEnv,
   sessionId: string,
-  method: 'GET' | 'PUT' | 'DELETE',
-  record?: CloudflareRealtimeSessionRecord
+  method: 'GET' | 'PUT' | 'PATCH' | 'DELETE',
+  body?: unknown
 ): Promise<Response | null> => {
   const namespace = env.REALTIME_SESSION_STATE;
   if (!namespace) return null;
@@ -65,7 +104,7 @@ const requestSessionState = async (
     .get(namespace.idFromName(sessionId))
     .fetch('https://realtime-session.internal/session', {
       method,
-      ...(record ? { body: JSON.stringify(record) } : {}),
+      ...(body ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(
         5_000
       ) as unknown as import('@cloudflare/workers-types').AbortSignal,
@@ -93,9 +132,25 @@ export const readRealtimeSessionState = async (
 
 export const writeRealtimeSessionState = async (
   env: RealtimeSessionStateEnv,
-  record: CloudflareRealtimeSessionRecord
-): Promise<void> => {
-  await requestSessionState(env, record.realtimeSessionId, 'PUT', record);
+  record: CloudflareRealtimeSessionRecord,
+  dataChannelMutation?: RealtimeDataChannelMutation
+): Promise<CloudflareRealtimeSessionRecord> => {
+  const response = await requestSessionState(
+    env,
+    record.realtimeSessionId,
+    dataChannelMutation ? 'PATCH' : 'PUT',
+    dataChannelMutation ? { record, dataChannelMutation } : record
+  );
+  if (response) return (await response.json()) as CloudflareRealtimeSessionRecord;
+  if (!dataChannelMutation) return record;
+  const removedIds = new Set(dataChannelMutation.removeIds ?? []);
+  return {
+    ...record,
+    dataChannels: mergeCloudflareRealtimeDataChannels(
+      record.dataChannels,
+      dataChannelMutation.add ?? []
+    ).filter(channel => typeof channel.id !== 'number' || !removedIds.has(channel.id)),
+  };
 };
 
 export const closeRealtimeSessionState = async (

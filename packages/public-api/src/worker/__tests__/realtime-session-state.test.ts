@@ -35,7 +35,16 @@ const createNamespace = () => {
         let object = objects.get(name);
         if (!object) {
           const values = new Map<string, unknown>();
+          let queue = Promise.resolve();
           object = new RealtimeSessionState({
+            blockConcurrencyWhile: (callback: () => Promise<unknown>) => {
+              const result = queue.then(callback);
+              queue = result.then(
+                () => undefined,
+                () => undefined
+              );
+              return result;
+            },
             storage: {
               get: async (key: string) => values.get(key),
               put: async (key: string, value: unknown) => void values.set(key, value),
@@ -95,7 +104,10 @@ describe('Consistent Realtime session storage', () => {
         ...record,
         dataChannels: [{ location: 'local', dataChannelName: 'input', id: 7 }],
       };
-      await storeCloudflareRealtimeSession(env, updated, options);
+      await storeCloudflareRealtimeSession(env, updated, {
+        ...options,
+        dataChannelMutation: { add: updated.dataChannels },
+      });
       await expect(loadCloudflareRealtimeSession(env, record.realtimeSessionId)).resolves.toEqual(
         updated
       );
@@ -107,6 +119,41 @@ describe('Consistent Realtime session storage', () => {
       await Promise.all(background);
     }
     // Late legacy writes must not revive a viewer closed during startup.
+    await expect(loadCloudflareRealtimeSession(env, record.realtimeSessionId)).resolves.toBeNull();
+  });
+
+  it('retains allocations from concurrent stale snapshots and ignores stale heartbeat channels', async () => {
+    const env = { USER_SESSIONS: createInMemoryKV(), REALTIME_SESSION_STATE: createNamespace() };
+    await createCloudflareRealtimeSession(env, record);
+    const input = { location: 'local', dataChannelName: 'input', id: 7 };
+    const events = { location: 'local', dataChannelName: 'events', id: 9 };
+    await Promise.all([
+      storeCloudflareRealtimeSession(env, record, { dataChannelMutation: { add: [input] } }),
+      storeCloudflareRealtimeSession(env, record, { dataChannelMutation: { add: [events] } }),
+    ]);
+    await storeCloudflareRealtimeSession(env, { ...record, dataChannels: [input] });
+    expect(
+      (await loadCloudflareRealtimeSession(env, record.realtimeSessionId))?.dataChannels
+    ).toEqual([input, events]);
+    await storeCloudflareRealtimeSession(env, record, { dataChannelMutation: { removeIds: [7] } });
+    await storeCloudflareRealtimeSession(env, { ...record, dataChannels: [input, events] });
+    expect(
+      (await loadCloudflareRealtimeSession(env, record.realtimeSessionId))?.dataChannels
+    ).toEqual([events]);
+  });
+
+  it('rejects a late allocation and heartbeat after close without reviving the session', async () => {
+    const env = { USER_SESSIONS: createInMemoryKV(), REALTIME_SESSION_STATE: createNamespace() };
+    await createCloudflareRealtimeSession(env, record);
+    await deleteCloudflareRealtimeSession(env, record.realtimeSessionId);
+    await expect(
+      storeCloudflareRealtimeSession(env, record, {
+        dataChannelMutation: { add: [{ location: 'local', dataChannelName: 'input', id: 7 }] },
+      })
+    ).rejects.toThrow('Realtime session storage failed (409)');
+    await expect(storeCloudflareRealtimeSession(env, record)).rejects.toThrow(
+      'Realtime session storage failed (409)'
+    );
     await expect(loadCloudflareRealtimeSession(env, record.realtimeSessionId)).resolves.toBeNull();
   });
 
@@ -129,7 +176,9 @@ describe('Consistent Realtime session storage', () => {
       ...record,
       dataChannels: [{ location: 'local', dataChannelName: 'input', id: 7 }],
     };
-    await storeCloudflareRealtimeSession(env, updated);
+    await storeCloudflareRealtimeSession(env, updated, {
+      dataChannelMutation: { add: updated.dataChannels },
+    });
     const reader = {
       ...env,
       USER_SESSIONS: { ...USER_SESSIONS, get: async () => JSON.stringify(record) },
