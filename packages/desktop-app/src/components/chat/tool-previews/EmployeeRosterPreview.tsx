@@ -8,31 +8,10 @@ const text = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() ? value.trim() : null;
 const count = (value: unknown): number | null =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
-const observed = (value: unknown): string | null => {
-  const timestamp = text(value);
-  return timestamp && Number.isFinite(Date.parse(timestamp))
-    ? new Date(timestamp).toLocaleString()
-    : null;
-};
 const records = (value: unknown) =>
   Array.isArray(value)
     ? value.map(record).filter((entry): entry is Record<string, unknown> => entry !== null)
     : [];
-const stateLabels: Record<string, string> = {
-  running: 'In progress',
-  starting: 'Starting',
-  waiting: 'Waiting',
-  queued: 'Queued',
-  pending: 'Pending',
-  paused: 'Paused',
-  completed: 'Completed',
-  succeeded: 'Completed',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
-  active: 'Open task',
-  draft: 'Draft',
-};
-
 export type EmployeeWorkloadSummary = {
   active: number | null;
   queued: number | null;
@@ -118,99 +97,45 @@ function EmployeeCard({
   const available = capacity?.status === 'available' && capacity.incomplete !== true;
   const workload = readEmployeeWorkloadSummary(employee);
   const device = record(capacity?.device);
-  const slots = available ? count(device?.available_provider_slots) : null;
-  const maximum = available ? count(device?.max_concurrent_providers) : null;
-  const timestamp = observed(capacity?.observed_at);
-  const snapshotTasks = available && Array.isArray(capacity?.tasks) ? capacity.tasks : null;
-  const tasks = records(snapshotTasks ?? employee.delegated_tasks);
-  const devices = records(employee.registered_devices);
   const name = text(employee.name) ?? 'Employee name unavailable';
+  const devices = [
+    ...new Set(
+      records(employee.registered_devices).map(assigned =>
+        assigned.platform === 'ios'
+          ? 'iPhone'
+          : assigned.platform === 'android'
+            ? 'Android'
+            : assigned.kind === 'laptop'
+              ? 'laptop'
+              : (text(assigned.displayName) ?? 'unnamed device')
+      )
+    ),
+  ];
+  const deviceList =
+    devices.length > 1
+      ? `${devices.slice(0, -1).join(', ')} and ${devices[devices.length - 1]}`
+      : devices[0];
   const percent = (value: unknown) =>
     available && typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
       ? `${Math.round(value)}%`
       : 'unknown';
+  const summary = [
+    relationship === 'Direct report' ? 'IC' : relationship,
+    workload.active !== null
+      ? `${workload.active} running ${workload.active === 1 ? 'task' : 'tasks'}`
+      : 'workload unknown',
+    ...(workload.queued ? [`${workload.queued} queued`] : []),
+    deviceList ? `has ${deviceList}` : 'devices unknown',
+    `CPU ${percent(device?.cpu_percent)}`,
+    `memory ${percent(device?.memory_percent)}`,
+  ].join(', ');
   return (
-    <article className="min-w-0 rounded-md border border-border px-2 py-1.5 text-[10px] leading-4">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+    <article className="min-w-0 py-1.5 text-[10px] leading-[14px]">
+      <div className="flex min-w-0 items-center gap-1.5">
         <ChatParticipantAvatar name={name} compact />
         <h4 className="min-w-0 break-words text-[11px] font-semibold text-foreground">{name}</h4>
-        <span className="text-muted-foreground">{relationship}</span>
       </div>
-      <div className="mt-1 flex min-w-0 flex-wrap gap-x-2 gap-y-1" aria-label="Workload summary">
-        <span className="font-medium text-foreground">
-          {workload.active !== null ? `${workload.active} active` : 'Workload unknown'}
-        </span>
-        {workload.queued !== null && (
-          <span className="text-muted-foreground">{workload.queued} queued</span>
-        )}
-        <span className="text-muted-foreground">CPU {percent(device?.cpu_percent)}</span>
-        <span className="text-muted-foreground">Memory {percent(device?.memory_percent)}</span>
-      </div>
-      <details className="mt-1 min-w-0">
-        <summary className="cursor-pointer text-muted-foreground">
-          Role, devices and tasks
-          <span className="ml-2" title={timestamp ?? undefined}>
-            {timestamp ? '· measured snapshot' : '· freshness unknown'}
-          </span>
-        </summary>
-        <div className="mt-1 space-y-1 text-foreground">
-          <p className="break-words">{text(employee.description) ?? 'Role not provided'}</p>
-          {devices.map((assigned, index) => (
-            <p key={index} className="break-words">
-              {text(assigned.displayName) ?? 'Device name unavailable'}
-              <span className="text-muted-foreground">
-                {' · '}
-                {assigned.availability === 'online'
-                  ? 'Last observed online'
-                  : assigned.availability === 'offline'
-                    ? 'Last observed offline'
-                    : 'Availability unknown'}
-              </span>
-            </p>
-          ))}
-          {workload.paused !== null && (
-            <p className="text-muted-foreground">{workload.paused} paused tasks</p>
-          )}
-          {!devices.length && <p className="text-muted-foreground">Device details unavailable</p>}
-          <p className="text-muted-foreground">
-            {slots !== null && timestamp
-              ? `Capacity snapshot: ${slots}${maximum !== null ? ` of ${maximum}` : ''} slots available`
-              : available && timestamp
-                ? 'No task slot limit'
-                : 'Capacity unknown'}
-          </p>
-          <p className="text-muted-foreground">
-            {timestamp ? `Observed ${timestamp} · not live` : 'No capacity snapshot reported'}
-          </p>
-          {tasks.length ? (
-            <ul className="space-y-1">
-              {tasks.slice(0, 3).map((task, index) => {
-                const status = text(records(task.runs)[0]?.state) ?? text(task.status);
-                const updated = observed(task.status_updated_at);
-                return (
-                  <li key={index} className="break-words">
-                    {text(task.name) ?? 'Task name unavailable'}
-                    <span className="text-muted-foreground">
-                      {' · '}
-                      {status ? (stateLabels[status] ?? 'Status unknown') : 'Status unknown'}
-                      {updated
-                        ? ` · observed ${updated}`
-                        : snapshotTasks
-                          ? ''
-                          : ' · freshness unknown'}
-                    </span>
-                  </li>
-                );
-              })}
-              {tasks.length > 3 && (
-                <li className="text-muted-foreground">{tasks.length - 3} more task summaries</li>
-              )}
-            </ul>
-          ) : (
-            <p className="text-muted-foreground">No task summaries reported</p>
-          )}
-        </div>
-      </details>
+      <p className="mt-1 break-words text-muted-foreground">{summary}.</p>
     </article>
   );
 }

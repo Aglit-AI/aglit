@@ -28,7 +28,7 @@ const employee = (value: unknown) => {
   return {
     ...pick(source, ['name', 'description']),
     registered_devices: rows(source.registered_devices).map(device =>
-      pick(device, ['displayName', 'availability'])
+      pick(device, ['displayName', 'availability', 'kind', 'platform'])
     ),
     delegated_tasks: tasks(source.delegated_tasks),
     ...(source.capacity

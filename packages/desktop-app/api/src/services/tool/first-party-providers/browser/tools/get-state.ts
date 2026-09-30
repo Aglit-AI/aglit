@@ -150,7 +150,9 @@ export class BrowserGetStateTool extends BaseBrowserTool {
     const execution = await this.browserService.executeJavaScript(
       resolvedWindowId,
       PAGE_STATE_SCRIPT,
-      { tabId: resolvedTabId }
+      // Cold debugger initialization shares this read deadline. Leave enough time
+      // for the bounded page snapshot when the device is under load.
+      { tabId: resolvedTabId, timeoutMs: 15_000 }
     );
     const raw = execution.returnValue as Record<string, any> | undefined;
     if (!execution.success || !raw || !Array.isArray(raw.elements)) {

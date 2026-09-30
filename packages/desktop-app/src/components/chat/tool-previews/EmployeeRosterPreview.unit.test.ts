@@ -18,6 +18,11 @@ describe('EmployeeRosterPreview', () => {
           {
             name: 'Agle',
             employee_id: 'private-routing-id',
+            registered_devices: [
+              { kind: 'laptop', platform: 'mac', displayName: 'MacBook' },
+              { kind: 'phone', platform: 'ios', displayName: 'iPhone' },
+              { kind: 'phone', platform: 'android', displayName: 'Pixel XL' },
+            ],
             capacity: {
               status: 'available',
               incomplete: false,
@@ -37,11 +42,10 @@ describe('EmployeeRosterPreview', () => {
         metadata,
       })
     );
-    expect(html).toContain('3 active');
-    expect(html).toContain('0 queued');
-    expect(html).toContain('93 paused tasks');
+    expect(html).toContain('3 running tasks');
+    expect(html).toContain('has laptop, iPhone and Android');
     expect(html).toContain('CPU 10%');
-    expect(html).toContain('Memory 57%');
+    expect(html).toContain('memory 57%');
     expect(JSON.stringify(metadata)).not.toContain('private-routing-id');
     expect(JSON.stringify(metadata)).not.toContain('disk_free_bytes');
   });
@@ -68,11 +72,10 @@ describe('EmployeeRosterPreview', () => {
         },
       })
     );
-    expect(html).toContain('2 active');
-    expect(html).toContain('0 queued');
+    expect(html).toContain('2 running tasks');
     expect(html).toContain('CPU 23%');
-    expect(html).toContain('Memory 56%');
-    expect(html).toContain('<details');
+    expect(html).toContain('memory 56%');
+    expect(html).not.toContain('<details');
     expect(html).not.toContain('text-sm');
   });
 
@@ -96,7 +99,7 @@ describe('EmployeeRosterPreview', () => {
         },
       })
     );
-    expect(html).toContain('Workload unknown');
+    expect(html).toContain('workload unknown');
     expect(html).toContain('CPU unknown');
     expect(html).not.toContain('0 active');
   });
