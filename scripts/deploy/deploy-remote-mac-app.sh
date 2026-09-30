@@ -6937,9 +6937,9 @@ done''',
                     promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
-                        # The preflight requires retaining the existing listener owner.
-                        # The endpoint verifies replacement bytes and adopts compatible
-                        # service methods before acknowledging; launchd is not reloaded.
+                        # Reloading the controller rehydrates the durable active generation.
+                        # Normal cutover defers while sessions are pinned; explicit maintenance
+                        # may use the disruptive path below.
                         if allow_active_webrtc_promotion:
                             # Explicit maintenance may reconnect viewers and recover a stopped
                             # generation. Normal rollouts continue to preserve the listener.
@@ -10172,52 +10172,18 @@ with urllib.request.urlopen(req, timeout=5) as response:
     supervisor_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
 def restart_supervisor(vm_name, remote_port):
-    before = supervisor_status(vm_name, remote_port).get('supervisor') or {}
-    capabilities = before.get('capabilities') or {}
-    if int(capabilities.get('controllerServiceAdoptionVersion') or 0) < 1:
+    # A loaded storage worker or Electron owner cannot be hot-adopted into a new
+    # bundle. Reload the launchd controller only when no session is pinned; the
+    # caller then verifies the same active generation and candidate fingerprint.
+    status = supervisor_status(vm_name, remote_port)
+    if not status or not status.get('supervisor'):
+        raise RuntimeError('managed controller status unavailable before restart')
+    pins = (status['supervisor'].get('sessionPins') or {})
+    if pins:
         raise RuntimeError(
-            'running controller cannot preserve its stable listener during service adoption; '
-            'refusing the legacy close/exit/reload transition'
+            f'managed controller update deferred: {len(pins)} pinned session(s) are active'
         )
-    before_pid = (before.get('process') or {}).get('pid')
-    script = r'''
-import json
-import sys
-import time
-import urllib.request
-
-remote_port = int(sys.argv[1])
-req = urllib.request.Request(
-    f"http://127.0.0.1:{remote_port}/__aglit/deploy/restart-supervisor",
-    data=b"{}",
-    headers={"Content-Type": "application/json", "Accept": "application/json"},
-    method="POST",
-)
-from urllib.parse import urlsplit
-control_url = urlsplit(req.full_url)
-if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.path.startswith("/__aglit/deploy/"):
-    import os
-    config_path = (os.environ.get("AGLIT_API_SDK_IPC_CONFIG_PATH") or os.environ.get("AGLIT_SDK_IPC_CONFIG_PATH") or os.path.join(os.environ.get("AGLIT_SDK_IPC_DIR") or os.path.expanduser("~/Library/Application Support/Aglit AI/ipc"), "sdk-ipc.json"))
-    with open(config_path, "r", encoding="utf-8") as sdk_config:
-        control_token = str((json.load(sdk_config) or {}).get("token") or "").strip()
-    if not control_token:
-        raise RuntimeError("SDK credential unavailable; refusing control request")
-    req.add_header("x-aglit-sdk-authorization", control_token)
-with urllib.request.urlopen(req, timeout=10) as response:
-    text = response.read().decode()
-    if response.status != 200:
-        raise RuntimeError(f"status={response.status} body={text[:400]!r}")
-    print(text)
-# The endpoint persists generation state before acknowledging the restart.
-time.sleep(0.5)
-'''.encode('utf-8')
-    result = supervisor_python(vm_name, [str(remote_port)], script, timeout=20)
-    parsed = json.loads(result.stdout.decode('utf-8'))
-    after = supervisor_status(vm_name, remote_port).get('supervisor') or {}
-    after_pid = (after.get('process') or {}).get('pid')
-    if not before_pid or after_pid != before_pid:
-        raise RuntimeError('controller service adoption did not preserve the stable listener owner')
-    return parsed
+    return reload_managed_supervisor_launch_agent(vm_name, remote_port)
 
 def set_managed_supervisor_app_path(vm_name, app_path):
     script = r'''
@@ -12055,9 +12021,9 @@ done''',
                     promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
-                        # The preflight requires retaining the existing listener owner.
-                        # The endpoint verifies replacement bytes and adopts compatible
-                        # service methods before acknowledging; launchd is not reloaded.
+                        # Reloading the controller rehydrates the durable active generation.
+                        # Normal cutover defers while sessions are pinned; explicit maintenance
+                        # may use the disruptive path below.
                         if allow_active_webrtc_promotion:
                             # Explicit maintenance may reconnect viewers and recover a stopped
                             # generation. Normal rollouts continue to preserve the listener.
