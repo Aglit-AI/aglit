@@ -26,9 +26,30 @@ const isProvider = (value: unknown): value is LocalAccountProvider =>
 export class LocalAccountVault {
   constructor(
     private readonly root: string,
-    private readonly key: Buffer
+    private readonly key: Buffer,
+    private readonly registeredModels: Readonly<Record<LocalAccountProvider, readonly string[]>>
   ) {
     if (key.length !== 32) throw new Error('A 256-bit protected vault key is required.');
+    if (process.platform === 'win32') {
+      throw new Error('Protected account storage requires verifiable filesystem ownership.');
+    }
+  }
+
+  private assertProtectedDirectory(directory: string): void {
+    const entry = lstatSync(directory);
+    if (!entry.isDirectory() || entry.isSymbolicLink() ||
+        entry.uid !== process.getuid?.() || (entry.mode & 0o077) !== 0) {
+      throw new Error('Protected account directory is unavailable.');
+    }
+  }
+
+  private ensureOwnerDirectory(ownerId: string): string {
+    mkdirSync(this.root, { recursive: true, mode: 0o700 });
+    this.assertProtectedDirectory(this.root);
+    const directory = this.ownerDirectory(ownerId);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    this.assertProtectedDirectory(directory);
+    return directory;
   }
 
   private ownerDirectory(ownerId: string): string {
@@ -46,8 +67,14 @@ export class LocalAccountVault {
   }
 
   private read(ownerId: string, accountId: string): SealedAccount {
+    this.assertProtectedDirectory(this.root);
+    this.assertProtectedDirectory(this.ownerDirectory(ownerId));
     const filePath = this.accountPath(ownerId, accountId);
-    if (!lstatSync(filePath).isFile()) throw new Error('Account unavailable.');
+    const entry = lstatSync(filePath);
+    if (!entry.isFile() || entry.isSymbolicLink() ||
+        entry.uid !== process.getuid?.() || (entry.mode & 0o077) !== 0) {
+      throw new Error('Account unavailable.');
+    }
     const record = JSON.parse(readFileSync(filePath, 'utf8')) as SealedAccount;
     if (
       record.version !== 1 ||
@@ -59,7 +86,22 @@ export class LocalAccountVault {
     ) {
       throw new Error('Account unavailable.');
     }
+    this.unseal(record);
     return record;
+  }
+
+  private unseal(record: SealedAccount): Buffer {
+    const decipher = createDecipheriv(
+      'aes-256-gcm', this.key, Buffer.from(record.nonce, 'base64')
+    );
+    decipher.setAAD(Buffer.from(JSON.stringify([
+      record.ownerDigest, record.provider, record.id, record.models,
+    ])));
+    decipher.setAuthTag(Buffer.from(record.tag, 'base64'));
+    return Buffer.concat([
+      decipher.update(Buffer.from(record.ciphertext, 'base64')),
+      decipher.final(),
+    ]);
   }
 
   private seal(
@@ -70,7 +112,9 @@ export class LocalAccountVault {
     const ownerDigest = digest(ownerId);
     const nonce = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', this.key, nonce);
-    cipher.setAAD(Buffer.from(`${ownerDigest}:${account.provider}:${account.id}`));
+    cipher.setAAD(Buffer.from(JSON.stringify([
+      ownerDigest, account.provider, account.id, account.models,
+    ])));
     const ciphertext = Buffer.concat([cipher.update(credential), cipher.final()]);
     return {
       ...account,
@@ -83,8 +127,7 @@ export class LocalAccountVault {
   }
 
   private persist(ownerId: string, record: SealedAccount): void {
-    const directory = this.ownerDirectory(ownerId);
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    this.ensureOwnerDirectory(ownerId);
     const destination = this.accountPath(ownerId, record.id);
     const temporary = `${destination}.${randomUUID()}.tmp`;
     const handle = openSync(temporary, 'wx', 0o600);
@@ -104,10 +147,10 @@ export class LocalAccountVault {
   enroll(
     ownerId: string,
     provider: LocalAccountProvider,
-    models: string[],
     credential: Buffer
   ): LocalAccountReference {
-    if (!isProvider(provider) || !credential.length || !models.length ||
+    const models = isProvider(provider) ? this.registeredModels[provider] : undefined;
+    if (!models?.length || !credential.length ||
         !models.every(model => typeof model === 'string' && model.trim())) {
       throw new Error('Invalid account enrollment.');
     }
@@ -121,6 +164,8 @@ export class LocalAccountVault {
     const directory = this.ownerDirectory(ownerId);
     let files: string[];
     try {
+      this.assertProtectedDirectory(this.root);
+      this.assertProtectedDirectory(directory);
       files = readdirSync(directory).filter(file => file.endsWith('.json'));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
@@ -135,15 +180,7 @@ export class LocalAccountVault {
   credential(ownerId: string, accountId: string, provider: LocalAccountProvider): Buffer {
     const record = this.read(ownerId, accountId);
     if (record.provider !== provider) throw new Error('Account unavailable.');
-    const decipher = createDecipheriv(
-      'aes-256-gcm', this.key, Buffer.from(record.nonce, 'base64')
-    );
-    decipher.setAAD(Buffer.from(`${record.ownerDigest}:${provider}:${accountId}`));
-    decipher.setAuthTag(Buffer.from(record.tag, 'base64'));
-    return Buffer.concat([
-      decipher.update(Buffer.from(record.ciphertext, 'base64')),
-      decipher.final(),
-    ]);
+    return this.unseal(record);
   }
 
   rotate(ownerId: string, accountId: string, provider: LocalAccountProvider, credential: Buffer): void {
