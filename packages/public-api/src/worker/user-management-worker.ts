@@ -9,6 +9,7 @@ import { buildFcmData } from './fcm-notification-data';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 import { isManagedDeviceViewerAuthorized } from './remote-access/managed-device-viewer-access';
+import { isFixedReviewLoginCode, isFixedReviewLoginEmail } from './review-login-accounts';
 
 import {
   type APNsEnvironment,
@@ -3536,37 +3537,6 @@ const normalizeEmailAddress = (value: unknown): string | null => {
   return normalized;
 };
 
-const resolveAppReviewLoginCode = (env: Env): string | null => {
-  const code = env.AGLIT_APP_REVIEW_LOGIN_CODE?.trim();
-  return code && EMAIL_LOGIN_CODE_RE.test(code) ? code : null;
-};
-
-const resolveAppReviewLoginEmails = (env: Env): string[] =>
-  (env.AGLIT_APP_REVIEW_LOGIN_EMAILS || '')
-    .split(',')
-    .map(entry => normalizeEmailAddress(entry))
-    .filter((entry): entry is string => Boolean(entry));
-
-const isProductionEmailLoginEnv = (env: Env): boolean =>
-  (env.ENVIRONMENT || '').trim().toLowerCase() === 'production';
-
-const isAppReviewLoginEmail = (env: Env, email: string): boolean =>
-  isProductionEmailLoginEnv(env) &&
-  Boolean(resolveAppReviewLoginCode(env)) &&
-  resolveAppReviewLoginEmails(env).includes(email);
-
-const isAppReviewLoginCode = (env: Env, email: string, code: string): boolean => {
-  if (!isProductionEmailLoginEnv(env)) {
-    return false;
-  }
-  const reviewCode = resolveAppReviewLoginCode(env);
-  return (
-    Boolean(reviewCode) &&
-    resolveAppReviewLoginEmails(env).includes(email) &&
-    timingSafeEqualHex(reviewCode!, code)
-  );
-};
-
 const resolveClientIp = (req: WorkerContext['req']): string => {
   const cfIp = req.header('cf-connecting-ip')?.trim();
   if (cfIp) {
@@ -4088,7 +4058,7 @@ app.post('/auth/email/request-code', async c => {
       });
     }
 
-    if (isAppReviewLoginEmail(c.env, normalizedEmail)) {
+    if (isFixedReviewLoginEmail(c.env, normalizedEmail)) {
       return c.json({
         success: true,
         codeSent: true,
@@ -4302,7 +4272,7 @@ app.post('/auth/email/verify-code', async c => {
       );
     }
 
-    const appReviewCodeMatches = isAppReviewLoginCode(c.env, normalizedEmail, normalizedCode);
+    const appReviewCodeMatches = isFixedReviewLoginCode(c.env, normalizedEmail, normalizedCode);
 
     if (!appReviewCodeMatches) {
       const challengeKey = challengeKeyForEmail(normalizedEmail);
