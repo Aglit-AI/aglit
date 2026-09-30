@@ -164,6 +164,47 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
+  it('recovers a retryable public API track-source miss without abandoning startup', async () => {
+    jest.useFakeTimers();
+    const api = createViewerSessionApi();
+    const success = {
+      requiresImmediateRenegotiation: true,
+      sessionDescription: { type: 'offer' as const, sdp: 'video-offer' },
+      tracks: [{ location: 'remote' as const, trackName: 'desktop-video' }],
+    };
+    api.addTracks
+      .mockRejectedValueOnce(
+        Object.assign(
+          new Error('Remote track source is not visible yet. Discover the source again.'),
+          {
+            status: 409,
+            payload: { error: 'source_track_not_ready', retryable: true },
+          }
+        )
+      )
+      .mockResolvedValue(success);
+    const getSource = jest.fn(async () => ({
+      publisherSessionId: 'publisher-media',
+      videoTrackName: 'desktop-video',
+    }));
+    const viewer = new CloudflareRealtimeViewer({
+      api,
+      correlationId: 'viewer:retryable-public-source',
+      createPeer: () => makePeer() as unknown as RTCPeerConnection,
+      getSource,
+    });
+    try {
+      const connection = viewer.connect();
+      await jest.advanceTimersByTimeAsync(1_500);
+      await expect(connection).resolves.toBeUndefined();
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(getSource).toHaveBeenCalledTimes(2);
+    } finally {
+      await viewer.close();
+      jest.useRealTimers();
+    }
+  });
+
   it('keeps decoded video when input never becomes protocol-ready', async () => {
     jest.useFakeTimers();
     try {

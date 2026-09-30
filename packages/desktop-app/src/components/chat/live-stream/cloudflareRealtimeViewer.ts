@@ -85,10 +85,18 @@ const waitForCloudflareViewerPeerConnection = async (
 const isMissingPublisherTrackError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error ?? '');
   const normalized = message.toLowerCase();
+  const payload =
+    error && typeof error === 'object' && 'payload' in error
+      ? (error as { payload?: unknown }).payload
+      : null;
+  const payloadCode =
+    payload && typeof payload === 'object' && 'error' in payload
+      ? (payload as { error?: unknown }).error
+      : '';
   const code =
     error && typeof error === 'object' && 'code' in error
-      ? String((error as { code?: unknown }).code ?? '')
-      : '';
+      ? String((error as { code?: unknown }).code ?? payloadCode ?? '')
+      : String(payloadCode ?? '');
   return (
     code === 'publisher_not_ready' ||
     code === 'source_track_not_ready' ||
