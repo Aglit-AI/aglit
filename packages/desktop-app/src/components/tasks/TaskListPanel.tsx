@@ -200,12 +200,12 @@ export function TaskListPanel({
           <span>Refreshing tasks</span>
         </div>
       ) : null}
-      <div className="hidden grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] border-b border-neutral-100 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-400 md:grid">
+      {!compactRows ? <div className="hidden grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] border-b border-neutral-100 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-400 md:grid">
         <div>Task</div>
         <div>Latest update</div>
         <div>Agent</div>
         <div>Activity</div>
-      </div>
+      </div> : null}
       {loading && summaries.length === 0 ? (
         <div className="flex h-32 items-center justify-center gap-2 text-sm text-neutral-400">
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -257,17 +257,17 @@ export function TaskListPanel({
                     });
                   }
                 }}
-                className={`grid w-full grid-cols-1 gap-3 px-4 ${compactRows ? 'py-2.5' : 'py-4'} text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 md:grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] md:gap-4 ${
+                className={`grid w-full grid-cols-1 gap-3 px-4 ${compactRows ? 'py-2.5' : 'py-4'} text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 ${compactRows ? '' : 'md:grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] md:gap-4'} ${
                   focused ? 'bg-cyan-50/70' : 'bg-transparent'
                 }`}
               >
                 <div className="min-w-0">
                   <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400 md:hidden">
                     <span>{issueKey}</span>
-                    <span>{formatTaskListDate(summary.lastActivity) || 'No activity'}</span>
+                    {!compactRows ? <span>{formatTaskListDate(summary.lastActivity) || 'No activity'}</span> : null}
                   </div>
                   <div className="flex min-w-0 items-center gap-2">
-                    <div className="min-w-0 flex-1 truncate text-sm font-semibold text-neutral-950">
+                    <div className={`min-w-0 flex-1 text-sm font-semibold text-neutral-950 ${compactRows ? 'line-clamp-2' : 'truncate'}`}>
                       {summary.title || summary.id}
                     </div>
                     {canRunTask ? (
@@ -314,7 +314,13 @@ export function TaskListPanel({
                       <span className="truncate">{project.name}</span>
                     </span>
                   ) : null}
-                  {isRunningTask || triggerTags.length > 0 ? (
+                  {compactRows ? (
+                    <div className="mt-1 flex flex-wrap gap-2 text-[11px] font-medium text-neutral-500">
+                      <span>{isRunningTask ? 'Running' : String(task?.status ?? 'Task')}</span>
+                      {typeof task?.priority === 'string' ? <span>{task.priority.toUpperCase()}</span> : null}
+                    </div>
+                  ) : null}
+                  {!compactRows && (isRunningTask || triggerTags.length > 0) ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {isRunningTask ? (
                         <span className="inline-flex h-5 items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2 text-[10px] font-semibold uppercase tracking-wide text-cyan-700">
@@ -332,13 +338,13 @@ export function TaskListPanel({
                       ))}
                     </div>
                   ) : null}
-                  {blockedByTaskIds.length > 0 ? (
+                  {!compactRows && blockedByTaskIds.length > 0 ? (
                     <div className="mt-2 truncate text-xs font-medium text-red-600">
                       Waiting on {blockedByTaskIds.join(', ')}
                     </div>
                   ) : null}
                 </div>
-                <div className="min-w-0">
+                {!compactRows ? <div className="min-w-0">
                   <div className="flex min-w-0 gap-3">
                     {!compactRows && previewFrameSrc ? (
                       <div className="h-16 w-24 shrink-0 overflow-hidden rounded-md border border-neutral-200 bg-neutral-100">
@@ -358,13 +364,13 @@ export function TaskListPanel({
                       </span>
                     </div>
                   </div>
-                </div>
-                <div className="truncate text-sm font-medium text-neutral-600">
+                </div> : null}
+                {!compactRows ? <div className="truncate text-sm font-medium text-neutral-600">
                   {requesterEmail ? `Requested by ${requesterEmail}` : null}
-                </div>
-                <div className="hidden truncate text-sm font-medium text-neutral-500 md:block">
+                </div> : null}
+                {!compactRows ? <div className="hidden truncate text-sm font-medium text-neutral-500 md:block">
                   {formatTaskListDate(summary.lastActivity) || 'No activity'}
-                </div>
+                </div> : null}
               </div>
             );
           })}

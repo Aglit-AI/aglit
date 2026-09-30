@@ -1089,7 +1089,7 @@ export function TaskBoardPanel({
   );
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 max-w-full flex-col overflow-hidden bg-transparent text-neutral-950">
+    <div className={`flex min-w-0 max-w-full flex-col bg-transparent text-neutral-950 ${compactCards ? 'overflow-visible' : 'h-full min-h-0 overflow-hidden'}`}>
       {showHeader ? (
         <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 pb-5">
           <div>
@@ -1225,7 +1225,7 @@ export function TaskBoardPanel({
         })}
       </div>
       <div
-        className="grid min-h-0 min-w-0 max-w-full flex-1 grid-cols-1 gap-5 overflow-y-auto overflow-x-hidden pb-2 md:[grid-template-columns:repeat(var(--task-column-count),minmax(0,1fr))] md:overflow-x-auto md:overflow-y-auto"
+        className={`grid min-w-0 max-w-full grid-cols-1 gap-5 pb-2 md:[grid-template-columns:repeat(var(--task-column-count),minmax(0,1fr))] ${compactCards ? 'overflow-visible' : 'min-h-0 flex-1 overflow-y-auto overflow-x-hidden md:overflow-x-auto md:overflow-y-auto'}`}
         style={{ '--task-column-count': Math.max(visibleColumns.length, 1) } as React.CSSProperties}
       >
         {visibleColumns.length === 0 ? (
@@ -1236,7 +1236,7 @@ export function TaskBoardPanel({
         {visibleColumns.map(column => (
           <section
             key={column.id}
-            className={`min-h-[220px] min-w-0 flex-col rounded-lg border border-neutral-200 bg-white/82 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)] md:flex ${
+            className={`${compactCards ? 'min-h-0' : 'min-h-[220px]'} min-w-0 flex-col rounded-lg border border-neutral-200 bg-white/82 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)] md:flex ${
               column.id === activeMobileColumnId ? 'flex' : 'hidden'
             }`}
           >
@@ -1328,7 +1328,7 @@ export function TaskBoardPanel({
               ) : null}
             </div>
             <div className="flex min-h-0 flex-1 flex-col">
-              <div className="min-h-0 flex-1 space-y-3 p-3 md:overflow-auto">
+              <div className={`space-y-3 p-3 ${compactCards ? '' : 'min-h-0 flex-1 md:overflow-auto'}`}>
                 {column.items.length === 0 ? (
                   <div className="flex h-24 items-center justify-center gap-2 rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
                     {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
@@ -1402,10 +1402,10 @@ export function TaskBoardPanel({
                               </span>
                             ) : null}
                           </span>
-                          <span>{formatRelativeActivity(summary)}</span>
+                          {!compactCards ? <span>{formatRelativeActivity(summary)}</span> : null}
                         </div>
                         <div className="flex min-w-0 items-center gap-2">
-                          <div className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-950">
+                          <div className={`min-w-0 flex-1 text-sm font-medium text-neutral-950 ${compactCards ? 'line-clamp-2' : 'truncate'}`}>
                             {displayTitle}
                           </div>
                           {canRunTask ? (
@@ -1441,7 +1441,7 @@ export function TaskBoardPanel({
                             <Settings2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
-                        {isRunningTask || triggerTags.length > 0 ? (
+                        {!compactCards && (isRunningTask || triggerTags.length > 0) ? (
                           <div className="mt-2 flex flex-wrap gap-1.5">
                             {isRunningTask ? (
                               <span className="inline-flex h-5 items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2 text-[10px] font-semibold uppercase tracking-wide text-cyan-700">
@@ -1459,12 +1459,12 @@ export function TaskBoardPanel({
                             ))}
                           </div>
                         ) : null}
-                        {description ? (
+                        {!compactCards && description ? (
                           <div className="mt-1 line-clamp-2 text-xs leading-5 text-neutral-500">
                             {description}
                           </div>
                         ) : null}
-                        {blockedReason ? (
+                        {!compactCards && blockedReason ? (
                           <div
                             className={`mt-2 rounded-md border px-2 py-1.5 text-xs leading-5 ${
                               column.id === 'active'
@@ -1492,12 +1492,12 @@ export function TaskBoardPanel({
                             ) : null}
                           </div>
                         ) : null}
-                        {blockedByTaskIds.length > 0 ? (
+                        {!compactCards && blockedByTaskIds.length > 0 ? (
                           <div className="mt-2 text-[11px] font-medium text-neutral-500">
                             Waiting on {blockedByTaskIds.join(', ')}
                           </div>
                         ) : null}
-                        {(!compactCards && previewFrameSrc) || agentUpdate || fallbackPreview ? (
+                        {!compactCards && (previewFrameSrc || agentUpdate || fallbackPreview) ? (
                           <div className="mt-2 rounded-md border border-neutral-200 bg-neutral-50 p-1.5">
                             {!compactCards && previewFrameSrc ? (
                               <div className="aspect-[16/9] w-full overflow-hidden rounded border border-neutral-200 bg-neutral-100">
@@ -1529,7 +1529,7 @@ export function TaskBoardPanel({
                             </div>
                           </div>
                         ) : null}
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-medium text-neutral-400">
+                        {!compactCards ? <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-medium text-neutral-400">
                           <span className="flex min-w-0 items-center gap-2">
                             {todoProgress ? (
                               <span
@@ -1562,7 +1562,7 @@ export function TaskBoardPanel({
                               </>
                             )}
                           </span>
-                        </div>
+                        </div> : null}
                       </div>
                     );
                   })

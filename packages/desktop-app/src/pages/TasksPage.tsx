@@ -3288,10 +3288,20 @@ export const TasksPage = React.memo(function TasksPage() {
       ...(undated.length ? [['Unscheduled', undated] as const] : []),
     ];
   }, [statusFilteredTaskSummaries]);
-  const timelineDays = React.useMemo(
+  const [timelineWindowOffset, setTimelineWindowOffset] = React.useState(0);
+  const scheduledTimelineDays = React.useMemo(
     () => timelineGroups.filter(([day]) => day !== 'Unscheduled').map(([day]) => day),
     [timelineGroups]
   );
+  const timelineDays = React.useMemo(() => {
+    if (scheduledTimelineDays.length === 0) return [];
+    const firstDay = new Date(`${scheduledTimelineDays[0]}T12:00:00Z`);
+    return Array.from({ length: 14 }, (_, index) => {
+      const date = new Date(firstDay);
+      date.setUTCDate(date.getUTCDate() + timelineWindowOffset + index);
+      return date.toISOString().slice(0, 10);
+    });
+  }, [scheduledTimelineDays, timelineWindowOffset]);
   const timelineRows = React.useMemo(
     () => timelineGroups.flatMap(([day, summaries]) =>
       day === 'Unscheduled' ? [] : summaries.map(summary => ({ day, summary }))),
@@ -3699,7 +3709,7 @@ export const TasksPage = React.memo(function TasksPage() {
                       <h2 className="min-w-0 truncate text-sm font-bold text-neutral-900">{group.name}</h2>
                       <span className="text-xs text-neutral-500">{group.summaries.length}</span>
                     </div>
-                    <div className="h-[28rem] min-w-0">
+                    <div className="min-w-0">
                       <TaskBoardPanel
                         issuePrefix={taskIssuePrefix}
                         agentName={tasksAgentName}
@@ -3741,7 +3751,16 @@ export const TasksPage = React.memo(function TasksPage() {
               <div className="h-full overflow-y-auto rounded-xl border border-neutral-200 bg-white p-3 sm:p-5" aria-label="Task timeline">
                 {timelineGroups.length === 0 ? <p className="text-sm text-neutral-500">No tasks to display.</p> : null}
                 {timelineDays.length > 0 ? (
-                  <div className="mb-5 overflow-x-auto rounded-lg border border-neutral-200" aria-label="Scheduled task dates">
+                  <div className="mb-5" aria-label="Scheduled task dates">
+                    <div className="mb-2 flex items-center justify-between text-xs text-neutral-600">
+                      <button type="button" onClick={() => setTimelineWindowOffset(offset => Math.max(0, offset - 14))}
+                        disabled={timelineWindowOffset === 0} className="rounded border border-neutral-200 px-2 py-1 disabled:opacity-40">Previous 2 weeks</button>
+                      <span>{timelineDays[0]} – {timelineDays[timelineDays.length - 1]}</span>
+                      <button type="button" onClick={() => setTimelineWindowOffset(offset => offset + 14)}
+                        disabled={timelineDays[timelineDays.length - 1] >= scheduledTimelineDays[scheduledTimelineDays.length - 1]}
+                        className="rounded border border-neutral-200 px-2 py-1 disabled:opacity-40">Next 2 weeks</button>
+                    </div>
+                    <div className="overflow-x-auto rounded-lg border border-neutral-200">
                     <div style={{ minWidth: `${224 + timelineDays.length * 112}px` }}>
                       <div className="flex border-b border-neutral-200 bg-neutral-50 text-xs font-semibold text-neutral-600">
                         <span className="w-56 shrink-0 border-r border-neutral-200 px-3 py-2">Project / task</span>
@@ -3753,7 +3772,7 @@ export const TasksPage = React.memo(function TasksPage() {
                           ))}
                         </div>
                       </div>
-                      {timelineRows.map(({ day, summary }) => {
+                      {timelineRows.filter(({ day }) => timelineDays.includes(day)).map(({ day, summary }) => {
                         const parentId = readTrimmedString(getTaskSettingsRecord(summary).parentTaskId);
                         const project = projects.find(entry => entry.id === parentId);
                         const color = project?.projectColor && /^#[0-9A-Fa-f]{6}$/.test(project.projectColor)
@@ -3783,6 +3802,7 @@ export const TasksPage = React.memo(function TasksPage() {
                           </div>
                         );
                       })}
+                    </div>
                     </div>
                   </div>
                 ) : null}

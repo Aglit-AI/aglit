@@ -252,8 +252,7 @@ describe('TaskTool', () => {
       getTask: jest.fn().mockResolvedValue(existingTask),
       updateTask: jest.fn().mockResolvedValue({ ...existingTask, status: 'completed' }),
     };
-    const verifyTaskCompleted = jest.fn().mockResolvedValue(undefined);
-    const tool = new (TaskTool as any)(taskService as any, {} as any, undefined, verifyTaskCompleted);
+    const tool = new TaskTool(taskService as any, {} as any);
 
     const result = await tool.execute(
       { action: 'update', taskId: existingTask.id, status: 'completed' } as any,
@@ -265,14 +264,13 @@ describe('TaskTool', () => {
       expect.objectContaining({ id: existingTask.id, status: 'completed' }),
       { callerSessionId: undefined }
     );
-    expect(verifyTaskCompleted).toHaveBeenCalledWith({
-      task: expect.objectContaining({ id: existingTask.id, status: 'completed' }),
-      agentId: 'root-agent',
-      sessionId: undefined,
-      proofImageAssetUri: undefined,
-    });
-    expect(stopTaskForTerminalStatus.mock.invocationCallOrder[0]).toBeLessThan(
-      verifyTaskCompleted.mock.invocationCallOrder[0]
+    expect(taskService.updateTask).toHaveBeenCalledWith(
+      existingTask.id,
+      expect.objectContaining({ status: 'completed' }),
+      undefined
+    );
+    expect(taskService.updateTask.mock.invocationCallOrder[0]).toBeLessThan(
+      stopTaskForTerminalStatus.mock.invocationCallOrder[0]
     );
   });
 
