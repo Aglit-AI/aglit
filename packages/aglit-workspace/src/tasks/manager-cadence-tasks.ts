@@ -8,15 +8,14 @@ type ChatArguments = Omit<
 
 type ManagerCadence = {
   teamId: string;
-  label: string;
   agentId: string;
   timezone: string;
 };
 
 // Time zones must match each manager's local schedule when provisioned on that manager's device.
 const MANAGERS: readonly ManagerCadence[] = [
-  { teamId: 'aglit-squad', label: 'Mike · Aglit Squad', agentId: 'aglit-mike-agent', timezone: 'America/Los_Angeles' },
-  { teamId: 'demo-team', label: 'Milly · Demo Team', agentId: 'aglit-milly-agent', timezone: 'America/Los_Angeles' },
+  { teamId: 'aglit-squad', agentId: 'aglit-mike-agent', timezone: 'America/Los_Angeles' },
+  { teamId: 'demo-team', agentId: 'aglit-milly-agent', timezone: 'America/Los_Angeles' },
 ];
 
 const HOURLY_STANDUP = `Run the manager's Hourly Standup for the authorized team. Reconcile the canonical task board with persisted task/run/todo evidence and recent provider/tool progress since the previous check, including each actual owner, blockers, proof, and latest employee updates. Keep the original task and its history. Bound the check and skip unchanged rapid retries.
@@ -48,10 +47,10 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
     id,
     runMode: 'scheduled',
     task: {
-      name: `${manager.label} Hourly Standup`,
-      description: `Check ${manager.label} progress, resolve bounded blockers, and review delivery lessons each hour.`,
+      name: 'Sprint',
+      description: 'Check manager progress, resolve bounded blockers, and review delivery lessons each hour.',
       status: 'active',
-      categories: [manager.teamId, 'manager-cadence', 'daily-standup'],
+      categories: [],
       trigger: [
         {
           type: 'time',
