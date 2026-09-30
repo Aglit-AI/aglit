@@ -5538,7 +5538,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     if (isEnteringAvatarMode) {
       if (!isElectronDesktopContext()) {
-        void startRecording().catch(() => setIsVoiceMode(false));
+        void startRecording().catch(error => {
+          console.warn('[Browser voice] Start failed', {
+            name: error instanceof Error ? error.name : 'UnknownError',
+            status: typeof error?.status === 'number' ? error.status : undefined,
+          });
+          showError('Unable to start voice. Check microphone access and try again.');
+          setIsVoiceMode(false);
+        });
       } else if (windowed && recordingState === 'idle' && mode !== 'voice') {
         startRecording().catch(() => {
           setIsVoiceMode(false);
@@ -5596,6 +5603,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams,
     agentId,
     setIsVoiceMode,
+    showError,
   ]);
 
   useEffect(() => {
