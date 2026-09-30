@@ -417,15 +417,13 @@ export class TodoTool extends BaseTool {
         );
       }
 
-      if (
-        !hasCancellation &&
-        !hasMediaProof &&
-        requiresRenderedProductProof(existingTodo.content)
-      ) {
+      if (!hasCancellation && !hasMediaProof) {
         return this.createErrorResult(
-          requiresTimeVaryingVideoProof(existingTodo.content)
-            ? 'This visual todo needs a fresh screen recording attached as proof before completion.'
-            : 'This visual todo needs a fresh rendered screenshot or video attached as proof before completion.',
+          requiresRenderedProductProof(existingTodo.content)
+            ? requiresTimeVaryingVideoProof(existingTodo.content)
+              ? 'This visual todo needs a fresh screen recording attached as proof before completion.'
+              : 'This visual todo needs a fresh rendered screenshot or video attached as proof before completion.'
+            : 'Attach concrete proof before completion: an inspected image/video/file or a successful source proof.toolExecutionId. The source tool preview is rendered automatically. Todo completion and task-status receipts are not evidence.',
           { windowId: 'system' }
         );
       }
@@ -530,6 +528,17 @@ export class TodoTool extends BaseTool {
         );
       }
 
+      const proofImagePath =
+        proof.proof?.thumbnailAssetUri ||
+        proof.proof?.framePath ||
+        (proof.proof?.mimeType?.startsWith('image/') ? proof.proof?.assetUri : undefined);
+      if (!proofImagePath) {
+        return this.createErrorResult(
+          'Completion proof needs a notification image. Attach an inspected image/video or reference the successful source tool execution so its actual preview can be rendered. Do not use a completion receipt.',
+          { windowId: 'system' }
+        );
+      }
+
       // Validate ownership, freshness and proof provenance above, then persist.
       // Manager review observes completed todos; it must not gate each mark_done
       // behind a separate hidden model invocation.
@@ -549,10 +558,7 @@ export class TodoTool extends BaseTool {
       await this.emitTodosUpdated(agentId, sessionId);
 
       const proofSummary = proof.proof?.description || 'Visual proof';
-      const proofImagePath =
-        proof.proof?.thumbnailAssetUri ||
-        proof.proof?.framePath ||
-        (proof.proof?.mimeType?.startsWith('image/') ? proof.proof?.assetUri : undefined);
+
       const completedTodoProofItem = {
         id: updatedItem.id,
         content: updatedItem.content,

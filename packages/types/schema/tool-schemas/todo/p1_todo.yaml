@@ -82,7 +82,7 @@ $defs:
     additionalProperties: false
   TodoMarkDoneInput:
     type: object
-    description: 'Mark a todo as completed or cancelled. Completion requires a clear completionSummary; media proof is optional. Cancellation requires cancelledType + cancelledReason.'
+    description: 'Mark a todo as completed or cancelled. Completion requires a clear completionSummary and concrete proof with a notification image. Cancellation requires cancelledType + cancelledReason.'
     properties:
       action:
         type: string
@@ -93,7 +93,7 @@ $defs:
         description: ID of the todo to mark.
       proof:
         type: object
-        description: Optional supporting evidence. Use relevant rendered proof for visible outcomes, not screenshots of nonvisual work. Image, video, audio, and other scoped session assets are accepted; a notification image is derived automatically when needed.
+        description: Required completion evidence. Use the actual finished image/video for visible outcomes, or the successful source tool execution for nonvisual outcomes. Never reference the todo completion execution or a task-status receipt. Image, video, audio, and other scoped session assets are accepted; a notification image is derived automatically when needed.
         anyOf:
           - required:
               - filePath
@@ -184,6 +184,7 @@ $defs:
     oneOf:
       - required:
           - completionSummary
+          - proof
       - required:
           - cancelledType
           - cancelledReason
