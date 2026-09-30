@@ -118,37 +118,58 @@ test('local accounts require signed owner and pool, reject other owners and unsu
     assert.ok(createModelsWorker);
     const app = createModelsWorker({
       requireAuth: async (context: any, next: () => Promise<void>) => {
+        const userId = context.req.header('x-local-test-user-id') || 'owner';
         context.set('authenticatedUser', {
-          id: 'owner',
-          userId: 'owner',
-          email: 'owner@example.com',
+          id: userId,
+          userId,
+          email: context.req.header('x-local-test-email') || 'owner@example.com',
         });
         await next();
       },
     } as Parameters<typeof modelsWorkerModule.createModelsWorker>[0]);
-    const signedResponse = await app.fetch(
+    const gatewayRequest = (email?: string, userId?: string) =>
       new Request('https://console.aglit.ai/api/models/v1/responses', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model: 'gpt-6-astra', input: 'signed stream', stream: true }),
-      }),
-      {
-        MODEL_COMPANY_ALLOWLIST: {
-          get: async (key: string) =>
-            key === 'company:example.com'
-              ? {
-                  company: { id: 'example.com', name: 'Example' },
-                  tier: 'business',
-                  modelAccountPoolId: 'local:owner',
-                }
-              : null,
+        headers: {
+          'content-type': 'application/json',
+          ...(email ? { 'x-local-test-email': email } : {}),
+          ...(userId ? { 'x-local-test-user-id': userId } : {}),
         },
-        MODEL_WORKER_BASE_URL: `http://127.0.0.1:${port}`,
-        AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKey
-          .export({ format: 'der', type: 'pkcs8' })
-          .toString('base64'),
-      } as any
+        body: JSON.stringify({ model: 'gpt-6-astra', input: 'signed stream', stream: true }),
+      });
+    const gatewayEnv = (poolId: string) => ({
+      MODEL_COMPANY_ALLOWLIST: {
+        get: async (key: string) => {
+          if (key === 'model-user:owner' || key === 'model-user:bad-owner') {
+            return {
+              userId: key.slice('model-user:'.length),
+              email: key === 'model-user:owner' ? 'owner@example.com' : 'wrong@example.com',
+              company: { id: 'example.com', name: 'Example' },
+              tier: 'business',
+              modelAccountPoolId: poolId,
+              localModelAccountRequired: true,
+            };
+          }
+          return key === 'company:example.com' || key === 'company:bad.example.com'
+            ? {
+                company: { id: 'example.com', name: 'Example' },
+                tier: 'business',
+                modelAccountPoolId: 'default',
+              }
+            : null;
+        },
+      },
+      MODEL_WORKER_BASE_URL: `http://127.0.0.1:${port}`,
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKey
+        .export({ format: 'der', type: 'pkcs8' })
+        .toString('base64'),
+    });
+    const malformedPool = await app.fetch(
+      gatewayRequest('owner@bad.example.com', 'bad-owner'),
+      gatewayEnv('local:owner') as any
     );
+    assert.equal(malformedPool.status, 403);
+    const signedResponse = await app.fetch(gatewayRequest(), gatewayEnv('local:owner') as any);
     if (process.platform !== 'win32') {
       assert.equal(signedResponse.status, 200);
       assert.match(await signedResponse.text(), /response.completed/);

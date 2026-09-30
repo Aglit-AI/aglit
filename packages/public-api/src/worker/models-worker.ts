@@ -18,12 +18,19 @@ type ModelCompanyAllowlistRecord = {
   };
   tier: 'demo' | 'business';
   modelAccountPoolId?: string;
+  localModelAccountRequired?: boolean;
 };
 
 type ModelDemoAccountAllowlistRecord = ModelCompanyAllowlistRecord & {
   email: string;
   allowedCompanyIds?: string[];
   deviceIds?: string[];
+};
+
+type ModelUserAccountAllowlistRecord = ModelCompanyAllowlistRecord & {
+  userId: string;
+  email: string;
+  enabled?: boolean;
 };
 
 type ModelDeviceAllowlistRecord = {
@@ -34,6 +41,7 @@ type ModelDeviceAllowlistRecord = {
   demoAccounts?: string[];
   emailPatterns?: string[];
   modelAccountPoolId?: string;
+  localModelAccountRequired?: boolean;
   enabled?: boolean;
 };
 
@@ -271,6 +279,36 @@ const getEmailDomain = (email: string | undefined): string | null => {
 const normalizeModelAccountPoolId = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : null;
 
+const resolveUserLocalAllowlist = async (
+  c: Context<ModelsWorkerContext>,
+  user: AuthenticatedUser
+): Promise<ModelUserAccountAllowlistRecord | Response | null> => {
+  const userId = user.userId ?? user.id;
+  if (!userId || !user.email) return null;
+  const record = await readCachedAllowlistJson<ModelUserAccountAllowlistRecord>(
+    c.env.MODEL_COMPANY_ALLOWLIST,
+    `model-user:${userId}`
+  );
+  if (!record) return null;
+  if (
+    record.enabled === false ||
+    record.userId !== userId ||
+    typeof record.email !== 'string' ||
+    record.email.trim().toLowerCase() !== user.email.trim().toLowerCase() ||
+    !record.company?.id ||
+    !record.tier ||
+    !record.localModelAccountRequired ||
+    normalizeModelAccountPoolId(record.modelAccountPoolId) !== `local:${userId.toLowerCase()}`
+  ) {
+    return proxyError(
+      403,
+      'local_model_owner_unavailable',
+      'Owner-scoped model access is unavailable.'
+    );
+  }
+  return record;
+};
+
 const resolveAllowlistRecord = async (
   c: Context<ModelsWorkerContext>
 ): Promise<
@@ -298,13 +336,34 @@ const resolveAllowlistRecord = async (
     const firstCompany = Array.isArray(deviceRecord?.companies)
       ? deviceRecord.companies.find(company => company?.id)
       : null;
-    if (deviceRecord?.enabled !== false && firstCompany?.id) {
+    if (deviceRecord && deviceRecord.enabled !== false && firstCompany?.id) {
+      const userLocalRecord = await resolveUserLocalAllowlist(c, user);
+      if (userLocalRecord instanceof Response) return userLocalRecord;
+      if (userLocalRecord) {
+        if (!deviceRecord.companies?.some(company => company.id === userLocalRecord.company.id)) {
+          return proxyError(
+            403,
+            'local_model_device_unavailable',
+            'Device is not enabled for this owner.'
+          );
+        }
+        return {
+          user,
+          record: userLocalRecord,
+          modelAccountPoolId: normalizeModelAccountPoolId(userLocalRecord.modelAccountPoolId)!,
+        };
+      }
       const modelAccountPoolId =
         normalizeModelAccountPoolId(deviceRecord?.modelAccountPoolId) || 'default';
       return {
         user,
         modelAccountPoolId,
-        record: { company: firstCompany, tier: 'demo', modelAccountPoolId },
+        record: {
+          company: firstCompany,
+          tier: 'demo',
+          modelAccountPoolId,
+          localModelAccountRequired: deviceRecord.localModelAccountRequired,
+        },
       };
     }
     return proxyError(403, 'device_not_allowed', 'Device is not enabled for Aglit model proxy.');
@@ -323,6 +382,16 @@ const resolveAllowlistRecord = async (
   }
 
   const normalizedEmail = user.email.trim().toLowerCase();
+
+  const userLocalRecord = await resolveUserLocalAllowlist(c, user);
+  if (userLocalRecord instanceof Response) return userLocalRecord;
+  if (userLocalRecord) {
+    return {
+      user,
+      record: userLocalRecord,
+      modelAccountPoolId: normalizeModelAccountPoolId(userLocalRecord.modelAccountPoolId)!,
+    };
+  }
 
   const demoAccountRecord = await readCachedAllowlistJson<ModelDemoAccountAllowlistRecord>(
     c.env.MODEL_COMPANY_ALLOWLIST,
@@ -500,6 +569,13 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   headers.set('x-aglit-company-id', allowlist.record.company.id);
   headers.set('x-aglit-company-tier', allowlist.record.tier);
   headers.set('x-aglit-model-account-pool-id', allowlist.modelAccountPoolId);
+  if (
+    allowlist.record.localModelAccountRequired &&
+    allowlist.modelAccountPoolId !==
+      `local:${(allowlist.user.userId ?? allowlist.user.id ?? '').toLowerCase()}`
+  ) {
+    return proxyError(403, 'local_model_pool_unavailable', 'Owner-scoped model pool is required.');
+  }
   const localOwnerId = allowlist.modelAccountPoolId.startsWith('local:')
     ? (allowlist.user.userId ?? allowlist.user.id ?? '')
     : undefined;

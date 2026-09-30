@@ -43,6 +43,11 @@ import {
   wrapUpstreamResponseForCodexMcp,
 } from './sanitize-codex-responses.js';
 
+export type LocalModelAccountOwners = Record<
+  string,
+  { codex: Record<string, string>; grok: Record<string, string> }
+>;
+
 type ServiceConfig = GlmFallbackConfig & {
   host: string;
   port: number;
@@ -55,10 +60,7 @@ type ServiceConfig = GlmFallbackConfig & {
   codexHomes?: string[];
   codexAccountHomes?: Record<string, string>;
   codexAccountPools?: Record<string, string[]>;
-  localAccountOwners?: Record<
-    string,
-    { codex: Record<string, string>; grok: Record<string, string> }
-  >;
+  localAccountOwners?: LocalModelAccountOwners;
   localAccountScoped?: boolean;
   localCodexModels?: string[];
   grokApiBaseUrl?: string;
