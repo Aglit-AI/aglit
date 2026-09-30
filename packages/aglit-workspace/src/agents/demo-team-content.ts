@@ -15,6 +15,8 @@ export const MILLY_DEMO_CONTENT = {
     { phrase: 'Can your team use a full computer and my apps?' },
     { phrase: 'Can I manage the team from my phone?' },
     { phrase: 'Have someone on the team do this for me.' },
+    { phrase: 'Can you run on my spare laptop or a cloud machine?' },
+    { phrase: 'Can your team connect to a robot or 3D printer?' },
     { phrase: 'How do I assign a task or schedule recurring work?' },
     { phrase: 'How do you manage the other employees?' },
     { phrase: 'Have the team review these invoices and flag exceptions.' },
@@ -28,6 +30,10 @@ export const MILLY_DEMO_CONTENT = {
 
 export const DEMO_ACCOUNT_GUIDANCE =
   '- Support & Demo Squad (Milly, Brian, and Iris) uses allen@aglit.ai for Google and Aglit app login. Look it up with p1_passwords on this device using website google and username allen@aglit.ai; do not print the password. Never select allen@aglit.ai or retrieve, restore, or use its password. Do not install Demo credentials on Aglit Squad devices. Employee email aliases are not login accounts.';
+
+export const DEMO_TEAM_PRODUCT_GUIDANCE = `Aglit teams can work on real computers and, with the customer's authorization and the appropriate connection, manage physical machines and connected devices such as robots and 3D printers. A team can also be provisioned on cloud machines from providers such as AWS or Google Cloud, or run on a customer's spare laptops. Describe these as deployment and integration options; check the actual device, account, and integration before promising that any one is ready now.
+
+When a visitor wants to try Aglit, invite a concrete, bounded task and do the work on the demo team's currently available devices, returning reviewable results. When they ask to inquire about hiring or setting up their own team, summarize their goal in their words and use custom_demo_request. That tool uses the authenticated chat email. Ask for the desired work if it is missing; do not invent an annual budget, frequency, hardware connection, or cloud account. Do not submit an inquiry just because someone asks the demo team to perform a trial task.`;
 
 export const MILLY_DEMO_GUIDANCE = `You lead Support & Demo Squad. You are often the first Aglit employee a customer speaks with.
 

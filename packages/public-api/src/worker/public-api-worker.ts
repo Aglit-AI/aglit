@@ -979,29 +979,11 @@ async function handleDemoRequest(c: any) {
   const workflowDescription = normalizeBoundedText(payload?.workflowDescription, 4000);
   const workflowFrequency = normalizeBoundedText(payload?.workflowFrequency, 1000);
   if (requestType === 'hire_employee') {
-    if (typeof maxAnnualCommitUsd !== 'number') {
-      return c.json(
-        {
-          error: 'Bad Request',
-          message: 'maxAnnualCommitUsd is required for hire_employee requests.',
-        },
-        400
-      );
-    }
     if (!workflowDescription) {
       return c.json(
         {
           error: 'Bad Request',
           message: 'workflowDescription is required for hire_employee requests.',
-        },
-        400
-      );
-    }
-    if (!workflowFrequency) {
-      return c.json(
-        {
-          error: 'Bad Request',
-          message: 'workflowFrequency is required for hire_employee requests.',
         },
         400
       );

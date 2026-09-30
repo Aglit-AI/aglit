@@ -181,7 +181,10 @@ function run(): void {
   assert.ok(portalMessage.includes('8-digit CAN or 12-digit Location ID'));
   assert.ok(portalMessage.includes('authorization gateway'));
   assert.ok(portalMessage.includes('explicit user confirmation'));
-  assert.equal(resources.customTools.length, 0);
+  assert.deepEqual(
+    resources.customTools.map(tool => tool.id),
+    ['custom_demo_request']
+  );
   assert.equal(resources.widgets?.length, 0);
   assert.equal(resources.browserProfiles.length, 0);
   assert.equal(resources.containerProfiles.length, 0);

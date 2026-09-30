@@ -4,6 +4,7 @@ import type { AgentConfig } from '@aglit-ai/types';
 import {
   DEMO_ACCOUNT_GUIDANCE,
   DEMO_EMPLOYEE_CONTENT,
+  DEMO_TEAM_PRODUCT_GUIDANCE,
   MILLY_DEMO_CONTENT,
   MILLY_DEMO_GUIDANCE,
 } from './demo-team-content';
@@ -91,6 +92,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
 };
 
 const DEMO_EMPLOYEE_NAMES = new Set(['Brian', 'Iris']);
+const DEMO_REQUEST_TOOL_ID = 'custom_demo_request' as const;
 
 /** Workers share engineering guidance; each retains an explicit employee agent identity. */
 export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Iris', 'Miki'].map(
@@ -102,9 +104,15 @@ export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Iris', '
     description:
       'Implements delegated product work in development sessions, recovers blockers, and returns pushed commits and verified proof to the manager. Hands deployment to Agle; no production access.',
     extendedSystemPrompt: DEMO_EMPLOYEE_NAMES.has(name)
-      ? `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${DEMO_ACCOUNT_GUIDANCE}`
+      ? `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${DEMO_TEAM_PRODUCT_GUIDANCE}\n\n${DEMO_ACCOUNT_GUIDANCE}`
       : `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
-    ...(DEMO_EMPLOYEE_NAMES.has(name) ? { ...DEMO_EMPLOYEE_CONTENT } : {}),
+    ...(DEMO_EMPLOYEE_NAMES.has(name)
+      ? {
+          ...DEMO_EMPLOYEE_CONTENT,
+          version: 46,
+          toolIds: [...EMPLOYEE_TOOL_IDS, DEMO_REQUEST_TOOL_ID],
+        }
+      : {}),
   })
 );
 
@@ -152,6 +160,7 @@ export const AGLIT_MILLY_AGENT = {
   id: 'aglit-milly-agent',
   name: 'Milly',
   ...MILLY_DEMO_CONTENT,
-  toolIds: MANAGER_TOOL_IDS,
-  extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MILLY_DEMO_GUIDANCE}\n\n${DEMO_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
+  version: 46,
+  toolIds: [...MANAGER_TOOL_IDS, DEMO_REQUEST_TOOL_ID],
+  extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${MILLY_DEMO_GUIDANCE}\n\n${DEMO_TEAM_PRODUCT_GUIDANCE}\n\n${DEMO_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
 } satisfies AgentConfig;

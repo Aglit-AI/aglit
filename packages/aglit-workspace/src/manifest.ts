@@ -1,4 +1,5 @@
 import { AGLIT_MODEL_CONFIG } from './model-config';
+import { DEMO_REQUEST_TOOL } from './tools/demo-request-tool';
 import type { AglitRepoPackageManifest } from './template-types';
 import {
   AGLIT_AGLE_AGENT,
@@ -119,7 +120,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     ],
     agents: [AGLIT_MIKE_AGENT, AGLIT_MILLY_AGENT, AGLIT_AGLE_AGENT, ...AGLIT_ENGINEER_AGENTS],
     tasks: DEMO_TEAM_ACCOUNTING_TASKS,
-    customTools: [],
+    customTools: [DEMO_REQUEST_TOOL],
     workspaceMemories: [
       {
         id: 'tax-portal-evidence',
