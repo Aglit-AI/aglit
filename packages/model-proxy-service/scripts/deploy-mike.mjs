@@ -425,6 +425,9 @@ done
     ssh(`chmod 600 ${shellQuote(`${secretDir}/cloudflare-token`)}`);
   }
 
+  const cleanupHelperBase64 = readFileSync(
+    new URL('./cleanup-install-cache.mjs', import.meta.url)
+  ).toString('base64');
   const remoteScript = String.raw`
 set -euo pipefail
 SERVICE_DIR="$1"
@@ -460,20 +463,6 @@ cleanup_host_pressure() {
   truncate_if_large "$SERVICE_DIR/logs/service.err.log" 10485760
 
   find "$SERVICE_DIR/uploads" -type f -name '*.tar.gz' -mtime +2 -delete 2>/dev/null || true
-  if [ -d "$SERVICE_DIR/releases" ]; then
-    keep_releases="$(mktemp)"
-    [ -L "$SERVICE_DIR/current" ] && readlink "$SERVICE_DIR/current" >> "$keep_releases" 2>/dev/null || true
-    find "$SERVICE_DIR/releases" -maxdepth 1 -mindepth 1 -type d -print |
-      sort -r |
-      head -n 2 >> "$keep_releases"
-    find "$SERVICE_DIR/releases" -maxdepth 1 -mindepth 1 -type d -print |
-      while IFS= read -r release_path; do
-        if ! grep -Fxq "$release_path" "$keep_releases"; then
-          rm -rf "$release_path"
-        fi
-      done
-    rm -f "$keep_releases"
-  fi
 
 
 }
@@ -500,6 +489,10 @@ if [ ! -x "$node_bin" ] || [ ! -x "$npm_bin" ] || [ "$("$node_bin" --version)" !
     -o "$SERVICE_DIR/runtimes/node-v$NODE_VERSION-$node_platform.tar.gz"
   tar -xzf "$SERVICE_DIR/runtimes/node-v$NODE_VERSION-$node_platform.tar.gz" -C "$SERVICE_DIR/runtimes"
 fi
+
+mkdir -p "$SERVICE_DIR/scripts"
+printf '%s' '${cleanupHelperBase64}' | base64 -D > "$SERVICE_DIR/scripts/cleanup-install-cache.mjs"
+"$node_bin" "$SERVICE_DIR/scripts/cleanup-install-cache.mjs" "$SERVICE_DIR" --apply
 
 release_dir="$SERVICE_DIR/releases/$RELEASE_ID"
 cd "$release_dir"
