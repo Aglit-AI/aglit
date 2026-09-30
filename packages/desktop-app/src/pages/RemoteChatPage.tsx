@@ -1553,7 +1553,11 @@ export function RemoteChatPage({
     leaveMiniChatSession(chat, { close: true });
   }, []);
   const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);
-  const [chatModeParam, setChatModeParam] = useState<ChatUIMode>('text');
+  const [chatModeParam, setChatModeParam] = useState<ChatUIMode>(() =>
+    typeof window === 'undefined'
+      ? 'text'
+      : (normalizeChatModeParam(new URLSearchParams(window.location.search).get('mode')) ?? 'text')
+  );
   const [sessionExampleFilterParam, setSessionExampleFilterParam] = useState<
     string | string[] | null
   >(null);
