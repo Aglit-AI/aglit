@@ -27,6 +27,7 @@ import {
 
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { TaskService } from '../../../../task/task-service';
+import { getTaskDefinitionAgentId } from '../../../../task/task-definition-contract';
 import {
   getConfiguredTaskAgentId,
   TaskSchedulerService,
@@ -1318,6 +1319,14 @@ export class TaskTool extends BaseTool {
         ? await this.taskService.resolveTaskBySessionId(callerSessionId)
         : null;
     const explicitParentId = parseOptionalNonEmptyString(args.parentTaskId);
+    const projectId = parseOptionalNonEmptyString((args as Record<string, unknown>).project_id);
+    if (projectId && (explicitParentId || args.kind === 'project')) {
+      return this.createErrorResult('A Project task cannot also have another parent or be a Project');
+    }
+    if (args._employeeTaskDelegation?.projectParentTaskId &&
+      (explicitParentId !== args._employeeTaskDelegation.projectParentTaskId || projectId)) {
+      return this.createErrorResult('Signed Project creation scope mismatch');
+    }
     const inheritedProjectId = callerTask?.kind === 'project'
       ? callerTask.id
       : callerTask?.parentTaskId
@@ -1325,8 +1334,16 @@ export class TaskTool extends BaseTool {
           ? callerTask.parentTaskId
           : undefined
         : undefined;
-    const requestedParentId = explicitParentId ?? (args.kind === 'project' ? undefined : inheritedProjectId);
-    if (requestedParentId && !(await this.resolveAccessibleTask(requestedParentId, args))) {
+    const requestedParentId = projectId ?? explicitParentId ?? (args.kind === 'project' ? undefined : inheritedProjectId);
+    if (projectId) {
+      const project = await this.resolveAccessibleTask(projectId, args);
+      if (!project || project.kind !== 'project' ||
+        project.workspaceId !== scopedWorkspaceId ||
+        getTaskDefinitionAgentId(project) !== callerAgentId) {
+        return this.createErrorResult('Project is not owned by this agent in the task workspace');
+      }
+    } else if (requestedParentId && !args._employeeTaskDelegation?.projectParentTaskId &&
+      !(await this.resolveAccessibleTask(requestedParentId, args))) {
       return this.createErrorResult(`Parent task not found or inaccessible: ${requestedParentId}`);
     }
     const inheritedRequester =
@@ -1357,7 +1374,7 @@ export class TaskTool extends BaseTool {
       source: workspaceSource || explicitSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
-      parentTaskId: args._employeeTaskDelegation ? undefined : requestedParentId,
+      parentTaskId: requestedParentId,
       blockedByTaskIds: readStringList((args as Record<string, unknown>).blockedByTaskIds),
       requiredResources: Array.isArray((args as Record<string, unknown>).required_resources)
         ? ((args as Record<string, unknown>).required_resources as unknown[])
