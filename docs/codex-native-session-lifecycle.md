@@ -231,9 +231,21 @@ These observations establish the lifecycle defect, not completion of either feat
 source changes have not been deployed or validated through the actual product path in this audit.
 ## Codex speed preference
 
-As of 2026-09-08, the requested default is Astra Medium at normal speed.
-The adapter emits `service_tier = "default"`; model-proxy CLI fallback and
-signed-proxy handoff verification also use `default`. The local root launcher
-configuration uses the same setting. Existing native processes retain startup
-overrides until their next safe resume under the updated runtime; editing source
-does not change an in-flight request or establish production rollout.
+As of 2026-09-30, Codex launches request fast mode (`service_tier = "fast"`,
+`features.fast_mode = true`) across account routes while retaining configured models
+and reasoning. The shared proxy permits fast/priority requests by default and its
+CLI fallback requests fast; an explicit
+`MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER=1` remains an emergency disable.
+The deployment setup writes `0` by default, unless that flag is explicitly supplied.
+
+Fast eligibility and actual response tier remain upstream account/model dependent;
+this preference does not grant eligibility or guarantee latency. Non-Codex providers
+keep their existing routing and settings. The signed proxy preserves the request tier
+and never changes authentication or account pools.
+
+Activation requires a separately authorized desktop runtime release and proxy release
+with the disabling flag unset or `0`. Existing native processes retain startup settings
+until their next safe invocation/resume; no session or thread reset is required.
+The proxy reads its policy at startup, so a loaded `1` needs an authorized drained
+replacement. Source edits alone do not change in-flight turns or production traffic.
+See [OpenAI Codex speed documentation](https://developers.openai.com/codex/speed/).

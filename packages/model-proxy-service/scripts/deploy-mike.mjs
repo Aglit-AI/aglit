@@ -173,10 +173,7 @@ if (args.includes('--promote-existing')) {
   );
   const expectedPoolSizeValue = process.env.MODEL_PROXY_EXPECTED_CODEX_HOME_POOL_SIZE;
   const expectedPoolSize = expectedPoolSizeValue ? Number(expectedPoolSizeValue) : null;
-  if (
-    expectedPoolSize !== null &&
-    (!Number.isInteger(expectedPoolSize) || expectedPoolSize < 1)
-  ) {
+  if (expectedPoolSize !== null && (!Number.isInteger(expectedPoolSize) || expectedPoolSize < 1)) {
     throw new Error('MODEL_PROXY_EXPECTED_CODEX_HOME_POOL_SIZE must be a positive integer.');
   }
   if (
@@ -538,9 +535,9 @@ configured_retry_after_quota_rotation=${JSON.stringify(retryAfterQuotaRotation |
 if [ -z "$configured_retry_after_quota_rotation" ] && [ -f "$plist" ]; then
   configured_retry_after_quota_rotation="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION' "$plist" 2>/dev/null || true)"
 fi
-# Normal deployments use standard speed and preserve explicit task reasoning.
+# Normal deployments allow fast speed and preserve explicit task reasoning.
 configured_disable_fast_priority_service_tier=${JSON.stringify(
-    disableFastPriorityServiceTier === null ? '1' : disableFastPriorityServiceTier
+    disableFastPriorityServiceTier === null ? '0' : disableFastPriorityServiceTier
   )}
 configured_responses_stateful_rewrite=${JSON.stringify(
     responsesStatefulRewrite === null ? '0' : responsesStatefulRewrite

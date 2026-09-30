@@ -755,9 +755,9 @@ export class CodexAdapter implements ProviderAdapter {
         `model_reasoning_effort="${defaultSettings.reasoningEffort}"`
       );
     }
-    // Enforce the workspace quota policy after inherited CLI/profile overrides.
+    // Apply the workspace fast preference after inherited CLI/profile overrides.
     sanitizedProviderArgs.push('-c', `service_tier="${defaultSettings.serviceTier}"`);
-    sanitizedProviderArgs.push('-c', 'features.fast_mode=false');
+    sanitizedProviderArgs.push('-c', 'features.fast_mode=true');
     if (bypassApprovals) {
       sanitizedProviderArgs.push(bypassFlag);
     }

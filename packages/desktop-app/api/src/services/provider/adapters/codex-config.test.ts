@@ -27,10 +27,10 @@ describe('codex-config', () => {
     expect(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS).toContain('run only one proof recording at a time');
   });
 
-  it('defaults to medium reasoning and normal service tier', () => {
+  it('defaults to medium reasoning and fast service tier', () => {
     expect(resolveCodexDefaultSettings({})).toEqual({
       reasoningEffort: 'medium',
-      serviceTier: 'default',
+      serviceTier: 'fast',
     });
   });
 
@@ -41,7 +41,7 @@ describe('codex-config', () => {
       })
     ).toEqual({
       reasoningEffort: 'high',
-      serviceTier: 'default',
+      serviceTier: 'fast',
     });
   });
 

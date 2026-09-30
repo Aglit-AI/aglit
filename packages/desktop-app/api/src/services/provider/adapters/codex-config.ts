@@ -45,7 +45,7 @@ export const CODEX_SUBAGENT_MAX_DEPTH = 1;
 
 export type CodexDefaultSettings = {
   reasoningEffort: CodexReasoningEffort;
-  serviceTier: 'default';
+  serviceTier: 'fast';
 };
 
 export const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoningEffort => {
@@ -60,5 +60,5 @@ export const resolveCodexDefaultSettings = (env?: {
   AGLIT_CODEX_REASONING_EFFORT?: string | null;
 }): CodexDefaultSettings => ({
   reasoningEffort: normalizeCodexReasoningEffort(env?.AGLIT_CODEX_REASONING_EFFORT),
-  serviceTier: 'default',
+  serviceTier: 'fast',
 });

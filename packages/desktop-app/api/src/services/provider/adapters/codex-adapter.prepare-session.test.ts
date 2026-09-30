@@ -606,26 +606,39 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.sandboxBehavior).toBe('sandbox');
   });
 
-  it('uses the default Codex service tier by default', () => {
+  it('uses fast Codex service tier by default', () => {
     delete process.env.AGLIT_CODEX_SERVICE_TIER;
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'hello');
 
-    expect(sanitized.cliArgs).toContain('service_tier="default"');
+    expect(sanitized.cliArgs).toContain('service_tier="fast"');
+    expect(sanitized.cliArgs).toContain('features.fast_mode=true');
   });
 
-  it('overrides inherited fast mode when launching a task', () => {
+  it('overrides inherited normal speed without changing model or reasoning', () => {
     const adapter = new CodexAdapter();
     const { cliArgs } = adapter.sanitizeArgs(
-      ['-c', 'service_tier="fast"', '-c', 'features.fast_mode=true'],
+      [
+        '--model',
+        'gpt-6-astra',
+        '-c',
+        'model_reasoning_effort="high"',
+        '-c',
+        'service_tier="default"',
+        '-c',
+        'features.fast_mode=false',
+      ],
       'continue'
     );
-    expect(cliArgs.lastIndexOf('service_tier="default"')).toBeGreaterThan(
-      cliArgs.indexOf('service_tier="fast"')
+    expect(cliArgs.lastIndexOf('service_tier="fast"')).toBeGreaterThan(
+      cliArgs.indexOf('service_tier="default"')
     );
-    expect(cliArgs.lastIndexOf('features.fast_mode=false')).toBeGreaterThan(
-      cliArgs.indexOf('features.fast_mode=true')
+    expect(cliArgs.lastIndexOf('features.fast_mode=true')).toBeGreaterThan(
+      cliArgs.indexOf('features.fast_mode=false')
     );
+    expect(cliArgs).toContain('gpt-6-astra');
+    expect(cliArgs).toContain('model_reasoning_effort="high"');
+    expect(cliArgs).not.toContain('model_reasoning_effort="medium"');
   });
 
   it('disables Codex subagents in launch overrides', () => {
@@ -1051,7 +1064,7 @@ describe('CodexAdapter prepareSession', () => {
     });
 
     expect(config).toContain('web_search = "disabled"');
-    expect(config).toContain('service_tier = "default"');
+    expect(config).toContain('service_tier = "fast"');
     expect(config).toContain('tools_view_image = true');
     expect(config).toContain('computer_use = false');
     expect(config).toContain('memories = false');
