@@ -40,6 +40,18 @@ export function planInstallCleanup(root, livePaths, now = Date.now()) {
   const result = releases.filter(path => !keep.has(path) && !referenced(path) && oldEnough(path));
   const runtimes = join(root, 'runtimes');
   if (existsSync(runtimes)) {
+    const installedNames = readdirSync(runtimes)
+      .filter(
+        name =>
+          /^node-v[\d.]+-darwin-(arm64|x64)$/.test(name) &&
+          lstatSync(join(runtimes, name)).isDirectory() &&
+          !lstatSync(join(runtimes, name)).isSymbolicLink()
+      )
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    for (const name of installedNames.slice(1)) {
+      const path = join(runtimes, name);
+      if (oldEnough(path) && !referenced(path)) result.push(path);
+    }
     for (const name of readdirSync(runtimes)) {
       const path = join(runtimes, name);
       const stat = lstatSync(path);

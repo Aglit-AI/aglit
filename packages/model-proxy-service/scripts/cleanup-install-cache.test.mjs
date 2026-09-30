@@ -67,3 +67,23 @@ test('does not prune fresh releases or symlinked directories', () => {
     rmSync(root, { recursive: true });
   }
 });
+
+test('preserves configured and live old Node runtimes; removes only unreferenced old installs', () => {
+  const root = mkdtempSync(join(tmpdir(), 'proxy-retention-'));
+  try {
+    const runtimes = join(root, 'runtimes');
+    mkdirSync(runtimes);
+    const old = join(runtimes, 'node-v22.20.0-darwin-arm64');
+    const latest = join(runtimes, 'node-v22.23.2-darwin-arm64');
+    mkdirSync(old);
+    mkdirSync(latest);
+    utimesSync(old, 1, 1);
+    utimesSync(latest, 1, 1);
+    assert.deepEqual(planInstallCleanup(root, [join(old, 'bin/node')]), []);
+    assert.deepEqual(planInstallCleanup(root, []), [
+      join(realpathSync(root), 'runtimes', 'node-v22.20.0-darwin-arm64'),
+    ]);
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
